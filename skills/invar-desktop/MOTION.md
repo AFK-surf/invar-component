@@ -241,6 +241,14 @@ moment on one spring, the slowest any of them asked for, taking along what still
 at both ends touches on every frame between, whatever tempo each card names and whichever is said first.
 While anything of the act before is not there yet the next goes no slower than it did, so nothing passes its end.
 
+A column that makes only the lines in sight (`LineColumn`, `m_lines.pion`) is part of the act, whether its own lines turn
+or something over it does: its lines and all round it go on the one spring. What is out of sight is gathered to the edge
+of the sight, as the page was drawn and as it is laid out now, and each edge goes from the one place to the other
+(`m_reshape_sight.pion`): a thousand lines folded to none bring what stands under them from the edge, not from thirty
+screens down, and nothing in sight comes apart from what it stands on. Where a page cannot go so without a fault (a
+block across the edge of the sight beside a long column that folds; wheeled a screen or further on the way), all of it is
+there at once, and `reshape_falls` counts it: a component's own page holds that to none.
+
 What the change makes, said to go with the card and cutting what it holds (`clips`, `reshape_hides`), sets out in the
 room there is between what stands over it and under it: a row put in opens out of nothing, one in another's place takes
 that place at once. Anything else it makes stands where it is laid out.

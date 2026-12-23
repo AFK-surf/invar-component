@@ -1,0 +1,787 @@
+///| The columns of lines of a window's act (`LineColumn`): which of them it is about, the page round them as it was drawn
+///| and as it is laid out now, and what working both out (`m_reshape_sight.pion`) changes of where each of it goes. No
+///| column changed or carried, nothing here is asked, and the act is as it is without any.
+///|
+///| All else the act sends as ever, from where it is drawn to where it is laid out; what stands past the lines a column
+///| lets go of goes from and to the edge of the sight (`ReshapeNode::pulled`), and is put where it is laid out once all
+///| of the act is at rest: it is out of sight then.
+///|
+///| Two things are as they are. What stands beside a long column, about the middle or at the foot of their row, goes its
+///| own whole way there, thirty screens where that is where it comes to: it leaves the sight fast, or all is there at once.
+///| And wheeled a screen or further on the way, nothing now in sight was drawn on the frame before: all is there at once.
+
+import "desktop_tokens"
+import "motion"
+import "signals"
+import "view"
+
+///| How far off where it is found a node, or its height, is as it sets out, and how fast that turns; and how far off where
+///| it is laid out as it is there.
+#derive(Eq)
+struct ReshapePull {
+  from : Double
+  pace : Double
+  to : Double
+}
+
+///| How far from where it is drawn a node's head and foot are as worked out, both out of sight all the way: where the next act
+///| finds them. On the act's spring (`speed`) from its moment `at`. `hangs`: what it holds, not gone into, is as far off as
+///| its foot, being over the sight; else as its head.
+struct ReshapeAside {
+  head : ReshapePull
+  foot : ReshapePull
+  speed : Double
+  at : Double
+  hangs : Bool
+}
+
+///| How far off it is at `now`, and how far it makes for on a spring so fast (`speed`).
+fn ReshapeAside::now(self : ReshapeAside, of : ReshapePull, now : Double, speed : Double) -> SightEdge {
+  let t = (now - self.at) / 1000.0
+  let d = of.from - of.to
+  let v = of.pace + self.speed * d
+  let fades = (0.0 - self.speed * t).exp()
+  let x = of.to + (d + v * t) * fades
+  SightEdge::{ x, p: x + (v - self.speed * (d + v * t)) * fades / speed }
+}
+
+///| Nothing off.
+let reshape_page_none : ReshapePull = ReshapePull::{ from: 0.0, pace: 0.0, to: 0.0 }
+
+///| A box of the page: its node, as it was drawn (`a`) and as it is laid out (`b`), and what it holds, as far as that is
+///| gone into; `lines` those a column has in hand; `parts`: whether that is all
+///| it holds; `off`: how far off where it is laid out it goes.
+struct ReshapeBox {
+  v : view::View
+  a : SightBox
+  b : SightBox
+  kids : Array[ReshapeBox]
+  lines : Option[(LineColumn, Array[Int])]
+  parts : Bool
+  mut off : ReshapePull
+}
+
+///| What a box of the page is worked out in: how far what holds it is drawn off, place and aim; where that stood before the act and
+///| stands now; from where to where what it holds is seen, drawn and laid out; and the page of its own it is in, from
+///| where to where as it was, and with where it was on the way to.
+struct ReshapeWithin {
+  off : SightEdge
+  stood : Double
+  laid : Double
+  drawn : (Double, Double)
+  seen : (Double, Double)
+  from : (Double, Double)
+  to : (Double, Double)
+}
+
+///| A page being worked out: how the act found it, at what moment and on how fast a spring; the columns asked, the boxes
+///| holding them, how far each page of its own was scrolled since the last frame, and what the act before drew elsewhere
+///| than it had it.
+struct ReshapeFound {
+  stood : ReshapeStood
+  at : Double
+  speed : Double
+  asked : Map[NodeKey, LineColumn]
+  holds : Map[NodeKey, Bool]
+  scrolled : Map[NodeKey, Double]
+  asides : Map[NodeKey, ReshapeAside]
+  goes : Map[NodeKey, ReshapePull]
+  mut waits : Bool
+  mut cannot : Bool
+}
+
+///| What came of it: as the act is without; on what spring, and the nodes it pulls; to be asked again once the lines it takes in hand are made; or not to be had
+///| right on one spring, so all is there at once.
+enum ReshapeAsked {
+  AskedNone
+  AskedGoes(motion::Spec, Array[ReshapeNode])
+  AskedWaits
+  AskedFalls
+}
+
+///| `area`, the column of `l`, one of its window's act: asked at each act whether it goes with it. In a windowed list, that
+///| moves its rows itself, it is where it stands.
+fn reshape_column(area : view::View, l : LineColumn) -> Unit {
+  guard !m_reshape_listed(area) else { return }
+  let columns = m_reshape_act_of(area).columns
+  let k = node_key(area)
+  columns.set(k, l)
+  let _ = area.owns(fn() { columns.remove(k) })
+}
+
+///| Each column that has its node, with that.
+fn ReshapeAct::each_column(self : ReshapeAct, does : (LineColumn, view::View) -> Unit) -> Unit {
+  for k in self.columns.keys() {
+    if self.columns.get(k) is Some(l) && l.area.v is Some(area) && area.alive() && area.was_placed() { does(l, area) }
+  }
+}
+
+///| One scroll on the way: as it set out, and as the first card was told (what was placed then, where the
+///| scroll was put and how far it could go).
+struct ReshapeScroll {
+  scroll : view::Scroll
+  was : LineLaid
+  told : LineLaid
+  most : Double
+}
+
+///| Take what scrolled on the way, before or after the first card was told. Read once before the act scrolls
+///| anything itself. A scroll carried to a new end by the layout goes with the act, not with the hand.
+fn ReshapeAct::read_scrolls(self : ReshapeAct) -> Unit {
+  let stood = self.stood
+  for k in stood.reading.keys() {
+    guard stood.reading.get(k) is Some(r) else { continue }
+    let now = signals::untracked(fn() { r.scroll.drawn_now() })
+    let most = r.scroll.most()
+    // A shorter page can carry the scroll back. A longer one can uncover an old request past the end.
+    // The hand could go only as far as the old end before this page was laid out.
+    let at = if now == most && r.told.scrolled > most { r.told.scrolled } else if now > r.most { r.most } else { now }
+    if self.stills.get(k) is Some(of) { of.from = at }
+    let d = r.was.scrolled - at
+    if d != 0.0 {
+      stood.scrolls.set(k, d)
+      let left = d - (r.told.at - r.was.at)
+      if left.abs() > sight_near { stood.pending.set(k, left) }
+    }
+  }
+  stood.reading.clear()
+}
+
+///| Where all round the columns stands is read as the first card of an act tells of itself, and those near the sight are
+///| asked how they do.
+fn ReshapeAct::asks(self : ReshapeAct) -> Unit {
+  self.each_column(fn(l, area) {
+    if l.hand is Some(_) {
+      let _ = lines_laid(area, each=fn(i, scroll, told) {
+        if i < l.laid.length() && l.laid[i].of == told.of && !self.stood.reading.contains(told.of) {
+          self.stood.reading.set(told.of, ReshapeScroll::{ scroll, was: l.laid[i], told, most: scroll.most() })
+        }
+      })
+    }
+    let at = area.placed_window_now()
+    let off = reshape_page_off(area, self.at)
+    let win = area.window_h()
+    if l.on_way() || m_reshape_near(at, win) || m_reshape_near((at.0, at.1 + off, at.2, at.3), win) {
+      l.asked()
+    }
+    // (one far off too: it may be brought into sight)
+    self.reads(area)
+  })
+}
+
+///| Where what holds the column `area` stands, and all each of those holds; and what that holds, where it is as tall as
+///| the row it is in.
+fn ReshapeAct::reads(self : ReshapeAct, area : view::View) -> Unit {
+  let stood = self.stood
+  let keeps = fn(v : view::View) {
+    let k = node_key(v)
+    if v.was_placed() && !stood.at.contains(k) { stood.at.set(k, v.placed_window_now()) }
+  }
+  keeps(area)
+  let mut on = area.box_holder()
+  while on is Some(up) && !stood.pages.contains(node_key(up)) {
+    stood.pages.set(node_key(up), true)
+    keeps(up)
+    let kids : Array[view::View] = []
+    m_reshape_boxes_of(up, kids)
+    let row = up.tree.laid_facts(up.id()) is Some(f) && f.row && !f.wraps
+    let tall = if row { reshape_page_room(up).1 } else { 0.0 }
+    for k in kids {
+      keeps(k)
+      if row && (k.placed_now().3 - tall).abs() < desktop_tokens::lines_near_enough {
+        let held : Array[view::View] = []
+        m_reshape_boxes_of(k, held)
+        for h in held { keeps(h) }
+      }
+    }
+    on = up.box_holder()
+  }
+}
+
+///| How far down in `v` what it holds may stand, and how tall a room that is.
+fn reshape_page_room(v : view::View) -> (Double, Double) {
+  let (_, _, _, tall) = v.placed_now()
+  match v.tree.laid_facts(v.id()) {
+    Some(f) => (f.pad.1, tall - f.pad.1 - f.pad.3)
+    None => (0.0, tall)
+  }
+}
+
+///| How far down `v` is drawn off where it is laid out by all that goes for an act, at `at`.
+fn reshape_page_off(v : view::View, at : Double) -> Double {
+  let mut off = 0.0
+  let mut on = Some(v)
+  while on is Some(u) {
+    if m_reshape_nodes.get(node_key(u)) is Some(n) { off = off + n.off(1, at) }
+    on = u.parent()
+  }
+  off
+}
+
+///| How often what an act was about in `v`'s window could not go right on one spring, and all of it was there at once. A
+///| test of a page holds it to none.
+pub fn reshape_falls(v : view::View) -> Int {
+  match m_reshape_acts.get(v.tree_id()) {
+    Some(a) => a.falls
+    None => 0
+  }
+}
+
+///| None of the columns asked goes after all.
+fn ReshapeAct::unasks(self : ReshapeAct) -> Unit {
+  self.each_column(fn(l, _area) { l.unasked() })
+}
+
+///| What is scrolled or laid out elsewhere on its way worked out again from where it is drawn, as all of it is laid out:
+///| an act with no card.
+fn ReshapeAct::asks_again(self : ReshapeAct, v : view::View) -> Unit {
+  guard self.cards.length() == 0 else { return }
+  self.at = v.cause_at()
+  self.again = true
+  self.each_column(fn(l, _area) { if l.on_way() { l.asked() } })
+  self.sets_out(v)
+}
+
+///| All that is on its way for an act there at once.
+fn ReshapeAct::lands(self : ReshapeAct) -> Unit {
+  (self.off)()
+  self.off = fn() { () }
+  for n in self.sent { n.puts() }
+  self.asides = Map::new()
+  self.each_column(fn(l, _area) { l.rests() })
+}
+
+///| The act at rest: what it left out of sight, elsewhere than it is laid out, put there, and its columns' lines let go of
+///| but those in sight.
+fn ReshapeAct::rests(self : ReshapeAct) -> Unit {
+  // (one more to set out: it says when)
+  guard self.cards.length() == 0 else { return }
+  self.asides = Map::new()
+  for n in self.sent {
+    for i in [1, 5] {
+      if n.own[i] && n.ways[i].target() != 0.0 { n.ways[i].put(0.0) }
+    }
+  }
+  self.each_column(fn(l, _area) { l.rests() })
+}
+
+///| `rests` as the last of what the act sent is there.
+fn ReshapeAct::rests_after(self : ReshapeAct, spec : motion::Spec) -> Unit {
+  if spec is Snap(_) {
+    self.lands()
+    return
+  }
+  let mut on : Option[view::View] = None
+  self.each_column(fn(l, area) { if l.on_way() { on = Some(area.tree.root()) } })
+  (self.off)()
+  self.off = fn() { () }
+  guard on is Some(root) else { return }
+  let mut end = -1.0
+  let past = fn(w : motion::NodeWay) { if w.ends_at() > end { end = w.ends_at() } }
+  for n in self.sent { for i, w in n.ways { if n.own[i] { past(w) } } }
+  self.each_column(fn(l, _area) {
+    if l.on_way() { for m in l.moves { past(m.y); past(m.h) } }
+  })
+  if end > self.at {
+    self.off = root.at_moment(end, fn() { self.rests() }, every=true)
+  } else {
+    self.rests()
+  }
+}
+
+///| Whether any line of the columns is still off where the act before sent it.
+fn ReshapeAct::lines_far(self : ReshapeAct, was : motion::Spec) -> Bool {
+  let mut far = false
+  self.each_column(fn(l, _area) {
+    if l.on_way() {
+      for m in l.moves { far = far || m_reshape_way_far(m.y, was, self.at) || m_reshape_way_far(m.h, was, self.at) }
+    }
+  })
+  far
+}
+
+///| The columns the act is about: those whose lines changed or are on their way, and those carried that were, were on the way
+///| to be or are to be within a screen of the sight, or go across it, or are cut by what goes. The others are as they were.
+fn ReshapeAct::about(self : ReshapeAct, page : ReshapeFound) -> Unit {
+  let cuts : Map[NodeKey, Bool] = Map::new()
+  self.each_column(fn(l, area) {
+    let (_, y, _, h) = area.placed_window_now()
+    let win = area.window_h()
+    let (top, foot) = page.found(area)
+    let least = fn(a : Double, b : Double) -> Double { if a < b { a } else { b } }
+    let most = fn(a : Double, b : Double) -> Double { if a > b { a } else { b } }
+    let near = least(least(top.x, top.p), y) < 2.0 * win && most(most(foot.x, foot.p), y + h) > 0.0 - win
+    // (one on its way or changed always: its lines go by its head, that may go from one side of the sight to the other, and
+    // what is round it stands by it)
+    let goes = l.hand is Some(_) || (match l.went {
+      Some(w) => w.near || w.hand is Some(_) || !physical_equal(w.table, l.seen.table)
+      None => false
+    })
+    if goes || near && (sight_at(y).apart(top) || sight_at(y + h).apart(foot) || page.cut_goes(area, cuts)) {
+      l.asked()
+      page.asked.set(node_key(area), l)
+    } else {
+      l.unasked()
+    }
+  })
+}
+
+///| Whether an edge of what cuts `v`, whatever holds it, goes: a section folding away over it, as tall itself as it was
+///| (`cuts`: those found out already).
+fn ReshapeFound::cut_goes(self : ReshapeFound, v : view::View, cuts : Map[NodeKey, Bool]) -> Bool {
+  guard v.box_holder() is Some(up) else { return false }
+  let k = node_key(up)
+  if cuts.get(k) is Some(goes) { return goes }
+  let goes = self.cut_goes(up, cuts) || m_reshape_clips(up) && {
+    let (_, y, _, h) = up.placed_window_now()
+    let (top, foot) = self.found(up)
+    sight_at(y).apart(top) || sight_at(y + h).apart(foot)
+  }
+  cuts.set(k, goes)
+  goes
+}
+
+///| Where the edges of `v` were drawn as the act came, and made for.
+fn ReshapeFound::found(self : ReshapeFound, v : view::View) -> (SightEdge, SightEdge) {
+  let mut off = sight_at(0.0)
+  let mut on = v.parent()
+  while on is Some(u) {
+    off = self.off(u, off)
+    on = u.parent()
+  }
+  let (_, y, _, h) = v.placed_window_now()
+  let (y, h) = match self.stood.of(v) {
+    Some((_, y, _, h)) => (y, h)
+    None => (y, h)
+  }
+  self.edges(v, y, h, self.off(v, off))
+}
+
+///| How far off `v` is drawn, what holds it `off`.
+fn ReshapeFound::off(self : ReshapeFound, v : view::View, off : SightEdge) -> SightEdge {
+  match m_reshape_nodes.get(node_key(v)) {
+    Some(n) => {
+      let y = n.off(1, self.at)
+      SightEdge::{ x: off.x + y, p: off.p + y + n.pace_at(1, self.at) / self.speed }
+    }
+    None => off
+  }
+}
+
+///| How far from where they are drawn the act before had the head and the foot of `v`: one it did not go into, as the
+///| edge of what holds it that is by the sight.
+fn ReshapeFound::aside(self : ReshapeFound, v : view::View) -> (SightEdge, SightEdge) {
+  let none = sight_at(0.0)
+  guard self.asides.length() > 0 else { return (none, none) }
+  if self.asides.get(node_key(v)) is Some(a) { return (a.now(a.head, self.at, self.speed), a.now(a.foot, self.at, self.speed)) }
+  let mut on = v.box_holder()
+  while on is Some(u) {
+    if self.asides.get(node_key(u)) is Some(a) {
+      let e = a.now(if a.hangs { a.foot } else { a.head }, self.at, self.speed)
+      return (e, e)
+    }
+    on = u.box_holder()
+  }
+  (none, none)
+}
+
+///| The edges of `v` that stood at `y`, `h` tall, all of it drawn `off`.
+fn ReshapeFound::edges(self : ReshapeFound, v : view::View, y : Double, h : Double, off : SightEdge) -> (SightEdge, SightEdge) {
+  let mut top = off.by(y)
+  let mut foot = top.by(h)
+  if self.stood.made.get(node_key(v)) is Some(m) {
+    top = SightEdge::{ x: top.x, p: top.p + m.top_v / self.speed }
+    foot = SightEdge::{ x: foot.x, p: foot.p + m.foot_v / self.speed }
+  }
+  if m_reshape_nodes.get(node_key(v)) is Some(n) {
+    let to = fn(e : SightEdge, i : Int) -> SightEdge {
+      let d = n.off(i, self.at)
+      SightEdge::{ x: e.x + d, p: e.p + d + n.pace_at(i, self.at) / self.speed }
+    }
+    top = to(top, 3)
+    foot = to(to(foot, 3), 5)
+  }
+  let (over, under) = self.aside(v)
+  (top.with(sight_at(0.0), over), foot.with(sight_at(0.0), under))
+}
+
+///| Whether `v` is a page of its own: it scrolls down, or its height is said, so what it holds says nothing of it (a
+///| windowed list's row is said as tall as what it holds; one said as tall as nothing is folded away).
+fn reshape_page_own(v : view::View, f : view::LaidFacts) -> Bool {
+  f.scrolls == 1 || f.height_points && reshape_page_room(v).1 > 0.0 && !(v.row_named() is Some((row, _, _)) && row.id() == v.id())
+}
+
+///| What `v` holds in its column or its row, in the order it stands there: not what lies over it, nor what is placed
+///| beside it, which goes with it; and whether that is all.
+fn reshape_page_kids(v : view::View, f : view::LaidFacts) -> (Array[view::View], Bool) {
+  let held : Array[view::View] = []
+  m_reshape_boxes_of(v, held)
+  let kids : Array[view::View] = []
+  for k in held {
+    if k.was_placed() && v.tree.laid_facts(k.id()) is Some(f) && f.apart == 0 { kids.push(k) }
+  }
+  if f.reverse { kids.reverse() }
+  (kids, kids.length() == held.length())
+}
+
+///| Whether the row ending at `foot` has all it holds as tall as itself, those of a height of their own apart: where one ends
+///| before it, the tallest is as tall as the row only as the row is as tall as that.
+fn reshape_page_stretches(held : Array[view::View], foot : Double) -> Bool {
+  for k in held {
+    let (_, y, _, h) = k.placed_window_now()
+    if (y + h - foot).abs() >= desktop_tokens::lines_near_enough && k.tree.laid_facts(k.id()) is Some(f) && !reshape_page_own(k, f) { return false }
+  }
+  true
+}
+
+///| The box of `v` in `round`; `row`: the row it stands in, from where to where that holds things as it stood and as it
+///| is laid out. What holds no column asked is one block.
+fn ReshapeFound::box(self : ReshapeFound, v : view::View, round : ReshapeWithin, root : Bool, row : Option[((Double, Double), (Double, Double))]) -> ReshapeBox {
+  let k = node_key(v)
+  let (_, y, _, h) = v.placed_window_now()
+  // (one the change makes that nobody said goes: where it is laid out in what holds it)
+  let (y0, h0) = match self.stood.of(v) {
+    Some((_, y, _, h)) => (y, h)
+    None => (y - round.laid + round.stood, h)
+  }
+  let off = self.off(v, round.off)
+  let (top, foot) = self.edges(v, y0, h0, off)
+  let (to, end) = (sight_at(y), sight_at(y + h))
+  if self.asked.get(k) is Some(l) {
+    return self.column(v, l, round, (top, foot), (to, end), (y0, y0 + h0), off.by(y0))
+  }
+  let holds = root || self.holds.contains(k)
+  let facts = v.tree.laid_facts(v.id())
+  guard facts is Some(f) else {
+    return ReshapeBox::{ v, a: SightBox::new(SightKind::SightStack, top, foot, laid=(y0, y0 + h0)), b: SightBox::new(SightKind::SightStack, to, end), kids: [], lines: None, parts: false, off: reshape_page_none }
+  }
+  let own = root || reshape_page_own(v, f)
+  let near = fn(a : Double, b : Double) -> Bool { (a - b).abs() < desktop_tokens::lines_near_enough }
+  // (as tall as its row, before and now)
+  let tall = !own && row is Some((was, now)) && near(y, now.0) && near(y + h, now.1) && near(y0, was.0) && near(y0 + h0, was.1)
+  if !holds && !tall {
+    return ReshapeBox::{ v, a: SightBox::new(SightKind::SightStack, top, foot, laid=(y0, y0 + h0), own~), b: SightBox::new(SightKind::SightStack, to, end, own~), kids: [], lines: None, parts: false, off: reshape_page_none }
+  }
+  let clips = own || m_reshape_clips(v)
+  // (scrolled since, what it holds was seen so much further on; itself it is where it was)
+  let gone = self.scrolled.get(k)
+  let d = gone.unwrap_or(0.0)
+  let (from, till) = (top.by(d), foot.by(d))
+  let least = fn(a : Double, b : Double) -> Double { if a < b { a } else { b } }
+  let most = fn(a : Double, b : Double) -> Double { if a > b { a } else { b } }
+  let hull = fn(a : SightEdge, b : SightEdge) -> (Double, Double) { (least(a.x, a.p), most(b.x, b.p)) }
+  // (scrolled further than it is tall, nothing of what is in sight now was made: all there at once)
+  self.cannot = self.cannot || d != 0.0 && d.abs() >= h
+  let past = if gone is Some(_) { (least(least(from.x, from.p), y), most(most(till.x, till.p), y + h)) } else { hull(top, foot) }
+  let in_it = ReshapeWithin::{
+    off,
+    stood: y0,
+    laid: y,
+    drawn: if own { (from.x, till.x) } else if clips { (most(round.drawn.0, top.x), least(round.drawn.1, foot.x)) } else { round.drawn },
+    seen: if own { (y, y + h) } else if clips { (most(round.seen.0, y), least(round.seen.1, y + h)) } else { round.seen },
+    from: if !own { round.from } else { hull(from, till) },
+    to: if own { past } else { round.to },
+  }
+  // (one holding a column in a row whose lines wrap is not known here)
+  self.cannot = self.cannot || holds && f.row && f.wraps
+  let (over, under) = (f.pad.1, f.pad.3)
+  let inner = if f.row && !f.wraps { Some(((y0 + over, y0 + h0 - under), (y + over, y + h - under))) } else { None }
+  let kids : Array[ReshapeBox] = []
+  let (a, b) : (Array[SightBox], Array[SightBox]) = ([], [])
+  let (held, parts) = reshape_page_kids(v, f)
+  let row = if inner is Some((_, (_, foot))) && reshape_page_stretches(held, foot) { inner } else { None }
+  for kid in held {
+    let k = self.box(kid, in_it, false, row)
+    kids.push(k)
+    a.push(k.a)
+    b.push(k.b)
+  }
+  let kind = if tall { SightKind::SightTall(under) } else { SightKind::SightStack }
+  let (a, b, kind) = if inner is None {
+    (a, b, kind)
+  } else if !tall && over == 0.0 && under == 0.0 {
+    (a, b, SightKind::SightRow)
+  } else {
+    (
+      [SightBox::new(SightKind::SightRow, top.by(over), foot.by(0.0 - under), kids=a, laid=(y0 + over, y0 + h0 - under))],
+      [SightBox::new(SightKind::SightRow, to.by(over), end.by(0.0 - under), kids=b)],
+      kind,
+    )
+  }
+  let (a, b, kind) = if gone is Some(_) {
+    ([SightBox::new(kind, from, till, kids=a, clips~, own~)], [SightBox::new(kind, to, end, kids=b, clips~, own~)], SightKind::SightStack)
+  } else {
+    (a, b, kind)
+  }
+  ReshapeBox::{
+    v,
+    a: SightBox::new(kind, top, foot, kids=a, laid=(y0, y0 + h0), clips~, own~),
+    b: SightBox::new(kind, to, end, kids=b, clips~, own~),
+    kids,
+    lines: None,
+    parts,
+    off: reshape_page_none,
+  }
+}
+
+///| The box of the column `l`: its lines in hand, where each is drawn and where it is to be seen. `head`: where its lines
+///| are drawn from.
+fn ReshapeFound::column(self : ReshapeFound, v : view::View, l : LineColumn, round : ReshapeWithin, was : (SightEdge, SightEdge), now : (SightEdge, SightEdge), laid : (Double, Double), head : SightEdge) -> ReshapeBox {
+  let none = SightKind::SightStack
+  guard l.went is Some(w) else {
+    return ReshapeBox::{ v, a: SightBox::new(none, was.0, was.1, laid~), b: SightBox::new(none, now.0, now.1), kids: [], lines: None, parts: false, off: reshape_page_none }
+  }
+  let t = l.seen.table
+  let mut drawn = w.drawn(self.at, head, speed=self.speed)
+  let stood = sight_stood(was.0, was.1, w.table, round.drawn)
+  let n = stood.length()
+  // (at rest, not all of those in its own page: that is out of sight itself)
+  let some = w.hand is None && !w.closes && n > 0 && drawn.length() > 0 && (drawn[0].0 > stood[0].0 || drawn[drawn.length() - 1].0 < stood[n - 1].0)
+  if some || !sight_drawn(drawn, round.drawn) {
+    // (too far off till now for its lines to be made)
+    drawn = stood
+  }
+  let top = now.0.x
+  let (a, b) = if round.seen.1 > round.seen.0 { lines_to_see(t, round.seen.0 - top, round.seen.1 - top) } else { (0, 0) }
+  let pad = signals::untracked(l.pad)
+  let (lines, stood) = sight_hand(drawn, round.drawn, round.from, round.to, w.table, t, (a, b))
+  self.waits = !l.takes(lines) || self.waits
+  let old : Array[Double] = []
+  let new : Array[Double] = []
+  let seen : Array[Option[(SightEdge, SightEdge)]] = []
+  for i in lines {
+    old.push(if i < w.table.length() { w.table.talls[i] } else { 0.0 })
+    new.push(t.talls[i])
+    let k = t.place(i)
+    let y = top + t.tops[i]
+    seen.push(if t.talls[i] > 0.0 && k >= a && k < b { Some((sight_at(y), sight_at(y + t.talls[i]))) } else { None })
+  }
+  ReshapeBox::{
+    v,
+    a: SightBox::new(SightKind::SightLined(SightLines::{ talls: old, pad, stood, out: [] }), was.0, was.1, laid~),
+    b: SightBox::new(SightKind::SightLined(SightLines::{ talls: new, pad, stood: seen, out: [] }), now.0, now.1),
+    kids: [],
+    lines: Some((l, lines)),
+    parts: true,
+    off: reshape_page_none,
+  }
+}
+
+///| The page round the columns the act is about worked out, as it was drawn and as it is laid out now; and what that
+///| makes of where all of it goes kept on each node (`ReshapeNode::pulled`) for the act to send.
+fn ReshapeAct::pages(self : ReshapeAct, stood : ReshapeStood) -> ReshapeAsked {
+  // (never a list's tempo, that goes by how far each goes: `Motion::Medium`'s, near it)
+  let spec = match self.spec {
+    Some(Moved(_, _, _)) => desktop_tokens::Motion::Medium.enter()
+    Some(s) => s
+    None => return ReshapeAsked::AskedNone
+  }
+  guard spec is Spring(_, k, _, _) else { return ReshapeAsked::AskedNone }
+  let speed = k.sqrt()
+  let page = ReshapeFound::{ stood, at: self.at, speed, asked: Map::new(), holds: Map::new(), scrolled: stood.scrolls, asides: self.asides, goes: Map::new(), waits: false, cannot: false }
+  self.about(page)
+  let n = page.asked.keys().length()
+  guard n > 0 else { return ReshapeAsked::AskedNone }
+  // (from the nearest page of its own that holds them all)
+  let held : Map[NodeKey, Int] = Map::new()
+  let mut root : Option[view::View] = None
+  for k in page.asked.keys() {
+    guard page.asked.get(k) is Some(l) && l.area.v is Some(area) else { continue }
+    // (what it holds laid out elsewhere in it than as it last set out, on its way: scrolled)
+    if self.again && l.went is Some(w) && w.hand is Some(_) {
+      let laid = lines_laid(area)
+      for i, e in l.laid {
+        if i < laid.length() && laid[i].of == e.of && laid[i].at != e.at { page.scrolled.set(e.of, laid[i].at - e.at) }
+      }
+    }
+    let mut on = area.box_holder()
+    while on is Some(u) {
+      let k = node_key(u)
+      page.holds.set(k, true)
+      let up = u.box_holder()
+      if up is None || u.tree.laid_facts(u.id()) is Some(f) && reshape_page_own(u, f) {
+        let c = held.get(k).unwrap_or(0) + 1
+        held.set(k, c)
+        if c == n && root is None { root = Some(u) }
+      }
+      on = up
+    }
+  }
+  guard root is Some(root) else { return ReshapeAsked::AskedFalls }
+  let (_, y, _, h) = root.placed_window_now()
+  let off = match root.parent() {
+    Some(up) => {
+      let mut off = sight_at(0.0)
+      let mut on = Some(up)
+      while on is Some(u) {
+        off = page.off(u, off)
+        on = u.parent()
+      }
+      off
+    }
+    None => sight_at(0.0)
+  }
+  let whole = (y, y + h)
+  let all = page.box(root, ReshapeWithin::{ off, stood: y, laid: y, drawn: whole, seen: whole, from: whole, to: whole }, true, None)
+  if page.waits {
+    return ReshapeAsked::AskedWaits
+  }
+  let win = root.window_h()
+  let by = page.scrolled.get(node_key(root)).unwrap_or(0.0)
+  let from = (by, win + by)
+  let above = ReshapePull::{ from: off.x, pace: (off.p - off.x) * speed, to: 0.0 }
+  let out : Array[(ReshapeNode, ReshapePull, ReshapePull)] = []
+  let asides : Map[NodeKey, ReshapeAside] = Map::new()
+  let right = !page.cannot &&
+  all.a.gathers(sight_at(from.0), sight_at(from.1)) &&
+  all.b.gathers(sight_at(0.0), sight_at(win)) &&
+  sight_holds(all.a, all.b, from, win) &&
+  all.pulls(page, (from, win), above, above, asides, out)
+  guard right else { return ReshapeAsked::AskedFalls }
+  if self.brings_near(page) {
+    return ReshapeAsked::AskedWaits
+  }
+  let nodes : Array[ReshapeNode] = []
+  for e in out {
+    e.0.pulled = Some((e.1, e.2))
+    // (one the act before had nothing to send of)
+    if !e.0.goes { for i in 0..<6 { e.0.said[i] = false } }
+    nodes.push(e.0)
+  }
+  self.spec = Some(spec)
+  self.asides = asides
+  all.takes(self, speed)
+  ReshapeAsked::AskedGoes(spec, nodes)
+}
+
+///| Whether a column far from the sight till now comes in it as what holds it goes, its lines not made: asked with the others.
+fn ReshapeAct::brings_near(self : ReshapeAct, page : ReshapeFound) -> Bool {
+  let mut some = false
+  self.each_column(fn(l, area) {
+    if page.asked.contains(node_key(area)) { return }
+    let mut on = Some(area)
+    while on is Some(u) && !page.goes.contains(node_key(u)) { on = u.box_holder() }
+    guard on is Some(u) && page.goes.get(node_key(u)) is Some(off) else { return }
+    let (_, y, _, h) = area.placed_window_now()
+    let (a, to) = off.goes(y, page.speed)
+    let mut over = false
+    let mut under = false
+    for y in [a.x, a.p, to] {
+      over = over || y < area.window_h()
+      under = under || y + h > 0.0
+    }
+    if over && under {
+      l.asked()
+      if l.went is Some(w) { l.went = Some(LineWent::{ ..w, near: true }) }
+      some = true
+    }
+  })
+  some
+}
+
+///| How far off, on a spring so fast, what was drawn at `was` and is laid out at `now` is as worked out.
+fn reshape_page_pull(a : (SightEdge, SightEdge), b : (SightEdge, SightEdge), speed : Double) -> ReshapePull {
+  let d = a.1.with(a.0, sight_at(0.0))
+  ReshapePull::{ from: d.x, pace: (d.p - d.x) * speed, to: b.1.x - b.0.x }
+}
+
+///| So much less.
+fn ReshapePull::less(self : ReshapePull, by : ReshapePull) -> ReshapePull {
+  let gone = fn(d : Double) -> Double { if d.abs() < sight_near { 0.0 } else { d } }
+  ReshapePull::{ from: gone(self.from - by.from), pace: gone(self.pace - by.pace), to: gone(self.to - by.to) }
+}
+
+///| Where the edge laid out at `to` is as it sets out, so far off it, and where it goes.
+fn ReshapePull::goes(self : ReshapePull, to : Double, speed : Double) -> (SightEdge, Double) {
+  (SightEdge::{ x: to + self.from, p: to + self.from + self.pace / speed }, to + self.to)
+}
+
+///| Whether an edge that goes so (`ReshapePull::goes`) is over the sight all the way (`-1`), under it (`1`), or neither
+///| (`0`). `sight`: from where to where that was, and how tall it is.
+fn reshape_page_side(e : (SightEdge, Double), sight : ((Double, Double), Double)) -> Int {
+  let (seen, tall) = sight
+  let (from, end) = seen
+  let (a, to) = e
+  if a.x <= from && a.p <= from && a.x <= 0.0 && a.p <= 0.0 && to <= 0.0 {
+    -1
+  } else if a.x >= end && a.p >= end && a.x >= tall && a.p >= tall && to >= tall {
+    1
+  } else {
+    0
+  }
+}
+
+///| Which side of the sight its edge is on all the way, as worked out and going as `with` alike (`0`: neither).
+fn ReshapeBox::side(self : ReshapeBox, foot : Bool, with : ReshapePull, speed : Double, sight : ((Double, Double), Double)) -> Int {
+  let side = reshape_page_side((self.a.rim(foot, true), self.b.rim(foot, true).x), sight)
+  if side == reshape_page_side(with.goes(self.b.rim(foot, false).x, speed), sight) { side } else { 0 }
+}
+
+///| How far off, past what the act has it go without, each node of it goes, into `out`; what holds it goes `by`, and
+///| would go `bare`. What is out of sight all the way stands in that where it is laid out, so what is in sight goes on as
+///| few ways as it can (each is drawn on a whole pixel: on two of them it may shake); where it was worked out is kept in
+///| `asides` for the act after. `false`: one that is not the act's to move would have to go.
+fn ReshapeBox::pulls(self : ReshapeBox, page : ReshapeFound, sight : ((Double, Double), Double), by : ReshapePull, bare : ReshapePull, asides : Map[NodeKey, ReshapeAside], out : Array[(ReshapeNode, ReshapePull, ReshapePull)]) -> Bool {
+  let (a, b) = (self.a, self.b)
+  let speed = page.speed
+  let (over, under) = page.aside(self.v)
+  let head = reshape_page_pull((b.top, sight_at(0.0).with(over, a.top)), (b.top, b.top), speed)
+  let foot = reshape_page_pull((b.foot, sight_at(0.0).with(under, a.foot)), (b.foot, b.foot), speed)
+  let worked = (reshape_page_pull((b.top, a.head), (b.top, b.head), speed), reshape_page_pull((b.foot, a.end), (b.foot, b.end), speed))
+  let over = self.side(false, by, speed, sight)
+  // (what is not known of what it holds goes with its head. If it changes height its children may still
+  // be as tall as it was: keep both edges on their ways, even where both ends are out of sight)
+  let whole = worked.0 == worked.1
+  let top = if over != 0 && (self.parts || whole && over == self.side(true, by, speed, sight)) { by } else { worked.0 }
+  let end = if self.side(true, top, speed, sight) != 0 && (self.parts || whole && top == by) { top } else { worked.1 }
+  self.off = top
+  page.goes.set(node_key(self.v), top)
+  asides.set(node_key(self.v), ReshapeAside::{ head: worked.0.less(top), foot: worked.1.less(end), speed, at: page.at, hangs: over < 0 && !a.own })
+  let (y, h) = (top.less(by).less(head.less(bare)), end.less(top).less(foot.less(head)))
+  if y != reshape_page_none || h != reshape_page_none {
+    guard m_reshape_free(self.v) && !(h != reshape_page_none && motion_owned(self.v)) else { return false }
+    out.push((m_reshape_node(self.v), y, h))
+  }
+  for k in self.kids {
+    if !k.pulls(page, sight, top, head, asides, out) { return false }
+  }
+  true
+}
+
+///| Each line in hand sent, on the act's spring, with its column.
+fn ReshapeBox::takes(self : ReshapeBox, act : ReshapeAct, speed : Double) -> Unit {
+  for k in self.kids { k.takes(act, speed) }
+  guard self.lines is Some((l, lines)) && self.a.kind is SightLined(u) && self.b.kind is SightLined(v) && act.spec is Some(spec) else { return }
+  let goes = fn(way : motion::NodeWay, from : Double, pace : Double, to : Double) {
+    let near = fn(d : Double) -> Bool { d.abs() < sight_near }
+    if near(from - to) && near(pace) {
+      if way.goes_at(act.at) || way.value_at(act.at) != to { way.put(if near(to) { 0.0 } else { to }) }
+    } else {
+      desktop_tokens::put_way_at(way, self.v, from, if near(to) { 0.0 } else { to }, spec, act.at, lands=false, felt=true, velocity=pace)
+    }
+  }
+  let t = l.seen.table
+  // (from where its head goes)
+  let (from, to) = self.off.goes(self.b.top.x, speed)
+  let to = sight_at(to)
+  let mut n = 0
+  for k, i in lines {
+    while n < l.moves.length() && l.moves[n].i < i { n = n + 1 }
+    guard n < l.moves.length() && l.moves[n].i == i else { continue }
+    let m = l.moves[n]
+    let (a, b) = (u.out[k], v.out[k])
+    let y = reshape_page_pull((from, a.0), (to, b.0), speed)
+    let h = reshape_page_pull((a.0, a.1), (b.0, b.1), speed)
+    goes(m.y, y.from - t.tops[i], y.pace, y.to - t.tops[i])
+    goes(m.h, h.from - t.talls[i], h.pace, h.to - t.talls[i])
+  }
+  if l.apart is Some(m) {
+    // (the keys' line, out of sight where it is laid out, stays there)
+    let y = self.b.top
+    let off = reshape_page_pull((y, from), (y, to), speed)
+    goes(m.y, 0.0 - off.from, 0.0 - off.pace, 0.0 - off.to)
+    goes(m.h, 0.0, 0.0, 0.0)
+  }
+  l.went = None
+  l.laid = lines_laid(self.v)
+}
