@@ -67,7 +67,7 @@ test "tooltip: shows once the pointer has rested on its control, on the composit
   // (a pointer passing over opens nothing: none yet before `tooltip_delay_ms`)
   let _ = t.frames(((desktop_tokens::tooltip_delay_ms - 100.0) / 16.0).to_int(), ms=16.0)
   float_test_is(float_test_alpha(t, page, "Tip One") == 0.0, "shown before its delay")
-  test_support_composited(t, fn() { () }, label="tip in")
+  test_support_composited(t, fn() { () }, label="tip in", makes=true)
   float_test_is(float_test_alpha(t, page, "Tip One") > 0.99, "tip not shown: \{float_test_alpha(t, page, "Tip One")}")
   float_test_is(test_support_near(float_test_scale(t, page, "Tip One"), 1.0), "tip not whole")
   // (above its control, `tooltip_gap` off it, on its middle, a compact card a line tall)
@@ -77,19 +77,27 @@ test "tooltip: shows once the pointer has rested on its control, on the composit
   float_test_is(test_support_near(card.h, desktop_tokens::tooltip_h, tol=0.6), "tip \{card.h} tall")
   assert_eq(card.radius, desktop_tokens::tooltip_r)
   float_test_is((card.x + card.w / 2.0 - x).abs() < 1.0, "tip off its control's middle: \{card.x} \{card.w} \{x}")
-  test_support_composited(t, fn() { t.move_to(4.0, 790.0) }, label="tip out")
+  // (the last of them lets it go once it is no longer seen: what held it is put again, and nothing else)
+  let out = test_support_laid(t, fn() { t.move_to(4.0, 790.0) })
+  for i, n in out {
+    float_test_is(n == 0 || i == out.length() - 1 && n == 1, "laid out as it goes: \{test_support_say(out)}")
+  }
+  assert_eq(test_support_idle(t), 0)
   assert_eq(float_test_alpha(t, page, "Tip One"), 0.0)
 }
 
-test "tooltip: going on to a neighbour while a tip shows, its tip shows at once, whole in its place, never two, nothing laid out" {
+test "tooltip: going on to a neighbour while a tip shows, its tip shows at once, whole in its place, never two" {
   let (t, page) = tooltip_test_page()
   let (x1, y1) = tooltip_test_mid(t, "One")
   let (x2, y2) = tooltip_test_mid(t, "Two")
   t.move_to(x1, y1)
   desktop_audit::walk_on(t, 60)
   assert_true(float_test_alpha(t, page, "Tip One") > 0.99)
+  // (as many nodes as the one before it: that one let go on the frame this one is made on)
+  let had = tooltip_test_nodes()
   let laid = test_support_laid(t, fn() { t.move_to(x2, y2) }, frames=2)
-  float_test_is(test_support_most(laid) == 0, "laid out as it hands over: \{test_support_say(laid)}")
+  float_test_is(test_support_most(test_support_after(laid)) == 0, "laid out as it hands over: \{test_support_say(laid)}")
+  float_test_is(tooltip_test_nodes() == had, "\{tooltip_test_nodes()} nodes, \{had} with the one before")
   // (the one before gone at once, this one whole, unscaled and on its own control's middle from its first frame)
   assert_eq(float_test_alpha(t, page, "Tip One"), 0.0)
   assert_true(float_test_alpha(t, page, "Tip Two") > 0.99)
@@ -277,9 +285,16 @@ test "tooltip: with motion reduced it only fades, in place" {
   t.set_reduce_motion(true)
   let (x, y) = tooltip_test_mid(t, "One")
   t.move_to(x, y)
-  let _ = t.frame(ms=16.0)
-  assert_eq(float_test_scale(t, page, "Tip One"), 1.0)
-  desktop_audit::walk_on(t, 40)
+  let mut seen = 0
+  for _i in 0..<50 {
+    let _ = t.frame(ms=16.0)
+    let a = float_test_alpha(t, page, "Tip One")
+    if a > 0.0 && a < 0.99 {
+      seen = seen + 1
+      assert_eq(float_test_scale(t, page, "Tip One"), 1.0)
+    }
+  }
+  float_test_is(seen > 0, "it does not fade")
   assert_true(float_test_alpha(t, page, "Tip One") > 0.99)
 }
 
@@ -364,4 +379,53 @@ test "tooltip: closed by the press that turns its words, it goes saying what it 
   desktop_audit::walk_on(t, 60)
   float_test_is(float_test_alpha(t, page, "Taken off the list again") > 0.99, "the new words not said")
   t.dispose()
+}
+
+///| How many nodes the window holds.
+fn tooltip_test_nodes() -> Int {
+  match ui::view_tree() {
+    Some(tree) => tree.alive()
+    None => 0
+  }
+}
+
+///| `n` controls in a row (`B0`, …), each with a tip.
+fn tooltip_test_row(n : Int) -> (ui::Tester, view::View) {
+  float_test_page(test_support_preset(), fn(p) {
+    let _ = p.box(fn(bar : view::View) -> Unit {
+      let _ = bar.over(view::Live::Is(true), edges=(Some(20.0), Some(200.0), None, None)).row(view::Live::Is(true))
+      for i in 0..<n {
+        let _ = Tooltip(bar, text=fn() { "Tip \{i}" }, children=fn(w) { let _ = float_test_button(w, "B\{i}", fn() { () }) })
+      }
+    })
+  })
+}
+
+test "tooltip: a pointer going over twenty controls makes nothing and lays nothing out; one shown is made alone, however many there are, and nothing is left of it" {
+  let mut alone = 0
+  for n in [1, 20] {
+    let (t, page) = tooltip_test_row(n)
+    let rest = tooltip_test_nodes()
+    let (x, y) = tooltip_test_mid(t, "B0")
+    let (last, _) = tooltip_test_mid(t, "B\{n - 1}")
+    let made = fn() { match ui::view_tree() { Some(tree) => tree.work_count(view::TreeCount::Made); None => 0 } }
+    let before = made()
+    let mut laid = 0
+    for i in 0..<100 {
+      t.move_to(x + (last - x) * i.to_double() / 99.0, y)
+      // (a press of the clock short of its delay on any one of them)
+      if n > 1 && t.frame_as_host() {
+        laid = laid + t.frame_perf().tree_laid
+      }
+    }
+    float_test_is(made() == before && laid == 0, "\{made() - before} made, \{laid} laid out under a pointer going over")
+    let shown = test_support_laid(t, fn() { desktop_audit::walk_on(t, 60) }, frames=30)
+    float_test_is(float_test_alpha(t, page, "Tip \{n - 1}") > 0.99, "not shown")
+    alone = if n == 1 { shown[0] } else { alone }
+    float_test_is(shown[0] == alone, "\{shown[0]} laid out for a tip among \{n}, \{alone} for one alone")
+    t.move_to(4.0, 790.0)
+    desktop_audit::walk_on(t, 60)
+    float_test_is(tooltip_test_nodes() == rest, "\{tooltip_test_nodes()} nodes, \{rest} before it")
+    t.dispose()
+  }
 }

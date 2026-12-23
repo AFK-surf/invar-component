@@ -112,10 +112,15 @@ pub fn FloatWays::stop(self : FloatWays) -> Unit {
 }
 
 ///| `ways` following `open` on `v`: coming as it turns on, going as it turns off, from wherever it is drawn; whole at
-///| once where it is open as it is made. `reach` read each time it sets out.
-pub fn FloatWays::follow(self : FloatWays, v : view::View, open : () -> Bool, reach~ : () -> Double) -> Unit {
+///| once where it is open as it is made, unless it is made because it opens (`comes`, as `float_host` tells): then it
+///| comes as it does any other time. `reach` read each time it sets out.
+pub fn FloatWays::follow(self : FloatWays, v : view::View, open : () -> Bool, reach~ : () -> Double, comes~ : Bool = false) -> Unit {
   if signals::untracked(open) {
-    self.whole()
+    if comes {
+      self.come(v, reach=signals::untracked(reach))
+    } else {
+      self.whole()
+    }
   }
   v.reacts(open, fn(on : Bool) -> Unit {
     let r = signals::untracked(reach)
@@ -187,7 +192,7 @@ pub fn float_reach(ways : FloatWays, w : Double) -> Double {
 
 ///| A layer the cards of one kind of floating thing are made in (a page's hover cards, its menus): put over a page's
 ///| content by `FloatLayerHost`, a kind that must stand under another put first. A component handed it makes its card
-///| there (`FloatLayer::holds`), let go as the component is.
+///| there (`float_host`), let go as the component is.
 pub struct FloatLayer {
   keys : signals::Signal[Array[Int]]
   made : signals::Ref[Array[(Int, view::View, (view::View) -> Unit)]]
@@ -198,14 +203,33 @@ pub fn FloatLayer::new() -> FloatLayer {
   FloatLayer::{ keys: signals::signal([]), made: signals::ref_new([]) }
 }
 
-///| `make` making a card in the layer for as long as `owner` lives.
-pub fn FloatLayer::holds(self : FloatLayer, owner : view::View, make : (view::View) -> Unit) -> Unit {
+///| `key`'s card there from now on, or not: each stands in the order its component was handed the layer.
+fn FloatLayer::says(self : FloatLayer, key : Int, there : Bool) -> Unit {
+  let next : Array[Int] = []
+  let mut put = !there
+  for k in self.keys.untracked() {
+    if !put && k > key {
+      next.push(key)
+      put = true
+    }
+    if k != key {
+      next.push(k)
+    }
+  }
+  if !put {
+    next.push(key)
+  }
+  self.keys.set(next)
+}
+
+///| `make` making a card in the layer while `shows` (followed), for as long as `owner` lives.
+pub fn FloatLayer::holds(self : FloatLayer, owner : view::View, make : (view::View) -> Unit, shows~ : () -> Bool = fn() { true }) -> Unit {
   let key = view::next_phys_id()
   self.made.v.push((key, owner, make))
-  let now = signals::untracked(fn() { self.keys.get() })
-  let next = now.copy()
-  next.push(key)
-  self.keys.set(next)
+  if signals::untracked(shows) {
+    self.says(key, true)
+  }
+  owner.reacts(shows, at_start=false, fn(on : Bool) -> Unit { self.says(key, on) })
   let _ = owner.owns(fn() {
     let left : Array[(Int, view::View, (view::View) -> Unit)] = []
     for e in self.made.v {
@@ -214,13 +238,7 @@ pub fn FloatLayer::holds(self : FloatLayer, owner : view::View, make : (view::Vi
       }
     }
     self.made.v = left
-    let kept : Array[Int] = []
-    for k in signals::untracked(fn() { self.keys.get() }) {
-      if k != key {
-        kept.push(k)
-      }
-    }
-    self.keys.set(kept)
+    self.says(key, false)
   })
 }
 
@@ -246,9 +264,25 @@ pub fn FloatLayerHost(parent : view::View, layer~ : FloatLayer) -> view::View {
 ///| Where a floating card of `owner` is made: in `layer` where one is handed, else in a layer of its own over the whole
 ///| window (`overlay_layer`: the root's, carrying `owner`'s look, let go with it), so nothing that clips what holds `owner`
 ///| (a scroll area, a sheet, a group's well) cuts the card or its shadow.
-pub fn float_host(owner : view::View, layer : Option[FloatLayer], make : (view::View) -> Unit) -> Unit {
+///|
+///| Nothing is made of it until it `shows` (followed): a page of controls has no node for what none of them has opened,
+///| and a pointer going over them makes none. The frame it comes on lays out the card alone, those after it nothing. It
+///| is kept from then on (`keeps`: what a person wrote in it is there the next time), or let go as `shows` ends (what
+///| holds nothing of theirs, a tip). `make` is told whether it comes now (`FloatWays::follow`'s `comes`): not where it
+///| was to be seen as `owner` was made.
+pub fn float_host(owner : view::View, layer : Option[FloatLayer], shows~ : () -> Bool, keeps~ : Bool = true, make : (view::View, Bool) -> Unit) -> Unit {
+  let there = signals::ref_new(signals::untracked(shows))
+  let asked = signals::computed_ref(fn(was : Option[Bool]) -> Bool { keeps && was == Some(true) || shows() })
+  let build = fn(host : view::View) {
+    let comes = !there.v
+    there.v = false
+    make(host, comes)
+  }
   match layer {
-    Some(l) => l.holds(owner, make)
-    None => overlay_layer(owner, make)
+    Some(l) => l.holds(owner, build, shows=fn() { asked.get() })
+    None => owner.show(fn() { asked.get() }, at_once=true, fn(slot : view::View) -> Unit {
+      let _ = slot.over(view::Live::Is(true)).points(view::Live::Is(false))
+      overlay_layer(slot, build)
+    })
   }
 }

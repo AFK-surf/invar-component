@@ -584,7 +584,7 @@ DrawerHost::is_full(self : DrawerHost) -> Bool
 
 // m_float.pion
 FloatLayer::new() -> FloatLayer
-FloatLayer::holds(self : FloatLayer, owner : view::View, make : (view::View) -> Unit) -> Unit
+FloatLayer::holds(self : FloatLayer, owner : view::View, make : (view::View) -> Unit, shows~ : () -> Bool = fn() { true }) -> Unit
 
 // markdown_editor.pion
 MarkdownEditorHost::new(markdown~ : String = "", title~ : String = "", people~ : () -> Array[MentionPerson] = fn() { [] }, words? : () -> MarkdownEditorWords) -> MarkdownEditorHost
