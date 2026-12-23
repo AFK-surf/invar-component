@@ -334,6 +334,8 @@ and its way down into it; nothing in any other look), `pressable_hold(v, f)`, `p
 ### Overlay hosts
 
 An overlay is two things: a host you keep and call, and its layer built once, after the screen's content.
+If the layer goes away during dismissal, the host finishes closing then and delivers its close callback once.
+An open menu or popover closes with its layer. An open dialog, sheet, drawer or tray can be mounted again with the same host.
 
 | Layer (build once) | Host | Call to show |
 |---|---|---|

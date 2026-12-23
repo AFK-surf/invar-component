@@ -36,6 +36,7 @@ pub struct PopoverHost {
 ///| the one on its way out, for one shown again out of the same control to go on from where it is drawn; where its
 ///| control stood as it went (gone, the card fades out there); what stops following that control's leaving.
 struct PopoverKeep {
+  owner : OverlayOwner
   going : signals::Ref[Option[(motion::NodeWay, motion::NodeWay)]]
   morph : MenuMorphKeep
   lost : signals::Ref[Option[(Double, Double, Double, Double)]]
@@ -44,7 +45,7 @@ struct PopoverKeep {
 
 ///|
 fn PopoverKeep::new() -> PopoverKeep {
-  PopoverKeep::{ going: ui::ref_new(None), morph: MenuMorphKeep::new(), lost: ui::ref_new(None), leaving: ui::ref_new(None) }
+  PopoverKeep::{ owner: OverlayOwner::new(), going: ui::ref_new(None), morph: MenuMorphKeep::new(), lost: ui::ref_new(None), leaving: ui::ref_new(None) }
 }
 
 ///| Stop following the previous anchor's leaving lifecycle (called when the overlay layer unmounts).
@@ -56,6 +57,53 @@ fn PopoverKeep::disconnect(self : PopoverKeep) -> Unit {
     }
     None => ()
   }
+}
+
+///| Cancel the deadline of a card that is released before its motion ends.
+fn popover_cancel_close(pending : signals::Ref[Option[() -> Unit]]) -> Unit {
+  if pending.v is Some(stop) {
+    pending.v = None
+    stop()
+  }
+}
+
+///| Finish with the anchor and with the ways of this presentation when it goes out or is released.
+fn PopoverKeep::closed(self : PopoverKeep, open : signals::Signal[Bool], closing : signals::Ref[Option[() -> Unit]]) -> Unit {
+  self.owner.finish.v = None
+  self.disconnect()
+  self.going.v = None
+  self.morph.clear()
+  self.lost.v = None
+  closing.v = None
+  open.set(false)
+}
+
+///| The current anchored layer alone draws the card. A new showing or a new layer takes ownership.
+fn popover_host_layer(
+  parent : view::View,
+  keep : PopoverKeep,
+  open : signals::Signal[Bool],
+  shown : signals::Signal[Int],
+  closing : signals::Ref[Option[() -> Unit]],
+  make : (view::View, () -> Bool, () -> (Double, Double, Double, Double)) -> Unit,
+) -> view::View {
+  parent.box(fn(layer : view::View) -> Unit {
+    let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
+    let mine = keep.owner.claim()
+    closing.v = None
+    let _ = layer.owns(fn() {
+      if keep.owner.owns(mine) { keep.closed(open, closing) }
+    })
+    let laid = base_overlay_laid(layer)
+    layer.show(fn() { keep.owner.can_build(mine) && open.get() }, fn(o : view::View) -> Unit {
+      let _ = o.over(view::Live::Is(true))
+      o.switch_by(fn() { shown.get() }, fn(m : view::View, ask : Int) -> Unit {
+        keep.owner.hold(m, mine, asked=ask)
+        let current = fn() { keep.owner.owns(mine) && shown.untracked() == ask && open.untracked() }
+        make(m, current, laid)
+      })
+    }, at_once=true)
+  })
 }
 
 ///| Shown out of `from` (`was` what it was last shown out of): out of another control its way out is not gone on
@@ -122,7 +170,7 @@ pub fn PopoverHost::show(self : PopoverHost, from~ : view::View, label~ : () -> 
 pub fn PopoverHost::close(self : PopoverHost) -> Unit {
   match self.closing.v {
     Some(f) => f()
-    None => self.open.set(false)
+    None => self.keep.closed(self.open, self.closing)
   }
 }
 
@@ -150,15 +198,8 @@ pub fn popover_arrow_at(at : Double, w : Double, radius : Double) -> Double {
 ///| The layer the popover of `host` is drawn in: put it over everything it may open over.
 #render_thread
 pub fn Popover(parent : view::View, host~ : PopoverHost) -> view::View {
-  parent.box(fn(layer : view::View) -> Unit {
-    let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
-    let _ = layer.owns(fn() { host.keep.disconnect() })
-    // (its room followed once for the layer, not once an opening)
-    let laid = base_overlay_laid(layer)
-    layer.show(fn() { host.open.get() }, fn(o : view::View) -> Unit {
-      let _ = o.over(view::Live::Is(true))
-      o.switch_by(fn() { host.shown.get() }, fn(m : view::View, mine : Int) -> Unit { popover_up(m, host, mine, laid) })
-    })
+  popover_host_layer(parent, host.keep, host.open, host.shown, host.closing, fn(m, current, laid) {
+    popover_up(m, host, current, laid)
   })
 }
 
@@ -234,15 +275,14 @@ fn popover_most_w(room : (Double, Double, Double, Double)) -> Double {
 }
 
 ///| The popover of `host` built in `m`, kept in its layer's room (`laid`, followed).
-fn popover_up(m : view::View, host : PopoverHost, mine : Int, laid : () -> (Double, Double, Double, Double)) -> Unit {
+fn popover_up(m : view::View, host : PopoverHost, current : () -> Bool, laid : () -> (Double, Double, Double, Double)) -> Unit {
   let wide = host.width.v
   let card_w = fn() {
     let most = popover_most_w(laid())
     if most > 0.0 && most < wide { most } else { wide }
   }
   let body = host.body.v
-  let current = fn() { signals::untracked(fn() { host.shown.get() }) == mine }
-  let close = popover_layer(m, signals::untracked(card_w), host.keep, current, host.from.v, fn() { host.open.set(false) }, morph_radius=mobile_tokens::popover_r, yield_trigger=false, fn(fade : PopoverFade) {
+  let close = popover_layer(m, signals::untracked(card_w), host.keep, current, host.from.v, fn() { host.keep.closed(host.open, host.closing) }, morph_radius=mobile_tokens::popover_r, yield_trigger=false, fn(fade : PopoverFade) {
     OverlayFocus::First(popover_anchored(m, host.from.v, host.label.v, card_w, view::Side::Bottom, mobile_tokens::popover_r, fade, room=laid, fn(card) {
       let _ = card.max_height(view::Live::By(fn() { Some(base_float_most_h(card, laid().3, mobile_tokens::popover_edge)) }))
       // (a row in it stands on the card's own `popover_pad`, never in twice)
@@ -309,8 +349,12 @@ fn popover_layer(
     _ => menu_come(fade.k, fade.shown, m, reach, faded)
   }
   let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
+  let finish = fn() {
+    pending.v = None
+    if current() { closed() }
+  }
   let close = fn() {
-    if pending.v is Some(_) {
+    if !current() || pending.v is Some(_) {
       return
     }
     closing.set(true)
@@ -318,14 +362,7 @@ fn popover_layer(
     if gone {
       fade.lost.set(true)
     }
-    let finish = fn() {
-      pending.v = None
-      if current() {
-        keep.going.v = None
-        keep.morph.clear()
-        closed()
-      }
-    }
+
     match morph {
       Some(gm) if gm.active => {
         pending.v = Some(gm.close(m, finish, keep=keep.morph, lost=gone))
@@ -336,26 +373,21 @@ fn popover_layer(
         pending.v = Some(m.at_moment(fade.shown.end(), finish))
       }
     }
+    keep.owner.finish.v = Some(fn() {
+      popover_cancel_close(pending)
+      finish()
+    })
   }
   // (let go of: its deadline and ways stopped; its ways kept only for a newer showing going on from them)
   let _ = m.owns(fn() {
-    match pending.v {
-      Some(stop) => {
-        pending.v = None
-        stop()
-      }
-      None => ()
-    }
+    popover_cancel_close(pending)
     fade.k.stop()
     fade.shown.stop()
     match morph {
       Some(gm) => gm.stop()
       None => ()
     }
-    if current() {
-      keep.going.v = None
-      keep.morph.clear()
-    }
+    finish()
   })
   let _ = m.over(view::Live::Is(true)).takes_back(close)
   // (a press anywhere outside the card closes it and reaches nothing under it)

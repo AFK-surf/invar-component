@@ -1,0 +1,352 @@
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| A host's public operations, with its layer made where the test mounts it.
+struct OverlayReleaseCase {
+  name : String
+  layer : (view::View) -> Unit
+  show : (view::View) -> Unit
+  close : () -> Unit
+  is_open : () -> Bool
+  untethered : Bool
+  animated : Bool
+}
+
+///| Open, release the layer at a chosen point, and try the same host again. Keep all failures for the table.
+fn overlay_release_test_run(cases : Array[OverlayReleaseCase], remount~ : Bool) -> Unit {
+  let selected : signals::Ref[Int] = signals::ref_new(0)
+  let anchor : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let first = signals::signal(false)
+  let second = signals::signal(false)
+  let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root : view::View) {
+    mobile_tokens::provide_platform(root, mobile_tokens::MobilePlatform::Ios)
+    mobile_tokens::provide_safe_area(root, 59.0, 34.0)
+    anchor.v = Some(Button(root, label=fn() { "Options" }, on_press=fn() { () }))
+    root.show(fn() { first.get() }, fn(parent) { (cases[selected.v].layer)(parent) }, at_once=true)
+    root.show(fn() { second.get() }, fn(parent) { (cases[selected.v].layer)(parent) }, at_once=true)
+  })
+  guard anchor.v is Some(trigger) else { abort("overlay trigger did not mount") }
+  let failures : Array[String] = []
+  let frame = fn() { let _ = t.frame(ms=1000.0 / 120.0); () }
+  let settled = fn() {
+    let _ = t.frame(ms=1000.0)
+    let _ = t.frame(ms=1000.0)
+  }
+  for i, c in cases {
+    selected.v = i
+    let open = fn() { signals::untracked(c.is_open) }
+    let check = fn(at : String, up : Bool) {
+      if open() != up { failures.push(c.name + ": " + at) }
+    }
+    if !remount {
+      for exit_at in [0, 1, 3, 6, -1] {
+        first.set(true)
+        frame()
+        (c.show)(trigger)
+        if exit_at < 0 { frame(); frame() } else { settled() }
+        check("open before close", true)
+        (c.close)()
+        for _ in 0..<exit_at { frame() }
+        first.set(false)
+        frame()
+        check("released on exit at \{exit_at}", false)
+        first.set(true)
+        settled()
+        check("remounted after closing at \{exit_at}", false)
+        (c.close)()
+        settled()
+        (c.show)(trigger)
+        settled()
+        check("opens again after exit at \{exit_at}", true)
+        (c.close)()
+        settled()
+        check("closes again after exit at \{exit_at}", false)
+        first.set(false)
+        frame()
+      }
+    }
+    if remount {
+      for overlap in [false, true] {
+        first.set(true)
+        frame()
+        (c.show)(trigger)
+        settled()
+        if overlap {
+          second.set(true)
+          frame()
+        }
+        first.set(false)
+        frame()
+        let stays_open = overlap || c.untethered
+        check("old layer released, overlap=\{overlap}", stays_open)
+        if !overlap {
+          second.set(true)
+          settled()
+          check("new layer mounted after release", stays_open)
+        }
+        (c.close)()
+        if stays_open && c.animated { check("replacement starts its exit", true) }
+        settled()
+        check("replacement closes", false)
+        (c.show)(trigger)
+        settled()
+        check("replacement reopens", true)
+        (c.close)()
+        settled()
+        second.set(false)
+        frame()
+      }
+    }
+  }
+  t.dispose()
+  debug_assert(failures.length() == 0, failures.join("; "))
+}
+
+///| The hosts sharing the floating dialog presentation.
+fn overlay_release_test_dialogs() -> Array[OverlayReleaseCase] {
+  let dialog = DialogHost::new()
+  let alert = AlertHost::new()
+  let color = ColorPickerHost::new()
+  let options = OptionFormHost::new()
+  let reactions = ReactionPickerHost::new()
+  [
+    OverlayReleaseCase::{
+      name: "DialogHost", layer: fn(v) { let _ = ConfirmationDialog(v, host=dialog) },
+      show: fn(_) { dialog.show(title=fn() { "Remove file?" }, actions=fn() { [] }) },
+      close: fn() { dialog.close() }, is_open: fn() { dialog.is_open() }, untethered: true, animated: true,
+    },
+    OverlayReleaseCase::{
+      name: "AlertHost", layer: fn(v) { let _ = Alert(v, host=alert) },
+      show: fn(_) { alert.show(title=fn() { "Remove file?" }, actions=fn() { [AlertAction::new("Cancel", on_press=fn() { () }, style=AlertCancel)] }) },
+      close: fn() { alert.close() }, is_open: fn() { alert.is_open() }, untethered: true, animated: true,
+    },
+    OverlayReleaseCase::{
+      name: "ColorPickerHost", layer: fn(v) { let _ = ColorPicker(v, host=color) },
+      show: fn(_) { color.show(color=mobile_tokens::Theme::light().accent, on_change=fn(_) { () }) },
+      close: fn() { color.close() }, is_open: fn() { color.is_open() }, untethered: true, animated: true,
+    },
+    OverlayReleaseCase::{
+      name: "OptionFormHost", layer: fn(v) { let _ = OptionFormCard(v, host=options) },
+      show: fn(_) { options.show(on_add=fn(_, _) { () }) },
+      close: fn() { options.close() }, is_open: fn() { options.is_open() }, untethered: true, animated: true,
+    },
+    OverlayReleaseCase::{
+      name: "ReactionPickerHost",
+      layer: fn(v) { let _ = ReactionPicker(v, host=reactions, frequent=fn() { [] }, emojis=fn() { [] }) },
+      show: fn(_) { reactions.show(on_pick=fn(_) { () }) },
+      close: fn() { reactions.close() }, is_open: fn() { reactions.is_open() }, untethered: true, animated: true,
+    },
+  ]
+}
+
+test "overlay release: the five mobile dialog hosts settle when their layer goes away" {
+  overlay_release_test_run(overlay_release_test_dialogs(), remount=false)
+}
+
+test "overlay release: mobile dialog hosts keep the replacement layer" {
+  overlay_release_test_run(overlay_release_test_dialogs(), remount=true)
+}
+
+///| The application-owned surfaces and the hosts for a particular control.
+fn overlay_release_test_surfaces() -> Array[OverlayReleaseCase] {
+  let question = QuestionHost::new()
+  let field = ui::Field::new()
+  let sheet = SheetHost::new()
+  let tray = TrayHost::new()
+  let inspector = InspectorHost::new()
+  let dock = DockWindowHost::new()
+  let viewer = ImageViewerHost::new()
+  let drawer = DrawerHost::new()
+  let plugins = PluginHost::new()
+  let toast = ToastHost::new()
+  let anchors = ComposerAnchors::new()
+  let menu = MenuHost::new()
+  let stacked = StackedMenuHost::new()
+  let popover = PopoverHost::new()
+  let edit = EditMenuHost::new()
+  let attach = AttachHost::new()
+  let body = fn(v : view::View) { let _ = Label(v, text=fn() { "Details" }) }
+  [
+    OverlayReleaseCase::{
+      name: "QuestionHost", layer: fn(v) { let _ = QuestionCard(v, host=question, field~, on_done=fn(_) { () }) },
+      show: fn(_) { question.ask(fn() { [Question::new("Continue?", options=["Yes"])] }) },
+      close: fn() { question.close() }, is_open: fn() { question.is_open() }, untethered: true, animated: true,
+    },
+    OverlayReleaseCase::{
+      name: "SheetHost", layer: fn(v) { let _ = Sheet(v, host=sheet, content=body) },
+      show: fn(_) { sheet.open() }, close: fn() { sheet.close() }, is_open: fn() { sheet.is_open() }, untethered: true, animated: true,
+    },
+    OverlayReleaseCase::{
+      name: "TrayHost", layer: fn(v) { let _ = MorphTray(v, host=tray) },
+      show: fn(_) { tray.open(TrayStep::new("details", said=fn() { "Details" }, build=fn(v, _) { body(v) })) },
+      close: fn() { tray.close() }, is_open: fn() { tray.is_open() }, untethered: true, animated: true,
+    },
+    OverlayReleaseCase::{
+      name: "InspectorHost", layer: fn(v) { let _ = InspectorCard(v, host=inspector) },
+      show: fn(_) { inspector.open() }, close: fn() { inspector.close() }, is_open: fn() { inspector.is_open() }, untethered: true, animated: true,
+    },
+    OverlayReleaseCase::{
+      name: "DockWindowHost", layer: fn(v) { let _ = DockWindow(v, host=dock, title=fn() { "Details" }, content=body) },
+      show: fn(_) { dock.open() }, close: fn() { dock.close() }, is_open: fn() { dock.is_open() }, untethered: true, animated: true,
+    },
+    OverlayReleaseCase::{
+      name: "ImageViewerHost", layer: fn(v) { let _ = ImageViewer(v, host=viewer, source=fn() { "" }, aspect=fn() { 1.0 }, label=fn() { "Photo" }) },
+      show: fn(_) { viewer.open() }, close: fn() { viewer.close() }, is_open: fn() { viewer.is_open() }, untethered: false, animated: true,
+    },
+    OverlayReleaseCase::{
+      name: "DrawerHost", layer: fn(v) { let _ = ComposerDrawer(v, host=drawer) },
+      show: fn(_) { drawer.open(DrawerPane::new("details", said=fn() { "Details" }, build=fn(v, _) { body(v) })) },
+      close: fn() { drawer.close() }, is_open: fn() { drawer.is_open() }, untethered: true, animated: false,
+    },
+    OverlayReleaseCase::{
+      name: "PluginHost", layer: fn(v) { let _ = ComposerPluginPopover(v, host=plugins, items=fn() { [] }, anchors~, on_pick=fn(_) { () }, on_settings=fn() { () }) },
+      show: fn(_) { plugins.open() }, close: fn() { plugins.close() }, is_open: fn() { plugins.is_open() }, untethered: true, animated: false,
+    },
+    OverlayReleaseCase::{
+      name: "ToastHost", layer: fn(v) { let _ = ToastOverlay(v, host=toast) },
+      show: fn(_) { toast.show(ToastKind::Note, fn() { "Saved" }, ms=1000000.0) }, close: fn() { toast.hide() }, is_open: fn() { toast.is_up() }, untethered: true, animated: false,
+    },
+    OverlayReleaseCase::{
+      name: "MenuHost", layer: fn(v) { let _ = ContextMenu(v, host=menu) },
+      show: fn(anchor) { menu.show(anchor, fn() { [MenuItem::new("Copy", on_press=fn() { () })] }) },
+      close: fn() { menu.close() }, is_open: fn() { menu.is_open() }, untethered: false, animated: true,
+    },
+    OverlayReleaseCase::{
+      name: "StackedMenuHost", layer: fn(v) { let _ = StackedMenu(v, host=stacked) },
+      show: fn(anchor) { stacked.open(anchor, fn() { [StackedMenuItem::leaf("Copy", on_press=fn() { () })] }) },
+      close: fn() { stacked.close() }, is_open: fn() { stacked.is_open() }, untethered: false, animated: true,
+    },
+    OverlayReleaseCase::{
+      name: "PopoverHost", layer: fn(v) { let _ = Popover(v, host=popover) },
+      show: fn(anchor) { popover.show(from=anchor, label=fn() { "Details" }, content=body) },
+      close: fn() { popover.close() }, is_open: fn() { popover.is_open() }, untethered: false, animated: true,
+    },
+    OverlayReleaseCase::{
+      name: "EditMenuHost", layer: fn(v) { let _ = EditMenu(v, host=edit) },
+      show: fn(anchor) { edit.show(from=anchor, actions=fn() { [EditAction::new("Copy", on_press=fn() { () })] }) },
+      close: fn() { edit.close() }, is_open: fn() { edit.is_open() }, untethered: false, animated: true,
+    },
+    OverlayReleaseCase::{
+      name: "AttachHost", layer: fn(v) {
+        let _ = ComposerAttachFlow(v, host=attach, anchors~, photos=fn() { [] }, on_attach=fn(_) { () },
+          on_take=fn() { AttachPhoto::new("photo", "Photo", tint=mobile_tokens::Theme::light().accent) },
+          on_files=fn() { () }, on_plugins=fn() { () }, on_all=fn() { () })
+      },
+      show: fn(_) { attach.open() }, close: fn() { attach.close() }, is_open: fn() { attach.is_up() }, untethered: true, animated: true,
+    },
+  ]
+}
+
+test "overlay release: mobile surfaces settle when their layer goes away" {
+  overlay_release_test_run(overlay_release_test_surfaces(), remount=false)
+}
+
+test "overlay release: mobile surfaces preserve their replacement layer" {
+  overlay_release_test_run(overlay_release_test_surfaces(), remount=true)
+}
+
+test "overlay release: removing a closing sheet settles its on_closed exactly once" {
+  let host = SheetHost::new()
+  let first = signals::signal(true)
+  let second = signals::signal(false)
+  let closed = signals::ref_new(0)
+  let layer = fn(v : view::View) {
+    let _ = Sheet(v, host~, on_closed=fn() { closed.v = closed.v + 1 }, content=fn(body) {
+      let _ = Label(body, text=fn() { "Details" })
+    })
+  }
+  let t = ui::Tester::tree(w=393.0, h=852.0, fn(root) {
+    root.show(fn() { first.get() }, layer, at_once=true)
+    root.show(fn() { second.get() }, layer, at_once=true)
+  })
+  for overlap in [false, true] {
+    let before = closed.v
+    first.set(true)
+    let _ = t.frame()
+    host.open()
+    let _ = t.frame(ms=1000.0)
+    host.close()
+    debug_assert(signals::untracked(fn() { host.is_open() }) && closed.v == before, "close is still pending")
+    if overlap {
+      second.set(true)
+      let _ = t.frame()
+    }
+    first.set(false)
+    let _ = t.frame(ms=1000.0)
+    let _ = t.frame(ms=1000.0)
+    debug_assert(!signals::untracked(fn() { host.is_open() }) && closed.v == before + 1, "closed once on release")
+    second.set(false)
+    let _ = t.frame(ms=1000.0)
+    debug_assert(closed.v == before + 1, "disposing the replacement cannot close the same sheet twice")
+  }
+  t.dispose()
+}
+
+test "overlay release: a dialog answer that removes the page is still told once" {
+  let host = DialogHost::new()
+  let mounted = signals::signal(true)
+  let answers = signals::ref_new(0)
+  let t = ui::Tester::tree(w=393.0, h=852.0, fn(root) {
+    root.show(fn() { mounted.get() }, fn(v) { let _ = ConfirmationDialog(v, host~) }, at_once=true)
+  })
+  host.show(title=fn() { "Remove file?" }, actions=fn() { [
+    DialogAction::new("Remove", on_press=fn() { answers.v = answers.v + 1; mounted.set(false) }),
+  ] })
+  let _ = t.frame(ms=1000.0)
+  let _ = t.frame(ms=1000.0)
+  t.click(view::Role::Button, label="Remove")
+  let _ = t.frame(ms=1000.0)
+  debug_assert(answers.v == 1 && !signals::untracked(fn() { host.is_open() }), "the answer took away its page and closed the host")
+  mounted.set(true)
+  let _ = t.frame(ms=1000.0)
+  debug_assert(answers.v == 1 && t.all(view::Role::Dialog).length() == 0, "remount did not replay the answer or show the card")
+  t.dispose()
+}
+
+test "overlay release: an ahead-built sheet keeps closing after its first use" {
+  let host = SheetHost::new()
+  let newer = signals::signal(false)
+  let closed = signals::ref_new(0)
+  let content = fn(v : view::View) { let _ = Label(v, text=fn() { "Details" }) }
+  let t = ui::Tester::tree(w=393.0, h=852.0, fn(root) {
+    let _ = Sheet(root, host~, content~, ahead=true, on_closed=fn() { closed.v = closed.v + 1 })
+    root.show(fn() { newer.get() }, fn(v) { let _ = Sheet(v, host~, content~) }, at_once=true)
+  })
+  host.open()
+  let _ = t.frame(ms=1000.0)
+  host.close()
+  let _ = t.frame(ms=1000.0)
+  debug_assert(closed.v == 1, "first close completed")
+  host.open()
+  let _ = t.frame(ms=1000.0)
+  host.close()
+  newer.set(true)
+  let _ = t.frame()
+  let _ = t.frame(ms=1000.0)
+  debug_assert(closed.v == 2 && !signals::untracked(fn() { host.is_open() }), "the replacement settles the second close")
+  t.dispose()
+}
+
+test "overlay release: a menu choice can remove its layer and is told once" {
+  let host = MenuHost::new()
+  let show = signals::signal(true)
+  let chosen = signals::ref_new(0)
+  let trigger : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = ui::Tester::tree(w=393.0, h=852.0, fn(root) {
+    trigger.v = Some(Button(root, label=fn() { "Options" }, on_press=fn() { () }))
+    root.show(fn() { show.get() }, fn(v) { let _ = ContextMenu(v, host~) }, at_once=true)
+  })
+  guard trigger.v is Some(anchor) else { abort("menu trigger did not mount") }
+  host.show(anchor, fn() { [MenuItem::new("Copy", on_press=fn() { chosen.v = chosen.v + 1; show.set(false) })] })
+  let _ = t.frame(ms=1000.0)
+  let _ = t.frame(ms=1000.0)
+  t.click(view::Role::MenuItem, label="Copy")
+  let _ = t.frame()
+  debug_assert(chosen.v == 1 && !signals::untracked(fn() { host.is_open() }), "the menu released its choice once")
+  show.set(true)
+  let _ = t.frame(ms=1000.0)
+  debug_assert(chosen.v == 1 && t.all(view::Role::MenuItem).length() == 0, "remount did not repeat the choice")
+  t.dispose()
+}

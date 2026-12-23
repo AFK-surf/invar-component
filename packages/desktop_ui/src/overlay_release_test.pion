@@ -1,0 +1,218 @@
+import "signals"
+import "ui"
+import "view"
+
+///| A host's public operations, with its layer made where the test mounts it.
+struct OverlayReleaseCase {
+  name : String
+  layer : (view::View, view::View) -> Unit
+  show : (view::View) -> Unit
+  close : () -> Unit
+  is_open : () -> Bool
+  untethered : Bool
+  animated : Bool
+}
+
+///| Open, release the layer at a chosen point, and try the same host again. Keep all failures for the table.
+fn overlay_release_test_run(cases : Array[OverlayReleaseCase], remount~ : Bool) -> Unit {
+  let selected : signals::Ref[Int] = signals::ref_new(0)
+  let anchor : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let first = signals::signal(false)
+  let second = signals::signal(false)
+  let t = ui::Tester::tree(w=920.0, h=720.0, fn(root : view::View) {
+    let trigger = Button(root, label=fn() { "Options" }, on_press=fn() { () })
+    anchor.v = Some(trigger)
+    root.show(fn() { first.get() }, fn(parent) { (cases[selected.v].layer)(parent, trigger) }, at_once=true)
+    root.show(fn() { second.get() }, fn(parent) { (cases[selected.v].layer)(parent, trigger) }, at_once=true)
+  })
+  guard anchor.v is Some(trigger) else { abort("overlay trigger did not mount") }
+  let failures : Array[String] = []
+  let frame = fn() { let _ = t.frame(ms=1000.0 / 120.0); () }
+  let settled = fn() {
+    let _ = t.frame(ms=1000.0)
+    let _ = t.frame(ms=1000.0)
+  }
+  for i, c in cases {
+    selected.v = i
+    let open = fn() { signals::untracked(c.is_open) }
+    let check = fn(at : String, up : Bool) {
+      if open() != up { failures.push(c.name + ": " + at) }
+    }
+    if !remount {
+      for exit_at in [0, 1, 3, 6, -1] {
+        first.set(true)
+        frame()
+        (c.show)(trigger)
+        if exit_at < 0 { frame(); frame() } else { settled() }
+        check("open before close", true)
+        (c.close)()
+        for _ in 0..<exit_at { frame() }
+        first.set(false)
+        frame()
+        check("released on exit at \{exit_at}", false)
+        first.set(true)
+        settled()
+        check("remounted after closing at \{exit_at}", false)
+        (c.close)()
+        settled()
+        (c.show)(trigger)
+        settled()
+        check("opens again after exit at \{exit_at}", true)
+        (c.close)()
+        settled()
+        check("closes again after exit at \{exit_at}", false)
+        first.set(false)
+        frame()
+      }
+    }
+    if remount {
+      for overlap in [false, true] {
+        first.set(true)
+        frame()
+        (c.show)(trigger)
+        settled()
+        if overlap {
+          second.set(true)
+          frame()
+        }
+        first.set(false)
+        frame()
+        let stays_open = overlap || c.untethered
+        check("old layer released, overlap=\{overlap}", stays_open)
+        if !overlap {
+          second.set(true)
+          settled()
+          check("new layer mounted after release", stays_open)
+        }
+        (c.close)()
+        if stays_open && c.animated { check("replacement starts its exit", true) }
+        settled()
+        check("replacement closes", false)
+        (c.show)(trigger)
+        settled()
+        check("replacement reopens", true)
+        (c.close)()
+        settled()
+        second.set(false)
+        frame()
+      }
+    }
+  }
+  t.dispose()
+  debug_assert(failures.length() == 0, failures.join("; "))
+}
+
+///| The desktop floating hosts, including their shared menu card and toasts.
+fn overlay_release_test_desktop(on_cancel~ : () -> Unit = fn() { () }) -> Array[OverlayReleaseCase] {
+  let dialog = DialogHost::new()
+  let alert = AlertDialogHost::new()
+  let share = ShareDialogHost::new()
+  let sheet = SheetHost::new()
+  let drawer = DrawerHost::new()
+  let tray = TrayHost::new()
+  let menu = MenuCard::new()
+  let toasts = SonnerHost::new()
+  let title = fn() { "Details" }
+  let body = fn(v : view::View) { let _ = Label(v, text=title) }
+  [
+    OverlayReleaseCase::{
+      name: "DialogHost", layer: fn(v, _) { let _ = Dialog(v, host=dialog) },
+      show: fn(_) { dialog.show(title~, actions=[]) }, close: fn() { dialog.close() },
+      is_open: fn() { dialog.is_open() }, untethered: false, animated: true,
+    },
+    OverlayReleaseCase::{
+      name: "AlertDialogHost", layer: fn(v, _) { let _ = AlertDialog(v, host=alert) },
+      show: fn(_) { alert.show(title~, confirm_label=fn() { "Continue" }, on_confirm=fn() { () }, on_cancel~) },
+      close: fn() { alert.close() }, is_open: fn() { alert.is_open() }, untethered: false, animated: true,
+    },
+    OverlayReleaseCase::{
+      name: "ShareDialogHost", layer: fn(v, _) { let _ = ShareDialog(v, host=share) },
+      show: fn(_) { share.show(title=title, link=fn() { "https://example.com" }) }, close: fn() { share.close() },
+      is_open: fn() { share.is_open() }, untethered: false, animated: true,
+    },
+    OverlayReleaseCase::{
+      name: "SheetHost", layer: fn(v, _) { let _ = Sheet(v, host=sheet, title~, children=body) },
+      show: fn(_) { sheet.open() }, close: fn() { sheet.close() },
+      is_open: fn() { sheet.is_open() }, untethered: false, animated: true,
+    },
+    OverlayReleaseCase::{
+      name: "DrawerHost", layer: fn(v, _) { let _ = Drawer(v, host=drawer, title~, children=body) },
+      show: fn(_) { drawer.open() }, close: fn() { drawer.close() },
+      is_open: fn() { drawer.is_open() }, untethered: false, animated: true,
+    },
+    OverlayReleaseCase::{
+      name: "TrayHost", layer: fn(v, _) { let _ = MorphTray(v, host=tray) },
+      show: fn(_) { tray.open(TrayStep::new("details", title~, build=fn(v, _) { body(v) })) }, close: fn() { tray.close() },
+      is_open: fn() { tray.is_open() }, untethered: false, animated: true,
+    },
+    OverlayReleaseCase::{
+      name: "MenuCard", layer: fn(v, trigger) {
+        menu_card(v, menu, place=fn() { MenuPlace::under(trigger) }, holds=fn() { true }, rows=fn(row, _) { body(row) })
+      },
+      show: fn(_) { menu.show() }, close: fn() { menu.close() },
+      is_open: fn() { menu.is_drawn() }, untethered: true, animated: true,
+    },
+    OverlayReleaseCase::{
+      name: "SonnerHost", layer: fn(v, _) { let _ = Sonner(v, host=toasts) },
+      show: fn(_) { let _ = toasts.show(title, ms=1000000.0, id="details") }, close: fn() { toasts.dismiss_all() },
+      is_open: fn() { toasts.all().length() > 0 }, untethered: true, animated: false,
+    },
+  ]
+}
+
+test "overlay release: desktop layers are closed when released on their way out" {
+  overlay_release_test_run(overlay_release_test_desktop(), remount=false)
+}
+
+test "overlay release: desktop hosts keep a mounted replacement" {
+  overlay_release_test_run(overlay_release_test_desktop(), remount=true)
+}
+
+test "overlay release: closing while a desktop card hands off reaches the host" {
+  let cancelled = signals::ref_new(0)
+  let cases = overlay_release_test_desktop(on_cancel=fn() { cancelled.v = cancelled.v + 1 })
+  let selected = signals::ref_new(0)
+  let first = signals::signal(false)
+  let replacement = signals::signal(false)
+  let anchor = signals::ref_new(None)
+  let t = ui::Tester::tree(w=920.0, h=720.0, fn(root : view::View) {
+    let trigger = Button(root, label=fn() { "Options" }, on_press=fn() { () })
+    anchor.v = Some(trigger)
+    root.show(fn() { first.get() }, at_once=true, fn(layer : view::View) {
+      (cases[selected.v].layer)(layer, trigger)
+    })
+    root.show(fn() { replacement.get() }, at_once=true, fn(layer : view::View) {
+      let c = cases[selected.v]
+      (c.layer)(layer, trigger)
+      (c.close)()
+    })
+  })
+  guard anchor.v is Some(trigger) else { abort("overlay trigger did not mount") }
+  let settled = fn() {
+    let _ = t.frame(ms=1000.0)
+    let _ = t.frame(ms=1000.0)
+  }
+  let failures : Array[String] = []
+  for i in 0..<6 {
+    selected.v = i
+    cancelled.v = 0
+    let c = cases[i]
+    first.set(true)
+    settled()
+    (c.show)(trigger)
+    settled()
+    replacement.set(true)
+    settled()
+    if signals::untracked(c.is_open) { failures.push(c.name) }
+    if c.name == "AlertDialogHost" {
+      (c.close)()
+      settled()
+      if cancelled.v != 1 { failures.push("AlertDialogHost cancelled \{cancelled.v} times") }
+    }
+    first.set(false)
+    replacement.set(false)
+    settled()
+  }
+  t.dispose()
+  debug_assert(failures.length() == 0, failures.join("; "))
+}

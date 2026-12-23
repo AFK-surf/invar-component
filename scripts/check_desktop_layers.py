@@ -214,6 +214,22 @@ def read_stripped(path, keep_strings=False):
         return strip_pion_source(f.read(), keep_strings=keep_strings)
 
 
+def overlay_release_rows(root, source, extra=()):
+    """Every public overlay host's open state has a release regression row."""
+    test = os.path.join(root, source, "overlay_release_test.pion")
+    rows = set(re.findall(r'\bname\s*:\s*"([A-Za-z]+)"', read_stripped(test, keep_strings=True))) if os.path.isfile(test) else set()
+    open_state = re.compile(r"\bpub fn ([A-Za-z]*Host)::(?:is_open|is_up)\s*\(")
+    faults = []
+    for _name, rel, path in sources(source, root=root):
+        code = read_stripped(path)
+        for host in sorted(set(open_state.findall(code)) - rows):
+            faults.append(f"[OVERLAY_RELEASE_ROW] {rel}: {host} needs a row in overlay_release_test.pion")
+    for host, file in extra:
+        if os.path.isfile(os.path.join(root, source, file)) and host not in rows:
+            faults.append(f"[OVERLAY_RELEASE_ROW] {source}/{file}: {host} needs a row in overlay_release_test.pion")
+    return faults
+
+
 def code_lines(path):
     for line in read_stripped(path).splitlines():
         if line.strip():
