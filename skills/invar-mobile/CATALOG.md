@@ -118,7 +118,7 @@ Disclosure, stacked menu and branch list chevrons, the floating action button, t
 
 | Component | Call (required~; optional) | Use it for | Not for |
 |---|---|---|---|
-| **Disclosure Group** 展开分组<br>`disclosure_group.pion` | `DisclosureGroup(title~, open~, on_toggle~, children~; disabled)` | A few settings that belong with their screen, opened and closed in place. | Hierarchy: going deeper is a push. |
+| **Disclosure Group** 展开分组<br>`disclosure_group.pion` | `DisclosureGroup(title~, open~, on_toggle~, children~; disabled, wrap_title)` | A few settings that belong with their screen, opened and closed in place. | Hierarchy: going deeper is a push. |
 | **List Row** 列表行<br>`list.pion` | `ListRow(title~; subtitle, icon, icon_ink, leading, trailing, on_press, disabled, …)`<br>with `GroupHeader`, `GroupRule` | A flat row on the canvas: title, optional second line, a leading glyph or slot, a trailing slot. 48 / 64 tall. | A row in a grey group (`WellRow`); a settings row with a known end (`NavRow`, `ToggleRow`, `MenuRow`, …). |
 | **Navigation Row** 导航行<br>`list.pion` | `NavRow(title~, on_push~; value, icon, icon_ink, disabled, title_mark)`<br>with `PushRow`, `MenuRow`, `LinkRow`, `ValueRow`, `ToggleRow`, `SettingRow`, `CheckRow`, `RadioRow`, `DestructiveRow` | A settings row whose end mark says what a press does: `›` pushes, `⌃⌄` a menu, `↗` leaves, a tick chooses, red destroys. | An end mark that does not match the press (a `›` that opens a sheet). |
 | **People List** 成员列表<br>`people_list.pion` | `PeopleList(person~, total~, scroll~, top~, foot~; detail, on_press)`<br>with `Participant` | Everyone an `AvatarStack` stands for, a row each, on a pushed page. | In a sheet. |
