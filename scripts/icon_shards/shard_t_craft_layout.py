@@ -6,7 +6,7 @@ Rows of siblings are one drawing and its mirrors. Bars that are lined up on an e
 """
 from math import acos, cos, degrees, radians, sin, sqrt
 
-from icon_bodies import FRAME, open_frame, play_mark, plus
+from icon_bodies import FIELD, FRAME, open_frame, play_mark, plus
 from icon_cut import apart, bar, box, common, cut, disc, ease, grow, mirror, pen, plates, poly, rail, round_, shell, turn
 from icon_geom import arrowhead, belt, chain, circle_arc, circle_circle_intersect, fillet_chain, line, polar, spin
 from icon_parts import bead, behind, bend, drop, ring_, steady, wall
@@ -186,7 +186,7 @@ def layout(add):
         ('B', 0, 9, [(1, 6), (15, 6), (15, 14), (1, 14)]))
     # A label, its field and the button that sends it. The button stands at the right, or it is a line of help.
     # In the solid a word stands in the field, or it is one more bar.
-    label, field = pen((1.75, 1.75), (6.25, 1.75)), ('B', 0, 8, [(1, 4), (15, 4), (15, 10), (1, 10)])
+    label, field = *FIELD.rest, FIELD.wall()
     send = steady(1, box(8.5, 11.5, 15, 14.75, 1.25))
     add('form', 'square', label, field, *send, pivots=[(8, 8), (11.75, 13.125)], solid=(label, field, ('G', 0, 0, [(4.25, 7), (7.25, 7)]), *send))
     # Head and side are a line each and the page is a frame. Three frames were `tiles` again, and with its side at the left it was a number.

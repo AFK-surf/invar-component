@@ -1,11 +1,11 @@
 """What reaches one and what one answers: calendars, letters, bells and clocks with their marks, then bubbles, calls and replies."""
 from math import asin, degrees, radians, sqrt
 
-from icon_bodies import (BUBBLE_SHELL, CHAT, CORNER, arrow, bang, calendar, cross, dot, hours, minus, open_frame, plus, seat,
+from icon_bodies import (BUBBLE_SHELL, CHAT, CORNER, SEAL, arrow, bang, calendar, cross, dot, hours, minus, open_frame, plus, seat,
                          sparkle, tick)
 from icon_cut import (PEN, apart, area, bar, box, cut, disc, ease, grow, join, pen, plates, poly, rail, rails, ribbon, round_,
                       shell, solid)
-from icon_geom import arrowhead, belt, chain, circle_arc, fillet_chain, line, polar, valley
+from icon_geom import arrowhead, belt, chain, circle_arc, fillet_chain, line, polar
 from icon_parts import star, steady, yielding
 from icon_quality import HOLDS
 from icon_shards.shard_b_agent_state_comm import CLAPPER, handset
@@ -115,12 +115,7 @@ def dates(add):
     lip = fillet_chain([(2.5, 9.25), (5, 9.25), (6.25, 10.75), (9.75, 10.75), (11, 9.25), (13.5, 9.25)], [0, 1.5, 1.25, 1.25, 1.5, 0])
     add('inboxes', 'square', tray, ('T', 0, 0, lip), behind, solid=(tray, ('Q', 0, 0, lip), behind))
 
-    # A cleft and not a lobe at each of the four sides, where a ring is straight, and as deep as the pen allows: so it is no `check-circle`
-    # at 12 px.
-    lobes = [(*polar(8, 8, 5.5, a-22.5), 1.75) for a in range(-90, 270, 45)]
-    clefts = [(*valley(a[:2], 1.75, b[:2], 1.75, 2.5, -1), -2.5) for a, b in zip(lobes, lobes[1:]+lobes[:1])]
-    add('badge-check', 'disc', ('V', 0, 0, belt(*[wheel for pair in zip(lobes, clefts) for wheel in pair])),
-        ('G', 1, 0, [(5.375, 8.125), (7.25, 9.875), (10.375, 6.375)]))
+    add('badge-check', 'disc', SEAL.wall(), ('G', 1, 0, [(5.375, 8.125), (7.25, 9.875), (10.375, 6.375)]))
 
 
 def bubble(x0, y0, x1, y1, tail, r):

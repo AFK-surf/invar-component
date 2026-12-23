@@ -107,7 +107,7 @@ out of a body. Give no width: a width in a call is a second weight.
 | A part behind another | `behind(shape, front)` in the solid: an even slit keeps both readable |
 | Lines on a solid | `engraved(body, *lines)` |
 | One more of a family (a page, a folder, a cloud, a screen that is checked, locked, in trouble) | a `Body` of `icon_bodies.py` that `holds` a mark in its white or `yields` a corner to it, and the marks there: `tick`, `plus`, `minus`, `cross`, `bang`, `arrow`, `padlock`, `hours`, `loupe`, `play_mark`, `sparkle`. A mark has one size everywhere |
-| Something off or missing | `SLASH` behind the parts; for a drawing along that diagonal, the whole drawing and a small cross |
+| Something off or missing | `SLASH` behind the parts; for a long thing on either diagonal, the whole drawing and a small cross where it leaves room: along the strike it is lost under it, across it the two are a pair of scissors. Two things with the strike between them are a percent sign |
 | A leaning object | draw it upright, then `lean(shape)` and `leaned(part, ...)` |
 
 Look before you build:

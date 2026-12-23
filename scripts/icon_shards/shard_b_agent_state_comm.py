@@ -9,7 +9,7 @@ slash and badge in this shard has the same bones.
 import icon_geom as geo
 from math import asin, atan2, cos, degrees, pi, radians, sin, sqrt
 
-from icon_bodies import BUBBLE_SHELL, CHAT, RING, bang, envelope, person, shield_line
+from icon_bodies import BUBBLE_SHELL, CHAT, RING, bang, envelope, lock_bow, person, shield_line
 from icon_cut import SLASH, apart, bar, box, common, cut, disc, ease, grow, plates, poly, rails, ribbon, solid
 from icon_parts import bowl, yielding
 from icon_quality import HEAVIEST, HOLDS, PEN
@@ -265,9 +265,8 @@ def draw(add):
     # A slot in the body reads at 16 pt, where a keyhole fills in. The bow is one line, and open it is the same line cut short well
     # above the body: any lower and it is shut at 12 px. Turned about its foot it left a nick there and hung over.
     for name, end in (('lock', 360), ('unlock', 325)):
-        bow = geo.line((5.25, 6), (5.25, 4.5)), geo.circle_arc(8, 4.5, 2.75, 180, end)
         add(name, 'upright', ('B', 0, 10, [(2, 6), (14, 6), (14, 15), (2, 15)]), ('G', 0, 0, [(8, 9.5), (8, 11.5)]),
-            ('T', 1, 0, geo.chain(*bow, *([geo.line((10.75, 4.5), (10.75, 6))] if end == 360 else []))), pivots=[(8, 10.5), (6.5, 6)])
+            lock_bow(1, end), pivots=[(8, 10.5), (6.5, 6)])
     # Ring, shaft and two teeth, as far apart as the pen is wide twice over, or they close up into a comb at 16 pt. With one
     # it is a magnifier or a fork. The solid keeps the hole: without it, it is a paddle.
     blade = ('L', 0, 0, [(8.7, 7.3), (1.75, 14.25)]), *[('S', 0, 0, [(x, 16-x), (x+1.75, 17.75-x)]) for x in (3.5, 5.75)]

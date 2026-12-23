@@ -12,6 +12,10 @@ from icon_geom import arrowhead, chain, circle_arc, circle_circle_intersect, fil
 from icon_parts import TAU, behind, bend, cloud, curve, dome, drop, gust, moored, steady, steam
 
 
+# A cookie with a bite taken out of it.
+BISCUIT = ease(cut(disc(8, 8, 7), disc(14, 1.5, 4.5)), .5)
+
+
 def swell(y, r=3.25):
     """A line of water from side to side: a crest at y, a trough in the middle and a crest again, three equal arcs, each on the
     tangent of the last."""
@@ -286,9 +290,8 @@ def food(add):
     sag = degrees(asin(2/2.5))
     drips = [run for x in (4, 8, 12) for run in trim(circle_arc(x, 8.75, 2.5, 90+sag, 90-sag), cut(box(-20, -20, 40, 40, 0), box(3, 0, 13, 16, 0)))]
     add('cake', 'square', *shell(0, cake), *rails(0, drips), candle, *light, pivots=[(8, 11), (8, 3.75)], solid=(*plates(0, icing, tier), candle, *light))
-    biscuit = ease(cut(disc(8, 8, 7), disc(14, 1.5, 4.5)), .5)
     chips = [disc(5.25, 6.25, 1), disc(9.75, 9.25, 1), disc(6, 11, .75)]
-    add('cookie', 'disc', *shell(0, biscuit), *plates(1, *chips), solid=(*plates(0, cut(biscuit, *chips)), *plates(1)))
+    add('cookie', 'disc', *shell(0, BISCUIT), *plates(1, *chips), solid=(*plates(0, cut(BISCUIT, *chips)), *plates(1)))
     # Both are drawn with the pen. The tines stand twice the pen apart, so there is white between them at every weight.
     fork = [curve(0, fillet_chain([(1.75, 1.75), (1.75, 7), (7.75, 7), (7.75, 1.75)], [0, 3, 3, 0])), pen((4.75, 1.75), (4.75, 14.25))]
     knife = curve(1, fillet_chain([(14.25, 14.25), (14.25, 1.75), (11, 1.75), (11, 9.25), (14.25, 9.25)], [0, .25, 2.75, .5, 0]))

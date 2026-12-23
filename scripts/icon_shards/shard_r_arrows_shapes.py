@@ -5,7 +5,7 @@ from math import sqrt
 from icon_bodies import FRAME, RING, minus, open_frame, play_mark, plus
 from icon_cut import PEN, apart, box, common, cut, disc, ease, grow, pen, plates, poly, rails, round_, shell, turn
 from icon_geom import arrowhead, circle_arc, circle_circle_intersect, fillet_chain, line, polar, round_arrow, spin
-from icon_parts import CORNER_MARKS, bead, behind, bend, curve, moored, steady, yielding
+from icon_parts import CORNER_MARKS, DASHED_SQUARE, bead, behind, bend, curve, moored, steady, yielding
 
 
 def turned(angle, *parts):
@@ -113,12 +113,7 @@ def shapes(add):
     trio = poly([(8, 0), (13.25, 7.75), (2.75, 7.75)], 1), disc(4.25, 12, 3), box(8.75, 9, 14.5, 14.75, 1.5)
     add('shapes', 'square', *[r for i, t in enumerate(trio) for r in shell(i, t)], pivots=[(8, 5), (4, 12), (12, 12)],
         solid=[r for i, t in enumerate(trio) for r in plates(i, t)])
-    # The dash in the middle of each side: four corners alone are `maximize`. A corner is hardly more than its bend, so that all eight are
-    # about as long, with a gap as wide as the pen.
-    corners = [('A', 0, 11, c) for c in (
-        [(1, 3.75), (1, 1), (3.75, 1)], [(12.25, 1), (15, 1), (15, 3.75)], [(15, 12.25), (15, 15), (12.25, 15)], [(3.75, 15), (1, 15), (1, 12.25)])]
-    add('square-dashed', 'square', *corners, *[pen(*p) for p in (
-        ((6.75, 1.75), (9.25, 1.75)), ((14.25, 6.75), (14.25, 9.25)), ((6.75, 14.25), (9.25, 14.25)), ((1.75, 6.75), (1.75, 9.25)))])
+    add('square-dashed', 'square', *DASHED_SQUARE)
     # The dot is the middle of the arc, where an editor puts the handle that is pulled.
     add('corner-radius', 'square', bend([(2.25, 14.25), (2.25, 2.25), (14.25, 2.25)], [0, 7.25, 0]), bead(9.5, 9.5, 1.5, 1),
         pivots=[(8, 8), (9.5, 9.5)])

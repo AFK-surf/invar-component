@@ -6,22 +6,22 @@ from icon_cut import SLASH, bar, box, common, cut, disc, ease, grow, pen, plates
 from icon_parts import bead, behind, bend, engraved, moored, steady, yielding
 
 
-def phones(add):
-    # A phone is known by its bar at the lower end, as a bell is by its clapper. So a mark that has no room between the walls stands over
-    # the upper right, where that of `bell-plus` does, and the bar stays where it is.
-    aside = [(x-1, y) for x, y in PHONE.outline]
-    home, slot = ('G', 0, 0, [(6, 11), (8, 11)]), box(5.25, 10.25, 8.75, 11.75, .75)
+def over(add, name, mark, turn, *room, outline=tuple((x-1, y) for x, y in PHONE.outline), wide=1):
+    """A phone, or what else is known by the bar at its lower end as a bell is by its clapper. So a mark that has no room between the walls
+    stands over the upper right, where that of `bell-plus` does, and the bar stays where it is, `wide` to either side of its middle."""
+    bites, x = [seat(mark), *room], (outline[0][0]+outline[1][0])/2
+    # In the solid the bar is a hole of its own shape: as a line, so near to the bite of the lock, it runs out through the edge.
+    home, slot = ('G', 0, 0, [(x-wide, 11), (x+wide, 11)]), box(x-wide-.75, 10.25, x+wide+.75, 11.75, .75)
+    add(name, 'square', *open_frame(outline, PHONE.side, *bites), home, *mark, pivots=[(8, 8), turn],
+        solid=(*plates(0, ease(cut(poly(outline, PHONE.side/4), *[grow(b) for b in bites], slot), .5)), *mark))
 
-    def over(name, mark, turn, *room):
-        bites = [seat(mark), *room]
-        # In the solid the bar is a hole of its own shape: as a line, so near to the bite of the lock, it runs out through the edge.
-        add(name, 'square', *open_frame(aside, PHONE.side, *bites), home, *mark, pivots=[(8, 8), turn],
-            solid=(*plates(0, ease(cut(poly(aside, PHONE.side/4), *[grow(b) for b in bites], slot), .5)), *mark))
+
+def phones(add):
     # Half a unit more room than its seat, or the bold tick comes within half a unit of both ends of the wall.
-    over('smartphone-check', tick(12.25, 3.75), (12.25, 3.75), box(8.625, -2, 18, 6.875, .75))
-    over('smartphone-lock', padlock(12, 4.5), (12, 4.5))
+    over(add, 'smartphone-check', tick(12.25, 3.75), (12.25, 3.75), box(8.625, -2, 18, 6.875, .75))
+    over(add, 'smartphone-lock', padlock(12, 4.5), (12, 4.5))
     # The arrow of `phone-incoming`. The bite is half a unit larger, because the arrow goes on into the phone.
-    over('smartphone-transfer', arrow(12, 4, 135, 2.25*2**.5, 2.75), (12, 4), box(8.5, -2, 18, 7.5, .75))
+    over(add, 'smartphone-transfer', arrow(12, 4, 135, 2.25*2**.5, 2.75), (12, 4), box(8.5, -2, 18, 7.5, .75))
     # An exclamation mark is as narrow as the pen, so it has its room inside.
     PHONE.holds(add, 'smartphone-alert', *bang(4.5, 8.25, 11.25, 1))
     # Without its bar: the strike would leave a crumb of it.
@@ -151,10 +151,16 @@ def before(add, name, body, base, y, room, front, solid):
         solid=(*plates(0, ease(cut(body.shape(), grow(room)), .5)), *base, *solid))
 
 
-def locked(add, name, body, base, y):
+# A screen that is locked or unlocked: its body, what carries it, and the height of the lock.
+LOCKED = {'laptop': (LAPTOP, (pen((1.75, 13.75), (7.25, 13.75)),), 10.5),
+          'monitor': (MONITOR, (pen((4.75, 11), (4.75, 14.25)), pen((2.75, 14.25), (6.75, 14.25))), 11)}
+
+
+def locked(add, name, body, base, y, opened=False):
     """A lock is half a unit higher than the white of a screen, so it stands before the corner. Its room is as wide as the phone, and round
     about its bow."""
-    before(add, name, body, base, y, box(9, y-4.25, 18, 18, 3.25), padlock(12, y), padlock(12, y))
+    lock = padlock(12, y, opened=opened)
+    before(add, name, body, base, y, box(9, y-4.25, 18, 18, 3.25), lock, lock)
 
 
 def screens(add):
@@ -166,11 +172,10 @@ def screens(add):
     # The triangle of `video-player`, here and in the television.
     clip = lambda y: play_mark(5.75, y, 5.25, 5.5)
     MONITOR.holds(add, 'monitor-play', *plates(1, clip(6.25)))
-    keys = pen((1.75, 13.75), (7.25, 13.75)),
-    locked(add, 'laptop-lock', LAPTOP, keys, 10.5)
-    locked(add, 'monitor-lock', MONITOR, (pen((4.75, 11), (4.75, 14.25)), pen((2.75, 14.25), (6.75, 14.25))), 11)
+    for name, how in LOCKED.items():
+        locked(add, name+'-lock', *how)
     phone = box(9.5, 6.5, 15, 14.5, 1.5)   # that of `devices`
-    before(add, 'laptop-phone', LAPTOP, keys, 10, phone, shell(1, phone), plates(1, phone))
+    before(add, 'laptop-phone', LAPTOP, LOCKED['laptop'][1], 10, phone, shell(1, phone), plates(1, phone))
     # The strike comes in and goes out through the straights of the screen, far from its corners. The walls are open lines, or they would
     # end in the bend of one.
     off = 'X', 0, SLASH[2], [(2, 1.25), (13.25, 12.5)]

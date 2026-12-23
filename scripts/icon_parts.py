@@ -5,7 +5,7 @@ A part that a second drawing needs is moved here from the first. The shapes it i
 """
 from math import acos, cos, degrees, dist, hypot, pi, radians, sin, sqrt
 
-from icon_cut import (AIR, HALO, PEN, apart, bar, box, common, cut, disc, ease, grow, join, plates, poly, rail, ribbon, round_, shell, solid, trim,
+from icon_cut import (AIR, HALO, PEN, apart, bar, box, common, cut, disc, ease, grow, join, pen, plates, poly, rail, ribbon, round_, shell, solid, trim,
                       turn)
 from icon_geom import bearing, chain, circle_arc, circle_circle_intersect, circle_line_tangent, fillet_chain, four_circle_star, line, polar, spin, valley
 from icon_quality import HOLDS
@@ -13,6 +13,12 @@ from icon_quality import HOLDS
 TAU = 2*pi
 CORNER_MARKS = [('A', 0, 11, c) for c in (
     [(1, 5), (1, 1), (5, 1)], [(11, 1), (15, 1), (15, 5)], [(15, 11), (15, 15), (11, 15)], [(5, 15), (1, 15), (1, 11)])]
+
+# A frame in dashes: what is chosen, or a place that is free. There is a dash in the middle of each side: four corners alone are
+# `maximize`. A corner is hardly more than its bend, so that all eight are about as long, with a gap as wide as the pen.
+DASHED_SQUARE = (*[('A', 0, 11, c) for c in (
+    [(1, 3.75), (1, 1), (3.75, 1)], [(12.25, 1), (15, 1), (15, 3.75)], [(15, 12.25), (15, 15), (12.25, 15)], [(3.75, 15), (1, 15), (1, 12.25)])],
+    *[pen(*p) for p in (((6.75, 1.75), (9.25, 1.75)), ((14.25, 6.75), (14.25, 9.25)), ((6.75, 14.25), (9.25, 14.25)), ((1.75, 6.75), (1.75, 9.25)))])
 
 
 def wall(part, shape):

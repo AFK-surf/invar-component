@@ -67,6 +67,13 @@ from icon_shards import (
     shard_zv_animals,
     shard_zw_games_signs,
     shard_zx_farm_fruit_keys,
+    shard_zy_shields_locks,
+    shard_zz_unlocked_private,
+    shard_zza_stationery,
+    shard_zzb_hand_tools,
+    shard_zzc_kitchen,
+    shard_zzd_marks_selection,
+    shard_zze_adjustments,
 )
 
 SHARDS = (
@@ -120,6 +127,13 @@ SHARDS = (
     shard_zv_animals,
     shard_zw_games_signs,
     shard_zx_farm_fruit_keys,
+    shard_zy_shields_locks,
+    shard_zz_unlocked_private,
+    shard_zza_stationery,
+    shard_zzb_hand_tools,
+    shard_zzc_kitchen,
+    shard_zzd_marks_selection,
+    shard_zze_adjustments,
 )
 
 # Objects stand where the eye finds their middle; the generator seats them. The signs

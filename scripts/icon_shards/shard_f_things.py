@@ -16,6 +16,13 @@ from icon_parts import CORNER_MARKS, TAU, bead, bend, bowl, dome, engraved, moor
 FOOT = [(5, 14.25), (11, 14.25)]
 
 
+def foot(x, y, out, heel=1.75, long=5.25, arch=2.75):
+    """A print: ball, slight waist and heel in one outline, and one gap across it, `arch` below the middle of the ball. It leans `out`."""
+    left, right = sorted(valley((x, y), 2.25, (x, y+long), heel, 7, s) for s in (-1, 1))
+    whole = round_((x, y, 2.25), (*right, -7), (x, y+long, heel), (*left, -7))
+    return [turn(ease(common(whole, box(0, a, 16, b, 0)), .5), out, (x, y+2.5)) for a, b in ((-3, y+arch), (y+arch+1, 20))]
+
+
 def feet(*xs, y0=12.25, y1=14.25):
     return [('L', 0, 0, [(x, y0), (x, y1)]) for x in xs]
 
@@ -158,11 +165,6 @@ def health(add):
     add('skull', 'upright', *shell(0, bone), *plates(1, *sockets), pen((8, 12.75), (8, 14.25)),
         solid=(*plates(0, ease(cut(bone, *sockets, bar((8, 12), (8, 17))))), *plates(1)))
 
-    def foot(x, y, out):
-        """A print: ball, slight waist and heel in one outline, and one gap across it."""
-        left, right = sorted(valley((x, y), 2.25, (x, y+5.25), 1.75, 7, s) for s in (-1, 1))
-        whole = round_((x, y, 2.25), (*right, -7), (x, y+5.25, 1.75), (*left, -7))
-        return [turn(ease(common(whole, box(0, a, 16, b, 0)), .5), out, (x, y+2.5)) for a, b in ((-3, y+2.75), (y+3.75, 20))]
     sole, heel = foot(4.5, 3.5, -6)
     add('footprints', 'square', # The foot behind stands. The next one comes down heel first, then its sole.
         *plates(0, *foot(11.5, 7.25, 6)), *plates(1, heel, sole))

@@ -279,8 +279,9 @@ MANY = {
     "grapes": "berries", "virus": "spikes", "ferris-wheel": "spokes", "bounding-box": "handles", "abacus": "beads", "dice-6": "pips", "ladybug": "spots",
     "spider": "legs", "square-dashed": "dashes", "dial-pad": "keys", "apps": "tiles", "brightness-low": "dots",
     "view-in-ar": "faces and corners", "keyboard-hide": "keys", "git-pull-request-closed": "nodes", "git-pull-request-plus": "nodes",
-    "scan-barcode": "bars", "calendar-days": "days", "cpu-sparkle": "pins", "bug-off": "legs", "brain-circuit": "leads",
-    "neural-network": "nodes", "voice-id": "corners and bars",
+    "scan-barcode": "bars", "typewriter": "keys", "calendar-days": "days", "cpu-sparkle": "pins", "bug-off": "legs", "brain-circuit": "leads",
+    "neural-network": "nodes", "voice-id": "corners and bars", "select-all": "dashes", "select-half": "dashes",
+    "gradient": "dots", "film-grain": "grains", "hue": "dashes",
 }
 
 
@@ -469,7 +470,7 @@ def stature(name, drawing):
 # Outlines that hold a large solid because the solid is what they say.
 SOLID = {
     "stop": "a filled key", "status-alert": "a lit lamp", "pill": "the full half", "sunglasses": "dark glass", "status-online": "a lit lamp",
-    "contrast": "the dark half",
+    "contrast": "the dark half", "select-all": "all of what is chosen",
 }
 SLAB = 2.75
 

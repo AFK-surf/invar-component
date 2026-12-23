@@ -66,12 +66,17 @@ def off(add):
     add('navigation-off', 'square', *shell(0, needle), *cross(*away), pivots=[(8, 8), away])
 
 
-def turns(add):
-    # A picture, and the arrow of `rotate-cw` cut down to a quarter of its circle.
+def quarter_arrow(start=225):
+    """The arrow of `rotate-cw` cut down to a quarter of its circle, over the upper right corner of what it turns: its line, its head and the
+    middle it comes round."""
     tip, r = (14.25, 5.25), 5.5
     hub = tip[0]-tip[1]-r*sqrt(2)+1.75+r, 1.75+r
-    way = circle_arc(*hub, r, 225, 315)
-    run, head = chain(way, line(way[-1], polar(*tip, -.9, 45))), arrowhead(tip, 45, 3.5/sqrt(2))
+    way = circle_arc(*hub, r, start, 315)
+    return chain(way, line(way[-1], polar(*tip, -.9, 45))), arrowhead(tip, 45, 3.5/sqrt(2)), hub
+
+
+def turns(add):
+    run, head, hub = quarter_arrow()
     for name, at in (('rotate-right', lambda *points: list(points)), ('rotate-left', lambda *points: [(16-x, y) for x, y in points])):
         add(name, 'square', ('B', 0, 9, at((1, 6.5), (9.5, 6.5), (9.5, 15), (1, 15))), ('U', 1, 0, at(*run)), ('L', 1, 0, at(*head)),
             pivots=[(8, 8), *at(hub)])

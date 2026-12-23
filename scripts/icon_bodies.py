@@ -103,6 +103,14 @@ def phone_line(bump=1, hollow=1):
     return belt((*c, 12), *ear, (*c, -8), *[turned(w) for w in reversed(ear)])
 
 
+def seal_line(reach=5.5, r=1.75, hollow=2.5):
+    """The scalloped edge of an official seal. A cleft and not a lobe at each of the four sides, where a ring is straight, and as deep as the
+    pen allows: so at 12 px it is no ring."""
+    lobes = [(*polar(8, 8, reach, a-22.5), r) for a in range(-90, 270, 45)]
+    clefts = [(*valley(a[:2], r, b[:2], r, hollow, -1), -hollow) for a, b in zip(lobes, lobes[1:]+lobes[:1])]
+    return belt(*[wheel for pair in zip(lobes, clefts) for wheel in pair])
+
+
 def heart_line(r=3.75, top=2, bottom=14.5, side=20, cleft=.5, tip=1.25):
     """Two equal circles for its shoulders and one much larger for each side, that leaves the shoulder and runs into the
     round tip on a tangent: full all the way down, where a straight side makes a cone of it."""
@@ -186,10 +194,19 @@ def hours(x, y):
     return [('C', 0, 0, [(x, y), (4.25, 0)]), ('G', 0, 0, [(x, y), polar(x, y, 1.25, 30)]), ('G', 1, 0, [(x, y), (x, y-1.25)])]
 
 
-def padlock(x, y, part=1):
-    """A small lock, 6 x 8: a solid body and an open bow. The white in the bow is two units, or it is a weight."""
-    bow = curve(part, line((x-1.75, y+.75), (x-1.75, y-1.5)), circle_arc(x, y-1.5, 1.75, 180, 360), line((x+1.75, y-1.5), (x+1.75, y+.75)))
-    return [*plates(part, box(x-3, y-.25, x+3, y+4, 1.25)), bow]
+def bow(x, foot, r, high, opened=False, part=1):
+    """The bow of a small lock: two legs that come out of its body at height `foot`, and half a circle over them, whose middle is `high` above.
+    Opened it is one line, as that of `unlock` is, and cut short a little sooner: so it is as high as when it is shut, comes no nearer to what
+    stands beside it, and leaves more white over the body, which closes first at 16 px."""
+    top = foot-high
+    left, over = line((x-r, foot), (x-r, top)), circle_arc(x, top, r, 180, 310 if opened else 360)
+    return curve(part, left, over, *([] if opened else [line((x+r, top), (x+r, foot))]))
+
+
+def padlock(x, y, part=1, opened=False):
+    """A small lock, 6 x 8, shut or open: a solid body and a bow over it. The white in the bow is two units, or it is a weight. Open, there are
+    one and three quarters over the body."""
+    return [*plates(part, box(x-3, y-.25, x+3, y+4, 1.25)), bow(x, y+.75, 1.75, 2.25, opened, part)]
 
 
 def loupe(x, y, r=2.5, hold=(14.25, 14.25), part=1):
@@ -361,6 +378,11 @@ def calendar(add, name, mark, engraved=None):
               (*plates(0, head, cut(sheet, shift(mark, 0, .75))), *pegs, *plates(1)))
 
 
+def lock_bow(part=1, end=360):
+    """The bow of `lock`, one line that ends inside the body. Open, it is the same line cut short at `end`."""
+    return 'T', part, 0, chain(line((5.25, 6), (5.25, 4.5)), circle_arc(8, 4.5, 2.75, 180, end), *([line((10.75, 4.5), (10.75, 6))] if end == 360 else []))
+
+
 def before(add, name, body, mark, room, turn, filled=None, plate=None):
     """A mark with a body of its own over the lower right of another. The wall may end where its bend does, which `open_frame` takes for a
     stump and draws back to the corner before, so it is asked for half the corner and draws the whole. `plate` is the body of the solid where it is
@@ -390,6 +412,7 @@ DIRECTORY = Body('tray', FOLDER, (8, 8.75), 11)
 CLOUD_BODY = Body('tray', cloud_line(), (8.25, 8.25))
 CHAT = Body('tray', BUBBLE_OUTLINE, (8, 6.875), pivot=(2, 14))
 SHIELD = Body('upright', shield_line(), (8, 7.625))
+SEAL = Body('disc', seal_line())
 # Bodies that stand further to the upper left than those of the set, as `mail-clock` does, so that a mark over their corner stays on the
 # square: a folder a unit higher, which keeps its flap and the bend beside it, the board of `clipboard-paste`, and a page of half a unit
 # less all round.
@@ -404,6 +427,8 @@ PHONE = Body('narrow', [(3, 1), (13, 1), (13, 15), (3, 15)], side=10)
 MONITOR = Body('square', [(1, 1), (15, 1), (15, 11.5), (1, 11.5)], (8, 6.25), 10,
                (('L', 0, 0, [(8, 11), (8, 14.25)]), ('L', 0, 0, [(5.25, 14.25), (10.75, 14.25)])))
 LAPTOP = Body('square', [(2, 1), (14, 1), (14, 11.5), (2, 11.5)], (8, 6.25), 9, (('L', 0, 0, [(1.75, 13.75), (14.25, 13.75)]),))
+# A field and the word over it, which says that it is one: without it this is a card or a screen.
+FIELD = Body('square', [(1, 4), (15, 4), (15, 10), (1, 10)], (8, 7), 8, (pen((1.75, 1.75), (6.25, 1.75)),))
 # The case of a battery, and its pole, whose inner edge stays where it is: as a line it grew both ways and came up to the case.
 CELL = ('B', 0, 10, [(1, 3.5), (12.5, 3.5), (12.5, 12.5), (1, 12.5)])
 POLE = plates(0, box(13.5, 6, 15, 10, [.25, .75, .75, .25]))

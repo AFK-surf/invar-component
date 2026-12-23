@@ -2,7 +2,7 @@
 and what a phone sends."""
 from math import cos, pi, sqrt, tan
 
-from icon_bodies import CELL, FRAME, POLE, charged, dot, open_frame, play_mark
+from icon_bodies import CELL, FRAME, POLE, bow, charged, dot, open_frame, play_mark
 from icon_cut import (PEN, apart, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, rail, rails, ribbon,
                       round_, shell, shift, turn)
 from icon_geom import arrowhead, circle_arc, fillet_chain, line, polar, round_arrow, stadium
@@ -125,6 +125,14 @@ def power(add):
         pivots=[(8, 8), (6.75, 8)])
 
 
+def rotation(add, name, opened=False):
+    """The head of the arrow takes the inside of the ring, so the lock stands over the corner. Its bow is lower and narrower than that of
+    `padlock`: it stays clear of the arrow, and the body has shoulders beside it, or the lock is a bottle."""
+    run, head = round_arrow(start=104)
+    add(name, 'square', ('U', 0, 0, run), ('S', 0, 0, head), *plates(1, box(8.75, 10.5, 15, 15, 1.25)), bow(11.875, 11.25, 1.5, 1.75, opened),
+        pivots=[(8, 8), (11.875, 11)], seated=False)
+
+
 def screens(add):
     # The disc of `sun`, with dots where its rays are: the two ends of one slider.
     add('brightness-low', 'disc', ('C', 0, 0, [(8, 8), (3.25, 0)]), *[bead(*polar(8, 8, 6, a), 1, 1) for a in range(0, 360, 45)],
@@ -142,11 +150,7 @@ def screens(add):
     back = [[(16-x, 16-y) for x, y in points] for points in (run, head)]
     add('screen-rotate', 'square', *shell(0, phone), *[('U', 0, 0, r) for r in (run, back[0])], *[('S', 0, 0, h) for h in (head, back[1])],
         pivots=[(8, 8)])
-    # The head of the arrow takes the inside of the ring, so the lock stands over the corner. Its bow is lower and narrower than that of
-    # `padlock`: it stays clear of the arrow, and the body has shoulders beside it, or the lock is a bottle.
-    run, head = round_arrow(start=104)
-    bow = bend([(10.375, 11.25), (10.375, 8), (13.375, 8), (13.375, 11.25)], [0, 1.5, 1.5, 0], 1)
-    add('rotation-lock', 'square', ('U', 0, 0, run), ('S', 0, 0, head), *plates(1, box(8.75, 10.5, 15, 15, 1.25)), bow, pivots=[(8, 8), (11.875, 11)])
+    rotation(add, 'rotation-lock')
     # The arrow leaves the small window for the corner of the large one. A slit parts them: drawn as one, they were a flag on a box.
     screen, inset = box(1, 2, 15, 14, 2.5), box(10.75, 10.25, 15, 14, 1.25)
     x, y = 5, 5.75
