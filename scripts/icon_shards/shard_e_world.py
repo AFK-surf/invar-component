@@ -6,6 +6,7 @@ cut from circles and straight lines by `icon_cut`, so those measures are exact.
 """
 from math import asin, cos, degrees, radians, sqrt
 
+from icon_bodies import knuckles
 from icon_cut import (AIR, HALO, PEN, almond, apart, arc, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly,
                       rail, rails, round_, shell, trim, turn)
 from icon_geom import arrowhead, chain, circle_arc, circle_circle_intersect, fillet_chain, line, polar, spin, valley
@@ -224,7 +225,7 @@ def nature(add):
     fin = poly([(10.75, 8), (15, 4.5), (15, 11.5)], [.5, .75, .75])
     add('fish', 'strip', *shell(0, ease(trout, .5)), *plates(1, fin), *plates(0, disc(5, 8, .75)), pivots=[(8, 8), (11.4, 8)],
         solid=(*plates(0, cut(ease(trout, .5), disc(4.25, 7.5, .75), arc(4, 8, 3.5, -38, 38))), *plates(1, *behind(tail, trout))))
-    ossa = turn(ease(join(box(5.875, 3, 10.125, 13, 0), *[disc(8+s*1.75, 8+t*5, 2.5) for s in (1, -1) for t in (1, -1)]), .75), 45)
+    ossa = turn(knuckles(), 45)
     add('bone', 'square', *shell(0, ossa), solid=plates(0, ossa))
     cap = dome(8, 8.5, 7, .75)
     stalk = poly([(5.75, 9.5), (10.25, 9.5), (11, 15), (5, 15)], [.25, .25, 1.75, 1.75])
