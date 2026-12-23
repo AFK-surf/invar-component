@@ -280,7 +280,7 @@ app may call directly. Each takes `parent` first and returns `view::View`.
 | `a_icon_turn.pion` | `IconTurnGlyph`(turn) — a turn's glyph alone (`IconTurn`), for a control that draws its own face; it takes no press |
 | `a_kbd.pion` | `Shortcut`(mods, key) · `PlainShortcut`(mods, key) |
 | `a_menu_mark.pion` | `MenuSubArrow`() |
-| `a_notice.pion` | `NoticeToneMark`(tone) · `NoticeButton`(label, on_press) · `NoticeClose`(on_press) |
+| `a_notice.pion` | `NoticeToneMark`(tone), in a row `notice_lead_gap` apart · `NoticeButton`(label, on_press) · `NoticeClose`(on_press) |
 | `a_outgoing_flight.pion` | `OutgoingFlightOverlay`(host) — sent messages on their way from the composer to the conversation, once over both; it takes no press |
 | `a_photo.pion` | `Photo`(source, label) |
 | `a_pressable.pion` | `Pressable`(label, on_press, children) |
