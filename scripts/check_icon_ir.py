@@ -47,11 +47,13 @@ def issues(source, engine, points):
         yield "primitive alphabet"
 
 
-def listed(browsing, before=None):
+def listed(browsing, before=None, catalog=icons.CATALOG):
     """`before` is the list of the branch this one goes into. What was there then may be asked for by name."""
     if browsing != icons.browsing():
         yield "stale list, run scripts/gen_invar_icons.py"
-    for name in icon_catalog.gone(icons.CATALOG, before or []):
+    for name in icon_catalog.unsaid(catalog):
+        yield f"{name}: give it at least {icon_catalog.WORDS_LEAST} search words"
+    for name in icon_catalog.gone(catalog, before or []):
         yield f"{name}: a public name is never taken out or renamed, give it search words instead"
 
 

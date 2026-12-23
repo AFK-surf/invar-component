@@ -917,6 +917,7 @@ def test_icon_list():
     now=gen.browsing()
     assert not list(check_icon_ir.listed(now)) and not list(check_icon_ir.listed(now,gen.CATALOG))
     assert 'stale list' in ' '.join(check_icon_ir.listed(now+' '))
+    assert 'lemon: give it at least 3 search words' in ' '.join(check_icon_ir.listed(now,catalog=rows))
     assert 'lemon-pie: a public name' in ' '.join(check_icon_ir.listed(now,icons('[Food] lemon-pie\nlemon-pie 2026-01')))
 
 
