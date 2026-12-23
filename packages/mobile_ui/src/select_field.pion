@@ -324,6 +324,24 @@ pub fn SelectField(
   }
 }
 
+///| A radio group's keys, wrapping round the filtered list, including rows outside the window.
+fn select_field_step(code : Int, i : Int, n : Int) -> Option[Int] {
+  if code == ui::key_code_home { Some(0) } else if code == ui::key_code_end { Some(n - 1) }
+  else if code == ui::key_code_left || code == ui::key_code_up {
+    Some(if i > 0 { i - 1 } else { n - 1 })
+  } else if code == ui::key_code_right || code == ui::key_code_down {
+    Some(if i + 1 < n { i + 1 } else { 0 })
+  } else { None }
+}
+
+///| Bring a choice into the window only when it is not already wholly in sight.
+fn select_field_bring(place : view::ListPlace[String], at : Map[String, Int], to : Int, key : String) -> Unit {
+  if place.sight_live() is Some(s) && at.get(s.first) is Some(first) && s.whole is Some(last) && at.get(last) is Some(end) {
+    if (to > first || (to == first && s.into <= 0.0)) && to <= end { return }
+  }
+  place.centre(key)
+}
+
 ///| Detached bottom sheet for choosing one option from `options`:
 ///| - Built on `Sheet(..., scroll=false, list_scroll=list_scroll)` so the option list uses `View::scrolls_reused`
 ///|   (windowed `RadioRow`s for 100+ items with zero nested vertical scrolling).
@@ -360,7 +378,9 @@ pub fn SelectSheet(
   let list_scroll = view::Scroll::list()
   let place : view::ListPlace[String] = view::ListPlace::new()
   let committed : signals::Ref[Bool] = ui::ref_new(false)
+  let going : signals::Signal[Option[String]] = signals::signal(None)
   let reset_search = fn() {
+    going.set(None)
     if query_field.text() != "" {
       query_field.set("")
     }
@@ -385,6 +405,7 @@ pub fn SelectSheet(
         restart()
       } else {
         // (release keyboard as closing begins, keeping filtered results intact until on_closed so it never flashes)
+        going.set(None)
         query_field.let_go()
       }
     }, at_start=false)
@@ -474,7 +495,7 @@ pub fn SelectSheet(
           out
         })
         if searchable {
-          c.reacts(fn() { query_field.text() }, fn(_q : String) { list_scroll.put(0.0) }, at_start=false)
+          c.reacts(fn() { query_field.text() }, fn(_q : String) { going.set(None); list_scroll.put(0.0) }, at_start=false)
           let _ = PageInset(c, side=InsetSide::SheetSide, children=fn(i : view::View) -> Unit {
             let _ = SearchField(
               i,
@@ -493,7 +514,29 @@ pub fn SelectSheet(
             })
           }, at_once=true)
           vp.show(fn() { filtered_keys().length() > 0 }, fn(holder : view::View) -> Unit {
-            let _ = holder.fill().says(view::Live::By(fn() { Some(view::said(view::Role::RadioGroup, label=words().title)) }))
+            let _ = holder.fill()
+            choice_group(holder, label=fn() { words().title })
+            // The group supplies the single Tab stop. Arrows and Home/End count all the
+            // filtered choices, including those whose rows have yet to be made.
+            let positions = holder.memo_by(fn() {
+              let at : Map[String, Int] = Map::new()
+              for i, k in filtered_keys() { at.set(k, i) }
+              at
+            }, fn(_a : Map[String, Int], _b : Map[String, Int]) -> Bool { false })
+            let pick = fn(v : String) {
+              if v == "" { return }
+              match commit {
+                CommitOnApply => draft.set(Some(v))
+                CommitOnTap => {
+                  if !committed.v && select_field_has_value(signals::untracked(options), Some(v)) {
+                    committed.v = true
+                    draft.set(Some(v))
+                    on_select(v)
+                    host.close()
+                  }
+                }
+              }
+            }
             let _ = holder.scrolls_reused(
               place=place,
               list_scroll,
@@ -517,29 +560,55 @@ pub fn SelectSheet(
                   let v = opt().value
                   v != "" && cur == Some(v)
                 }
+                let off = pressable_off_in(row, fn() { false })
                 let pick_row = fn() {
-                  let v = signals::untracked(fn() { opt().value })
-                  if v == "" {
-                    return
-                  }
-                  match commit {
-                    CommitOnApply => draft.set(Some(v))
-                    CommitOnTap => {
-                      if !committed.v && select_field_has_value(signals::untracked(options), Some(v)) {
-                        committed.v = true
-                        draft.set(Some(v))
-                        on_select(v)
-                        host.close()
-                      }
+                  let target = if row.tree.press_by_now() == Some(view::MenuBy::Keys) { going.untracked() } else { None }
+                  going.set(None)
+                  pick(target.unwrap_or(signals::untracked(fn() { opt().value })))
+                }
+                let _ = row.on_focused_key_first(fn(k) {
+                  guard k.mods == 0 && !signals::untracked(off) else { return false }
+                  let ks = signals::untracked(filtered_keys)
+                  let at = signals::untracked(positions)
+                  // More keys may arrive before the new window has been placed.
+                  let current = going.untracked().unwrap_or(signals::untracked(key))
+                  guard at.get(current) is Some(i) else { return false }
+                  guard select_field_step(k.code, i, ks.length()) is Some(to) else { return false }
+                  let next = ks[to]
+                  if to != i {
+                    // A request belongs to this placement only, even if the row never arrives.
+                    going.set(Some(next))
+                    select_field_bring(place, at, to, next)
+                    let _ = holder.after_layout(fn() { going.set(None) })
+                    if commit == CommitOnApply {
+                      mobile_tokens::haptic_select()
+                      pick(next)
                     }
                   }
+                  true
+                })
+                let bind = fn(radio : view::View) {
+                  if commit == CommitOnTap {
+                    // A second press on the current choice confirms it too.
+                    let _ = radio.on_press(fn() {
+                      if !signals::untracked(off) {
+                        mobile_tokens::haptic_select()
+                        pick_row()
+                      }
+                    })
+                  }
+                  radio.reacts(fn() { going.get() == Some(key()) }, fn(wanted) {
+                    if wanted && host.presence() > 0.5 && radio.ask_focus(visible=true) {
+                      going.set(None)
+                    }
+                  })
                 }
                 match lead_by {
                   Some(f) =>
                   row.pick(fn() { (opt().value, opt().detail != "") }, fn(slot : view::View, shape : (String, Bool)) -> Unit {
                     let (key_v, with_detail) = shape
                     let lead = fn(lead_slot : view::View) { f(lead_slot, key_v) }
-                    let _ = if with_detail {
+                    let radio = if with_detail {
                       RadioRow(
                         slot,
                         title=fn() { opt().label },
@@ -551,11 +620,12 @@ pub fn SelectSheet(
                     } else {
                       RadioRow(slot, title=fn() { opt().label }, selected=is_sel, on_select=pick_row, lead_by=lead)
                     }
+                    bind(radio)
                   }, at_once=true, contents=true)
                   None =>
                   row.pick(fn() { (opt().icon, opt().detail != "") }, fn(slot : view::View, shape : (String, Bool)) -> Unit {
                     let (icon, with_detail) = shape
-                    let _ = match (icon != "", with_detail) {
+                    let radio = match (icon != "", with_detail) {
                       (true, true) =>
                       RadioRow(
                         slot,
@@ -589,6 +659,7 @@ pub fn SelectSheet(
                         on_select=pick_row,
                       )
                     }
+                    bind(radio)
                   }, at_once=true, contents=true)
                 }
               },
