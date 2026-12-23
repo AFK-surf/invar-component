@@ -173,7 +173,7 @@ What stands in the world acts as it does there: by what holds it, by who moves i
 | a part on a rail | `Go`, `Pair`, `Knobs`, `Catch` | keeps its rail and stops at its end |
 | a part on a hinge | `Hinge`, `Open`, `Snip`, `Fold` | in the plane, or out of it; what comes nearer is seen larger. A leaf that is drawn open is turned on from there, not from shut (`Open` takes both angles), and what it hides is drawn in the picture as a hidden part and seen as far as the leaf has bared it |
 | an edge that is fixed | `Stretch`, `Grow`, `Write`, `Draw`, `Mark` | the edge it stands on is there all the time, and a pen goes with the end of its line |
-| on an axle | `Spin`, `Rotor`, `Globe`, `Facets`, `Twist`, `Twirl`, `Iris` | never swings back, and ends where it lands on itself |
+| on an axle | `Spin`, `Rotor`, `Globe`, `Facets`, `Wring`, `Twist`, `Twirl`, `Iris` | never swings back, and ends where it lands on itself |
 | not at all: it flows | `Flow` with an `IconLaw` | runs along its own line and comes out of the thing it comes from, never back and never all gone at once |
 | not at all: it sends or glows | `Wave`, `Rays`, `Flicker`, `Twinkle`, `Signal`, `Flash`, `Bolt`, `Laid`, `Sound`, `Pulse`, `Rise`, `Blink` | from the source outwards, one after the other |
 
@@ -203,6 +203,7 @@ The rhythm was measured frame by frame, at 60 frames a second, on the icon anima
 | `Blow` | raised 200, down 300 | hammers, axes, knives |
 | `Hook`, `Gust` | 3.5 to 4 swings of 133 to 183 | what hangs, what is rooted |
 | `icon_axle` | 717 for a whole turn, less for less | wheels, gears, hands |
+| `icon_wring` | `icon_axle`, the last end two rows (166) after the first | a band that is twisted half round |
 | `icon_quarter_turn` | 67 to 433, cubic (.69, 0, .68, 1) | a plus or a cross |
 | `icon_lift`, `icon_write` | 0 to 133, 133 to 350, cubic (.4, 0, .3, 1) | strokes written anew; rows keep 45 % of their length, a single stroke 30 % |
 | `icon_next_wisp` | 66 apart | rain, steam, confetti |
@@ -219,7 +220,7 @@ In a solid the marks are cuts in one plate. A cut moves exactly as the same part
 
 ### The rest
 
-`loader` and `progress-ring` turn for as long as the work runs. What runs round has its ink on its ring: a corner that stands outside swings out of the box. `icon_motion` lists the names that answer to a state or run on. Resident status marks release their clocks when inactive, hidden or under reduced motion. In a window behind another they go on: the work does too. A dormant segmented mark uses the original unsplit geometry to preserve coverage at joins.
+`loader` and `progress-ring` turn for as long as the work runs. The arrow of `arrow-up-circle` stands for 283 of its 1000 ms, takes 717 (`icon_axle`) to leave through the top of its ring, and is followed by the next one from below: what has left lies under the line of the ring, and in a solid the rim stays whole. The ring is never empty. What runs round has its ink on its ring: a corner that stands outside swings out of the box. `icon_motion` lists the names that answer to a state or run on. Resident status marks release their clocks when inactive, hidden or under reduced motion. In a window behind another they go on: the work does too. A dormant segmented mark uses the original unsplit geometry to preserve coverage at joins.
 
 The mounted audit takes 203 samples at 240 Hz through the longest script. No icon may keep less than a quarter of its ink in any frame or change by more than a fifth between two of them, and there are no exceptions by name. A script has to land on its drawing to one grey level, every registered action must move and unregistered drawings must remain still.
 

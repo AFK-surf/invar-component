@@ -9,7 +9,7 @@ Live: <https://afk-surf.github.io/invar-component/>
 
 ## Pins
 
-- `AFK-surf/invar` `5dfff024af91804b9c4cfa6c1b37dc5f5909b4c5`, in every `invar.git` line of `pion.toml`.
+- `AFK-surf/invar` `a20f3d52ebc1efcf53cb69ef948eae1a7afb66d1`, in every `invar.git` line of `pion.toml`.
 - `invar_icons`, `mobile_tokens`, `mobile_icon_pack`, `mobile_ui`, `mobile_audit` and `desktop_*` are local path
   dependencies within this repository.
 - Pion `PION_SHA` in `pion-env.sh`: the compiler the pinned Invar revision's CI builds with.
@@ -25,7 +25,8 @@ Live: <https://afk-surf.github.io/invar-component/>
 ## Colors
 
 - `src/colors_page.pion`: `#/colors`, the palette whole: seventeen hues of twelve steps, opaque or translucent, the
-  chosen colour's values to copy, and a few components drawn in its hue.
+  chosen colour's values to copy, and a few components drawn in its hue. Five panels, one a job, their cells edge to edge
+  on whole device pixels (`ColorsGrid`), as tall as the window; the chosen colour beside them, or at a phone's foot.
 - `src/colors_words.pion`: what is said of a colour, drawn from strips of glyphs laid out once, so another colour lays
   nothing out.
 

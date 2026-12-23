@@ -90,19 +90,22 @@ def wheels(add):
 
 
 def draw_in_a_frame(add):
-    # As wide as the plus and the minus in the same frames. The box is a unit narrower inside than the ring, so its arrow is half a unit
-    # shorter: before and behind it lie three quarters of a unit of white even at the heavy pen.
+    # The arrow of a ring is that of `arrow-up-circle`, turned. The box is a unit narrower inside than the ring, and its arrow is as wide as
+    # the plus in the same frame: before and behind it lie three quarters of a unit of white even at the heavy pen.
     # The slanting arrow of the box is that of `square-arrow-back`. It has the corners to run into; a ring has none, and there the arrow is
     # hardly longer than one that stands upright, with a head small enough to leave its tail free.
-    for name, family, frame, half, slant in (('circle', 'disc', RING, 3, (2.25*sqrt(2), 2.5)),
-                                             ('square', 'square', SQUARE, 2.75, (2.75*sqrt(2), 2*sqrt(2)))):
+    for name, family, frame, half, on, slant in (('circle', 'disc', RING, 3.375, .125, (2.25*sqrt(2), 2.5)),
+                                                 ('square', 'square', SQUARE, 2.75, 0, (2.75*sqrt(2), 2*sqrt(2)))):
+        # (what is in a ring is called after what it is, `check-circle`, and what is in a box after the box, `square-plus`)
+        called = '{}-circle' if name == 'circle' else 'square-{}'
         for side, way in WAYS.items():
-            add(f'{name}-arrow-{side}', family, frame, *carved(arrow(8, 8, way, half, 2.75)), pivots=[(8, 8)])
-        add(f'{name}-arrow-up-right', family, frame, *carved(arrow(8, 8, -45, *slant)), pivots=[(8, 8)])
+            if (name, side) != ('circle', 'up'):  # the arrow that goes round, among the marks of an agent
+                add(called.format(f'arrow-{side}'), family, frame, *carved(arrow(*polar(8, 8, on, way), way, half, 2.75)), pivots=[(8, 8)])
+        add(called.format('arrow-up-right'), family, frame, *carved(arrow(8, 8, -45, *slant)), pivots=[(8, 8)])
         # The head of that arrow. It is an open triangle to the eye, whose weight lies at its base, so it stands a quarter of a unit further
         # on: half way between the middle of its box and that of the triangle, as `icon_place` would have it.
         for side, way in WAYS.items():
-            add(f'{name}-chevron-{side}', family, frame, *carved([('L', 1, 0, arrowhead(polar(8, 8, 1.625, way), way))]), pivots=[(8, 8)])
+            add(called.format(f'chevron-{side}'), family, frame, *carved([('L', 1, 0, arrowhead(polar(8, 8, 1.625, way), way))]), pivots=[(8, 8)])
 
 
 def draw_lines_and_corners(add):
