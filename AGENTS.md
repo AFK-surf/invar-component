@@ -77,8 +77,12 @@ path data; they reach local builds only via `INVAR_DESKTOP_ICONS=central bash sc
 
 ## CI
 
-Each test runs once. One Linux job (`Linux x86_64`, `ci.yml`) runs the full `scripts/gates.sh` on every pull request
-and on `main`: every static gate and every `desktop_*` and `mobile_*` test. One macOS job (`macOS arm64`, `macos.yml`)
+One Linux job (`Linux x86_64`, `ci.yml`) runs every static gate and the affected workspace tests. Pull requests
+first narrow the scope by changed paths. Pion compares the tests in scope with a verified snapshot saved only on
+`main`. A missing or invalid snapshot, a new pin or a new toolchain runs every test in scope. The log reports
+selected and skipped counts separately. On a cache miss `main` saves compiled objects before running tests, and
+publishes a new snapshot only after a clean run. Local gates still run every test in scope.
+One macOS job (`macOS arm64`, `macos.yml`)
 runs `--native-only`: the native checks and the Playground's own tests (its app links the system's windows, so Linux
 skips them and says so). It runs on every push to `main`, and on a pull request only where that changes
 `packages/playground/`, `scripts/`, `.github/`, or a `pion.toml` or `pion.lock`. A pull request that changes
