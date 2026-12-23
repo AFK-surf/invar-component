@@ -109,15 +109,17 @@ def _headset():
 HEADSET = _headset()
 
 
-MARKS = 4.375, 11.625    # the two discs of a pair of quotes: near enough to be one sign, and still two at 12 px
+MARKS = 5, 11.5    # the two discs of a pair of quotes: near enough to be one sign, and still two at 12 px
 
 
-def _quote(cx, cy=6.5, r=2.5, tip=.75, full=6, hollow=2):
-    """A closing mark: a disc that runs out in a round tip, on one large circle on the right and round one small one on the left.
-    With a tail of an even width it had a neck, and a kink where the tail left the disc."""
-    x, y = cx - 1.75, cy + 4.75
-    side = lambda near, far: min((circle_circle_intersect((cx, cy), near, (x, y), far, s)[0] for s in (1, -1)), key=lambda p: p[0])
-    return C.round_((cx, cy, r), (*side(full - r, full - tip), full), (x, y, tip), (*side(hollow + r, hollow + tip), -hollow))
+def _quote(cx, cy=6.5, r=2.25, back=5, half=.75, end=75):
+    """A closing mark: a disc, and a tail that keeps its width and ends round. Its outer edge leaves the disc along one shared
+    tangent, and the hook under the disc is what tells it from a drop."""
+    o = cx + r - half - back, cy
+    seat = max((circle_circle_intersect((cx, cy), r, o, back - half, k)[0] for k in (-1, 1)), key=lambda p: p[1])
+    return C.ease(C.solid(chain(
+        circle_arc(cx, cy, r, bearing((cx, cy), seat), 360), circle_arc(*o, back + half, 0, end),
+        circle_arc(*polar(*o, back, end), half, end, end + 180), circle_arc(*o, back - half, end, bearing(o, seat)), closed=True)), half)
 
 
 def _bar(x0, y0, x1, y1, r=1.25):
