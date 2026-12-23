@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 
 import gen_invar_icons as gen
+from icon_quality import STRAIGHT
 
 
 def constrained(name, drawing):
@@ -45,7 +46,7 @@ def constrained(name, drawing):
         points={(round(x-8,3),round(y-8,3)) for x,y in parts[1][3]}
         if all((-y,x) in points for x,y in points) and any(x>2 and y>2 for x,y in points):
             return "status disk convention, 14-unit disk with a symmetric cross counter"
-    if name == "diff" and ops == "LLL":
+    if name == "diff" and len(ops) == 3 and set(ops) <= set(STRAIGHT):
         stem, plus, minus = [p[3] for p in parts]
         if (len(stem) == len(plus) == len(minus) == 2 and
                 stem[0][0] == stem[1][0] == 8 and
