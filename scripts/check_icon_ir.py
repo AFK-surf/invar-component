@@ -55,6 +55,8 @@ def listed(browsing, before=None, catalog=icons.CATALOG):
         yield "stale list, run scripts/gen_invar_icons.py"
     for name in icon_catalog.unsaid(catalog):
         yield f"{name}: give it at least {icon_catalog.WORDS_LEAST} search words"
+    for name in icon_catalog.wordy(catalog):
+        yield f"{name}: its search words take more than two lines of {icon_catalog.WORDS_LINE} letters, keep those a person types"
     for name in icon_catalog.gone(catalog, before or []):
         yield f"{name}: a public name is never taken out or renamed, give it search words instead"
 
@@ -200,7 +202,7 @@ def orbits(motion, masters):
 
 
 def held(name):
-    return [f"{name}: {fault}" for fault in icon_quality.faults(name,icons.masters()[name])]
+    return [f"{name}: {fault}" for fault in icon_quality.faults(name,icons.master(name))]
 
 
 def faults(masters):

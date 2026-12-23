@@ -978,6 +978,9 @@ def test_icon_list():
     assert not list(check_icon_ir.listed(now)) and not list(check_icon_ir.listed(now,gen.CATALOG))
     assert 'stale list' in ' '.join(check_icon_ir.listed(now+' '))
     assert 'lemon: give it at least 3 search words' in ' '.join(check_icon_ir.listed(now,catalog=rows))
+    for word,room in (('citrus',True),('unquestionably',False)):
+        said=' '.join(check_icon_ir.listed(now,catalog=[rows[0]._replace(words=[word]*4)]))
+        assert room != (f'{rows[0].name}: its search words take more than two lines' in said), said
     assert 'lemon-pie: a public name' in ' '.join(check_icon_ir.listed(now,icons('[Food] lemon-pie\nlemon-pie 2026-01')))
 
 
@@ -1016,7 +1019,7 @@ def test_icon_cut():
         kept=names.copy()
         names.clear()
         try:
-            idle=[name for name in kept if not rule(name,gen.masters()[name])]
+            idle=[name for name in kept if not rule(name,gen.master(name))]
         finally:
             names.update(kept)
         assert not idle, f"no exceptions any more: {idle}"
@@ -1273,7 +1276,6 @@ def test_icon_classification():
 
 def test_circle_construction():
     import math
-    from unittest.mock import patch
     import gen_invar_icons as gen
     import icon_geom as geom
     import icon_quality as quality
@@ -1299,13 +1301,10 @@ def test_circle_construction():
     check(geom.concentric_clip(8,8,2.5,3.25,outer_end=3.75))
     shell = geom.gear_from_circles(8,8,6,7.1,5.78,1.12,2.12)
     assert len(shell)==73 and geom.clockwise_shell(shell[::-1])==shell
-    drawings = gen.masters()
-    with patch.object(gen, "masters", return_value=drawings):
-        for kind in ("V", "P"):
-            drawings["settings"]["parts"] = [(kind,0,0,shell)]
-            forward = gen.compile_library()
-            drawings["settings"]["parts"] = [(kind,0,0,shell[::-1])]
-            assert gen.compile_library() == forward
+    settings = gen.master("settings")
+    for kind in ("V", "P"):
+        one, other = (gen.record("settings", {**settings, "parts": [(kind,0,0,way)]}) for way in (shell, shell[::-1]))
+        assert one == other
     for angle in (0,90,180,270):
         symmetric = geom.ellipse_arc(8,8,6,2,angle-45,angle+45)
         assert quality.cubic_kind(symmetric,True)=="ellipse"
