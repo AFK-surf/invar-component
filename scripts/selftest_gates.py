@@ -42,6 +42,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 import check_arch
+import ci_reach
 import check_color
 import check_cross_paradigm
 import check_doc_colors
@@ -784,6 +785,58 @@ def test_motion_owned_gate():
         assert run("fn b(v : Int) -> Unit { let _ = v.drawn_off(view::Live::By(off)) }\n", name=name) == [], name
 
 
+def test_ci_reach():
+    # Keep the fixture's counts and intentional fallbacks out of the real test log.
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        check_ci_reach()
+
+
+def check_ci_reach():
+    """A snapshot must match its key. Zero selected needs real candidates and consistent counts."""
+    import json
+    from unittest.mock import patch
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        path = root / "pion-reach.json"
+        prefix = "pin-"
+        key = prefix + "a" * 40 + "-"
+        assert not ci_reach.baseline(root, prefix, "")
+        snap = {"format": "reach-snap-v1", "verified": True, "packages": [{"package": "demo"}]}
+        path.write_text(json.dumps(snap))
+        good = key + ci_reach.digest(path)
+        assert ci_reach.baseline(root, prefix, good) == path
+        assert not ci_reach.baseline(root, "other-", good)
+        path.write_text(json.dumps(snap) + " ")
+        assert not ci_reach.baseline(root, prefix, good)
+        for bad in ("{", "[]", json.dumps(dict(snap, verified=False))):
+            path.write_text(bad)
+            assert not ci_reach.digest(path)
+        out = root / "outputs"
+        fresh = root / "pion-reach-next.json"
+        fresh.write_text(json.dumps(snap))
+        with patch.dict(os.environ, GITHUB_OUTPUT=str(out)):
+            ci_reach.publish(root, {"isolated_reruns": 1})
+            assert not out.exists()
+            ci_reach.publish(root, {})
+            assert out.read_text().strip() == "reach=" + ci_reach.digest(path)
+
+    pkg = dict(package="demo", candidates=2, skipped=2, selected=0, fallback_reason=None,
+               reasons=dict(changed=0, added=0, fallback=0))
+    def check(row, total=0):
+        ci_reach.report(dict(selection=dict(mode="affected", packages=[row]), total=total, tests=[{}] * total))
+    check(pkg)
+    check(dict(pkg, skipped=0, selected=2, fallback_reason="baseline_missing",
+               reasons=dict(changed=0, added=0, fallback=2)), 2)
+    for bad in (dict(pkg, candidates=0, skipped=0), dict(pkg, skipped=1), dict(pkg, fallback_reason="env_changed"),
+                dict(pkg, selected=1, skipped=1, reasons=dict(changed=1, added=0, fallback=0))):
+        try:
+            check(bad)
+        except SystemExit:
+            continue
+        raise AssertionError(bad)
+
+
 def test_gates_run_the_playground_tests():
     """`gates.sh --native-only` over a compiler that writes down what it is asked and answers green or, as `red` says, with one test red ("1") or none run ("none")."""
     stub = """#!/bin/bash
@@ -871,6 +924,7 @@ def main():
         ("unified hygiene merge history (legacy tip, refs/pull/N/merge RED, iconists RED)", test_unified_hygiene_merge_history),
         ("invar_rev forbids retired invar-mobile (with and without .git)", test_invar_rev_forbids_retired_mobile_git),
         ("invar_rev wants one Pion compiler in every workflow and the playground's tools", test_invar_rev_wants_one_compiler),
+        ("CI test snapshot and selection", test_ci_reach),
         ("gates.sh --scope / --changed-from CLI & derive_scope (--no-renames)", test_gates_scope_cli_and_derive_scope),
         ("real components in the playground (press*, .on_press, headless::*; a list that only shrinks)", test_real_components_gate),
         ("the playground's tests wait as a host does (EVERY_FRAME)", test_playground_waits_gate),

@@ -19,6 +19,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# On a main cache miss, CI saves the compiled objects between these two steps.
+# The first step runs all checks and builds the tests. Only the second runs them.
+ci_phase=""
 native_only=0
 scope=""
 changed_from=""
@@ -27,6 +30,7 @@ hygiene=()
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --ci-prepare|--ci-test) ci_phase="$1"; shift ;;
     --native-only) native_only=1; shift ;;
     --print-scope) print_scope=1; shift ;;
     --commits)
@@ -127,7 +131,6 @@ gate() {
     shift
     set -- test -D "INVAR_LOOKS_EVERY=$looks_every" "$@"
   fi
-  echo "+ pionc $*"
   local out
   out="$(mktemp)"
   local rc=0
@@ -138,10 +141,24 @@ gate() {
       only_pkg=1
     fi
   done
+  local reach=off
+  if [ "$1" = test ] && [ "$only_pkg" = 0 ] && [ -n "${REACH_PREFIX:-}" ]; then
+    local base
+    base="$(python3 -B scripts/ci_reach.py)"
+    set -- "$@" --affected-from "${base:-$tmpdir/missing}"
+    reach=read
+    if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ] && [ "$scope" = all ]; then
+      reach=write
+      set -- "$@" --write-reach "$RUNNER_TEMP/pion-reach-next.json"
+    fi
+  fi
+  echo "+ pionc $*"
   "$compiler" "$@" > "$out" || rc=$?
   local py_rc=0
-  python3 - "$1" "$out" "$rc" "$only_pkg" <<'PY' || py_rc=$?
+  python3 -B - "$1" "$out" "$rc" "$only_pkg" "$reach" <<'PY' || py_rc=$?
 import json
+import os
+from pathlib import Path
 import re
 import sys
 with open(sys.argv[2]) as stream:
@@ -198,10 +215,15 @@ if timings:
     for t in sorted(result.get("tests", []), key=lambda t: -t.get("duration_us", 0))[:20]:
         print(f"  {t.get('duration_us', 0) / 1e6:6.2f}s {t.get('pkg')}: {t.get('name', '')[:120]}")
 only_pkg = len(sys.argv) > 4 and sys.argv[4] == "1"
-if sys.argv[1] == "test" and not result.get("total"):
+if sys.argv[5] != "off":
+    from scripts import ci_reach
+    ci_reach.report(result)
+elif sys.argv[1] == "test" and not result.get("total"):
     sys.exit("No test was run")
 if sys.argv[1] == "test" and (result.get("failed") != 0 or (not only_pkg and result.get("deps_skipped") != 0) or result.get("passed") != result.get("total")):
     sys.exit("Workspace has failing or skipped tests")
+if sys.argv[5] == "write":
+    ci_reach.publish(Path(os.environ["RUNNER_TEMP"]), result)
 PY
   rm -f "$out"
   return "$py_rc"
@@ -341,6 +363,18 @@ task_playground_tests() {
   echo "[gates] playground-test: $(( $(date +%s) - t ))s"
 }
 
+if [ -n "$ci_phase" ]; then
+  if [ "$scope" != all ] || [ "$native_only" != 0 ] || [ "$(uname -s)" != Linux ]; then
+    echo "CI test phases need the whole Linux workspace" >&2
+    exit 2
+  fi
+  if [ "$ci_phase" = --ci-test ]; then
+    gate test --json --timings
+    task_playground_tests
+    exit 0
+  fi
+fi
+
 if [ "$native_only" = 1 ]; then
   t0="$(date +%s)"
   case "$scope" in
@@ -448,6 +482,13 @@ echo "[gates] batch-2 (parallel checks, scope=${scope}): $(( $(date +%s) - t2 ))
 if [ -d packages/playground ] && { [ "$scope" = "all" ] || [ "$scope" = "desktop" ] || [ "$scope" = "playground" ]; }; then
   echo "+ python3 scripts/check_snippets.py"
   python3 scripts/check_snippets.py
+fi
+
+# Build the same objects and reach sidecars before the cache save. This dry run's
+# snapshot is unverified and dies with the temporary directory.
+if [ "$ci_phase" = --ci-prepare ]; then
+  "$compiler" test -D "INVAR_LOOKS_EVERY=$looks_every" --no-run --write-reach "$tmpdir/dry.json"
+  exit 0
 fi
 
 # --- Batch 3: workspace unit tests (scoped) ---

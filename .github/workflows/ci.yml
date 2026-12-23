@@ -61,17 +61,34 @@ jobs:
           restore-keys: |
             pion-cas-linux-x86_64-${{ env.PION_SHA }}-
 
+      - name: Set Linux test inputs
+        run: |
+          echo "PIONC=$HOME/.cache/pion-toolchain/pionc" >> "$GITHUB_ENV"
+          echo "PION_QBE=$HOME/.cache/pion-toolchain/qbe" >> "$GITHUB_ENV"
+          echo "PION_RT_LIB=$HOME/.cache/pion-toolchain/libpionrt.a" >> "$GITHUB_ENV"
+          echo "PION_CACHE_DIR=$HOME/.cache/pion/cas" >> "$GITHUB_ENV"
+          echo "REACH_PREFIX=pion-reach-linux-v1-$PION_SHA-${{ hashFiles('pion.toml', 'pion.lock', 'packages/**/pion.toml') }}-" >> "$GITHUB_ENV"
+
+      - name: Restore verified test snapshot
+        id: reach
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/pion-reach.json
+          key: ${{ env.REACH_PREFIX }}${{ github.sha }}-
+          restore-keys: ${{ env.REACH_PREFIX }}
+
       - name: Run workspace gates
+        id: gates
         env:
+          REACH_KEY: ${{ steps.reach.outputs.cache-matched-key }}
+          CAS_HIT: ${{ steps.pion-cas.outputs.cache-hit }}
           EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          export PIONC="$HOME/.cache/pion-toolchain/pionc"
-          export PION_QBE="$HOME/.cache/pion-toolchain/qbe"
-          export PION_RT_LIB="$HOME/.cache/pion-toolchain/libpionrt.a"
-          export PION_CACHE_DIR="$HOME/.cache/pion/cas"
           if [ "$EVENT" = pull_request ]; then
             bash scripts/gates.sh --commits origin/main --changed-from origin/main
+          elif [ "$CAS_HIT" != true ]; then
+            bash scripts/gates.sh --ci-prepare
           else
             bash scripts/gates.sh
           fi
@@ -90,6 +107,21 @@ jobs:
         with:
           path: ~/.cache/pion/cas
           key: ${{ steps.pion-cas.outputs.cache-primary-key }}
+
+      # Save objects before running tests so a test timeout cannot lose a cold build.
+      - name: Run the prepared workspace tests
+        id: tests
+        if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
+        env:
+          REACH_KEY: ${{ steps.reach.outputs.cache-matched-key }}
+        run: bash scripts/gates.sh --ci-test
+
+      - name: Save verified test snapshot (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && (steps.tests.outputs.reach != '' || steps.gates.outputs.reach != '')
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/pion-reach.json
+          key: ${{ env.REACH_PREFIX }}${{ github.sha }}-${{ steps.tests.outputs.reach || steps.gates.outputs.reach }}
 
       - name: Check 60s duration target
         if: always()
@@ -114,7 +146,7 @@ jobs:
       - name: Record job start
         run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
 
-      - name: Keep two CAS snapshots per platform and the current toolchains
+      - name: Keep two test snapshots, two CAS snapshots per platform and the current toolchains
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -124,6 +156,7 @@ jobs:
             [.[].actions_caches[]] |
             def stale(prefix):
               map(select(.key | startswith(prefix))) | sort_by(.created_at, .id) | reverse | .[2:][].id;
+            stale("pion-reach-linux-"),
             stale("pion-cas-linux-x86_64-"),
             stale("pion-cas-darwin-arm64-"),
             (.[] | select(.key | startswith("pion-toolchain-") and (endswith("-" + $sha) | not)) | .id)
