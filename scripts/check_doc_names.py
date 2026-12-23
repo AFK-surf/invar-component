@@ -14,7 +14,8 @@ Reads the public declarations of every package and lays each tracked `.md` besid
   DOC_MISSING   a public component that a catalog said to hold every one (`WHOLE`) does not name
 
 `--write` puts the code's own in the place of every DOC_SIGNATURE. What a doc rightly names that is not here (another
-system's, one gone since the version before) is in `ELSEWHERE`, by file.
+system's, one gone since the version before) is in `ELSEWHERE`, by file; what a table lists under `Before` is gone, and not
+looked for.
 
 usage: python3 scripts/check_doc_names.py [--write] [--root DIR]
 """
@@ -62,6 +63,13 @@ def blank(text):
     """`text` with what its strings hold and its `//` comments blanked, every character where it was."""
     text = STRING.sub(lambda m: '"' + " " * (len(m.group()) - 2) + '"', text)
     return re.sub(r"//[^\n]*", lambda m: " " * len(m.group()), text)
+
+
+def without_before(text):
+    """`text` with the first cell of every row under `Before` blanked, every character where it was."""
+    cell = re.compile(r"^\|[^|\n]*", re.M)
+    first = lambda m: "|" + " " * (len(m.group()) - 1)
+    return BEFORE.sub(lambda m: m.group()[: m.start(1) - m.start()] + cell.sub(first, m.group(1)), text)
 
 
 def parts_in(text, at):
@@ -152,6 +160,7 @@ SAID = re.compile(r"\s*([a-z_]\w*)\s*[~?]?\s*$")
 WORD = re.compile(r"(?<![\w/#.-])(?:[A-Z]\w*[a-z]\w*|[a-z]\w*_\w*|[A-Z][A-Z0-9]*_[A-Z0-9_]+)(?!\w)")
 FILE = re.compile(r"(?<![\w./*<>-])(?!_)[\w.-][\w./-]*\.(?:pion|py|sh|txt|md|mjs|cjs)(?![\w*])")
 PART = re.compile(r"\.\.\.|…")
+BEFORE = re.compile(r"^\| Before \|[^\n]*\n\|[-|: ]*\n((?:\|[^\n]*\n?)*)", re.M)
 ROW = re.compile(r"^\| \*\*`(\w+)`\*\*[^|\n]*\| ([^|\n]*?) \| ([^|\n]*?) \|", re.M)
 ALSO = re.compile(r"`([A-Z]\w+)`\((?=[a-z)])")
 ENUM = re.compile(r"\| `([\w:]+)` \| ([^|\n]*?) \|\n")
@@ -351,7 +360,7 @@ class Docs:
             block = blank(SIGNED.sub(lambda d: " " * len(d.group()), block))
             self.names(block, m.start(3))
             self.calls(block, m.start(3), True)
-        for m in SPAN.finditer(FENCE.sub(lambda m: re.sub(r"[^\n]", " ", m.group()), self.text)):
+        for m in SPAN.finditer(FENCE.sub(lambda m: re.sub(r"[^\n]", " ", m.group()), without_before(self.text))):
             self.read += 1
             span = blank(m.group(2))
             self.names(span, m.start(2))
