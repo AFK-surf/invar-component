@@ -1,7 +1,9 @@
 # invar-mobile: tokens
 
 Every value the library draws with, as `packages/mobile_tokens/src` says it at the revision [SKILL.md](SKILL.md)
-names. Sizes are points (iOS pt = Android dp) at 1x. Colours are `0xRRGGBBAA`.
+names. Sizes are points (iOS pt = Android dp) at 1x. Colours are `Int64`: low 32 bits are the `0xRRGGBBAA` sRGB8
+fallback, and chromatic OKLCH colours also pack 10-10-10 Display P3 channels in the high 32 bits (bit 62 tag, rendered
+in Display P3 whenever the host enables `hostapi::set_color_gamut(DisplayP3)`).
 
 **The rule:** a size, colour, radius, gap, weight, shadow or spring is read from `mobile_tokens` by name. It is never
 written as a number in a component or a page. A value the ladder lacks goes into `mobile_tokens` first. The numbers
@@ -56,11 +58,12 @@ A step is one OKLCH lightness whatever its hue. On its own `S2`, `S11` reads `Lc
 the libraries (`scripts/check_color.py`); a brand's own seed is the exception, given to the preset.
 
 **How far words read** is APCA's `Lc` (`apca(words, ground)`, 0 to about 108; the order matters: light on dark is not
-dark on light): `lc_text` 60 words (running, a control's, on a solid ground: `on_fill_least`), `lc_solid` 50 the least
+dark on light); every contrast floor check and search uses the conservative dual-gamut floor `apca_min(words, ground)`
+so both sRGB and Display P3 screens meet the guarantee: `lc_text` 60 words (running, a control's, on a solid ground: `on_fill_least`), `lc_solid` 50 the least
 `on_color` keeps white at, `lc_large` 45 large words, a link or a chosen mark, `lc_mark` 30 what is not words, and a
 placeholder.
 `contrast(a, b)` is still WCAG 2's ratio, for an app that must report it; the library holds nothing by it, and a pair at a
-floor above can read under WCAG's 4.5:1 (white on the blue solid is 3.5:1).
+floor above can read under WCAG's 4.5:1 (white on the blue solid is 3.6:1).
 
 | `Theme` field | Light | Dark | What it is |
 |---|---|---|---|
@@ -125,7 +128,7 @@ field is.
 | Field | Type | Default | Choices |
 |---|---|---|---|
 | `accent` | `MobileAccent` | `Blue` | `Blue`, `Indigo`, `Purple`, `Pink`, `Red`, `Orange`, `Amber`, `Green`, `Teal`, `Graphite` |
-| `brand` | `Option[Int64]` | `None` | any seed `0xRRGGBBAA`, drawn as the accent in place of `accent` |
+| `brand` | `Option[Int64]` | `None` | any seed (`0xRRGGBBAA` sRGB or Display P3 tagged `Int64`), drawn as the accent in place of `accent` |
 | `neutral` | `NeutralChroma` | `Whisper` | `Whisper`, `Soft`, `Paper`, `BrandTint` |
 | `cta` | `MobileCta` | `Accent` | `Accent`, `Ink` |
 | `roundness` | `Roundness` | `Native` | `Native`, `Soft`, `Crisp`, `Sharp` |
@@ -166,15 +169,15 @@ must be to read `Lc 55` on a light canvas and `45` on a dark one; its solid is `
 | `MobileAccent` | Drawn light (on white) | Drawn dark | Solid, both looks | Words on the solid |
 |---|---|---|---|---|
 | `Blue` | `#0E87FF`, Lc 62 | `#4EA1FF`, Lc 50 | `#0E87FF` | white, Lc 68 |
-| `Indigo` | `#6A77FF`, Lc 64 | `#8495FF`, Lc 49 | `#6A77FF` | white, Lc 70 |
-| `Purple` | `#AB56F5`, Lc 66 | `#BF7FFF`, Lc 49 | `#AB56F5` | white, Lc 71 |
-| `Pink` | `#E43C92`, Lc 65 | `#FD63B0`, Lc 49 | `#E43C92` | white, Lc 71 |
-| `Red` | `#EB4344`, Lc 65 | `#FF6C69`, Lc 49 | `#EB4344` | white, Lc 70 |
-| `Orange` | `#DA5F00`, Lc 64 | `#F57918`, Lc 49 | `#DA5F00` | white, Lc 70 |
+| `Indigo` | `#6A77FF`, Lc 64 | `#8595FF`, Lc 49 | `#6A77FF` | white, Lc 70 |
+| `Purple` | `#AB56F5`, Lc 66 | `#BF80FF`, Lc 49 | `#AB56F5` | white, Lc 71 |
+| `Pink` | `#E43C92`, Lc 65 | `#FE63B0`, Lc 49 | `#E43C92` | white, Lc 71 |
+| `Red` | `#EB4344`, Lc 65 | `#FF6E6A`, Lc 49 | `#EB4344` | white, Lc 70 |
+| `Orange` | `#DA5F00`, Lc 64 | `#F6791A`, Lc 49 | `#DA5F00` | white, Lc 70 |
 | `Amber` | `#9E5D00`, Lc 76 | `#FFBB44`, Lc 73 | `#FBAC16` | `#402800`, Lc 62 |
 | `Green` | `#00A541`, Lc 59 | `#33BB5B`, Lc 53 | `#00A541` | white, Lc 64 |
-| `Teal` | `#009F91`, Lc 60 | `#23B6A7`, Lc 53 | `#009F91` | white, Lc 65 |
-| `Graphite` | `#6E6E73`, Lc 75 | `#9C9DA2`, Lc 49 | `#6E6E73` / `#97979C` | white, Lc 80 / 61 |
+| `Teal` | `#009F91`, Lc 60 | `#23B6A7`, Lc 52 | `#009F91` | white, Lc 65 |
+| `Graphite` | `#6E6E73`, Lc 75 | `#9D9DA2`, Lc 49 | `#6E6E73` / `#97979C` | white, Lc 80 / 61 |
 
 **A brand's seed** (`brand_pair`): in light, the seed darkened (hue and chroma kept) until it reads Lc 55 on the light
 canvas; in dark, its chroma x0.9 and lightened until it reads Lc 45 on the dark canvas. The dark twin always comes of
@@ -192,13 +195,13 @@ link are two values of one seed. The words on either (`vivid_on`) read at least 
 reads so, else a deep ink of the fill's own hue (OKLCH lightness `on_fill_deep_l` 0.30, chroma at most
 `on_fill_deep_chroma` 0.11). Two exceptions, both a brand's own doing on a `Vivid` fill: its `brand_on` is kept as said from
 `brand_declared_least` Lc 30, and a middling seed kept as said takes the one of the two that reads the more (the deep ink black
-at the deepest), from Lc 54 up to 60: `#F97316` 58, `#FF7A00` 55, `#14B8A6` 56.
+at the deepest), from Lc 54 up to 60: `#F97316` 58, `#FF7A00` 55, `#14B8A6` 55.
 
 | Seed, `Vivid` | `accent_fill` | `on_accent_fill` | Reads (`Lc`) | `accent`, light / dark |
 |---|---|---|---|---|
 | `#9FE870` with `on=#163300` | `#9FE870` | `#163300` | 76 | `#63A92D` (`#599D1D` on a tinted page) / `#A4E67C` |
 | `#9FE870` | `#9FE870` | `#193700` | 75 | the same |
-| `#58CC02` | `#58CC02` | `#0B2900` | 60 | `#49AC00` / `#64CA33` |
+| `#58CC02` | `#58CC02` | `#0B2800` | 60 | `#49AC00` / `#64CA33` |
 | `#FFD400` | `#FFD400` | `#382D00` | 77 | `#B49500` / `#FBD53F` |
 
 Only what is drawn in the fill follows it: `Theme::cta` (where `cta: Accent`), `tone_solid` and `tone_fill` of
@@ -256,7 +259,7 @@ to them):
 | `ink3` on the canvas (a placeholder, a hint: never the only carrier of anything) | 30 | `ink3_least` | 49 / 34 |
 | the accent on its canvas (a link, a mark, large words) | 55 in light, 45 in dark | `accent_light_least`, `accent_least` | 62 / 50 |
 | an accent's or a danger's words on a tinted or a quiet control | 45 | `accent_least` | lifted until they do (`tone_ink`) |
-| words on a solid ground of their own (a capsule's on the accent, a card's or a key's in a state, a vivid fill's) | 60 | `on_fill_least` | 68 on the blue; red 70, green 64, amber 68 |
+| words on a solid ground of their own (a capsule's on the accent, a card's or a key's in a state, a vivid fill's) | 60 | `on_fill_least` | 68 on the blue; red 70, green 64, amber 67 |
 | `ink` and `ink2` on a wash's head (`SurfaceTone::Wash`) | 60 | `ink_least` | the wash is thinned until they do |
 | positive and warning words on any ground they stand on | 60 | `tone_words_least` | made so by `tone_ink` |
 

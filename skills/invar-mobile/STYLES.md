@@ -67,7 +67,7 @@ What each choice works out to (measured at this revision):
 | `MobileFinish::Tactile3D` | shadows as `Soft`; under every `Button` with a ground a hard lip 4pt deep (`lip_depth`) in the key's own colour a step darker (`lip_ink`: `#58CC02` on `#4AAE00`); pressed, the key goes 3pt down into it (`lip_press`) and does not shrink | the same |
 | `MobileCta::Ink` | commit `#0D0D0D`, its words the canvas | commit `#F5F5F5`, its words the canvas |
 | `AccentFill::Vivid` (seed `#9FE870`, `on=#163300`) | fill `#9FE870`, its words `#163300` (Lc 76); the accent as words `#63A92D` on a white page (`#599D1D` on a `Tinted` one) | fill and words the same; the accent as words `#A4E67C` |
-| `AccentFill::Vivid` (seed `#58CC02`, no `on`) | fill `#58CC02`, its words `#0B2900` (Lc 60, worked out: a deep ink of its hue); the accent as words `#49AC00` | fill and words the same; the accent as words `#64CA33` |
+| `AccentFill::Vivid` (seed `#58CC02`, no `on`) | fill `#58CC02`, its words `#0B2800` (Lc 60, worked out: a deep ink of its hue); the accent as words `#49AC00` | fill and words the same; the accent as words `#64CA33` |
 | `CanvasTone::OledBlack` | as `Standard` | canvas `#000000`, sheet `#0E0F10`, cards `#16181A`, floating `#1D1F22`, menu `#222427`, pill `#2A2C30` |
 | `CanvasTone::Tinted` | canvas and sheet `#F5F6F7`, cards and menu `#FFFFFF`, pill `#EAEBED`, rule `#E4E5E7` | as `Standard` |
 | `MobileButtonShape::Rounded` | a 50 or 44 button's corner 16, a 36 or 28 one's 12 (`Roundness::Soft`: 20 and 16, never past round ends) | the same |
@@ -210,9 +210,9 @@ Layer A wins, the nearest thing inside it is done, and the note says so in plain
 | The brief asks | What holds | Do instead | Say |
 |---|---|---|---|
 | a light brand colour (a yellow, a lime, a sky blue) as the accent on a white page | an accent reads at least Lc 55 on a light canvas, 45 on a dark one (`accent_light_least`, `accent_least`) | Give the seed as it is. As words and glyphs the library moves only its lightness, hue kept: `#FFD400` is drawn `#B49500` in light and `#FBD53F` in dark, `#58CC02` `#49AC00` and `#64CA33`. Where the brand's grounds must be the colour itself, add `with_fill(.Vivid)`: buttons and cards are then the seed, untouched | "Your yellow is itself on buttons and cards; as a link or a tick on white it is drawn darker so it can be seen" |
-| white words on a light brand fill | a solid's words are worked out from its own ground (`solid_words`, `vivid_on`) and read at least `on_fill_least` Lc 60 on it | Nothing by hand. `Readable`: a deep ink of the fill's hue where white reads less (in dark `#58CC02` takes `#0B2900`). `Vivid`: the brand's own `on`, else a deep ink of the fill's hue (`#FFD400` takes `#382D00`); an `on` that reads under Lc 30 on it is worked out as if unsaid | "Words on the brand colour are the brand's dark green; white would not read" |
+| white words on a light brand fill | a solid's words are worked out from its own ground (`solid_words`, `vivid_on`) and read at least `on_fill_least` Lc 60 on it | Nothing by hand. `Readable`: a deep ink of the fill's hue where white reads less (in dark `#58CC02` takes `#0B2800`). `Vivid`: the brand's own `on`, else a deep ink of the fill's hue (`#FFD400` takes `#382D00`); an `on` that reads under Lc 30 on it is worked out as if unsaid | "Words on the brand colour are the brand's dark green; white would not read" |
 | a bright fill with dark words as the commit, in light (the brand button as on the website) | nothing: this is `AccentFill::Vivid` | `with_brand(seed).with_fill(.Vivid, on=<the brand's ink>)`, or `vivid_money(seed, on=…)` | which ink is on the fill and what it reads (`#163300` on `#9FE870`: Lc 76) |
-| a commit whose words must meet WCAG 2's 4.5:1 | the library holds words by APCA: white on the default blue reads Lc 68, 3.5:1 by WCAG 2 | `cta: MobileCta::Ink` (17:1 or more in every look), or a deeper brand seed; check it with `contrast` | which floor the product asked for and how the commit meets it |
+| a commit whose words must meet WCAG 2's 4.5:1 | the library holds words by APCA: white on the default blue reads Lc 68, 3.6:1 by WCAG 2 | `cta: MobileCta::Ink` (17:1 or more in every look), or a deeper brand seed; check it with `contrast` | which floor the product asked for and how the commit meets it |
 | smaller controls, denser rows, "fit more in" | 44pt / 48dp targets; row heights; no density axis | The compact visuals with a full reach: `Button(size=S)` 36, `Xs` 28, `IconButton(tier=Compact)` 32, `MetaChip` 32; a `WindowedList` for length | "Targets stay a finger wide; the visuals are the compact tier" |
 | smaller text (10 or 11pt captions, a 13pt body) | nothing a person reads under 12pt; HIG text styles | `Footnote` 13, `Caption1` 12; `provide_type_scale(v, fn() { 0.88 })` for a denser subtree (never under 12) | the smallest size used |
 | outlined inputs, bordered cards | a field is a filled well; no box in a box; no free edge | `with_edge(.Crisp)`: one 2pt line of the well's grey round each card, grey group and field that stands on the page. A field inside a card is told apart by its fill alone. `TextField(style=Filled)` or `InRow` as ever | "Cards and fields keep one clean line; a field inside a card has none, and no button is outlined" |
@@ -335,7 +335,7 @@ bar's action is an accent disc, so a shell that has one leaves its pages' commit
 ## Recipe 1: a money app (`fintech_crisp`)
 
 Brief: "a wallet; serious, precise, our green". Axes: neutrals `Whisper`; accent the bank's green `#1A7F5A` (Lc 74
-on white, drawn as given; `#5CAC88` in dark), commit in `Ink`; depth `Soft`; corners `Crisp`; faces the system's;
+on white, drawn as given; `#5DAC88` in dark), commit in `Ink`; depth `Soft`; corners `Crisp`; faces the system's;
 feel `Snappy`. The balance stands in a card that is dark in both looks (`provide_look`), a notice in a positive tint,
 a risky action as a quiet danger.
 
@@ -864,8 +864,8 @@ test "the four looks: each preset drew what the brief asked, by role" {
     debug_assert(my_look_words(t, "Freeze card").ink == mobile_tokens::tone_ink(th, mobile_tokens::Tone::Danger), "a quiet danger's words")
     t.dispose()
   }
-  debug_assert(mobile_tokens::Theme::from_preset(my_bank_look()).accent == 0x1A7F5AFFL, "a seed that reads is drawn as given")
-  debug_assert(mobile_tokens::Theme::from_preset(my_bank_look().with_dark(true)).accent == 0x5CAC88FFL, "its dark twin worked out of it")
+  debug_assert((mobile_tokens::Theme::from_preset(my_bank_look()).accent & 0xFFFFFFFFL) == 0x1A7F5AFFL, "a seed that reads is drawn as given")
+  debug_assert((mobile_tokens::Theme::from_preset(my_bank_look().with_dark(true)).accent & 0xFFFFFFFFL) == 0x5DAC88FFL, "its dark twin worked out of it")
   // (the learning app: the seed made readable, soft corners, the streak card's own button not the accent's)
   for dark in [false, true] {
     let look = my_learn_look().with_dark(dark)
@@ -884,14 +884,14 @@ test "the four looks: each preset drew what the brief asked, by role" {
     t.dispose()
   }
   let learn = mobile_tokens::Theme::from_preset(my_learn_look())
-  debug_assert(learn.accent == 0x49AC00FFL && learn.on_accent == 0xFFFFFFFFL, "light: the green darkened to read")
+  debug_assert((learn.accent & 0xFFFFFFFFL) == 0x49AC00FFL && learn.on_accent == 0xFFFFFFFFL, "light: the green darkened to read")
   let learn_dark = mobile_tokens::Theme::from_preset(my_learn_look().with_dark(true))
-  debug_assert(learn_dark.accent == 0x64CA33FFL && learn_dark.on_accent == 0x0D0D0DFFL, "dark: bright, its words dark")
+  debug_assert((learn_dark.accent & 0xFFFFFFFFL) == 0x64CA33FFL && learn_dark.on_accent == 0x0D0D0DFFL, "dark: bright, its words dark")
   // (the reader: paper, the brand's face for titles, nothing lifted but what pops over; whether the host took the
   // font is a picture's check: a headless tester has no host to give it to)
   my_reader_faces()
   let paper = mobile_tokens::Theme::from_preset(my_reader_look())
-  debug_assert(paper.canvas == 0xFDF6EBFFL && paper.heading_face == mobile_tokens::brand_face && paper.body_face == mobile_tokens::ui_face, "paper and its faces")
+  debug_assert((paper.canvas & 0xFFFFFFFFL) == 0xFDF6EBFFL && paper.heading_face == mobile_tokens::brand_face && paper.body_face == mobile_tokens::ui_face, "paper and its faces")
   debug_assert(paper.shadow_float.ink == 0L && paper.shadow_overlay.ink != 0L && paper.floating == paper.well, "flat")
   // (the tool: graphite, the ink's commit, the focus card's accent its own)
   let tasks = my_tasks_look()
@@ -916,7 +916,7 @@ test "the three matched looks: what was measured off each reference is read back
   // (the dark card: a true black page, its cards a step over it, the system's bar naming its places, bold words)
   let card = my_card_look()
   let dk = mobile_tokens::Theme::from_preset(card)
-  debug_assert(card.dark && dk.canvas == 0x000000FFL && dk.well == 0x16181AFFL, "a black page, cards a step over it")
+  debug_assert(card.dark && dk.canvas == 0x000000FFL && (dk.well & 0xFFFFFFFFL) == 0x16181AFFL, "a black page, cards a step over it")
   let t = my_look_phone(fn(p) { let _ = MyCardApp(p) }, look=fn() { card })
   let _ = t.frames(30, ms=16.0)
   debug_assert(my_look_holder(t, "Savings goal").ground == dk.well, "the goal's card on the black page")

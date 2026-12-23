@@ -376,11 +376,12 @@ test "color_picker: a preset chosen moves the knobs, the hex and the chip to it 
   let color = signals::signal(0xFF0000FFL)
   let t = color_picker_test_tree(color, signals::signal(false))
   let plane0 = color_picker_test_knobs(t)[0]
+  let preset = desktop_tokens::palette(desktop_tokens::PaletteHue::Blue, desktop_tokens::PaletteStep::S9, false)
   // (its words set on the frame it is chosen; the ring, the knobs and the chip after it lay nothing out, then rest)
   motion_budget_after(t, fn() { t.click(view::Role::Button, label="#0E87FF") }, label="preset chosen", exempt=1)
-  debug_assert(color.get() == 0x0E87FFFFL, "the colour")
+  debug_assert(color.get() == preset && desktop_tokens::is_p3(color.get()), "the colour keeps full 64-bit P3")
   match color_picker_test_chip(t) {
-    Some(c) => debug_assert(c.ground == 0x0E87FFFFL, "the chip")
+    Some(c) => debug_assert(c.ground == preset, "the chip keeps full 64-bit P3")
     None => abort("no chip")
   }
   let hex = t.all(view::Role::TextField, label="Hex color")[0].value
@@ -388,7 +389,7 @@ test "color_picker: a preset chosen moves the knobs, the hex and the chip to it 
   let knobs = color_picker_test_knobs(t)
   debug_assert(knobs[0].x != plane0.x || knobs[0].y != plane0.y, "the plane's knob moved")
   let (hx, _, hw, _) = color_picker_test_rect(t, view::Role::Slider, "Hue")
-  let (hue, _, _, _) = desktop_tokens::color_hsba(0x0E87FFFFL)
+  let (hue, _, _, _) = desktop_tokens::color_hsba_in_gamut(preset)
   let k = knobs[knobs.length() - 1]
   debug_assert(test_support_near(k.x + k.w / 2.0, hx + hw * hue, tol=0.6), "the hue's knob at its hue")
   debug_assert(test_support_idle(t) == 0, "at rest")
@@ -466,4 +467,80 @@ test "color_picker: the hue's parts lie over one another at their seams, never a
   for i in 1..<parts.length() {
     debug_assert(parts[i].x < parts[i - 1].x + parts[i - 1].w - 0.5, "part \{i} starts at \{parts[i].x}, the one before ends at \{parts[i - 1].x + parts[i - 1].w}")
   }
+}
+
+test "color_picker: unchanged Hex blur preserves Display P3 preset, edited Hex switches to sRGB, and sliders edit in source gamut" {
+  let preset = desktop_tokens::palette(desktop_tokens::PaletteHue::Blue, desktop_tokens::PaletteStep::S9, false)
+  let color = signals::signal(0xFF0000FFL)
+  let t = color_picker_test_tree(color, signals::signal(false))
+  // 1) Pick Blue S9 P3 preset, focus Hex field, blur unchanged -> preserves full 64-bit P3, chip, and preset selection.
+  t.click(view::Role::Button, label="#0E87FF")
+  desktop_audit::walk_on(t, 30)
+  debug_assert(color.get() == preset && desktop_tokens::is_p3(color.get()), "preset chosen as P3")
+  t.click(view::Role::TextField, label="Hex color")
+  let _ = t.frames(2, ms=16.0)
+  t.tap(4.0, 4.0)
+  desktop_audit::walk_on(t, 20)
+  debug_assert(color.get() == preset, "unchanged blur preserves full P3")
+  match color_picker_test_chip(t) {
+    Some(c) => debug_assert(c.ground == preset, "chip still holds P3 after unchanged blur")
+    None => abort("no chip")
+  }
+  debug_assert(t.all(view::Role::Button, label="#0E87FF")[0].pressed == Some(true) && color_picker_test_rings(t, desktop_tokens::Theme::light()).length() == 1, "preset stays selected after unchanged blur")
+
+  // 2) Dragging hue slider from a P3 preset keeps Display P3 with laid == 0 on press and move frames.
+  let (hx, hy, hw, hh) = color_picker_test_rect(t, view::Role::Slider, "Hue")
+  let p3_down = test_support_laid(t, fn() { t.touch(0, hx + hw * 0.65, hy + hh / 2.0) }, frames=10)
+  debug_assert(test_support_most(p3_down) == 0, "P3 hue press: nothing laid out: \{test_support_say(p3_down)}")
+  let p3_move = test_support_laid(t, fn() {
+    t.touch(1, hx + hw * 0.45, hy + hh / 2.0)
+    t.touch(1, hx + hw * 0.25, hy + hh / 2.0)
+  }, frames=10)
+  debug_assert(test_support_most(p3_move) == 0, "P3 hue move: nothing laid out: \{test_support_say(p3_move)}")
+  motion_budget_after(t, fn() { t.touch(2, hx + hw * 0.25, hy + hh / 2.0) }, label="P3 hue release", exempt=1)
+  debug_assert(desktop_tokens::is_p3(color.get()) && color.get() != preset, "slider drag from P3 stays P3")
+
+  // 3) Typing a new hex ("FF5500") and submitting switches to untagged sRGB and clears preset selection.
+  t.click(view::Role::TextField, label="Hex color")
+  let _ = t.frames(2, ms=16.0)
+  t.key(ui::key_code_select_all)
+  t.type_text("FF5500")
+  t.key(ui::key_code_enter)
+  desktop_audit::walk_on(t, 20)
+  debug_assert(color.get() == 0xFF5500FFL && !desktop_tokens::is_p3(color.get()), "edited hex becomes untagged sRGB")
+  debug_assert(t.all(view::Role::Button, label="#0E87FF")[0].pressed != Some(true) && color_picker_test_rings(t, desktop_tokens::Theme::light()).length() == 0, "preset deselected after hex edit")
+
+  // 4) Dragging hue slider from untagged sRGB keeps untagged sRGB with laid == 0 on press and move frames.
+  let srgb_down = test_support_laid(t, fn() { t.touch(0, hx + hw * 0.25, hy + hh / 2.0) }, frames=10)
+  debug_assert(test_support_most(srgb_down) == 0, "sRGB hue press: nothing laid out: \{test_support_say(srgb_down)}")
+  let srgb_move = test_support_laid(t, fn() {
+    t.touch(1, hx + hw * 0.40, hy + hh / 2.0)
+    t.touch(1, hx + hw * 0.55, hy + hh / 2.0)
+  }, frames=10)
+  debug_assert(test_support_most(srgb_move) == 0, "sRGB hue move: nothing laid out: \{test_support_say(srgb_move)}")
+  motion_budget_after(t, fn() { t.touch(2, hx + hw * 0.55, hy + hh / 2.0) }, label="sRGB hue release", exempt=1)
+  debug_assert(!desktop_tokens::is_p3(color.get()) && color.get() != 0xFF5500FFL, "slider drag from sRGB stays untagged sRGB")
+  t.dispose()
+}
+
+test "color_picker: external colour change while Hex is focused is preserved on unedited blur" {
+  let blue = desktop_tokens::palette(desktop_tokens::PaletteHue::Blue, desktop_tokens::PaletteStep::S9, false)
+  let orange = desktop_tokens::palette(desktop_tokens::PaletteHue::Orange, desktop_tokens::PaletteStep::S9, false)
+  debug_assert(desktop_tokens::is_p3(blue) && desktop_tokens::is_p3(orange), "P3 fixtures")
+  let color = signals::signal(blue)
+  let t = color_picker_test_tree(color, signals::signal(false))
+  t.click(view::Role::TextField, label="Hex color")
+  let _ = t.frames(2, ms=16.0)
+  color.set(orange)
+  let _ = t.frames(2, ms=16.0)
+  t.tap(4.0, 4.0)
+  desktop_audit::walk_on(t, 20)
+  debug_assert(color.get() == orange && desktop_tokens::is_p3(color.get()), "external Orange P3 preserved on unedited blur")
+  let hex = t.all(view::Role::TextField, label="Hex color")[0].value
+  debug_assert(hex == desktop_tokens::color_hex(orange), "Hex synced to external Orange: \{hex}")
+  match color_picker_test_chip(t) {
+    Some(c) => debug_assert(c.ground == orange, "chip stays Orange P3")
+    None => abort("no chip")
+  }
+  t.dispose()
 }

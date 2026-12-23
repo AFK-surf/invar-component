@@ -111,9 +111,10 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   ladder, nothing else) and its running words' weight (`BodyWeight`: 400 or 450): a few closed choices and three seed colours, nothing continuous.
   `normalized` is the one place a combination that cannot stand is corrected. It is written as a code (`encode` /
   `decode`: a preset the first code says keeps its 7-character `d` code, one the second says its 8-character `e` code,
-  `.rrggbb` after it for a brand colour; one the third says an 11-character `f` code, `.rrggbb` after it for a brand
-  colour and `-rrggbb` for its ink; any other (a sixth canvas tone, a lighter display weight, a second brand colour, a
-  leading) an 11-character `g` code, `+rrggbb` after those for the second brand colour; one past the default optical
+  `.rrggbb` (or 14-hex Display P3 `.pppppppprrggbb`) after it for a brand colour; one the third says an 11-character `f`
+  code, `.rrggbb` (or 14-hex P3) after it for a brand colour and `-rrggbb` (or 14-hex P3) for its ink; any other (a
+  sixth canvas tone, a lighter display weight, a second brand colour, a leading) an 11-character `g` code, `+rrggbb`
+  (or 14-hex P3) after those for the second brand colour; one past the default optical
   strength or metrics a 12-character `h` code, its colours as a `g` code's (the metrics its most significant place, so
   an `h` code written before them reads as it did); one past an `h` code's canvas tones, the default scrim, density or
   body weight a 13-character `i` code (density and body weight its most significant places); the `d`, `e`, `f` and `g` codes' tables are frozen, so

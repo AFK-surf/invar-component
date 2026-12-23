@@ -1,10 +1,14 @@
 ///| OKLab and OKLCH read and write sRGB back as it was, contrast is APCA's, a kept ink moves only as far as it must and
 ///| keeps its hue, a brand's pair reads on both canvases.
 
+import "color"
+
 test "color: OKLCH reads a colour and writes it back, greys have no chroma, white and black are the ends" {
   for c in [0x0285FFFFL, 0xD03434FFL, 0x248A3DFFL, 0x5B5BD6FFL, 0x808080FFL, 0xF5F5F5FFL, 0x0D0D0DFFL, 0xFBBF24FFL] {
     let (l, ch, h) = oklch_of(c)
-    debug_assert(from_oklch(l, ch, h) == c, "round trip")
+    let back = from_oklch(l, ch, h)
+    debug_assert((back & 0xFFFFFFFFL) == c, "round trip")
+    debug_assert(color::is_p3(back) == (ch > 0.0), "p3 tag matches chroma")
   }
   let (lw, cw, _) = oklch_of(0xFFFFFFFFL)
   let (lb, cb, _) = oklch_of(0x000000FFL)
@@ -59,4 +63,79 @@ test "color: a brand's pair reads on both canvases, its dark one a touch less sa
   let (_, d) = brand_pair(0x5B5BD6FFL, 0xFFFFFFFFL, 0x121212FFL)
   let (_, cd, _) = oklch_of(d)
   debug_assert(cd < cs, "calmer in dark")
+}
+
+test "color: Display P3 tagged chromatic colours preserve sRGB8 fallback and expand wide-gamut chroma" {
+  for g in [from_oklch(0.5, 0.0, 0.0), grey(0.159), grey(0.95)] {
+    debug_assert(!color::is_p3(g), "pure grey stays untagged sRGB")
+  }
+  for g in [0xFFFFFFFFL, 0x000000FFL, 0x808080FFL] {
+    let (lg, cg, hg) = oklch_of(g)
+    let back = from_oklch(lg, cg, hg)
+    debug_assert(back == g && !color::is_p3(back), "pure grey round-trip stays untagged sRGB")
+  }
+  let p = from_oklch(0.63, 0.245, 325.0)
+  debug_assert(color::is_p3(p), "chromatic from_oklch carries Display P3 tag")
+  debug_assert((p & 0xFFFFFFFFL) == color::pack_oklch_srgb(color::Oklch::new(0.63, 0.245, 325.0)), "low 32 bits match sRGB fallback")
+  let (lp, cp, hp) = oklch_of(p)
+  debug_assert((lp - 0.63).abs() < 0.005 && (cp - 0.245).abs() < 0.005 && (hp - 325.0).abs() < 1.0, "P3 OKLCH round-trips")
+  for hue in [PaletteHue::Orange, PaletteHue::Emerald, PaletteHue::Cyan, PaletteHue::Indigo] {
+    let solid = palette(hue, PaletteStep::S9, false)
+    debug_assert(color::is_p3(solid), "palette solid carries P3 tag")
+    let (_, c_p3, _) = oklch_of(solid)
+    let (_, c_srgb, _) = oklch_of(solid & 0xFFFFFFFFL)
+    debug_assert(c_p3 > c_srgb + 0.002, "Display P3 chroma exceeds sRGB fallback for hue \{hue.index()}: \{c_p3} vs \{c_srgb}")
+  }
+}
+
+test "color: apca_min holds both sRGB and Display P3 floors on wide-gamut boundary fills" {
+  // P3 white Lc 60.22 vs sRGB white Lc 59.22: solid_fill must darken so both gamuts reach >= 60.
+  let c1 = from_oklch(0.71, 0.30, 350.0)
+  let s1 = solid_fill(c1)
+  let i1 = fill_ink(s1)
+  debug_assert(color::apca_signed_for(i1, s1, false).abs() >= 60.0, "c1 sRGB >= 60")
+  debug_assert(color::apca_signed_for(i1, s1, true).abs() >= 60.0, "c1 P3 >= 60")
+  // P3 white Lc 50.08 vs sRGB white Lc 48.88: ink_on_color must pick dark ink so both gamuts reach >= 50.
+  let c2 = from_oklch(0.77, 0.25, 340.0)
+  let ink2 = ink_on_color(c2)
+  debug_assert(ink2 != 0xFFFFFFFFL, "c2 picks dark ink when sRGB white < 50")
+  debug_assert(color::apca_signed_for(ink2, c2, false).abs() >= 50.0 && color::apca_signed_for(ink2, c2, true).abs() >= 50.0, "c2 ink reads >= 50 in both gamuts")
+  let s2 = solid_fill(c2)
+  let i2 = fill_ink(s2)
+  debug_assert(color::apca_signed_for(i2, s2, false).abs() >= 60.0 && color::apca_signed_for(i2, s2, true).abs() >= 60.0, "c2 solid_fill reads >= 60 in both gamuts")
+}
+
+test "color: ensure_lc with through < 1.0 preserves Display P3 and holds dual-gamut floor after blending; through=1.0 matches upstream" {
+  let p3_col = palette(PaletteHue::Blue, PaletteStep::S9, false)
+  debug_assert(color::is_p3(p3_col), "P3 fixture")
+  debug_assert(ensure_lc(p3_col, 0xFFFFFFFFL, lc_text) == color::ensure_lc(p3_col, 0xFFFFFFFFL, lc_text, both_gamuts=true), "default through=1.0 matches upstream bit-for-bit")
+  for canvas in [0xFFFFFFFFL, 0x111111FFL] {
+    let res = ensure_lc(p3_col, canvas, focus_contrast_least, through=press_off_alpha)
+    debug_assert(color::is_p3(res), "through < 1.0 preserves Display P3 tag")
+    let blended = lerp_color(canvas, res, press_off_alpha)
+    debug_assert(color::apca_signed_for(blended, canvas, false).abs() >= focus_contrast_least - 0.01, "blended sRGB reads")
+    debug_assert(color::apca_signed_for(blended, canvas, true).abs() >= focus_contrast_least - 0.01, "blended P3 reads")
+    let unreach = ensure_lc(p3_col, canvas, 110.0, through=press_off_alpha)
+    debug_assert(color::is_p3(unreach), "unreachable through < 1.0 keeps P3 tag")
+    let best_end = apca_min(lerp_color(canvas, 0x000000FFL, press_off_alpha), canvas).max(apca_min(lerp_color(canvas, 0xFFFFFFFFL, press_off_alpha), canvas))
+    debug_assert(apca_min(lerp_color(canvas, unreach, press_off_alpha), canvas) >= best_end - 1.0, "unreachable picks best dual-gamut end")
+  }
+  // Dual-untagged sRGB counterexamples: stay untagged sRGB and satisfy both sRGB and P3 floors.
+  for pair in [(0x0D1E03FFL, 0x00CC00FFL, 60.0), (0xC800C8FFL, 0x000000FFL, 30.0)] {
+    let (w, g, floor) = pair
+    let res = ensure_lc(w, g, floor)
+    debug_assert(!color::is_p3(res), "dual-untagged ensure_lc keeps untagged sRGB")
+    debug_assert(color::apca_signed_for(res, g, false).abs() >= floor - 0.01, "dual-untagged sRGB >= floor")
+    debug_assert(color::apca_signed_for(res, g, true).abs() >= floor - 0.01, "dual-untagged P3 >= floor")
+  }
+  // Reversed-polarity ground (P3 black + sRGB white) with through=0.9: interior balance L* satisfies both gamuts.
+  let rev_ground = color::pack_p3(color::P3a::new(0.0, 0.0, 0.0), fallback=color::Srgba::new(1.0, 1.0, 1.0))
+  let rev30 = ensure_lc(0x000000FFL, rev_ground, 30.0, through=0.9)
+  debug_assert(color::is_p3(rev30), "reversed-polarity least=30 keeps P3 tag")
+  let rev30_blend = lerp_color(rev_ground, rev30, 0.9)
+  debug_assert(color::apca_signed_for(rev30_blend, rev_ground, false).abs() >= 30.0 - 0.01, "reversed-polarity least=30 sRGB >= 30")
+  debug_assert(color::apca_signed_for(rev30_blend, rev_ground, true).abs() >= 30.0 - 0.01, "reversed-polarity least=30 P3 >= 30")
+  let rev110 = ensure_lc(0x000000FFL, rev_ground, 110.0, through=0.9)
+  debug_assert(color::is_p3(rev110), "reversed-polarity least=110 keeps P3 tag")
+  debug_assert(apca_min(lerp_color(rev_ground, rev110, 0.9), rev_ground) >= 39.0, "reversed-polarity least=110 hits interior balance >= 39")
 }

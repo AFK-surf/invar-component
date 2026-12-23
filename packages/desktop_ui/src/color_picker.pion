@@ -87,13 +87,11 @@ fn color_picker_knob(area : view::View, x : (Double) -> Double, y : (Double) -> 
 fn color_picker_sliders(
   p : view::View,
   hsba : signals::Signal[(Double, Double, Double, Double)],
+  live : () -> Int64,
   set : ((Double, Double, Double, Double), Bool) -> Unit,
   let_go : () -> Unit,
 ) -> Unit {
-  let color = fn() {
-    let (h, s, b, a) = hsba.get()
-    desktop_tokens::color_of_hsba(h, s, b, a)
-  }
+  let p3 = fn() { desktop_tokens::is_p3(live()) }
   let percent = fn(x : Double) { (x * 100.0).round().to_int() }
   let _ = p.gap(view::Live::Is(desktop_tokens::color_track_gap))
   let plane_held = signals::signal(false)
@@ -115,8 +113,8 @@ fn color_picker_sliders(
     look=fn(area, across, up) {
       let held = fn() { plane_held.get() }
       let _ = area.fills_across(view::Live::Is(true))
-      let _ = SwatchPlane(area, hue=fn() { hsba.get().0 })
-      color_picker_knob(area, fn(t) { across.value_at(t) }, fn(t) { 1.0 - up.value_at(t) }, [across, up], held, color)
+      let _ = SwatchPlane(area, hue=fn() { hsba.get().0 }, p3~)
+      color_picker_knob(area, fn(t) { across.value_at(t) }, fn(t) { 1.0 - up.value_at(t) }, [across, up], held, live)
       let_go_of(area, held)
     },
   )
@@ -139,13 +137,15 @@ fn color_picker_sliders(
     .min_height(view::Live::Is(Some(desktop_tokens::color_hue_reach)))
     .lies_along(view::Live::Is(view::Lies::Middle))
     .cursor(view::Live::Is(Some(view::Cursor::Arrow)))
-    let _ = SwatchTrack(area, stops=swatch_hue_stops, count=desktop_tokens::color_hue_stops)
+    let _ = SwatchTrack(area, stops=fn() { swatch_hue_stops_in(p3()) }, count=desktop_tokens::color_hue_stops)
     let held = fn() { hand.held() >= 0 }
     hand.settle(area, [fn() { hsba.get().0 }])
     let_go_of(area, held)
     let _ = area.owns(fn() { hue.stop() })
     // (the hue's knob on the track's middle)
-    color_picker_knob(area, fn(t) { hue.value_at(t) }, fn(_t) { 0.5 }, [hue], held, fn() { desktop_tokens::color_of_hsba(hsba.get().0, 1.0, 1.0, 1.0) })
+    color_picker_knob(area, fn(t) { hue.value_at(t) }, fn(_t) { 0.5 }, [hue], held, fn() {
+      desktop_tokens::color_of_hsba_in_gamut(hsba.get().0, 1.0, 1.0, 1.0, p3())
+    })
   }, value_text=fn(v) { "\{v.round().to_int()}°" }, drag=fn(d) {
     if track.v is Some(area) && hand.at(area, d) is Some((_, x)) {
       hue.put(x)
@@ -175,15 +175,32 @@ fn color_picker_foot(
 ) -> Unit {
   let field = ui::Field::new(text=desktop_tokens::color_hex(signals::untracked(color)))
   let wrong = signals::signal(false)
+  let focus_hex = signals::ref_new(desktop_tokens::color_hex(signals::untracked(color)))
+  let edited = signals::ref_new(false)
   let shake = motion::NodeWay::new(0.0)
   let _ = foot.fills_across(view::Live::Is(true)).gap(view::Live::Is(desktop_tokens::sp_8))
   let give_up = fn() {
+    if !edited.v {
+      wrong.set(false)
+      let w = desktop_tokens::color_hex(signals::untracked(color))
+      if field.text() != w {
+        field.set(w, caret=w.length())
+      }
+      focus_hex.v = w
+      return
+    }
     match desktop_tokens::color_parse_hex(field.text()) {
       Some(c) => {
         wrong.set(false)
+        edited.v = false
         let w = desktop_tokens::color_hex(c)
         field.set(w, caret=w.length())
-        choose(c)
+        // (committing a hex matching what was already there preserves any Display P3 payload and chosen preset ring)
+        let cur = desktop_tokens::color_hex(signals::untracked(color))
+        focus_hex.v = w
+        if w != cur {
+          choose(c)
+        }
       }
       None => {
         wrong.set(true)
@@ -221,7 +238,19 @@ fn color_picker_foot(
         let _ = Label(code, text=fn() { "#" }, style_by=step_words(desktop_tokens::color_hex_step), ink=Ink::Tertiary, lines=Lines::Clip)
         let _ = entry_words(code, field, style=control_words(well, desktop_tokens::color_hex_step), label_by=fn() { words_here(well).pickers.hex }, submitted=fn(_w) { give_up() })
       })
-      well.reacts(fn() { field.focused() }, fn(on : Bool) -> Unit { if !on { give_up() } }, at_start=false)
+      well.reacts(fn() { field.focused() }, fn(on : Bool) -> Unit {
+        if on {
+          focus_hex.v = signals::untracked(fn() { field.text() })
+          edited.v = false
+        } else {
+          give_up()
+        }
+      }, at_start=false)
+      well.reacts(fn() { field.text() }, fn(t : String) -> Unit {
+        if signals::untracked(fn() { field.focused() }) && t != focus_hex.v {
+          edited.v = true
+        }
+      }, at_start=false)
       // (the colour changed elsewhere: written here, unless it is being typed)
       well.reacts(color, fn(c : Int64) -> Unit {
         if !signals::untracked(fn() { field.focused() }) {
@@ -277,12 +306,12 @@ pub fn ColorPicker(
   let _ = mode
   // (hue, saturation, brightness, opacity: a grey keeps the hue it had), and the colour exactly as it was chosen (a
   // hex, a preset: never turned by the round trip through hue, saturation and brightness)
-  let hsba = signals::signal(desktop_tokens::color_hsba(signals::untracked(color)))
+  let hsba = signals::signal(desktop_tokens::color_hsba_in_gamut(signals::untracked(color)))
   let exact = signals::signal(signals::untracked(color))
   // (the colour its hex writes: the one chosen, held while a knob is dragged and written as it is let go)
   let written = signals::signal(signals::untracked(color))
   let take = fn(ink : Int64) {
-    let (h, s, b, a) = desktop_tokens::color_hsba(ink)
+    let (h, s, b, a) = desktop_tokens::color_hsba_in_gamut(ink)
     let was = signals::untracked(fn() { hsba.get() })
     // (a grey keeps the hue it had)
     hsba.set((if s <= 0.0 { was.0 } else { h }, s, b, a))
@@ -291,8 +320,9 @@ pub fn ColorPicker(
   }
   // (`held` by a hand: the hex written as it is let go, so a drag sets no words on its way)
   let set = fn(c : (Double, Double, Double, Double), held : Bool) {
+    let p3 = desktop_tokens::is_p3(exact.untracked())
     hsba.set(c)
-    let ink = desktop_tokens::color_of_hsba(c.0, c.1, c.2, c.3)
+    let ink = desktop_tokens::color_of_hsba_in_gamut(c.0, c.1, c.2, c.3, p3)
     exact.set(ink)
     if !held {
       written.set(ink)
@@ -320,7 +350,7 @@ pub fn ColorPicker(
     }, at_start=false)
     let _ = card.box(fn(body : view::View) -> Unit {
       let _ = body.fills_across(view::Live::Is(true))
-      color_picker_sliders(body, hsba, set, fn() { written.set(exact.untracked()) })
+      color_picker_sliders(body, hsba, ink_now, set, fn() { written.set(exact.untracked()) })
     })
     let _ = card.box(fn(foot : view::View) -> Unit { color_picker_foot(foot, fn() { written.get() }, ink_now, choose, presets, copy_text, on_copied) })
   })
