@@ -6,16 +6,22 @@ import "view"
 
 ///| A phone with a fitted sheet of `host` (a head with ×, a body of one block `tall` points high, a foot of one
 ///| button).
-fn sheet_fit_test_phone(host : SheetHost, tall : signals::Signal[Double]) -> ui::Tester {
+fn sheet_fit_test_phone(
+  host : SheetHost,
+  tall : signals::Signal[Double],
+  detents~ : Array[Detent] = [Detent::Large],
+  fit~ : () -> Bool = fn() { true },
+  scroll? : view::Scroll,
+) -> ui::Tester {
   ui::Tester::tree(fn(root : view::View) {
     let _ = root.box(fn(p : view::View) -> Unit {
       mobile_tokens::provide_safe_area(p, 59.0, 34.0)
-      let _ = p.fill()
+      let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
       let head = fn(hd : view::View) { let _ = SheetHead(hd, title=fn() { "Fitted" }, on_close=fn() { host.close() }) }
       let foot = fn(ft : view::View) {
         let _ = PageInset(ft, children=fn(i : view::View) -> Unit { let _ = Button(i, label=fn() { "Done" }, on_press=fn() { }, fill=true) })
       }
-      let _ = Sheet(p, host=host, detents=[Detent::Large], head=head, foot=foot, fit=fn() { true }, content=fn(c : view::View) {
+      let _ = Sheet(p, host=host, detents=detents, head=head, foot=foot, fit=fit, list_scroll?=scroll, content=fn(c : view::View) {
         let _ = c.box(fn(b : view::View) -> Unit { let _ = b.height(view::Live::By(fn() { Some(tall.get()) })) })
       })
     })
@@ -85,4 +91,157 @@ test "sheet fit: what it holds changing under a finger holding the sheet moves n
     mobile_audit::assert_idle_quiet(t, label="fitted, let go")
     t.dispose()
   }
+}
+
+///| How many nodes the frame drawn last laid out.
+fn sheet_fit_test_laid(t : ui::Tester) -> Int {
+  let p = t.frame_perf()
+  if p.tree_laid > p.laid { p.tree_laid } else { p.laid }
+}
+
+///|
+test "sheet fit: it is laid out once, in the frame it opens in, as tall as what it holds from the first: every other frame, called back half way down or sent away half way up, lays out nothing (a sheet, the date's, the time's and the mood's, at 120 and 240Hz)" {
+  let sheets : Array[(String, (SheetHost) -> ui::Tester)] = [
+    ("fitted", fn(h) { sheet_fit_test_phone(h, signals::signal(200.0)) }),
+    ("date", fn(h) { date_sheet_test_phone(h, signals::signal(None)) }),
+    ("time", fn(h) { time_sheet_test_phone(h, signals::signal(600)) }),
+    ("mood", fn(h) { ui::Tester::tree(mood_sheet_test_screen(false, false, 1.0, h, signals::signal(MoodPoint::center()), MoodWords::en()), w=393.0, h=852.0, platform=1) }),
+  ]
+  for s in sheets {
+    for hz in [120, 240] {
+      let host = SheetHost::new()
+      let t = (s.1)(host)
+      let step = 1000.0 / hz.to_double()
+      t.set_frame_period(step)
+      let _ = t.frame(ms=step)
+      host.open(detent=Detent::Large)
+      let _ = t.frame(ms=step)
+      debug_assert(sheet_fit_test_laid(t) > 0, "\{s.0} \{hz}Hz: laid out as it opens")
+      let tall = sheet_motion_test_foot(t) - sheet_test_top(t)
+      let mut was = sheet_test_top(t)
+      let mut moved = was - 852.0
+      let frames = fn(n : Int, what : String) {
+        for i in 0..<n {
+          let _ = t.frame(ms=step)
+          let top = sheet_test_top(t)
+          debug_assert(sheet_fit_test_laid(t) == 0, "\{s.0} \{hz}Hz \{what} \{i}: laid out \{sheet_fit_test_laid(t)}")
+          debug_assert((sheet_motion_test_foot(t) - top - tall).abs() < 0.6, "\{s.0} \{hz}Hz \{what} \{i}: \{sheet_motion_test_foot(t) - top} tall for \{tall}")
+          // (no jump: from one step to the next, no more than its springs turn it in a frame)
+          debug_assert((top - was - moved).abs() < 30.0 * 120.0 / hz.to_double(), "\{s.0} \{hz}Hz \{what} \{i}: \{was} to \{top}")
+          moved = top - was
+          was = top
+        }
+      }
+      // (up; sent away and called back half way down)
+      frames(hz, "rising")
+      host.close()
+      frames(hz / 15, "going")
+      debug_assert(was < 800.0, "\{s.0} \{hz}Hz: caught in sight: \{was}")
+      host.open(detent=Detent::Large)
+      frames(hz, "up again")
+      debug_assert((sheet_motion_test_foot(t) - 844.0).abs() < 0.6, "\{s.0} \{hz}Hz: on the window's foot: \{sheet_motion_test_foot(t)}")
+      mobile_audit::assert_idle_quiet(t, label="\{s.0} up again")
+      // (gone, opened anew and sent away half way up)
+      host.close()
+      mobile_audit::walk_on(t, hz)
+      host.open(detent=Detent::Large)
+      let _ = t.frame(ms=step)
+      was = sheet_test_top(t)
+      moved = was - 852.0
+      frames(hz / 12, "rising anew")
+      host.close()
+      frames(hz / 30, "sent away")
+      t.dispose()
+    }
+  }
+}
+
+///|
+test "sheet fit: what it holds growing or shrinking is laid out in one frame, its foot on the window's and the page under it as dim all the way" {
+  let host = SheetHost::new()
+  let tall = signals::signal(200.0)
+  let t = sheet_fit_test_phone(host, tall)
+  let _ = t.frame(ms=16.0)
+  host.open(detent=Detent::Large)
+  mobile_audit::walk_on(t, 80)
+  let dim = a_scrim_test_seen(t, 196.0, 100.0).0
+  for h in [300.0, 140.0] {
+    let from = sheet_test_top(t)
+    let grows = h - signals::untracked(fn() { tall.get() })
+    tall.set(h)
+    for i in 0..<60 {
+      let _ = t.frame(ms=16.0)
+      debug_assert((sheet_fit_test_laid(t) > 0) == (i == 0), "to \{h}, frame \{i}: laid out \{sheet_fit_test_laid(t)}")
+      debug_assert((sheet_motion_test_foot(t) - 844.0).abs() < 0.6, "to \{h}, frame \{i}: its foot at \{sheet_motion_test_foot(t)}")
+      let seen = a_scrim_test_seen(t, 196.0, 100.0).0
+      debug_assert((seen - dim).abs() < 0.01, "to \{h}, frame \{i}: the page under it as dim: \{seen} for \{dim}")
+    }
+    debug_assert((sheet_test_top(t) - from + grows).abs() < 0.6, "to \{h}: its top from \{from} to \{sheet_test_top(t)}")
+  }
+  t.dispose()
+}
+
+///|
+test "sheet fit: built ahead, it rises the first time as tall as what it holds" {
+  let host = SheetHost::new()
+  let t = ui::Tester::tree(fn(p : view::View) {
+    mobile_tokens::provide_theme(p, fn() { false })
+    let _ = p.fill()
+    let _ = MoodSheet(p, host~, value=fn() { MoodPoint::center() }, on_change=fn(_p) { () }, detents=[Detent::Large], ahead=true)
+  }, w=393.0, h=852.0, platform=1)
+  mobile_audit::walk_on(t, 30)
+  host.open(detent=Detent::Large)
+  let _ = t.frame(ms=16.0)
+  let tall = sheet_motion_test_foot(t) - sheet_test_top(t)
+  mobile_audit::walk_on(t, 80)
+  debug_assert((sheet_motion_test_foot(t) - sheet_test_top(t) - tall).abs() < 0.6, "\{tall} tall as it sets out, \{sheet_motion_test_foot(t) - sheet_test_top(t)} at rest")
+  t.dispose()
+}
+
+///|
+test "sheet fit: held to less than it was laid out in (a lower detent, a shorter window), what it holds growing past that is laid out in one frame, cut at the window's foot and scrolling from the first" {
+  for lower in [true, false] {
+    let what = if lower { "a lower detent" } else { "a shorter window" }
+    let host = SheetHost::new()
+    let tall = signals::signal(150.0)
+    let scroll = view::Scroll::new()
+    let t = sheet_fit_test_phone(host, tall, detents=if lower { [Detent::Medium, Detent::Large] } else { [Detent::Large] }, scroll=scroll)
+    let _ = t.frame(ms=16.0)
+    host.open(detent=Detent::Large)
+    mobile_audit::walk_on(t, 80)
+    let foot = if lower {
+      host.open(detent=Detent::Medium)
+      844.0
+    } else {
+      t.resize(393.0, 450.0)
+      442.0
+    }
+    mobile_audit::walk_on(t, 80)
+    tall.set(500.0)
+    for i in 0..<60 {
+      let _ = t.frame(ms=16.0)
+      debug_assert((sheet_fit_test_laid(t) > 0) == (i == 0), "\{what}, frame \{i}: laid out \{sheet_fit_test_laid(t)}")
+      debug_assert((sheet_motion_test_foot(t) - foot).abs() < 0.6, "\{what}, frame \{i}: its foot at \{sheet_motion_test_foot(t)}")
+      debug_assert(scroll.goes(), "\{what}, frame \{i}: what it holds scrolls")
+    }
+    t.dispose()
+  }
+}
+
+///|
+test "sheet fit: told to fit while it is up, it goes to what it holds with its foot on the window's all the way" {
+  let host = SheetHost::new()
+  let fit = signals::signal(false)
+  let t = sheet_fit_test_phone(host, signals::signal(200.0), fit=fn() { fit.get() })
+  let _ = t.frame(ms=16.0)
+  host.open(detent=Detent::Large)
+  mobile_audit::walk_on(t, 80)
+  let from = sheet_test_top(t)
+  fit.set(true)
+  for i in 0..<80 {
+    let _ = t.frame(ms=16.0)
+    debug_assert((sheet_motion_test_foot(t) - 844.0).abs() < 0.6, "frame \{i}: its foot at \{sheet_motion_test_foot(t)}")
+  }
+  debug_assert(sheet_test_top(t) > from + 100.0, "as tall as what it holds: its top at \{sheet_test_top(t)}")
+  t.dispose()
 }
