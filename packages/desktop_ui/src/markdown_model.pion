@@ -9,7 +9,8 @@
 ///| Written out as Markdown (`to_markdown`) and read back (`from_markdown`) it is the same document: `#` headings, `-`
 ///| bullets and `- [ ]` / `- [x]` tasks (two spaces in for the second level), `>` quotes, fenced code with its language
 ///| after the fence (a longer fence round code that holds one), paragraphs between blank lines, a backslash before
-///| words that would otherwise read as a mark (and alone for an empty line of a paragraph).
+///| words that would otherwise read as another block. A backslash that ends a line is a break and no letter (alone, an empty
+///| line of a paragraph): one a person ends a line with is written twice.
 
 ///| What a block is: a paragraph, a heading (`1` … `6`), a bullet (`0`: a filled dot, `1`: a ring, one step in), a task
 ///| (done, and its step in as a bullet's), a code block (its language, as the picker names it), or a quote.
@@ -543,21 +544,6 @@ pub fn DocModel::apply_shortcut(self : DocModel, id : Int) -> Option[DocEdit] {
   }
 }
 
-///| Whether a paragraph's line `l` must be written after a backslash: empty, or starting (past spaces) as a mark would.
-fn markdown_model_escape_line(l : String) -> Bool {
-  let t = markdown_model_ltrim(l)
-  t == "" || t != l || markdown_model_starts_mark(t)
-}
-
-///| Whether `t` starts as a block's mark would (`#`, `-`, `*`, `+`, `>`, `` ` ``, `\`, `[`).
-fn markdown_model_starts_mark(t : String) -> Bool {
-  if t.length() == 0 {
-    return false
-  }
-  let c = t.code_unit_at(0).to_int()
-  c == 35 || c == 45 || c == 42 || c == 43 || c == 62 || c == 96 || c == 92 || c == 91
-}
-
 ///| `s` without spaces at its start.
 fn markdown_model_ltrim(s : String) -> String {
   let mut a = 0
@@ -567,9 +553,125 @@ fn markdown_model_ltrim(s : String) -> String {
   s.slice(a, s.length()).to_string()
 }
 
-///| An item's words as written after its mark: a backslash first where they start as a mark would.
-fn markdown_model_item_words(t : String) -> String {
-  if markdown_model_starts_mark(t) { "\\" + t } else { t }
+///| Whether code unit `c` is a space or a tab.
+fn markdown_model_blank(c : Int) -> Bool {
+  c == 32 || c == 9
+}
+
+///| Whether `t` is a rule: three or more `-`, `*` or `_` alone, blanks between them let be.
+fn markdown_model_rule(t : String) -> Bool {
+  let mut mark = 0
+  let mut count = 0
+  for i in 0..<t.length() {
+    let c = t.code_unit_at(i).to_int()
+    if markdown_model_blank(c) {
+      continue
+    }
+    if (c != 45 && c != 42 && c != 95) || (mark != 0 && c != mark) {
+      return false
+    }
+    mark = c
+    count = count + 1
+  }
+  count >= 3
+}
+
+///| Whether `t`, alone on a line, reads as a block of another kind: a heading's `#`, a bullet's `-` / `*` / `+` (each with
+///| a space after it, or nothing), a quote's `>`, a fence, a rule. Bold, italic, inline code and a link start
+///| as some of these do and are none of them.
+fn markdown_model_starts_block(t : String) -> Bool {
+  let n = t.length()
+  if n == 0 {
+    return false
+  }
+  let c = t.code_unit_at(0).to_int()
+  let mut k = 1
+  if c == 35 {
+    while k < n && t.code_unit_at(k).to_int() == 35 {
+      k = k + 1
+    }
+  }
+  if markdown_model_rule(t) {
+    return true
+  }
+  if (c == 35 && k <= 6) || c == 45 || c == 42 || c == 43 {
+    k == n || markdown_model_blank(t.code_unit_at(k).to_int())
+  } else {
+    c == 62 || t.starts_with("```")
+  }
+}
+
+///| Whether `t` after a bullet's mark reads as a task's box.
+fn markdown_model_starts_box(t : String) -> Bool {
+  (t.starts_with("[ ]") || t.starts_with("[x]") || t.starts_with("[X]")) && (t.length() == 3 || markdown_model_blank(t.code_unit_at(3).to_int()))
+}
+
+///| Where a line's words stand in the document, which says what they could be mistaken for: a line of a paragraph (an empty
+///| one ends it, one four spaces in is code), of a quote, a bullet's words (a task's box, a rule), or a task's or a
+///| heading's.
+#derive(Eq)
+enum MarkdownModelWhere {
+  InPara
+  InQuote
+  InBullet
+  InItem
+  InHeading
+}
+
+///| Whether words `s` standing at `at` would read as something else, past the backslashes they start with: written
+///| (`markdown_model_written`), they take one more, and read (`markdown_model_read`) they lose one. Any other backslash is the
+///| person's own.
+fn markdown_model_mistaken(s : String, at : MarkdownModelWhere) -> Bool {
+  if at == InHeading {
+    return false
+  }
+  let n = s.length()
+  let mut a = 0
+  while a < n && s.code_unit_at(a).to_int() == 92 {
+    a = a + 1
+  }
+  let mut i = a
+  let mut columns = 0
+  while i < n && markdown_model_blank(s.code_unit_at(i).to_int()) {
+    columns = columns + (if s.code_unit_at(i).to_int() == 9 { 4 } else { 1 })
+    i = i + 1
+  }
+  let t = s.slice(i, n).to_string()
+  if t == "" {
+    return at == InPara && a == 0
+  }
+  markdown_model_starts_block(t) || (at == InPara && columns >= 4) || (at == InBullet && (markdown_model_starts_box(t) || markdown_model_rule("-" + t)))
+}
+
+///| The backslashes `s` ends with, blanks after them let be: where they start and where they end.
+fn markdown_model_end_marks(s : String) -> (Int, Int) {
+  let mut b = s.length()
+  while b > 0 && markdown_model_blank(s.code_unit_at(b - 1).to_int()) {
+    b = b - 1
+  }
+  let mut a = b
+  while a > 0 && s.code_unit_at(a - 1).to_int() == 92 {
+    a = a - 1
+  }
+  (a, b)
+}
+
+///| Words `s` standing at `at` as they are written: the backslashes they end with twice, and one before what would be
+///| mistaken.
+fn markdown_model_written(s : String, at : MarkdownModelWhere) -> String {
+  let (a, b) = markdown_model_end_marks(s)
+  let s = s.slice(0, b).to_string() + s.slice(a, s.length()).to_string()
+  if markdown_model_mistaken(s, at) { "\\" + s } else { s }
+}
+
+///| Words `s` standing at `at` as they were before they were written. An odd backslash at the end is the line's break,
+///| and goes; where no line can follow it is a letter.
+fn markdown_model_read(s : String, at : MarkdownModelWhere) -> String {
+  let rest = if s.starts_with("\\") { s.slice(1, s.length()).to_string() } else { s }
+  let s = if rest != s && markdown_model_mistaken(rest, at) { rest } else { s }
+  let (a, b) = markdown_model_end_marks(s)
+  let kept = if at == InPara || at == InQuote { (b - a) / 2 } else { (b - a + 1) / 2 }
+  s.slice(0, a + kept).to_string() + s.slice(b, s.length()).to_string()
 }
 
 ///| `s` once more (`n` times).
@@ -616,17 +718,16 @@ pub fn DocModel::to_markdown(self : DocModel) -> String {
     match b.kind {
       DocPara => {
         for l in b.text.split("\n") {
-          let s = l.to_string()
-          lines.push(if markdown_model_escape_line(s) { "\\" + s } else { s })
+          lines.push(markdown_model_written(l.to_string(), InPara))
         }
       }
-      DocHeading(k) => lines.push(markdown_model_repeat("#", k) + " " + markdown_model_item_words(b.text))
-      DocBullet(k) => lines.push(markdown_model_repeat("  ", k) + "- " + markdown_model_item_words(b.text))
-      DocTask(c, k) => lines.push(markdown_model_repeat("  ", k) + (if c { "- [x] " } else { "- [ ] " }) + markdown_model_item_words(b.text))
+      DocHeading(k) => lines.push(markdown_model_repeat("#", k) + " " + markdown_model_written(b.text, InHeading))
+      DocBullet(k) => lines.push(markdown_model_repeat("  ", k) + "- " + markdown_model_written(b.text, InBullet))
+      DocTask(c, k) => lines.push(markdown_model_repeat("  ", k) + (if c { "- [x] " } else { "- [ ] " }) + markdown_model_written(b.text, InItem))
       DocQuote => {
         for l in b.text.split("\n") {
           let s = l.to_string()
-          lines.push(if s == "" { ">" } else { "> " + markdown_model_item_words(s) })
+          lines.push(if s == "" { ">" } else { "> " + markdown_model_written(s, InQuote) })
         }
       }
       DocCode(lang) => {
@@ -654,11 +755,6 @@ fn markdown_model_closes(line : String, k : Int) -> Bool {
     }
   }
   true
-}
-
-///| An item's words as read after its mark: one backslash before them taken off.
-fn markdown_model_read_item(t : String) -> String {
-  if t.starts_with("\\") { t.slice(1, t.length()).to_string() } else { t }
 }
 
 ///| `text` read as Markdown (as `to_markdown` writes it, and the bullets `*` / `+`, `[X]`, up to six `#`).
@@ -715,12 +811,12 @@ pub fn DocModel::from_markdown(text : String) -> DocModel {
     }
     if line.starts_with("\\") {
       end_quote()
-      para.push(line.slice(1, line.length()).to_string())
+      para.push(markdown_model_read(line, InPara))
       continue
     }
     if t == ">" || t.starts_with("> ") {
       end_para()
-      quote.push(if t == ">" { "" } else { markdown_model_read_item(t.slice(2, t.length()).to_string()) })
+      quote.push(if t == ">" { "" } else { markdown_model_read(t.slice(2, t.length()).to_string(), InQuote) })
       continue
     }
     end_quote()
@@ -731,7 +827,7 @@ pub fn DocModel::from_markdown(text : String) -> DocModel {
       }
       if k <= 6 && k < t.length() && t.code_unit_at(k).to_int() == 32 {
         end_para()
-        blocks.push((DocKind::DocHeading(k), markdown_model_read_item(t.slice(k + 1, t.length()).to_string())))
+        blocks.push((DocKind::DocHeading(k), markdown_model_read(t.slice(k + 1, t.length()).to_string(), InHeading)))
         continue
       }
     }
@@ -742,13 +838,13 @@ pub fn DocModel::from_markdown(text : String) -> DocModel {
       if rest.starts_with("[ ] ") || rest.starts_with("[x] ") || rest.starts_with("[X] ") || rest == "[ ]" || rest == "[x]" || rest == "[X]" {
         let done = rest.code_unit_at(1).to_int() != 32
         let words = if rest.length() > 4 { rest.slice(4, rest.length()).to_string() } else { "" }
-        blocks.push((DocKind::DocTask(done, step), markdown_model_read_item(words)))
+        blocks.push((DocKind::DocTask(done, step), markdown_model_read(words, InItem)))
       } else {
-        blocks.push((DocKind::DocBullet(step), markdown_model_read_item(rest)))
+        blocks.push((DocKind::DocBullet(step), markdown_model_read(rest, InBullet)))
       }
       continue
     }
-    para.push(line)
+    para.push(markdown_model_read(line, InPara))
   }
   end_para()
   end_quote()

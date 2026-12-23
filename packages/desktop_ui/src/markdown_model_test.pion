@@ -276,3 +276,123 @@ test "markdown_model: shapes, steps and the languages the picker lists" {
   debug_assert(DocShape::AsList.kind(indent=1) == DocKind::DocBullet(1) && DocShape::AsHeading.kind() == DocKind::DocHeading(2), "kind")
   debug_assert(doc_code_langs.length() == 10 && doc_code_langs[0] == doc_plain_lang && doc_code_langs.contains("Pion"), "languages")
 }
+
+///|
+test "markdown_model: a backslash is written only before words that would read as another block, whatever they are set in" {
+  let kinds : Array[(DocKind, String)] = [
+    (DocKind::DocPara, ""),
+    (DocKind::DocBullet(0), "- "),
+    (DocKind::DocTask(false, 0), "- [ ] "),
+    (DocKind::DocQuote, "> "),
+    (DocKind::DocHeading(2), "## "),
+  ]
+  // (what starts as a mark does and is none: written as it is)
+  for words in [
+    "`run` it", "**Bold** first", "*it* or *not*", "[the plan](https://example.com)", "[x](https://example.com)", "~~old~~ new",
+    "#design", "-5 degrees", "+1 from me", "*", "\\*stars kept\\*", "``a`` b", "####### seven", "[1] a note",
+  ] {
+    for k in kinds {
+      // (a star alone is a bullet of nothing)
+      let want = k.1 + (if words == "*" && !(k.0 is DocHeading(_)) { "\\*" } else { words })
+      let md = DocModel::of([k]).set_text(0, words).to_markdown()
+      debug_assert(md == want, "'\{words}': '\{md}', not '\{want}'")
+    }
+  }
+  for words in ["# a", "###### a", "- a", "* a", "+ a", "> a", ">a", "```", "```a```", "\\- a", "  - a", "---", "***", "___", "_ _ _", "****"] {
+    for k in kinds {
+      let md = DocModel::of([k]).set_text(0, words).to_markdown()
+      let want = k.1 + (if k.0 is DocHeading(_) { "" } else { "\\" }) + words
+      debug_assert(md == want, "'\{words}': '\{md}', not '\{want}'")
+    }
+  }
+  debug_assert(DocModel::of([(DocKind::DocBullet(0), "[x] a"), (DocKind::DocBullet(0), "--")]).to_markdown() == "- \\[x] a\n- \\--", "a box, a rule")
+}
+
+///|
+test "markdown_model: any words come back from Markdown as they were, whatever block they are in" {
+  let parts = ["`", "*", "_", "[", "]", "x", " ", "#", "-", ">", "+", "\\", "a", "```", "[ ] ", "\n"]
+  let mut r = 17
+  let next = fn(n : Int) -> Int {
+    r = (r * 1103 + 12345) % 1000003
+    (r / 7) % n
+  }
+  for round in 0..<1500 {
+    let blocks : Array[(DocKind, String)] = []
+    for _b in 0..<3 {
+      let kind = match next(7) {
+        0 | 1 => DocKind::DocPara
+        2 => DocKind::DocHeading(1 + next(6))
+        3 => DocKind::DocBullet(next(2))
+        4 => DocKind::DocTask(next(2) == 0, next(2))
+        5 => DocKind::DocCode("")
+        _ => DocKind::DocQuote
+      }
+      let words = StringBuilder::new()
+      for _w in 0..<next(6) {
+        words.write_string(parts[next(parts.length())])
+      }
+      blocks.push((kind, words.to_string()))
+    }
+    let doc = DocModel::of(blocks)
+    let md = doc.to_markdown()
+    let back = markdown_model_test_said(DocModel::from_markdown(md))
+    debug_assert(back == markdown_model_test_said(doc), "round \{round}:\n\{markdown_model_test_said(doc)}\n---\n\{back}\n---\n\{md}")
+  }
+}
+
+///|
+test "markdown_model: what is written reads the same where Markdown is shown: its block, its bold, its code, its links" {
+  for words in [
+    "`run` it", "**Bold** first", "*it* or *not*", "[the plan](https://example.com)", "[x](https://example.com)", "~~old~~ new", "#design",
+    "-5 degrees", "\\*stars kept\\*",
+  ] {
+    for kind in [DocKind::DocPara, DocKind::DocBullet(0), DocKind::DocTask(true, 0), DocKind::DocQuote, DocKind::DocHeading(1)] {
+      let shown = markdown_blocks(DocModel::of([(kind, words)]).to_markdown())
+      let spans = markdown_spans(words)
+      let want : MdBlock = match kind {
+        DocBullet(_) => MdBlock::MdBullet(0, spans)
+        DocTask(_, _) => MdBlock::MdTask(true, 0, spans)
+        DocQuote => MdBlock::MdQuote(spans)
+        DocHeading(_) => MdBlock::MdHeading(1, spans)
+        _ => MdBlock::MdPara(spans)
+      }
+      debug_assert(shown == [want], "'\{words}': \{DocModel::of([(kind, words)]).to_markdown()}")
+    }
+  }
+  // (and what would have read as another block is shown as it was typed)
+  for words in ["# a", "- a", "* a", "> a", "[ ] a"] {
+    let shown = markdown_blocks(DocModel::of([(DocKind::DocPara, words), (DocKind::DocBullet(0), words)]).to_markdown())
+    let said : Array[String] = []
+    for b in shown {
+      said.push(match b {
+        MdPara(s) => "p:" + markdown_plain(s)
+        MdBullet(_, s) => "b:" + markdown_plain(s)
+        _ => "another block"
+      })
+    }
+    let plain = said.join("|")
+    debug_assert(plain == "p:\{words}|b:\{words}", "'\{words}': \{plain}")
+  }
+}
+
+///|
+test "markdown_model: a backslash a line ends with is written twice, an empty line of a paragraph as one alone, and read back" {
+  for c in [
+    // (typed, as a paragraph, as a bullet)
+    ("C:\\", "C:\\\\", "- C:\\\\"),
+    ("a\\\\", "a\\\\\\\\", "- a\\\\\\\\"),
+    ("\\", "\\\\", "- \\\\"),
+    ("a\\ ", "a\\\\ ", "- a\\\\ "),
+    ("a\\b", "a\\b", "- a\\b"),
+    ("", "\\", "- "),
+    ("- \\", "\\- \\\\", "- \\- \\\\"),
+  ] {
+    let doc = DocModel::of([(DocKind::DocPara, c.0), (DocKind::DocBullet(0), c.0)])
+    let md = doc.to_markdown()
+    debug_assert(md == c.1 + "\n\n" + c.2, "'\{c.0}': \{md}")
+    debug_assert(markdown_model_test_said(DocModel::from_markdown(md)) == markdown_model_test_said(doc), "'\{c.0}' read back")
+  }
+  // (as others write it: a line's break is no letter; after a heading's or an item's words no line can follow, and it is one)
+  let read = DocModel::from_markdown("one\\\ntwo\\\\\\\n\\\nthree\n\n> four\\\n> five\n\n## six\\\n\n- seven\\")
+  assert_eq(markdown_model_test_said(read), "p:one\ntwo\\\n\nthree|q:four\nfive|h2:six\\|b0:seven\\")
+}
