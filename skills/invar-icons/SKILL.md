@@ -189,6 +189,7 @@ A new icon needs a word, not a curve. If no drive has the law, add one more driv
 | sits on an axle | `Spin` by an angle at which it lands on itself, `Hinge(Axle,..)`, `Rotor`, `Globe`, and `Facets` for what is cut: the outline stands, its edges come round |
 | opens and shuts | `Open(drive, from, to, lean)` out of the plane, with the angle it is drawn at and the angle it goes to; `Hinge(Hand,..)` in the plane; `Stretch` for what grows out of an edge. What a leaf bares is drawn too, as a part in `hidden`, from the leaf's free edge towards its hinge |
 | is turned over | `Open(Over, 0, 180, lean)`: the page is a hidden part a little narrower than what it lies on |
+| looks for something in a window | `Aim`: the window is part 0, what reads is the last part, or stays unseen |
 | flows | `Flow` with a law: an open line runs along its own way, a drop goes whole. The pivot is where it comes from, on the line of the body. A gleam or a ray that is only seen for a moment is a `hidden` part and `Gleams` |
 | sends | `Wave`, all parts about the source |
 | is written, or stands in rows and bars | `Draw`, `Mark` with its pen, `Write`, `Grow`, `Rise`, `Laid` |

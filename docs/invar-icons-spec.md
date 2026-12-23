@@ -174,6 +174,7 @@ What stands in the world acts as it does there: by what holds it, by who moves i
 | a part on a hinge | `Hinge`, `Open`, `Snip`, `Fold` | in the plane, or out of it; what comes nearer is seen larger. A leaf that is drawn open is turned on from there, not from shut (`Open` takes both angles), and what it hides is drawn in the picture as a hidden part and seen as far as the leaf has bared it |
 | an edge that is fixed | `Stretch`, `Grow`, `Write`, `Draw`, `Mark` | the edge it stands on is there all the time, and a pen goes with the end of its line |
 | on an axle | `Spin`, `Rotor`, `Globe`, `Facets`, `Wring`, `Twist`, `Twirl`, `Iris` | goes one way, and ends where it lands on itself; `Twist` draws back five degrees first, the rings of `Twirl` slide to and fro, and `Iris` shuts fast and opens slowly, a little past its place, to stop as it stood |
+| in a window that looks for something | `Aim` | the window closes on what stands in it, holds it while the beam goes over it from edge to edge, and springs open again |
 | not at all: it flows | `Flow` with an `IconLaw` | runs along its own line and comes out of the thing it comes from, never back and never all gone at once |
 | not at all: it sends or glows | `Wave`, `Rays`, `Flicker`, `Twinkle`, `Signal`, `Flash`, `Bolt`, `Laid`, `Sound`, `Pulse`, `Rise`, `Blink` | from the source outwards, one after the other |
 
