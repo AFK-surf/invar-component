@@ -139,7 +139,7 @@ middles misleads the rule. An object made of lines alone takes the family `squar
 3. **Give it a word** in `icon_gesture.pion` if it moves (Motion, below). Without one it rests.
 4. **Say whether it turns** right to left, if it is not its own mirror: in `desktop_tokens::glyph_mirrors`, or among the
    ones that keep still in `glyph_mirror_test.pion`. What points along the reading but holds a figure or a tick is drawn
-   again under its name and `-rtl`, and that one keeps still.
+   again under its name and `-rtl`: a row in `glyph_rtl_own` puts that one in its place, and it keeps still.
 
 Then `python3 scripts/gen_invar_icons.py`. Nothing else knows the set: categories, order, counts, search and the page are
 generated from the list, and no test or text says how many there are. `check_icon_ir.py` says which of the first
