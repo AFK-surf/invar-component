@@ -69,7 +69,7 @@ def kitchen(add):
     rim_, foot = [(1.75, 6.75), (8, 9.5), (14.25, 6.75)], [(14.25, 11.5), (8, 14.25), (1.75, 11.5)]
     flaps = bend([rim_[0], (4.75, 2.5), (8, 4), (11.25, 2.5), rim_[2]], [0, .75, .25, .75, 0], 1)
     add('box-open', 'square', bend([rim_[2], *foot, rim_[0]], [0, 1, .75, 1, 0]), bend(rim_, .25), bend([rim_[1], foot[1]], []), flaps, pivots=[(8, 8), (8, 6.75)],
-        solid=(*plates(0, *engraved(grow(poly(rim_+foot, [0, 0, 0, 1, 0, 1]), PEN/2), pen((8, 5), (8, 18)))), flaps))
+        solid=(*plates(0, *engraved(grow(poly(rim_+foot, [0, 0, 0, 1, 0, 1]), PEN/2), pen((8, 5), (8, 18)))), bend([(2.25, 6.75), (4.75, 2.5), (8, 4), (11.25, 2.5), (13.75, 6.75)], [0, .75, .25, .75, 0], 1)))
 
 
 def house(add):
@@ -171,7 +171,7 @@ def rides(add):
     fork = bend([(11.75, 1.75), (11.75, 7), (11.75, 12)], [0, 0, 0]), bend([(11.75, 9.5), (11.75, 12.75), (14.25, 12.75)], [0, .5, 0], 1)
     add('forklift', 'square', *plates(0, *tyres), cab, *hull, *fork, pivots=[(8, 8), (11.75, 12)],
         solid=(*plates(0, box(1.5, 6.25, 9, 9.75, [2, .75, .5, .5]), *tyres),
-               bend([(3.75, 7.5), (3.75, 1.75), (6.25, 1.75), (8.25, 7)], [0, 1, 1, 0]), *fork))
+               bend([(3.75, 7.5), (3.75, 1.75), (6.25, 1.75), (8, 6.75)], [0, 1, 1, 0]), *fork))
     # Bonnet and cab end on the middle of the great tyre's line, and the axle runs from it under the bonnet.
     rear, front, pipe = disc(10.5, 10.5, 4.5), disc(3.25, 13, 2), pen((4.75, 3), (4.75, 6.25))
     farm = bend([(7.33, 12.5), (3.25, 12.5), (3.25, 6.25), (7.75, 6.25)], [0, .25, 1.25, 0]), bend([(7.75, 7.95), (7.75, 2.25), (12.25, 2.25), (12.25, 7.183)], [0, 1, 1.25, 0])

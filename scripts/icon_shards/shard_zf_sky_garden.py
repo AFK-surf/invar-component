@@ -136,7 +136,7 @@ def draw_weather(add):
     # Half a unit less of cloud than `cloud-lightning` has: the rain beside the bolt is that of `cloud-rain`, or it was two crumbs.
     bolt, open_, plate = bolted(cloud((4, 7, 3), (8, 5, 4), (12, 7, 3)))
     rain = fall(3.25, 11.75, 14.25, 0), fall(12.75, 11.75, 14.25, 0)
-    add('cloud-thunderstorm', 'square', *open_, *rain, *plates(1, bolt), pivots=[(8, 5), (8, 11)], solid=(*plate, *rain, *plates(1, bolt)))
+    add('cloud-thunderstorm', 'square', *open_, *rain, *plates(1, bolt), pivots=[(8, 5), (8, 11)], solid=(*plate, *rain, *plates(1, bolt)), soft=(0,))
 
     # The half sun of `cloud-sun-rain` behind a cloud a little wider, and the bolt of `cloud-lightning`, shorter, so that there is air over it. The
     # cloud opens along its first stroke, and on the other side as far as the bend needs.
@@ -146,7 +146,7 @@ def draw_weather(add):
     mouth = grow(poly([(7.25, 9), (1.75, 18.5), (10.25, 18.5)], 0), PEN/2)
     skin = trim(rail(grow(low, -PEN/2)[0], True), grow(mouth, HALO))
     add('cloud-sun-lightning', 'square', *rails(0, skin), *rails(0, moored(sun, low)), *glow, bolt,
-        pivots=[(6.5, 8), (6.75, 11.5)], solid=(*plates(0, ease(cut(low, grow(mouth)), .5), *behind(sun, low)), *glow, bolt))
+        pivots=[(6.5, 8), (6.75, 11.5)], solid=(*plates(0, ease(cut(low, grow(mouth)), .5), *behind(sun, low)), *glow, bolt), soft=(0,))
 
     # The cloud and the rain of `cloud-sun-rain`. The moon is whole and stands clear of the cloud: with its belly cut away, two horns are left.
     low, moon = cloud((3.25, 8.75, 2.25), (6.25, 7.5, 3), (9.5, 8.75, 2.25)), sickle(12.5, 3.25, 2.75, 2.5, 2.25)
