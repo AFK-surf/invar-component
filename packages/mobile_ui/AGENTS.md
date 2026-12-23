@@ -89,6 +89,8 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
   glass; where the system draws glass solid (`View::glass_solid`) there is none of it. `scripts/gates.sh` allows `.blur(` in
   those two files and `amount_display.pion` only.
 - No web idioms (`docs/mobile/CATALOG.md`, "Never"): no select dropdowns, no in-place disclosure instead of a push, no bordered inputs (a `MobileEdge::Crisp` look's one line aside) or boxes in boxes, nothing only hover reaches (a `Tooltip` repeats what a control already says), no nested vertical scrolling, no checkbox instead of a confirmation, no hit target under 44pt / 48dp, no `·`-joined metadata, no full-width bars, rules or color strips (a `TabBarStyle::Docked` look's system tab bar aside).
+- A button is as wide as its words beside others: a field beside it gives way, it never does. A row of several that may
+  not fit a phone 320 wide wraps (`View::wraps`), or goes past its screen.
 - Text: HIG text styles only, weights 400 / 500 / 600 / 700 (a `DisplayWeight::Black` look's display figure and two
   largest titles `900`), nothing under 12pt. The host grows words itself (Dynamic Type), so a node of words is told its
   line through `type_told` (a field through `field_type.pion`), never what is drawn, which would grow twice.
