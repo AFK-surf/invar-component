@@ -4,7 +4,7 @@ Use `IconStyle::Invar` on the suite to select the drawings. It is the default of
 
 ## Browser
 
-Open **Icons** in the Playground, or `#/icons`. A category on the left, the icons in the middle, the chosen one on the right with its motion on a time line, its sizes and the code that draws it. Size (12, 14, 16, 18, 20, 24, 32; it opens at 16), stroke, fill, corners and colour are chosen above the icons, for all of them; on a phone in the card its button opens. The name, an SVG, an SVG that moves and the Pion are copied as the page draws the icon at that moment, and the line is as wide as an app draws it at that size (`glyph_pen`, said beside the icon). `1×`, `2×` and `3×` only look closer. Autoplay lets the icons in sight act one after another, a few at a time. A search looks in the names and in the search words. `#/icons/<name>` opens one icon. The page reads the list above and holds nothing of its own, so a new icon is there as soon as it is generated.
+Open **Icons** in the Playground, or `#/icons`. A category on the left, the icons in the middle, the chosen one on the right with its motion on a time line, its sizes and the code that draws it. Size (12, 14, 16, 18, 20, 24, 32; it opens at 16), stroke, fill, corner radius, line join and colour are chosen above the icons, for all of them; on a phone in the card its button opens. The name, an SVG, an SVG that moves and the Pion are copied as the page draws the icon at that moment, and the line is as wide as an app draws it at that size (`glyph_pen`, said beside the icon). `1×`, `2×` and `3×` only look closer. Autoplay lets the icons in sight act one after another, a few at a time. A search looks in the names and in the search words. `#/icons/<name>` opens one icon. The page reads the list above and holds nothing of its own, so a new icon is there as soon as it is generated.
 
 ## Outside an app
 
@@ -43,8 +43,8 @@ The preset encodes the Cartesian product of five corners, three strokes and two 
 | Axis | Construction at 16 pt |
 | --- | --- |
 | S1, S1_5, S2 | 1, 1.5 and 1.75 pt. In a smaller icon S2 stays at 1.75 sixteenths of it, a heavier line would close its small whites. In a larger one the line grows with the root of the size, and S2 goes evenly from 1.75 pt at 16 to 2.24 pt at 20 (`invar_pen`). The drawings are checked up to 2 sixteenths |
-| R0Sharp | Square caps and continuous mitered outlines, bevel beyond four half-widths |
-| R0Round | Zero design radius, round joins and caps of radius half the stroke |
+| R0Sharp | Radius 0, square join: square caps and continuous mitered outlines, bevel beyond four half-widths |
+| R0Round | Radius 0, round join: joins and caps of radius half the stroke. A radius of 1 to 3 is always joined round |
 | R1, R2, R3 | Outer radius 10%, 17% and 25% of the construction side. A corner its edge cannot hold drops to the next quarter unit |
 | Outlined, Filled | Closed rail or its solid outer silhouette with semantic counters |
 
