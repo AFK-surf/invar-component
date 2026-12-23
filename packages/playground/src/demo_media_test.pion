@@ -1,0 +1,74 @@
+///| The demos' sound is had once and played from, and kept as a file; where the system has no HTTP it says it failed.
+
+import "desktop_ui"
+import "hostapi"
+import "signals"
+import "ui"
+import "view"
+
+///|
+fn demo_media_test_host(asked : Array[Int], answers~ : Bool) -> Unit {
+  hostapi::set_http_host(hostapi::HttpHost::{
+    open: fn(wire, _method, _url, _headers, _body) {
+      asked.push(wire)
+      if answers { hostapi::http_started } else { hostapi::http_unsupported }
+    },
+    cancel: fn(_wire) { () },
+  })
+}
+
+///|
+fn demo_media_test_says(json : String, bytes~ : Option[Bytes] = None) -> Unit {
+  if hostapi::http_event(json, bytes) is Some(event) {
+    demo_media_heard(event)
+  }
+}
+
+///|
+test "a demo's track is asked for once, answered part by part from what came" {
+  let asked : Array[Int] = []
+  demo_media_test_host(asked, answers=true)
+  let track = demo_media_track("Slow chimes", "slow-chimes.m4a", "audio/mp4", true)
+  let got : Array[(String, Double, Bool)] = []
+  let take = fn(b : Bytes, total : Double, more : Bool) { got.push((b.to_string(), total, more)) }
+  let _ = (track.read)(0.0, 4, take)
+  debug_assert(asked.length() == 1 && got.is_empty())
+  let id = asked[0]
+  demo_media_test_says("{\"id\":\{id},\"t\":\"meta\",\"status\":200,\"headers\":{}}")
+  demo_media_test_says("{\"id\":\{id},\"t\":\"chunk\"}", bytes=Some("abc".to_bytes()))
+  demo_media_test_says("{\"id\":\{id},\"t\":\"chunk\"}", bytes=Some("defg".to_bytes()))
+  debug_assert(got.is_empty())
+  demo_media_test_says("{\"id\":\{id},\"t\":\"end\"}")
+  let _ = (track.read)(4.0, 100, take)
+  let _ = (track.read)(90.0, 100, take)
+  debug_assert(asked.length() == 1)
+  debug_assert(got[0] == ("abcd", 7.0, false) && got[1] == ("efg", 7.0, false) && got[2] == ("", 7.0, false))
+  // (one not found, and one let go of before it came)
+  let lost = demo_media_track("Lost", "lost.m4a", "audio/mp4", true)
+  let _ = (lost.read)(0.0, 4, take)
+  demo_media_test_says("{\"id\":\{asked[1]},\"t\":\"meta\",\"status\":404,\"headers\":{}}")
+  demo_media_test_says("{\"id\":\{asked[1]},\"t\":\"end\"}")
+  debug_assert(got[3].1 == -2.0)
+  let stop = (lost.read)(0.0, 4, take)
+  stop()
+  demo_media_test_says("{\"id\":\{asked[2]},\"t\":\"error\",\"message\":\"\"}")
+  debug_assert(got.length() == 4)
+  hostapi::set_http_host(hostapi::HttpHost::none())
+}
+
+///|
+test "a demo's download says how it went" {
+  let asked : Array[Int] = []
+  demo_media_test_host(asked, answers=false)
+  let seen : signals::Ref[Option[desktop_ui::MediaDownload]] = signals::ref_new(None)
+  let t = ui::Tester::tree(fn(root : view::View) -> Unit { seen.v = Some(demo_media_download(root, "slow-chimes.m4a", "slow-chimes.m4a", 7L)) })
+  guard seen.v is Some(d) else { panic("no download") }
+  (d.on_press)()
+  debug_assert(signals::untracked(d.state) == desktop_ui::DownloadState::Failed(true))
+  demo_media_test_host(asked, answers=true)
+  (d.on_press)()
+  debug_assert(signals::untracked(d.state) == desktop_ui::DownloadState::Busy)
+  t.dispose()
+  debug_assert(demo_media_desk.asks.length() == 0)
+  hostapi::set_http_host(hostapi::HttpHost::none())
+}

@@ -1,0 +1,119 @@
+///| The demos' own clip and sound, played and saved for real: their bytes asked for of where the page is served from.
+
+import "desktop_ui"
+import "hostapi"
+import "player"
+import "signals"
+import "ui"
+import "view"
+
+///| What waits for the file asked for as each number, and its bytes as they come.
+struct DemoMediaAsk {
+  mut got : Bytes
+  mut failed : Bool
+  told : (Option[Bytes]) -> Unit
+}
+
+///|
+struct DemoMediaDesk {
+  asks : Map[Int, DemoMediaAsk]
+  mut last : Int
+  mut heard : Bool
+}
+
+///|
+let demo_media_desk : DemoMediaDesk = DemoMediaDesk::{ asks: Map::new(), last: 0, heard: false }
+
+///|
+fn demo_media_heard(event : hostapi::HttpEvent) -> Unit {
+  let id = event.id()
+  guard demo_media_desk.asks.get(id) is Some(ask) else { return }
+  match event {
+    hostapi::HttpEvent::Meta(_, status, _) => ask.failed = status != 200
+    hostapi::HttpEvent::Chunk(_, data) => ask.got = ask.got.concat(data)
+    hostapi::HttpEvent::End(_) => {
+      demo_media_desk.asks.remove(id)
+      (ask.told)(if ask.failed { None } else { Some(ask.got) })
+    }
+    hostapi::HttpEvent::Error(_, _) => {
+      demo_media_desk.asks.remove(id)
+      (ask.told)(None)
+    }
+  }
+}
+
+///| `file` (as `demo_media` serves it), whole, told once: None where it could not be had (a system with no HTTP of its
+///| own). What it gives back stops asking.
+pub fn demo_media_bytes(file : String, told : (Option[Bytes]) -> Unit) -> () -> Unit {
+  if !demo_media_desk.heard {
+    demo_media_desk.heard = true
+    ui::on_message(hostapi::http_channel, fn(json : String, bytes : Option[Bytes]) -> Unit {
+      if hostapi::http_event(json, bytes) is Some(event) {
+        demo_media_heard(event)
+      }
+    })
+  }
+  demo_media_desk.last = demo_media_desk.last + 1
+  let id = demo_media_desk.last
+  demo_media_desk.asks.set(id, DemoMediaAsk::{ got: "".to_bytes(), failed: false, told })
+  if hostapi::http_open(id, "GET", demo_media(file), "", "".to_bytes()) != hostapi::http_started {
+    demo_media_desk.asks.remove(id)
+    told(None)
+    return fn() { () }
+  }
+  fn() {
+    if demo_media_desk.asks.get(id) is Some(_) {
+      demo_media_desk.asks.remove(id)
+      let _ = hostapi::http_cancel(id)
+    }
+  }
+}
+
+///| `file` as a player's track, of the media type `mime`: asked for as it is first read, kept for what is read after.
+pub fn demo_media_track(name : String, file : String, mime : String, audio : Bool) -> player::MediaTrack {
+  let kept : signals::Ref[Option[Bytes]] = signals::ref_new(None)
+  let part = fn(all : Bytes, offset : Double, length : Int, answer : (Bytes, Double, Bool) -> Unit) -> Unit {
+    let from = if offset.to_int() < all.length() { offset.to_int() } else { all.length() }
+    let to = if from + length < all.length() { from + length } else { all.length() }
+    answer(all.slice(from, to), all.length().to_double(), false)
+  }
+  player::MediaTrack::{
+    name,
+    mime,
+    audio,
+    direct: "",
+    read: fn(offset, length, answer) {
+      if kept.v is Some(all) {
+        part(all, offset, length, answer)
+        return fn() { () }
+      }
+      demo_media_bytes(file, fn(got) {
+        match got {
+          Some(all) => {
+            kept.v = Some(all)
+            part(all, offset, length, answer)
+          }
+          None => answer("".to_bytes(), -2.0, false)
+        }
+      })
+    },
+  }
+}
+
+///| A download of `file`, kept as `named` where the system keeps downloads; what is still coming as `v` goes is let go.
+pub fn demo_media_download(v : view::View, file : String, named : String, size : Int64) -> desktop_ui::MediaDownload {
+  let state = signals::signal(desktop_ui::DownloadState::Idle)
+  let stop = signals::ref_new(fn() { () })
+  let _ = v.owns(fn() { (stop.v)() })
+  desktop_ui::MediaDownload::new(
+    on_press=fn() {
+      state.set(desktop_ui::DownloadState::Busy)
+      stop.v = demo_media_bytes(file, fn(got) {
+        let kept = match got { Some(all) => hostapi::save_file(named, all); None => false }
+        state.set(if kept { desktop_ui::DownloadState::Done } else { desktop_ui::DownloadState::Failed(true) })
+      })
+    },
+    state=fn() { state.get() },
+    size=fn() { Some(size) },
+  )
+}
