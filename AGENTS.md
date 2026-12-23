@@ -42,7 +42,9 @@ It houses two strictly isolated UI paradigms and a shared interactive playground
   request that leaves the Playground alone does not run its tests (see CI).
 - The tests' Tester builds each frame a motion paints alone again whole, to hold the two alike; the gates have it do so on
   the first, every fourth and the last of a motion (`INVAR_LOOKS_EVERY`, said in `scripts/gates.sh` alone). For every
-  frame: `INVAR_LOOKS_EVERY=1 bash scripts/gates.sh`, or a plain `pionc test`; do so where a kept drawing is in doubt.
+  frame: `INVAR_LOOKS_EVERY=1 bash scripts/gates.sh`, or a plain `pionc test`; do so where a kept drawing is in doubt,
+  and always before a pull request that raises the Invar pin is pushed: the kept drawings are Invar's, so a fault in
+  them comes in with a pin alone.
 - One component per file, its tests beside it in `<file>_test.pion`, in the same commit as the component.
 - A visible change comes with same-size, same-data before and after pictures from Invar's offscreen renderer
   (`packages/desktop_shots` or `packages/mobile_shots`), never a browser or simulator screenshot.
