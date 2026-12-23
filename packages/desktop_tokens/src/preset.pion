@@ -10,6 +10,7 @@
 ///| up redraws it in place: colours, corners, hairlines, shadows and the material lay nothing out (`laid == 0` on that
 ///| frame); density and fonts lay it out once, then it rests (`idle == 0`).
 
+import "color"
 import "hostapi"
 import "desktop_icon_pack"
 import "signals"
@@ -1700,9 +1701,17 @@ fn preset_places_of(digits : Array[Int], radices : Array[Int]) -> Option[Array[I
   Some(places)
 }
 
-///| The six hexadecimal digits (`0 … 15`) of an opaque colour's red, green and blue.
+///| Hexadecimal digits (`0 … 15`) of an opaque colour for preset codes: 6 digits (`RRGGBB`) for untagged sRGB,
+///| or 14 digits (high 32-bit Display P3 payload + `RRGGBB` fallback) when tagged Display P3.
 fn preset_hex_of(c : Int64) -> Array[Int] {
   let out : Array[Int] = []
+  if color::is_p3(c) {
+    let mut hi_shift = 60
+    while hi_shift >= 32 {
+      out.push(((c >> hi_shift) & 0xFL).to_int())
+      hi_shift = hi_shift - 4
+    }
+  }
   let mut shift = 28
   while shift >= 8 {
     out.push(((c >> shift) & 0xFL).to_int())
@@ -1711,11 +1720,55 @@ fn preset_hex_of(c : Int64) -> Array[Int] {
   out
 }
 
+///| Parse `len` (`6` for sRGB, `14` for Display P3) hex digits from `code[start ..< start + len]`, pushing each digit
+///| into `checked`. Rejects forged 14-digit codes whose high bits do not carry a valid Display P3 tag.
+fn preset_decode_color(code : String, start : Int, len : Int, checked : Array[Int]) -> Option[Int64] {
+  if len == 6 {
+    let mut c = 0L
+    for i = start; i < start + 6; i = i + 1 {
+      let h = preset_digit(code[i])
+      if h < 0 || h > 15 {
+        return None
+      }
+      checked.push(h)
+      c = c * 16L + h.to_int64()
+    }
+    return Some((c << 8) | 0xFFL)
+  }
+  if len == 14 {
+    let mut hi = 0L
+    for i = start; i < start + 8; i = i + 1 {
+      let h = preset_digit(code[i])
+      if h < 0 || h > 15 {
+        return None
+      }
+      checked.push(h)
+      hi = (hi << 4) | h.to_int64()
+    }
+    let mut lo = 0L
+    for i = start + 8; i < start + 14; i = i + 1 {
+      let h = preset_digit(code[i])
+      if h < 0 || h > 15 {
+        return None
+      }
+      checked.push(h)
+      lo = (lo << 4) | h.to_int64()
+    }
+    let full = (hi << 32) | (lo << 8) | 0xFFL
+    if !color::is_p3(full) {
+      return None
+    }
+    return Some(full)
+  }
+  None
+}
+
 ///| Its code. A preset the first code says whole (`d`: every later choice at its default, no brand, no brand face) is
 ///| written as it always was: `d`, five base-36 digits (the places counted last first) and a check digit
 ///| (`preset_check`: `GF(4) × GF(9)` Damm quasigroup), so every code written before stays the same. Any other is an `e`
-///| code: `e`, six base-36 digits, a check digit, and where it has a brand colour `.` and its six hexadecimal digits
-///| (`e0a3k9qz.5b5bd6`), the check digit taken over those too.
+///| code: `e`, six base-36 digits, a check digit, and where it has a brand colour `.` followed by 6 hex digits for
+///| untagged sRGB (`e0a3k9qz.5b5bd6`) or 14 hex digits for Display P3 (8-hex high 32-bit P3 payload + 6-hex low 24-bit
+///| sRGB8 fallback; likewise after `-` and `+` in `f`/`g`/`h`/`i` codes), the check digit taken over every hex digit.
 pub fn SuitePreset::encode(self : SuitePreset) -> String {
   let b = StringBuilder::new()
   if self.says_in_d() {
@@ -1879,8 +1932,8 @@ pub fn SuitePreset::decode(code : String) -> Option[SuitePreset] {
 ///| An `e` code read (`SuitePreset::decode`).
 fn preset_decode_e(code : String) -> Option[SuitePreset] {
   let head = 1 + preset_code_digits_e + 1
-  let branded = code.length() == head + 7
-  if !(code.length() == head || branded) {
+  let tail_len = code.length() - head
+  if !(tail_len == 0 || tail_len == 7 || tail_len == 15) {
     return None
   }
   let digits : Array[Int] = []
@@ -1894,20 +1947,12 @@ fn preset_decode_e(code : String) -> Option[SuitePreset] {
   let check = digits.pop().unwrap_or(-1)
   let checked = digits.copy()
   let mut brand : Option[Int64] = None
-  if branded {
+  if tail_len > 0 {
     if code[head] != preset_code_brand_mark {
       return None
     }
-    let mut c = 0L
-    for i = head + 1; i < code.length(); i = i + 1 {
-      let h = preset_digit(code[i])
-      if h < 0 || h > 15 {
-        return None
-      }
-      checked.push(h)
-      c = c * 16L + h.to_int64()
-    }
-    brand = Some((c << 8) | 0xFFL)
+    guard preset_decode_color(code, head + 1, tail_len - 1, checked) is Some(c) else { return None }
+    brand = Some(c)
   }
   if preset_check(checked) != check {
     return None
@@ -1988,21 +2033,21 @@ fn preset_decode_f(code : String, g : Bool, h~ : Bool = false, i~ : Bool = false
     } else {
       0
     }
-    if worth <= last || at + 7 > code.length() {
+    if worth <= last {
+      return None
+    }
+    let mut end = at + 1
+    while end < code.length() && code[end] != preset_code_brand_mark && code[end] != preset_code_brand_on_mark && code[end] != preset_code_cta_brand_mark {
+      end = end + 1
+    }
+    let hex_len = end - (at + 1)
+    if hex_len != 6 && hex_len != 14 {
       return None
     }
     last = worth
     checked.push(worth)
-    let mut c = 0L
-    for i = at + 1; i < at + 7; i = i + 1 {
-      let h = preset_digit(code[i])
-      if h < 0 || h > 15 {
-        return None
-      }
-      checked.push(h)
-      c = c * 16L + h.to_int64()
-    }
-    let colour = Some((c << 8) | 0xFFL)
+    guard preset_decode_color(code, at + 1, hex_len, checked) is Some(c) else { return None }
+    let colour = Some(c)
     if worth == 1 {
       brand = colour
     } else if worth == 2 {
@@ -2010,7 +2055,7 @@ fn preset_decode_f(code : String, g : Bool, h~ : Bool = false, i~ : Bool = false
     } else {
       cta_brand = colour
     }
-    at = at + 7
+    at = end
   }
   if preset_check(checked) != check {
     return None
@@ -2055,11 +2100,11 @@ fn preset_decode_f(code : String, g : Bool, h~ : Bool = false, i~ : Bool = false
   Some(p)
 }
 
-///| `c` as Pion's hexadecimal literal (`0x5B5BD6FFL`).
+///| `c` as Pion's hexadecimal literal (`0x5B5BD6FFL`, or full 16 hex digits when Display P3 tagged).
 fn preset_hex_literal(c : Int64) -> String {
   let b = StringBuilder::new()
   b.write_string("0x")
-  let mut shift = 28
+  let mut shift = if color::is_p3(c) { 60 } else { 28 }
   while shift >= 0 {
     let h = ((c >> shift) & 0xFL).to_int()
     b.write_char(if h < 10 { preset_digits[h] } else { "ABCDEF"[h - 10].unsafe_to_char() })
@@ -2128,7 +2173,7 @@ pub fn SuitePreset::to_pion(self : SuitePreset) -> String {
 ///| The ink that reads on a solid `c`: white wherever white reads on it at least `ink_on_least` (`Lc`), near
 ///| black on a colour too light for that.
 pub fn ink_on_color(c : Int64) -> Int64 {
-  if apca(0xFFFFFFFFL, c) >= ink_on_least { 0xFFFFFFFFL } else { grey(0.159) }
+  if apca_min(0xFFFFFFFFL, c) >= ink_on_least { 0xFFFFFFFFL } else { grey(0.159) }
 }
 
 ///| The least white reads on a colour to be its ink (`Lc`): it does on the `S9` and `S10` of every hue that is not
@@ -2137,11 +2182,7 @@ pub let ink_on_least : Double = lc_solid
 
 ///| WCAG's relative luminance of an opaque `c` (`0` black, `1` white).
 pub fn relative_luminance(c : Int64) -> Double {
-  let lin = fn(shift : Int) -> Double {
-    let v = ((c >> shift) & 0xFFL).to_double() / 255.0
-    if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).pow(2.4) }
-  }
-  0.2126 * lin(24) + 0.7152 * lin(16) + 0.0722 * lin(8)
+  color::relative_luminance(c)
 }
 
 ///| The five colours of a chart in `chart`'s colour (Linear Insights' way: the brand's own for the first series, a soft
@@ -2217,7 +2258,7 @@ pub fn Theme::from_preset(given : SuitePreset) -> Theme {
     let mut out = c
     for _ in 0..<2 {
       for i, under in grounds {
-        let theirs = apca(pick(usual), usual_grounds[i])
+        let theirs = apca_min(pick(usual), usual_grounds[i])
         let least = if high || theirs > contrast_state { contrast_state } else { theirs }
         out = ensure_lc(out, under, least)
       }
@@ -2231,7 +2272,7 @@ pub fn Theme::from_preset(given : SuitePreset) -> Theme {
   let warning = stated(th.warning, fn(t) { t.warning })
   // (what is chosen: the accent's fill where it does not melt into the page)
   let seen_least = if high { lc_mark } else { chosen_least }
-  let seen = apca(th.accent_fill, th.canvas) >= seen_least && apca(th.accent_fill, th.well) >= seen_least
+  let seen = apca_min(th.accent_fill, th.canvas) >= seen_least && apca_min(th.accent_fill, th.well) >= seen_least
   let ink = kept(th.ink, if high { contrast_high_ink } else { contrast_ink })
   let ink2 = kept(th.ink2, if high { contrast_high_ink2 } else { contrast_ink2 })
   let ink3 = kept(th.ink3, if high { contrast_high_ink3 } else { contrast_ink3 })
@@ -2293,8 +2334,7 @@ pub let contrast_fill_times : Double = 1.5
 
 ///| `c` with its alpha `k` times as much, at most opaque.
 fn preset_alpha_times(c : Int64, k : Double) -> Int64 {
-  let a = ((c & 0xFFL).to_double() * k + 0.5).to_int64()
-  (c & 0xFFFFFF00L) | (if a > 255L { 255L } else { a })
+  color::with_alpha(c, ((c & 0xFFL).to_double() * k) / 255.0)
 }
 
 ///| A fill's lightness as `p` stands it: as said at standard contrast, `contrast_fill_times` as far off its look's
@@ -2550,14 +2590,14 @@ pub let state_warning_fill : Int64 = palette(PaletteHue::Amber, PaletteStep::S9,
 ///| brand says and keeps may let neither read so: the one of the two that reads the more, `ink_on_least` at least; a
 ///| fill worked out here is first moved off there, `solid_fill`.)
 pub fn fill_ink(fill : Int64) -> Int64 {
-  let white = apca(0xFFFFFFFFL, fill)
+  let white = apca_min(0xFFFFFFFFL, fill)
   if white >= accent_fill_on_least {
     0xFFFFFFFFL
   } else {
     let (_, c, h) = oklch_of(fill)
     let chroma = if c < accent_fill_ink_chroma { c } else { accent_fill_ink_chroma }
     let ink = ensure_lc(from_oklch(accent_fill_ink_l, chroma, h), fill, accent_fill_on_least)
-    if apca(ink, fill) >= white { ink } else { 0xFFFFFFFFL }
+    if apca_min(ink, fill) >= white { ink } else { 0xFFFFFFFFL }
   }
 }
 
@@ -2565,7 +2605,7 @@ pub fn fill_ink(fill : Int64) -> Int64 {
 ///| deep ink of its hue reads `accent_fill_on_least` on it (`fill_ink`), else (a middling colour, on which neither does)
 ///| as little darker as white does.
 pub fn solid_fill(fill : Int64) -> Int64 {
-  if apca(fill_ink(fill), fill) >= accent_fill_on_least {
+  if apca_min(fill_ink(fill), fill) >= accent_fill_on_least {
     return fill
   }
   let (l, c, h) = oklch_of(fill)
@@ -2573,7 +2613,7 @@ pub fn solid_fill(fill : Int64) -> Int64 {
   let mut far = 0.0
   for _ in 0..<24 {
     let mid = (near + far) / 2.0
-    if apca(0xFFFFFFFFL, from_oklch(mid, c, h)) >= accent_fill_on_least { far = mid } else { near = mid }
+    if apca_min(0xFFFFFFFFL, from_oklch(mid, c, h)) >= accent_fill_on_least { far = mid } else { near = mid }
   }
   from_oklch(far, c, h)
 }

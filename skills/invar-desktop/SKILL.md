@@ -1,6 +1,6 @@
 ---
 name: invar-desktop
-description: Build, review or debug desktop UI with the invar-component Desktop library (desktop_tokens + desktop_ui, 143 components on Invar, pure Pion). Use for any desktop window, sidebar, form, menu, dialog, sheet, table, chart or agent-chat screen written with these packages, when choosing a component, a token, a motion tempo or a SuitePreset, when a request names a UI style, a brand or a product type the look must follow (a warm editor, a dense trading terminal, a brand-led SaaS, brutalist, a soft consumer app), when a screen must match a named product's look (a black-shelled player, a grey-desk design tool, a chat with a brand-coloured sidebar, a brand's light fill under its own ink), and when changing the library itself. Not for phone UI (invar-mobile).
+description: Build, review or debug desktop UI with the invar-component Desktop library (desktop_tokens + desktop_ui on Invar, pure Pion). Use for any desktop window, sidebar, form, menu, dialog, sheet, table, chart or agent-chat screen written with these packages, when choosing a component, a token, a motion tempo or a SuitePreset, when a request names a UI style, a brand or a product type the look must follow (a warm editor, a dense trading terminal, a brand-led SaaS, brutalist, a soft consumer app), when a screen must match a named product's look (a black-shelled player, a grey-desk design tool, a chat with a brand-coloured sidebar, a brand's light fill under its own ink), and when changing the library itself. Not for phone UI (invar-mobile).
 ---
 
 # invar-desktop
@@ -8,9 +8,10 @@ description: Build, review or debug desktop UI with the invar-component Desktop 
 The Desktop component library of `invar-component`: native desktop behaviour (Apple's macOS Human Interface
 Guidelines) on [Invar](https://github.com/AFK-surf/invar), in pure Pion, held to a 240 Hz frame budget, with a look
 that one preset turns. Its default look is calm, neutral and solid (Linear's density and restraint); a product that
-asks for another gets another (`STYLES.md`). Written against `invar-component`
-`780b254` (Invar `f07ad4c7`): every signature and number was read from that source,
-every code block compiled against it. At another pin, the source wins.
+asks for another gets another (`STYLES.md`). Every name and argument
+here is held to the source beside it (`scripts/check_doc_names.py`), every colour to what the code works out
+(`scripts/check_doc_colors.py`), and every code block was compiled. In an app pinned to another revision, the source it
+pins wins.
 
 ## 1 When to use, the hard line, and the two layers
 
@@ -49,7 +50,7 @@ change to the library (a token or a preset choice first), never an override in a
 
 | You need | Read |
 |---|---|
-| Which component, its arguments, when not to use it | `CATALOG.md` (143 components in 14 sections, constructors, hosts, enums) |
+| Which component, its arguments, when not to use it | `CATALOG.md` (every component in 14 sections, constructors, hosts, enums) |
 | A number: a colour, a size, a gap, a corner, a shadow, a preset code | `TOKENS.md` |
 | A look someone asked for: a style, a brand, a product type, a named product to match; the seven axes, the protocol, nine compiled recipes | `STYLES.md` |
 | How something should move, or whether it should | `MOTION.md` |
@@ -142,7 +143,7 @@ values from `desktop_tokens`; if you need a ground, use `Surface`; a press, `Pre
 `Glyph`. A value or a look the library lacks is added to the library (token first, then an atom), not drawn in a page.
 A component is styled by role, never by value: `ButtonStyle` (a `Tone` and an `Emphasis`), `SurfaceTone`, an
 `EdgeStyle` on a surface, `SidebarLook`, `ControlShape`, `AvatarShape`, `SliderLook`. The few parameters that take
-a value (`fill_by`, `shadow_by`, `ink_by`, `ring_by`) are for what an atom's own motion turns, never for an app to
+a value (`fill_by`, `ink_by`, `ring_by`) are for what an atom's own motion turns, never for an app to
 dress a component with; a new public parameter says a role.
 
 ## 6 Calling conventions

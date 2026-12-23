@@ -97,7 +97,7 @@ fn chip_in(
       // (a lined chip stands whole whether chosen or not: its ground solid under its lip, its line turning to the chosen
       // line as it is chosen; no soft shadow under its hard lip)
       let shown = fn() { if key_lined(mobile_tokens::theme(face)) { 1.0 } else { lit.shown(face) } }
-      let _ = surface(face, SurfaceKind::Floating, radius=SurfaceRadius::Key(mobile_tokens::chip_h), shown~, shadow_by=fn(th) {
+      let _ = surface_drawn(face, SurfaceKind::Floating, radius=SurfaceRadius::Key(mobile_tokens::chip_h), shown~, shadow_by=fn(th) {
         if key_lined(th) { surface_shadow(th, SurfaceLift::Flat) } else { surface_shadow(th, SurfaceLift::Float) }
       })
       // (a tactile look's lined chip: a key on a lip of its line's colour, going down into it as it is pressed)
@@ -115,7 +115,7 @@ fn chip_in(
       } else {
         let _ = strip_item(face).lines_up(view::Live::Is(Some(view::Along::Middle)))
       }
-      let _ = Label(face, text=label, style=mobile_tokens::TextStyle::Subheadline, weight=mobile_tokens::w_choice, ink_by=ink, lines=Lines::One).words_trim(view::Live::Is(true))
+      let _ = Label(face, text=label, style=mobile_tokens::TextStyle::Subheadline, weight=mobile_tokens::w_choice, ink_by=ink, lines=Lines::One, trim=true)
       if trailing_icon is Some(_) || count is Some(_) {
         let rule = face.box(fn(line : view::View) -> Unit {
           let _ = separator(line, tone=SeparatorTone::Hair, upright=mobile_tokens::chip_hairline_h, above=mobile_tokens::chip_hairline_gap, below=mobile_tokens::chip_hairline_gap, shown=fn() {
@@ -133,7 +133,7 @@ fn chip_in(
       }
       match count {
         Some(c) => {
-          let n = Label(face, text=c, style=mobile_tokens::TextStyle::Subheadline, weight=mobile_tokens::w_choice, ink=Ink::Secondary, tabular=true).words_trim(view::Live::Is(true))
+          let n = Label(face, text=c, style=mobile_tokens::TextStyle::Subheadline, weight=mobile_tokens::w_choice, ink=Ink::Secondary, tabular=true, trim=true)
           let _ = stands_while_said(n, c)
           if trailing_icon is Some(_) {
             let _ = n.margin(view::Live::Is((mobile_tokens::chip_trail_gap, 0.0, 0.0, 0.0)))
@@ -168,6 +168,15 @@ fn chip_lip(face : view::View, hit : view::View, chosen : () -> Double) -> Unit 
   pressable_key_lip(face, by=hit, fn(th) { surface_fill_on(th, SurfaceKind::Floating, surface_on(hit)) }, edge_by=lip)
 }
 
+///| How far in from each end of a `ChipRow` its chips stand, on the side line `line` where given: its own padding, which
+///| what slides them (`row_slide_each`) counts in how far the row goes. Followed.
+fn chip_row_side(row : view::View, line : Option[(Double) -> Double]) -> Double {
+  match line {
+    None => page_side(row)
+    Some(l) => edge_line_x(row, l)
+  }
+}
+
 ///| A row of chips under one name (`label`, what a screen reader says): `20pt` in from the screen's sides (`page_x`),
 ///| or on the side line `line` draws in a window so wide where it stands on one (a sheet's, `sheet_x`), `8pt` between
 ///| chips, scrolling across alone (never up and down) once it outgrows the screen (by `scroll`, where what fills it reads
@@ -181,14 +190,10 @@ pub fn ChipRow(parent : view::View, label~ : () -> String, line? : (Double) -> D
     // (room above and below for a chosen chip's shadow, which the scroller would cut; given back by `vp`'s margins so
     // the row takes the chips' height in its column)
     .padding(
-      match line {
-        None => page_x_padding(row, above=mobile_tokens::chip_row_shade_up, below=mobile_tokens::chip_row_shade_down)
-        Some(l) =>
-        view::Live::By(fn() {
-          let x = edge_line_x(row, l)
-          (x, mobile_tokens::chip_row_shade_up, x, mobile_tokens::chip_row_shade_down)
-        })
-      },
+      view::Live::By(fn() {
+        let x = chip_row_side(row, line)
+        (x, mobile_tokens::chip_row_shade_up, x, mobile_tokens::chip_row_shade_down)
+      }),
     )
     .gap(view::Live::Is(mobile_tokens::sp_8))
     children(row)
@@ -216,16 +221,19 @@ fn chips_covered(start : Double, wide : Double, x : Double, w : Double) -> Doubl
 ///| The pill under the chosen one of a row of choices not all as wide: drawn where choice `on` stands and as wide as it
 ///| is, `x` and `w` points off that, both `0` at rest. So it goes straight to its choice, however many it passes; sent to
 ///| another it goes on from where and as wide as it is drawn, as fast; and the row laid out anew, it is where it should be.
+///| Its choice taken away, it stands where that stood (`stood`: which, its place, its width) till it is sent to one there is,
+///| which who holds it does as choices come and go.
 struct ChipsPill {
   on : signals::Signal[Int]
   x : motion::NodeWay
   w : motion::NodeWay
   taken : signals::Ref[(Double, Double, Double)]
+  stood : signals::Ref[(Int, Double, Double)]
 }
 
 ///| On choice `i`, still.
 fn chips_pill(i : Int) -> ChipsPill {
-  ChipsPill::{ on: signals::signal(i), x: motion::NodeWay::new(0.0), w: motion::NodeWay::new(0.0), taken: ui::ref_new((0.0, 0.0, 0.0)) }
+  ChipsPill::{ on: signals::signal(i), x: motion::NodeWay::new(0.0), w: motion::NodeWay::new(0.0), taken: ui::ref_new((0.0, 0.0, 0.0)), stood: ui::ref_new((-1, 0.0, 0.0)) }
 }
 
 ///| Where and how wide choice `i` is, the choices starting at `starts`, `ws` wide.
@@ -233,15 +241,25 @@ fn chips_choice(starts : Array[Double], ws : Array[Double], i : Int) -> (Double,
   pill_at(starts, ws, i.to_double())
 }
 
+///| Where and how wide its choice `i` is, or was as it was last asked, where it has been taken away since.
+fn ChipsPill::choice(self : ChipsPill, starts : Array[Double], ws : Array[Double], i : Int) -> (Double, Double) {
+  if i >= starts.length() && self.stood.v.0 == i {
+    return (self.stood.v.1, self.stood.v.2)
+  }
+  let (x, w) = chips_choice(starts, ws, i)
+  if i < starts.length() { self.stood.v = (i, x, w) }
+  (x, w)
+}
+
 ///| Where and how wide it is drawn at moment `t` (read once).
 fn ChipsPill::at(self : ChipsPill, starts : Array[Double], ws : Array[Double], t : Double) -> (Double, Double) {
-  let (x, w) = chips_choice(starts, ws, self.on.untracked())
+  let (x, w) = self.choice(starts, ws, self.on.untracked())
   (x + self.x.value_at(t), w + self.w.value_at(t))
 }
 
 ///| Where and how wide it is as `v` is drawn (followed).
 fn ChipsPill::shown(self : ChipsPill, v : view::View, starts : Array[Double], ws : Array[Double]) -> (Double, Double) {
-  let (x, w) = chips_choice(starts, ws, self.on.get())
+  let (x, w) = self.choice(starts, ws, self.on.get())
   (x + self.x.shown(v), w + self.w.shown(v))
 }
 
@@ -313,7 +331,7 @@ fn ChipsPill::held_at(self : ChipsPill, starts : Array[Double], ws : Array[Doubl
 ///| Held by the finger at place `pos`.
 fn ChipsPill::hold(self : ChipsPill, starts : Array[Double], ws : Array[Double], pos : Double) -> Unit {
   let (x, w) = self.held_at(starts, ws, pos)
-  let (ox, ow) = chips_choice(starts, ws, self.on.untracked())
+  let (ox, ow) = self.choice(starts, ws, self.on.untracked())
   self.x.put(x - ox)
   self.w.put(w - ow)
 }
@@ -593,6 +611,7 @@ pub fn Segmented(
         }
       }
       let pill_on = chips_pill(signals::untracked(selected))
+      let dragging = ui::ref_new(false)
       // (with motion reduced: how far the pill has faded in where it stands, and where and how wide the one it left is)
       let fade = motion::NodeWay::new(1.0)
       let left_at : signals::Ref[(Double, Double)] = ui::ref_new((0.0, 0.0))
@@ -618,6 +637,11 @@ pub fn Segmented(
         pill_on.go(row, starts, ws, to, mobile_tokens::m_move, speed, tint=tint / least)
       }
       row.reacts(selected, at_start=false, fn(i : Int) { if pill_on.on.untracked() != i { go(i, None) } })
+      // (segments come or gone: to the chosen one of those there are)
+      row.reacts(n, at_start=false, fn(n : Int) {
+        let to = signals::untracked(selected).min(n - 1).max(0)
+        if !dragging.v && pill_on.on.untracked() != to { go(to, None) }
+      })
       // (the pill, under the words: a layer over the row moved along it, never laid out again for where it stands: laid
       // out as wide as the first segment, its ground drawn as wide as where it stands says. With motion reduced, the
       // pill it left stays where it stood under it, fading out)
@@ -671,8 +695,7 @@ pub fn Segmented(
         let now = chips_covered(starts[i], ws[i], x, w)
         if k >= 1.0 { now } else { chips_covered(starts[i], ws[i], left_at.v.0, left_at.v.1) * (1.0 - k) + now * k }
       }
-      // (only a finger put down on the pill drags it; where it took hold, where the pill's edge stood then)
-      let dragging = ui::ref_new(false)
+      // (only a finger put down on the pill drags it (`dragging`); where it took hold, where the pill's edge stood then)
       let held = ui::ref_new((0.0, 0.0))
       let cancel_drag = fn() -> Unit {
         dragging.v = false
@@ -774,7 +797,7 @@ pub fn Segmented(
           let _ = Label(it, text=name, style=text_style, weight=mobile_tokens::w_choice, shrinks=true, ink_by=fn() {
             let th = mobile_tokens::theme(it)
             mobile_tokens::lerp_color(th.ink2, th.ink, lit(it, idx).max(pressed.shown(it)))
-          }).words_trim(view::Live::Is(true))
+          }, trim=true)
         })
       })
     })
@@ -782,14 +805,12 @@ pub fn Segmented(
 }
 
 ///| A wrapping row of chips under an optional name (`label`, what a screen reader says): lays out `children` in a
-///| horizontal row that wraps onto new lines (`gap` between items, `line_gap` between lines). With `flush=false`
+///| horizontal row that wraps onto new lines (`sp_8` between items, `sp_4` between lines). With `flush=false`
 ///| (default), stands `page_x` in from the sides (less what `PageInset` already laid in); with `flush=true`, adds no
 ///| horizontal padding so it sits inside a `WellGroup` or `PageInset` without double indents.
 #render_thread
 pub fn ChipWrap(
   parent : view::View,
-  gap~ : Double = mobile_tokens::sp_8,
-  line_gap~ : Double = mobile_tokens::sp_4,
   flush~ : Bool = false,
   label? : () -> String,
   children~ : (view::View) -> Unit,
@@ -797,8 +818,8 @@ pub fn ChipWrap(
   parent.box(fn(v : view::View) -> Unit {
     let _ = v
     .row(view::Live::Is(true))
-    .wraps(view::Live::Is(Some(line_gap)))
-    .gap(view::Live::Is(gap))
+    .wraps(view::Live::Is(Some(mobile_tokens::sp_4)))
+    .gap(view::Live::Is(mobile_tokens::sp_8))
     .lines_up(view::Live::Is(Some(view::Along::Middle)))
     .fills_across(view::Live::Is(true))
     .shrink(view::Live::Is(0.0))
@@ -907,7 +928,7 @@ pub fn MetaChip(
           let _ = Glyph(face, name=icon, size=mobile_tokens::cap_compact_glyph, ink_by=fn() { ink(face) }, optical=true)
         }
       }
-      let _ = Label(face, text=label, style=mobile_tokens::TextStyle::Subheadline, weight=mobile_tokens::w_choice, ink_by=fn() { ink(face) }, lines=Lines::One).words_trim(view::Live::Is(true))
+      let _ = Label(face, text=label, style=mobile_tokens::TextStyle::Subheadline, weight=mobile_tokens::w_choice, ink_by=fn() { ink(face) }, lines=Lines::One, trim=true)
     })
   })
 }

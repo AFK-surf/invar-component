@@ -388,8 +388,26 @@ fn m_reshape_sent(
     m_reshape_way(n, 1, dy - by.1, spec, at, pace?=top_v)
   }
   if grows {
+    // (its top gone for the room over what it holds, not that)
+    let top = m_reshape_top(v, ph, lh)
+    if top != 0.0 && !owned { m_reshape_way(n, 3, if listed { dy + top } else { top }, spec, at) }
     if !lined { m_reshape_way(n, 4, pw - lw, spec, at) }
-    if !owned { m_reshape_way(n, 5, ph - lh, spec, at, pace?=tall_v) }
+    if owned {
+      ()
+    } else if top < 0.0 && !listed {
+      // (folding away it gives up what is drawn of the room under it as it sets out, so what stands right under it is
+      // covered by nothing: all of it, or, not all open yet, what is past what it holds, that open by as much of the room
+      // over it as is drawn)
+      n.comes_to(at)
+      let all = desktop_tokens::reshape_foot_room
+      let open = (ph - all) * (1.0 + n.from[3] / top)
+      let past = ph + n.from[5] - open
+      let room = if !n.went[3] || past > all { all } else if past > 0.0 { past } else { 0.0 }
+      let pace = if n.went[3] && room == past { (ph - all) * n.pace[3] / top } else { n.pace[5] }
+      m_reshape_way(n, 5, ph - room - lh, spec, at, pace=tall_v.unwrap_or(pace))
+    } else {
+      m_reshape_way(n, 5, ph - lh, spec, at, pace?=tall_v)
+    }
   }
 }
 
@@ -547,7 +565,8 @@ fn m_reshape_settles(row : view::View, wide : Double, at : Double) -> Unit {
   let n = m_reshape_node(row)
   n.comes_to(at)
   n.to = (wide, 0.0)
-  if n.settles {
+  // (one that learns is as wide as its things are counted: another counted otherwise moves none of these)
+  if n.settles || m_reshape_learns.contains(node_key(row)) {
     return
   }
   n.settles = true
@@ -831,10 +850,21 @@ fn ReshapeStood::moved(self : ReshapeStood, v : view::View) -> Option[(Double, D
   }
 }
 
-///| How far `v`, that stood in the box `was`, stood off the box `now`, by the side it goes by.
+///| Those that fold away to no height, and with it the room over what they hold (`reshape_hides`).
+let m_reshape_folds : Map[NodeKey, Bool] = Map::new()
+
+///| How much more room there is over what `v` holds `now` tall than there was `was` tall: what it holds stands as far under
+///| its top, and goes nowhere for it.
+fn m_reshape_top(v : view::View, was : Double, now : Double) -> Double {
+  if (was == 0.0) == (now == 0.0) || !m_reshape_folds.contains(node_key(v)) { return 0.0 }
+  let r = signals::untracked(fn() { surface_shadow_room(desktop_tokens::theme(v)) })
+  if now == 0.0 { -r } else { r }
+}
+
+///| How far `v`, that stood in the box `was`, stood off the box `now`, by the side it goes by and the top of what it holds.
 fn m_reshape_off(v : view::View, was : (Double, Double, Double, Double), now : (Double, Double, Double, Double)) -> (Double, Double) {
   let from = signals::untracked(fn() { m_reshape_side(v) })
-  (was.0 + from * was.2 - now.0 - from * now.2, was.1 - now.1)
+  (was.0 + from * was.2 - now.0 - from * now.2, was.1 - now.1 - m_reshape_top(v, was.3, now.3))
 }
 
 ///| Where a node the change makes sets out: across, and how wide; its top and its foot in the window, how fast each goes
@@ -1218,6 +1248,35 @@ fn m_reshape_act_of(v : view::View) -> ReshapeAct {
   act
 }
 
+///| How often an act asks again what there is to learn, at the most.
+let m_reshape_learn_most : Int = 8
+
+///| What is learnt before an act reads where all stands (`reshape_learns`), by window and node.
+let m_reshape_learns : Map[NodeKey, (view::View, () -> Bool)] = Map::new()
+
+///| `learn` done as each act of the window `v` is in sets out, before it reads where anything is laid out, while `v` is
+///| there: for what is known only once what the change made is laid out and lays the rest out otherwise (a row's things
+///| just made, as wide as they come out). It says whether there was any. A row said so is as wide as it counts them,
+///| so what is on its way along it goes on as that is counted otherwise.
+fn reshape_learns(v : view::View, learn : () -> Bool) -> Unit {
+  let k = node_key(v)
+  m_reshape_learns.set(k, (v, learn))
+  let _ = v.owns(fn() { m_reshape_learns.remove(k) })
+}
+
+///| `row`, scrolled elsewhere at once by the very change an act goes for, is there at once, and what it holds: none of it
+///| on its way from where it was scrolled to before, and what goes gone, never seen over what is come to.
+fn reshape_jumps(row : view::View) -> Unit {
+  guard m_reshape_acts.get(row.tree_id()) is Some(act) && act.at == row.cause_at() else { return }
+  act.stood.at.remove(node_key(row))
+  for v in m_reshape_held(row) {
+    act.stood.at.remove(node_key(v))
+    if v.leaving_now() {
+      let _ = v.alpha(view::Live::Is(0.0))
+    }
+  }
+}
+
 ///| The root of the window `v` is in.
 fn m_reshape_root(v : view::View) -> view::View {
   let mut top = v
@@ -1271,11 +1330,27 @@ fn m_reshape_says(card : view::View, inside : () -> Array[view::View], lines : (
     act.due = true
     // (that moment again, all that the change makes laid out: a windowed list's new rows are as tall as they come out
     // only once laid out, reckoned till then)
-    let _ = m_reshape_root(card).at_moment(at, fn() {
-      act.due = false
-      signals::untracked(fn() { act.goes() })
-    })
+    act.sets_out(m_reshape_root(card), m_reshape_learn_most)
   }
+}
+
+///| The act, due in the window of `root`, set out once there is nothing more to learn (`reshape_learns`): what is learnt
+///| lays the rest out otherwise and may make more, so it is asked again after that, `most` times and no more.
+fn ReshapeAct::sets_out(self : ReshapeAct, root : view::View, most : Int) -> Unit {
+  let _ = root.at_moment(self.at, fn() {
+    let mut told = false
+    for k in m_reshape_learns.keys() {
+      if m_reshape_learns.get(k) is Some((v, learn)) && v.alive() && v.tree_id() == root.tree_id() {
+        told = signals::untracked(learn) || told
+      }
+    }
+    if told && most > 0 {
+      self.sets_out(root, most - 1)
+    } else {
+      self.due = false
+      signals::untracked(fn() { self.goes() })
+    }
+  })
 }
 
 ///| All of the act setting out, from its moment: each card, every box holding it up to the window's root (that root
@@ -1497,7 +1572,7 @@ pub fn reshape_tall[T : Eq](v : view::View, by : () -> T, spec : motion::Spec) -
     if signals::untracked(ui::reduced_motion) {
       way.put(0.0)
     } else {
-      desktop_tokens::put_way_at(way, v, way.value_at(at) + off, 0.0, spec, at, tint=0.0, lands=false, velocity=way.speed_at(at))
+      desktop_tokens::make_way_from(way, v, way.value_at(at) + off, spec, at, lands=false, velocity=way.speed_at(at))
     }
   })
   let _ = v.owns(fn() { way.stop() })
@@ -1570,21 +1645,27 @@ pub fn reshape_line(
   reshape_follows(v, shown, fn(_was, now) { if now { motion.enter() } else { motion.exit() } })
 }
 
-///| `v` cut at its foot where that is drawn, so what it comes to hold is never over what stands under it and is still on
-///| its way: at its sides and its top a floating lift's room past what it holds, at its foot a low lift's
-///| (`reshape_foot_room`: under any gap things stand apart on a page).
-pub fn reshape_cuts(v : view::View) -> Unit {
+///| `v` cutting what it holds, with room round that for what is drawn past it (a lift, a focus ring), given back by its
+///| margins: at its sides and its top a floating lift's, at its foot a low lift's (`reshape_foot_room`: under any gap things
+///| stand apart on a page). Not `open` (followed), only its sides', and `gap` (followed) of what is over it taken back.
+fn m_reshape_room(v : view::View, open : () -> Bool, gap : () -> Double) -> Unit {
   let room = fn() {
     let r = surface_shadow_room(desktop_tokens::theme(v))
-    (r, r, desktop_tokens::reshape_foot_room, r)
+    if open() { (r, r, desktop_tokens::reshape_foot_room, r) } else { (0.0, r, 0.0, r) }
   }
   let _ = v
   .clips(view::Live::Is(true))
   .margin_logical(view::Live::By(fn() {
     let (top, end, foot, start) = room()
-    (-top, -end, -foot, -start)
+    (-top - gap(), -end, -foot, -start)
   }))
   .padding_logical(view::Live::By(room))
+}
+
+///| `v` cut at its foot where that is drawn, so what it comes to hold is never over what stands under it and is still on
+///| its way, with room round what it holds (`m_reshape_room`).
+pub fn reshape_cuts(v : view::View) -> Unit {
+  m_reshape_room(v, fn() { true }, fn() { 0.0 })
 }
 
 ///| `card` going for what `by` reads turning, whatever turned it (a press, a reply come, work done): a cause of its own,
@@ -1705,14 +1786,18 @@ pub fn Reshape::change(self : Reshape, change : () -> Unit) -> Unit {
 
 ///| `v` shown while `hidden` (followed) says not: hidden, it is laid as tall as nothing, cut there, kept from presses and
 ///| from a screen reader, what it holds laid out all along; `gap` (followed), the gap what holds it puts before it, taken
-///| back while it is hidden, so nothing is left of it in its column, not even its gap. A card reshaped for its cause
-///| draws it coming and going where it goes with the card (`Reshape::rides`).
+///| back while it is hidden, so nothing is left of it in its column, not even its gap. Shown, it leaves room round what it
+///| holds as `reshape_cuts` does, a focus ring there whole: its margins and its padding are said here, never by its holder.
+///| A card reshaped for its cause draws it coming and going where it goes with the card (`Reshape::rides`), what it holds
+///| standing still for that room.
 pub fn reshape_hides(v : view::View, hidden : () -> Bool, gap~ : () -> Double = fn() { 0.0 }) -> view::View {
+  m_reshape_room(v, fn() { !hidden() }, fn() { if hidden() { gap() } else { 0.0 } })
+  let k = node_key(v)
+  m_reshape_folds.set(k, true)
   v
+  .owns(fn() { m_reshape_folds.remove(k) })
   .height(view::Live::By(fn() { if hidden() { Some(0.0) } else { None } }))
-  .margin(view::Live::By(fn() { (0.0, if hidden() { 0.0 - gap() } else { 0.0 }, 0.0, 0.0) }))
   .shrink(view::Live::Is(0.0))
-  .clips(view::Live::Is(true))
   .presses(view::Live::By(fn() { !hidden() }))
   .hides(view::Live::By(hidden))
 }

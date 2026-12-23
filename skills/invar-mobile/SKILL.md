@@ -9,15 +9,15 @@ description: Build native-feeling iOS and Android screens in Pion with the invar
 [Invar](https://github.com/AFK-surf/invar): one native behaviour on iOS and Android (HIG text styles, 44pt / 48dp
 targets, 1:1 gestures, interruptible springs, no web idioms) under a look a product chooses. Its own look, used when
 nobody asks for another, is white paper, one blue accent, solid floating surfaces and Inter. This skill is how to
-build with it. It was synced against `mobile/*` `ef398535871b50971b49f5c4d119fd13fef44ed8` (Invar `e7ee456b`):
-every signature, number and code block was read from or compiled against that source. At another pin, the source
-wins.
+build with it. Every name and argument here is held to the source beside it
+(`scripts/check_doc_names.py`), and every code block was compiled. In an app pinned to another revision, the source it
+pins wins.
 
 | Read | For |
 |---|---|
 | this file | the two layers, the rules, the HIG map, the screen skeleton, the gates |
 | [STYLES.md](STYLES.md) | a product's style, brand or type: the twelve choices of a look, the five-step protocol, matching a reference 1:1, conflicts, seven compiled looks |
-| [CATALOG.md](CATALOG.md) | which component: all 132 by HIG category, calls, when to use and when not |
+| [CATALOG.md](CATALOG.md) | which component: all by HIG category, calls, when to use and when not |
 | [PATTERNS.md](PATTERNS.md) | whole screens as compiled recipes: shell, push, sheet, lists, menus, composer, tests |
 | [TOKENS.md](TOKENS.md) | every value: colour and looks, type, spacing, corners, sizes, material, haptics |
 | [MOTION.md](MOTION.md) | every spring and threshold, gestures, morphs, the motion feel, the 240 Hz budget |
@@ -90,9 +90,9 @@ Everything in this skill is of one of two kinds. Tell them apart before writing 
 A look is twelve closed choices and two seed colours, no more. Six axes every look has: canvas and neutrals, brand
 accent and the commit, depth, roundness, typeface, motion feel. Six a product opts into, each the library's own
 unless said: how the accent's solid grounds are drawn (`AccentFill::Vivid`: the brand's own colour, however light,
-its words `Lc 60` on it), the canvas tone (`CanvasTone::OledBlack`, `Tinted`), the tab bar (`TabBarStyle::Docked`,
-named tabs), the button shape (`MobileButtonShape::Rounded`), a crisp line round cards and fields
-(`MobileEdge::Crisp`), and the display weight (`DisplayWeight::Bold`, `Black`); with them a tactile key's lip
+its words `Lc 60` on it), the canvas tone (`CanvasTone::OledBlack`, `Tinted`, `PureWhite`), the tab bar (`TabBarStyle::Docked`,
+named tabs), the button shape (`MobileButtonShape::Rounded`), a line round cards and fields
+(`MobileEdge::Subtle` a hairline, `Crisp` 2pt), and the display weight (`DisplayWeight::Bold`, `Black`); with them a tactile key's lip
 (`MobileFinish::Tactile3D`) and a breath of the brand's hue in the greys (`NeutralChroma::BrandTint`). There is no
 density axis and no free edge style on a phone, on purpose. Where a brief and Layer A disagree (32pt targets, a
 border in the brand's colour, an offset shadow), Layer A holds, the nearest thing inside it is done, and the

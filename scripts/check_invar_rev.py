@@ -1,5 +1,6 @@
 """Check that every manifest and lock file pins Invar at the root pion.toml's one rev,
-and that no manifest or lock file still references the retired external AFK-surf/invar-mobile.git repository.
+that no manifest or lock file still references the retired external AFK-surf/invar-mobile.git repository, and that
+every CI workflow and the playground's tools name one Pion compiler (`PION_SHA`).
 
 The tool packages (desktop_shots, desktop_bench, mobile_shots, mobile_films, mobile_bench, playground) are not
 workspace members: each has its own pion.toml and pion.lock. Moving the root's Invar rev without them leaves tools
@@ -15,6 +16,7 @@ import sys
 INVAR_GIT = "https://github.com/AFK-surf/invar.git"
 RETIRED_MOBILE_RE = re.compile(r"AFK-surf/invar-mobile(?:\.git)?(?=$|[\s\"'/?#])", re.I)
 MANIFEST_REV = re.compile(r'"' + re.escape(INVAR_GIT) + r'"\s*,\s*rev\s*=\s*"([^"]*)"')
+PION_SHA = re.compile(r"\bPION_SHA(?::\s*|=\$\{PION_SHA:-)([0-9a-f]{40})\b")
 ANY_INVAR = re.compile(re.escape(INVAR_GIT))
 
 
@@ -88,6 +90,16 @@ def check_invar_rev(root=None):
             has_invar = False
         if has_invar and not (path.parent / "pion.lock").exists():
             faults.append(f"{path.relative_to(root)}: pins invar itself but has no pion.lock beside it")
+
+    compilers = {
+        str(path.relative_to(root)): set(PION_SHA.findall(path.read_text(encoding="utf-8")))
+        for path in [*sorted((root / ".github" / "workflows").glob("*.yml")), root / "packages/playground/pion-env.sh"]
+        if path.exists()
+    }
+    if len(set().union(*compilers.values())) > 1:
+        named = "\n  ".join(f"{name}: {', '.join(sorted(shas))}" for name, shas in compilers.items() if shas)
+        print(f"More than one Pion compiler (PION_SHA):\n  {named}", file=sys.stderr)
+        return 1
 
     if faults:
         print("Invar rev differs from the root pion.toml:\n  " + "\n  ".join(faults), file=sys.stderr)

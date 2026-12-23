@@ -4,6 +4,34 @@ import "signals"
 import "ui"
 import "view"
 
+///| Where the words `text` of an answer are drawn now `(x, y, w, h)`: the first paragraph that has them, wherever in it.
+fn ai_answer_test_at(t : ui::Tester, text : String) -> (Double, Double, Double, Double) {
+  guard ui::view_tree() is Some(tree) else { abort("no tree") }
+  for d in t.drawn() {
+    let at = d.words.index_of(text)
+    if at < 0 { continue }
+    if d.words == text && d.runs.is_empty() { return (d.x, d.y, d.w, d.h) }
+    guard tree.view_of(d.id) is Some(v) else { continue }
+    let from = a_answer_units(d.words.slice(0, at))
+    match ui::runs_piece(v, from, from + a_answer_units(text))(d.w, d.h) {
+      Some((x, y, w, h)) => return (d.x + x, d.y + y, w, h)
+      None => ()
+    }
+  }
+  abort("no words \"\{text}\" drawn")
+}
+
+///| The caret's dot as drawn now, in the middle of its breath or not.
+fn ai_answer_test_caret(t : ui::Tester) -> Option[view::Drawn] {
+  let ds = t.drawn()
+  for d in ds {
+    if d.ground != 0L && test_support_near(d.w, desktop_tokens::answer_caret_d) && test_support_near(d.h, desktop_tokens::answer_caret_d) {
+      return Some(d)
+    }
+  }
+  None
+}
+
 ///| `during` changes something: laid out at most on its first frame and on its last (a part let go of once it has gone),
 ///| every frame between composited (at least `least`), then rest.
 fn ai_answer_test_once(t : ui::Tester, during : () -> Unit, label~ : String, least~ : Int = 4) -> Unit {
@@ -34,7 +62,7 @@ test "answer_words: words are the runs between spaces and line ends" {
   assert_eq(answer_words(""), [])
 }
 
-test "response_stream: each word laid out in a row that wraps; one streamed in fades in where it is laid out (laid out once, composited after); the caret breathes only while it streams, then rest" {
+test "response_stream: its words one text that wraps; one streamed in fades in where it is laid out (laid out once, composited after); the caret breathes only while it streams, then rest" {
   let th = desktop_tokens::Theme::light()
   let text = signals::signal("The plan")
   let streaming = signals::signal(true)
@@ -42,17 +70,17 @@ test "response_stream: each word laid out in a row that wraps; one streamed in f
     let _ = ResponseStream(p, text=fn() { text.get() }, streaming=fn() { streaming.get() })
   })
   t.set_frame_period(1000.0 / 240.0)
-  let the = test_support_words(t, "The")
-  let plan = test_support_words(t, "plan")
-  assert_eq(the.ink, th.ink)
-  debug_assert(test_support_near(plan.y, the.y) && plan.x > the.x + the.w, "one line, in order")
+  assert_eq(test_support_words(t, "The plan").ink, th.ink)
+  let (tx, ty, tw, _) = ai_answer_test_at(t, "The")
+  let (px, py, _, _) = ai_answer_test_at(t, "plan")
+  debug_assert(test_support_near(py, ty) && px > tx + tw, "one line, in order")
   // (the caret: a breathing dot after the last word)
   let caret = test_support_count(t, fn(d) { d.ground != 0L && test_support_near(d.w, desktop_tokens::answer_caret_d) && test_support_near(d.h, desktop_tokens::answer_caret_d) })
   debug_assert(caret == 1, "caret: \{caret}")
   text.set("The plan is set")
   t.frame(ms=1000.0 / 240.0)
   let _ = t.frames(40, ms=1000.0 / 240.0)
-  let _ = test_support_words(t, "set")
+  let _ = ai_answer_test_at(t, "set")
   streaming.set(false)
   desktop_audit::walk_on(t, 30)
   let after = test_support_count(t, fn(d) { d.ground != 0L && test_support_near(d.w, desktop_tokens::answer_caret_d) && test_support_near(d.h, desktop_tokens::answer_caret_d) })
@@ -107,8 +135,8 @@ test "response_stream: the caret stands where the first word will before it come
         debug_assert(now.x >= at.x - 0.5 && now.x < at.x + 12.0, "jumped to \{now.x} from \{at.x}")
         at = now
       }
-      let plan = test_support_words(t, "plan")
-      debug_assert(at.x >= plan.x + plan.w, "stopped short, at \{at.x}")
+      let (px, _, pw, _) = ai_answer_test_at(t, "plan")
+      debug_assert(at.x >= px + pw, "stopped short, at \{at.x}")
     }
     t.dispose()
   }
@@ -131,10 +159,12 @@ test "cited_answer: its citations small numbered capsules among its words, its s
   assert_eq(cites.length(), 1)
   let cards = t.all(view::Role::Button, label="Source 2, Field notes, notes.example.com")
   assert_eq(cards.length(), 1)
-  let step = test_support_words(t, "step")
+  let (sx, _, sw, _) = ai_answer_test_at(t, "ste")
+  let (_, _, p_w, _) = ai_answer_test_at(t, "p")
+  let step_end = sx + sw + p_w
   let (cx, cy, cw, ch) = cites[0].rect
   let (fx, _, _, _) = ai_answer_test_capsule(t, cites[0].rect)
-  debug_assert(fx > step.x + step.w && fx - (step.x + step.w) < 12.0, "after its word: \{fx - (step.x + step.w)}")
+  debug_assert(fx > step_end && fx - step_end < 12.0, "after its word: \{fx - step_end}")
   let (_, ky, _, _) = cards[0].rect
   debug_assert(ky > cy + ch, "the cards under the words")
   let face = fn() -> Int64 {
@@ -295,12 +325,12 @@ test "ai_answer: how long it thought one quiet line over its words (its reasonin
   text.set("Here it is")
   desktop_audit::walk_on(t, 30)
   let thought = test_support_words(t, "Thought for 2s")
-  let words = test_support_words(t, "Here")
+  let words = test_support_words(t, "Here it is")
   // (one line: it opens the reasoning itself, no tick nor second head over the words)
   assert_eq(t.all(view::Role::Button, label="Thought for 2s").length(), 1)
   assert_eq(test_support_count(t, fn(d) { d.words.starts_with("Reasoning") || d.words.starts_with("Thought") }), 1)
   let apart = words.y - (thought.y + thought.h)
-  let room = desktop_tokens::answer_head_gap + (desktop_tokens::reason_head_h - desktop_tokens::think_style.line()) / 2.0
+  let room = desktop_tokens::answer_head_gap + (desktop_tokens::reason_head_h - desktop_tokens::think_style.line()) / 2.0 - desktop_tokens::answer_line_gap / 2.0
   debug_assert(apart > 0.0 && test_support_near(apart, room, tol=0.5), "the line close over the words: \{apart}")
   streaming.set(false)
   desktop_audit::walk_on(t, 60)
@@ -316,8 +346,7 @@ test "answer_words: words of any script cut whole, never torn or written again b
   let t = test_support_tester(test_support_preset(), fn(p) {
     let _ = ResponseStream(p, text=fn() { "计划 已定 — “ready”" })
   })
-  let _ = test_support_words(t, "计划")
-  let _ = test_support_words(t, "“ready”")
+  let _ = test_support_words(t, "计划 已定 — “ready”")
 }
 
 test "reasoning_summary: its line washes under the pointer, its words where the column starts; an answer's actions faded out take no press and let go of the keyboard's focus" {
@@ -357,43 +386,79 @@ test "reasoning_summary: its line washes under the pointer, its words where the 
   }
 }
 
-test "answer_runs: a citation stands on the word before it, a stop on what came before it; a word after a space or a citation stands alone" {
-  let runs = answer_runs([
-    AnswerPart::Words("Themes move via presets "),
-    AnswerPart::Cite(1),
-    AnswerPart::Words(" inside the budget "),
-    AnswerPart::Cite(2),
-    AnswerPart::Words("."),
-  ])
-  assert_eq(runs.length(), 7)
-  assert_eq(runs[3], [AnswerPart::Words("presets"), AnswerPart::Cite(1)])
-  assert_eq(runs[6], [AnswerPart::Words("budget"), AnswerPart::Cite(2), AnswerPart::Words(".")])
-  // (a word after a citation with no space before it stands alone unless it is a stop; words that run on stay one)
-  let after = answer_runs([AnswerPart::Words("step"), AnswerPart::Cite(1), AnswerPart::Words("and so"), AnswerPart::Words("n, then")])
-  assert_eq(after, [
-    [AnswerPart::Words("step"), AnswerPart::Cite(1)],
-    [AnswerPart::Words("and")],
-    [AnswerPart::Words("so"), AnswerPart::Words("n,")],
-    [AnswerPart::Words("then")],
-  ])
-  assert_eq(answer_runs([AnswerPart::Cite(1), AnswerPart::Words("")]), [[AnswerPart::Cite(1)]])
-}
-
 test "cited_answer: a citation hugs its word and the stop after it hugs the citation, never a word's room before either" {
   let t = test_support_tester(test_support_preset(), fn(p) {
     let _ = CitedAnswer(p, parts=fn() { [AnswerPart::Words("Inside the budget "), AnswerPart::Cite(1), AnswerPart::Words(".")] }, sources=fn() { [
       AnswerSource::new("A study", "example.com"),
     ] })
   })
-  let word = test_support_words(t, "budget")
-  let stop = test_support_words(t, ".")
+  // (a letter's piece has the room left for the citation after it: the word's end is its last letter's start and width)
+  let (gx, gy, gw, gh) = ai_answer_test_at(t, "budge")
+  let (_, _, letter, _) = ai_answer_test_at(t, "t")
+  let word = (gx, gy, gw + letter, gh)
+  let stop = ai_answer_test_at(t, ".")
   let (cx, _, cw, _) = ai_answer_test_capsule(t, t.all(view::Role::Button, label="Source 1, A study")[0].rect)
-  let before = cx - (word.x + word.w)
-  let after = stop.x - (cx + cw)
+  let before = cx - (word.0 + word.2)
+  let after = stop.0 - (cx + cw)
   debug_assert(before > 0.0 && after >= -0.01, "clear of both: \{before} \{after}")
   debug_assert(before < desktop_tokens::answer_word_gap - 0.5, "the citation on its word: \{before}")
   debug_assert(after < desktop_tokens::answer_word_gap - 0.5, "the stop on the citation: \{after}")
-  debug_assert(test_support_near(stop.y + stop.h / 2.0, word.y + word.h / 2.0, tol=1.0), "one line")
+  debug_assert(test_support_near(stop.1 + stop.3 / 2.0, word.1 + word.3 / 2.0, tol=1.0), "one line")
+}
+
+test "cited_answer: citations taken away while something else asks, in the same change, how things are laid out: one not gone yet stands where it did, and the one that stays where it goes" {
+  let after = [AnswerPart::Words("Inside"), AnswerPart::Cite(1), AnswerPart::Words(".")]
+  let scene = fn(parts : signals::Signal[Array[AnswerPart]]) -> ui::Tester {
+    test_support_tester(test_support_preset(), fn(p) { let _ = CitedAnswer(p, parts=fn() { parts.get() }, sources=fn() { [] }) })
+  }
+  let at = fn(t : ui::Tester) -> (Double, Double, Double, Double) {
+    assert_eq(t.all(view::Role::Button).length(), 1)
+    t.all(view::Role::Button)[0].rect
+  }
+  let fresh = scene(signals::signal(after))
+  let want = at(fresh)
+  fresh.dispose()
+  let parts = signals::signal([AnswerPart::Words("Inside the budget"), AnswerPart::Cite(1), AnswerPart::Cite(2), AnswerPart::Cite(3), AnswerPart::Words(".")])
+  let t = scene(parts)
+  let asked = signals::ref_new(0)
+  guard ui::view_tree() is Some(tree) else { abort("no tree") }
+  for d in t.drawn() {
+    guard tree.view_of(d.id) is Some(v) else { continue }
+    v.reacts(fn() { parts.get().length() }, at_start=false, fn(_n : Int) -> Unit {
+      let _ = v.laid_size()
+      asked.v = asked.v + 1
+    })
+  }
+  parts.set(after)
+  t.frame()
+  debug_assert(asked.v > 0, "nobody asked")
+  let now = at(t)
+  debug_assert(test_support_near(now.0, want.0) && test_support_near(now.1, want.1), "it stands at \{now.0} \{now.1}, not \{want.0} \{want.1}")
+  t.dispose()
+}
+
+test "cited_answer: a citation of two figures or three hugs as one of one does, its target still a press's least, for a pointer and for a finger" {
+  for reach in [desktop_tokens::Reach::Pointer, desktop_tokens::Reach::Finger] {
+    for n in [1, 12, 345] {
+      let t = test_support_tester(test_support_preset(), fn(p) {
+        desktop_tokens::provide_reach(p, reach)
+        let _ = CitedAnswer(p, parts=fn() { [AnswerPart::Words("Budge"), AnswerPart::Cite(n), AnswerPart::Words(".")] }, sources=fn() { [] })
+      })
+      let mut face : Option[view::Drawn] = None
+      for d in t.drawn() { if d.ground != 0L && test_support_near(d.h, desktop_tokens::cite_h) { face = Some(d) } }
+      let d = match face { Some(d) => d; None => abort("no citation") }
+      // (its word's letters, from the room its last leaves it)
+      let mut word = 0.0
+      for g in t.glyphs_shown() { if g.2 <= d.x + 0.01 && g.2 > word { word = g.2 } }
+      let stop = ai_answer_test_at(t, ".").0
+      debug_assert(d.x - word < desktop_tokens::answer_word_gap && stop - (d.x + d.w) > -0.01 && stop - (d.x + d.w) < 0.5, "\{n}: \{d.x - word} off its word, the stop \{stop - (d.x + d.w)} off it, \{d.w} wide")
+      let (x, y, w, h) = t.all(view::Role::Button)[0].rect
+      let least = if reach is Finger { desktop_tokens::hit_finger } else { desktop_audit::min_target() }
+      debug_assert(w >= least - 0.01 && h >= least - 0.01, "\{n}: pressed on \{w} by \{h}, not \{least}")
+      debug_assert(test_support_near(x + w / 2.0, d.x + d.w / 2.0) && test_support_near(y + h / 2.0, d.y + d.h / 2.0), "\{n}: its target about it")
+      t.dispose()
+    }
+  }
 }
 
 ///| An answer that thought for 4s over three reasoning steps, its words come and its actions under them; `Under the
@@ -424,7 +489,7 @@ fn ai_answer_test_press_head(t : ui::Tester) -> Unit {
 test "ai_answer: at 240 Hz its reasoning unfolds from its line down, the line never moving, its words and actions going down and back up with it, nothing laid out on its way" {
   let t = ai_answer_test_reasoned()
   let line = fn() { ai_answer_test_y(t, "Thought for 4s") }
-  let words = fn() { ai_answer_test_y(t, "Here") }
+  let words = fn() { ai_answer_test_y(t, "Here it is") }
   let copy = fn() { t.all(view::Role::Button, label="Copy")[0].rect.1 }
   let words0 = words()
   let copy0 = copy()
@@ -490,15 +555,15 @@ test "ai_answer: with motion reduced its reasoning is there at once, its words w
   let t = ai_answer_test_reasoned()
   t.set_reduce_motion(true)
   let _ = t.frames(4, ms=16.0)
-  let words0 = ai_answer_test_y(t, "Here")
+  let words0 = ai_answer_test_y(t, "Here it is")
   ai_answer_test_press_head(t)
   t.frame(ms=16.0)
   t.frame(ms=16.0)
-  let words1 = ai_answer_test_y(t, "Here")
+  let words1 = ai_answer_test_y(t, "Here it is")
   debug_assert(words1 > words0 + 3.0 * desktop_tokens::reason_step_gap, "its words there at once: \{words0} → \{words1}")
   debug_assert(surfaces_support_words_seen(t, "Compared two flows") > 0.99, "its steps seen at once")
   let _ = t.frames(4, ms=16.0)
-  assert_eq(ai_answer_test_y(t, "Here"), words1)
+  assert_eq(ai_answer_test_y(t, "Here it is"), words1)
   assert_eq(test_support_idle(t), 0)
   t.dispose()
 }

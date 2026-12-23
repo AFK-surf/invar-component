@@ -43,10 +43,18 @@ test "month_calendar: a month is six weeks of seven kept places; a press picks a
   assert_eq(test_support_idle(t), 0)
 }
 
+///| How many nodes the window's tree has made so far.
+fn month_calendar_test_made() -> Int {
+  match ui::view_tree() {
+    Some(tree) => tree.work_count(view::TreeCount::Made)
+    None => abort("no tree")
+  }
+}
+
 test "month_calendar: a month turned lays out its numbers once and makes nothing; the days fade in on the compositor" {
   let value : signals::Signal[Option[headless_core::CalDate]] = signals::signal(None)
   let t = month_calendar_test_day(test_support_preset(), value)
-  let nodes = t.frame_perf().nodes
+  let made = month_calendar_test_made()
   let laid = test_support_laid(t, fn() { t.click(view::Role::Button, label="Next Month") }, frames=60)
   // (the press turns it on its own frame, laying out the days' new numbers and the title alone; the frames of their fade
   // after it none)
@@ -61,7 +69,7 @@ test "month_calendar: a month turned lays out its numbers once and makes nothing
   assert_eq(test_support_idle(t), 0)
   let _ = test_support_words(t, "January 2027")
   assert_eq(t.all(view::Role::GridCell).length(), 42)
-  assert_eq(t.frame_perf().nodes, nodes)
+  assert_eq(month_calendar_test_made(), made)
   t.click(view::Role::Button, label="Previous Month")
   desktop_audit::walk_on(t, 40)
   let _ = test_support_words(t, "December 2026")
@@ -76,7 +84,7 @@ test "month_calendar: a month turned lays out its numbers once and makes nothing
     }
   }
   let _ = test_support_words(t, "January 2027")
-  assert_eq(t.frame_perf().nodes, nodes)
+  assert_eq(month_calendar_test_made(), made)
 }
 
 test "month_calendar: the keys move the focus a day and a week and pick with Enter; a day before the least takes no press" {
@@ -212,4 +220,92 @@ test "month_calendar: each turn button stands on the middle of the column of day
   }
   let turns = [mid(t.get(view::Role::Button, label="Previous Month").rect), mid(t.get(view::Role::Button, label="Next Month").rect)]
   debug_assert(test_support_near(turns[0], first, tol=0.5) && test_support_near(turns[1], last, tol=0.5), "\{turns[0]} and \{turns[1]} over \{first} and \{last}")
+}
+
+test "month_calendar: a day past either end or ruled out is read out off and never picked, by a press, a key or a preset, in all four" {
+  let day = fn(d : Int) { headless_core::CalDate::new(2026, 12, d) }
+  let (least, most) = (day(5), day(24))
+  let out = fn(d : headless_core::CalDate) -> Bool { d == day(16) }
+  let past = fn(d : headless_core::CalDate) -> Bool { out(d) || d.to_epoch_days() < least.to_epoch_days() || d.to_epoch_days() > most.to_epoch_days() }
+  let presets = [
+    CalendarPreset::new(fn() { "Too soon" }, fn(_t) { headless_core::DateRange::normalized(day(1), day(1)) }),
+    CalendarPreset::new(fn() { "Too late" }, fn(_t) { headless_core::DateRange::normalized(day(28), day(28)) }),
+    CalendarPreset::new(fn() { "Ruled out" }, fn(_t) { headless_core::DateRange::normalized(day(16), day(16)) }),
+    CalendarPreset::new(fn() { "Past the end" }, fn(_t) { headless_core::DateRange::normalized(day(20), day(28)) }),
+    CalendarPreset::new(fn() { "From before the start" }, fn(_t) { headless_core::DateRange::normalized(day(1), day(20)) }),
+    CalendarPreset::new(fn() { "Good" }, fn(_t) { headless_core::DateRange::normalized(day(18), day(18)) }),
+  ]
+  let faults : Array[String] = []
+  for name in ["Calendar", "RangeCalendar", "DatePicker", "DateRangePicker"] {
+    let told : signals::Ref[Array[headless_core::DateRange]] = signals::ref_new([])
+    // (kept as an app keeps it: a picker opens on it)
+    let picked : signals::Signal[Option[headless_core::DateRange]] = signals::signal(None)
+    let span = fn(r : headless_core::DateRange) {
+      told.v.push(r)
+      picked.set(Some(r))
+    }
+    let one = fn(d : headless_core::CalDate) { span(headless_core::DateRange::normalized(d, d)) }
+    let range = fn() { picked.get() }
+    let date = fn() { match picked.get() { Some(r) => Some(r.start) None => None } }
+    let open = signals::signal(true)
+    let spans = name.contains("Range")
+    let today = month_calendar_test_today()
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let _ = match name {
+        "Calendar" => Calendar(p, value=date, on_change=one, today~, min_date=least, max_date=most, is_disabled=out, presets~)
+        "RangeCalendar" => RangeCalendar(p, value=range, on_change=span, today~, min_date=least, max_date=most, is_disabled=out, presets~)
+        "DatePicker" => DatePicker(p, label=fn() { "Due" }, value=date, on_change=one, today~, min_date=least, max_date=most, is_disabled=out, presets~, open~)
+        _ => DateRangePicker(p, label=fn() { "Stay" }, value=range, on_change=span, today~, min_date=least, max_date=most, is_disabled=out, presets~, open~)
+      }
+    })
+    desktop_audit::walk_on(t, 30)
+    // (a picker shuts as a day is picked)
+    let show = fn() {
+      open.set(true)
+      desktop_audit::walk_on(t, 30)
+    }
+    let press = fn(role : view::Role, label : String) {
+      show()
+      told.v = []
+      let (x, y) = test_support_mid_of(t, role, label)
+      t.tap(x, y)
+      desktop_audit::walk_on(t, 30)
+    }
+    for d in [4, 16, 25] {
+      let label = month_calendar_test_cell(2026, 12, d)
+      show()
+      if !t.get(view::Role::GridCell, label~).disabled { faults.push("\{name}: \{label} is not read out off") }
+      // (twice: both ends of a span)
+      press(view::Role::GridCell, label)
+      press(view::Role::GridCell, label)
+      if told.v.length() > 0 { faults.push("\{name}: a press picked \{label}") }
+    }
+    for label in (if spans { ["Too soon", "Too late", "Ruled out", "Past the end", "From before the start"] } else { ["Too soon", "Too late", "Ruled out"] }) {
+      show()
+      if !t.get(view::Role::Button, label~).disabled { faults.push("\{name}: the preset \{label} is not read out off") }
+      press(view::Role::Button, label)
+      for r in told.v {
+        if past(r.start) || past(r.end) { faults.push("\{name}: the preset \{label} picked \{r.start.day} to \{r.end.day}") }
+      }
+    }
+    // (the keys, past the last day there is)
+    press(view::Role::GridCell, month_calendar_test_cell(2026, 12, 24))
+    if spans { press(view::Role::GridCell, month_calendar_test_cell(2026, 12, 24)) }
+    if told.v.length() != 1 { faults.push("\{name}: the last day there is was picked \{told.v.length()} times") }
+    show()
+    told.v = []
+    let at = test_support_focus(t)
+    if !at.contains("December 24, 2026") { faults.push("\{name}: the keys are on \{at}, not on the day picked") }
+    for code in [ui::key_code_right, ui::key_code_right, ui::key_code_right, ui::key_code_enter, ui::key_code_enter] {
+      if open.get() { t.key(code) }
+      desktop_audit::walk_on(t, 10)
+    }
+    for r in told.v {
+      if past(r.end) { faults.push("\{name}: the keys picked \{r.end.day}") }
+    }
+    press(view::Role::Button, "Good")
+    if told.v.length() != 1 { faults.push("\{name}: the preset Good picked \{told.v.length()} times") }
+    t.dispose()
+  }
+  debug_assert(faults.length() == 0, faults.join("\n"))
 }

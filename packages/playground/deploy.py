@@ -299,13 +299,15 @@ if(de.dataset){{
 }}
 
 // Home's first screen as pictures of the page itself (shell_shots.mjs), up as soon as they are here: the words in this
-// language and the wall, each the nearest width taken to this window's. The wall is scaled to the room it has here; the
-// words are never scaled, the top line's end keeps to the window's right edge.
+// language, of the width whose column is the nearest to this window's (it is what they wrap in), and the wall, of the
+// nearest width. The wall is made as wide as the room it has here, as its columns are (each card as tall as ever); the
+// words are never scaled, the top line's end keeps to the window's right edge, without the mark at its start.
 let shellUp=false;
 const shots=[];
 if(route==="home"&&M.shell&&Y.innerWidth>0&&Y.Image){{
   const S=M.shell,w=Y.innerWidth,th=isDark?"dark":"light",second=w=>w<960?w:w<1180?440:Math.min(820,Math.max(524,w*.29));
-  const near=(t,ok)=>{{let b=0;for(const k in t||{{}})if(ok(+k)&&(!b||Math.abs(k-w)<Math.abs(b-w)))b=+k;return b}};
+  const col=w=>w<960?w:Math.min(480,second(w)-96);
+  const near=(t,ok,far=k=>Math.abs(k-w))=>{{let b=0;for(const k in t||{{}})if(ok(+k)&&(!b||far(+k)<far(b)))b=+k;return b}};
   const show=(name,u,vs)=>{{
     const i=new Y.Image();i.fetchPriority="high";
     shots.push(new Promise(a=>{{i.addEventListener("load",a);i.addEventListener("error",a)}}));
@@ -313,10 +315,10 @@ if(route==="home"&&M.shell&&Y.innerWidth>0&&Y.Image){{
     const up=()=>{{de.style.setProperty(name,`url(${{u}})`);for(const k in vs)de.style.setProperty(k,vs[k]+"px");shellUp=true;p.shellMs=F(N())}};
     (i.decode?i.decode():new Promise((a,b)=>{{i.onload=a;i.onerror=b}})).then(up,()=>{{}});
   }};
-  const wt=S.words?.[lang]?.[th],wp=w>860&&w<960?0:near(wt,k=>(k>=960)===(w>=960)&&(k>=1180)===(w>=1180));
-  if(wp)show("--sw",`./shell/words-${{lang}}-${{th}}-${{wp}}.${{wt[wp]}}.webp`,{{"--sww":wp}});
+  const wt=S.words?.[lang]?.[th],wp=w>860&&w<960?0:near(wt,k=>(k>=960)===(w>=960)&&(k>=1180)===(w>=1180),k=>Math.abs(col(k)-col(w))*1e4+Math.abs(k-w));
+  if(wp)show("--sw",`./shell/words-${{lang}}-${{th}}-${{wp}}.${{wt[wp]}}.webp`,{{"--sww":wp,"--swl":Math.max(0,w-wp)+160}});
   const at=S.wall?.[th],ap=w<960?0:near(at,k=>(k>=1180)===(w>=1180));
-  if(ap){{const x=second(ap),z=(w-second(w))/(ap-x);show("--sa",`./shell/wall-${{th}}-${{ap}}.${{at[ap]}}.webp`,{{"--saw":ap*z,"--sax":-x*z,"--say":-S.bar*z}})}}
+  if(ap){{const x=second(ap),z=(w-second(w))/(ap-x);show("--sa",`./shell/wall-${{th}}-${{ap}}.${{at[ap]}}.webp`,{{"--saw":ap*z,"--sah":S.high,"--sax":-x*z,"--say":-S.bar}})}}
 }}
 
 const customWasm=cw&&/^\\.\\/(?!.*\\.\\.)[A-Za-z0-9._-]+\\.wasm$/.test(cw)?cw:null;
@@ -735,9 +737,9 @@ else startApp();
         ':root[data-route="home"] #pg-shell{background:var(--pn)}:root[data-route="home"] .pg-s,:root[data-route="home"] .pg-pn{display:none}:root[data-route="home"] .pg-hm{display:block;position:absolute;inset:0;overflow:hidden}'
         '.pg-hm .pg-sh{position:absolute;left:48px;top:21px;padding:0}'
         '.pg-hw{position:absolute;left:clamp(524px,29vw,820px);right:0;top:80px;height:clamp(840px,100vh - 80px,1500px);background-color:#EFEFEF}:root.d .pg-hw{background-color:#090909}'
-        '.pg-hw{background-image:var(--sa,none);background-size:var(--saw,0) auto;background-position:var(--sax,0) var(--say,0);background-repeat:no-repeat}'
+        '.pg-hw{background-image:var(--sa,none);background-size:var(--saw,0) var(--sah,0);background-position:var(--sax,0) var(--say,0);background-repeat:no-repeat}'
         '.pg-hb,.pg-hn{position:absolute;top:0;background-image:var(--sw,none);background-size:var(--sww,0) auto;background-repeat:no-repeat}'
-        '.pg-hb{left:0;bottom:0;width:clamp(524px,29vw,820px)}.pg-hn{left:160px;right:0;height:80px;background-position:100% 0}'
+        '.pg-hb{left:0;bottom:0;width:clamp(524px,29vw,820px)}.pg-hn{left:var(--swl,160px);right:0;height:80px;background-position:100% 0}'
         '@media(max-width:1179px){.pg-hw{left:440px}.pg-hb{width:440px}}@media(max-width:959px){.pg-hw{display:none}.pg-hb{width:100%}}@media(max-width:860px){.pg-hn{height:60px}.pg-hm .pg-sh{left:16px;top:11px}}'
         '#pg-err{z-index:2;display:grid;place-items:center;background:var(--bg);padding:24px}'
         f'.pg-ec{{max-width:340px;text-align:center}}.pg-et{{font-size:16px;font-weight:600;margin-bottom:6px;letter-spacing:{TRACKING_EM[16]}}}'
@@ -750,7 +752,7 @@ else startApp();
         '<div class="pg-sb"><span>Search...</span><span>⌘K</span></div>'
         '<nav class="pg-nv"><div class="pg-ni" data-r="lib">Library</div><div class="pg-ni" data-r="saved">Saved</div><div class="pg-ni" data-r="styles">Product Styles<em>21</em></div><div class="pg-ni" data-r="colors">Colors<em>17</em></div><div class="pg-ni" data-r="create">Create</div></nav>'
         '<div class="pg-sc"><div class="pg-ns pg-style">Style</div><div class="pg-ns">Language</div><div class="pg-ni" data-r="mobile">Mobile</div></div>'
-        '<div class="pg-dk"><div class="pg-ni" data-r="desktop">Desktop<em>143</em></div></div></aside>'
+        '<div class="pg-dk"><div class="pg-ni" data-r="desktop">Desktop<em>147</em></div></div></aside>'
         '<main class="pg-pn"><header class="pg-tb"><span class="pg-pl" style="width:58px"></span><span class="pg-pl" style="width:62px"></span><span class="pg-pl" style="width:68px"></span><span class="pg-pl pg-style" style="width:94px"></span><span class="pg-pl" style="width:32px"></span></header>'
         '<div class="pg-bd"><div class="pg-in">'
         '<div id="pg-hero">Native-feeling GPU components for Pion and Invar.</div>'
@@ -875,7 +877,7 @@ def add_shell(d: Path, shots: Path) -> dict:
     if out.is_dir():
         shutil.rmtree(out)
     out.mkdir()
-    table: dict = {'bar': said['bar'], 'wall': {}, 'words': {}}
+    table: dict = {'bar': said['bar'], 'high': said['high'], 'wall': {}, 'words': {}}
     for shot in said['files']:
         raw = (shots / shot['f']).read_bytes()
         h12 = sha256_bytes(raw)[:12]

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Showcase gate: the showcase app (`mobile_pages/src/showcase*.pion`) uses every public component.
+"""Showcase gate: every public component is shown, a mobile one by the showcase app (`mobile_pages/src/showcase*.pion`),
+a desktop one by the playground (`playground/src/*.pion`).
 
-A component counts as used where a showcase file calls it (`mobile_ui::Name(`), or where a component the showcase uses
-is built of it (its file calls `Name(`): a tab bar is the shell's, a day's mark the date sheet's. A component that
-nothing in the showcase reaches fails the gate, named, so a new component comes with its place in the showcase.
+A component counts as shown where one of those files calls it (`mobile_ui::Name(`, `desktop_ui::Name(`), or where a
+component shown is built of it (its file calls `Name(`): a tab bar is the shell's, a day's mark the date sheet's. A call
+is code: a name in a comment or in a string (a demo's snippet) shows nothing, nor does a longer name that ends in it. A
+component that nothing there reaches fails the gate, named, so a new component comes with its place in the showcase.
 
 usage: python3 scripts/check_showcase.py [--root DIR] [--list]
 """
@@ -13,69 +15,43 @@ import os
 import re
 import sys
 
+from check_mobile_layers import strip_pion_source
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CTOR = re.compile(r"^pub fn ([A-Z]\w*)\(", re.M)
-DECL = re.compile(r"pub fn ([A-Z]\w*)\(")
-CALL = re.compile(r"\w+\(")
+# (a library, the package that shows it, the files there that do)
+MOBILE = ("mobile_ui", "mobile_pages", ("showcase*.pion",))
+DESKTOP = ("desktop_ui", "playground", ("*.pion",))
+CTOR = re.compile(r"^pub fn ([A-Z]\w*)(?:\[[^\]]*\])?\(", re.M)
+# `Name(` or `Name[T](`, whole, its own library's; what declares it (`fn Name(`) is no call.
+CALL = re.compile(r"(?<![\w.:])(?<!fn )([A-Z]\w*)(?:\[[^\]]*\])?\(")
 
 
-def strip(text):
-    return re.sub(r"//[^\n]*", "", text)
+def source(path):
+    with open(path, encoding="utf-8") as f:
+        return strip_pion_source(f.read())
 
 
-def calls_slow(n, text):
-    """The rule for one name in one file, said once: called where nothing joins it on the left (`Name(`, `x Name(`,
-    not `a.Name(`) and not this file's own `pub fn Name(` at a line's start, or called after any other character once
-    the file's own `pub fn Name(` is taken out."""
-    return bool(
-        re.search(r"(?<![\w.])" + n + r"\(", text)
-        and not re.search(r"^pub fn " + n + r"\(", text, re.M)
-        or re.search(r"[^\n]" + n + r"\(", text.replace("pub fn " + n + "(", ""))
-    )
-
-
-def file_calls(text, names):
-    """The names of `names` that `calls_slow` holds for in `text`, in one pass over the file.
-
-    Each `(` ends one run of word characters; a name calls there if it is that run, or a tail of it. A name the file
-    never declares with `pub fn Name(` reads the file as it is: the whole run counts where no `.` comes before it, any
-    tail counts where a character other than a line break comes before it. The few names the file does declare are put
-    to `calls_slow` itself, the file changed by taking their declarations out.
-    """
-    declared = {m.group(1) for m in DECL.finditer(text)} & names
-    found = {n for n in declared if calls_slow(n, text)}
-    for m in CALL.finditer(text):
-        start, run = m.start(), m.group()[:-1]
-        for i in range(len(run)):
-            n = run[i:]
-            if n not in names or n in declared or n in found:
-                continue
-            at = start + i
-            if i == 0 and (at == 0 or text[at - 1] != ".") or at > 0 and text[at - 1] != "\n":
-                found.add(n)
-    return found
-
-
-def reach(root):
-    """The public components of `mobile_ui` (sorted) and those the showcase reaches."""
-    ui = os.path.join(root, "packages", "mobile_ui", "src")
+def reach(root, where=MOBILE):
+    """The public components of a library (sorted) and those the files that show it reach."""
+    lib, shower, shows = where
+    ui = os.path.join(root, "packages", lib, "src")
     files = {}
     owner = {}
     for path in sorted(glob.glob(os.path.join(ui, "*.pion"))):
         if path.endswith("_test.pion"):
             continue
-        text = strip(open(path, encoding="utf-8").read())
+        text = source(path)
         files[path] = text
         for m in CTOR.finditer(text):
             owner[m.group(1)] = path
     names = sorted(owner)
-    known = set(names)
-    calls = {path: file_calls(text, known) for path, text in files.items()}
-    show = ""
-    for path in sorted(glob.glob(os.path.join(root, "packages", "mobile_pages", "src", "showcase*.pion"))):
-        if not path.endswith("_test.pion"):
-            show += strip(open(path, encoding="utf-8").read())
-    seen = {n for n in names if "mobile_ui::" + n + "(" in show}
+    calls = {path: {n for n in CALL.findall(text) if n in owner} for path, text in files.items()}
+    shown = re.compile(r"\b" + lib + r"::([A-Z]\w*)(?:\[[^\]]*\])?\(")
+    seen = set()
+    for pattern in shows:
+        for path in sorted(glob.glob(os.path.join(root, "packages", shower, "src", pattern))):
+            if not path.endswith("_test.pion"):
+                seen.update(n for n in shown.findall(source(path)) if n in owner)
     todo = list(seen)
     while todo:
         n = todo.pop()
@@ -91,14 +67,18 @@ def main():
     ap.add_argument("--root", default=ROOT)
     ap.add_argument("--list", action="store_true")
     a = ap.parse_args()
-    names, seen = reach(a.root)
-    missing = [n for n in names if n not in seen]
-    if a.list:
-        for n in names:
-            print(("  " if n in seen else "- ") + n)
-    print(f"check_showcase: {len(seen)}/{len(names)} components reached by the showcase")
-    if missing:
-        print("check_showcase: not reached: " + ", ".join(missing))
+    red = False
+    for where in (MOBILE, DESKTOP):
+        names, seen = reach(a.root, where)
+        missing = [n for n in names if n not in seen]
+        if a.list:
+            for n in names:
+                print(("  " if n in seen else "- ") + n)
+        print(f"check_showcase: {len(seen)}/{len(names)} components of {where[0]} shown in {where[1]}")
+        if missing:
+            print("check_showcase: not shown: " + ", ".join(missing))
+            red = True
+    if red:
         sys.exit(1)
 
 

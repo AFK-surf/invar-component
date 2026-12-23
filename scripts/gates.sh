@@ -4,7 +4,8 @@
 # usage: bash scripts/gates.sh [--commits BASE] [--native-only] [--scope all|desktop|mobile|playground] [--changed-from BASE] [--print-scope]
 #   --commits BASE       also look over the commits since BASE (scripts/check_hygiene.py --commits).
 #   --native-only        only what the full run on Linux leaves out: the native checks and the playground's own tests. The
-#                        macOS job runs this, so that each test runs in CI once.
+#                        macOS job runs this, so that each test runs in CI once: on main, and on a pull request that
+#                        changes the playground, scripts, .github or a pion.toml / pion.lock (.github/workflows/macos.yml).
 #   --scope SCOPE        limit compiler checks/tests to all (default), desktop, mobile, or playground; all Python
 #                        static gates and selftests always run in full (non-native-only mode).
 #   --changed-from BASE  derive the minimal safe scope from `git diff --name-only --no-renames BASE...HEAD` (fail-open to all).
@@ -13,7 +14,8 @@
 # The playground's own tests run on macOS alone, whatever the scope (every scope is something it shows): its app links the
 # system's windows, which on Linux are GTK 4 and libepoxy, not on the CI image. Elsewhere they are said to be
 # skipped. `--only-pkg`: what the playground depends on is tested on its own (in CI by the Linux job: those tests ask the
-# system for nothing, a Tester playing its host, and are the same on every machine).
+# system for nothing, a Tester playing its host, and are the same on every machine). A pull request that changes
+# components and not the playground has them run by nobody but you: run this on macOS before pushing it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -291,6 +293,7 @@ task_static_fast() {
   python3 scripts/check_real_components.py
   python3 scripts/check_playground_waits.py
   python3 scripts/check_showcase.py
+  python3 scripts/check_doc_names.py
 }
 
 # On its own: with a cold compiler cache it builds the tokens (seconds), so it runs beside the script gates.
@@ -321,7 +324,7 @@ task_playground_tests() {
     return 0
   fi
   if [ "$(uname -s)" != Darwin ]; then
-    echo "[gates] playground tests: skipped on $(uname -s), run by the macOS job"
+    echo "[gates] playground tests: skipped on $(uname -s): run them on macOS before pushing a change of a component"
     return 0
   fi
   local t

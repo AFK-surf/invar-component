@@ -4,7 +4,7 @@ How to dress the Desktop library for a product: turning what a person says about
 into one `SuitePreset` and a few role parameters, without touching what keeps a desktop screen sound. Read this as soon
 as a request names a look ("warm and bookish", "our brand is teal", "a trading terminal", "brutalist"). Every code
 block below is a complete source file, type-checked and formatted, and every screen in one was run under
-`desktop_audit`'s gates in light and dark, against `invar-component` `780b254`
+`desktop_audit`'s gates in light and dark, against the library
 with the compiler its CI pins; every hex, ratio and code was measured by running the library's own functions there
 (`Theme::from_preset`, `contrast`, `brand_pair`, `field_fill`, `surface_wash`, `SuitePreset::encode`).
 
@@ -47,7 +47,7 @@ corrects the combinations that cannot stand.
 | 3 Edges and fields | borderless, hairlines, outlined, heavy black borders; grey filled inputs, a blue frame round the field being typed in | `edge`, `field_style`, `focus_style` | `EdgeStyle` `Hairline` · `None` · `Line` · `Bold`; `FieldStyle` `Outlined` · `Filled`; `FocusRingStyle` `Ink` · `Accent` |
 | 4 Finish, lift and menus | flat, soft shadows, hard shadows, glass; dark menus on a light window, a solid highlight on the lit row | `finish`, `material`, `menu_look`, `menu_accent` | `Finish` `Keycap` · `Flat` · `Soft` · `Hard`; `SurfaceMaterial` `Solid` · `LiquidGlass`; `MenuLook` `Default` · `Inverted` · `Translucent`; `MenuAccent` `Subtle` · `Bold` |
 | 5 Shape | square, sharp, round, pill buttons, "round cards but compact rows" | `style`, `radius_override`, `control_shape` | `DesktopStyle` `Vega` · `Nova` · `Maia` · `Lyra` · `Mira` · `Luma` · `Sera` · `Rhea`; `RadiusOverride` `Auto` · `None` · `Small` · `Medium` · `Large`; `ControlShape` `Auto` · `Capsule` |
-| 6 Density and type | compact, airy, serif headings, monospace, our typeface, heavy headlines and figures | `style`, `heading`, `body`, `icons`, `display_weight` | the same eight styles; `FontChoice` `Inter` · `System` · `Mono` · `Brand`; `IconStyle` `Invar` · `Lucide` · `Tabler` · `Phosphor` · `Remix`; `DisplayWeight` `Semibold` · `Bold` · `Black` |
+| 6 Density and type | compact, airy, serif headings, monospace, our typeface, heavy headlines and figures | `style`, `heading`, `body`, `icons`, `display_weight` | the same eight styles; `FontChoice` `Inter` · `System` · `Mono` · `Brand`; `IconStyle` `Invar` · `Lucide` · `Tabler` · `Phosphor` · `Remix`; `DisplayWeight` `Semibold` · `Bold` · `Black` · `Regular` · `Light` |
 | 7 Motion character | calm, snappy, no animation, playful | `feel` | `MotionFeel` `Restrained` · `Instant` · `Lively` |
 
 Light or dark is not an axis: it is the person's (`with_dark(ui::system_dark())`), unless the product is one look by
@@ -83,7 +83,7 @@ said together with it: a canvas tone (§2.1) and, where a product's menus are da
 |---|---|---|---|---|---|---|---|---|---|
 | `Standard` (default) | light and dark | `#FFFFFF` / `#121212` | `#EFEFEF` / `#090909` | `#FFFFFF` / `#1C1C1C` | `#FFFFFF` / `#262626` | `#FFFFFF` / `#292929` | `#F6F6F6` / `#2C2C2C` | `#EFEFEF` / `#323232` | 102, 83, 67 / 103, 63, 39 |
 | `OledBlack` | dark only | `#000000` | `#000000` | `#121212` | `#181818` | `#1C1C1C` | `#242424` | `#2C2C2C` | 103, 63, 40 |
-| `ElevatedDark` | dark only | `#1E1E1E` | `#2C2C2C` | `#282828` | `#2C2C2C` | `#303030` | `#383838` | `#3E3E3E` | 101, 62, 38 |
+| `ElevatedDark` | dark only | `#1E1E1E` | `#2C2C2C` | `#282828` | `#2C2C2C` | `#303030` | `#383838` | `#3E3E3E` | 101, 63, 38 |
 | `RecessedLight` | light only | `#F0F0F0` | `#FFFFFF` | `#FFFFFF` | `#FFFFFF` | `#FFFFFF` | `#E8E8E8` | `#E2E2E2` | 93, 75, 58 |
 | `InsetLight` | light only | `#FCFCFC` (the inset page) | `#F2F2F2` (the shell) | `#FFFFFF` | `#FFFFFF` | `#FFFFFF` | `#F3F3F3` | `#EFEFEF` | 100, 82, 65 |
 | `Branded` | dark, whatever `dark` says | the brand's hue, deep: `#38023A` from the seed `#4A154B`, `#131453` from `#5865F2`, `#001F45` from the default blue | a step over it: `#48134A` | another (`#521D52`) | `#582359` | `#5C285C` | `#602D60` | `#673767` | 101, 66, 51 (aubergine) |
@@ -94,7 +94,7 @@ said together with it: a canvas tone (§2.1) and, where a product's menus are da
   - `OledBlack` is a black shell whose panels are told apart by their fill alone (`#121212`, `#181818`), each step a
     little over the one before: put content on a `Card` or a `Surface`, not on the bare shell.
   - `RecessedLight` turns the page grey and every panel, sidebar, card, menu and dialog white. The accent is held to
-    Lc 55 on the grey canvas too (the default blue is drawn `#0483FB` there).
+    Lc 55 on the grey canvas too (the default blue is drawn `#0083FB` there).
   - `Branded` takes every grey of the look into the brand's hue (the accent's where no brand is said), deep, at an
     OKLCH chroma of at most 0.11, its inks kept readable as any look's are. It is a ground for a panel far more often
     than for a window: a branded sidebar is `Sidebar(look=SidebarLook::Branded)` (§3), not a preset for the page. Its
@@ -130,12 +130,12 @@ said together with it: a canvas tone (§2.1) and, where a product's menus are da
 |---|---|---|---|---|
 | lime `#9FE870` | `#63A92D` 55 | `#9FE870`, `#163100` 76 | `#A4E67C` 80 | the same |
 | green `#1ED760` | `#00AE49` 55 | `#1ED760`, `#003310` 62 | `#42D46B` 65 | the same |
-| yellow `#FFD400` | `#B49500` 55 | `#FFD400`, `#322800` 79 | `#FBD53F` 82 | the same |
+| yellow `#FFD400` | `#B49500` 55 | `#FFD400`, `#322800` 78 | `#FBD53F` 82 | the same |
 | blue `#0D99FF` | `#0D99FF` 56 | `#0D99FF`, white 61 | `#2F9AF5` 45 | the same |
-| coral `#F2545B` | `#F2545B` 60 | `#F2545B`, white 66 | `#F46769` 45 | the same |
-| indigo `#5B5BD6` | `#5B5BD6` 76 | `#5B5BD6`, white 82 | `#838BFC` 45 | the same |
-| teal `#0F766E` | `#0F766E` 77 | `#0F766E`, white 82 | `#55A39A` 45 | the same |
-| aubergine `#4A154B` | `#4A154B` 100 | `#4A154B`, white 103 | `#BA84B8` 45 | the same |
+| coral `#F2545B` | `#F2545B` 60 | `#F2545B`, white 66 | `#F4676A` 45 | the same |
+| indigo `#5B5BD6` | `#5B5BD6` 76 | `#5B5BD6`, white 82 | `#838BFD` 45 | the same |
+| teal `#0F766E` | `#0F766E` 77 | `#0F766E`, white 82 | `#56A39A` 45 | the same |
+| aubergine `#4A154B` | `#4A154B` 100 | `#4A154B`, white 103 | `#BA84B9` 45 | the same |
 
   Read three things off it. A light brand (lime, green, yellow) keeps its own colour on every filled control and takes
   a deep ink of its own hue: never white. A brand white reads Lc 60 on (the blue, the coral and deeper) keeps white in
@@ -150,7 +150,7 @@ said together with it: a canvas tone (§2.1) and, where a product's menus are da
   `Button(kind=Ink)` stays the main action, the preset draws it.
 - Without a brand the fill is the accent's solid step (`AccentColor::fill`, `S9`, the same in light and dark): white reads
   Lc 64 to 72 on it, but on `Amber`, `Yellow` and `Lime`, whose solids are light and take a deep ink of their own hue (Lc 63 to 77). These
-  are APCA's; where a product must report WCAG 2, take its ratio with `contrast` (white on `Blue` is 3.5:1) and choose a
+  are APCA's; where a product must report WCAG 2, take its ratio with `contrast` (white on `Blue` is 3.6:1) and choose a
   deeper seed or the ink call to action if 4.5:1 is asked for.
 
   For a seed, measure it: `apca(th.on_cta, th.cta)` and `apca(th.on_accent_fill, th.accent_fill)` with
@@ -200,10 +200,8 @@ page, so `EdgeStyle::None` with `Finish::Flat` is drawn `Soft` (`normalized`): s
 you mean. `material` stays `Solid` unless the brief asks for glass; `LiquidGlass` turns floating chrome only, and the
 system's "less transparency" draws it solid again.
 
-Look for the finish in your pictures before you promise it. Measured in offscreen pictures on macOS since Invar
-`e7ee456b`: the `Keycap`, `Soft` and `Hard` lifts are all drawn (a `Hard` one, no blur, as its outline filled in the
-ink and dropped straight down under a button and a card; before that revision Invar drew no shadow without a
-blur).
+Look for the finish in your pictures before you promise it. Measured in offscreen pictures on macOS: the `Keycap`, `Soft` and `Hard` lifts are all drawn (a `Hard` one, no blur, as its outline filled in the
+ink and dropped straight down under a button and a card).
 
 A menu (a `DropdownMenu`'s, a `ContextMenu`, a `Menubar`'s, an `EditMenu`'s, a `NavigationMenu`'s panel) has two
 choices of its own, said together with `with_menus(menu_look, menu_accent)`:
@@ -336,7 +334,7 @@ role into colours. An app passes no colour, width, radius or shadow to a compone
 
 | Need | Say | What is drawn |
 |---|---|---|
-| A button that is not one of the seven kinds: a tinted accent, an outlined danger, a solid positive | `Button(style=ButtonStyle::new(Tone::…, Emphasis::…))` | `Tone`: `Neutral` · `Ink` · `Accent` · `Danger` · `Positive` · `Warning`. `Emphasis`: `Solid` (the tone's ground, what reads on it) · `Tinted` (a wash of it, 12% light / 22% dark, its words in it) · `Outline` (a key cap edged in it) · `Quiet` (the well's grey) · `Plain` (no ground till the pointer comes). Its words keep Lc 45 on its ground in every look. `kind` still says its role and haptic; a style a kind already has is drawn as that kind |
+| A button that is not one of the eight kinds: a tinted accent, an outlined danger, a solid positive | `Button(style=ButtonStyle::new(Tone::…, Emphasis::…))` | `Tone`: `Neutral` · `Ink` · `Accent` · `Danger` · `Positive` · `Warning`. `Emphasis`: `Solid` (the tone's ground, what reads on it) · `Tinted` (a wash of it, 12% light / 22% dark, its words in it) · `Outline` (a key cap edged in it) · `Quiet` (the well's grey) · `Plain` (no ground till the pointer comes) · `Dashed` (a dashed hairline, no ground till the pointer comes, its words a step quieter). Its words keep Lc 45 on its ground in every look. `kind` still says its role and haptic; a style a kind already has is drawn as that kind |
 | The same for a dialog's answer | `DialogAction::new(label, on_press=…, kind=…, style=…)` | as above |
 | One round control in a look whose controls are not | `Button(shape=ControlShape::Capsule)` | round ends |
 | A surface in a colour: a brand's card, a warning strip, a tinted note | `Surface(tone=…)`, `Card(tone=…)` with `SurfaceTone::Tinted(tone)` or `Solid(tone)` | `Tinted`: its kind's fill washed with the tone, its words in the theme's inks. `Solid`: the tone's fill (for `Tone::Accent` the brand's own colour, `Theme::accent_fill`); every `Label`, `Glyph`, tab, ghost button and link inside reads in what reads on it (`ink_on`), a control with a ground of its own keeps the theme's inks. Pass no ink to what it holds |
@@ -382,10 +380,10 @@ quietly fall back to the default look either.
 
 | The brief asks | Layer A holds | The nearest sound thing | Say |
 |---|---|---|---|
-| Pure brand yellow `#FFD400` on a white page | the accent as words, a link and the focus ring reads Lc 55 on a light canvas, 45 on a dark one; words on a brand's fill read Lc 60 | `with_brand(0xFFD400FFL)`: every filled control and solid card is `#FFD400` as given, with `#322800` on it (Lc 79); as a link, a chosen mark and the focus ring it is `#B49500` in light and `#FBD53F` in dark | "Your yellow is kept as it is wherever it is a fill. As a link or a focus ring on white it is deepened so it can be seen." |
+| Pure brand yellow `#FFD400` on a white page | the accent as words, a link and the focus ring reads Lc 55 on a light canvas, 45 on a dark one; words on a brand's fill read Lc 60 | `with_brand(0xFFD400FFL)`: every filled control and solid card is `#FFD400` as given, with `#322800` on it (Lc 78); as a link, a chosen mark and the focus ring it is `#B49500` in light and `#FBD53F` in dark | "Your yellow is kept as it is wherever it is a fill. As a link or a focus ring on white it is deepened so it can be seen." |
 | White words on a light brand's button (lime `#9FE870`) | words on a brand's fill read Lc 60 | white on the lime is Lc 25: the label is drawn in a deep ink of the brand's own hue (`#163100`, Lc 76). A mid brand keeps white (blue `#0D99FF` Lc 61, coral `#F2545B` Lc 66) | "White does not read on your colour. The label takes a deep ink of the colour's own hue; give your brand's own ink (`with_brand_on`) if it has one, or a deeper seed if the label must be white." |
 | 9pt type to fit more rows | no prose under 11pt; a micro step (9, 10pt) is a chrome role's alone (`TextRole`) | `Caption` (11pt) with `Mira` or `Nova`, `with_density(Density::Compact)`, tabular figures; 9–10pt only for a tag, a badge, a key cap, a ruler's tick (`Tag`, `Label(role=)`) | "Density comes from gaps and row heights, not from running words under 11pt." |
-| A status block of a fixed width with words laid over it (`Exceeded limit 329%` in a 72pt block) | words stay inside their ground, `tag_pad_min` clear, held by it (`ink_in_ground_faults`, `sibling_text_ground_faults`) | `Tag(parts=fn() { [Words("Exceeded limit"), Strong("329%")] })`: as wide as its words, a `max_width` to cut a long one | "A tag grows with its words; it is never given a width they do not fit." |
+| A status block of a fixed width with words laid over it ("Exceeded limit 329%" in a 72pt block) | words stay inside their ground, `tag_pad_min` clear, held by it (`ink_in_ground_faults`, `sibling_text_ground_faults`) | `Tag(parts=fn() { [Words("Exceeded limit"), Strong("329%")] })`: as wide as its words, a `max_width` to cut a long one | "A tag grows with its words; it is never given a width they do not fit." |
 | 20pt icon buttons, edge to edge | a pointer target is at least 24pt | `IconButtonSize::Compact` (24pt) | |
 | No focus rings, they spoil the look | the keyboard's focus is always seen: at least 1.5pt, Lc 30 | the ring in the look's accent | "Focus rings stay; they take your accent." |
 | Everything animates, menus and the palette too | what a key calls up or a pointer sweeps is answered on the next frame | `MotionFeel::Lively` for what travels; the palette, solid menus and highlights stay at once | |
@@ -624,7 +622,7 @@ Brief: "Our brand is teal `#0F766E`. Modern SaaS. The main button is the brand. 
 | Axis | Choice | Why |
 |---|---|---|
 | 1 Canvas | default | |
-| 2 Accent | `with_brand(0x0F766EFFL)`, `CtaSource::Accent`, charts `Teal` | accent `#0F766E` light (Lc 77 on white), `#55A39A` dark (Lc 45 on the canvas); a filled button is the seed itself in both, white Lc 82 on it |
+| 2 Accent | `with_brand(0x0F766EFFL)`, `CtaSource::Accent`, charts `Teal` | accent `#0F766E` light (Lc 77 on white), `#56A39A` dark (Lc 45 on the canvas); a filled button is the seed itself in both, white Lc 82 on it |
 | 3, 4 Edge and finish | default | |
 | 5 Shape | `Vega`, the main actions capsules by `ControlShape::Capsule` | "pill buttons" without rounding every card |
 | 7 Motion | `Restrained` | |
@@ -699,7 +697,7 @@ Brief: "Raw and loud. Square corners, thick black borders, hard shadows, monospa
 | Axis | Choice | Why |
 |---|---|---|
 | 1 Canvas | `Neutral`, `Contrast::High` | |
-| 2 Accent | `Yellow`, `CtaSource::Accent` | a link and a mark `#8D6800` in light (the yellow's words step), `#FCE049` in dark; a filled button `#F5D31C` in both under `#312800`: §5 |
+| 2 Accent | `Yellow`, `CtaSource::Accent` | a link and a mark `#8D6800` in light (the yellow's words step), `#FCE049` in dark; a filled button `#F5D31C` in both under `#312900`: §5 |
 | 3 Edge | `Bold` | 2pt of the ink round everything |
 | 4 Finish | `Hard` | no blur, dropped straight down in the ink |
 | 5 Shape | `Lyra` | every corner square, capsules too |
@@ -1142,7 +1140,7 @@ titles.
 | Axis | Choice | Lands on |
 |---|---|---|
 | 1 Canvas | default for the page; the sidebar `SidebarLook::Branded` | the sidebar `#48134A`, derived from the seed (the product's own is `#3F0E40`), its words `#F9F7F9` Lc 99, its chosen row `#562658` |
-| 2 Accent | `with_brand(0x4A154BFFL)`, call to action in ink, charts `Purple` | links and the focus ring `#4A154B` on the page (Lc 100), `#BE87BC` inside the sidebar |
+| 2 Accent | `with_brand(0x4A154BFFL)`, call to action in ink, charts `Purple` | links and the focus ring `#4A154B` on the page (Lc 100), `#BE87BD` inside the sidebar |
 | 6 Type | `DisplayWeight::Black` | titles 800 |
 | Roles | `Avatar(shape=Rounded)` | faces with a corner of 8 at 32pt |
 
@@ -1570,7 +1568,7 @@ What it proves and what it cannot:
   `Theme::from_preset` is the one derivation.
 - A hex, a width, a radius or a shadow in a screen: `RAW_COLOR`, `RAW_RADIUS`, `RAW_SPACING` fail the same in an
   adapted look. The brand seed in the preset function is the one exception.
-- `fill_by=` or `shadow_by=` on a `Surface` to dress it: those are for what an atom's own motion turns. Use `tone=`.
+- `fill_by=` on a `Surface` to dress it: that is for what an atom's own motion turns. Use `tone=`.
 - An ink passed to words on a coloured card (`ink_by=`): `SurfaceTone::Solid` already draws them readable.
 - A box with `on_press` drawn to look like the brand's button: it has no hover, focus ring, name or target.
   `Button(style=…)`.

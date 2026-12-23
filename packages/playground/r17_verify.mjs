@@ -208,9 +208,9 @@ await scene("desktop_dark", "#/desktop", true);
 await scene("library_light", "#/components", false);
 await scene("library_dark", "#/components", true);
 // Home: the pictures the boot page shows (shell_shots.mjs) against the page they were taken of, once it rests.
-async function home(name, w, dark, lang, most) {
+async function home(name, w, dark, lang, most, h = 900) {
   holding = false;
-  await page.send("Emulation.setDeviceMetricsOverride", { width: w, height: 900, deviceScaleFactor: DSF, mobile: false });
+  await page.send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: DSF, mobile: false });
   await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   holding = true; held = [];
   const l = loaded();
@@ -240,12 +240,16 @@ async function home(name, w, dark, lang, most) {
   fs.writeFileSync(path.join(outDir, `r17_${name}_shell.png`), Buffer.from(shell, "base64"));
   fs.writeFileSync(path.join(outDir, `r17_${name}_gpu.png`), Buffer.from(gpu, "base64"));
   const gatePass = ok && gone && heldCount > 0 && up === layers && far <= most;
-  report.scenes.push({ name, w, dark, lang, layers: up, farPixels: far + "%", most: most + "%", gatePass });
+  report.scenes.push({ name, w, h, dark, lang, layers: up, farPixels: far + "%", most: most + "%", gatePass });
   console.log(name, JSON.stringify(report.scenes[report.scenes.length - 1]));
 }
 await home("home_light", 1440, false, "en", 1);
 await home("home_dark", 1440, true, "zh", 1);
 await home("home_phone", 390, false, "en", 2);
+// (a tall wide window, no width pictured: what the words wrap in is one there, and nothing under the wall's picture is left)
+await home("home_tall", 2239, false, "en", 2, 1560);
+// (a width whose words are of a narrower picture: the top line's mark once)
+await home("home_between", 1700, false, "de", 4, 1290);
 report.errors = page.errors.slice();
 report.allPass = report.scenes.every(s => s.gatePass) && !report.errors.length;
 fs.writeFileSync(path.join(outDir, "r17_pixel_report.json"), JSON.stringify(report, null, 2));
@@ -253,5 +257,5 @@ page.close(); util.close();
 proc.kill("SIGTERM");
 await sleep(300);
 fs.rmSync(profile, { recursive: true, force: true });
-console.log(report.allPass ? "r17 verify: all 7 scenes pass" : "r17 verify: FAIL");
+console.log(report.allPass ? "r17 verify: all 9 scenes pass" : "r17 verify: FAIL");
 process.exit(report.allPass ? 0 : 1);

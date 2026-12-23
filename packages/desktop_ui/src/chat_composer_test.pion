@@ -1159,12 +1159,18 @@ fn chat_composer_test_over(t : ui::Tester, subtitle : String, below : Double) ->
 }
 
 ///| A strip on its own, what follows it `Under it`, holding `files` (one taken by its `×` taken from them), `wide` where
-///| said, reading right to left where `rtl`.
-fn chat_composer_test_strip(files : signals::Signal[Array[ComposerAttachment]], dark : Bool, feel~ : desktop_tokens::MotionFeel = desktop_tokens::MotionFeel::Restrained, wide? : Double, rtl~ : Bool = false) -> ui::Tester {
+///| said, reading right to left where `rtl`; `above` it, where said, a card that many lines tall that goes as it changes.
+fn chat_composer_test_strip(files : signals::Signal[Array[ComposerAttachment]], dark : Bool, feel~ : desktop_tokens::MotionFeel = desktop_tokens::MotionFeel::Restrained, wide? : Double, rtl~ : Bool = false, above? : signals::Signal[Int]) -> ui::Tester {
   let t = test_support_tester(signals::signal(test_support_preset(dark~).untracked().with_feel(feel)), fn(p) {
     let _ = p.dir(view::Live::Is(Some(if rtl { view::Direction::Rtl } else { view::Direction::Ltr })))
     if wide is Some(w) {
       let _ = p.lines_up(view::Live::Is(Some(view::Along::Start))).width(view::Live::Is(Some(w + 2.0 * desktop_tokens::sp_24)))
+    }
+    if above is Some(lines) {
+      let _ = p.box(fn(card : view::View) -> Unit {
+        let _ = card.box(fn(b : view::View) -> Unit { let _ = b.width(view::Live::Is(Some(200.0))).height(view::Live::By(fn() { Some(20.0 * lines.get().to_double()) })) })
+        reshape_turns(card, fn() { lines.get() })
+      })
     }
     let _ = AttachmentStrip(p, items=fn() { files.get() }, on_remove=fn(k) {
       let kept : Array[ComposerAttachment] = []
@@ -1553,4 +1559,252 @@ test "attachment_strip: scrolled to its end, the last or the one before it taken
       t.dispose()
     }
   }
+}
+
+test "attachment_strip: one given ahead of what a finger holds, or taken from there, leaves that under the finger on every frame; where the strip has no more to scroll it goes there, never at once" {
+  // (which way it reads, how many, how far along, whether there is room to scroll for it; what is given; alone, or with a
+  // card above it that changes at the same moment, before it)
+  for scene in [
+    (false, 8, 400.0, true, "a far longer name than any other.md", true),
+    (true, 40, 3000.0, true, "a.md", false),
+    (true, 8, 5000.0, true, "a.md", true),
+    (false, 8, 0.0, false, "a far longer name than any other.md", true),
+    (true, 2, 0.0, false, "a.md", true),
+  ] {
+    let (rtl, n, along, room, name, beside) = scene
+    let all : Array[ComposerAttachment] = []
+    for i in 0..<n {
+      all.push(ComposerAttachment::new("\{i}", if i % 3 == 0 { "f\{i}.md" } else { "a longer name \{i}.md" }))
+    }
+    let files = signals::signal(all)
+    let above = signals::signal(1)
+    let t = if beside { chat_composer_test_strip(files, false, wide=440.0, rtl~, above~) } else { chat_composer_test_strip(files, false, wide=440.0, rtl~) }
+    let drawn = fn() -> Map[String, (Double, Double, Double)] {
+      let out : Map[String, (Double, Double, Double)] = Map::new()
+      for d in t.drawn() {
+        for a in all {
+          if a.title == d.words {
+            out.set(d.words, (d.x, d.y, d.w))
+          }
+        }
+      }
+      out
+    }
+    let (x0, y0, w0) = drawn().get("a longer name 1.md").unwrap_or((0.0, 0.0, 0.0))
+    if along > 0.0 {
+      t.wheel_phase(x0 + w0 / 2.0, y0 + 4.0, 0.0, 0, dx=if rtl { -along } else { along })
+      desktop_audit::walk_on(t, 60)
+    }
+    // (the one nearest the strip's middle)
+    let mut held = ""
+    let mut hx = 0.0
+    let seen = drawn()
+    for k in seen.keys() {
+      let (x, _, w) = seen.get(k).unwrap_or((0.0, 0.0, 0.0))
+      if held == "" || (x + w / 2.0 - 240.0).abs() < (hx - 240.0).abs() {
+        held = k
+        hx = x + w / 2.0
+      }
+    }
+    let said = "rtl \{rtl}, \{n} of them, \{along} along, \{held} held, \{name}\{if beside { ", a card above it" } else { "" }}"
+    t.touch(0, hx, y0 + 4.0)
+    t.set_frame_period(1000.0 / 240.0)
+    let place = fn() -> Double {
+      for d in t.drawn() {
+        if d.words == held {
+          return d.x
+        }
+      }
+      abort("\{said}: not drawn")
+    }
+    let at = place()
+    let more = all.copy()
+    more.insert(0, ComposerAttachment::new("new", name))
+    // (the first till it is over, each after it before the one ahead of it is)
+    for step in [("given", more, 120), ("taken", all, 40), ("given again", more, 10), ("taken again", all, 40)] {
+      let (what, now, frames) = step
+      let mut was = place()
+      view::transition(fn() {
+        above.set(3 - above.untracked())
+        files.set(now)
+      })
+      for i in 0..<frames {
+        // (at rest nothing is drawn, nor has anything moved)
+        guard t.frame_as_host() else { continue }
+        let x = place()
+        debug_assert((x - was).abs() < 12.0, "\{said}, \{what}: from \{was} to \{x} on frame \{i}")
+        debug_assert(!room || (x - at).abs() < 0.5, "\{said}, \{what}: at \{x} on frame \{i}, was \{at}")
+        was = x
+      }
+    }
+    t.touch(2, hx, y0 + 4.0)
+    t.dispose()
+  }
+}
+
+///| The next of a row of numbers that looks like chance and is the same each time, under `n`.
+fn chat_composer_test_next(at : signals::Ref[Int64], n : Int) -> Int {
+  at.v = (at.v * 1103515245L + 12345L) % 2147483648L
+  (at.v / 65536L).to_int() % n
+}
+
+///| A strip that `seed` puts into, takes from, renames and scrolls, a finger on it or not, a card above it changing first
+///| at the same moment or not, over and over: on the frame of a change whatever was in sight and stays is drawn where it
+///| was; what a finger holds stays under it, but where the strip comes to an end. How many frames it was asked so of what is
+///| held.
+fn chat_composer_test_chance(seed : Int, rtl~ : Bool) -> Int {
+  let kept = signals::ref_new(0)
+  let at = signals::ref_new(seed.to_int64() * 7919L + 17L)
+  let next = fn(n : Int) -> Int { chat_composer_test_next(at, n) }
+  let made = signals::ref_new(0)
+  let new = fn() -> ComposerAttachment {
+    made.v = made.v + 1
+    ComposerAttachment::new("k\{made.v}", "N\{made.v}\{["", " of a name", " of a far longer name than any other"][next(3)]}")
+  }
+  let some : Array[ComposerAttachment] = []
+  for _i in 0..<([1, 2, 3, 8, 23, 26, 40][next(7)]) {
+    some.push(new())
+  }
+  let files = signals::signal(some)
+  let above = signals::signal(1)
+  let t = chat_composer_test_strip(files, false, wide=440.0, rtl~, above~)
+  t.motion_unjudged(true)
+  // (what is drawn of each, by its name: where it starts, and its middle)
+  let drawn = fn() -> Map[String, (Double, Double, Double)] {
+    let out : Map[String, (Double, Double, Double)] = Map::new()
+    for d in t.drawn() {
+      if d.words.contains("N") && d.x + d.w > 24.0 && d.x < 464.0 {
+        out.set(d.words, (if rtl { d.x + d.w } else { d.x }, d.x + d.w / 2.0, d.y + d.h / 2.0))
+      }
+    }
+    out
+  }
+  let (start, _, y0) = drawn().get(some[0].title).unwrap_or((0.0, 0.0, 0.0))
+  let mut finger : Option[Double] = None
+  let mut held = ""
+  let mut rests = true
+  let mut said = "seed \{seed}, rtl \{rtl}, \{some.length()} of them:"
+  for _step in 0..<16 {
+    let seen = drawn()
+    match next(5) {
+      0 => {
+        if finger is None {
+          let by = [-5000.0, -90.0, 90.0, 700.0, 5000.0][next(5)]
+          t.wheel_phase(244.0, y0, 0.0, 0, dx=if rtl { -by } else { by })
+          let _ = t.frames(40, ms=1000.0 / 60.0)
+          said = "\{said} on by \{by};"
+          rests = true
+        }
+      }
+      1 => match finger {
+        Some(x) => {
+          t.touch(2, x, y0)
+          finger = None
+          said = "\{said} let go;"
+        }
+        None => {
+          for a in files.untracked() {
+            let k = a.title
+            let (_, x, y) = seen.get(k).unwrap_or((0.0, 0.0, 0.0))
+            // (all in place: which one is under it is plain)
+            if rests && finger is None && x > 40.0 && x < 448.0 && next(2) == 0 {
+              t.touch(0, x, y)
+              finger = Some(x)
+              held = k
+              said = "\{said} \{k} held;"
+            }
+          }
+        }
+      }
+      _ => ()
+    }
+    let ago = drawn()
+    let _ = t.frames(1, ms=1000.0 / 240.0)
+    let now = files.untracked().copy()
+    let i = match next(3) { 0 => 0 1 => now.length() _ => next(now.length() + 1) }
+    let what = if now.length() < 2 { 0 } else { next(3) }
+    let on = if i < now.length() { i } else { now.length() - 1 }
+    match what {
+      0 => now.insert(i, new())
+      1 => { let _ = now.remove(on) }
+      _ => now[on] = new()
+    }
+    let mut also = -1
+    if next(3) == 0 {
+      also = next(now.length())
+      now[also] = ComposerAttachment::new(now[also].key, new().title)
+    }
+    let first = next(2) == 0
+    said = "\{said} \{["in", "out", "for"][what]} \{i}\{if also >= 0 { " and \{also} renamed" } else { "" }}\{if first { " after the card above" } else { "" }};"
+    let was = drawn()
+    view::transition(fn() {
+      if first {
+        above.set(3 - above.untracked())
+      }
+      files.set(now)
+    })
+    t.set_frame_period(0.01)
+    let _ = t.frames(1, ms=0.01)
+    t.set_frame_period(1000.0 / 240.0)
+    let is_now = drawn()
+    let mut under = ""
+    for a in now {
+      if was.get(a.title) is Some((x, _, _)) && is_now.get(a.title) is Some((y, _, _)) {
+        // (one that comes out half a point elsewhere is not sent there, `m_reshape_apart`: in its box and in what holds it)
+        debug_assert((y - x).abs() <= 1.0, "\{said} \{now.length()} there, \{a.title} from \{x} to \{y}")
+        if finger is Some(_) && a.title == held && rests {
+          under = a.title
+        }
+      }
+    }
+    let mut last = is_now
+    // (how far each went on the frame before: no more is won or lost on one than a spring over all of the strip does)
+    let went : Map[String, Double] = Map::new()
+    for k in ago.keys() {
+      if was.get(k) is Some((x, _, _)) && ago.get(k) is Some((x0, _, _)) {
+        went.set(k, x - x0)
+      }
+    }
+    let frames = [2, 10, 160][next(3)]
+    let mut slid = 0.0
+    for f in 0..<frames {
+      guard t.frame_as_host() else { continue }
+      let then = drawn()
+      for k in then.keys() {
+        if last.get(k) is Some((x, _, _)) && then.get(k) is Some((y, _, _)) {
+          debug_assert(((y - x) - went.get(k).unwrap_or(y - x)).abs() < 25.0, "\{said} \{k} jumped from \{x} to \{y} on frame \{f}, \{went.get(k).unwrap_or(0.0)} on the one before")
+          went.set(k, y - x)
+          if k == under && was.get(k) is Some((x0, _, _)) {
+            kept.v = kept.v + 1
+            slid = if (y - x0).abs() > slid { (y - x0).abs() } else { slid }
+          }
+        }
+      }
+      last = then
+    }
+    rests = frames == 160
+    // (moved from under the finger only where the strip has come to an end)
+    if rests && slid > 0.5 {
+      let at_start = last.get(now[0].title) is Some((x, _, _)) && (x - start).abs() < 1.0
+      let mut at_end = false
+      if last.contains(now[now.length() - 1].title) {
+        let still = last.get(under)
+        t.wheel_phase(244.0, y0, 0.0, 0, dx=if rtl { -30.0 } else { 30.0 })
+        let _ = t.frames(40, ms=1000.0 / 60.0)
+        at_end = match (still, drawn().get(under)) { (Some((x, _, _)), Some((y, _, _))) => (x - y).abs() < 0.5 _ => false }
+      }
+      debug_assert(at_start || at_end, "\{said} \{under}, held, slid by \{slid}, the strip at no end")
+    }
+  }
+  t.dispose()
+  kept.v
+}
+
+test "attachment_strip: put into, taken from, renamed, scrolled and held by a finger as chance has it, a card above it changing first or not: on the frame of a change all in sight that stays is drawn where it was, and none jumps after" {
+  let mut kept = 0
+  // (each went wrong before the row kept what a finger holds, or measured what a change made as it set out)
+  for seed in [6, 16, 19, 21] {
+    kept = kept + chat_composer_test_chance(seed, rtl=seed % 2 == 1)
+  }
+  debug_assert(kept > 50, "held on \{kept} frames")
 }

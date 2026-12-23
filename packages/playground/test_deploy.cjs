@@ -85,7 +85,7 @@ check("--shell puts home's pictures in the release served and in its boot page, 
     fs.writeFileSync(path.join(shots, f), raw);
     files.push({ f, k, d, w, ...(l ? { l } : {}) });
   }
-  fs.writeFileSync(path.join(shots, "shots.json"), JSON.stringify({ bar: 80, files }));
+  fs.writeFileSync(path.join(shots, "shots.json"), JSON.stringify({ bar: 80, high: 1600, files }));
   execFileSync("python3", [path.join(here, "deploy.py"), "--shell", shots], { env: { ...process.env, PG_DEPLOY_ROOT: root }, encoding: "utf8" });
   const d = path.join(root, "current"), m = JSON.parse(fs.readFileSync(path.join(d, "manifest.json"), "utf8"));
   for (const x of files) {
@@ -96,6 +96,7 @@ check("--shell puts home's pictures in the release served and in its boot page, 
   const html = fs.readFileSync(path.join(d, "index.html"), "utf8");
   new (require("vm").Script)([...html.matchAll(/<script(?:[^>]*)>([\s\S]*?)<\/script>/g)].map(x => x[1]).filter(x => x.trim())[0]);
   assert.ok(html.includes(m.shell.wall.light[1440]) && html.includes('class="pg-hb"'));
+  assert.strictEqual(m.shell.high, 1600, "how high the wall's pictures are is told");
   assert.strictEqual(require("zlib").gunzipSync(fs.readFileSync(path.join(d, "index.html.gz"))).toString(), html, "its .gz is of the page as it is now");
 });
 check("never recursive: release 1's own wasm is not carried into release 4", () => {
@@ -163,7 +164,7 @@ check("the shell's palette is AffectUI's (affect_theme.pion + mobile_tokens them
   for (const old of ["#F2F2F7", "#090A0E", "#111217", "#17181E", "#007AFF", "#0A84FF"]) assert.ok(!html.includes(old), "no old " + old);
   assert.ok(html.includes('<meta name="theme-color" content="#F2F2F2">'));
   assert.ok(!/pg-ni on/.test(html), "no Library highlight written in: the route says it");
-  assert.ok(html.includes('data-r="desktop">Desktop<em>143</em>'));
+  assert.ok(html.includes('data-r="desktop">Desktop<em>147</em>'));
   assert.ok(html.includes('<div class="pg-ns pg-style">Style</div>'), "Style row tagged for desktop/create hide");
   assert.ok(html.includes('<span class="pg-pl pg-style" style="width:94px"></span><span class="pg-pl" style="width:32px"></span></header>'), "topbar Style pill tagged for desktop/create hide and followed by GitHub button");
   assert.ok(html.includes(':root[data-route="styles"] .pg-style,:root[data-route="colors"] .pg-style,:root[data-route="create"] .pg-style{display:none}'), "Product Styles, Colors and create routes hide Style controls");

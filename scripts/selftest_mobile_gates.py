@@ -559,6 +559,11 @@ def test_window_key_gate():
     assert rc == 1 and "[POINTER_STILL]" in out, f"expected a choice by `pointed()` to fail:\n{out}"
     rc, out = arch("rows.pion", "pub fn R(r : view::View, s : view::View) -> Unit { r.on_pointer_moved(fn() { s.focus() }) }\n")
     assert rc == 0, f"expected the pointer's own moving to pass:\n{out}"
+    for name in ("rows.pion", "../../mobile_pages/src/screen.pion"):
+        rc, out = arch(name, "pub fn R(r : view::View, on : () -> Bool) -> Unit { let _ = motion::moves_for(r, on) }\n")
+        assert rc == 1 and "[WAY_BYPASS]" in out, f"expected what moves in no feel to fail:\n{out}"
+    rc, out = arch("rows.pion", "// motion::moves_for(r, on)\npub fn R(r : view::View, on : () -> Bool) -> Unit { let _ = mobile_tokens::makes_way_for(r, on, mobile_tokens::m_move) }\n")
+    assert "[WAY_BYPASS]" not in out, f"expected what makes way in the feel to pass:\n{out}"
 
     modal = "pub fn Panel(r : view::View) -> view::View { r.modal(view::Live::Is(true)) }\n"
     rc, out = arch("panel.pion", modal)
@@ -640,11 +645,11 @@ def test_showcase_gate():
     ui = "packages/mobile_ui/src/"
     pages = "packages/mobile_pages/src/"
 
-    def reached(files):
+    def reached(files, where=check_showcase.MOBILE):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             write_tree(root, files)
-            names, seen = check_showcase.reach(str(root))
+            names, seen = check_showcase.reach(str(root), where)
             return [n for n in names if n not in seen]
 
     base = {
@@ -667,21 +672,44 @@ def test_showcase_gate():
     files[pages + "showcase.pion"] += "// mobile_ui::Badge(p)\n"
     files[ui + "card.pion"] += "// Badge(parent)\n"
     assert reached(files) == ["Badge"], reached(files)
+    # The desktop's own: shown by any page of the playground, never by a test of it, nor by a mobile component's name.
+    desk = {
+        "packages/desktop_ui/src/card.pion": base[ui + "card.pion"],
+        "packages/desktop_ui/src/title.pion": base[ui + "title.pion"],
+        "packages/desktop_ui/src/badge.pion": base[ui + "badge.pion"],
+        "packages/playground/src/desktop_registry.pion": "fn demo_card(p : Int) -> Int { desktop_ui::Card(p) + mobile_ui::Badge(p) }\n",
+        "packages/playground/src/playground_test.pion": "fn demo_test(p : Int) -> Int { desktop_ui::Badge(p) }\n",
+    }
+    assert reached(desk, check_showcase.DESKTOP) == ["Badge"], reached(desk, check_showcase.DESKTOP)
+    desk["packages/playground/src/home_page.pion"] = "fn home(p : Int) -> Int { desktop_ui::Badge(p) }\n"
+    assert reached(desk, check_showcase.DESKTOP) == [], reached(desk, check_showcase.DESKTOP)
     # Through another component's file it is reached, inside a line or at a line's start.
     files = dict(base)
     files[ui + "title.pion"] = "pub fn Title(parent : Int) -> Int { Badge(parent) }\n"
     assert reached(files) == [], reached(files)
     files[ui + "title.pion"] = "pub fn Title(parent : Int) -> Int {\nBadge(parent) }\n"
     assert reached(files) == [], reached(files)
-    # The single pass says what the rule says name by name, in every corner of it.
-    names = {"Foo", "Bar", "FooBar", "Ba"}
-    for text in [
-        "Foo(", "a.Foo(", "\nFoo(", "xFoo(", "\n.Foo(", "pub fn Foo(", "pub fn Foo(Foo(", "pub fn Foo( x Foo(",
-        "\npub fn Bar(\nBar(", " pub fn FooBar(", "pub fn Ba(r(", "FooBar(", "é.Bar(", "Bar_(", "",
-    ]:
-        slow = {n for n in names if check_showcase.calls_slow(n, text)}
-        fast = check_showcase.file_calls(text, names)
-        assert slow == fast, f"{text!r}: rule {sorted(slow)}, single pass {sorted(fast)}"
+    # A name in a string is no call, in the showcase or in a component's file.
+    files = dict(base)
+    files[pages + "showcase.pion"] += 'fn showcase_snippet() -> String { "mobile_ui::Badge(p)" }\n'
+    files[ui + "title.pion"] = 'pub fn Title(parent : Int) -> Int { says("Badge(0)") }\n'
+    assert reached(files) == ["Badge"], reached(files)
+    # Nor is a longer name that ends in it, a method, or another package's.
+    files = dict(base)
+    files[ui + "title.pion"] = "pub fn Title(parent : Int) -> Int { RoundBadge(0) + a.Badge(0) + other::Badge(0) }\n"
+    files[pages + "showcase.pion"] += "fn showcase_long(p : Int) -> Int { my_mobile_ui::Badge(p) }\n"
+    assert reached(files) == ["Badge"], reached(files)
+    # A component of any type is one too, called with its type or without.
+    files = dict(base)
+    files[ui + "badge.pion"] = "pub fn Badge[K : Eq](parent : K) -> K { parent }\n"
+    assert reached(files) == ["Badge"], reached(files)
+    for call in ("Badge(0)", "Badge[Int](0)"):
+        files[pages + "showcase.pion"] = base[pages + "showcase.pion"] + "fn showcase_of() -> Int { mobile_ui::" + call + " }\n"
+        assert reached(files) == [], (call, reached(files))
+        files[pages + "showcase.pion"] = base[pages + "showcase.pion"]
+        files[ui + "title.pion"] = "pub fn Title(parent : Int) -> Int { " + call + " }\n"
+        assert reached(files) == [], (call, reached(files))
+        files[ui + "title.pion"] = base[ui + "title.pion"]
 
 
 def test_gates_arguments():
@@ -1004,7 +1032,7 @@ def main():
         ("keys: a component's own on_key RED; on_focused_key, a callback of that name, a whole-window file GREEN", test_window_key_gate),
         ("design ladders: spacing/glyph/radius literal, ui local measure, round tier, weight literal RED/GREEN", test_design_ladder_gates),
         ("step fade gap: a tray_out_ms delay in mobile_ui RED, way out/comment/string/test GREEN", test_step_fade_gap_gate),
-        ("showcase: unreached/self-call/test/comment RED, showcase or component call GREEN, rule = one pass", test_showcase_gate),
+        ("showcase: unreached/self-call/test/comment RED, showcase or component call GREEN, either library, rule = one pass", test_showcase_gate),
         ("gates.sh --native-only runs the native checks and the playground's own tests alone; unknown or misplaced arguments exit 2", test_gates_arguments),
         ("curves and presses: polyline arc / default or literal tol / Pen / fixed-step loop / optical ink / visual pressed / hover alone / held-gated press RED; arc_line / curve_tol / rect / press_shown / reacts / a_curve GREEN", test_smooth_arcs_and_press_gate),
         ("icon pack: open stub before HEAD GREEN; central / Iconists anywhere, open at HEAD, in a change or staged RED", test_hygiene_icon_pack_gate),

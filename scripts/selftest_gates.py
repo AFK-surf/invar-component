@@ -10,10 +10,13 @@ Runs:
        in a comment, in a test GREEN
      - `check_hygiene.py`: index/HEAD rejects "open", legacy-mobile-tip ancestor allows "open", GitHub refs/pull/N/merge
        PR commit with "open" is RED, all history rejects "iconists"
-     - `check_invar_rev.py`: residual external `AFK-surf/invar-mobile` (with or without `.git`) in manifest or lock is RED
+     - `check_invar_rev.py`: residual external `AFK-surf/invar-mobile` (with or without `.git`) in manifest or lock is RED;
+       a CI workflow or the playground's tools on another Pion compiler RED, all on one GREEN
      - `check_color.py`: a palette kept two ways and a hex colour in the libraries are RED; black, white, seeds GREEN
      - `check_doc_colors.py`: a stale, an unplaced and a lost figure and a WCAG ratio on an `Lc` floor are RED; `--write`
        puts a stale one right
+     - `check_doc_names.py`: a name, an argument, a file or a row that is not the code's is RED, and a component the
+       catalog leaves out; `--write` puts the rows right
      - `check_real_components.py`: a control drawn by hand in the playground is RED, waived with a reason GREEN, its list
        only shrinks
      - `check_playground_waits.py`: a playground test that draws every frame is RED, waived with a reason GREEN
@@ -42,6 +45,7 @@ import check_arch
 import check_color
 import check_cross_paradigm
 import check_doc_colors
+import check_doc_names
 import check_followed_size
 import check_motion_owned
 import check_invar_rev
@@ -338,6 +342,25 @@ def test_invar_rev_forbids_retired_mobile_git():
             assert rc == 1 and "invar-mobile" in buf.getvalue(), f"expected retired {url} RED:\n{buf.getvalue()}"
 
 
+def test_invar_rev_wants_one_compiler():
+    rev = "a" * 40
+    for shas, want in ((("b", "b", "b"), 0), (("b", "c", "b"), 1), (("b", "b", "c"), 1)):
+        ci, macos, tools = (s * 40 for s in shas)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            write_tree(root, {
+                "pion.toml": f'[workspace.dependencies]\nview = {{ git = "https://github.com/AFK-surf/invar.git", rev = "{rev}", subdir = "packages/view" }}\n',
+                "pion.lock": f'[[package]]\nname = "view"\ngit = "https://github.com/AFK-surf/invar.git"\nref = "rev:{rev}"\nrev = "{rev}"\n',
+                ".github/workflows/ci.yml": f"env:\n  PION_SHA: {ci}\n",
+                ".github/workflows/macos.yml": f"env:\n  PION_SHA: {macos}\n",
+                "packages/playground/pion-env.sh": f"export PION_SHA=${{PION_SHA:-{tools}}}\n",
+            })
+            out = io.StringIO()
+            with contextlib.redirect_stderr(out), contextlib.redirect_stdout(out):
+                rc = check_invar_rev.check_invar_rev(root=str(root))
+            assert rc == want and ("More than one Pion compiler" in out.getvalue()) == (want == 1), (shas, out.getvalue())
+
+
 def test_gates_scope_cli_and_derive_scope():
     gates = os.path.join(SCRIPT_DIR, "gates.sh")
     for args in (["--scope"], ["--scope", "bogus"], ["--changed-from"]):
@@ -408,16 +431,27 @@ def test_color_gate():
         "packages/desktop_tokens/src/palette.pion": "pub let x : Int = 1\n",
         "packages/mobile_tokens/src/palette.pion": "pub let x : Int = 1\n",
         "packages/desktop_tokens/src/a.pion": (
-            "///| `0x0285FFFFL` in a comment\npub let veil : Int64 = 0x0000004DL // 0x123456FFL\n"
+            "///| `0x0285FFFFL` in a comment; `c & 0xFFFFFF00L` in a comment\n"
+            "pub let veil : Int64 = 0x0000004DL // 0x123456FFL; c & 0xFFFFFF00L\n"
+            "pub let liquid_lens_veil : Int64 = 0xFFFFFF00L\n"
             "pub let acme_seed : Int64 = 0x5B5BD6FFL\nlet pi : Int64 = 0x400921fb54442d18L\n"
         ),
-        "packages/mobile_ui/src/a_test.pion": "let c = 0x123456FFL\n",
+        "packages/mobile_ui/src/a_test.pion": "let c = 0x123456FFL\nlet d = c & 0xFFFFFF00L\n",
     }
     cases = [
         ({}, None),
         ({"packages/mobile_tokens/src/palette.pion": "pub let x : Int = 2\n"}, "COLOR_PALETTE_DRIFT"),
         ({"packages/desktop_ui/src/b.pion": "let c = 0x0285FFFFL\n"}, "COLOR_HEX packages/desktop_ui/src/b.pion:1"),
         ({"packages/mobile_tokens/src/b.pion": "let c = [0xFFFFFFFFL, 0x1C1C1EFFL]\n"}, "0x1C1C1EFFL"),
+        ({"packages/desktop_tokens/src/b.pion": "let c = (x & 0xFFFFFF00L) | a\n"}, "COLOR_TAG_STRIP packages/desktop_tokens/src/b.pion:1"),
+        ({"packages/playground/src/b.pion": "let c = (0xFFFFFF00L & x) | a\n"}, "COLOR_TAG_STRIP packages/playground/src/b.pion:1"),
+        ({"packages/desktop_ui/src/b.pion": "let c = (\n  x &\n  0xFFFFFF00L\n) | a\n"}, "COLOR_TAG_STRIP packages/desktop_ui/src/b.pion:2"),
+        ({"packages/mobile_ui/src/b.pion": "let c = (x & -256L) | a\n"}, "COLOR_ALPHA_MASK packages/mobile_ui/src/b.pion:1"),
+        ({"packages/mobile_tokens/src/b.pion": "let c = (x & ~0xFFL) | a\n"}, "COLOR_ALPHA_MASK packages/mobile_tokens/src/b.pion:1"),
+        ({"packages/desktop_ui/src/b.pion": "let c = x & 0xFFFFFFFFL\n"}, "COLOR_TAG_STRIP packages/desktop_ui/src/b.pion:1"),
+        ({"packages/playground/src/b.pion": "let r = (x >> 24) & 0xFFL\n"}, "COLOR_TAG_STRIP packages/playground/src/b.pion:1"),
+        ({"packages/desktop_tokens/src/color_picker.pion": "let r = (x >> 24) & 0xFFL\nlet y = color::with_alpha(x, 0.5)\n"}, None),
+        ({"packages/mobile_ui/src/b.pion": "let c = at_alpha(x, 0.5)\n"}, None),
     ]
     for extra, want in cases:
         with tempfile.TemporaryDirectory() as td:
@@ -461,6 +495,73 @@ def test_doc_color_gate():
                     assert (Path(td) / "a.md").read_text(encoding="utf-8") == good, "--write left a stale figure"
     finally:
         check_doc_colors.ROOT = root
+
+
+def test_doc_names_gate():
+    code = """
+pub enum Kind {
+  Ink
+  Tone(Int)
+}
+
+pub fn Button(
+  parent : view::View,
+  label~ : () -> String,
+  on_press~ : () -> Unit, // (told, once)
+  kind~ : Kind = Kind::Ink,
+  icon? : String,
+) -> view::View {
+}
+
+pub fn sink_of(face : view::View, by~ : Double, still? : Bool) -> Unit {
+}
+
+pub fn dot_of(face : view::View) -> Unit {
+}
+"""
+    row = "| **`Button`**<br>`button.pion` | `label`, `on_press` | `kind`, `icon` | A press. |\n"
+    enum = "| Enum | Variants |\n|---|---|\n| `Kind` | `Ink` (the default) · `Tone(Int)` |\n"
+    signed = "```pion\nsink_of(face : view::View, by~ : Double, still? : Bool) -> Unit\n```\n"
+    good = row + enum + signed + """`Button(label~, on_press~; kind, …)`, `sink_of(face, by~; still)`, `desktop_ui::Kind::Ink`, `their_word`
+
+```pion
+let _ = desktop_ui::Button(p, label=fn() { "a, b" }, on_press=fn() { go(x=1) }, icon="x")
+<desktop_ui::Button in={p} label=>{"Save"} on_press=>{} kind={pick(1, 2,)} icon={"x"} />
+```
+"""
+    block = "```pion\nlet _ = desktop_ui::Button(p, {})\n```\n"
+    cases = [
+        (good, None),
+        (good + "`desktop_ui::Knob`\n", "DOC_NAME"),
+        (good + "`Kind::Gone`\n", "DOC_NAME"),
+        (good + "`Button(tint=1)`\n", "DOC_ARG "),
+        (good + block.replace("{}", "label=l, on_press=f, size=1"), "DOC_ARG "),
+        (good + block.replace("{}", "label=l"), "DOC_ARG_LEFT"),
+        (good + '```pion\n<desktop_ui::Button in={p} label=>{"a"} />\n```\n', "DOC_ARG_LEFT"),
+        (good + "`old_word`\n", "DOC_WORD"),
+        (good + "`gone.pion`\n", "DOC_FILE"),
+        (good.replace("Button", "Knob"), "DOC_NAME"),
+        ("nothing named\n", "DOC_MISSING"),
+        (good.replace("`kind`, `icon`", "`kind`, `size`"), "DOC_SIGNATURE"),
+        (good.replace("`label`, `on_press`", "`label`"), "DOC_SIGNATURE"),
+        (good.replace(" · `Tone(Int)`", ""), "DOC_SIGNATURE"),
+        (good.replace("on_press~; kind", "kind~; icon"), "DOC_SIGNATURE"),
+        (good.replace("still? : Bool", "still? : Int"), "DOC_SIGNATURE"),
+        (good + "`dot_of(face; by)`\n", "DOC_SIGNATURE"),
+    ]
+    doc = "skills/invar-desktop/CATALOG.md"
+    for text, want in cases:
+        with tempfile.TemporaryDirectory() as td:
+            files = {"packages/desktop_ui/src/button.pion": code, "packages/a/pion.toml": "desktop_ui = 1", "packages/a/src/a_test.pion": "fn t() {\n  old_word()\n}\n", doc: text}
+            write_tree(Path(td), files)
+            found, _ = check_doc_names.faults_of(td, list(files), {doc: {"their_word"}})
+            assert any(want in f for f in found) if want else not found, f"expected {want}, got {found}"
+            if want == "DOC_SIGNATURE":
+                with contextlib.redirect_stdout(io.StringIO()):
+                    check_doc_names.faults_of(td, list(files), {doc: {"their_word"}}, write=True)
+                check_doc_names.read.cache_clear()
+                left, _ = check_doc_names.faults_of(td, list(files), {doc: {"their_word"}})
+                assert not left and "; )" not in (Path(td) / doc).read_text(), f"--write left {left}"
 
 
 def test_real_components_gate():
@@ -720,12 +821,14 @@ def main():
         return 0
     print("=== [3/3] unified monorepo gates ===")
     unified = [
-        ("one OKLCH palette (COLOR_PALETTE_DRIFT, COLOR_HEX)", test_color_gate),
+        ("one OKLCH palette (COLOR_PALETTE_DRIFT, COLOR_HEX, COLOR_TAG_STRIP)", test_color_gate),
         ("doc colours (DOC_COLOR_STALE, _UNKNOWN, _LOST, _RATIO, --write)", test_doc_color_gate),
+        ("doc names (DOC_NAME, _ARG, _ARG_LEFT, _SIGNATURE, _WORD, _FILE, _MISSING, --write)", test_doc_names_gate),
         ("cross-paradigm isolation (DEP_CROSS_PARADIGM, aliases, transitive bridge, no-.git)", test_cross_paradigm_gate),
         ("the system read in one file of each library (PLATFORM_READ)", test_platform_read_gate),
         ("unified hygiene merge history (legacy tip, refs/pull/N/merge RED, iconists RED)", test_unified_hygiene_merge_history),
         ("invar_rev forbids retired invar-mobile (with and without .git)", test_invar_rev_forbids_retired_mobile_git),
+        ("invar_rev wants one Pion compiler in every workflow and the playground's tools", test_invar_rev_wants_one_compiler),
         ("gates.sh --scope / --changed-from CLI & derive_scope (--no-renames)", test_gates_scope_cli_and_derive_scope),
         ("real components in the playground (press*, .on_press, headless::*; a list that only shrinks)", test_real_components_gate),
         ("the playground's tests wait as a host does (EVERY_FRAME)", test_playground_waits_gate),

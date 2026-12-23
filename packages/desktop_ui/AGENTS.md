@@ -121,9 +121,10 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   ladder, nothing else) and its running words' weight (`BodyWeight`: 400 or 450): a few closed choices and three seed colours, nothing continuous.
   `normalized` is the one place a combination that cannot stand is corrected. It is written as a code (`encode` /
   `decode`: a preset the first code says keeps its 7-character `d` code, one the second says its 8-character `e` code,
-  `.rrggbb` after it for a brand colour; one the third says an 11-character `f` code, `.rrggbb` after it for a brand
-  colour and `-rrggbb` for its ink; any other (a sixth canvas tone, a lighter display weight, a second brand colour, a
-  leading) an 11-character `g` code, `+rrggbb` after those for the second brand colour; one past the default optical
+  `.rrggbb` (or 14-hex Display P3 `.pppppppprrggbb`) after it for a brand colour; one the third says an 11-character `f`
+  code, `.rrggbb` (or 14-hex P3) after it for a brand colour and `-rrggbb` (or 14-hex P3) for its ink; any other (a
+  sixth canvas tone, a lighter display weight, a second brand colour, a leading) an 11-character `g` code, `+rrggbb`
+  (or 14-hex P3) after those for the second brand colour; one past the default optical
   strength or metrics a 12-character `h` code, its colours as a `g` code's (the metrics its most significant place, so
   an `h` code written before them reads as it did); one past an `h` code's canvas tones, the default scrim, density or
   body weight a 13-character `i` code (density and body weight its most significant places); one with an icon variant
@@ -141,7 +142,7 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   `SurfaceTone` (`Kind`, `Tinted`, `Solid`: what it holds reads on it through `ink_on`; `Wash`: a tone fading from its
   top, the one place `View::gradient` is drawn, in `a_surface.pion`), an `EdgeStyle` said on a surface, a look said by
   name (`SidebarLook`, `AvatarShape`, `SliderLook`). A new public parameter says a role, never a colour, a width, a
-  radius or a shadow; `fill_by` / `shadow_by` are for what an atom's own motion turns (a switch's track), never for an
+  radius or a shadow; `fill_by` is for what an atom's own motion turns (a switch's track), never for an
   app to dress a component with.
 - Switching colours, corners, edges, finishes, the brand and its ink, the neutral, the contrast, the material, the
   canvas tone, the corner override, the control shape, the menus, the fields, a second brand colour or a wash (a wash's
@@ -171,6 +172,11 @@ bend, drawn once and at rest after) is a subtree's alone, said with `provide_mat
   `put_way_at` (`WAY_BYPASS`), where its landing and the subtree's feel are said (`feel_spec`: `Restrained` as said,
   `Lively` slower with a give for what moves or sizes on its own, never a colour nor what makes way for another; `Instant` there at once), read once as
   it sets out.
+- What moves because another comes, goes or is carried past it (a list's rows, the well round them, what follows a word)
+  goes through `make_way` / `make_way_from` (a room on `way_on`: `gives=false`), what is laid out once and drawn on
+  from there through `makes_way_for` (never `motion::moves_for`, which asks no feel: `WAY_BYPASS`), never past its end in
+  any feel, so what
+  stands together goes together. What goes on its own (the row carried, a mark, a card that floats) goes through `go_way`.
 
 ## Interaction (desktop)
 
@@ -182,6 +188,8 @@ bend, drawn once and at rest after) is a subtree's alone, said with `provide_mat
   keeps them, read out as off, till they go on from there (`pressable_takes`; what `headless` makes through
   `PressableKeeps`; one of a group gives them to the one beside it). `disabled` never says that a thing is not seen: that
   is `shown`, or its holder's `View::presses`, and lets go of them. Targets are at least `hit` (24pt).
+- What takes `disabled` hands it to all it holds that can be pressed or written in, and says itself off: it takes a row in
+  `turned_off_test.pion`, which holds each to telling nothing, being no stop of Tab and being read out off.
 - Hover and press are two steps, both from `a_pressable.pion` (`pressable_wash`, `pressable_lift`, `pressable_lit`), never
   `pointed() || press_shown()` written by hand. What is chosen and cannot be chosen again (a radio, a tab, a list's row)
   shows neither.
@@ -222,7 +230,7 @@ bend, drawn once and at rest after) is a subtree's alone, said with `provide_mat
   press under `press_seen_least`, what is drawn there does. The hand alone is kept from it (`View::takes`, never
   `View::presses`, which lets go of the keys): the keys go to it, and stay in it, on its way.
 - A key kept down takes one thing away, never one after another (`taken_row_kept`, `m_taken_row.pion`): known by its going
-  up, as a host counts each time it is told again as another going down (`ui::non_mod_key_down_seq`).
+  up (`ui::on_window_key_up`), as a host counts each time it is told again as another going down.
 - What holds nothing is not shown: a menu with nothing in it does not open (`MenuCard`'s `holds`), a card with nothing to
   say is not laid out.
 - A control's own keys are `on_focused_key`: `on_key` is the whole window's, whatever has the focus. The window's
@@ -243,6 +251,10 @@ bend, drawn once and at rest after) is a subtree's alone, said with `provide_mat
 - No component asks which way it reads (`ONE_DIRECTION`): what slides is pinned at its start and goes `slid_along`, a hand's
   place is `span_from_start`, its travel `along_reading`, an arrow `direction_step`, a glyph `Glyph` alone (`chevron-right`
   is the next page). What slides or takes a hand has a row in `direction_motion_test.pion` or `direction_input_test.pion`.
+- What a person (or an assistant) wrote runs the one way it is written, not the page's: `reads_as_written` once at the
+  root of the piece (a message, an answer, its reasoning, a comment or the passage it is about, a question, a Markdown
+  text, a letter), by its first character that has a way
+  (`direction_of_words`; code and citations apart), never a paragraph at a time. The interface's own words read as the page.
 - The system is read in one place, `detect_platform` (`desktop_tokens/src/platform.pion`; a component asks
   `platform_now`): the host's, and in a browser the one under it (`ui::keys_system`), so a page on a Mac writes `⌘K`;
   `Web` only where the browser does not say. Never `ui::platform()` in a component (`PLATFORM_READ`).
@@ -300,6 +312,9 @@ of it and fails any perceptual centre pushed past its holder's middle (`optical-
   `said_or`, never `untracked(word) != ""`. An `Option` of a word says which shape the component is made in (a toggle
   of a glyph alone, or with words), once. The component takes a row in `m_words_follow_test.pion`, and what it may do
   without a line in `words_come_and_go_words` there.
+- A parameter is tested by what it promises, in the same commit: a callback takes a row in `told_once_test.pion`, one that
+  turns how a thing looks, stands or is said a row in `said_otherwise_test.pion`, words a component may be given a `w(...)`
+  in its row of `m_words_follow_test.pion` (each has to be drawn or read out there). One that says nothing true fails by name.
 - What a component says of its own (`Close`, a chart's `No data`, what a screen reader hears) is in the one table
   `words.pion`, in every language it knows, and is read `words_here(v)` where it is said, never written in the component
   (`WORDS_TABLE`). An app says its language once at its root (`provide_words`); the library never picks the system's. A
