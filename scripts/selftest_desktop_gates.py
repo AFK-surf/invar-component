@@ -902,6 +902,36 @@ def test_icon_ir():
     assert 'stale drawing stream' in check_icon_ir.issues(data+' ',engine,n,drawings)
 
 
+def test_icon_corners():
+    """What is a corner of a drawn curve and what is a round, and that the record of a drawing says it."""
+    from icon_corners import SQUARE, STEPS, corners, verdicts
+    from icon_geom import chain, circle_arc, line
+
+    def plate(w, h, r):
+        return chain(circle_arc(w-r,r,r,-90,0),line((w,r),(w,h-r)),circle_arc(w-r,h-r,r,0,90),line((w-r,h),(r,h)),
+                     circle_arc(r,h-r,r,90,180),line((0,h-r),(0,r)),circle_arc(r,r,r,180,270),line((r,0),(w-r,0)))
+    kinds = lambda kind, points, **more: [k for k in verdicts([(kind,0,0,points)],**more)[0][1] if k]
+    box, bar = plate(12,9,2.5), chain(line((2,0),(8,0)),circle_arc(8,1,1,-90,90),line((8,2),(2,2)),circle_arc(2,1,1,90,270))
+    assert kinds("P",box) == ["corner"]*4
+    # What lives keeps its rounds, and a cup, whose rounds all but meet, is one round and no box.
+    assert kinds("P",box,soft=True) == ["form"]*4
+    cup = chain(line((0,0),(0,5)),circle_arc(4,5,4,180,90),line((4,9),(5,9)),circle_arc(5,5,4,90,0),line((9,5),(9,0)))
+    assert kinds("U",cup) == ["form"]*2
+    # The end of a bar in a mass is cut. A ring of the same form is a nought.
+    assert kinds("P",bar) == ["end"]*2 and kinds("U",bar) == ["form"]*2
+    assert [c[2] for c in corners([("P",0,0,bar)])[0]] == [SQUARE]*2
+    # An elbow with long sides is a corner, with short ones an arm.
+    elbow = lambda long: chain(line((0,0),(long,0)),circle_arc(long,3,3,-90,0),line((long+3,3),(long+3,3+long)))
+    assert kinds("U",elbow(6)) == ["corner"] and kinds("U",elbow(2)) == ["form"]
+    # Two waves of a line are no corners.
+    wave = chain(circle_arc(2,2,2,180,360),circle_arc(6,2,2,180,0))
+    assert "corner" not in kinds("U",wave)
+    # A corner stops before what stands in front of it, and alike ones stop alike.
+    free, near = corners([("P",0,0,box)])[0], corners([("P",0,0,box),("P",0,0,[tuple(v+12.5 if i == 0 else v-3.5 for i,v in enumerate(p)) for p in plate(3,3,1)])])[0]
+    assert [c[:2] for c in free] == [c[:2] for c in near] and len({c[2] for c in near}) == 1
+    assert all(c[2] < STEPS for c in free) and near[0][2] > free[0][2]
+
+
 def test_icon_list():
     import check_icon_ir
     import gen_invar_icons as gen
@@ -1384,6 +1414,7 @@ def main():
     tests = [
         ("clean baseline", test_clean_baseline),
         ("icon budget and primitives", test_icon_ir),
+        ("corners of drawn curves", test_icon_corners),
         ("icon list", test_icon_list),
         ("icon craft", test_icon_craft),
         ("icon circle cut", test_icon_cut),

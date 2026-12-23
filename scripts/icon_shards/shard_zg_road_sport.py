@@ -68,7 +68,7 @@ def others(add):
     # Two edges and the line between them, all about one middle. Drawn in perspective, its far end was three lines of text.
     add('road-curve', 'square', bend([(1.75, 14.25), (1.75, 1.75), (14.25, 1.75)], [0, 10, 0]),
         bend([(9.75, 14.25), (9.75, 9.75), (14.25, 9.75)], [0, 2, 0]),
-        pen((5.75, 14.25), (5.75, 12.75), part=1), ('U', 1, 0, circle_arc(11.75, 11.75, 6, 215, 235)), pen((12.75, 5.75), (14.25, 5.75), part=1))
+        pen((5.75, 14.25), (5.75, 12.75), part=1), ('U', 1, 0, circle_arc(11.75, 11.75, 6, 215, 235)), pen((12.75, 5.75), (14.25, 5.75), part=1), soft=True)
     # What one lies on is drawn over what carries it. One line for both was a chair, or a table with a stick.
     frame = pen((1.75, 10.75), (14.25, 10.75)), pen((3.75, 10.75), (3.75, 14.25)), pen((12.25, 10.75), (12.25, 14.25))
     pad = poly([(1, 3.5), (3, 1.75), (7, 6.5), (15, 6.5), (15, 9), (5.75, 9)], [.75, .75, .5, 1, 1, 1])

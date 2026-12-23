@@ -20,7 +20,7 @@ def heard(add):
     # cross under the band, where the head would be. It is `headphones` itself, for the two take turns.
     add('headphones-off', 'square', *HEADSET, *cross(8, 7), pivots=[(8, 8), (8, 7)], seated=False)
     # Shut: the seam of its lid and its lamp. It stands upright, for a broad one was a burger. With the buds in it, it was a snout.
-    add('earbuds-case', 'upright', *shell(0, box(2, 1, 14, 15, 4.5)), ('G', 0, 0, [(3, 5.75), (13, 5.75)]), bead(8, 9.75, 1, 1), pivots=[(8, 8), (8, 9.75)])
+    add('earbuds-case', 'upright', *shell(0, box(2, 1, 14, 15, 4.5)), ('G', 0, 0, [(3, 5.75), (13, 5.75)]), bead(8, 9.75, 1, 1), pivots=[(8, 8), (8, 9.75)], soft=True)
 
 
 def loud(add):

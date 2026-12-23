@@ -107,7 +107,7 @@ def water(add):
     collars = box(1, 1.5, 3.5, 8, .75), box(8, 12.5, 14.5, 15, .75)
     walls = [bend([(3, y), (x, y), (x, 13)], [0, r, 0]) for x, y, r in ((13, 3, 6), (9.5, 6.5, 2.5))]
     elbow = cut(box(4.5, 2.25, 13.75, 11.5, [.25, 6.75, .25, .25]), box(0, 7.25, 8.75, 16, [0, 1.75, 0, 0]))
-    add('pipe', 'square', *plates(0, *collars), *walls, solid=plates(0, *collars, ease(elbow)))
+    add('pipe', 'square', *plates(0, *collars), *walls, solid=plates(0, *collars, ease(elbow)), soft=True)
 
 
 def air(add):

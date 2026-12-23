@@ -45,13 +45,13 @@ def fare(add):
     bottle, milk = bend([(5, 6), (5, 14.25), (11, 14.25), (11, 6)], [0, 2, 2, 0]), bend([(5, 10), (11, 10)], [0, 0])
     # Solid, the milk is black and the glass over it empty. Parted by a slit, the lower half is a bowl.
     full = ease(cut(box(4.25, 6.5, 11.75, 15, [.25, .25, 2.75, 2.75]), box(5.75, 5, 10.25, 9.25, 0)), .25)
-    add('baby-bottle', 'upright', bottle, milk, collar, *steady(1, teat), pivots=[(8, 15)], solid=(*plates(0, full), collar, *steady(1, teat)))
+    add('baby-bottle', 'upright', bottle, milk, collar, *steady(1, teat), pivots=[(8, 15)], solid=(*plates(0, full), collar, *steady(1, teat)), soft=True)
 
 
     # The seaweed is as tall as the rice is deep. Taller it is the side of a puck, and lower the roll is a doughnut.
     face, roll = oval(8, 6.25, 7, 10, 2.75), oval(8, 6.25, 7, 10, 2.75, 3.25)
     rice, filling = grow(face, -1.25), box(5.5, 5, 10.5, 7.5, 1.25)
-    add('sushi', 'square', *plates(0, cut(roll, rice)), *plates(1, filling), pivots=[(8, 8)])
+    add('sushi', 'square', *plates(0, cut(roll, rice)), *plates(1, filling), pivots=[(8, 8)], soft=True)
     # Three whole bars. With walls in common the lower two were one foot with a line in it, and the pile a jug.
     bars = [poly([(x+1, y), (x+6, y), (x+7, y+5.5), (x, y+5.5)], 1) for x, y in ((4.5, 2), (.625, 8.5), (8.375, 8.5))]
     add('gold-bar', 'square', *shell(1, bars[0]), *shell(0, bars[1]), *shell(0, bars[2]), pivots=[(8, 13), (8, 7)],
@@ -81,7 +81,7 @@ def gear(add):
     tank = box(5.5, 5.5, 13.5, 15, [3.25, 3.25, 1.25, 1.25])
     hose, lever = (bend([(9.5, 6.25), (9.5, 3.5)], []), bend([(9.5, 3.5), (2.75, 3.5), (2.75, 9)], [0, 2.5, 0])), bend([(9.5, 3.5), (13.5, 2)], [], 1)
     horn = poly([(1.75, 8), (3.75, 8), (4.5, 12), (1, 12)], .75)
-    add('extinguisher', 'upright', wall(0, tank), *hose, *steady(0, horn), lever, pivots=[(8, 15), (9.5, 3.5)], solid=(*plates(0, tank), *hose, *plates(0, horn), lever))
+    add('extinguisher', 'upright', wall(0, tank), *hose, *steady(0, horn), lever, pivots=[(8, 15), (9.5, 3.5)], solid=(*plates(0, tank), *hose, *plates(0, horn), lever), soft=True)
     # The panels lie on the body, line on line, and are as large as it is: small and on a rod they were a dumb-bell. One wave, of its middle.
     bus = turn(box(5.5, 4.25, 10.5, 11.75, 1), 45)
     wings = [bend(spin([(8+s*x, 8+y) for x, y in ((1.75, -1.5), (7.25, -1.5), (7.25, 1.5), (1.75, 1.5))], 45), [0, .5, .5, 0]) for s in (-1, 1)]
@@ -93,7 +93,7 @@ def gear(add):
     pot = box(3.5, 6, 15, 15, [4.75, 4.75, 2, 2])
     # The body is the larger half, or it is a padlock. The opening under the bow stays clear: a knob in it makes a heart of it.
     grip, spout = bend([(5.75, 7.5), (5.75, 2.5), (12.75, 2.5), (12.75, 7.5)], [0, 2.5, 2.5, 0]), curve(0, circle_arc(5.25, 7, 3.5, 180, 112))
-    add('kettle', 'square', ('U', 0, 0, belly), grip, spout, pivots=[(8, 14.25)], solid=(*plates(0, pot), grip, spout))
+    add('kettle', 'square', ('U', 0, 0, belly), grip, spout, pivots=[(8, 14.25)], solid=(*plates(0, pot), grip, spout), soft=True)
     # The handle says that it is no tumbler on a box, and no pot on a stove.
     lid, sides = bend([(3.75, 1.75), (10.25, 1.75)], [0, 0]), bend([(4.25, 1.75), (5, 9.75), (9, 9.75), (9.75, 1.75)], [0, .75, .75, 0])
     hold = bend([(9.75, 4.25), (12.75, 4.25), (12.75, 8), (9.375, 8)], [0, 1.25, 1.25, 0])
@@ -189,7 +189,7 @@ def around(add):
     add('butterfly', 'square', trunk, *shell(1, wings), pivots=[(8, 8)], solid=plates(1, *apart(ease(cut(wings, bar((8, -2), (8, 18))), .25))))
     hood, wheel = box(7.5, 7.5, 15, 15, [3.5, 3.5, 1, 1]), disc(11.25, 11.25, 1)
     wand = bend([(3, 14), (4.25, 1.75), (11.25, 1.75), (11.25, 8)], [0, 2.75, 2.75, 0], 1), pen((1.75, 14.25), (4.25, 14.25), part=1)
-    add('vacuum', 'square', *shell(0, hood), *plates(0, wheel), *wand, pivots=[(11.25, 11.25), (11.25, 8)], solid=(*plates(0, cut(hood, wheel)), *wand))
+    add('vacuum', 'square', *shell(0, hood), *plates(0, wheel), *wand, pivots=[(11.25, 11.25), (11.25, 8)], solid=(*plates(0, cut(hood, wheel)), *wand), soft=True)
 
 
 def small(add):

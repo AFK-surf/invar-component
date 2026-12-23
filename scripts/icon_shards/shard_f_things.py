@@ -146,7 +146,7 @@ def health(add):
     add('tooth', 'square', *shell(0, tooth), solid=plates(0, tooth))
     tube = fillet_chain([(1.75, 1.75), (1.75, 8), (8.25, 8), (8.25, 1.75)], [0, 3.25, 3.25, 0])
     cord = fillet_chain([(5, 8), (5, 14.25), (12.5, 14.25), (12.5, 8)], [0, 3, 3, 0])
-    add('stethoscope', 'square', ('U', 0, 0, tube), ('U', 0, 0, cord), *plates(1, disc(12.5, 7.25, 2)), pivots=[(8, 8), (12.5, 7.25)])
+    add('stethoscope', 'square', ('U', 0, 0, tube), ('U', 0, 0, cord), *plates(1, disc(12.5, 7.25, 2)), pivots=[(8, 8), (12.5, 7.25)], soft=True)
     # The figure is drawn with the pen of its ring: arms, trunk and legs.
     man = [('G', 1, 0, p) for p in ([(5, 7.5), (11, 7.5)], [(8, 7.5), (8, 9)], [(6.25, 11.25), (8, 9), (9.75, 11.25)])]
     add('accessibility', 'disc', ('C', 0, 0, [(8, 8), (7, 0)]), ('K', 1, 0, [(8, 4.75), (1, 0)]), *man)
@@ -201,7 +201,7 @@ def faces(add):
     add('ghost', 'upright', *shell(0, sheet), *plates(1, *looks), solid=(*plates(0, cut(sheet, *looks)), *plates(1)))
     act = poly([(1.25, 1.5), (8, 3), (14.75, 1.5), (14.75, 15), (1.25, 15)], [.75, 5, .75, 6.5, 6.5])
     show = [*[arc(x, 7.5, 1.25, 200, 340, PEN) for x in (5.5, 10.5)], bowl(8, 9.25, 3, .5)]
-    add('theater', 'upright', *shell(0, act), *plates(1, *show), solid=(*plates(0, cut(act, *show)), *plates(1)))
+    add('theater', 'upright', *shell(0, act), *plates(1, *show), solid=(*plates(0, cut(act, *show)), *plates(1)), soft=True)
 
 
 def play(add):

@@ -263,7 +263,7 @@ def food(add):
     bun = poly([(1.25, 1.25), (14.75, 1.25), (14.75, 7.25), (1.25, 7.25)], [5, 5, .75, .75])
     salad, heel = curve(0, ripple(2, 14, 9.5, 3, 4, False)), bend([(2, 12.5), (2, 14.25), (14, 14.25), (14, 12.5)], [0, 1.75, 1.75, 0])
     add('burger', 'square', *shell(1, bun), salad, heel, pivots=[(8, 11), (8, 6)],
-        solid=(*plates(1, bun), salad, *plates(0, box(1.25, 11.75, 14.75, 15, [.5, .5, 2, 2]))))
+        solid=(*plates(1, bun), salad, *plates(0, box(1.25, 11.75, 14.75, 15, [.5, .5, 2, 2]))), soft=True)
     # Two shoulders, two feet, and one large circle down each side.
     up, low, side = (5.25, 8, 3.75), (6.5, 12, 3), 8
     over = lambda w: (16-w[0], *w[1:])
@@ -293,7 +293,7 @@ def food(add):
     fork = [curve(0, fillet_chain([(1.75, 1.75), (1.75, 7), (7.75, 7), (7.75, 1.75)], [0, 3, 3, 0])), pen((4.75, 1.75), (4.75, 14.25))]
     knife = curve(1, fillet_chain([(14.25, 14.25), (14.25, 1.75), (11, 1.75), (11, 9.25), (14.25, 9.25)], [0, .25, 2.75, .5, 0]))
     add('utensils', 'square', *fork, knife, pivots=[(4.75, 14), (14.25, 14)],
-        solid=(*fork, *plates(1, poly([(10.25, 1), (15, 1), (15, 15), (13.5, 15), (13.5, 10), (10.25, 10)], [3.5, .75, .75, .75, .25, 1]))))
+        solid=(*fork, *plates(1, poly([(10.25, 1), (15, 1), (15, 15), (13.5, 15), (13.5, 10), (10.25, 10)], [3.5, .75, .75, .75, .25, 1]))), soft=True)
     dish = box(1, 6.25, 15, 13.5, [.75, .75, 6.25, 6.25])
     add('soup', 'square', *shell(0, dish), steam(6), steam(10, 2), pivots=[(8, 10), (5.95, 7), (9.95, 7)],
         solid=(pen((1.75, 7), (14.25, 7)), *plates(0, ease(common(dish, box(0, 8.75, 16, 16, 0)), .5)), steam(6), steam(10, 2)))

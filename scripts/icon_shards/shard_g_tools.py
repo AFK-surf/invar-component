@@ -80,7 +80,7 @@ def office(add):
     # A dome on the ground under one solid ball.
     pad, ball = box(1.5, 9.5, 14.5, 15, [4.25, 4.25, 1.25, 1.25]), ('K', 1, 0, [(8, 3.5), (2.5, 0)])
     add('joystick', 'upright', *shell(0, pad), ('L', 1, 0, [(8, 5.5), (8, 10.25)]), ball, pivots=[(8, 10.25)],
-        solid=(*plates(0, pad), ('L', 1, 0, [(8, 5.5), (8, 10.25)]), ball))
+        solid=(*plates(0, pad), ('L', 1, 0, [(8, 5.5), (8, 10.25)]), ball), soft=True)
     beamer, eye, lamp = box(1, 2.5, 15, 13, 2.25), (9.75, 7.75), bar((3.75, 7.75), (5.75, 7.75))
     legs = [('L', 0, 0, [(x, 12), (x, 14)]) for x in (4, 12)]
     add('projector', 'tray', *shell(0, beamer), ('C', 1, 0, [eye, (2.5, 0)]), *plates(0, lamp), *legs, pivots=[(8, 8), eye],
@@ -175,7 +175,7 @@ def house(add):
     tub, rim = box(2.5, 8, 13.5, 13.5, [.25, .25, 4, 4]), ('L', 0, 0, [(1.75, 8.25), (14.25, 8.25)])
     tap = bend([(3.25, 8), (3.25, 1.75), (6.75, 1.75), (6.75, 4)], [0, 1.75, 1.75, 0])  # on up from the wall of the tub
     pegs = [('L', 0, 0, [(5, 12.5), (4.25, 14.25)]), ('L', 0, 0, [(11, 12.5), (11.75, 14.25)])]
-    add('bathtub', 'square', *shell(0, tub), rim, tap, *pegs, solid=(*plates(0, tub), rim, tap, *pegs))
+    add('bathtub', 'square', *shell(0, tub), rim, tap, *pegs, solid=(*plates(0, tub), rim, tap, *pegs), soft=True)
     pipe = bend([(1.75, 14.25), (1.75, 1.75), (9.25, 1.75), (9.25, 4)], [0, 2, 2, 0])
     rose = dome(9.25, 8.5, 4.75, .25)
     jets = [('L', i, 0, [(9.25+k, 10.75), (9.25+1.35*k, 14.25)]) for i, k in ((1, -3), (2, 0), (3, 3))]

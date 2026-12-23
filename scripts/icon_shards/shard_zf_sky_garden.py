@@ -49,7 +49,7 @@ def phase(add, name, lit, east):
 def earth(add, name, *lands):
     """Land is a mass that runs half a unit under the rim. In the solid it is cut out, and the rim goes on round it."""
     seen = lambda r: [ease(common(land, disc(8, 8, r)), .25) for land in lands]
-    add(name, 'disc', *shell(0, BALL), *steady(0, *seen(6.5)), pivots=[(8, 8)], solid=plates(0, cut(BALL, sum(seen(5.5), []))))
+    add(name, 'disc', *shell(0, BALL), *steady(0, *seen(6.5)), pivots=[(8, 8)], solid=plates(0, cut(BALL, sum(seen(5.5), []))), soft=True)
 
 
 def moons(add):

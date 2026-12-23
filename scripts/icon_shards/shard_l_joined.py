@@ -27,14 +27,14 @@ def food(add):
     crown = poly([(8, 6.5), (5.5, 5.25), (4, 1.25), (6.5, 2.75), (8, .75), (9.5, 2.75), (12, 1.25), (10.5, 5.25)], [.5, .75, .5, .5, .5, .5, .5, .75])
     net = [('G', 0, 0, [(4.5, 12.5), (11.5, 7.5)]), ('G', 0, 0, [(11.5, 12.5), (4.5, 7.5)])]
     add('pineapple', 'upright', *shell(0, pine), *net, *plates(1, crown), pivots=[(8, 15), (8, 6)],
-        solid=(*plates(0, *[p for q in behind(pine, crown) for p in engraved(q, *net)]), *plates(1, crown)))
+        solid=(*plates(0, *[p for q in behind(pine, crown) for p in engraved(q, *net)]), *plates(1, crown)), soft=True)
     slab = box(3, 1, 13, 15, 1.5)
     cuts = [('G', 0, 0, [(8, 2), (8, 14)]), *[('G', 0, 0, [(4, y), (12, y)]) for y in (6, 10)]]
     add('chocolate', 'upright', *shell(0, slab), *cuts, solid=plates(0, *apart(ease(cut(slab, bar((8, 0), (8, 16)), bar((0, 5.75), (16, 5.75)), bar((0, 10.25), (16, 10.25)))))))
     berry, pits = round_((8, 12, 3), (5.25, 7, 3.75), (10.75, 7, 3.75)), [disc(5.75, 7.75, .75), disc(10.25, 7.75, .75), disc(8, 10.75, .75)]
     calyx = pen((8, 4), (8, 1.75), part=1), bend([(4.75, 1.75), (8, 4), (11.25, 1.75)], [0, 1, 0], 1)
     add('strawberry', 'upright', *shell(0, berry), *plates(0, *pits), *calyx, pivots=[(8, 15), (8, 4)],
-        solid= (*plates(0, cut(berry, *pits)), *calyx))
+        solid= (*plates(0, cut(berry, *pits)), *calyx), soft=True)
     tufts, trunk = cloud((4.25, 6.25, 3.25), (8, 4.5, 3.5), (11.75, 6.25, 3.25), nick=.25), bend([(5.4, 9), (6.5, 11.5), (6.5, 14.25), (9.5, 14.25), (9.5, 11.5), (10.6, 9)], [0, .5, .25, .25, .5, 0])
     # The trunk is a line that ends in the wall of the head: closed, its upper wall lay on that one and parted from it with the pen.
     add('broccoli', 'square', *shell(0, tufts), trunk, solid=plates(0, tufts, box(5.75, 10.5, 10.25, 15, [.25, .25, 1, 1])))
@@ -224,7 +224,7 @@ def town(add):
     add('cooling-tower', 'upright', *shell(0, silo), *steam, pivots=[(8, 15), (5.9, 6.5), (9.9, 6.5)], solid=(*plates(0, silo), *steam))
     basin = box(1.25, 9.25, 14.75, 14.75, [.5, .5, 3.75, 3.75])
     jets = [curve(1, line((8, 9.75), (8, 4.25)), circle_arc(8+s*2.75, 4.25, 2.75, a, b), line((8+s*5.5, 4.25), (8+s*5.5, 5.75))) for s, a, b in ((-1, 0, -180), (1, 180, 360))]  # up, over to its side, and down
-    add('fountain', 'square', *shell(0, basin), *jets, pivots=[(8, 13.5), (8, 10)], solid=(*plates(0, basin), *jets))
+    add('fountain', 'square', *shell(0, basin), *jets, pivots=[(8, 13.5), (8, 10)], solid=(*plates(0, basin), *jets), soft=True)
     # No stays: the wedges between them and the jib close up at 12 px.
     mast, jib = [pen((6, 1.75), (6, 14.25)), pen((3.25, 14.25), (8.75, 14.25))], curve(0, line((1.75, 4), (14.25, 4)))
     # The weight at its short end is a line shut on itself, so that it is as wide as the end of the jib at every pen.
@@ -385,7 +385,7 @@ def things(add):
     beam = [pen((3.75, 3.75), (12.25, 3.75), part=1), *pans]
     add('scale', 'square', pen((8, 1.75), (8, 14.25)), pen((4.75, 14.25), (11.25, 14.25)), *beam, pivots=[(8, 14), (8, 3.75), (3.75, 3.75), (12.25, 3.75)])
     cone, peg = round_((3.75, 7, 2.5), (12.25, 7, 2.5), (8, 14.25, .75)), pen((8, 1.75), (8, 5))
-    add('spinning-top', 'upright', *shell(0, cone), peg, pen((3.25, 9.25), (12.75, 9.25)), pivots=[(8, 15)], solid=(*plates(0, *apart(ease(cut(cone, bar((0, 9), (16, 9))), .25))), peg))
+    add('spinning-top', 'upright', *shell(0, cone), peg, pen((3.25, 9.25), (12.75, 9.25)), pivots=[(8, 15)], solid=(*plates(0, *apart(ease(cut(cone, bar((0, 9), (16, 9))), .25))), peg), soft=True)
     # Pipe and bell are one line: it leaves the pipe on its tangent, goes round the rim and comes back.
     y, up = 6.75, 1.5+sqrt(6.25**2-5.75**2)
     bell = lambda out: [(7.5, y-5.25, out-5.25), (13.25, up, 1+out), (13.25, 2*y-up, 1+out), (7.5, y+5.25, out-5.25)]

@@ -122,7 +122,7 @@ def play(add):
     marked(add, 'whistle', 'square', ease(join(disc(5.75, 9.25, 4.75), poly([(5.75, 4.5), (15, 4.5), (15, 8.75), (9.5, 8.75), (8, 9.25)], [0, .5, .5, 0, 0])), .75), disc(5.75, 9.25, 1.75))
     stem = poly([(7.25, 6), (8.75, 6), (10.75, 15), (5.25, 15)], 0)
     leaf_, foot = round_((8, 1.5, .5), (11.25, 8.5, 3), (4.75, 8.5, 3)), poly([(7.25, 10.75), (8.75, 10.75), (10.75, 15), (5.25, 15)], .25)
-    add('spade', 'upright', *shell(0, leaf_), *plates(0, foot), solid=plates(0, ease(join(leaf_, stem), .5)))
+    add('spade', 'upright', *shell(0, leaf_), *plates(0, foot), solid=plates(0, ease(join(leaf_, stem), .5)), soft=True)
     bag, knot, string = round_((8, 5.75, 4.75), (8, 7.25, 4.25)), poly([(7.25, 10.75), (8.75, 10.75), (10, 13.25), (6, 13.25)], [.25, .25, .5, .5]), pen((8, 12.5), (8, 14.25), part=1)
     add('balloon', 'upright', *shell(0, bag), *plates(0, knot, arc(8, 5.75, 1.5, 180, 270)), string, pivots=[(8, 14.25)], solid=(*plates(0, ease(join(cut(bag, arc(8, 5.75, 2.5, 190, 265)), knot), .25)), string))
 

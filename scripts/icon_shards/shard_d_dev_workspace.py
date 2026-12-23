@@ -220,7 +220,7 @@ def draw(add):
     # two halves meet there end to end, so the point is as thick as the line.
     half = joined(G.circle_arc(5.75, 3.75, 2, 270, 180), G.circle_arc(1.75, 6, 2, 0, 90), closed=False)
     add('braces', 'tray', *[('U', part, 0, [(8 + s * (8 - x), 8 + t * (8 - y)) for x, y in half])
-                            for part, s in ((0, -1), (1, 1)) for t in (-1, 1)])
+                            for part, s in ((0, -1), (1, 1)) for t in (-1, 1)], soft=True)
     add('variable', 'tray',
         ('E', 0, 0, [(8, 8), (7, 7), (0.75 * pi, 0.5 * pi)]),
         ('E', 1, 0, [(8, 8), (7, 7), (-0.25 * pi, 0.5 * pi)]),

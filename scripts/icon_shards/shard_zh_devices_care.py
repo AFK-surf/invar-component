@@ -165,7 +165,7 @@ def safe(add):
     build = chain(line((2.75, 14.25), (2.75, 11.25)), circle_arc(6.75, 11.25, 4, 180, 270), line((6.75, 7.25), (9.25, 7.25)),
                   circle_arc(9.25, 11.25, 4, 270, 360), line((13.25, 11.25), (13.25, 14.25)))
     add('seatbelt', 'upright', head, ('F', 0, 0, build), pen((4.5, 8.25), (10.25, 14.25), part=1), pivots=[(8, 8), (4.5, 8.25)],
-        solid=(head, ('F', 0, 0, build), ('G', 1, 0, [(2.75, 6.42), (12.5, 16.6)])))
+        solid=(head, ('F', 0, 0, build), ('G', 1, 0, [(2.75, 6.42), (12.5, 16.6)])), soft=True)
     # A child is a large head over a body no higher than that, and its lock stands on the same ground. `user-lock` is the grown one behind its
     # lock. The arms are held out: hanging, they ran into the legs at 12 px, and higher up it was someone who cheers.
     kid = (bead(4.5, 4.75, 2.75), bend([(1.75, 9.5), (4.5, 10), (7.25, 9.5)], [0, 4, 0]), pen((4.5, 10), (4.5, 12)),

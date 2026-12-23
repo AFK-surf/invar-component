@@ -90,7 +90,8 @@ add('sushi', 'square', *plates(0, cut(roll, rice)), *plates(1, oval(8, 6, 2, 3, 
 `add(name, family, *parts, pivots=, solid=, hidden=)`. Every part carries the number of the piece it moves
 with. `solid=` is the filled drawing; without it the shells are filled and the `G` and `Q` lines are carved out of them.
 `hidden=` names parts that are only there while the icon moves. `dark=True` is a thing that is a plate in the outline too, such as
-sunglasses: its `G` and `Q` lines are cut out of it in both looks.
+sunglasses: its `G` and `Q` lines are cut out of it in both looks. `soft=True` is a thing whose rounds are what it is, such as a
+brace, a kettle, a shoulder or the bow of a gift: the corner setting leaves them round.
 
 `bar`, `arc`, `ribbon` and `ring` are lines. The same line is 1.5 wide where `plates` inks it and 1 wide where `cut` takes it
 out of a body. Give no width: a width in a call is a second weight.
@@ -293,6 +294,7 @@ And what blind readers found in the components, where an icon stands beside word
 | The marks of a state end in two needles | half a disc, excused by name in `CORNERS` | `ease` by half a unit; a name is excused only for a corner that is meant |
 | An animal is a dark knot | a solid head, front legs and body meet in one place | the head as an arch on the shell, legs that spread as they go out. Without the head, and with feelers, it was a tick |
 | A plus, a tick or an arrow head beside a wall goes lopsided under a thin or a heavy pen | in a sign of open lines, those near the edge moved with the pen and the others stood | `lines_alone`: the generator lets the whole sign go as one; the test "a sign of lines keeps its shape at every pen" |
+| A kettle is a box and braces are brackets with square joins, or a frame keeps its rounds | the round was taken for a corner, or the corner for a round | look at R0Sharp in both looks. A whole kind of shape: `icon_corners.py`, never by name. One thing: `soft=True` in its shard |
 | Leaning lines shrink with sharp corners | square ends were measured against the family's keyline | `invar_draw`; the test "square ends leave a drawing its size" |
 
 ## 7 Icons in the interface

@@ -10,6 +10,7 @@ from pathlib import Path
 import json
 import icon_catalog
 from gen_desktop_icons import read_map
+from icon_corners import corners
 from icon_draw import FIT
 from icon_geom import clockwise_shell
 from icon_place import held, placed, standing
@@ -149,6 +150,9 @@ CATALOG, GROUPS = icon_catalog.read(icon_catalog.LIST.read_text())
 # The records stand in the order of the list, whatever file a drawing is kept in.
 MASTER_ORDER = tuple(i.name for i in CATALOG)
 PAIRS = {i.name for i in CATALOG if i.solid}
+GROUP = {i.name: i.group for i in CATALOG}
+# What lives has no corners, only points that are tighter than a pen.
+SOFT = {'Nature', 'Faces'}
 # The low digit selects geometry. The next selects the paint operation.
 PRIMITIVES = ("Poly", "Cubic", "Arc", "Circle", "Cut")
 ROLES = ("shell", "rail", "symbol", "spot", "rim", "axis", "strike", "break", "ring", "inset-mark", "inset-dot", "open-outline-closed-fill")
@@ -187,9 +191,10 @@ def masters():
     return {name: dict(g) for name,g in _drawn().items()}
 
 
-def drawing(name, family, *parts, pivots=(), dx=0, hidden=(), solid=(), seated=True, dark=False):
+def drawing(name, family, *parts, pivots=(), dx=0, hidden=(), solid=(), seated=True, dark=False, soft=False):
     """What a call of `add` in a shard comes to: the lines end in the walls they meet, and an object is on its seat.
-    What is `dark` is a plate in the outline too, and what is cut out of it is cut out of both."""
+    What is `dark` is a plate in the outline too, and what is cut out of it is cut out of both.
+    What is `soft`, as a bow or a string, has no corners that the setting could make hard (`icon_corners`)."""
     if not parts or family not in FRAMES:
         raise ValueError(name)
     # `solid` replaces the parts when the icon is filled. A closed Q in it
@@ -208,7 +213,7 @@ def drawing(name, family, *parts, pivots=(), dx=0, hidden=(), solid=(), seated=T
     # A sign of lines alone is fitted to the size of its frame; an object keeps the size it is drawn at.
     assert not (seated and fitted(family) and all(k in "LSEUT" for k,*_ in parts+solid)), f"{name}: draw it in a square frame"
     assert not dark or not solid and all(k in "PGQ" for k,*_ in parts), name
-    g = dict(family=family, parts=parts, pivots=pivots, dx=dx, hidden=hidden, solid=solid, dark=dark)
+    g = dict(family=family, parts=parts, pivots=pivots, dx=dx, hidden=hidden, solid=solid, dark=dark, soft=soft)
     g['solid'] = owned(g)
     return placed(g) if seated else g
 
@@ -339,8 +344,11 @@ def compile_library():
         for x,y in pivots:
             blob+=coord(x+2)+coord(y+2)    # it may lie outside: what the wind brings comes from there
         rows=[(g['parts'],bool(g['solid']),run) for run in g['parts']]+[(g['solid'],2,run) for run in g['solid']]
+        looks=[[(k,part,side,clockwise_shell(pts) if k in 'VP' else pts) for k,part,side,pts in look] for look in (g['parts'],g['solid'])]
+        soft=g['soft'] or GROUP[name] in SOFT
+        bends=[*corners(looks[0],looks[1],soft),*corners(looks[1],looks[0],soft)]
         alone={when: lines_alone(runs) for runs,when in ((g['parts'],bool(g['solid'])),(g['solid'],2))}
-        for siblings,when,(kind,part,side,pts) in rows:
+        for (siblings,when,(kind,part,side,pts)),bent in zip(rows,bends):
             if alone[when]:    # every line of such a sign keeps to the box by one rule, wherever it lies
                 kind={'S':'L','U':'T'}.get(kind,kind)
             primitive,role=KINDS[kind]
@@ -367,10 +375,12 @@ def compile_library():
                     blob+=coord(x+2)+coord(y+2)
                 else:
                     blob+=coord(x)+coord(y)
+            if primitive=='Cubic':
+                blob+=one(len(bent))+''.join(one(v) for corner in bent for v in corner)
     index=''
     for n in lookup:
         v=0 if n not in keys else 1+offsets[n.removesuffix('-filled')]
-        index+=one(v//7921)+word(v%7921)+one(int(n.endswith('-filled')))
+        index+=one(v//7921%89)+word(v%7921)+one(int(n.endswith('-filled'))+v//(7921*89)*2)
     return keys,extra,lookup,index,blob
 
 def source():

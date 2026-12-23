@@ -351,14 +351,12 @@ def draw(add):
         ('K', 2, 0, [(11.5, 4.25), (1.75, 0)]),
         ('T', 0, 0, geo.chain(geo.circle_arc(10.5, 12, 3.75, -72, 0), geo.line((14.25, 12), (14.25, 13.5)))),
         solid=(*person(5.75, 2.25, 1.75, 9.75, base=13.5, legs=1, nod=1), ('K', 2, 0, [(11.5, 4.25), (1.75, 0)]),
-               *plates(0, ease(cut(_bust(10.5, 12, 4.5, 14.25), grow(_bust(5.75, 12.5, 4.75, 18))), .75))),
-    )
+               *plates(0, ease(cut(_bust(10.5, 12, 4.5, 14.25), grow(_bust(5.75, 12.5, 4.75, 18))), .75))), soft=True)
     # The letter is a bowl and a straight stem on its side. The stem turns in a half circle and runs on as the ring round it.
     add('at-sign', 'disc',
         ('U', 0, 0, geo.circle_arc(8, 8, 3, 0, 360)),
         ('U', 0, 0, geo.chain(geo.line((11, 5), (11, 8.75)), geo.circle_arc(12.75, 8.75, 1.75, 180, 0), geo.line((14.5, 8.75), (14.5, 8)),
-                              geo.circle_arc(8, 8, 6.5, 0, -304))),
-    )
+                              geo.circle_arc(8, 8, 6.5, 0, -304))), soft=True)
     add('chat', 'tray', BUBBLE_SHELL, pivots=[(1.6, 14.4)])
     add('message-square', 'tray',
         # Two equal flanks at 45 degrees: a tail nearer to the corner left a hump between the two.
