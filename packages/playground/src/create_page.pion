@@ -6,6 +6,8 @@
 
 import "desktop_tokens"
 import "desktop_ui"
+import "mobile_tokens"
+import "mobile_ui"
 import "signals"
 import "ui"
 import "view"
@@ -46,6 +48,9 @@ pub struct CreateSt {
   pub copied_n : signals::Signal[Int]
   ///| Shuffles so far: each one's draw seeded anew.
   shuffles : signals::Ref[Int]
+  ///| Native mobile sheets (`!wide`): axis option `SelectSheet` and Open Preset / Get Code `Sheet`.
+  pub axis_sheet : mobile_ui::SheetHost
+  pub dialog_sheet : mobile_ui::SheetHost
 }
 
 ///| A fresh workbench at the default suite.
@@ -60,6 +65,8 @@ pub fn CreateSt::new() -> CreateSt {
     copied: signals::signal(""),
     copied_n: signals::signal(0),
     shuffles: ui::ref_new(0),
+    axis_sheet: mobile_ui::SheetHost::new(),
+    dialog_sheet: mobile_ui::SheetHost::new(),
   }
   // (the suite and its locks: read by every card of the dock, low in frequency, broadcasts by design)
   c.hist.set_broadcast(true)
@@ -230,16 +237,14 @@ pub let dock_w : Double = 272.0
 ///|
 pub let dock_menu_gap : Double = 18.0
 
-///| At or under this width the dock lies over the canvas's top rather than beside it.
-let create_narrow_at : Double = 760.0
-
-///| The workbench in `b`, its sides `g` in: the dock and the canvas side by side (one above the other on a phone).
+///| The workbench in `b`, its sides `g` in: the dock and the canvas side by side on desktop (`wide`), or the native
+///| mobile workbench above the live suite preview on phones (`!wide`).
 pub fn create_page(b : view::View, st : St, g : Double) -> Unit {
   let _ = b.box(fn(page : view::View) {
     let _ = page.fill()
-    page.pick(fn() { page.window_w() > create_narrow_at && g >= gutter }, fn(p, side_by_side) {
+    page.pick(fn() { wide(page) }, fn(p, is_wide) {
       let _ = p.fill()
-      if side_by_side {
+      if is_wide {
         let _ = p.box(fn(row : view::View) {
           let _ = row
           .fill()
@@ -248,7 +253,7 @@ pub fn create_page(b : view::View, st : St, g : Double) -> Unit {
           .padding(view::Live::Is((g, 16.0, g, 24.0)))
           let _ = row.box(fn(d : view::View) {
             let _ = d.width(view::Live::Is(Some(dock_w))).shrink(view::Live::Is(0.0)).min_height(view::Live::Is(Some(0.0)))
-            create_dock(d, st, fills=true)
+            create_dock(d, st)
           })
           let _ = row.box(fn(c : view::View) {
             let _ = c.fill()
@@ -257,10 +262,14 @@ pub fn create_page(b : view::View, st : St, g : Double) -> Unit {
         })
       } else {
         let _ = p.scroll_box(fn(sc : view::View) {
-          let _ = sc.fill().padding(view::Live::Is((g, 16.0, g, 24.0))).gap(view::Live::Is(12.0))
-          create_dock(sc, st, fills=false)
-          let _ = sc.box(fn(c : view::View) {
-            create_canvas(c, st, scrolls=false)
+          let _ = sc.fill()
+          site_mobile_env(sc, st)
+          let _ = mobile_ui::PageInset(sc, side=mobile_ui::InsetSide::WellInset, above=12.0, below=24.0, children=fn(inset) {
+            let _ = inset.gap(view::Live::Is(mobile_tokens::sp_16))
+            create_dock_mobile(inset, st)
+            let _ = inset.box(fn(c : view::View) {
+              create_canvas(c, st, scrolls=false)
+            })
           })
         })
       }
@@ -343,54 +352,277 @@ fn create_canvas(c : view::View, st : St, scrolls~ : Bool) -> Unit {
 
 ///| Over the canvas: what it shows the suite on (a segmented switch), then undo and redo.
 fn canvas_bar(parent : view::View, st : St) -> Unit {
-  let _ = hrow(parent, 8.0, fn(bar) {
-    // (on a narrow canvas the switch says its glyphs alone, so it and Undo and Redo always fit)
-    let bar_w = signals::signal(0.0)
-    let _ = bar.on_layout(fn(_x, _y, w, _h) { bar_w.set(w) })
-    let worded = fn() { bar_w.get() <= 0.0 || bar_w.get() >= canvas_bar_worded }
-    bar.pick(worded, fn(slot, words) {
-      site_segmented(slot, st, ("Preview", "预览"), [("layout-grid", "Preview", "预览"), ("sliders", "Components", "组件")], fn() {
-        match st.create.preview.get() {
-          CreatePreview::Bento => 0
-          CreatePreview::Parts => 1
+  parent.pick(fn() { wide(parent) }, fn(slot, is_wide) {
+    if is_wide {
+      let _ = hrow(slot, 8.0, fn(bar) {
+        // (on a narrow canvas the switch says its glyphs alone, so it and Undo and Redo always fit)
+        let bar_w = signals::signal(0.0)
+        let _ = bar.on_layout(fn(_x, _y, w, _h) { bar_w.set(w) })
+        let worded = fn() { bar_w.get() <= 0.0 || bar_w.get() >= canvas_bar_worded }
+        bar.pick(worded, fn(seg_slot, words) {
+          site_segmented(seg_slot, st, ("Preview", "预览"), [("layout-grid", "Preview", "预览"), ("sliders", "Components", "组件")], fn() {
+            match st.create.preview.get() {
+              CreatePreview::Bento => 0
+              CreatePreview::Parts => 1
+            }
+          }, fn(i) { st.create.preview.set(if i == 0 { CreatePreview::Bento } else { CreatePreview::Parts }) }, words~)
+        }, at_once=true, contents=true)
+        spring(bar)
+        let h = fn() { st.create.hist.get() }
+        let step = fn(icon : String, en : String, zh : String, can : () -> Bool, act : CreateAct) {
+          let _ = desktop_ui::IconButton(bar, icon~, label=fn() { st.tr(en, zh) }, on_press=fn() { st.create_act(act) }, kind=desktop_ui::IconButtonKind::Floating, shape=desktop_ui::IconButtonShape::Round, disabled=fn() { !can() })
         }
-      }, fn(i) { st.create.preview.set(if i == 0 { CreatePreview::Bento } else { CreatePreview::Parts }) }, words~)
-    }, at_once=true, contents=true)
-    spring(bar)
-    let h = fn() { st.create.hist.get() }
-    let step = fn(icon : String, en : String, zh : String, can : () -> Bool, act : CreateAct) {
-      let _ = desktop_ui::IconButton(bar, icon~, label=fn() { st.tr(en, zh) }, on_press=fn() { st.create_act(act) }, kind=desktop_ui::IconButtonKind::Floating, shape=desktop_ui::IconButtonShape::Round, disabled=fn() { !can() })
+        step("undo", "Undo", "撤销", fn() { h().can_undo() }, CreateAct::Undo)
+        step("redo", "Redo", "重做", fn() { h().can_redo() }, CreateAct::Redo)
+      })
+    } else {
+      site_mobile_env(slot, st)
+      let _ = slot.box(fn(bar : view::View) {
+        let _ = bar.row(view::Live::Is(true)).wraps(view::Live::Is(Some(mobile_tokens::sp_8))).gap(view::Live::Is(mobile_tokens::sp_8)).lines_up(view::Live::Is(Some(view::Along::Middle)))
+        let _ = mobile_ui::Segmented(
+          bar,
+          labels=fn() { [st.tr("Preview", "预览"), st.tr("Components", "组件")] },
+          selected=fn() {
+            match st.create.preview.get() {
+              CreatePreview::Bento => 0
+              CreatePreview::Parts => 1
+            }
+          },
+          on_select=fn(i) { st.create.preview.set(if i == 0 { CreatePreview::Bento } else { CreatePreview::Parts }) },
+          label=fn() { st.tr("Preview", "预览") },
+          size=mobile_ui::SegmentedSize::Compact,
+        )
+        spring(bar)
+        let h = fn() { st.create.hist.get() }
+        let _ = bar.box(fn(pair : view::View) {
+          let _ = pair.row(view::Live::Is(true)).gap(view::Live::Is(mobile_tokens::sp_8)).shrink(view::Live::Is(0.0))
+          let _ = mobile_ui::IconButton(
+            pair,
+            icon="undo",
+            label=fn() { st.tr("Undo preview", "撤销预览") },
+            on_press=fn() { st.create_act(CreateAct::Undo) },
+            kind=mobile_ui::IconButtonKind::Quiet,
+            tier=mobile_ui::RoundTier::Regular,
+            disabled=fn() { !h().can_undo() },
+          )
+          let _ = mobile_ui::IconButton(
+            pair,
+            icon="redo",
+            label=fn() { st.tr("Redo preview", "重做预览") },
+            on_press=fn() { st.create_act(CreateAct::Redo) },
+            kind=mobile_ui::IconButtonKind::Quiet,
+            tier=mobile_ui::RoundTier::Regular,
+            disabled=fn() { !h().can_redo() },
+          )
+        })
+      })
     }
-    step("undo", "Undo", "撤销", fn() { h().can_undo() }, CreateAct::Undo)
-    step("redo", "Redo", "重做", fn() { h().can_redo() }, CreateAct::Redo)
-  })
+  }, at_once=true, contents=true)
 }
 
 ///| How wide the canvas's bar must be for its switch to say its words: its two words, Undo and Redo at 1.3× in the
 ///| longest language, with room.
 let canvas_bar_worded : Double = 560.0
 
-///| The workbench's dialogs over the window, Open Preset and Get Code (`desktop_ui::Dialog`): up as `CreateSt::dialog`
-///| says, and telling it as one closes itself; the focus back to what opened it.
+///| The workbench's dialogs over the window: `desktop_ui::Dialog` on desktop (`wide`), native `mobile_ui::Sheet` on
+///| phones (`!wide`), synchronized both ways with `CreateSt::dialog` via `presence() > 0.5`.
 pub fn create_dialogs(root : view::View, st : St) -> Unit {
-  let _ = root.box(fn(at : view::View) {
-    let _ = at.over(view::Live::Is(true)).points(view::Live::Is(false))
-    site_env(at, st)
-    let host = desktop_ui::DialogHost::new()
-    // (⌘K over a dialog: the palette in its place, as over the page)
-    let _ = desktop_ui::Dialog(at, host~, on_key=fn(k) { shell_palette_key(st, k) })
-    at.reacts(fn() { st.create.dialog.get() }, fn(which) {
-      match which {
-        CreateDialog::NoDialog => if host.is_open() { host.close() }
-        CreateDialog::OpenPresetDialog => preset_dialog(host, st)
-        CreateDialog::CodeDialog => code_dialog(host, st)
+  root.pick(fn() { wide(root) }, fn(slot, is_wide) {
+    let _ = slot.box(fn(at : view::View) {
+      let _ = at.over(view::Live::Is(true)).points(view::Live::Is(false))
+      if is_wide {
+        site_env(at, st)
+        let host = desktop_ui::DialogHost::new()
+        // (⌘K over a dialog: the palette in its place, as over the page)
+        let _ = desktop_ui::Dialog(at, host~, on_key=fn(k) { shell_palette_key(st, k) })
+        at.reacts(fn() { st.create.dialog.get() }, fn(which) {
+          match which {
+            CreateDialog::NoDialog => if host.is_open() { host.close() }
+            CreateDialog::OpenPresetDialog => preset_dialog(host, st)
+            CreateDialog::CodeDialog => code_dialog(host, st)
+          }
+        })
+        at.reacts(fn() { host.is_open() }, fn(up) {
+          if !up && signals::untracked(fn() { st.create.dialog.get() }) != CreateDialog::NoDialog {
+            st.create.dialog.set(CreateDialog::NoDialog)
+          }
+        }, at_start=false)
+      } else {
+        site_mobile_env(at, st)
+        let shown = signals::signal(CreateDialog::NoDialog)
+        let _ = mobile_ui::Sheet(
+          at,
+          host=st.create.dialog_sheet,
+          detents=[mobile_ui::Detent::Large],
+          head=fn(hd) {
+            let _ = mobile_ui::SheetHead(
+              hd,
+              title=fn() {
+                match shown.get() {
+                  CreateDialog::OpenPresetDialog => st.tr("Open Preset", "打开预设")
+                  CreateDialog::CodeDialog => st.tr("Get Code", "获取代码")
+                  CreateDialog::NoDialog => ""
+                }
+              },
+              on_close=fn() { st.create.dialog.set(CreateDialog::NoDialog) },
+            )
+            hd.show(fn() { shown.get() == CreateDialog::CodeDialog }, fn(bar) {
+              let _ = mobile_ui::PageInset(bar, side=mobile_ui::InsetSide::SheetSide, below=mobile_tokens::sp_8, children=fn(inner) {
+                let _ = inner
+                .row(view::Live::Is(true))
+                .lines_up(view::Live::Is(Some(view::Along::Middle)))
+                .gap(view::Live::Is(mobile_tokens::sp_8))
+                let _ = mobile_ui::Footnote(
+                  inner,
+                  text=fn() { "--preset " + st.create.suite().encode() },
+                  ink=mobile_ui::Ink::Secondary,
+                  lines=mobile_ui::Lines::One,
+                  mono=true,
+                )
+                spring(inner)
+                let copied = copied_of(inner, st, "code")
+                let _ = mobile_ui::IconButton(
+                  inner,
+                  label=fn() { if copied() { st.tr("Copied", "已复制") } else { st.tr("Copy", "复制") } },
+                  on_press=fn() {
+                    let snippet = signals::untracked(fn() { suite_code_snippet_full(st.create.suite(), st.create.extra()) })
+                    st.create_copy("code", snippet)
+                    mobile_tokens::haptic_confirm()
+                    st.say(signals::untracked(fn() { st.tr("Copied", "已复制") }))
+                  },
+                  turn=mobile_ui::IconTurn::CopyCheck(copied),
+                  kind=mobile_ui::IconButtonKind::Quiet,
+                  tier=mobile_ui::RoundTier::Compact,
+                )
+              })
+              let _ = mobile_ui::Separator(bar)
+            }, at_once=true, contents=true)
+          },
+          content=fn(c) {
+            c.pick(fn() { shown.get() }, fn(body, which) {
+              match which {
+                CreateDialog::OpenPresetDialog => create_preset_sheet_body(body, st)
+                CreateDialog::CodeDialog => create_code_sheet_body(body, st)
+                CreateDialog::NoDialog => ()
+              }
+            }, at_once=true, contents=true)
+          },
+        )
+        at.reacts(fn() { st.create.dialog.get() }, fn(which) {
+          match which {
+            CreateDialog::NoDialog =>
+            if signals::untracked(fn() { st.create.dialog_sheet.presence() > 0.5 }) {
+              st.create.dialog_sheet.close()
+            }
+            _ => {
+              shown.set(which)
+              if signals::untracked(fn() { st.create.dialog_sheet.presence() <= 0.5 }) {
+                st.create.dialog_sheet.open(detent=mobile_ui::Detent::Large)
+              }
+            }
+          }
+        })
+        at.reacts(fn() { st.create.dialog_sheet.presence() > 0.5 }, fn(up) {
+          if !up && signals::untracked(fn() { st.create.dialog.get() }) != CreateDialog::NoDialog {
+            st.create.dialog.set(CreateDialog::NoDialog)
+          }
+        }, at_start=false)
       }
     })
-    at.reacts(fn() { host.is_open() }, fn(up) {
-      if !up && signals::untracked(fn() { st.create.dialog.get() }) != CreateDialog::NoDialog {
-        st.create.dialog.set(CreateDialog::NoDialog)
-      }
-    }, at_start=false)
+  }, at_once=true, contents=true)
+}
+
+///| Native mobile Open Preset sheet body (`!wide`).
+fn create_preset_sheet_body(c : view::View, st : St) -> Unit {
+  let field = ui::Field::new()
+  let read = signals::computed(fn(_p) { suite_of_code(field.text()) })
+  let blank = fn() -> Bool { field.text().trim(" \t\n\r") == "" }
+  c.reacts(fn() { field.text() }, fn(s) {
+    match suite_of_code(s) {
+      Some(x) => st.create_commit(signals::untracked(fn() { st.create.hist.get() }).push(suite_desktop(x)))
+      None => ()
+    }
+  }, at_start=false)
+  let _ = mobile_ui::PageInset(c, side=mobile_ui::InsetSide::SheetSide, children=fn(inner) {
+    let _ = inner.gap(view::Live::Is(mobile_tokens::sp_12))
+    let _ = mobile_ui::Footnote(inner, text=fn() { st.tr("Paste a preset code to load its suite.", "粘贴预设码，即刻还原整套风格。") }, ink=mobile_ui::Ink::Secondary, lines=mobile_ui::Lines::Wrap)
+    let _ = mobile_ui::TextField(
+      inner,
+      field~,
+      placeholder=fn() { suite_default().encode() },
+      label=fn() { st.tr("Preset code", "预设码") },
+      on_submit=fn() {
+        if suite_of_code(signals::untracked(fn() { field.text() })) is Some(_) {
+          st.create.dialog.set(CreateDialog::NoDialog)
+        }
+      },
+      error=fn() {
+        if !blank() && read.get() is None {
+          Some(st.tr("Not a preset code.", "不是有效的预设码。"))
+        } else {
+          None
+        }
+      },
+    )
+    let _ = mobile_ui::Footnote(
+      inner,
+      text=fn() {
+        match read.get() {
+          Some(s) => suite_summary(s)
+          None => st.tr("A code is seven characters, as shown in the preset.", "预设码共 7 位，粘贴后即刻生效。")
+        }
+      },
+      ink=mobile_ui::Ink::Secondary,
+      lines=mobile_ui::Lines::Wrap,
+    )
+    let _ = mobile_ui::Button(
+      inner,
+      label=fn() { st.tr("Done", "完成") },
+      on_press=fn() { st.create.dialog.set(CreateDialog::NoDialog) },
+      kind=mobile_ui::ButtonKind::Ink,
+      size=mobile_ui::ButtonSize::L,
+      fill=true,
+    )
+  })
+}
+
+///| Native mobile Get Code sheet body (`!wide`). The Sheet itself is the sole vertical scroller; the `--preset` + Copy
+///| bar is pinned in the Sheet's `head` above the scrolling body, while long code lines scroll horizontally inside the
+///| `Surface(Well)` card.
+fn create_code_sheet_body(c : view::View, st : St) -> Unit {
+  let code = signals::computed(fn(_p) { suite_code_snippet_full(st.create.suite(), st.create.extra()) })
+  let _ = mobile_ui::PageInset(c, side=mobile_ui::InsetSide::SheetSide, above=mobile_tokens::sp_12, children=fn(inner) {
+    let _ = inner.gap(view::Live::Is(mobile_tokens::sp_12))
+    let _ = mobile_ui::Footnote(inner, text=fn() { st.tr("Add the dependency, then read the theme from the suite's code.", "添加依赖，再用预设码读取主题。") }, ink=mobile_ui::Ink::Secondary, lines=mobile_ui::Lines::Wrap)
+    let _ = mobile_ui::Surface(inner, kind=mobile_ui::SurfaceKind::Well, radius=mobile_ui::SurfaceRadius::R(mobile_tokens::r_m), clips=true, children=fn(card) {
+      let _ = ui::scroll_row(card, fill=false, bar=true, fn(row : view::View) {
+        let _ = row.box(fn(lines_box : view::View) {
+          let _ = lines_box
+          .padding(view::Live::Is((mobile_tokens::sp_12, mobile_tokens::sp_12, mobile_tokens::sp_12, mobile_tokens::sp_12)))
+          .gap(view::Live::Is(2.0))
+          .shrink(view::Live::Is(0.0))
+          lines_box.pick(fn() { code.get() }, fn(slot, raw) {
+            let sc = mobile_tokens::type_scale()
+            let look = view::WordsLook::of(12.0 * sc, line=18.0 * sc, wrap=false)
+            for ln in code_lines(raw, most=999) {
+              let _ = slot.box(fn(line_v : view::View) {
+                let _ = line_v
+                .shrink(view::Live::Is(0.0))
+                .words_runs(view::Live::By(fn() { line_runs(ln, st.p()) }), look=look)
+              })
+            }
+          }, at_once=true, contents=true)
+        })
+      })
+    })
+    let _ = mobile_ui::Button(
+      inner,
+      label=fn() { st.tr("Done", "完成") },
+      on_press=fn() { st.create.dialog.set(CreateDialog::NoDialog) },
+      kind=mobile_ui::ButtonKind::Ink,
+      size=mobile_ui::ButtonSize::L,
+      fill=true,
+    )
   })
 }
 
