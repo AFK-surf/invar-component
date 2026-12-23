@@ -23,7 +23,7 @@ copyright notice and license below.
 - **Copyright**:
   - `Copyright (c) 2026 Lucide Icons and Contributors`
   - `Copyright (c) 2013-present Cole Bemis` (for icons derived from Feather)
-- **Modifications**: Selected 221 semantic glyphs encoded into compact base-62 vector commands on a 24×24 grid, with
+- **Modifications**: Selected 236 semantic glyphs encoded into compact base-62 vector commands on a 24×24 grid, with
   30 `-filled` solid pairs derived from Lucide outlines and precomputed mathematical optical offsets.
 
 ```text
@@ -79,7 +79,7 @@ SOFTWARE.
 - **Source**: <https://tabler.io/icons> / <https://github.com/tabler/tabler-icons> (npm `@tabler/icons@3.60.0`)
 - **License**: MIT License
 - **Copyright**: `Copyright (c) 2020-2026 Paweł Kuna`
-- **Modifications**: Selected 221 outline and filled glyphs encoded into compact base-62 vector commands on a 24×24
+- **Modifications**: Selected 236 outline and filled glyphs encoded into compact base-62 vector commands on a 24×24
   grid (with `users-filled` derived from Tabler's `users` outline) and precomputed mathematical optical offsets.
 
 ```text
@@ -114,7 +114,7 @@ SOFTWARE.
 - **Source**: <https://phosphoricons.com/> / <https://github.com/phosphor-icons/core> (npm `@phosphor-icons/core@2.1.1`)
 - **License**: MIT License
 - **Copyright**: `Copyright (c) 2023 Phosphor Icons`
-- **Modifications**: Selected 221 regular and fill glyphs normalized from 256×256 to a 24×24 grid, encoded into compact
+- **Modifications**: Selected 236 regular and fill glyphs normalized from 256×256 to a 24×24 grid, encoded into compact
   base-62 vector commands, with precomputed mathematical optical offsets.
 
 ```text
@@ -149,7 +149,7 @@ SOFTWARE.
 - **Source**: <https://remixicon.com/> / <https://github.com/Remix-Design/RemixIcon> (npm `remixicon@4.8.0`)
 - **License**: Apache License, Version 2.0 (pinned to `4.8.0`, the final release under Apache-2.0)
 - **Copyright**: `Copyright (c) Remix Design`
-- **Modifications**: Selected 221 line and fill glyphs encoded into compact base-62 vector commands on a 24×24 grid,
+- **Modifications**: Selected 236 line and fill glyphs encoded into compact base-62 vector commands on a 24×24 grid,
   with precomputed mathematical optical offsets.
 
 ```text

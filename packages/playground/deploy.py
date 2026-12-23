@@ -30,6 +30,8 @@ EXPECTED = {
 # WOFF2, served beside the boot page so its words are set in the face the app's then are, at the app's tracking.
 FACE_WOFF2 = Path(__file__).resolve().parent.parent / 'desktop_tokens' / 'fonts' / 'InterVariable.woff2'
 PHOTOS_DIR = Path(__file__).resolve().parent / 'assets' / 'photos'
+# The demos' clip, its first frame and their sound.
+MEDIA_DIR = Path(__file__).resolve().parent / 'assets' / 'media'
 # The faces the home page sets its looks in (WOFF2, each asked for as its look is likely next).
 FACES_DIR = Path(__file__).resolve().parent / 'assets' / 'faces'
 # The #/create Liquid Glass wallpaper (fixed filename matching web.sh; already JPEG-compressed, no .gz/.br twins).
@@ -826,8 +828,8 @@ def prepare_release(root: Path, d: Path, keep_font_preload: bool = False) -> dic
         (d / f'InterVariable.{h12}.woff2').write_bytes(raw)
         manifest['face'] = {'u': f'./InterVariable.{h12}.woff2', 'b': len(raw), 'h': h12}
 
-    # The demos' photos and the looks' faces served beside the release (already compressed: no .gz/.br twins)
-    for src, kind in ((PHOTOS_DIR, '*.jpg'), (FACES_DIR, '*.woff2')):
+    # The demos' photos, clip and sound and the looks' faces served beside the release (already compressed: no .gz/.br twins)
+    for src, kind in ((PHOTOS_DIR, '*.jpg'), (MEDIA_DIR, '*.[jm][p4]*'), (FACES_DIR, '*.woff2')):
         if src.is_dir():
             out = d / src.name
             out.mkdir(parents=True, exist_ok=True)
@@ -1010,7 +1012,7 @@ def main() -> None:
         for name in EXPECTED:
             assert (src_dir / name).is_file(), f'missing {name} in {src_dir}'
             shutil.copy2(src_dir / name, d / name)
-        for name, kind in (('photos', '*.jpg'), ('faces', '*.woff2')):
+        for name, kind in (('photos', '*.jpg'), ('media', '*.[jm][p4]*'), ('faces', '*.woff2')):
             if (src_dir / name).is_dir():
                 (d / name).mkdir(parents=True, exist_ok=True)
                 for f in sorted((src_dir / name).glob(kind)):
