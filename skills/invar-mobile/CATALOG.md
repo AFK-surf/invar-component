@@ -114,6 +114,8 @@ What a screen shows: words, pictures, people, numbers and charts, messages and r
 
 How a screen is put together: surfaces and separators, rows, groups and lists.
 
+A disclosure or stacked menu chevron points its new way immediately. To animate those turns, opt in at the app root with `mobile_tokens::provide_icon_motion`.
+
 | Component | Call (required~; optional) | Use it for | Not for |
 |---|---|---|---|
 | **Disclosure Group** 展开分组<br>`disclosure_group.pion` | `DisclosureGroup(title~, open~, on_toggle~, children~; disabled)` | A few settings that belong with their screen, opened and closed in place. | Hierarchy: going deeper is a push. |
