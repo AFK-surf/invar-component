@@ -381,6 +381,10 @@ def crossed(one, two):
                for a,b in zip(one,one[1:]) for c,d in zip(two,two[1:]))
 
 
+# A line between points, whatever the pen does to its ends: it keeps to the edge of the box (`L`), to a fine grid (`G`), or stands (`S`).
+STRAIGHT = "LGS"
+
+
 def outline(op, pts):
     """Points on the outside of one run of ink."""
     if op in "CHDKO":
@@ -436,7 +440,8 @@ def hull(cloud):
 
 # Solids that are signs: as large as the chevron they stand for.
 # A caret and marks of print are as large as beside a word, and the square that stops a player as heavy as the triangle that starts it.
-SMALL = {"caret-down", "caret-right", "doc-quote", "quote-open", "stop"}
+# What runs round for as long as something is brought up to date turns within the box, its head too.
+SMALL = {"caret-down", "caret-right", "doc-quote", "quote-open", "stop", "status-updating"}
 
 
 def stature(name, drawing):
@@ -445,7 +450,7 @@ def stature(name, drawing):
     Signs (arrows, letters, levels) take the size of the sign beside them, and
     a frame drawn with fitted rails is measured on the render instead."""
     runs = drawing["parts"]
-    if name in SMALL or any(op not in "BVPCKLGUQ" for op,*_ in runs) or all(op in "LGK" for op,*_ in runs):
+    if name in SMALL or drawing.get("family") == "letter" or any(op not in "BVPCKUQ"+STRAIGHT for op,*_ in runs) or all(op in "K"+STRAIGHT for op,*_ in runs):
         return []
     size = lambda cloud: [max(axis)-min(axis) for axis in zip(*cloud)]
     errors = []
@@ -855,7 +860,7 @@ def carries(drawing):
     rows = drawing["solid"] or drawing["parts"]
     plates = [(part,trace(op,pts)) for op,part,_,pts in rows if op in "BACVMPKHDF"]
     return any(part and any(part != other and any(_within(p,rim) for p in trace(op,pts)) for other,rim in plates)
-               for op,part,_,pts in rows if op in "GQPKDOC")
+               for op,part,_,pts in rows if op in "GQPKDOIC")
 
 
 def loose(drawing):
@@ -995,7 +1000,7 @@ def badges(name, drawing):
     """A plus or a cross whose arms are too short to leave white between them is a blot at 12 px."""
     small = []
     for solid in ("parts", "solid"):
-        lines = [pts for op,_,_,pts in drawing.get(solid) or () if op in "LG" and len(pts)==2]
+        lines = [pts for op,_,_,pts in drawing.get(solid) or () if op in STRAIGHT and len(pts)==2]
         for a, b in combinations(lines, 2):
             if math.dist(*[[(p[i]+q[i])/2 for i in (0,1)] for p,q in (a,b)]) > .02:
                 continue

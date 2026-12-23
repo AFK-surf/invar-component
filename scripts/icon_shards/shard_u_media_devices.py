@@ -138,7 +138,7 @@ def screens(add):
     # The renderer draws a leaning wall a third of a unit further out, so this one is 5 wide. It is short, so that both arrows
     # come a quarter of the way round it on one circle: a head with a stub behind it does not turn.
     phone = turn(box(5.875, 3.75, 10.125, 12.25, 1.5), -45)
-    run, head = round_arrow(r=6.75, start=228, tip=14.25, arm=3.2)
+    run, head = round_arrow(r=6.5, start=228, tip=14.25, arm=3.2)
     back = [[(16-x, 16-y) for x, y in points] for points in (run, head)]
     add('screen-rotate', 'square', *shell(0, phone), *[('U', 0, 0, r) for r in (run, back[0])], *[('S', 0, 0, h) for h in (head, back[1])],
         pivots=[(8, 8)])

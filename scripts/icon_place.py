@@ -6,6 +6,7 @@ foot the second. A drawing stands where the mean of the two lies on the centre
 of the square, as far as the margin of one unit lets it move.
 """
 import math
+from itertools import combinations
 
 from icon_cut import _at, _length, _split, first, last, rail, segments
 from icon_draw import Wall, depth
@@ -142,10 +143,12 @@ def standing(rows):
 
     A straight line along an axis is an edge itself, a sill or a row, and goes with the walls beside it. One that is bent, round or
     aslant is a sign, and what stands with it in one part belongs to it: moved point by point, a head would lean on its shaft and a
-    ray turn about its foot. A straight line that runs on from a wall goes with that wall whatever else is there."""
+    ray turn about its foot. So are two that cross in their middles: of a plus in a corner only the outer arms would get longer. A straight line that runs on from a wall goes with that wall whatever else is there."""
     edges = [wall.box for wall in walls(rows)]
     level = lambda pts: next((k for k in (0,1) if max(p[k] for p in pts)-min(p[k] for p in pts) < 1e-6),None)
     signs = {part for op,part,_,pts in rows if op == "L" and level(pts) is None}
+    lines = [(part,[(a+b)/2 for a,b in zip(*pts)]) for op,part,_,pts in rows if op == "L" and len(pts) == 2]
+    signs |= {part for (part,here),(other,there) in combinations(lines,2) if part == other and math.dist(here,there) < .02}
 
     def runs_on(pts):
         k = level(pts)

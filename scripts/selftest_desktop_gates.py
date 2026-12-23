@@ -1044,6 +1044,9 @@ def test_icon_plates():
     stature=lambda shape: quality.stature("probe",dict(parts=list(ic.shell(0,shape))))
     assert stature(ic.box(1,1,15,15,2)) and not stature(ic.box(1.5,1.5,14.5,14.5,2))
     assert not stature(ic.disc(8,8,7)) and stature(ic.disc(8,8,6))
+    # A mark in it does not take it out of the rule, whatever line draws the mark.
+    marked=lambda kind,r: quality.stature("probe",dict(parts=[*ic.shell(0,ic.disc(8,8,r)),(kind,0,0,[(6.5,8),(9.5,8)])]))
+    assert all(marked(kind,6) and not marked(kind,7) for kind in quality.STRAIGHT)
     # The outline of an object is not its solid.
     slab=lambda shape: quality.slab("probe",dict(parts=list(ic.plates(0,shape))))
     assert slab(ic.box(2,2,14,14)) and not slab(ic.box(1,5,15,10)) and not slab(ic.cut(ic.box(2,2,14,14),ic.disc(8,8,4)))
@@ -1111,8 +1114,9 @@ def test_icon_ends():
     assert quality.specks("probe",drawn(*ic.plates(0,ic.disc(8,8,.5)))) and not quality.specks("probe",drawn(*ic.plates(0,ic.disc(8,8,.75))))
     # A cross of 2.5 units is a blot at 12 px, one of 3.5 has white between its arms.
     for reach, failed in ((1.25, True), (1.75, False)):
-        cross = [("L",0,0,[(12-reach,12-s*reach),(12+reach,12+s*reach)]) for s in (1,-1)]
-        assert bool(quality.badges("probe",drawn(*cross)))==failed
+        for kind in quality.STRAIGHT:
+            cross = [(kind,0,0,[(12-reach,12-s*reach),(12+reach,12+s*reach)]) for s in (1,-1)]
+            assert bool(quality.badges("probe",drawn(*cross)))==failed, kind
     # One pen. The same line is wide as ink and narrow as a cut, whatever was done to it before.
     rule,hoop=ic.bar((4,8),(12,8)),ic.ring(8,8,4)
     for line in (rule,hoop,ic.arc(8,8,3,0,90),ic.turn(rule,30),ic.mirror(rule)):

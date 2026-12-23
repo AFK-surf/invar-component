@@ -75,8 +75,10 @@ def draw_git(add):
     add('git-fork', 'square', *[commit(*spot) for spot in ((NEAR, NEAR), (FAR, NEAR), (8, FAR))],
         bend([(NEAR, 5.5), (NEAR, 7.75), (FAR, 7.75), (FAR, 5.5)], [0, 2, 2, 0]), pen((8, 7.75), (8, 10.25)))
     # The arrow of `git-pull-request`, and the same one turned half round about the middle.
-    add('git-compare', 'square', commit(NEAR, NEAR), commit(FAR, FAR), *ASKS,
-        *[(k, part, side, [(16-x, 16-y) for x, y in run]) for k, part, side, run in ASKS])
+    # With an arrow at the top and one at the bottom the heads would make it taller than the rings do, so both come in a little.
+    ask = [(kind, part, side, [(x, y+.25 if y < 8 else y) for x, y in run]) for kind, part, side, run in ASKS]
+    add('git-compare', 'square', commit(NEAR, NEAR), commit(FAR, FAR), *ask,
+        *[(k, part, side, [(16-x, 16-y) for x, y in run]) for k, part, side, run in ask])
     # A branch that leaves one commit and comes back at the next, with one of its own on the way. Two slanted lines to that commit are
     # `git-merge` twice, and at 12 px a triangle.
     add('git-graph', 'square', commit(NEAR, NEAR), commit(NEAR, FAR), commit(FAR, 8), TRUNK,

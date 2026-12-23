@@ -564,6 +564,8 @@ A change to a public name adds its row here, in the pull request that makes it.
 | `IconGesture::Lid`, `Dangle`, `Tap`, `Strike`, `Sweep`, `Round`: a part turns about its hinge | `Hinge(drive, degrees)`: `Motor`, `Hook(ms)`, `Stick(k)`, `Blow(k)`, `Hook(ms)`, `Axle`, in that order |
 | `IconGesture::Apart`, `Pass`, `Banks`; `Widen`; `Breathe`, `Pulse(k)`; `Flap`, `Open(degrees)`; `Fold(k)` | `Pair(drive, x, y, first)`; `Stretch(drive, x, y)`; `Pulse(drive, k)`; `Open(drive, from, to, lean)`; `Fold(drive, wide, tall)` |
 | `IconGesture::Emit`, `Spray`, `Flow(x, y)` | `Wave` for what sends; `Flow(law, k)` for what falls, rises or blows, by its law (`IconLaw`) |
+| `IconGesture::Turn(degrees)`; `Slosh`; `Rotor`; `Twinkle`; `Write(k)` | `Turn` is a coin that goes once round, and what turned from side to side is `Open(drive, from, to, lean)`; `Slosh(k)`, how far its walls lean out; `Rotor(degrees)`; `Twinkle(k)`, how much smaller; `Write(k, least)`, what is left of a row |
+| `icon_bolt`, each pair a time and how much is seen by then | each pair the time from which and the time to which the mark is gone |
 | `icon_go`, `icon_quick`, `icon_shut`, `icon_rattle`, `icon_roll`, `icon_tap`, `icon_no`, `icon_blow`, `icon_thump`, `icon_scan`, `icon_push`, `icon_breath`, `icon_swell`, `icon_gesture_rattle` | `IconDrive::at(ms)` of the one that moves it |
 | `icon_yield(name, back)` | `icon_yield(back)` |
 | `IconBody::turn`, `icon_body_of(turn=)` | none: a part alone is turned out of its plane (`IconPose::turn`) |

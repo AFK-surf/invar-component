@@ -675,7 +675,7 @@ def draw(add):
     # The camera, off. Without its lens, as `eye-off` is without its pupil: the strike runs through the middle of it and left a piece of
     # ring on one side. The body is two open lines that end straight, each with air before the strike: a closed one left a hook on the
     # left and ran into the end of the strike on the right.
-    add('camera-off', 'square',
+    add('camera-off', 'tray',
         ('U', 0, 0, fillet_chain([(1.75, 5.25), (1.75, 13.25), (9.75, 13.25)], 2)),
         ('U', 0, 0, fillet_chain([(4.5625, 4.5625), (6.375, 2.75), (9.625, 2.75), (11, 4.125), (14.25, 4.125), (14.25, 10.75)], [0, 1.25, 1.25, 1.25, 2, 0])),
         SLASH,
