@@ -66,6 +66,8 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
   read in one place, `detect_platform` (`mobile_tokens/src/platform.pion`; a component asks `platform_now`): the host's,
   and in a browser the one under it (`ui::keys_system`), so a page on an Android phone is Android. Never
   `ui::platform()` in a component (`PLATFORM_READ`).
+- Mobile reads left to right only. Reading right to left is a piece of work of its own, for the whole library at once:
+  a component on its own never takes it up in pieces (the few that already turn with the page stay as they are).
 - Solid floating surfaces with solid shadows, by default. Liquid glass is a material a subtree switches its chrome to
   (`mobile_tokens::provide_material`, `SurfaceMaterial::LiquidGlass`, `Solid` unless said): only the chrome that floats
   over what scrolls under it says how it is glass (`surface`'s `liquid`: the tab bar, a page's round buttons and their
