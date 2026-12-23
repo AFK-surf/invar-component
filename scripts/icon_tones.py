@@ -7,7 +7,7 @@ spans its ends.
 
 Where the lines cannot say it the drawing lies on its own solid, as long as that fits it. One that does not, whose seams
 leave white beside a line or whose edge looks out from under it, gets a bed: a white is all body or none of it is, what the
-solid has where no line closes in is body as far as it goes, and the edge of either is in the middle of the lines. A drawing
+solid has where no line closes in is body as far as it goes, and the edge of either is under the lines. A drawing
 that knows better gives its `body` itself, or none (`gen_invar_icons.drawing`).
 
 It takes shapely to see the whites, and the set is generated without it. So what is found is kept in scripts/icon_tones.txt,
@@ -27,11 +27,13 @@ KEPT = Path(__file__).with_suffix(".txt")
 INKED = .62     # so much of the way round a line has to be ink, or its white is open
 SPECK = .15     # a white smaller than this has no tone to show
 FILLED = .3     # so much of a white has to be ink in the solid, or it is a window in it
-RIM = .3        # half of what is too slim to be seen as a tone, or as the white between a tone and a line
+RIM = .3        # half of what is too slim to be seen as the white between a tone and a line
+SLIM = .45      # and as a tone with air beside it
 SLIP = 6        # what is no larger, and has air on two of its five sides, is the edge of a mass behind a line
 SPOILT = .3     # what an own solid may show wrong, in square units
 SLACK = .15     # half of what is too slim to be drawn in the edge of a bed
-HIDDEN = .3     # as far as this inside the usual line an edge is hidden by a thin one as well
+EDGE = PEN/2+.12    # a bed goes a little past the middle of its lines: where a corner is cut and not rounded its line lies farther out
+HIDDEN = .14    # and that far to either side of there it is under the line, whatever pen and corner it has
 SEEN = .06      # what an edge that is seen may be off, where MOST points are enough for it
 MOST = 64
 """Lines that cut a drawing or stand apart from it: a strike, a badge's room."""
@@ -130,11 +132,11 @@ def pieces(area):
     return [p for p in getattr(area, "geoms", [area]) if p.geom_type == "Polygon" and p.area > 1e-6]
 
 
-def spread(drawing):
+def spread(drawing, pen=PEN):
     """The whites that are body, what is body beside the lines that do not close, and how much of it the own solid shows wrong."""
     from shapely import Polygon
     from shapely.ops import unary_union
-    ink, full = drawn(drawing), drawn(drawing, solid=True)
+    ink, full = drawn(drawing, pen=pen), drawn(drawing, solid=True, pen=pen)
     whites = [Polygon(ring) for piece in pieces(ink) for ring in piece.interiors]
     within = unary_union(whites).buffer(.01)
     shut, spoilt = [], 0
@@ -147,7 +149,7 @@ def spread(drawing):
             shut.append(white)
             spoilt += seen.area-inked
     beside = full.difference(within).difference(ink)
-    wide = beside.buffer(-RIM).buffer(RIM+.02)
+    wide = beside.buffer(-SLIM).buffer(SLIM+.02)
     near = ink.buffer(.06)
     bare = lambda p: 1-p.exterior.intersection(near).length/p.exterior.length
     # (a slip that looks out from behind a line is no body of its own)
@@ -159,6 +161,11 @@ def spread(drawing):
         spoilt += hairs.area
         open_ = open_.union(hairs)
     return ink, shut, open_, spoilt
+
+
+def fits(drawing):
+    """Whether a drawing can lie on its own solid, whatever pen its lines are drawn with."""
+    return all(spread(drawing, pen)[-1] <= SPOILT for pen in (1, PEN, 2))
 
 
 def tint(drawing):
@@ -173,14 +180,14 @@ def tint(drawing):
         rows = [(loop(op, side, pts).buffer(0), tone) for (op, _, side, pts), tone in zip(drawing["parts"], said) if tone]
         body, holes = (unary_union([a for a, tone in rows if tone == which]) for which in (BODY, HOLE))
         return body.difference(holes)
-    return drawn(drawing, solid=True) if drawing.get("body") is not None or spread(drawing)[-1] <= SPOILT else filled(drawing)
+    return drawn(drawing, solid=True) if drawing.get("body") is not None or fits(drawing) else filled(drawing)
 
 
 def filled(drawing):
     """What a drawing goes round, by its lines first and by its solid where they do not close."""
     from shapely.ops import unary_union
     ink, shut, open_, _ = spread(drawing)
-    return unary_union([*(white.buffer(PEN/2) for white in shut), *(p.buffer(PEN/2).intersection(ink.union(p)) for p in pieces(open_))])
+    return unary_union([*(white.buffer(EDGE) for white in shut), *(p.buffer(EDGE).intersection(ink.union(p)) for p in pieces(open_))])
 
 
 def uncut(drawing):
@@ -192,7 +199,7 @@ def bed(drawing, whole=None):
     """The body of a drawing that does not fit its own solid, as (part, points) of closed ways round, or nothing where it does.
     `whole`: what is seen in it struck through. The body is that one's, as far as both are drawn alike."""
     from shapely.ops import unary_union
-    if drawing.get("dark") or drawing.get("body") is not None or spread(drawing)[-1] <= SPOILT:
+    if drawing.get("dark") or drawing.get("body") is not None or fits(drawing):
         return None
     bare = uncut(drawing)
     ink = drawn(bare)
@@ -218,7 +225,7 @@ def plain(area, ink):
 def slit(area, ink, seen=SEEN):
     """The edge of an area in as few points as it needs. A hole is reached by a slit no wider than nothing."""
     from shapely import Point
-    deep = ink.buffer(-HIDDEN)
+    deep = area.boundary.buffer(HIDDEN).intersection(ink.buffer(-HIDDEN))
 
     def spare(ring):
         ring = list(ring.segmentize(.25).coords)[:-1]
@@ -242,7 +249,7 @@ def slit(area, ink, seen=SEEN):
 
 
 def across(line, deep):
-    """What is under a line may lie anywhere under it: from each point as far on as the way there is hidden."""
+    """What is under a line may lie a little to its sides: from each point as far on as the way there is hidden."""
     from shapely import LineString
     out, i = [line[0]], 0
     while i < len(line)-1:
