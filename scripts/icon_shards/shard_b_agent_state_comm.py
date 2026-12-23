@@ -279,6 +279,11 @@ def draw(add):
     # in this was a star.
     bolt = geo.fillet_chain([(9.75, 1.375), (2.5, 9.25), (6.25, 9.25), (6.25, 14.625), (13.5, 6.75), (9.75, 6.75)], .25, True)
     add('zap', 'upright', ('U', 0, 0, bolt), solid=plates(0, ease(grow(solid(bolt), PEN/2))))
+    # A second one, taller for its width: three circles of one size, the same three turned by half a turn, and the lines that touch them.
+    # Its slants stand at 57 degrees, where those of the first are at 47, and the inner edges of both risers are on the middle.
+    half = [(8.25, 2.25, .5), (9.25, 5.5, -.5), (12.5, 6.5, .5)]
+    bolt = geo.belt(*half, *[(16-x, 16-y, r) for x, y, r in half])
+    add('bolt', 'upright', ('U', 0, 0, bolt), solid=plates(0, ease(grow(solid(bolt), PEN/2))))
     add('gauge', 'tray',
         ('E', 0, 0, [(8, 9), (7, 7), (radians(135), radians(270))]),
         # Out of a larger hub a needle that has to stay a unit off the ring comes hardly further than it is wide, and the two are a drop.

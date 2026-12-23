@@ -8,7 +8,7 @@ from math import acos, atan2, degrees, dist, radians, sqrt, tan
 from icon_cut import (
     AIR, PEN, almond, apart, arc, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, rail, rails, ribbon, ring, round_, shell,
     solid, trim, turn)
-from icon_geom import belt, chain, circle_arc, fillet_chain, line, polar, spin, valley
+from icon_geom import belt, chain, circle_arc, circle_circle_intersect, fillet_chain, line, polar, spin, valley
 from icon_parts import bead, behind, bend, bowl, cloud, curve, dome, engraved, lean, leaned, moored, ring_, sickle, steady, wall
 from icon_quality import BAR
 
@@ -205,6 +205,18 @@ def rides(add):
     port, flame = disc(8, 5, 1), leaned(1, (8, 13.5), (8, 15.5))
     add('rocket', 'diagonal', *shell(0, lean(hull)), *plates(0, lean(fin), lean(mirror(fin)), lean(port)), flame, pivots=[(8, 8), (3.93, 12.07)],
         solid=(*plates(0, lean(ease(join(cut(hull, port), fin, mirror(fin)), .5))), flame))
+    # A second rocket: a full hull with no porthole, fins that are open loops, and one round puff of fire. Drawn on the page's own diagonal,
+    # each circle and the same one `over` it. The hull is two circles of 11 from the nose to a foot that the bay round the fire cuts off. A
+    # fin leads off level, comes down steeply and goes back round the fire, so both fins and the foot of the hull are one line.
+    over, nose, fire, knee, toe = (lambda x, y, r=0: (16-y, 16-x, r)), (13, 3, 1.25), (3, 13), (4.25, 6, 1), (2.75, 8, .75)
+    x, y = circle_circle_intersect(nose[:2], 11-1.25, (5, 11), 11-.5, -1)[0]
+    hull = round_(nose, over(x, y, 11), (5, 11, .5), (x, y, 11))
+    side = max(trim(rail(hull[0], True), disc(*fire, 4)), key=len)
+    # In the solid the fins start deeper, or their bold ends fall short of the body.
+    fins = lambda root: ('U', 0, 0, belt(over(root, 5), over(*knee), over(*toe), (*fire, -4), toe, knee, (root, 5, 0), closed=False))
+    puff = plates(1, box(1, 11, 5, 15, [2, 2, 2, .75]))
+    add('rocket-launch', 'square', *rails(0, [side]), fins(x-sqrt(11**2-(5-y)**2)), *puff, pivots=[(8, 8), (4.5, 11.5)],
+        solid=(*plates(0, ease(cut(grow(hull, .75), disc(*fire, 3.75)))), fins(8.5), *puff))
     keel, house, mast = poly([(1, 8), (15, 8), (12.75, 14.5), (3.25, 14.5)], [.75, .75, 2, 2]), box(4, 3.75, 12, 10, 1.25), pen((8, 1.75), (8, 4.5))
     add('ship', 'square', *shell(0, keel), *rails(0, moored(house, keel)), mast, pivots=[(8, 11.5)], solid=(*plates(0, keel, *behind(house, keel)), mast))
     canopy, load = dome(8, 7.75, 6.75, .75), box(6, 12, 10, 15, .75)
