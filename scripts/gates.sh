@@ -288,23 +288,24 @@ desktop_test_pkgs() {
   gate test --json --timings "${args[@]}"
 }
 
-task_desktop_wasm_and_tools() {
-  local package
-  for package in invar_icons desktop_tokens desktop_icon_pack desktop_ui desktop_audit; do
-    gate check --target wasm32 --json "packages/$package"
-  done
+task_desktop_wasm() {
+  local args=(-p invar_icons -p desktop_tokens -p desktop_icon_pack -p desktop_ui -p desktop_audit)
   if [ -d packages/desktop_pages ]; then
-    gate check --target wasm32 --json packages/desktop_pages
+    args+=(-p desktop_pages)
   fi
+  gate check --target wasm32 --json "${args[@]}"
+}
+
+task_desktop_tools() {
   gate check --json packages/desktop_shots
   gate check --json packages/desktop_bench
 }
 
-task_mobile_wasm_and_tools() {
-  local package
-  for package in invar_icons mobile_tokens mobile_icon_pack mobile_ui mobile_audit mobile_pages; do
-    gate check --target wasm32 --json "packages/$package"
-  done
+task_mobile_wasm() {
+  gate check --target wasm32 --json -p invar_icons -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages
+}
+
+task_mobile_tools() {
   gate check --json packages/mobile_shots
   gate check --json packages/mobile_bench
   gate check --json packages/mobile_films
@@ -313,12 +314,12 @@ task_mobile_wasm_and_tools() {
 
 # All Python static gates and all 3 selftest suites always run regardless of --scope so no PR can bypass
 # cross-paradigm, glass/blur, layer/arch, hygiene, or monorepo selftest checks.
-# `check_cross_paradigm.py` already runs in batch-1 for every non-native-only scope.
+# `check_cross_paradigm.py` already runs in batch-1 for every non-native-only scope, and `check_icon_ir.py`
+# runs in its own parallel batch-2 task because it dominates static check wall time.
 task_static_fast() {
   check_glass_and_blur
   python3 scripts/check_hygiene.py ${hygiene[@]+"${hygiene[@]}"}
   python3 scripts/check_layers.py --scope all
-  python3 scripts/check_icon_ir.py --strict ${hygiene[@]+"${hygiene[@]}"}
   python3 scripts/check_color.py
   python3 scripts/check_real_components.py
   python3 scripts/check_playground_waits.py
@@ -440,29 +441,33 @@ echo "[gates] batch-1 (preflight, scope=${scope}): $(( $(date +%s) - t1 ))s"
 
 # --- Batch 2: parallel read-only gates (full static python gates + scoped wasm32/tool/playground checks) ---
 t2="$(date +%s)"
-spawn_task "static_fast" task_static_fast
-spawn_task "arch_desktop" python3 scripts/check_arch.py --scope all --part desktop
-spawn_task "arch_mobile" python3 scripts/check_arch.py --scope all --part mobile
-spawn_task "selftest_desktop" python3 scripts/selftest_gates.py --suite desktop
-spawn_task "selftest_mobile" python3 scripts/selftest_gates.py --suite mobile
-spawn_task "selftest_unified" python3 scripts/selftest_gates.py --suite unified
 spawn_task "doc_colors" task_doc_colors
+spawn_task "selftest_desktop" python3 scripts/selftest_gates.py --suite desktop
+spawn_task "icon_ir" python3 scripts/check_icon_ir.py --strict ${hygiene[@]+"${hygiene[@]}"}
+spawn_task "static_fast" task_static_fast
+spawn_task "selftest_unified" python3 scripts/selftest_gates.py --suite unified
+spawn_task "arch_desktop" python3 scripts/check_arch.py --scope all --part desktop
+spawn_task "selftest_mobile" python3 scripts/selftest_gates.py --suite mobile
+spawn_task "arch_mobile" python3 scripts/check_arch.py --scope all --part mobile
 case "$scope" in
   all)
-    spawn_task "desktop_wasm_and_tools" task_desktop_wasm_and_tools
-    spawn_task "mobile_wasm_and_tools" task_mobile_wasm_and_tools
+    spawn_task "mobile_tools" task_mobile_tools
+    spawn_task "desktop_tools" task_desktop_tools
+    spawn_task "workspace_wasm" gate check --target wasm32 --json
     if [ -d packages/playground ]; then
       spawn_task "playground_checks_all" task_playground_checks_all
     fi
     ;;
   desktop)
-    spawn_task "desktop_wasm_and_tools" task_desktop_wasm_and_tools
+    spawn_task "desktop_tools" task_desktop_tools
+    spawn_task "desktop_wasm" task_desktop_wasm
     if [ -d packages/playground ]; then
       spawn_task "playground_checks_all" task_playground_checks_all
     fi
     ;;
   mobile)
-    spawn_task "mobile_wasm_and_tools" task_mobile_wasm_and_tools
+    spawn_task "mobile_tools" task_mobile_tools
+    spawn_task "mobile_wasm" task_mobile_wasm
     if [ -d packages/playground ]; then
       spawn_task "playground_checks_all" task_playground_checks_all
     fi
