@@ -277,11 +277,11 @@ MANY = {
     "fire-hydrant": "caps", "status-waiting": "dashes", "status-stalled": "dashes", "backlog": "dashes", "sun": "rays", "bug": "legs",
     "cpu": "pins", "branch-plus": "nodes", "forklift": "mast and fork", "command": "loops", "face-id": "face", "taxi": "sign", "police-car": "lamp",
     "grapes": "berries", "kiwi": "seeds", "virus": "spikes", "ferris-wheel": "spokes", "bounding-box": "handles", "abacus": "beads", "dice-6": "pips", "colander": "holes", "ladybug": "spots",
-    "spider": "legs", "square-dashed": "dashes", "dial-pad": "keys", "apps": "tiles", "brightness-low": "dots",
+    "spider": "legs", "square-dashed": "dashes", "dial-pad": "keys", "apps": "tiles", "vending-machine": "goods", "brightness-low": "dots",
     "view-in-ar": "faces and corners", "keyboard-hide": "keys", "git-pull-request-closed": "nodes", "git-pull-request-plus": "nodes",
     "scan-barcode": "bars", "typewriter": "keys", "calendar-days": "days", "cpu-sparkle": "pins", "bug-off": "legs", "brain-circuit": "leads",
     "neural-network": "nodes", "voice-id": "corners and bars", "select-all": "dashes", "select-half": "dashes",
-    "gradient": "dots", "film-grain": "grains", "hue": "dashes", "molecule": "atoms and bonds", "space-rover": "wheels", "puzzle-cube": "fields",
+    "gradient": "dots", "film-grain": "grains", "hue": "dashes", "harmonica": "holes", "synthesizer": "keys and knobs", "molecule": "atoms and bonds", "space-rover": "wheels", "puzzle-cube": "fields",
     **{f"border-{side}": "dots" for side in ("inner", "top", "bottom", "left", "right", "none")},
 }
 
@@ -504,7 +504,9 @@ def slab(name, drawing):
         return []
     errors = [f"a solid disc of radius {pts[1][0]:g}, at most {SLAB:g}" for op,_,_,pts in drawing["parts"]
               if op in "KD" and pts[1][0] > SLAB]
-    loops = [outline("P",pts) for op,_,_,pts in drawing["parts"] if op == "P"]
+    # A dot on a plate is a hole in it.
+    loops = [outline("P",pts) if op == "P" else [(pts[0][0]+pts[1][0]*math.cos(a*math.pi/12),pts[0][1]+pts[1][0]*math.sin(a*math.pi/12)) for a in range(24)]
+             for op,_,_,pts in drawing["parts"] if op in "PKDO"]
     edges = [(a,b) for loop in loops for a,b in zip(loop,loop[1:]+loop[:1])]
     for loop in loops:
         xs,ys = zip(*loop)
