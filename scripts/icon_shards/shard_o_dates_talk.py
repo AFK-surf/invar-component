@@ -115,7 +115,8 @@ def dates(add):
     lip = fillet_chain([(2.5, 9.25), (5, 9.25), (6.25, 10.75), (9.75, 10.75), (11, 9.25), (13.5, 9.25)], [0, 1.5, 1.25, 1.25, 1.5, 0])
     add('inboxes', 'square', tray, ('T', 0, 0, lip), behind, solid=(tray, ('Q', 0, 0, lip), behind))
 
-    add('badge-check', 'disc', SEAL.wall(), ('G', 1, 0, [(5.375, 8.125), (7.25, 9.875), (10.375, 6.375)]))
+    # Its scallops are what it is, so no corner setting makes points of them, here and on every other badge.
+    add('badge-check', 'disc', SEAL.wall(), ('G', 1, 0, [(5.375, 8.125), (7.25, 9.875), (10.375, 6.375)]), soft=True)
 
 
 def bubble(x0, y0, x1, y1, tail, r):

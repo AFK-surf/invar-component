@@ -1,5 +1,94 @@
-"""How a move eases, how a line ends, and signs of mathematics."""
+"""How a line ends and turns, how a move eases, signs of mathematics, and the two scales of a thermometer."""
+from math import asin, degrees, sqrt
+
+from icon_cut import PEN, apart, bar, box, cut, disc, ease, grow, join, pen, plates, poly, rails, trim
+from icon_geom import bearing, belt, chain, circle_arc, circle_line_tangent, line, polar, spin
+from icon_parts import bead, bend, curve, numeral
+
+
+def knot(x, y, half=2.5):
+    """The point of `vector`. Inside a solid it gives half a unit on every side to the air round it."""
+    return 'B', 0, 4*half-5, [(x-half, y-half), (x+half, y-half), (x+half, y+half), (x-half, y+half)]
+
+
+def close_up(add, name, point, starts, wall, r, beyond=()):
+    """A thick line seen so near that it has a wall, with its own axis in it. The axis comes from its `starts` to the `point` where the line ends
+    or turns, which is a knot. A dot was lost in the corner, and on the end of the line it made an E of it. `r` is the round of the wall, and
+    `beyond` the corner of the solid that lies outside the picture."""
+    about = lambda half, corner: box(*[v+d for d in (-half, half) for v in point], corner)
+    legs = [curve(0, line(p, polar(*point, 1.75, bearing(point, p)))) for p in starts]
+    slots = [bar(point, polar(*point, 20, bearing(point, p))) for p in starts]
+    rounds = [0]+[r]*(len(wall)-2)+[0]
+    body = grow(poly([*wall, *beyond], rounds+[.5]*len(beyond)), PEN/2)
+    add(name, 'square', *rails(0, trim(bend(wall, rounds)[3], about(1.75, .5))), *legs, knot(*point),
+        solid=(*plates(0, *apart(ease(cut(body, join(about(3, 1.5), *slots))))), knot(*point, 2)))
+
+
+def ends(add):
+    # All three are of one size, so the butt one ends on its point and the others go on past theirs by half the width of the line.
+    half, far = 5.25, 14.25
+    for name, end, x, r in (('butt', 12.5, 12.5, .5), ('round', far, far-half, half), ('square', far, far-half, .5)):
+        close_up(add, f'line-cap-{name}', (x, 8), [(1.75, 8)], [(1.75, 8-half), (end, 8-half), (end, 8+half), (1.75, 8+half)], r)
+
+
+def turns(add):
+    # The outer corner lies about the point as a pen of that width leaves it: the round one is a circle about it, the bevel goes from where
+    # the one wall is level with it to where the other is. The line is so wide that its inner corner is out of the picture: with that in it
+    # the three were a knot at 12 px.
+    out, on, far = 1.75, 9, 14.25
+    for name, corner, r in (('miter', [(out, out)], .5), ('round', [(out, out)], on-out), ('bevel', [(out, on), (on, out)], .75)):
+        close_up(add, f'line-join-{name}', (on, on), [(on, far), (far, on)], [(out, far), *corner, (far, out)], r, [(far, far)])
+
+
+def moves(add):
+    # A move leaves the open ring and comes to rest in the full dot: time runs to the right, the way upwards. Two ends alike were `line` and
+    # `vector`. In a frame, with nothing at its ends, the straight one was `square-slash`, and at 12 px so was the last. A round is nearly a
+    # quarter of a circle, or all four are a slope there.
+    start, stop, middle = (3.5, 12.5), (13, 3), (8.25, 7.75)
+
+    def slows(p, r):
+        """From p straight up to a circle of r and round it, till it is level where it stops."""
+        mid = stop[0], stop[1]+r
+        touch = min((circle_line_tangent(mid, r, p, side) for side in (-1, 1)), key=lambda t: t[0])
+        return chain(line(p, touch), circle_arc(*mid, r, bearing(mid, touch), -90))
+
+    turned = lambda run: spin(run[::-1], 180, middle)
+    end, half = slows(start, 8.5), slows(middle, 4.5)
+    for name, run in (('linear', line(start, stop)), ('in', turned(end)), ('out', end), ('in-out', chain(turned(half), half))):
+        add(f'ease-{name}', 'square', curve(0, circle_arc(*start, 1.75, 0, 360)), bead(*stop, 2), *rails(1, trim(run, disc(*start, 1.75))),
+            pivots=[(8, 8), start])
+
+
+def signs(add):
+    # The rows of `equal`, each one time up and one time down on two arcs of one circle. Two times it was water.
+    r = 4
+    a, drop = degrees(asin(3.125/r)), sqrt(r*r-3.125**2)
+    add('approx-equal', 'square', *[curve(0, circle_arc(4.875, y+drop, r, -90-a, -90+a), circle_arc(11.125, y-drop, r, 90+a, 90-a)) for y in (5.25, 10.75)])
+    # It leans as the f of `function` does, and its two hooks are of one circle.
+    x, y, r = 11.25, 4.5, 2.75
+    add('integral', 'square', curve(0, belt((*polar(x, y, r, -20), 0), (x, y, -r), (16-x, 16-y, r), (*polar(16-x, 16-y, r, 160), 0), closed=False)))
+    # The brackets of `brackets`. The dots are as far from them as from each other, near enough.
+    hook = lambda part, s: ('A', part, 8, [(8+s*x, 8+s*y) for x, y in ((3, 6.75), (6.5, 6.75), (6.5, -6.75), (3, -6.75))])
+    add('matrix', 'tray', hook(0, -1), hook(1, 1), *[bead(x, y, 1.25, 2) for y in (5.5, 10.5) for x in (5.75, 10.25)])
+    # The root of `radical` without the level start, which was one more bar under the 3. The 3 is twice as high as it is wide, or its bowls lie
+    # on each other and close at 16 px.
+    add('cube-root', 'square', bend([(4.5, 11.75), (6.75, 14.25), (10.25, 1.75), (14.25, 1.75)], [0, .5, .75, 0]), *numeral(3, 1.75, 8.75, 3.5, 7, 0))
+    # Figures, for with dots it is `divide` and with rings `percent`. A level bar leaves each of them four units.
+    add('fraction', 'square', *numeral(1, 1.75, 7.75, 3, 6, 0), pen((11.25, 1.75), (4.25, 14.25)), *numeral(2, 10.75, 14.25, 3.5, 6.5, 0))
+
+
+def scales(add):
+    # They take turns in one place, so both keep the box and the ring stands still.
+    top, foot, r = 2.25, 13.75, 4
+    ring = curve(0, circle_arc(3.5, 4, 1.75, 0, 360))
+    c = chain(circle_arc(7.75+r, top+r, r, -50, -180), line((7.75, top+r), (7.75, foot-r)), circle_arc(7.75+r, foot-r, r, 180, 50))
+    for name, *letter in (('celsius', curve(0, c)), ('fahrenheit', bend([(14.25, top), (8.25, top), (8.25, foot)], [0, .5, 0]), pen((8.25, 7.75), (13.25, 7.75)))):
+        add(name, 'square', ring, *letter, pivots=[(8, 8)], seated=False)
 
 
 def draw(add):
-    pass
+    ends(add)
+    turns(add)
+    moves(add)
+    signs(add)
+    scales(add)
