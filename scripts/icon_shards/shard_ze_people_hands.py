@@ -62,6 +62,13 @@ def palm(tops, x0, step, seam, thumb, at, foot, ball, part=0):
     return [rim, *[pen((x, y), (x, seam), part=part) for x, y in zip(xs, tops)]]
 
 
+def flesh(hand, *back):
+    """The pale of a hand that is one open line: what lies in it when it is shut from its end over `back` to its start."""
+    run = hand[3]
+    ways = [run[-1], *back, run[0]]
+    return solid(chain(run, *map(line, ways, ways[1:]), closed=True))
+
+
 def fingers(tops, x0, step, seam, r):
     """The upper edge of the same hand as a plate: round tips, and a unit of air between them."""
     return [w for i, y in enumerate(tops) for w in ((x0+i*step, y-.75+r, r), (x0+(i+.5)*step, seam, -.5))][:-1]
@@ -148,7 +155,7 @@ def draw_hands(add):
     tops, seat_ = (2.75, 1.75, 2.25, 4.25), dict(x0=5, step=3, seam=8.5, thumb=(1.75, 8.5), at=5.75, foot=14.25, ball=5)
     full = lambda seam, first=tops[0]: round_(
         *fingers((first, *tops[1:]), 5, 3, seam, 1), (9.25, 9.25, 5.75), (7, 11.25, 3.75), (2, 8.5, 1), (3.5, 9.375, -.5))
-    add('hand', 'square', *palm(tops, **seat_), solid=plates(0, full(8.5)))
+    add('hand', 'square', *palm(tops, **seat_), solid=plates(0, full(8.5)), body=plates(0, flesh(palm((8.5,)*4, **seat_)[0])))
     # The strike takes the first finger, which was a thorn on its upper end. The second ends on it, for what it left below was a crumb, and in
     # the solid a splinter. The two others and the heel are straight to their ends, a unit before it: the side of the palm bent into its foot
     # was a knot. In the solid the first finger is a knuckle under the strike, and the heel is cut here and not by the strike, which left it a point.
@@ -164,13 +171,13 @@ def draw_hands(add):
     fist = round_(*[w for x, y in ((8.25, 1.75), (11.25, 2.5)) for w in ((x, y, .75), (x+1.5, 7.25, -.75))], (14.25, 4.75, .75),
                   (9.25, 9.25, 5.75), (6.75, 11.25, 3.75), (*at, 3), (7, 7.25, -.5))
     add('hand-ok', 'square', ring, way([circle_line_tangent(at, 2.25, heel, 1), heel, (14.25, 14.25), (14.25, 4.75)], 2.75, 5), *rest,
-        solid=plates(0, cut(fist, white)))
+        solid=plates(0, cut(fist, white)), body=plates(0, cut(flesh(way([circle_line_tangent(at, 2.25, heel, 1), heel, (14.25, 14.25), (14.25, 7.5)], 2.75, 5), (6, 7.5)), white)))
     # It turns about its wrist. The arcs beside it stand far enough off that it never reaches them.
     tops, lean, about = (3.25, 2.25, 2.75, 5), (-20,), (7.375, 8.25)
     open_ = palm(tops, 4, 2.75, 7, (1.25, 7.5), 4.75, 12, 4.5, 1)
     full = plates(1, round_(*fingers(tops, 4, 2.75, 7, .75), (7.75, 7.5, 5.25), (6, 9.5, 3.25), (1.25, 7.5, .75), (2.75, 7.625, -.5)))
     stir = [curve(0, circle_arc(*about, 8.25, -47, -29)), curve(0, circle_arc(*about, 7.5, 122, 141))]
-    add('hand-wave', 'square', *stir, *lay(open_, *lean), pivots=[about, (9.625, 11.625)], solid=(*stir, *lay(full, *lean)))
+    add('hand-wave', 'square', *stir, *lay(open_, *lean), pivots=[about, (9.625, 11.625)], solid=(*stir, *lay(full, *lean)), body=lay(plates(1, flesh(palm((7,)*4, 4, 2.75, 7, (1.25, 7.5), 4.75, 12, 4.5)[0])), *lean))
 
     # ------------------------------------------------------------ The hand that points
     line_, full = pointing(4.75, 1.75, 7.25, 9.25, 9.25, 4)
@@ -191,11 +198,11 @@ def draw_hands(add):
                    (9.75, 13, 2), (2.5, 13.5, 1.5))
     x, over = 10.25, plates(0, under)
     heart = plates(1, little_heart(x, 2.75))
-    add('hand-heart', 'square', hold, *heart, pivots=[(8, 8), (x, 4.25)], solid=(*over, *heart))
+    add('hand-heart', 'square', hold, *heart, pivots=[(8, 8), (x, 4.25)], solid=(*over, *heart), body=plates(0, flesh(hold)))
     # A drop alone could be cream or blood. Out of a tap it is water, and the hand is washed. It hangs over the hollow of the palm.
     x = 11.25
     tap, bead = way([(1.75, 1.75), (x, 1.75), (x, 3)], 1.25), plates(1, drop(x, 7.75, 1.5, 5.25))
-    add('hand-wash', 'square', hold, tap, *bead, pivots=[(8, 8), (x, 3.5)], solid=(*over, tap, *bead))
+    add('hand-wash', 'square', hold, tap, *bead, pivots=[(8, 8), (x, 3.5)], solid=(*over, tap, *bead), body=plates(0, flesh(hold)))
 
     # ------------------------------------------------------------ Two hands
     # The thumb of the one goes over the other and is the only line inside. In the solid it is the slit between the two.
