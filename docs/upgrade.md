@@ -527,3 +527,4 @@ A change to a public name adds its row here, in the pull request that makes it.
 | Before | After |
 |---|---|
 | `select_scroll_for(r, at, view_h, total)` | the same, and `cap`, the room an arrow takes at the list's end; `select_page` is where Page Up and Page Down go |
+| Mobile `Label` with `wrap=true, wrap_by=wide` | `lines_by=fn() { if wide() { Lines::Wrap } else { Lines::One } }` (use `Lines::Max(n)` in place of `Lines::Wrap` for a limit of `n` lines) |
