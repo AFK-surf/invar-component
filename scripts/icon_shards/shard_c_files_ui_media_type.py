@@ -234,6 +234,7 @@ def draw(add):
     add('server', 'square',
         ('B', 0, 11, [(1, 1.5), (15, 1.5), (15, 14.5), (1, 14.5)]), ('G', 0, 0, [(2, 8), (14, 8)]),
         *[('O', i, 0, [(4.75, y), (1, 0), (4.75, bold), (1, 0)]) for i, y, bold in ((1, 5.125, 5.25), (2, 10.875, 10.75))],
+        pivots=[(8, 8), (4.75, 5.125), (4.75, 10.875)],
     )
     # A meridian is a circle on the ball, so it is seen as half an ellipse from pole to pole, as wide as it has turned.
     # Turned to the rim it is the rim. The left one is the first part and the right one the second: when the ball turns,
