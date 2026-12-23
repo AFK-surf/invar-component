@@ -54,6 +54,15 @@ for (const n of [1, 2, 3, 4]) release(n);
 check("current points at the last release", () => {
   assert.strictEqual(fs.readlinkSync(path.join(root, "current")), path.join("releases", "v4"));
 });
+check("the demos' clip, its first frame and sound are served as they are, their index before their data", () => {
+  const from = path.join(here, "assets", "media"), to = path.join(root, "releases", "v4", "media");
+  assert.deepStrictEqual(fs.readdirSync(to).sort(), ["glacier-push.jpg", "glacier-push.mp4", "slow-chimes.m4a"]);
+  for (const f of fs.readdirSync(to)) {
+    const b = fs.readFileSync(path.join(to, f));
+    assert.ok(b.equals(fs.readFileSync(path.join(from, f))), f);
+    if (!f.endsWith(".jpg")) assert.ok(b.indexOf("moov") > 0 && b.indexOf("moov") < b.indexOf("mdat"), f);
+  }
+});
 check("hashed assets carry .gz, .gzb and .br", () => {
   for (const f of own(4)) {
     for (const suffix of ["", ".gz", ".gzb", ".br"]) assert.ok(fs.existsSync(path.join(root, "releases", "v4", f + suffix)), f + suffix);

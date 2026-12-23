@@ -1065,7 +1065,7 @@ def main():
         ("turned off: a public control, item or part that can be turned off and has no row RED; its row, a day's own question GREEN", test_turned_off_gate),
         ("design ladders: spacing/glyph/radius literal, ui local measure, round tier, weight literal RED/GREEN", test_design_ladder_gates),
         ("step fade gap: a tray_out_ms delay in mobile_ui RED, way out/comment/string/test GREEN", test_step_fade_gap_gate),
-        ("showcase: unreached/self-call/test/comment RED, showcase or component call GREEN, either library, rule = one pass", test_showcase_gate),
+        ("showcase: unreached/self-call/test/comment/longer name/string RED, showcase or component call (generic too) GREEN, in either library", test_showcase_gate),
         ("gates.sh --native-only runs the native checks and the playground's own tests alone; unknown or misplaced arguments exit 2", test_gates_arguments),
         ("curves and presses: polyline arc / default or literal tol / Pen / fixed-step loop / optical ink / visual pressed / hover alone / held-gated press RED; arc_line / curve_tol / rect / press_shown / reacts / a_curve GREEN", test_smooth_arcs_and_press_gate),
         ("icon pack: open stub before HEAD GREEN; central / Iconists anywhere, open at HEAD, in a change or staged RED", test_hygiene_icon_pack_gate),

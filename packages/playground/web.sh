@@ -118,6 +118,9 @@ rm -f "$out/inter.woff2" "$out/inter.woff2.gz" "$out/inter.woff2.br"
 # (the demos' photos: each asked for as it is first drawn, none ahead)
 mkdir -p "$out/photos"
 cp "$pkg/assets/photos/"*.jpg "$out/photos/"
+# (the demos' clip, its first frame and their sound: asked for as a player opens them)
+mkdir -p "$out/media"
+cp "$pkg/assets/media/"*.{mp4,m4a,jpg} "$out/media/"
 # (the faces the home page sets its looks in: each asked for as its look is likely next)
 mkdir -p "$out/faces"
 cp "$pkg/assets/faces/"*.woff2 "$out/faces/"
