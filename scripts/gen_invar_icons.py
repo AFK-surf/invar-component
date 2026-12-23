@@ -320,6 +320,14 @@ def word(v):
 def coord(x):
     return word(round(x*384))
 
+def straights(primitive, pts):
+    """Which pieces of a drawn curve are straight lines. Of those only the end is written down."""
+    return [all(segment(p,a,d) < .002 for p in (b,c)) for a,b,c,d in (pts[i:i+4] for i in range(0,len(pts)-1,3))] if primitive == 'Cubic' else []
+
+def written(kind, pts):
+    """How many points of a run the record holds."""
+    return len(pts)-2*sum(straights(KINDS[kind][0],pts))
+
 def segment(p, a, b):
     """Distance from a point to a segment."""
     (x,y),(u,v) = a,b
@@ -436,7 +444,13 @@ def compile_library():
             legs = legs or crown==.5
             internal = internal or crown==0
             blob+=one(PRIMITIVES.index(primitive)+8*legs+16*(part in g["hidden"])+32*internal)+one(ROLES.index(role)+16*when)+one(part+16*(len(pts)//89))+one(len(pts)%89)+coord(side)
+            straight=straights(primitive,pts)
+            if straight:
+                blob+=one(sum(straight))
+            blob+=''.join(one(sum(bit<<i for i,bit in enumerate(straight[j:j+6]))) for j in range(0,len(straight),6))
             for i,(x,y) in enumerate(pts):
+                if i%3 and straight and straight[i//3]:
+                    continue
                 if primitive=='Arc' and (i-int(legs))%3==2 and i>=int(legs):
                     blob+=word(round((x/pi+2)*1920))+word(round((y/pi+2)*1920))
                 elif primitive=='Cubic':

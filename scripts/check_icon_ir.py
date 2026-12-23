@@ -16,7 +16,8 @@ import gen_invar_icons as icons
 # What a drawing may cost, on the average of the catalogue: a set may have as many
 # as it needs, and none of them pays for it by getting fatter. A sign of the first
 # 288 has 22 points; an object about 100, because both variants carry every corner
-# as a real arc and the outline of an object is never its solid.
+# as a real arc and the outline of an object is never its solid. Points are counted as
+# they are written down: a straight side costs its end.
 MOST_BYTES = 460
 MOST_POINTS = 88
 SRC = icons.ROOT / "packages/invar_icons/src"
@@ -198,7 +199,7 @@ def orbits(motion, masters):
 
 
 def inputs():
-    points = sum(len(points) for g in icons.masters().values() for *_,points in g["parts"]+g["solid"])
+    points = sum(icons.written(kind,points) for g in icons.masters().values() for kind,*_,points in g["parts"]+g["solid"])
     return (SRC/"data.pion").read_text(), (SRC/"draw.pion").read_text(), points
 
 
