@@ -26,10 +26,13 @@ def silhouette(drawing):
     band = []
     for sweep in (pts,pts[::-1]):
         side = []
-        for p in sweep:
-            while len(side) > 1 and (side[-1][0]-side[-2][0])*(p[1]-side[-2][1])-(side[-1][1]-side[-2][1])*(p[0]-side[-2][0]) <= 0:
+        for x,y in sweep:
+            while len(side) > 1:
+                (a,b),(c,d) = side[-2:]
+                if (c-a)*(y-b)-(d-b)*(x-a) > 0:
+                    break
                 side.pop()
-            side.append(p)
+            side.append((x,y))
         band += side[:-1]
     area = x = y = 0
     for (a,b),(c,d) in zip(band,band[1:]+band[:1]):

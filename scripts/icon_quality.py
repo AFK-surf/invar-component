@@ -1,6 +1,7 @@
 """Production icon checks shared by offline image audits and dependency-free tests."""
 from itertools import combinations
 import math
+from functools import cache, lru_cache
 
 # The counts describe the drawing at rest. Separate annotation marks (e.g.
 # underline, handle, second track) never justify a break in the object itself.
@@ -357,6 +358,21 @@ def cubic(run, t):
     return a*px+b*qx+c*rx+d*sx,a*py+b*qy+c*ry+d*sy
 
 
+@cache
+def _shares(n):
+    return [((1-t)**3,3*t*(1-t)**2,3*t*t*(1-t),t**3) for t in (k/n for k in range(n))]
+
+
+def dots_along(pts, n):
+    """Points on a chain of cubics, `n` for each of them, and its end."""
+    shares,out = _shares(n),[]
+    for i in range(0,len(pts)-1,3):
+        (px,py),(qx,qy),(rx,ry),(sx,sy) = pts[i:i+4]
+        out += [(a*px+b*qx+c*rx+d*sx,a*py+b*qy+c*ry+d*sy) for a,b,c,d in shares]
+    out.append(pts[-1])
+    return out
+
+
 def within(p, loop):
     odd = False
     for (a,b),(c,d) in zip(loop,loop[1:]+loop[:1]):
@@ -417,7 +433,7 @@ def outline(op, pts):
         (cx,cy),(r,_),(start,sweep) = pts[:3]
         pts = [(cx+(r-PEN/2)*math.cos(start+sweep*a/24),cy+(r-PEN/2)*math.sin(start+sweep*a/24)) for a in range(25)]
     if op in "PVUTQF":
-        pts = [cubic(pts[i:i+4],t/6) for i in range(0,len(pts)-1,3) for t in range(6)]+[pts[-1]]
+        pts = dots_along(pts,6)
     reach = PEN/2 if op in "LSGQUTFE" else 0
     return [(x+reach*math.cos(a*math.pi/4),y+reach*math.sin(a*math.pi/4)) for x,y in pts for a in range(8 if reach else 1)]
 
@@ -428,7 +444,7 @@ def carved(rows):
     plates,shells = [],[]
     for op,_,_,pts in rows:
         if op == "P":
-            plates.append([cubic(pts[i:i+4],t/4) for i in range(0,len(pts)-1,3) for t in range(4)])
+            plates.append(dots_along(pts,4)[:-1])
         elif op in "VCH":
             shells.append(outline(op,pts))
         elif op == "B":
@@ -529,7 +545,7 @@ def air(drawing):
         plates = []
         for op,part,_,pts in runs:
             if op == "P":
-                loop = [cubic(pts[i:i+4],t/4) for i in range(0,len(pts)-1,3) for t in range(4)]
+                loop = dots_along(pts,4)[:-1]
                 plates.append((part,loop,box(loop)))
         for i,(a,p,(px,py,pX,pY)) in enumerate(plates):
             for b,q,(qx,qy,qX,qY) in plates[i+1:]:
@@ -546,7 +562,7 @@ def air(drawing):
                     errors.append(f"{gap:.2f} between two plates near {q[0][0]:.1f},{q[0][1]:.1f}")
         # A mark inside a frame either joins its line or keeps clear of it.
         rims = [(loop+loop[:1],loop) for op,_,_,pts in runs if op == "V"
-                for loop in [[cubic(pts[i:i+4],t/9) for i in range(0,len(pts)-1,3) for t in range(9)]]]
+                for loop in [dots_along(pts,9)[:-1]]]
         for _,p,_ in plates:
             for edge,loop in rims:
                 if not all(within(v,loop) for v in p):
@@ -578,7 +594,7 @@ def stand(drawing):
                 (cx,cy),(r,_),(start,sweep) = pts[:3]
                 path = [(cx+(r-PEN/2)*math.cos(start+sweep*a/32),cy+(r-PEN/2)*math.sin(start+sweep*a/32)) for a in range(33)]
             elif op in "PVUQ":
-                path = [cubic(pts[i:i+4],t/8) for i in range(0,len(pts)-1,3) for t in range(8)]+[pts[-1]]
+                path = dots_along(pts,8)
             else:
                 path = [tuple(p) for p in pts]+([tuple(pts[0])] if op == "B" else [])
             dense = [(a[0]+(b[0]-a[0])*k/n,a[1]+(b[1]-a[1])*k/n)
@@ -597,9 +613,10 @@ def stand(drawing):
                     for j,b in other.items():
                         if i == j or (du == dv == 0 and i > j):
                             continue
-                        d,p,q = min((math.dist(p,q),p,q) for p in a for q in b)
                         key = (i,j) if i < j else (j,i)
+                        d = min([math.dist(p,q) for p in a for q in b])
                         if d < best.get(key,(near,))[0]:
+                            p,q = min((p,q) for p in a for q in b if math.dist(p,q) == d)
                             best[key] = (d,p,q) if i < j else (d,q,p)
         # An edge's ink lies on its inner side, a pen's on both.
         def ink(i,p):
@@ -631,7 +648,7 @@ def stand(drawing):
 def swells(drawing, grown=1.22):
     """A mark that swells stays inside its frame: one that stood clear of the
     line does not run into it, and one that is fixed to it does not come out."""
-    frames = [[cubic(pts[i:i+4],t/8) for i in range(0,len(pts)-1,3) for t in range(8)]
+    frames = [dots_along(pts,8)[:-1]
               for op,part,_,pts in drawing["parts"] if op == "V" and part == 0]
     errors = []
     for part in sorted({r[1] for r in drawing["parts"]}-{0}):
@@ -648,20 +665,25 @@ def swells(drawing, grown=1.22):
 
 def trace(op, pts):
     """The line a part's edge or pen follows, as points close together."""
+    return list(_traced(op,tuple(pts)))
+
+
+@lru_cache(512)    # (every rule asks it of the same drawing, one after the other)
+def _traced(op, pts):
     if op in "CHDKO":
         path = [(pts[0][0]+pts[1][0]*math.cos(a*math.pi/12),pts[0][1]+pts[1][0]*math.sin(a*math.pi/12)) for a in range(25)]
     elif op == "E":
         (cx,cy),(r,_),(start,sweep) = pts[:3]
         path = [(cx+(r-PEN/2)*math.cos(start+sweep*a/24),cy+(r-PEN/2)*math.sin(start+sweep*a/24)) for a in range(25)]
     elif op in "PVUTQF":
-        path = [cubic(pts[i:i+4],t/6) for i in range(0,len(pts)-1,3) for t in range(6)]+[pts[-1]]
+        path = dots_along(pts,6)
     else:
         path = [tuple(p) for p in pts]+([tuple(pts[0])] if op == "B" else [])
     out = []
     for a,b in zip(path,path[1:] or path):
         n = math.ceil(math.dist(a,b)/.4) or 1
         out.extend((a[0]+(b[0]-a[0])*k/n,a[1]+(b[1]-a[1])*k/n) for k in range(n))
-    return out+[tuple(path[-1])]
+    return (*out,tuple(path[-1]))
 
 
 def nib(op, pts, pen):
@@ -929,7 +951,7 @@ def seam(drawing):
         for op,_,_,pts in runs:
             if op != "P":
                 continue
-            loop = [cubic(pts[i:i+4],t/4) for i in range(0,len(pts)-1,3) for t in range(4)]
+            loop = dots_along(pts,4)[:-1]
             for i in range(0,len(pts)-1,3):
                 a,b = pts[i],pts[i+3]
                 size = math.dist(a,b)
@@ -1044,7 +1066,7 @@ def weight(drawing):
     for index,(op,_,_,pts) in enumerate(drawing["parts"]):
         if op != "P":
             continue
-        loop = [cubic(pts[i:i+4],t/8) for i in range(0,len(pts)-1,3) for t in range(8)]
+        loop = dots_along(pts,8)[:-1]
         edges = list(zip(loop,loop[1:]+loop[:1]))
         around = [shape for shape in plates if within(loop[0],shape) or within(shape[0],loop)]
         plates.append(loop)

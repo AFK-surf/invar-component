@@ -255,13 +255,13 @@ def fitted(family):
 
 
 def masters():
-    """A fresh record for every drawing. The drawings are cut once."""
-    return {name: dict(g) for name,g in _drawn().items()}
+    """A fresh record for every drawing."""
+    return {name: master(name) for name in _asked()}
 
 
 def master(name):
-    """The record of one drawing, without those of all the others."""
-    return dict(_drawn()[name])
+    """A fresh record of one drawing. It is worked out when it is asked for, once, and the others are not."""
+    return dict(_drawn(name))
 
 
 def drawing(name, family, *parts, pivots=(), dx=0, hidden=(), solid=(), seated=True, dark=False, soft=False):
@@ -292,13 +292,20 @@ def drawing(name, family, *parts, pivots=(), dx=0, hidden=(), solid=(), seated=T
 
 
 @cache
-def _drawn():
+def _drawn(name):
+    family,parts,more = _asked()[name]
+    return drawing(name, family, *parts, **more)
+
+
+@cache
+def _asked():
+    """What the shards say of every drawing."""
     art = {}
 
     def add(name, family, *parts, **more):
         if name in art:
             raise ValueError(name)
-        art[name] = drawing(name, family, *parts, **{'seated': shard not in SIGNS, **more})
+        art[name] = family,parts,{'seated': shard not in SIGNS, **more}
 
     for shard in SHARDS:
         shard.draw(add)
@@ -418,7 +425,7 @@ def record(name, g, off=None):
     rows=[(g['parts'],bool(g['solid']),run) for run in g['parts']]+[(g['solid'],2,run) for run in g['solid']]
     looks=[[(k,part,side,clockwise_shell(pts) if k in 'VP' else pts) for k,part,side,pts in look] for look in (g['parts'],g['solid'])]
     soft=g['soft'] or GROUP[name] in SOFT
-    bends=[*corners(looks[0],looks[1],soft),*corners(looks[1],looks[0],soft)]
+    bends=corners(*looks,soft=soft)
     alone={when: lines_alone(runs) for runs,when in ((g['parts'],bool(g['solid'])),(g['solid'],2))}
     for (siblings,when,(kind,part,side,pts)),bent in zip(rows,bends):
         if alone[when]:    # every line of such a sign keeps to the box by one rule, wherever it lies

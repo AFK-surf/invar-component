@@ -24,12 +24,13 @@ MOST_POINTS = 88
 SRC = icons.ROOT / "packages/invar_icons/src"
 
 
-def issues(source, engine, points, drawings):
+def issues(source, engine, points, drawings, drawn):
+    """`source`: the drawings as they are kept, `drawn`: as they come out of the shards."""
     if len(source.encode()) > MOST_BYTES*drawings:
         yield "source budget"
     if points > MOST_POINTS*drawings:
         yield "rail budget"
-    if source != icons.source():
+    if source != drawn:
         yield "stale drawing stream"
     code = re.sub(r"//[^\n]*", "", engine)
     # IDs may locate a record or request the fallback, never select geometry.
@@ -234,7 +235,7 @@ if __name__ == "__main__":
             table.writerows(records)
     data, engine, points = inputs()
     drawings = len(icons.masters())
-    errors=list(issues(data,engine,points,drawings))
+    errors=list(issues(data,engine,points,drawings,icons.source()))
     errors.extend(listed((SRC/"list.pion").read_text(),list_at(args.commits) if args.commits else None))
     tokens = SRC.parents[1]/"desktop_tokens/src"
     errors.extend(shadowed_actions("\n".join((tokens/f"{f}.pion").read_text() for f in ("icon_motion","icon_gesture"))))

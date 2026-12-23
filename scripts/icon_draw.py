@@ -9,7 +9,7 @@ overview picture (needs numpy and OpenCV too) and names the icons that differ.
 import math
 
 from icon_geom import clockwise_shell
-from icon_quality import HEAVIEST, HOLDS, PEN, box, brought, cubic, heavier, lines_alone, segment, strike_air, within
+from icon_quality import HEAVIEST, HOLDS, PEN, box, brought, dots_along, heavier, lines_alone, segment, strike_air, within
 
 LIGHTEST = 1.
 RATIO, RUNG = .25, .25  # corner radius of a frame against its side, one step of the radius ladder
@@ -19,7 +19,7 @@ SLIM = .125  # invar_slim_share: what a slim plate gives up of its width on eith
 
 
 def curve(pts, n=16):
-    return [cubic(pts[i:i+4], t/n) for i in range(0, len(pts)-1, 3) for t in range(n)]+[pts[-1]]
+    return dots_along(pts, n)
 
 
 def rounded(pts, closed, radius, inset, crown=1.):
@@ -65,14 +65,11 @@ def rounded(pts, closed, radius, inset, crown=1.):
 
 def anchored(raw, path, inset):
     """`invar_anchor`: stretched so that the ink reaches the box the drawing gives."""
-    out = [list(p) for p in path]
-    for k in (0, 1):
-        lo, hi = min(p[k] for p in raw), max(p[k] for p in raw)
-        a, b = min(p[k] for p in path), max(p[k] for p in path)
-        if b > a and hi-lo > 2*inset:
-            for p in out:
-                p[k] = lo+inset+(p[k]-a)*(hi-lo-2*inset)/(b-a)
-    return [tuple(p) for p in out]
+    axes = []
+    for rough, fine in zip(zip(*raw), zip(*path)):
+        lo, hi, a, b = min(rough), max(rough), min(fine), max(fine)
+        axes.append([lo+inset+(v-a)*(hi-lo-2*inset)/(b-a) for v in fine] if b > a and hi-lo > 2*inset else fine)
+    return list(zip(*axes))
 
 
 def wall(op, side, pts, pen):
