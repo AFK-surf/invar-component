@@ -15,8 +15,9 @@ want an eye on each place.
    compiler to the one `.github/workflows/ci.yml` here builds with. One without the others does not build.
 3. **Say your language at the root, before anything else** (next section). This is the one step whose omission no compiler
    and few tests report.
-4. Fix what the compiler reports: the mechanical tables first, then what is left by hand. An error hides others behind it,
-   so check again after each round until none is left.
+4. Fix what the compiler reports. `python3 scripts/upgrade.py APP` puts every word and list in the function the compiler
+   asks for, round after round, and prints what it leaves; then the other mechanical tables, then the rest by hand. An
+   error hides others behind it, so check again after each round until none is left.
 5. Run the tests, then look at two or three of your most used pages beside the old ones, same size and same data.
 
 ## What turns without an error
@@ -33,11 +34,23 @@ want an eye on each place.
 | On mobile, a `Button` whose words change fades from one to the other. | A test lets it settle before it reads the words. |
 | Overlays come and go on a spring, and take no press on their way out. | A test that presses again and again at machine speed waits for each to settle, as a person does. |
 
+## What looks different
+
+Nothing reports these: look for them as you compare your pages.
+
+| Where | What |
+|---|---|
+| Icons | The default set is drawn anew, so nearly every glyph is a little different. |
+| Mobile menus | A row's icon stands before its words, not at the row's end. |
+| Desktop `Sidebar` | Rows stand 30 apart, not 34; their icons are 14, not 16; words not chosen are a step fainter. |
+| `Switch`, light | The green it is on in is brighter. |
+| Mobile `Segmented` | The chosen one's ground is a rounded rectangle, not a capsule. |
+
 ## Words and lists are functions
 
 A word a component shows is `() -> String`, a list of data `() -> Array[T]`, a group of words `() -> XWords`: so they go on
 with what they are made from. **Mechanical**: where the compiler wants `() -> X` and was given an `X`, put the
-argument as it stands in `fn() { … }`.
+argument as it stands in `fn() { … }`. `scripts/upgrade.py` does it for a whole app.
 
 ```text
 Before   Button(p, label="Save", on_press=save)
@@ -60,7 +73,9 @@ Every argument and field this is so for is listed at the end of this page.
 
 ## Words a component says of its own
 
-The arguments below are gone. Take them out (**mechanical**), and say the language at the root.
+The arguments below are gone. Say the language at the root first, then take them out (**mechanical**):
+`python3 scripts/upgrade.py APP --out clear_label,cancel_label,…` takes out those you name, where the compiler does not
+know them any more.
 
 | Before | Of |
 |---|---|
@@ -250,7 +265,7 @@ What is right for the meaning may be another token still (a control's height is 
 |---|---|
 | `NotificationStack` | `Sonner` |
 | `AgentFace(p, name~, size~)` | `Avatar` with `AvatarContent::Initials(item_initials(name))` and `tint_by` of `avatar_tint_of(name)` |
-| `agent_initials(name)` | `item_initials(name)` (**mechanical**) |
+| desktop `agent_initials(name)`, `mail_initials(name)`, `profile_menu_initials(name)` | `item_initials(name)` (**mechanical**); mobile has its own, `avatar_initials(name)` |
 | desktop `StatusRing`, `status_ring_icon` | `StatusIcon` (`status` is a function) |
 | `RovingRadios` | `one_of`, or `headless::radio_group` |
 | `menu_layer(owner, make)` | `overlay_layer(anchor, make)` (**mechanical**) |
