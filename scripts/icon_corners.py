@@ -316,6 +316,8 @@ def _kept(rows, found):
     paths = [trace(kind,points) for kind,_,_,points in rows]
     cloud = [p for path in paths for p in path]
     box = [f((p[i] for p in cloud), default=8) for f in (min,max) for i in (0,1)]
+    # The bends of every row: of a curve all it has, of a frame the corners it says.
+    bent = [one[0].bends if one else [*_declared(points, side/4, kind in "BG")] if kind in "BGA" and side else () for (kind,_,side,points), one in zip(rows, found)]
     out = []
     for at, one in enumerate(found):
         own = []
@@ -325,7 +327,7 @@ def _kept(rows, found):
                     own.append((bend.start, bend.pieces, SQUARE))
                 elif kind == "corner":
                     # (what goes round the same corner makes room for it)
-                    others = [p for i,path in enumerate(paths) if i != at and not (found[i] and any(around(b,bend) for b in found[i][0].bends)) for p in path]
+                    others = [p for i,path in enumerate(paths) if i != at and not any(around(b,bend) for b in bent[i]) for p in path]
                     own.append((bend.start, bend.pieces, _least(bend, others, box)))
             own = _ends(one[0], one[1], own)
             # Two that are alike stay alike: neither shoulder of a plug is harder than the other.

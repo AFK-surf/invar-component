@@ -4,7 +4,7 @@ from math import asin, atan2, degrees, hypot, radians, sqrt
 from icon_bodies import CORNER, Body, bang, cross, dot, little_heart, loupe, minus, open_frame, plus, seat, tick
 from icon_cut import AIR, HALO, PEN, SLASH, apart, box, common, cut, disc, ease, grow, oval, pen, plates, poly, rails, shell, solid, trim, turn
 from icon_geom import arrowhead, belt, chain, circle_arc, line, polar
-from icon_parts import bend, curve, dome, ring_, star
+from icon_parts import bend, clear_of, curve, dome, ring_, star
 
 
 # The body of `map-pin` and `map-pin-plus`. Its white is that of its head.
@@ -65,12 +65,13 @@ def globe_with(add, name, mark, at, room, *bay):
     hub, pole = sqrt(bow**2-6.25**2), degrees(asin(6.25/bow))
     knee, off = 8+hub-sqrt((bow+.5)**2-.25), degrees(asin(.5/(bow+.5)))
     left = chain(line((2.5, 8), (knee, 8)), circle_arc(knee, 7.5, .5, 90, off), circle_arc(8+hub, 8, bow, 180+off, 180+pole))
-    lines = circle_arc(8, 8, 6.25, 0, 360), circle_arc(8-hub, 8, bow, -pole, 0), left
+    # (at the pole the two are each a line of its own: as one they were a thorn on the rim where corners are not round)
+    lines = circle_arc(8, 8, 6.25, 0, 360), circle_arc(8.04-hub, 8, bow, -pole, 0), left
     ball, far = disc(8, 8, 7), turn(oval(8, 8, 7, 9.5, 1.5), 90)
     sides, middle, north = cut(ball, grow(far, .5)), grow(far, -.5), box(0, 0, 16, 7.5, 0)
     parts = common(sides, north), common(middle, north), common(sides, box(0, 8.5, 8, 16, 0)), cut(middle, box(0, 0, 16, 8.5, 0), *bay)
     add(name, 'disc', *rails(0, [run for way in lines for run in trim(way, grow(room, HALO))]), *mark, pivots=[(8, 8), at],
-        solid=(*plates(0, *[ease(part, .5) for part in parts]), *mark))
+        solid=(*plates(0, *[ease(part, .5) for part in parts]), *mark), body=clear_of(disc(8, 8, 6.625), room))
 
 
 def meridians(bow, high, *sides):

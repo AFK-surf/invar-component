@@ -5,7 +5,7 @@ from icon_bodies import CORNER, cross, hours, sparkle
 from icon_cut import (
     HALO, PEN, almond, apart, area, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, rail, rails, round_, shell, trim, turn)
 from icon_geom import arrowhead, chain, circle_arc, line, polar, round_arrow, spin
-from icon_parts import along, bead, behind, bend, cloud, curve, drop, gust, lean, leaned, lobed, mercury, moored, sickle, steady, tube
+from icon_parts import along, bead, behind, bend, clear_of, cloud, curve, drop, gust, lean, leaned, lobed, mercury, moored, sickle, steady, tube
 
 # The sky of `cloud-rain`, and a lower one where what falls needs the room.
 SKY, LOW = cloud((4, 6.5, 3), (8, 5, 4), (12, 6.5, 3)), cloud((3.75, 5.75, 2.75), (8, 4.75, 3.75), (12.25, 5.75, 2.75))
@@ -111,7 +111,7 @@ def globes(add):
     far = disc(8+hub, 8, bow)
     land = [p for half in (cut(BALL, grow(far, .5)), common(BALL, grow(far, -.5))) for p in apart(cut(half, grow(clock), bar((-2, 8), (9, 8))))]
     add('globe-clock', 'disc', *rails(0, trim(circle_arc(8, 8, 6.25, 0, 360), room)), *rails(0, [left]), *hours(10.75, 10.75),
-        pivots=[(8, 8), (10.75, 10.75)], solid=(*plates(0, *[ease(p, .5) for p in land if area(p[0]) > 8]), *hours(10.75, 10.75)))
+        pivots=[(8, 8), (10.75, 10.75)], solid=(*plates(0, *[ease(p, .5) for p in land if area(p[0]) > 8]), *hours(10.75, 10.75)), body=(*clear_of(disc(8, 8, 6.625), clock), *plates(0, disc(10.75, 10.75, 3.875))))
 
 
 def draw_weather(add):

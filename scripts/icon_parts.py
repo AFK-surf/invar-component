@@ -260,3 +260,8 @@ def engraved(plate, *marks, w=AIR):
 def marked(add, name, family, plate, *marks, pivots=()):
     """A plate and the marks on it, inked in the outline and cut from the solid."""
     add(name, family, *shell(0, plate), *plates(1, *marks), pivots=pivots, solid=plates(0, cut(plate, *marks)) + plates(1))
+
+
+def clear_of(shape, room):
+    """The body of what makes room for a mark, as far as the lines of it go with any end."""
+    return plates(0, cut(shape, grow(room, HALO-.375)))
