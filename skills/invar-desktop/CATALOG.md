@@ -189,7 +189,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles) · [Selection and sliders]
 | **`RadioCards`**<br>`choice_cards.pion` | `options`, `chosen`, `on_change`, `label` | `columns`, `size`, `disabled` | Options as cards, one chosen (`ChoiceTiles` for glyph tiles). Fewer across where a card would be under `choice_card_least`. | Plain options (`RadioGroup`). |
 | **`Heading`**<br>`typography.pion` | `text` | `level`, `ink`, `lines`, `centered` | Prose on the ladder: `Heading`, `Blockquote`, `Quote`, `Em`, `Strong`, `InlineCode`, `Link`, `Inset`; plus the atoms `Label`, `Title`, `Body`, `Caption`, `Footnote`. | A size or weight written by hand. |
 | **`DirectionProvider`**<br>`direction.pion` | `dir`, `children` | (none) | A subtree read right to left: rows, insets and arrow keys flip. | Mirroring one glyph. |
-| **`Avatar`**<br>`a_avatar.pion` | `content` | `size`, `tint`, `badge`, `ring_by`, `whole`, `shape`, `presence`, `dashed`, `tint_by` | Initials, a glyph or a picture in three sizes with a presence badge. `shape=desktop_tokens::AvatarShape::Rounded`: a rounded square for the disc. | A generic picture (`Photo`). |
+| **`Avatar`**<br>`a_avatar.pion` | `content` | `size`, `tint`, `badge`, `ring_by`, `whole`, `shape`, `presence`, `dashed`, `tint_by` | Initials, a glyph, a picture or a face of the library's own (`Face(n)`, a small creature with two eyes) in three sizes with a presence badge. `shape=desktop_tokens::AvatarShape::Rounded`: a rounded square for the disc. | A generic picture (`Photo`). |
 | **`Kbd`**<br>`a_kbd.pion` | `keys` | `quiet`, `look`, `chord_sep` | Key caps and shortcuts as the platform writes them (`Shortcut`, `PlainShortcut`). | Typing a shortcut as text ("Cmd+K"). |
 | **`Separator`**<br>`a_separator.pion` | (none) | `inset`, `tone`, `above`, `below`, `end`, `upright`, `shown` | A rule between groups or upright between items; tones `Rule`, `RuleHair`, `Cut`, `Hair`. | Space: use a gap (`Gap`, `Theme::gap`) before a line. |
 | **`AspectRatio`**<br>`card.pion` | `children` | `ratio`, `ratio_by` | A box that keeps a ratio for media and previews. | Fixed-size thumbnails. |
@@ -245,6 +245,8 @@ Sections: [Buttons and toggles](#buttons-and-toggles) · [Selection and sliders]
 | **`AgentComposer`**<br>`chat_composer.pion` | `field`, `on_send`, `modes`, `mode`, `on_mode`, `running`, `on_stop` | `attachments`, `on_remove`, `on_attach`, `placeholder`, `label`, `floating`, `disabled`, `flight` | The agent's input: modes, attachments, send that turns into stop while `running`. `ChatComposer` is the base, `RichComposer` adds @ plugins. | A plain form field (`Textarea`). |
 | **`Message`**<br>`message.pion` | `role`, `text` | `author`, `time`, `avatar`, `on_copy`, `on_retry`, `on_rate`, `rating`, `version`, `versions`, `on_version`, `more`, `reveal_on_hover`, `always_show_actions`, `enters`, `flight`, `flight_id` | A turn of a conversation with meta and hover actions; `Bubble`, `MessageGroup`, `MessageActions`, and the windowed `MessageScroller`. | A streaming assistant answer (`AiAnswer`). |
 | **`AiAnswer`**<br>`ai_answer.pion` | `text` | `streaming`, `thinking`, `seconds`, `reasoning`, `on_copy`, `on_retry` | An assistant's answer: thinking line, streamed words, actions (`ResponseStream`, `CitedAnswer`, `ThinkingState`, `ReasoningSummary`). | A person's own message (`Message`). |
+| **`LinkPreview`**<br>`link_preview.pion` | `title`, `host`, `on_open` | `picture`, `aspect`, `mine`, `enters` | A link in a conversation as the page it opens: its `og:image`, title and host in a message's bubble; words alone where there is no picture. | A link in running words (`Link`); an attached file (`AttachmentCard`). |
+| **`SubChat`**<br>`sub_chat.pion` | `title`, `lead`, `on_open` | `detail`, `live`, `trail`, `lines`, `screen`, `aspect`, `action`, `on_action` | A side conversation live in the one it was opened from: a call, another person asked, a browser; the last things said (`SubChatLine`) or the screen. | The conversation itself (`MessageScroller`). |
 | **`VoiceSession`**<br>`voice_bubble.pion` | `state`, `on_mute`, `on_end` | `level`, `muted`, `seconds`, `label` | A live voice session's status bar (`VoiceBubble` for a recorded message). | Text chat. |
 | **`ModelPicker`**<br>`model_picker.pion` | `models`, `selected`, `on_select` | `label`, `disabled` | Choosing a model with provider metadata (`SmartRecommendation` banner). | A generic select (`Select`). |
 | **`ModelRouter`**<br>`model_picker.pion` | `routes` | `title` | Routing shares; with `ModelCascade`, `ModelFit`, `ModelPull`, `ModelUsage`. | Choosing a model (`ModelPicker`). |
@@ -638,7 +640,7 @@ written leading-dot: `kind={.Outline}`.
 | Enum | Variants |
 |---|---|
 | `AvatarSize` | `Xxs` · `Xs18` · `Xs` · `S` · `S26` · `M` · `Ml` · `L` |
-| `AvatarContent` | `Initials(String)` · `Glyph(String)` · `Image(String)` |
+| `AvatarContent` | `Initials(String)` · `Glyph(String)` · `Image(String)` · `Face(Int)` |
 | `AvatarTint` | `Accent` · `Neutral` · `Hue(Int)` |
 | `BadgeKind` | `NoBadge` · `Dot` · `Count(String)` · `Text(String)` |
 | `desktop_tokens::TagPart` | `Dot` · `Icon(String)` · `Words(String)` · `Strong(String)` · `Muted(String)` |
