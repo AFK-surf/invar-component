@@ -171,6 +171,7 @@ What stands in the world acts as it does there: by what holds it, by who moves i
 | How it is held | Words | What stays true |
 | --- | --- | --- |
 | free, whole | `Carry`, `Hop`, `Toss`, `Turn`, `Swell`, `Dip`, `Talk` | goes the way it points; in the air nothing pushes it, so it rises and falls in a parabola and keeps its spin |
+| loose in an open box | `Juggle` | the box stands; what is in it is thrown up one after the other, keeps its spin in the air, and lands as it lay after one turn round its own middle |
 | on a hook, a foot or a grip | `Rock`, `Ring`, `Weigh`, `Slosh` | one hinge, that of the drawing; the far end goes 2.3 units at most, so a long arm swings through fewer degrees; what is poured in stays level, and what hangs from a beam stays plumb |
 | a part on a rail | `Go`, `Pair`, `Knobs`, `Catch` | keeps its rail and stops at its end |
 | a part on a hinge | `Hinge`, `Open`, `Snip`, `Fold` | in the plane, or out of it; what comes nearer is seen larger. A leaf that is drawn open is turned on from there, not from shut (`Open` takes both angles), and what it hides is drawn in the picture as a hidden part and seen as far as the leaf has bared it |
