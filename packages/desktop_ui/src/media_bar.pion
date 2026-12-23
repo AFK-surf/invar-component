@@ -1,0 +1,246 @@
+///| The controls of a player, one bar for a sound and a video alike.
+
+import "desktop_tokens"
+import "hostapi"
+import "player"
+import "signals"
+import "ui"
+import "view"
+
+///| How a download stands, as its app says it: `Failed(true)` can be tried again. `Done` is shown a moment
+///| (`media_done_ms`), then as `Idle` is.
+#derive(Eq)
+pub enum DownloadState {
+  Idle
+  Busy
+  Started
+  Done
+  Failed(Bool)
+}
+
+///| A download a player offers: `on_press` asked for it, `state` (followed) how it stands, `size` (followed) how many
+///| bytes it is, where that is known.
+pub struct MediaDownload {
+  on_press : () -> Unit
+  state : () -> DownloadState
+  size : () -> Option[Int64]
+}
+
+///|
+pub fn MediaDownload::new(
+  on_press~ : () -> Unit,
+  state~ : () -> DownloadState = fn() { DownloadState::Idle },
+  size~ : () -> Option[Int64] = fn() { None },
+) -> MediaDownload {
+  MediaDownload::{ on_press, state, size }
+}
+
+///| The tips of one bar's controls: one shows at a time, on `side`.
+struct MediaTips {
+  group : TipGroup
+  side : TooltipSide
+}
+
+///| A control of a bar in `parent`: its face `w` points wide and `media_ctl` tall, washed under the pointer and held, in the
+///| colours `paint` says; `draws` puts in it what is seen, given its ink (followed). `tip` and `keys` what its tip says,
+///| none while `quiet`. Off while `disabled`, drawn so where `faded` too. The button.
+fn media_button(
+  parent : view::View,
+  play : MediaPlay,
+  tips : MediaTips,
+  paint : () -> desktop_tokens::MediaPaint,
+  tip~ : () -> String,
+  keys? : () -> Array[String],
+  label~ : () -> String,
+  description? : () -> String,
+  w~ : Double = desktop_tokens::media_ctl,
+  quiet~ : () -> Bool = fn() { false },
+  disabled~ : () -> Bool = fn() { false },
+  faded~ : () -> Bool = fn() { true },
+  on_press~ : () -> Unit,
+  draws~ : (view::View, () -> Int64) -> Unit,
+) -> view::View {
+  let mut made : Option[view::View] = None
+  let wrap = Tooltip(parent, text=tip, keys?=keys, side=tips.side, group=tips.group, disabled=quiet, children=fn(at) {
+    let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let b = Pressable(
+      at,
+      label~,
+      description?=description,
+      disabled~,
+      feel=PressFeel::None,
+      visual=(w, desktop_tokens::media_ctl),
+      on_press=fn() {
+        if held.v is Some(b) {
+          play.pressed(b)
+        }
+        on_press()
+      },
+      children=fn(face) {
+        control_face(
+          face,
+          by=face,
+          rest=fn(_th) { desktop_tokens::with_alpha(paint().press, 0.0) },
+          pressed=fn(_th, _rest) { paint().press },
+          radius=SurfaceRadius::R(desktop_tokens::media_ctl_r),
+        )
+        let _ = face.group_alpha(view::Live::By(fn() { if disabled() && faded() { desktop_tokens::media_off_alpha } else { 1.0 } }))
+        // (over a picture the glyph comes up with the wash; on a page it stays)
+        let ink = match play.kind {
+          Audio => fn() { paint().glyph }
+          Video => {
+            let up = pressable_lift(face, by=face, tint=fn() { let p = paint(); desktop_tokens::turn_tint(surface_fill_here(face), p.glyph, p.lit) })
+            fn() {
+              let k = up() / desktop_tokens::hover_share
+              let p = paint()
+              desktop_tokens::lerp_color(p.glyph, p.lit, if k > 1.0 { 1.0 } else { k })
+            }
+          }
+        }
+        draws(face, ink)
+      },
+    )
+    held.v = Some(b)
+    made = Some(b)
+  })
+  let _ = wrap.shrink(view::Live::Is(0.0))
+  made.unwrap_or(wrap)
+}
+
+///| A time of the bar in `row`, in milliseconds as `ms` says (followed): in a room of its own, so a second laid out never.
+fn media_bar_time(row : view::View, ms : () -> Double, paint : () -> desktop_tokens::MediaPaint) -> Unit {
+  // (five figures take the room to a hair: the line has some to spare at each side, over the gaps)
+  let spare = desktop_tokens::media_time_spare
+  let line = steady_line(
+    row,
+    fn() { desktop_tokens::media_time(ms()) },
+    fn() { desktop_tokens::column_grown(row, desktop_tokens::media_time_w) + 2.0 * spare },
+    style=desktop_tokens::media_time_style,
+    face=hostapi::face_code,
+    ink_by=fn() { paint().words },
+    centered=true,
+  )
+  let _ = line.margin(view::Live::Is((-spare, 0.0, -spare, 0.0)))
+}
+
+///| The bar of `media`'s controls for a `kind`: a sound's stands on what holds it, a video's on a ground of its own, what
+///| is under it blurred. `holds` is told while its volume or its speeds are open or its download
+///| is not back at rest: what fades the bar out keeps it meanwhile. `download`: offered where given. `expand`: opens the
+///| whole window, offered where given. `tips`: the side its tips stand on.
+fn media_bar(
+  parent : view::View,
+  media~ : player::Media,
+  kind~ : desktop_tokens::MediaKind,
+  holds~ : signals::Signal[Bool],
+  download? : MediaDownload,
+  expand? : () -> Unit,
+  tips~ : TooltipSide = TooltipSide::Above,
+) -> view::View {
+  parent.box(fn(bar : view::View) -> Unit {
+    let _ = reads_ltr(bar).fills_across(view::Live::Is(true))
+    let play = MediaPlay::new(bar, media, kind)
+    let paint = fn() { desktop_tokens::media_paint(desktop_tokens::theme(bar), kind) }
+    if kind == desktop_tokens::MediaKind::Video {
+      liquid_media_ground(bar, paint, r=desktop_tokens::media_bar_r)
+    }
+    let tips = MediaTips::{ group: TipGroup::new(delay_ms=desktop_tokens::media_tip_delay_ms), side: tips }
+    let volume = signals::signal(false)
+    let speeds = MenuCard::new()
+    let rests = signals::signal(true)
+    bar.reacts(fn() { volume.get() || speeds.is_drawn() || !rests.get() }, fn(on : Bool) -> Unit { if holds.untracked() != on { holds.set(on) } })
+    let keys = media_bar_keys(bar, play)
+    let _ = bar.on_focused_key(keys).on_pointer_moved(fn() { play.by(false) })
+    let _ = bar.by_room(fn(held : view::View, room : view::Room) -> Unit {
+      let narrow = fn() { room.width() < desktop_tokens::media_bar_narrow }
+      let _ = held.box(fn(row : view::View) -> Unit {
+        let y = desktop_tokens::media_bar_pad_y(kind)
+        let _ = row
+        .row(view::Live::Is(true))
+        .min_height(view::Live::Is(Some(desktop_tokens::media_bar_h(kind))))
+        .lines_up(view::Live::Is(Some(view::Along::Middle)))
+        .padding(view::Live::By(fn() { let x = desktop_tokens::media_bar_pad_x(narrow()); (x, y, x, y) }))
+        .gap(view::Live::By(fn() { desktop_tokens::media_bar_gap(narrow()) }))
+        let words = fn() { words_here(bar).media }
+        let _ = media_button(
+          row,
+          play,
+          tips,
+          paint,
+          tip=fn() { if play.playing.get() { words().pause } else { words().play } },
+          keys=fn() { [words().space] },
+          label=fn() { if play.playing.get() { (words().pause_of)(kind) } else { (words().play_of)(kind) } },
+          on_press=fn() { play.turn() },
+          draws=fn(face, ink) { let _ = play_pause_glyph(face, playing=fn() { play.playing.get() }, size=fn() { desktop_tokens::media_glyph }, ink_by=ink) },
+        )
+        media_volume(row, play, tips, volume, paint, keys)
+        media_bar_time(row, fn() { play.second.get() * 1000.0 }, paint)
+        let line = media_timeline(row, play, paint)
+        let _ = gives_way(line).min_width(view::Live::By(fn() {
+          Some(if room.width() < desktop_tokens::media_bar_tight { desktop_tokens::media_line_least_tight } else { desktop_tokens::media_line_least })
+        })).min_height(view::Live::Is(None))
+        // (a slider has no use for Space, though it takes it as a press; asked by a node of its own, as the slider's keys
+        // are the timeline's one handler)
+        let _ = line.box(fn(first : view::View) -> Unit {
+          let _ = first.over(view::Live::Is(true)).points(view::Live::Is(false)).on_key_first(fn(k : view::Key) -> Bool { k.code == ui::key_space && line.focused() && keys(k) })
+        })
+        media_bar_time(row, fn() { media_known(play) }, paint)
+        let speed = row.box(fn(at : view::View) -> Unit {
+          let _ = at.shrink(view::Live::Is(0.0))
+          media_speed(at, play, tips, speeds, paint)
+        })
+        // (put away where there is no room, never from under its menu or the keys)
+        let _ = speed.laid_nowhere(view::Live::By(fn() { narrow() && !speeds.is_drawn() && !speed.focus_within() }))
+        if download is Some(of) {
+          media_download(row, play, tips, of, rests, paint)
+        }
+        if expand is Some(open) {
+          let _ = media_button(
+            row,
+            play,
+            tips,
+            paint,
+            tip=fn() { words().full_window },
+            label=fn() { words().full_window },
+            on_press=open,
+            draws=fn(face, ink) { let _ = media_glyph(face, fn() { "expand" }, ink_by=ink) },
+          )
+        }
+      })
+    })
+  })
+}
+
+///| What a key does with the focus anywhere on `bar` (or the card of its volume): `M` mutes, `<` and `>` step the speed, Space plays
+///| or pauses where what has the focus takes none itself. Kept down, once; what a key does is there at once.
+fn media_bar_keys(bar : view::View, play : MediaPlay) -> (view::Key) -> Bool {
+  let mute = ui::key_of_char('m')
+  let speed = fn(code : Int) -> Int {
+    for ch in ['<', '>', ',', '.'] {
+      if code == ui::key_of_char(ch) {
+        return desktop_tokens::media_speed_key(ch)
+      }
+    }
+    0
+  }
+  // (each its own: one pressed as another is still coming up is another)
+  let kept = [taken_row_kept(bar, fn(code) { code == mute }), taken_row_kept(bar, fn(code) { code == ui::key_space }), taken_row_kept(bar, fn(code) { speed(code) != 0 })]
+  fn(k) {
+    let by = speed(k.code)
+    let shift = k.mods == ui::mod_shift_key
+    if !(k.mods == 0 || shift) || !(k.code == mute || by != 0 || k.code == ui::key_space && !shift) {
+      return false
+    }
+    if kept[if by != 0 { 2 } else if k.code == mute { 0 } else { 1 }](view::Key::{ ..k, mods: 0 }) {
+      return true
+    }
+    play.by(true)
+    if by != 0 {
+      play.step_speed(by)
+    } else if k.code == mute {
+      play.mute()
+    } else {
+      play.turn()
+    }
+    true
+  }
+}

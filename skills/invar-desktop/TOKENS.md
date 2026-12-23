@@ -477,7 +477,7 @@ Rules:
 
 | Ladder | Steps | Use |
 |---|---|---|
-| glyphs | `g_12`, `g_14`, `g_16`, `g_20`, `g_24` | 12 a badge's mark, beside Caption; 14 beside Footnote and Body, in a compact control; 16 a regular control's and a row's lead; 20 a large control, a toolbar; 24 an empty state |
+| glyphs | `g_12`, `g_14`, `g_16`, `g_18`, `g_20`, `g_24` | 12 a badge's mark, beside Caption; 14 beside Footnote and Body, in a compact control; 16 a regular control's and a row's lead; 18 beside glyphs of 20, one that fills its grid more (a player's download); 20 a large control, a toolbar; 24 an empty state |
 | controls | `ControlStep::Xs` 24, `S` 28, `M` 32, `L` 36, `Xl` 40 | 24 a dense table or panel, a chip; 28 a toolbar's, a small one; 32 the regular button, field, select; 36 a form's lead field; 40 a hero's |
 | rows | `row_xs` 24 … `row_xl` 40, read through `Theme::row_h` | 24 a dense inspector's; 28 a menu's, a sidebar's, a tree's; 36 a table's, a list's; 40 a palette's |
 | marks | `mark_24` … `mark_40`, `mark_48`, `mark_56` | what is neither a control nor a row (an avatar, a day, a disc): the same under every density |
@@ -485,7 +485,7 @@ Rules:
 - Stroke: `glyph_stroke` 1.5pt at every glyph size (a 24-grid stroke scaled down would draw a hairline at 14).
 - Target: `hit(p)` = 24pt on every system (WCAG 2.2 target size); `press_hit` never gives less. A control faded under
   `press_seen_least` 0.5 takes no press; a disabled one is drawn at `press_off_alpha` 0.5.
-- Icons: four open-source sets (`IconStyle::Lucide`, `Tabler`, `Phosphor`, `Remix`), 236 semantic names
+- Icons: four open-source sets (`IconStyle::Lucide`, `Tabler`, `Phosphor`, `Remix`), 239 semantic names
   (`scripts/desktop_icon_map.txt`), one name in every set, Lucide where a set lacks it.
 - Optical centring & visual centre of gravity:
   1. **Single glyph, said once** (`Glyph(…, optical=)`, `Optical`): `Off` (default) centres by geometry; `Auto` moves
@@ -550,7 +550,7 @@ inside the box.
 | Select | `SelectSize::S1` / `S2` / `S3`: 24 / 32 / 40 tall, `Compact` 28; typeahead resets after 500 ms |
 | Popover | 288 wide, padding 16, corner 10, 6 off its control |
 | Hover card | 320 wide, padding 16, 8 off; opens after 500 ms, closes after 200 ms |
-| Tooltip | line 24 tall, Footnote 500, 8 side padding, corner 6, at most 240 wide, 6 off; delay 500 ms |
+| Tooltip | line 24 tall, Footnote 500, 8 side padding, corner 6, at most 240 wide, 6 off; delay 500 ms; `keys` as flat caps after its words |
 | Dialog | at most 448 wide (alert 400, least 280), 32 off the window's sides, padding 20, corner 12; answers 32 tall, 8 apart; grows from 0.96 |
 | Sheet | at most 400 wide from a side, 8 off the window's edges, padding 24; from top or foot at most 60% of the window |
 | Drawer | at most 640 wide, rests at 55% or full, 40 left above it, grabber 36 × 4 |
@@ -561,6 +561,8 @@ inside the box.
 | Segmented | `Regular` 32 / `Compact` 28, knob inset 2, corner 8, Body / Footnote 500 |
 | Switch | 32 × 20, knob 16, travel 12, target 24 tall |
 | Slider | track 4 tall, knob 16 round, row 24 tall; `SliderLook::Scrubber` the same track played in the accent's fill, knob 12 (`slider_scrubber_knob`) |
+| A player's bar (`media.pion`) | `AudioPlayer` at most 744 wide, corner 12, its bar 44 tall, 12 in and 10 from top and foot; over a picture 40 tall, 8 from top and foot; 12 between controls; under 388 wide 10 in, 4 between and no speed; controls 24 square (speed 48 wide), corner 6, glyph 20 (the download's 18), off at 45%; tips after 300 ms; times Footnote in the monospaced face, 36 wide |
+| A player's timeline, volume, speeds | track 6 in a line 24 tall, at least 64 long (24 under 324 wide), knob 3 × 22, 5 s an arrow; volume card 32 × 96, corner 8, 8 off its button, slider 80 long, track 4, knob 8; speeds 0.25 to 2 in a menu 128 wide; a download that came or began is shown 1590 ms |
 | Check box, radio | 16 square (corner 4) / 16 round, 1pt rim, mark 12 / dot 6, 8 to the label |
 | Table | head 32 in Footnote 500 tertiary, rows 36 in Body, cells 12 in, hairline between rows; `DataTable` body 10 rows tall, 4 rows overscan |
 | List row (`Item`) | at least 36 tall, 8 in, glyph 16, hover actions 14; people rows 48 |
@@ -880,5 +882,6 @@ pub fn PresetWindow(root : view::View, code~ : String) -> view::View {
   floating chrome (a menu, a popover, a sheet's head, a held knob) to liquid glass; every other surface stays solid,
   and where the system asks for less transparency glass is drawn as `Solid`. Glass is drawn by the one atom
   `a_liquid_glass.pion` from `liquid_glass.pion`'s numbers. Ask for it with `provide_material` or the preset, never by
-  calling a glass primitive (`GLASS_OUTSIDE_ATOM`, `GLASS_PACKAGE`). No blur at rest. Menus alone of glass, the rest
+  calling a glass primitive (`GLASS_OUTSIDE_ATOM`, `GLASS_PACKAGE`). No blur at rest, but under a player's bar over
+  its picture (`liquid_media_ground`), there while it is used and gone after. Menus alone of glass, the rest
   of the suite solid: `MenuLook::Translucent`.

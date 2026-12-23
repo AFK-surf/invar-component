@@ -1,0 +1,144 @@
+///| A player's timeline: a capsule track filled up to where it plays, a narrow knob there while it plays, under the pointer
+///| or on the keys, and a line where the pointer rests. Pressed, it goes there at once and pauses what plays, on again as
+///| it is let go (`player::Media::scrub_to`); → and ↑ go `media_seek_ms` on, ← and ↓ as far back, Home and End to its
+///| ends. Off while its length is not known. The system says where it plays sixty times a second: what is drawn moves only
+///| by whole device pixels, and nothing is laid out.
+
+import "desktop_tokens"
+import "headless"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| The timeline of `play` in `parent`, in the colours `paint` says (followed), as wide as it is given.
+fn media_timeline(parent : view::View, play : MediaPlay, paint : () -> desktop_tokens::MediaPaint) -> view::View {
+  let inset = desktop_tokens::media_line_knob_w / 2.0
+  let way = motion::NodeWay::new(0.0)
+  let off = fn() { play.length.get() <= 0.0 }
+  let hand = SlideHand::new([way], reach=inset, inset~, disabled=off)
+  let part = fn() -> Double {
+    let all = play.length.untracked()
+    if all > 0.0 { slide_unit(play.now_ms() / all) } else { 0.0 }
+  }
+  let made : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let s = headless::slider(
+    parent,
+    fn() { (words_here(parent).media.position_of)(play.kind) },
+    // (told once a second, though it is read exactly)
+    fn() { let _ = play.second.get(); let _ = play.length.get(); part() },
+    min=0.0,
+    max=1.0,
+    step=0.0,
+    fn(to) {
+      play.by(true)
+      play.go(to * play.length.untracked())
+    },
+    fn(v, _state) {
+      made.v = Some(v)
+      let _ = v.height(view::Live::Is(Some(desktop_tokens::media_line_hit))).center().cursor(view::Live::Is(Some(view::Cursor::Arrow)))
+      media_timeline_follows(v, play, way, hand, inset)
+      let at = MediaTrackWay::{ way, inset, up: false }
+      let over = fn() { v.pointed() && !off() }
+      let rests = motion::NodeWay::new(0.0)
+      let _ = v.on_pointer_moved(fn() {
+        if v.pointer_here() is Some((x, _)) {
+          let most = v.laid_size().0 - inset
+          let x = if x > most { most } else { x }
+          rests.put(desktop_tokens::on_pixels(v, (if x < inset { inset } else { x }) - desktop_tokens::media_line_hover_w / 2.0))
+        }
+      })
+      media_track(v, at, thick=desktop_tokens::media_line_track, short=inset, paint~, line=(rests, fn() { over() && !v.pressed() }))
+      let engaged = desktop_tokens::way_on(
+        v,
+        fn() {
+          !off() && (play.kind == desktop_tokens::MediaKind::Video || play.playing.get() || over() || play.held.get() is Some(_) || desktop_tokens::reach_now(v) != desktop_tokens::Reach::Pointer)
+        },
+        spec=desktop_tokens::m_media_knob,
+        back=desktop_tokens::m_media_knob,
+        tint_by=fn() { desktop_tokens::fade_tint(surface_fill_here(v), paint().played) },
+      )
+      // (the keys on it: there at once)
+      media_knob(v, at, w=desktop_tokens::media_line_knob_w, h=desktop_tokens::media_line_knob_h, paint~, shown=fn() { if v.focus_shown() { 1.0 } else { engaged.shown(v) } })
+      let _ = v.owns(fn() {
+        way.stop()
+        rests.stop()
+        engaged.stop()
+        // (let go of under a hand: what plays goes on)
+        if play.held.untracked() is Some(_) {
+          play.held.set(None)
+          play.media.scrub_done()
+        }
+      })
+      // (an arrow so many seconds, asked before the slider's own share of its length)
+      let _ = v.box(fn(keys : view::View) -> Unit {
+        let _ = keys.over(view::Live::Is(true)).points(view::Live::Is(false)).on_key_first(fn(k : view::Key) -> Bool {
+          let by = if k.code == ui::key_code_right || k.code == ui::key_code_up { 1.0 } else if k.code == ui::key_code_left || k.code == ui::key_code_down { -1.0 } else { 0.0 }
+          if by == 0.0 || k.mods != 0 || !v.focused() || signals::untracked(off) {
+            return false
+          }
+          media_timeline_step(play, by)
+          true
+        })
+      })
+    },
+    disabled=off,
+    value_text=fn(_p) {
+      let _ = play.second.get()
+      (words_here(parent).media.time_of)(desktop_tokens::media_time(play.now_ms()), desktop_tokens::media_time(media_known(play)))
+    },
+    drag=fn(d) {
+      guard made.v is Some(v) else { return }
+      match hand.at(v, d) {
+        Some((_, p)) => {
+          play.by(false)
+          way.put(p)
+          let ms = p * play.length.untracked()
+          play.held.set(Some(ms))
+          play.media.scrub_to(ms)
+        }
+        None => if play.held.untracked() is Some(_) {
+          play.media.scrub_done()
+          play.held.set(None)
+        }
+      }
+    },
+  )
+  // (a screen reader's step goes as far as an arrow's)
+  s.on_step(fn(by) { if !signals::untracked(off) { media_timeline_step(play, by.to_double()) } })
+}
+
+///| `by` times `media_seek_ms` on.
+fn media_timeline_step(play : MediaPlay, by : Double) -> Unit {
+  play.by(true)
+  play.go(play.now_ms() + by * desktop_tokens::media_seek_ms)
+}
+
+///| Its length as it is said: not a number where it is not known.
+fn media_known(play : MediaPlay) -> Double {
+  let all = play.length.get()
+  if all > 0.0 { all } else { -1.0 }
+}
+
+///| `way` kept where `play` plays, on the nearest device pixel of the slider `v`, while no `hand` has it: put there, never
+///| sprung, and only as that is another pixel.
+fn media_timeline_follows(v : view::View, play : MediaPlay, way : motion::NodeWay, hand : SlideHand, inset : Double) -> Unit {
+  v.reacts(
+    fn() -> Option[Double] {
+      if play.held.get() is Some(_) {
+        return None
+      }
+      let all = play.length.get()
+      let at = if all > 0.0 { slide_unit(play.media.position() / all) } else { 0.0 }
+      match v.laid_size_told() {
+        Some((w, _)) if w > 2.0 * inset => {
+          let travel = w - 2.0 * inset
+          Some(desktop_tokens::on_pixels(v, at * travel) / travel)
+        }
+        _ => Some(at)
+      }
+    },
+    fn(to : Option[Double]) -> Unit { if to is Some(p) && way.target() != p { way.put(p) } },
+  )
+  v.reacts(fn() { play.source.get() }, at_start=false, fn(_n : Int) -> Unit { hand.let_go() })
+}

@@ -145,7 +145,7 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
 Solid by default. Liquid glass is a material a subtree switches its floating chrome to (`SurfaceMaterial::LiquidGlass`);
 it is drawn by the one atom `a_liquid_glass.pion`, the only file that touches `View::glass` or `paint`'s glass, every
 number of it in `desktop_tokens/src/liquid_glass.pion`. Glass the system draws solid (less transparency asked for) is
-drawn as `Solid`. No blur at rest. Frosted glass (`SurfaceMaterial::Frosted`: what is under a regular sheet blurred, no
+drawn as `Solid`. No blur at rest, but under a player's bar over its picture (`liquid_media_ground`), there while it is used and gone after. Frosted glass (`SurfaceMaterial::Frosted`: what is under a regular sheet blurred, no
 bend, drawn once and at rest after) is a subtree's alone, said with `provide_material`; a suite preset draws it `Solid`.
 
 ## Motion: 240 Hz
