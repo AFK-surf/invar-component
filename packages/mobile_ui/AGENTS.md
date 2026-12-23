@@ -144,7 +144,7 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
   said; a part that draws its own look says `focus_ring_on`. None for a finger. What a finger cannot see (a tray closed,
   a page not chosen) takes no focus, said by its holder's `View::presses`, never by `disabled`: a control turned off
   with the keys on it keeps them, read out as off, till they go on from there (`View::focusable` and `View::presses`
-  with `keeps`, what `headless` makes doing so by itself; a field through `m_field_keeps`, its phone's keyboard let go
+  with `keeps`, what `headless` makes doing so by itself; as `ui::field` does, its phone's keyboard let go
   of), never a component's own reading of `focused()`. What a caller puts in a control or a row is off with it: a slot
   says so once, before it is filled (`pressable_holds`), and a control asks what holds it (`pressable_off_in`), so it
   is inert, read out off and keeps the keys, drawn off once. What is public and takes `disabled` has a row in
