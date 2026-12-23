@@ -25,7 +25,8 @@ Live: <https://afk-surf.github.io/invar-component/>
 ## Colors
 
 - `src/colors_page.pion`: `#/colors`, the palette whole: seventeen hues of twelve steps, opaque or translucent, the
-  chosen colour's values to copy, and a few components drawn in its hue.
+  chosen colour's values to copy, and a few components drawn in its hue. Five panels, one a job, their cells edge to edge
+  on whole device pixels (`ColorsGrid`), as tall as the window; the chosen colour beside them, or at a phone's foot.
 - `src/colors_words.pion`: what is said of a colour, drawn from strips of glyphs laid out once, so another colour lays
   nothing out.
 
