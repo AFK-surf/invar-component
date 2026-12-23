@@ -108,7 +108,8 @@ fn sub_chat_lead(head : view::View, lead : () -> SubChatLead) -> Unit {
   })
 }
 
-///| One thing said, `line`, in its slot of the stage; `comes`: said just now, it comes in.
+///| One thing said, `line`, in its slot of the stage; `comes`: said just now, it fades in and grows where it is, the column
+///| it stands in taking it up (`sub_chat_travel`).
 fn sub_chat_line(slot : view::View, line : () -> SubChatLine, comes : Bool) -> Unit {
   let other = signals::untracked(line).other
   let _ = slot.box(fn(row : view::View) -> Unit {
@@ -120,7 +121,7 @@ fn sub_chat_line(slot : view::View, line : () -> SubChatLine, comes : Bool) -> U
     .lines_up(view::Live::Is(Some(view::Along::End)))
     .padding(view::Live::Is(if other { (0.0, 0.0, mobile_tokens::sub_chat_line_far, 0.0) } else { (mobile_tokens::sub_chat_line_far, 0.0, 0.0, 0.0) }))
     .lies_along(view::Live::Is(if other { view::Lies::Start } else { view::Lies::End }))
-    if comes { message_bubble_arrives(row) }
+    if comes { message_bubble_arrives(row, rises=false) }
     let face = fn() { let _ = Avatar(row, content=fn() { line().face }, size=AvatarSize::S, tint=AvatarTint::Hue(if other { 2 } else { 1 })) }
     if other { face() }
     message_bubble(row, small=true, tone=if other { mobile_tokens::SurfaceTone::Kind } else { mobile_tokens::SurfaceTone::Tinted(mobile_tokens::Tone::Accent) }, fn(b : view::View) -> Unit {
@@ -152,6 +153,27 @@ fn sub_chat_past(lines : Array[SubChatLine], tall : Array[(String, Double)]) -> 
   Some(past)
 }
 
+///| The newest of `lines` (each its id and height, the newest last) that stands in `others` too, and the room under it.
+fn sub_chat_stays(lines : Array[(String, Double)], others : Array[(String, Double)]) -> Option[(String, Double)] {
+  let mut under = 0.0
+  for i in 0..<lines.length() {
+    let (id, h) = lines[lines.length() - 1 - i]
+    for o in others { if o.0 == id { return Some((id, under)) } }
+    under = under + h + mobile_tokens::sub_chat_line_gap
+  }
+  Option::None
+}
+
+///| How far under its place the column of what was said is drawn as `was` turns to `now` (as `sub_chat_stays` takes them),
+///| for the newest that stays to stand where it stood (less than nothing: over it); nothing stays: a message's own rise.
+///| None where the order changed: it is all in its place at once.
+fn sub_chat_travel(was : Array[(String, Double)], now : Array[(String, Double)]) -> Option[Double] {
+  match (sub_chat_stays(was, now), sub_chat_stays(now, was)) {
+    (Some((a, before)), Some((b, after))) => if a == b { Some(after - before) } else { Option::None }
+    _ => Some(mobile_tokens::message_send_rise)
+  }
+}
+
 ///| The stage's last things said: at its foot, an older one that no longer fits whole gone.
 fn sub_chat_talk(stage : view::View, shown : () -> Array[SubChatLine]) -> Unit {
   let _ = stage.box(fn(talk : view::View) -> Unit {
@@ -161,15 +183,13 @@ fn sub_chat_talk(stage : view::View, shown : () -> Array[SubChatLine]) -> Unit {
     .height(view::Live::Is(Some(mobile_tokens::sub_chat_talk_h)))
     .clips(view::Live::Is(true))
     .lies_along(view::Live::Is(view::Lies::End))
-    .gap(view::Live::Is(mobile_tokens::sub_chat_line_gap))
     .padding(view::Live::Is((p, 0.0, p, p)))
     .fades(view::Live::Is((0.0, mobile_tokens::sub_chat_talk_fade, 0.0, 0.0)))
-    // (what is there makes room for what comes, laid out once and drawn on from where it was)
-    let moves = mobile_tokens::makes_way_for(talk, fn() {
-      let ids : Array[String] = []
-      for l in shown() { ids.push(l.id) }
-      ids.join("\n")
-    }, mobile_tokens::m_sub_chat_line)
+    let ids = fn() {
+      let out : Array[String] = []
+      for l in shown() { out.push(l.id) }
+      out
+    }
     let made = signals::ref_new(false)
     // (what does not fit whole goes out whole: a bubble is never cut by the stage's top)
     let tall : signals::Signal[Array[(String, Double)]] = signals::signal([])
@@ -181,30 +201,64 @@ fn sub_chat_talk(stage : view::View, shown : () -> Array[SubChatLine]) -> Unit {
         laid.v = true
       }
     })
-    follow_eq(talk, shown, fn(_i : Int, l : SubChatLine) -> String { l.id }, fn(at : view::View, line : () -> SubChatLine, _i : () -> Int) -> Unit {
-      let _ = at.box(fn(slot : view::View) -> Unit {
-        let _ = slot.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
-        moves.moves_with(motion_owns(slot))
-        let id = signals::untracked(line).id
-        slot.reacts(fn() { slot.laid_size_told() }, fn(told : Option[(Double, Double)]) -> Unit {
-          if told is Some((_, h)) {
-            let now : Array[(String, Double)] = []
-            for t in tall.untracked() { if t.0 != id { now.push(t) } }
-            now.push((id, h))
-            tall.set(now)
+    // (all of it one column, laid out once as a line comes or goes and drawn on from where it stood on one way: what is
+    // there and what comes are never drawn one over the other, however soon the next comes)
+    let _ = talk.box(fn(col : view::View) -> Unit {
+      let _ = col.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0)).gap(view::Live::Is(mobile_tokens::sub_chat_line_gap))
+      let up = motion::NodeWay::new(0.0)
+      let _ = mobile_tokens::moved_by_way(col, up, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+        (0.0, if signals::untracked(ui::reduced_motion) { 0.0 } else { up.value_at(t) })
+      })
+      let _ = col.owns(fn() { up.stop() })
+      let slots : Array[(String, view::View)] = []
+      let stood : signals::Ref[Array[String]] = signals::ref_new(signals::untracked(ids))
+      // (told once the line that comes is made: how tall it is says how far the others go)
+      col.reacts(base_once_made(col, ids), fn(now : Array[String]) -> Unit {
+        let was : Array[(String, Double)] = []
+        for id in stood.v { for t in tall.untracked() { if t.0 == id { was.push(t) } } }
+        stood.v = now
+        let new : Array[(String, Double)] = []
+        for id in now { for s in slots { if s.0 == id { new.push((id, s.1.laid_window_now().3)) } } }
+        // (no more than what stands there is kept)
+        tall.set(new)
+        match sub_chat_travel(was, new) {
+          Some(d) if !signals::untracked(ui::reduced_motion) => {
+            if d != 0.0 {
+              let at = col.cause_at()
+              mobile_tokens::put_way_at(up, col, up.value_at(at) + d, 0.0, mobile_tokens::m_sub_chat_line, at, reach=1.0, tint=0.0, gives=false)
+            }
           }
+          _ => up.put(0.0)
+        }
+      }, at_start=false)
+      follow_eq(col, shown, fn(_i : Int, l : SubChatLine) -> String { l.id }, fn(at : view::View, line : () -> SubChatLine, _i : () -> Int) -> Unit {
+        let _ = at.box(fn(slot : view::View) -> Unit {
+          let _ = slot.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+          let id = signals::untracked(line).id
+          slots.push((id, slot))
+          let _ = slot.owns(fn() {
+            for i, s in slots { if s.1.id() == slot.id() { let _ = slots.remove(i); break } }
+          })
+          slot.reacts(fn() { slot.laid_size_told() }, fn(told : Option[(Double, Double)]) -> Unit {
+            if told is Some((_, h)) {
+              let now : Array[(String, Double)] = []
+              for t in tall.untracked() { if t.0 != id { now.push(t) } }
+              now.push((id, h))
+              tall.set(now)
+            }
+          })
+          let way = motion::NodeWay::new(if out.untracked().0.contains(id) { 0.0 } else { 1.0 })
+          let _ = slot.alpha(view::Live::By(fn() { way.shown(slot) }))
+          slot.reacts(fn() { out.get().0.contains(id) }, fn(gone : Bool) -> Unit {
+            let to = if gone { 0.0 } else { 1.0 }
+            if out.untracked().1 {
+              way.put(to)
+            } else if way.target() != to {
+              mobile_tokens::go_way(way, slot, to, mobile_tokens::m_fade_out)
+            }
+          }, at_start=false)
+          sub_chat_line(slot, line, made.v)
         })
-        let way = motion::NodeWay::new(if out.untracked().0.contains(id) { 0.0 } else { 1.0 })
-        let _ = slot.alpha(view::Live::By(fn() { way.shown(slot) }))
-        slot.reacts(fn() { out.get().0.contains(id) }, fn(gone : Bool) -> Unit {
-          let to = if gone { 0.0 } else { 1.0 }
-          if out.untracked().1 {
-            way.put(to)
-          } else if way.target() != to {
-            mobile_tokens::go_way(way, slot, to, mobile_tokens::m_fade_out)
-          }
-        }, at_start=false)
-        sub_chat_line(slot, line, made.v)
       })
     })
     made.v = true
