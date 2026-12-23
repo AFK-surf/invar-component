@@ -173,15 +173,21 @@ check("the shell's palette is AffectUI's (affect_theme.pion + mobile_tokens them
   for (const old of ["#F2F2F7", "#090A0E", "#111217", "#17181E", "#007AFF", "#0A84FF"]) assert.ok(!html.includes(old), "no old " + old);
   assert.ok(html.includes('<meta name="theme-color" content="#F2F2F2">'));
   assert.ok(!/pg-ni on/.test(html), "no Library highlight written in: the route says it");
-  assert.ok(html.includes('data-r="desktop">Desktop<em>147</em>'));
+  const src = f => fs.readFileSync(path.join(here, "src", f), "utf8");
+  const kits = src("playground_test.pion").match(/expected (\d+) Desktop components/)[1];
+  assert.ok(html.includes(`data-r="desktop">Desktop<em>${kits}</em>`), "Desktop's count is the registry's, " + kits);
   assert.ok(html.includes('<div class="pg-ns pg-style">Style</div>'), "Style row tagged for desktop/create hide");
   assert.ok(html.includes('<span class="pg-pl pg-style" style="width:94px"></span><span class="pg-pl" style="width:32px"></span></header>'), "topbar Style pill tagged for desktop/create hide and followed by GitHub button");
-  assert.ok(html.includes(':root[data-route="styles"] .pg-style,:root[data-route="colors"] .pg-style,:root[data-route="create"] .pg-style{display:none}'), "Product Styles, Colors and create routes hide Style controls");
-  assert.ok(html.includes('<nav class="pg-nv"><div class="pg-ni" data-r="lib">Library</div><div class="pg-ni" data-r="saved">Saved</div><div class="pg-ni" data-r="styles">Product Styles<em>21</em></div><div class="pg-ni" data-r="colors">Colors<em>17</em></div><div class="pg-ni" data-r="create">Create</div></nav>'), "sidebar nav has exactly Library, Saved, Product Styles, Colors, Create");
+  assert.ok(html.includes(':root[data-route="styles"] .pg-style,:root[data-route="colors"] .pg-style,:root[data-route="icons"] .pg-style,:root[data-route="create"] .pg-style{display:none}'), "Product Styles, Colors, Icons and create routes hide Style controls");
+  assert.ok(html.includes(':root[data-route="icons"] .pg-ni[data-r="mobile"],:root[data-route="icons"] .pg-dk{display:none}'), "Icons lists its parts in place of the kits");
+  // (a row the sidebar gains or loses moves every row under it as the first frame comes: the two lists are one)
+  const rows = [...html.match(/<nav class="pg-nv">(.*?)<\/nav>/)[1].matchAll(/data-r="(\w+)">([^<]+)(?:<em>(\d+)<\/em>)?</g)];
+  const side = [...src("affect_sidebar.pion").matchAll(/side_row\(nav, st, "[^"]*", fn\(\) \{ st\.tr\("([^"]+)"/g)].map(m => m[1]);
+  assert.deepStrictEqual(rows.map(r => r[2]), side, "the boot page's places are the sidebar's");
+  assert.strictEqual(+rows.find(r => r[1] === "icons")[3], fs.readFileSync(path.join(here, "../../scripts/invar_icons.txt"), "utf8").match(/^[a-z0-9-]+\*?\s+\d{4}-\d\d/gm).length, "as many icons as the list has");
+  for (const r of rows) assert.ok(html.includes(`:root[data-route="${r[1]}"] .pg-ni[data-r="${r[1]}"]`), r[2] + "'s row lit on its route");
   assert.ok(!html.includes('data-r="cases"') && !html.includes('>Cases<'), "no removed Cases in instant shell");
   assert.ok(!html.includes("Mobile Preview") && !html.includes("Desktop Preview"), "no removed Mobile Preview or Desktop Preview in instant shell");
-  assert.ok(html.includes(':root[data-route="styles"] .pg-ni[data-r="styles"]'), "Product Styles's row lit on its route");
-  assert.ok(html.includes(':root[data-route="colors"] .pg-ni[data-r="colors"]'), "Colors's row lit on its route");
 });
 check("the palette's values are the ones the Pion sources hold", () => {
   const src = fs.readFileSync(path.join(here, "src", "affect_theme.pion"), "utf8");
@@ -265,8 +271,8 @@ check("boot: ?pg= and ?dark= over localStorage", () => {
 });
 check("boot: routes", () => {
   const r = h => boot({ hash: h }).de.dataset.route;
-  assert.deepStrictEqual(["", "#", "#/", "#/desktop", "#/desktop/window", "#/create", "#/design-system", "#/saved", "#/device", "#/desktop-preview", "#/desktop-preview/", "#/styles", "#/styles/linear", "#/colors", "#/colors/", "#/cases", "#/cases/roadmap", "#/cases/ios", "#/components/avatar", "#/components"].map(r),
-    ["home", "home", "home", "desktop", "desktop", "create", "lib", "saved", "lib", "lib", "lib", "styles", "styles", "colors", "colors", "lib", "lib", "lib", "detail", "lib"]);
+  assert.deepStrictEqual(["", "#", "#/", "#/desktop", "#/desktop/window", "#/create", "#/design-system", "#/saved", "#/device", "#/desktop-preview", "#/desktop-preview/", "#/styles", "#/styles/linear", "#/colors", "#/colors/", "#/icons", "#/icons/bell", "#/cases", "#/cases/roadmap", "#/cases/ios", "#/components/avatar", "#/components"].map(r),
+    ["home", "home", "home", "desktop", "desktop", "create", "lib", "saved", "lib", "lib", "lib", "styles", "styles", "colors", "colors", "icons", "icons", "lib", "lib", "lib", "detail", "lib"]);
 });
 
 // What the boot script asks for, in order, on a window `innerWidth` wide: its pictures (`img`), and the program's scripts.
