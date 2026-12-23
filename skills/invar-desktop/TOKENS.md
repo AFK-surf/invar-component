@@ -242,8 +242,8 @@ further off the canvas (`contrast_fill_times`).
 | `InsetPage` | `canvas` | `Crisp` | `inset_page_r` (`r_s` 6) | the page set into a grey shell (`CanvasTone::InsetLight`) |
 
 A `Floating`, `Raised`, `Sheet` or `Dialog` surface takes the look's edge as its rim (`Theme::edge_w`, `Theme::rim`:
-a 0.5pt hairline by default) in both looks: white on white needs an edge as black on black does. A menu takes
-`Theme::menu_rim()`: under hairlines its own quiet line (0.5pt, black 8% light, white 12% dark), under any other edge
+a 1pt hairline by default) in both looks: white on white needs an edge as black on black does. A menu takes
+`Theme::menu_rim()`: under hairlines its own quiet line (1pt, black 8% light, white 12% dark), under any other edge
 the look's. A `Well` and a `Pill` are edged only where the look's edge is a `Line` or `Bold`. An `InsetPage` takes the
 look's rule as its hairline (`Theme::edge_w`, `Theme::rule`; the rim under a `Line` or `Bold` edge). The modal
 components (`Dialog`, `Sheet`, `CommandDialog`) add their own overlay shadow and scrim.
@@ -296,7 +296,7 @@ two more under a `Keycap` or `Soft` finish (`Elevation::of_finish`; none under `
 | Layer | Token | Light | Dark | Reach |
 |---|---|---|---|---|
 | contact | `elevation_contact_*` | dy 1, blur 2, black 6% | dy 1, blur 2, black 20% | 4pt |
-| ring | `elevation_ring_*` | no blur, spread `hair_w`, black 6% | no blur, spread `hair_w`, black 40% | 0.5pt |
+| ring | `elevation_ring_*` | no blur, spread `hair_w`, black 6% | no blur, spread `hair_w`, black 40% | 1pt |
 
 A crisp lift (`SurfaceLift::Crisp`, `Elevation::crisp(dark)`) is one layer alone, CSS's `0 1px 1px` pulled in at its
 sides so no grey halo shows past them, only under its foot: a card, a key cap or an inset page set down on its
@@ -320,14 +320,14 @@ liquid glass.
 | `rule_w` | 1 | a rule between groups, a check box's rim, a button group's seam; the `Line` edge |
 | `Theme::edge_w` | 0.5 by default | the look's edge (`EdgeStyle::width`): `None` 0, `Hairline` 0.5 (`hair_w`), `Line` 1 (`rule_w`), `Bold` 2 (`edge_bold_w`): a floating surface's rim, a raised card's |
 | `Theme::outline_w()` | 1 by default | a control's outline (a key cap, an outlined button, a joined group, a field's line): the edge, never under `btn_outline_w` (1) where there is one, none under `EdgeStyle::None` |
-| `menu_rim_w` | 0.5 | a menu's rim under hairlines (`Theme::menu_rim()`); the look's edge otherwise |
+| `menu_rim_w` | 1 | a menu's rim under hairlines (`Theme::menu_rim()`); the look's edge otherwise |
 | `chip_rim_width(th)`, `mark_rim_w(th)` | 0.5 at least | a chip's rim and the rim round a swatch: the look's edge where wider, never none |
 | `focus_w` / `focus_gap` | 2 / 2 | the keyboard focus ring: 2pt wide, 2pt out, concentric, in `Theme::focus`; a gate takes any ring from `focus_w_least` 1.5 that reads Lc 30 on its canvas |
 | `focus_ring_room` | 4 | what a holder that clips leaves round a control for its ring to be whole |
 | `tabs_underline_h` | 2 | the chosen tab's underline |
 | `glyph_stroke` | 1.5 | an open-source glyph's stroke, at every size (`glyph_stroke_semibold` 1.75, `glyph_stroke_thin` 1.25); Invar's own is 1.5 at `g_16` and grows with the root of the size |
 
-`Separator` tones: `Rule` (the 1pt rule), `RuleHair`, `Hair` (the 0.5pt full-bleed line of a table), `Cut` (between a
+`Separator` tones: `Rule` (the 1pt rule), `RuleHair`, `Hair` (the 1pt full-bleed line of a table), `Cut` (between a
 well's rows). Never two lines together, never a line on a surface's own edge.
 
 The colour of an edge (`Theme::rim`, `Theme::hair`): under `Hairline` black 8.6% / white 10.2%; under `Line` the ink
@@ -710,7 +710,7 @@ Its code is `d0s0tkr`.
 | `brand` | `None`, or `Some(0xRRGGBBFFL)` through `with_brand(seed)` | a brand's seed said over `accent`: its light and dark accents made by `brand_pair`, its own colour kept as the accent's fill (§10.3) |
 | `brand_on` | `None`, or `Some(0xRRGGBBFFL)` through `with_brand_on(ink)` | the brand's own ink on its fill (`Theme::on_accent_fill`), held to Lc 60 on it |
 | `cta` | 2: `CtaSource::Ink`, `Accent` | where the main call to action takes its colour (`Theme::cta`, `Theme::on_cta`): the ink, or the accent's fill and what reads on it |
-| `edge` | 4: `EdgeStyle::Hairline`, `None`, `Line`, `Bold` | `Theme::edge_w` 0.5 / 0 / 1 / 2 and the colour of every rim and hairline (§4) |
+| `edge` | 4: `EdgeStyle::Hairline`, `None`, `Line`, `Bold` | `Theme::edge_w` 1 / 0 / 1 / 2 and the colour of every rim and hairline (§4) |
 | `finish` | 4: `Finish::Keycap`, `Flat`, `Soft`, `Hard` | the three lifts, the key cap's shadow and the top light (§3) |
 | `feel` | 3: `MotionFeel::Restrained`, `Instant`, `Lively` | how every way travels (`MOTION.md` §3) |
 | `contrast` | 2: `Contrast::Standard`, `High` | the floors of §2.4 |
