@@ -781,6 +781,7 @@ LOGICAL_SIDES_SCREEN = {
     "chart.pion",  # inside a plot, which reads left to right
     "m_words_turn.pion",  # what leaves, where it was measured
     "photo_loupe.pion",  # the photo under the pointer
+    "video_float.pion",  # where a hand put the small picture in its window
 }
 LOGICAL_SIDES_RE = re.compile(r"\.\s*(margin|padding|over_at|over)\s*(\()")
 

@@ -34,7 +34,7 @@ SNIPPET_SOURCES = (
     "desktop_demos_shell.pion",
 )
 
-EXPECTED_MIN_SNIPPETS = 149
+EXPECTED_MIN_SNIPPETS = 150
 TMP_FILENAME = "__snippet_check_tmp.pion"
 
 

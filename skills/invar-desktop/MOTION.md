@@ -154,7 +154,7 @@ Never from nothing. A thing that comes in grows a touch and fades, its words rea
 
 | From scale | Token | What |
 |---|---|---|
-| 0.96 | `float_from_scale`, `menu_from_scale`, `dropdown_from_scale`, `dialog_from_scale`, `msg_from_scale`, `viewer_from_scale` | a popover, a tooltip, a hover card, a dropdown, a dialog, a sent message, the photo viewer |
+| 0.96 | `float_from_scale`, `menu_from_scale`, `dropdown_from_scale`, `dialog_from_scale`, `msg_from_scale`, `viewer_from_scale`, `video_float_from` | a popover, a tooltip, a hover card, a dropdown, a dialog, a sent message, the photo viewer, a video's small picture (about its corner) |
 | 0.94 | `video_window_from` | a video over the whole window |
 | 0.92 | `pop_from_scale`, `media_from_scale` | a field's clear button, a new thumbnail |
 | 0.90 | `badge_from_scale`, `msg_thumb_pop_from` | a badge changing, a thumb chosen |
