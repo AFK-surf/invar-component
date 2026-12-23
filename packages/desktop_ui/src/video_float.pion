@@ -4,8 +4,10 @@
 ///|
 ///| A video floats as soon as it plays with its frame more than `video_float_margin` out of what it scrolls in, on a page
 ///| not shown, or let go of. It stays till a person ends it (scrolled back to, its frame says where it plays): closed, it
-///| is paused; sent back to its place, it plays on there, and leaves the small picture once that is seen. The picture is
-///| the player's own, moved, never opened again.
+///| is paused; sent back to its place, it plays on there at once, wherever the page still is on its way, and floats again
+///| only once it was seen there and left again. A list that has let go of its row has no place for it yet: it floats till
+///| there is one. Opened over the whole window, it is sent back too: the small picture goes, and closed it is in its place,
+///| or in the small picture where that is not on the screen. The picture is the player's own, moved, never opened again.
 ///|
 ///| It stands by a corner of the window, carried by the hand from anywhere but its controls, keeps its distance to the
 ///| nearest corner as the window turns another size, and steps off what the app says is to be kept clear. Where it was put
@@ -30,16 +32,18 @@ struct VideoFloatSaid {
   back : String
 }
 
-///| One frame of a video on a page: whether it is on the screen (none till it is laid out) and whether its picture is over
-///| the whole window.
+///| One frame of a video on a page: whether it is on the screen (none till it is laid out), whether its picture is over
+///| the whole window, and its button that opens that.
 struct VideoFloatFrame {
   mut seen : Option[Bool]
   mut whole : Bool
+  opener : signals::Ref[Option[view::View]]
 }
 
 ///| A video `VideoFloats` knows: its player (`made`: opened by it, as `id`), how many rows hold that, its frames, what the
-///| last of them said and how to go back to it. `out`: its picture is in the small one, its way out with it. `hushed`:
-///| paused from here, and its player has not said so yet.
+///| last of them said, how to go back to it and what it is kept as a file by. `out`: its picture is not its frame's: in the
+///| small one, on its way out paused or put back too, or, `whole`, opened from there over the whole window. `called`: sent
+///| back to its place, and not seen there yet. `hushed`: paused from here, and its player has not said so yet.
 struct VideoFloatKept {
   key : Int
   media : player::Media
@@ -48,11 +52,13 @@ struct VideoFloatKept {
   seat : MediaSeat
   frames : Array[VideoFloatFrame]
   out : signals::Signal[Bool]
+  whole : signals::Signal[Bool]
   said : signals::Signal[VideoFloatSaid]
   playing : signals::Computed[Bool]
   mut rows : Int
   mut left : Bool
   mut asks : Option[() -> Unit]
+  mut download : Option[MediaDownload]
   mut called : Bool
   mut hushed : Bool
 }
@@ -66,15 +72,19 @@ pub struct VideoFloats {
   priv place : signals::Signal[Option[desktop_tokens::VideoFloatPlace]]
   priv mut host : Option[view::View]
   priv mut due : Bool
+  ///| Whether the keys were seen where they were as the whole window opened, and what they go back to once it has let go
+  ///| of them, seen there or not.
+  priv mut keyed : Bool
+  priv mut keys_to : Option[(view::View, Bool)]
 }
 
 ///| None playing yet.
 pub fn VideoFloats::new() -> VideoFloats {
-  VideoFloats::{ kept: [], last: 0, now: signals::signal(0), drawn: signals::signal([]), place: signals::signal(None), host: None, due: false }
+  VideoFloats::{ kept: [], last: 0, now: signals::signal(0), drawn: signals::signal([]), place: signals::signal(None), host: None, due: false, keyed: false, keys_to: None }
 }
 
 ///| What a `VideoPlayer` needs to play on in the small picture: the window's `floats`, and `back`, which shows the page and
-///| scrolls to where the video stands (its button called `label`, where the app has a word of its own).
+///| scrolls to where the video stands, asked for by its button and as its whole window opens (that button called `label`, where the app has a word of its own).
 pub struct VideoFloat {
   priv floats : VideoFloats
   priv back : () -> Unit
@@ -118,6 +128,7 @@ fn VideoFloats::keep(self : VideoFloats, media : player::Media, id : String, mad
     seat: MediaSeat::new(),
     frames: [],
     out: signals::signal(false),
+    whole: signals::signal(false),
     said: signals::signal(VideoFloatSaid::{ label: "", poster: "", ratio: desktop_tokens::video_ratio, back: "" }),
     playing: signals::computed(fn(_was : Option[Bool]) -> Bool {
       let s = media.status()
@@ -126,6 +137,7 @@ fn VideoFloats::keep(self : VideoFloats, media : player::Media, id : String, mad
     rows: 0,
     left: false,
     asks: None,
+    download: None,
     called: false,
     hushed: false,
   }
@@ -168,8 +180,16 @@ fn VideoFloats::ask(self : VideoFloats) -> Unit {
   }
 }
 
-///| Any that plays unseen floats, one called back and seen again no longer does, and what nobody holds is let go.
+///| Any that plays unseen floats, but one called back that has a frame to be in, and none under a whole window; one called
+///| back and seen no longer does; and what nobody holds is let go.
 fn VideoFloats::settle(self : VideoFloats) -> Unit {
+  if self.keys_to is Some((b, visible)) {
+    self.keys_to = None
+    if b.tree.focused_now().0 is None {
+      let _ = b.tree.focus_to(Some(b.id()), visible~, show_in_sight=false)
+    }
+  }
+  let covered = self.by_key(self.now.untracked()) is Some(n) && n.whole.untracked()
   for k in self.kept.copy() {
     let plays = k.playing.untracked()
     k.hushed = k.hushed && plays
@@ -181,11 +201,15 @@ fn VideoFloats::settle(self : VideoFloats) -> Unit {
       told = told || f.seen is Some(_)
       whole = whole || f.whole
     }
-    if self.now.untracked() == k.key {
-      if k.called && seen {
-        self.end(k)
-      }
-    } else if self.host is Some(_) && k.asks is Some(_) && told && !seen && !whole && plays && !k.hushed {
+    if covered {
+      continue
+    }
+    // (called back, and its row let go of again on the way there)
+    let lost = k.called && k.frames.length() == 0
+    if k.called && seen {
+      self.home(k)
+      k.called = false
+    } else if self.now.untracked() != k.key && self.host is Some(_) && k.asks is Some(_) && told && !seen && !whole && !k.hushed && (lost || plays && !k.called) {
       self.float(k)
     }
   }
@@ -209,7 +233,6 @@ fn VideoFloatKept::hush(self : VideoFloatKept) -> Unit {
 ///| `k` in the small picture; the one there before paused, and back in its place.
 fn VideoFloats::float(self : VideoFloats, k : VideoFloatKept) -> Unit {
   let before = self.by_key(self.now.untracked())
-  k.called = false
   signals::batch(fn() {
     k.out.set(true)
     self.now.set(k.key)
@@ -220,11 +243,12 @@ fn VideoFloats::float(self : VideoFloats, k : VideoFloatKept) -> Unit {
     }
   })
   if before is Some(b) {
+    b.called = false
     b.hush()
   }
 }
 
-///| `k` out of the small picture.
+///| `k` out of the small picture, which it is in to the end of that's way out.
 fn VideoFloats::end(self : VideoFloats, k : VideoFloatKept) -> Unit {
   k.called = false
   if self.now.untracked() == k.key {
@@ -232,9 +256,52 @@ fn VideoFloats::end(self : VideoFloats, k : VideoFloatKept) -> Unit {
   }
 }
 
-///| `k` called back to where it stands: out of the small picture once that is seen.
+///| `k` out of the small picture and in its frame, both at once.
+fn VideoFloats::home(self : VideoFloats, k : VideoFloatKept) -> Unit {
+  if self.now.untracked() == k.key {
+    signals::batch(fn() {
+      self.now.set(0)
+      k.out.set(false)
+    })
+  }
+}
+
+///| `k` called back to where it stands: there at once where it has a frame, else as soon as it has one.
 fn VideoFloats::call_back(self : VideoFloats, k : VideoFloatKept) -> Unit {
   k.called = true
+  if k.frames.length() > 0 && !k.whole.untracked() {
+    self.home(k)
+  }
+  self.ask()
+}
+
+///| `k` opened over the whole window from the small picture, and called back meanwhile.
+fn VideoFloats::widen(self : VideoFloats, k : VideoFloatKept) -> Unit {
+  k.whole.set(true)
+  self.keyed = self.host is Some(h) && h.tree.focused_now().1
+  if k.asks is Some(back) {
+    back()
+  }
+  self.call_back(k)
+}
+
+///| `k`'s whole window, opened from the small picture, out of sight: in its frame where that is on the screen, the keys on
+///| what opens it there unless they are elsewhere; else in the small picture again, still called back.
+fn VideoFloats::narrow(self : VideoFloats, k : VideoFloatKept) -> Unit {
+  signals::batch(fn() {
+    for f in k.frames {
+      if f.seen == Some(true) {
+        self.home(k)
+        k.called = false
+        if f.opener.v is Some(b) {
+          // (closed by a key it is out of sight before it has let go of them: `settle` hands them on)
+          self.keys_to = Some((b, self.keyed))
+        }
+        break
+      }
+    }
+    k.whole.set(false)
+  })
   self.ask()
 }
 
@@ -252,11 +319,24 @@ fn VideoFloats::gone(self : VideoFloats, k : VideoFloatKept) -> Unit {
 }
 
 ///| `v`, a frame of `k`'s video on a page, followed: whether it is on the screen, whether it is `whole` over the window, and
-///| what it says of itself.
-fn VideoFloats::frame(self : VideoFloats, v : view::View, k : VideoFloatKept, by : VideoFloat, whole : () -> Bool, said : () -> VideoFloatSaid) -> Unit {
-  let f = VideoFloatFrame::{ seen: None, whole: false }
+///| what it says of itself. `opener`: its button that opens it so. `download`: what it is kept as a file by.
+fn VideoFloats::frame(
+  self : VideoFloats,
+  v : view::View,
+  k : VideoFloatKept,
+  by : VideoFloat,
+  whole~ : () -> Bool,
+  said~ : () -> VideoFloatSaid,
+  opener~ : signals::Ref[Option[view::View]],
+  download~ : Option[MediaDownload],
+) -> Unit {
+  let f = VideoFloatFrame::{ seen: None, whole: false, opener }
   k.frames.push(f)
   k.asks = Some(by.back)
+  k.download = download
+  if k.called && !k.whole.untracked() {
+    self.home(k)
+  }
   v.reacts(said, fn(now : VideoFloatSaid) -> Unit { k.said.set(now) })
   v.reacts(whole, fn(on : Bool) -> Unit {
     f.whole = on
@@ -286,6 +366,7 @@ fn VideoFloats::shut(self : VideoFloats) -> Unit {
   let now = self.now.untracked()
   self.host = None
   self.due = false
+  self.keys_to = None
   let kept = self.kept
   self.kept = []
   for k in kept {
@@ -304,6 +385,7 @@ fn VideoFloats::shut(self : VideoFloats) -> Unit {
     for k in kept {
       k.called = false
       k.out.set(false)
+      k.whole.set(false)
     }
   })
 }
@@ -358,7 +440,7 @@ fn video_float_one(
   let page = desktop_tokens::video_frame(desktop_tokens::VideoPlace::Page)
   let held = media_view_ratio(media, page, fn() { Some(k.said.get().ratio) }, poster)
   let ratio = fn() { held.get() }
-  let on = fn() { floats.now.get() == k.key }
+  let on = fn() { floats.now.get() == k.key && !k.whole.get() }
   let ways = FloatWays::new(tempo=desktop_tokens::video_float_tempo, from=desktop_tokens::video_float_from)
   let open = signals::signal(false)
   // (whether the picture stands over the window: its way out with it)
@@ -381,6 +463,7 @@ fn video_float_one(
     .width(view::Live::By(fn() { Some(size().0) }))
     .height(view::Live::By(fn() { Some(size().1) }))
     .presses(view::Live::By(on))
+    .hides(view::Live::By(fn() { !on() }))
     .in_hand(view::Live::By(fn() { hand.get() }))
     .owns(fn() {
       ways.stop()
@@ -401,21 +484,30 @@ fn video_float_one(
       let reach = float_reach(ways, signals::untracked(size).0)
       if now {
         ways.come(v, reach~)
+      } else if signals::untracked(fn() { poster() == "" && (there.get() || !k.out.get()) }) {
+        // (its picture is gone from it already, and there is none to go in its stead: it would go as a black box)
+        ways.gone()
       } else {
-        open.set(false)
         ways.go(v, reach~)
       }
     })
     // (one put back before it was ever drawn too)
-    v.reacts(fn() { on() || ways.goes(v) || there.get() }, fn(up : Bool) -> Unit {
+    v.reacts(fn() { on() || ways.goes(v) || k.whole.get() }, fn(up : Bool) -> Unit {
       if !up {
         floats.gone(k)
       }
     })
     let expand = fn() {
+      guard signals::untracked(on) else { return }
       there.set(true)
       open.set(true)
+      floats.widen(k)
     }
+    v.reacts(fn() { there.get() }, at_start=false, fn(up : Bool) -> Unit {
+      if !up {
+        floats.narrow(k)
+      }
+    })
     let drag = video_float_moves(v, floats, on, ways, (wx, wy), hand, (stands, size, room), expand)
     media_stage(
       v,
@@ -423,14 +515,14 @@ fn video_float_one(
       label~,
       poster~,
       frame=ratio,
-      here=fn() { !there.get() },
+      here=fn() { k.out.get() && !there.get() },
       seat=k.seat,
       look=MediaLook::{ r: desktop_tokens::video_float_r, edge_w: 0.0, lift: desktop_tokens::video_float_lift, solid: true, rim: true },
       expand~,
       top=fn(bar : view::View) -> Unit { video_float_bar(bar, floats, k, expand) },
       carried=(fn() { if hand.get() { view::Cursor::Grabbing } else { view::Cursor::Grab } }, drag),
     )
-    let _ = media_window(v, media, open~, there~, seat=k.seat, label~, poster~, ratio~)
+    let _ = media_window(v, media, open~, there~, seat=k.seat, label~, poster~, ratio~, download?=k.download)
   })
 }
 
