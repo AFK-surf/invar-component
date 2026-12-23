@@ -60,151 +60,196 @@ pub fn answer_words(text : String) -> Array[String] {
   out
 }
 
-///| Whether `c` (a code unit) is a stop or a closing mark that stands on what comes before it: `.` `,` `;` `:` `!`
-///| `?` `)` `]` `}` `%` and their CJK forms.
-fn ai_answer_closes(c : Int) -> Bool {
-  match c {
-    0x2E | 0x2C | 0x3B | 0x3A | 0x21 | 0x3F | 0x29 | 0x5D | 0x7D | 0x25 => true
-    0x3002 | 0x3001 | 0xFF0C | 0xFF1B | 0xFF1A | 0xFF01 | 0xFF1F | 0xFF09 | 0x300D | 0x300F | 0x201D | 0x2019 => true
-    _ => false
+///| An answer as it streams in: its paragraphs, and which of them its caret last stood in (`-1`: none).
+struct AnswerStream {
+  mut text : String
+  paras : Array[AnswerPara]
+  // (how many there are, followed)
+  many : signals::Signal[Int]
+  mut caret_in : Int
+}
+
+///| Its words said to be `text`; while more comes (`streaming`) there is a paragraph for them before the first. What only
+///| goes on comes in; said otherwise it is there at once.
+fn AnswerStream::says(self : AnswerStream, text : String, streaming : Bool) -> Unit {
+  let grows = text.starts_with(self.text)
+  self.text = text
+  let now = a_answer_paragraphs(text)
+  if now.is_empty() && streaming { now.push("") }
+  for i, words in now {
+    if i >= self.paras.length() {
+      self.paras.push(a_answer_para(words, grows))
+    } else {
+      self.paras[i].says(words)
+    }
   }
+  while self.paras.length() > now.length() {
+    let _ = self.paras.pop()
+  }
+  if !streaming { self.caret_in = -1 }
+  self.many.set(now.length())
 }
 
-///| Whether `c` (a code unit) is the room between words: a space, a tab or a line's end.
-fn ai_answer_space(c : Int) -> Bool {
-  c == ' '.to_int() || c == '\n'.to_int() || c == '\t'.to_int()
+///| The caret after the last word of the answer's paragraph `at`, whose words are set in `words`, while more comes: it goes
+///| along the line as each word pushes it on, on `m_answer_caret` from where it is drawn, and fades in at the start of a
+///| line begun, never swept back across the words. Drawn only: nothing laid out for it.
+fn ai_answer_caret(c : view::View, s : AnswerStream, at : Int, p : view::View, words : view::View) -> Unit {
+  let para = s.paras[at]
+  let d = desktop_tokens::answer_caret_d
+  let back = motion::NodeWay::new(0.0)
+  let shows = motion::NodeWay::new(1.0)
+  let spots = a_answer_spots()
+  // (the middle of the caret, on the words laid out `w` wide and `h` tall)
+  let end = fn(w : Double, h : Double) -> (Double, Double) {
+    let said = signals::untracked(fn() { para.said.get() })
+    spots.of(words, said, w, fn() {
+      let (x, y) = a_answer_end_at(words, para.text, w, h)
+      let lead = if para.text == "" { 0.0 } else { desktop_tokens::answer_word_gap } + d / 2.0
+      [(if words.words_rtl_now() { x - lead } else { x + lead }, y)]
+    })[0]
+  }
+  // (where it stood, which way the words read and what they were: turned round it is there at once)
+  let was : signals::Ref[Option[(Double, Double, Bool, Int)]] = ui::ref_new(None)
+  let settles = fn(w : Double, h : Double) {
+    let (x, y) = end(w, h + a_answer_leading(words))
+    let now = (x, y, words.words_rtl_now(), para.said.get())
+    match was.v {
+      Some((x0, y0, rtl0, said0)) if said0 != now.3 && rtl0 == now.2 => {
+        let t = c.cause_at()
+        if y != y0 {
+          back.put(0.0)
+          desktop_tokens::put_way_at(shows, c, 0.0, 1.0, desktop_tokens::m_answer_word_in, t)
+        } else if x != x0 && !ui::reduced_motion() {
+          desktop_tokens::put_way_at(back, c, back.value_at(t) + x0 - x, 0.0, desktop_tokens::m_answer_caret, t, reach=1.0, tint=0.0)
+        }
+      }
+      Some((_, _, rtl0, _)) if rtl0 != now.2 => back.put(0.0)
+      _ => ()
+    }
+    was.v = Some(now)
+  }
+  let _ = a_answer_over(c).points(view::Live::Is(false)).group_alpha(view::Live::By(fn() { shows.shown(c) }))
+  let _ = a_answer_placed(c, words, fn(w : Double, h : Double) -> (Double, Double) { end(w, h) }, fn() { let _ = para.said.get() })
+  let _ = c.owns(p.on_layout(fn(_x, _y, w, h) { signals::untracked(fn() { settles(w, h) }) }))
+  c.reacts(fn() { para.said.get() }, at_start=false, fn(_n : Int) -> Unit {
+    signals::after_flush(fn() {
+      if c.alive() {
+        let (w, h) = p.laid_size()
+        signals::untracked(fn() { settles(w, h) })
+      }
+    })
+  })
+  let _ = c.box(fn(dot : view::View) -> Unit {
+    let _ = dot.fixed(d, d)
+    let _ = desktop_tokens::moved_by_way(dot, back, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) { (back.value_at(t) - d / 2.0, -d / 2.0) })
+    let _ = skeleton_mark(dot, radius=desktop_tokens::r_capsule_any, breathe=!signals::untracked(ui::reduced_motion))
+  })
+  let _ = c.owns(fn() {
+    back.stop()
+    shows.stop()
+  })
+  if s.caret_in >= 0 && s.caret_in != at {
+    desktop_tokens::put_way_at(shows, c, 0.0, 1.0, desktop_tokens::m_answer_word_in, c.cause_at())
+  }
+  s.caret_in = at
 }
 
-///| `parts` cut into what never breaks apart, in their order: each word alone, but a citation standing on the word
-///| before it, and a word that starts with a stop (`.` `,` `)` …) or runs on with no space from the words before it
-///| standing on what came before it (`budget`, `[2]` and `.` one run, never a space before the stop).
-pub fn answer_runs(parts : Array[AnswerPart]) -> Array[Array[AnswerPart]] {
-  let out : Array[Array[AnswerPart]] = []
-  // (whether the last part ended on a word with no space after it, so what follows runs on from it)
-  let mut runs_on = false
+///| An answer's words as they stream in (`text`, followed; growing as each piece comes): each paragraph (a line of `text`
+///| that has words) one text, wrapped and ordered as the whole answer reads (`reads_as_written`), `answer_para_gap` under the one before; what
+///| comes after the first drawing fades in where it is laid out on `m_answer_word_in`, the end of a word come in pieces as
+///| far in as the word is, the paragraphs before the last left as they are; while `streaming` (followed) a caret breathes
+///| after the last word, standing a line tall before the first has come, so that one moves nothing. At rest (all of it
+///| come) nothing is drawn.
+#render_thread
+pub fn ResponseStream(parent : view::View, text~ : () -> String, streaming~ : () -> Bool = fn() { false }, label~ : () -> String = fn() { words_here(parent).chat.answer }) -> view::View {
+  let s = AnswerStream::{ text: "", paras: [], many: signals::signal(0), caret_in: -1 }
+  for words in a_answer_paragraphs(signals::untracked(text)) { s.paras.push(a_answer_para(words, false)) }
+  s.text = signals::untracked(text)
+  s.says(s.text, signals::untracked(streaming))
+  parent.box(fn(run : view::View) -> Unit {
+    let _ = run
+    .fills_across(view::Live::Is(true))
+    .shrink(view::Live::Is(0.0))
+    .gap(view::Live::By(fn() { desktop_tokens::theme(run).gap(desktop_tokens::answer_para_gap) }))
+    .says(view::Live::By(fn() { Some(view::said(view::Role::Text, label="\{label()}: \{text()}")) }))
+    reads_as_written(run, fn() { direction_of_words(text()) })
+    run.reacts(fn() { (text(), streaming()) }, at_start=false, fn(now : (String, Bool)) -> Unit { s.says(now.0, now.1) })
+    let all = fn() {
+      let out : Array[Int] = []
+      for i in 0..<s.many.get() { out.push(i) }
+      out
+    }
+    run.each(all, fn(i : Int) -> Int { i }, at_once=true, fn(slot : view::View, i : signals::Signal[Int]) -> Unit {
+      let at = signals::untracked(fn() { i.get() })
+      let para = s.paras[at]
+      a_answer_paragraph(slot, fn(v) { para.runs(v, fn() { ink_on(v, Ink::Primary) }) }, fn(p, words) {
+        para.node = Some(words)
+        for f in para.fades { a_answer_goes(f, words) }
+        let _ = words.owns(fn() { para.stops() })
+        p.show(fn() { streaming() && s.many.get() == at + 1 }, at_once=true, fn(c : view::View) -> Unit { ai_answer_caret(c, s, at, p, words) })
+      })
+    })
+  })
+}
+
+///| `parts` as paragraphs: a citation stands on the word before it, whatever room is said between, and what comes after
+///| it a word's room off, but a stop, which stands on it. `wide`: how wide the citation of a number is.
+fn ai_answer_cited(parts : Array[AnswerPart], wide : (Int) -> Double) -> Array[AnswerCited] {
+  let out : Array[AnswerCited] = []
+  let mut words = StringBuilder::new()
+  let mut units = 0
+  let mut cites : Array[AnswerCite] = []
+  // (the room said since the last word or citation; what was said between those two is let go)
+  let mut room = ""
+  let mut ends = false
+  let mut cited = false
   for p in parts {
     match p {
-      Cite(_) => {
-        if out.length() > 0 {
-          out[out.length() - 1].push(p)
-        } else {
-          out.push([p])
-        }
-        runs_on = false
+      Cite(n) => {
+        cites.push(AnswerCite::{ n, at: units, lead: if units == 0 && cites.is_empty() { 0.0 } else { desktop_tokens::cite_lead }, wide: wide(n) })
+        cited = true
+        room = ""
       }
       Words(w) => {
-        let n = w.length()
-        if n == 0 {
-          continue
-        }
-        let spaced = ai_answer_space(w.code_unit_at(0).to_int())
-        for i, word in answer_words(w) {
-          let stands_on = i == 0 && !spaced && out.length() > 0 && (runs_on || ai_answer_closes(word.code_unit_at(0).to_int()))
-          if stands_on {
-            out[out.length() - 1].push(AnswerPart::Words(word))
+        let mut i = 0
+        while i < w.length() {
+          let (c, size) = a_answer_char(w, i)
+          if a_answer_space(c) {
+            if c == 0x0A { ends = true }
+            room = room + w.slice(i, i + size)
           } else {
-            out.push([AnswerPart::Words(word)])
+            if ends && (units > 0 || !cites.is_empty()) {
+              out.push(AnswerCited::{ text: words.to_string(), cites })
+              words = StringBuilder::new()
+              units = 0
+              cites = []
+            } else if units > 0 || !cites.is_empty() {
+              let between = if room == "" && cited && !a_answer_closes(c) { " " } else { room }
+              words.write_string(between)
+              units = units + between.length()
+            }
+            room = ""
+            ends = false
+            cited = false
+            words.write_string(w.slice(i, i + size))
+            units = units + (if c >= 0x10000 { 2 } else { 1 })
           }
+          i = i + size
         }
-        runs_on = !ai_answer_space(w.code_unit_at(n - 1).to_int())
       }
     }
   }
+  if units > 0 || !cites.is_empty() { out.push(AnswerCited::{ text: words.to_string(), cites }) }
   out
 }
 
-///| `v` laid out as running words: a row that wraps, a word `answer_word_gap` from the next, a line `answer_line_gap`
-///| under the last, across what holds it.
-fn ai_answer_run(v : view::View) -> Unit {
-  let _ = v
-  .row(view::Live::Is(true))
-  .fills_across(view::Live::Is(true))
-  .shrink(view::Live::Is(0.0))
-  .wraps(view::Live::By(fn() { Some(desktop_tokens::theme(v).gap(desktop_tokens::answer_line_gap)) }))
-  // (the room between two words is the face's, not the layout's: no style's density spreads or tightens it)
-  .gap(view::Live::Is(desktop_tokens::answer_word_gap))
-  .lines_up(view::Live::Is(Some(view::Along::Middle)))
-}
-
-///| One word of running words in `answer_style`.
-fn ai_answer_word(parent : view::View, word : () -> String) -> view::View {
-  Label(parent, text=word, style=desktop_tokens::answer_style, lines=Lines::Clip)
-}
-
-///| The caret after an answer's last word while more comes: it goes along the line as each word pushes it on, on
-///| `m_answer_caret` from where it is drawn, and fades in at the start of a line begun, never swept back across the words.
-///| Drawn only: nothing laid out for it.
-fn ai_answer_caret(c : view::View) -> Unit {
-  let d = desktop_tokens::answer_caret_d
-  // (as tall as a line, so it stands where it will before a word has come)
-  let _ = c
-  .height(view::Live::By(fn() { Some(desktop_tokens::style_line_of(c, desktop_tokens::answer_style)) }))
-  .lies_along(view::Live::Is(view::Lies::Middle))
-  .shrink(view::Live::Is(0.0))
-  let _ = c.box(fn(dot : view::View) -> Unit {
-    let back = motion::NodeWay::new(0.0)
-    let shows = motion::NodeWay::new(1.0)
-    let _ = dot.group_alpha(view::Live::By(fn() { shows.shown(dot) }))
-    let _ = desktop_tokens::moved_by_way(dot, back, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) { (back.value_at(t), 0.0) })
-    // (and which way the words read: turned round it is there at once, never drawn across them)
-    let was : signals::Ref[Option[(Double, Double, Double)]] = ui::ref_new(None)
-    let _ = c.on_layout(fn(x, y, _w, _h) {
-      let way = signals::untracked(fn() { start_side(c) })
-      match was.v {
-        Some((_, _, way0)) if way != way0 => back.put(0.0)
-        Some((x0, y0, _)) if x != x0 || y != y0 => {
-          let t = dot.cause_at()
-          if y != y0 {
-            back.put(0.0)
-            desktop_tokens::put_way_at(shows, dot, 0.0, 1.0, desktop_tokens::m_answer_word_in, t)
-          } else if !signals::untracked(ui::reduced_motion) {
-            desktop_tokens::put_way_at(back, dot, back.value_at(t) + x0 - x, 0.0, desktop_tokens::m_answer_caret, t, reach=1.0, tint=0.0)
-          }
-        }
-        _ => ()
-      }
-      was.v = Some((x, y, way))
-    })
-    let _ = dot.fixed(d, d)
-    let _ = skeleton_mark(dot, radius=desktop_tokens::r_capsule_any, breathe=!signals::untracked(ui::reduced_motion))
-    let _ = dot.owns(fn() {
-      back.stop()
-      shows.stop()
-    })
-  })
-}
-
-///| An answer's words as they stream in (`text`, followed; growing as each piece comes): each word laid out in a row
-///| that wraps, a word come after the first drawing fading in where it is laid out on `m_answer_word_in`; while
-///| `streaming` (followed) a caret breathes after the last, standing a line tall before the first has come, so that one
-///| moves nothing. At rest (all of it come) nothing is drawn.
-#render_thread
-pub fn ResponseStream(parent : view::View, text~ : () -> String, streaming~ : () -> Bool = fn() { false }, label~ : () -> String = fn() { words_here(parent).chat.answer }) -> view::View {
-  let first = answer_words(signals::untracked(text)).length()
-  parent.box(fn(run : view::View) -> Unit {
-    ai_answer_run(run)
-    let _ = run.says(view::Live::By(fn() { Some(view::said(view::Role::Text, label="\{label()}: \{text()}")) }))
-    // (each word by its place: the last one grows as its piece comes, those before it stay)
-    let words = fn() {
-      let out : Array[(Int, String)] = []
-      for i, w in answer_words(text()) {
-        out.push((i, w))
-      }
-      out
-    }
-    run.each(words, fn(e : (Int, String)) -> Int { e.0 }, at_once=true, fn(cell : view::View, e : signals::Signal[(Int, String)]) -> Unit {
-      let at = signals::untracked(fn() { e.get().0 })
-      let _ = cell.shrink(view::Live::Is(0.0))
-      let _ = ai_answer_word(cell, fn() { e.get().1 })
-      if at >= first {
-        let way = motion::NodeWay::new(0.0)
-        let _ = cell.group_alpha(view::Live::By(fn() { way.shown(cell) }))
-        desktop_tokens::go_way(way, cell, 1.0, desktop_tokens::m_answer_word_in, tint=1.0, reduced_fade_ms=motion::reduced_fade)
-        let _ = cell.owns(fn() { way.stop() })
-      }
-    })
-    run.show(streaming, at_once=true, fn(c : view::View) -> Unit { ai_answer_caret(c) })
-  })
+///| How wide the citation of the number `n` is laid out in `v` (followed).
+fn ai_answer_cite_w(v : view::View, n : Int) -> Double {
+  let w = words_width(v, n.to_string(), desktop_tokens::cite_style, desktop_tokens::cite_weight, tabular=true) + 2.0 * desktop_tokens::cite_pad
+  if n < 10 { return desktop_tokens::cite_w }
+  // (a wide one's target is never under a press's reach across: `pressable_extend`)
+  let reach = hit_of(v)
+  if w > reach { w } else { reach }
 }
 
 ///| A citation's small capsule (`cite_h` tall, at least `cite_w` wide): its number `n` in the second ink on the pill grey (the accent's tint
@@ -327,38 +372,52 @@ pub fn CitedAnswer(
     .gap(view::Live::By(fn() { desktop_tokens::theme(col).gap(desktop_tokens::answer_gap) }))
     said_group(col, label)
     let _ = col.box(fn(run : view::View) -> Unit {
-      ai_answer_run(run)
-      // (each run by its place: a word, with the citations and the stop that stand on it)
-      let pieces = fn() {
-        let out : Array[(Int, Array[AnswerPart])] = []
-        for r in answer_runs(parts()) {
-          out.push((out.length(), r))
-        }
-        out
-      }
-      run.each(pieces, fn(e : (Int, Array[AnswerPart])) -> Int { e.0 }, at_once=true, fn(cell : view::View, e : signals::Signal[(Int, Array[AnswerPart])]) -> Unit {
-        let _ = cell.shrink(view::Live::Is(0.0))
-        cell.pick(fn() { e.get().1 }, fn(c : view::View, run_parts : Array[AnswerPart]) -> Unit {
-          let _ = c.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle)))
-          for i, p in run_parts {
-            // (a citation `cite_lead` from the word it stands on; what stands on a citation (a stop) hugs it)
-            let lead = if i > 0 && p is Cite(_) { desktop_tokens::cite_lead } else { 0.0 }
-            let _ = c.box(fn(piece : view::View) -> Unit {
-              let _ = piece.shrink(view::Live::Is(0.0)).margin_logical(view::Live::Is((0.0, 0.0, 0.0, lead)))
-              match p {
-                Words(w) => { let _ = ai_answer_word(piece, fn() { w }) }
-                Cite(n) => {
-                  let _ = ai_answer_cite(piece, n, fn() { (words_here(piece).chat.source)(n, source_of(n).title) }, fn() { lit.get() == Some(n) }, fn(o) {
-                    match o {
-                      Some(_) => lit.set(o)
-                      None => if lit.untracked() == Some(n) { lit.set(None) }
-                    }
-                  }, fn() { on_source(n) })
-                }
-              }
-            })
+      let _ = run
+      .fills_across(view::Live::Is(true))
+      .shrink(view::Live::Is(0.0))
+      .gap(view::Live::By(fn() { desktop_tokens::theme(run).gap(desktop_tokens::answer_para_gap) }))
+      reads_as_written(run, fn() {
+        for p in parts() {
+          if p is Words(w) {
+            let way = direction_of_words(w)
+            if way is Some(_) { return way }
           }
-        }, at_once=true)
+        }
+        None
+      })
+      let paras = follow_once(fn() { ai_answer_cited(parts(), fn(n) { ai_answer_cite_w(run, n) }) })
+      follow_eq(run, paras, fn(i : Int, _p : AnswerCited) -> String { i.to_string() }, fn(slot, para, _at) {
+        a_answer_paragraph(slot, fn(v) { para().runs(v) }, fn(p, words) {
+          let spots = a_answer_spots()
+          // (which words the places are of)
+          let said = signals::signal(0)
+          words.reacts(para, at_start=false, fn(_p : AnswerCited) -> Unit { said.set(said.untracked() + 1) })
+          follow_eq(p, fn() { para().cites }, fn(i : Int, c : AnswerCite) -> String { "\{i} \{c.n}" }, fn(slot, cite, k) {
+            let n = signals::untracked(cite).n
+            let _ = slot.box(fn(at : view::View) -> Unit {
+              let _ = a_answer_placed(a_answer_over(at), words, fn(w : Double, h : Double) -> (Double, Double) {
+                let now = signals::untracked(fn() { (para(), k(), said.get()) })
+                let (x, y) = spots.of(words, now.2, w, fn() { a_answer_cites_at(words, now.0, w, h) })[now.1]
+                (x - now.0.cites[now.1].wide / 2.0, y - desktop_tokens::cite_h / 2.0)
+              }, fn() {
+                let _ = para()
+                let _ = k()
+                let _ = said.get()
+              })
+              let _ = at.lines_up(view::Live::Is(Some(view::Along::Start)))
+              // (what is seen of it in the middle of the room left for it, a finger's reach past that)
+              let _ = at.box(fn(room : view::View) -> Unit {
+                let _ = room.width(view::Live::By(fn() { Some(cite().wide) })).height(view::Live::Is(Some(desktop_tokens::cite_h))).center()
+                let _ = ai_answer_cite(room, n, fn() { (words_here(room).chat.source)(n, source_of(n).title) }, fn() { lit.get() == Some(n) }, fn(o) {
+                  match o {
+                    Some(_) => lit.set(o)
+                    None => if lit.untracked() == Some(n) { lit.set(None) }
+                  }
+                }, fn() { on_source(n) })
+              })
+            })
+          })
+        })
       })
     })
     col.show(fn() { all().length() > 0 }, at_once=true, fn(row : view::View) -> Unit {
