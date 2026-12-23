@@ -151,11 +151,14 @@ def _alone(line, at, mass):
         return "end" if turn < 192 and r <= bar and all(b and not b.r for b in beside) else "form"
     whole = _together(line, at)
     # (the end of a bar may be two corners that all but meet)
-    if r > WIDEST or whole > max(140, turn+20) and not (mass and r <= BAR and _level(one) and len(line.bends) == 8):
+    if r > WIDEST or whole > max(140, turn+20) and not (mass and r <= BAR and turn > 60 and whole < 192):
         return "form"
     # What is much tighter than the bend itself is the broken edge of a cut.
     beside = [None if b and 0 < b.r < r/WIDER else b for b in beside]
     along = [b for b in beside if b and b.r and (b.turn > 0) == (one.turn > 0)]
+    # (a plate as low as its two corners has them beside each other, and one of them may be small)
+    if len(along) == 1 and mass and _level(one) and _level(along[0]):
+        return "corner"
     if len(along) == 2 or along and (along[0].r < 4*r or r > 2):
         return "form"
     if r >= 1 and any(b and 0 < b.r < WIDER*r for b in (_bent(line, at, way) for way in (-1, 1))):
@@ -178,7 +181,8 @@ def _body(line, kinds):
         return kinds
     def meets(at):
         beside = [_next(line, at, way) for way in (-1, 1)]
-        return all(i is not None and not line.bends[i].r and line.bends[i].long >= 2*line.bends[at].r for i in beside)
+        long = line.bends[at].r*(1 if _level(line.bends[at]) else 2)
+        return all(i is not None and not line.bends[i].r and line.bends[i].long >= long for i in beside)
     return ["form" if k == "corner" and b.r > TIGHT and (not line.closed or b.turn*side > 0) and not meets(i) else k
             for i, (k, b) in enumerate(zip(kinds, line.bends))]
 
@@ -232,7 +236,13 @@ def verdicts(rows, soft=False):
         # something, which would have said that it is a corner.
         frame = _level(bend) and not soft and (not line.closed or (bend.turn > 0) == (line.inside > 0))
         return "corner" if bend.r <= TIGHT or frame else "form"
-    return [(line, [settled(line,b,k) for b,k in zip(line.bends,kind)]) if line else None for line,kind in zip(lines,kinds)]
+
+    def whole(line, kind):
+        now = [settled(line,b,k) for b,k in zip(line.bends,kind)]
+        # (what a gap has left of a corner is as round as those of the same plate that it has left whole)
+        rounds = [b.r for b,k in zip(line.bends,now) if k == "corner" and b.r > TIGHT]
+        return ["corner" if k == "cut" and abs(b.turn) < 91 and any(abs(r-b.r) < .1 for r in rounds) else j for b,k,j in zip(line.bends,kind,now)]
+    return [(line, whole(line,kind)) if line else None for line,kind in zip(lines,kinds)]
 
 
 def _least(bend, others, box):

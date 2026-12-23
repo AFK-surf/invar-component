@@ -220,8 +220,14 @@ CATALOG, GROUPS = icon_catalog.read(icon_catalog.LIST.read_text())
 MASTER_ORDER = tuple(i.name for i in CATALOG)
 PAIRS = {i.name for i in CATALOG if i.solid}
 GROUP = {i.name: i.group for i in CATALOG}
-# What lives has no corners, only points that are tighter than a pen.
 SOFT = {'Nature', 'Faces'}
+
+
+def living(name):
+    """What lives has no corners, only points that are tighter than a pen: beasts, faces and hands."""
+    return GROUP[name] in SOFT or name.split('-')[0] in ('hand', 'thumbs') and GROUP[name] in ('Communication', 'Commerce', 'Editing')
+
+
 # The low digit selects geometry. The next selects the paint operation.
 PRIMITIVES = ("Poly", "Cubic", "Arc", "Circle", "Cut")
 ROLES = ("shell", "rail", "symbol", "spot", "rim", "axis", "strike", "break", "ring", "inset-mark", "inset-dot", "open-outline-closed-fill")
@@ -432,7 +438,7 @@ def record(name, g, tones, bed=(), off=None):
     # (the bed first, so that what is cut out of the drawing is cut out of it)
     rows=[(look,when,run) for look,when in ((under,2),(g['parts'],bool(g['solid'])),(g['solid'],2)) for run in look]
     looks=[[(k,part,side,clockwise_shell(pts) if k in 'VP' else pts) for k,part,side,pts in look] for look in (g['parts'],g['solid'],under)]
-    soft=g['soft'] or GROUP[name] in SOFT
+    soft=g['soft'] or living(name)
     bends=[*(corners(looks[2],soft=soft) if g['body'] else [[]]*len(under)),*corners(*looks[:2],soft=soft)]
     alone={when: lines_alone(runs) for runs,when in ((g['parts'],bool(g['solid'])),(g['solid'],2))}
     inks=[*[icon_tones.BODY]*len(under),*tones,*[icon_tones.PLAIN]*len(g['solid'])]
