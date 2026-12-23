@@ -15,9 +15,10 @@ if (!base || !outDir) throw new Error("usage: node shell_shots.mjs <base url> <o
 fs.rmSync(outDir, { recursive: true, force: true });
 fs.mkdirSync(outDir, { recursive: true });
 const LANGS = ["en", "zh", "ko", "ja", "de", "es"];
-const HIGH = 1200, HIGH_NARROW = 932, BAR = 80;
+// (as high as the wall ever is, `home_wall_most` under the bar: a tall window has nothing left to wait for)
+const HIGH = 1600, HIGH_TABLET = 1180, HIGH_PHONE = 956, BAR = 80;
 const WALL = [1024, 1180, 1280, 1366, 1440, 1470, 1512, 1536, 1600, 1680, 1728, 1792, 1920, 2056, 2240, 2560];
-const WORDS = [390, 430, 820, 1024, 1440, 1920, 2560], WORDS_FEW = [390, 820, 1440, 2560];
+const WORDS = [390, 430, 820, 1024, 1440, 1920, 2560], WORDS_FEW = [390, 820, 1440, 1920, 2560];
 // (where the wall starts, `home_second`; under 960 it stands below the words and is in their picture)
 const second = w => w < 960 ? w : w < 1180 ? 440 : Math.min(820, Math.max(524, w * 0.29));
 
@@ -45,7 +46,7 @@ const done = async code => {
   for (const b of open) fs.rmSync(b.profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   process.exit(code);
 };
-setTimeout(() => { console.log("shell shots: FAIL (240 s)"); done(2); }, 240000).unref();
+setTimeout(() => { console.log("shell shots: FAIL (300 s)"); done(2); }, 300000).unref();
 process.on("unhandledRejection", e => { console.log("shell shots: FAIL", e.stack || e); done(1); });
 
 async function newPage(port) {
@@ -89,7 +90,7 @@ async function scene(port, lang, dark, walls) {
   let first = true;
   const words = walls ? WORDS : WORDS_FEW;
   for (const w of [...new Set([...words, ...(walls ? WALL : [])])].sort((a, b) => a - b)) {
-    const narrow = w < 960, h = narrow ? HIGH_NARROW : HIGH, dsf = w < 500 ? 3 : 2;
+    const narrow = w < 960, h = w < 500 ? HIGH_PHONE : narrow ? HIGH_TABLET : HIGH, dsf = w < 500 ? 3 : 2;
     await p.send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: dsf, mobile: false });
     if (first) {
       first = false;
@@ -131,7 +132,7 @@ const t0 = Date.now();
 const scenes = LANGS.flatMap(l => [[l, false, l === "en"], [l, true, l === "en"]]);
 await Promise.all([0, 1].map(async i => { const port = await browser(); for (let n = i; n < scenes.length; n += 2) await scene(port, ...scenes[n]); })).catch(async e => { console.log("shell shots: FAIL", e.stack || e); await done(1); });
 files.sort((a, b) => (a.f < b.f ? -1 : 1));
-fs.writeFileSync(path.join(outDir, "shots.json"), JSON.stringify({ bar: BAR, files }, null, 1) + "\n");
+fs.writeFileSync(path.join(outDir, "shots.json"), JSON.stringify({ bar: BAR, high: HIGH, files }, null, 1) + "\n");
 const kb = k => Math.round(files.filter(f => f.k === k).reduce((a, f) => a + f.b, 0) / 1024);
 console.log(`shell shots: ${files.length} pictures, walls ${kb("wall")} KB, words ${kb("words")} KB, ${((Date.now() - t0) / 1000).toFixed(0)} s`);
 await done(0);
