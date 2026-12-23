@@ -159,6 +159,11 @@ bend, drawn once and at rest after) is a subtree's alone, said with `provide_mat
   `put_way_at` (`WAY_BYPASS`), where its landing and the subtree's feel are said (`feel_spec`: `Restrained` as said,
   `Lively` slower with a give for what moves or sizes on its own, never a colour nor what makes way for another; `Instant` there at once), read once as
   it sets out.
+- What moves because another comes, goes or is carried past it (a list's rows, the well round them, what follows a word)
+  goes through `make_way` / `make_way_from` (a room on `way_on`: `gives=false`), what is laid out once and drawn on
+  from there through `makes_way_for` (never `motion::moves_for`, which asks no feel: `WAY_BYPASS`), never past its end in
+  any feel, so what
+  stands together goes together. What goes on its own (the row carried, a mark, a card that floats) goes through `go_way`.
 
 ## Interaction (desktop)
 
