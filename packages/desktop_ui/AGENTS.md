@@ -286,6 +286,9 @@ of it and fails any perceptual centre pushed past its holder's middle (`optical-
   `said_or`, never `untracked(word) != ""`. An `Option` of a word says which shape the component is made in (a toggle
   of a glyph alone, or with words), once. The component takes a row in `m_words_follow_test.pion`, and what it may do
   without a line in `words_come_and_go_words` there.
+- A parameter is tested by what it promises, in the same commit: a callback takes a row in `told_once_test.pion`, one that
+  turns how a thing looks, stands or is said a row in `said_otherwise_test.pion`, words a component may be given a `w(...)`
+  in its row of `m_words_follow_test.pion` (each has to be drawn or read out there). One that says nothing true fails by name.
 - What a component says of its own (`Close`, a chart's `No data`, what a screen reader hears) is in the one table
   `words.pion`, in every language it knows, and is read `words_here(v)` where it is said, never written in the component
   (`WORDS_TABLE`). An app says its language once at its root (`provide_words`); the library never picks the system's. A
