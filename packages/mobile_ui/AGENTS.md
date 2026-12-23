@@ -131,7 +131,8 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
   attach menu's rows and an edit menu's actions are drawn their own way), `TabPage` a tab's
   page. What is drawn in a target is not told by itself: its name is its title alone, a second line its description
   (`description`), a count or what is chosen its value (`value`), said to `pressable`, `menu_item` or a row, never joined into the
-  name (`mobile_audit::told_faults` fails any left out). Two controls on one screen never have one name.
+  name (`mobile_audit::told_faults` fails any left out). Two controls on one screen never have one name. One thing is told
+  once (`mobile_audit::told_twice`): what a group says of itself is hidden where it is drawn, or the group says nothing.
   A component's own keys are `on_focused_key` (its keys only while the focus is in it); `on_key` is the whole
   window's (`scripts/check_mobile_arch.py`: `WINDOW_KEY`): an overlay's Escape (`base.pion`), a docked window's, an
   open action button's and a showing tip's (`tooltip.pion`), no other. The window's keymap is the app's: `View::keymap`
