@@ -42,8 +42,11 @@ BOW = .35       # an edge with no line on it that lies no farther from the strai
 ROUND = 2.      # but where ink that stands apart from the body is as near as this: it goes round a badge
 TONGUE = 3.7    # a body goes no farther past the end of the line at its edge than this, and what does is left out
 OFF = .5        # what the lines may show otherwise than the body is, in square units
+END = .39       # so far past its end the slimmest pen draws a line that is cut square: no body goes farther
+FAR = 6.        # as far as this from the end of a line, what stands apart is what the line has stopped for
 SLACK = .15     # half of what is too slim to be drawn in the edge of a bed
-PAST = .2       # a bed goes a little past the middle of its lines: where a corner is cut and not rounded its line lies farther out
+PAST = .3       # a bed goes a little past the middle of its lines: where a corner is cut and not rounded its line lies farther out
+EDGE = .5       # and so far where the line is the edge of a mass, which stays where it is whatever the pen
 HIDDEN = .12    # and that far to either side of there it is under the line, whatever pen and corner it has
 SEEN = .06      # what an edge that is seen may be off, where MOST points are enough for it
 MOST = 64
@@ -82,16 +85,16 @@ def other(white, drawing):
     return any(white.contains(Point(p)) for p in drawing["turned"])
 
 
-def tones(drawing):
-    """`PLAIN`, `BODY` or `HOLE` for every line of the outline. All plain, where the lines cannot say what the solid does."""
+def tones(drawing, mass):
+    """`PLAIN`, `BODY` or `HOLE` for every line of the outline, as `mass` is its body. All plain, where the lines cannot say it."""
     from shapely import LineString, Polygon
     parts = drawing["parts"]
     answer = [PLAIN]*len(parts)
     bare = dict(drawing, parts=[r for r in parts if r[0] not in CUTS], solid=[r for r in drawing["solid"] if r[0] not in CUTS])
-    ink, full = drawn(bare), drawn(bare, solid=True)
+    ink = drawn(bare)
     near = ink.buffer(.06)
     whites = [Polygon(ring) for piece in getattr(ink, "geoms", [ink]) for ring in getattr(piece, "interiors", ())]
-    whites = [(w, abs(other(w, drawing)-full.intersection(w).area/w.area)) for w in whites if w.area > SPECK]
+    whites = [(w, mass.intersection(w).area/w.area) for w in whites if w.area > SPECK]
     loops = []
     for i, (op, part, side, pts) in enumerate(parts):
         if part in (drawing.get("hidden") or ()):
@@ -113,7 +116,7 @@ def tones(drawing):
         taken += [w for w, _ in own]
         if op == "F":
             inside = area.difference(ink)
-            if inside.area > SPECK and full.intersection(inside).area > .5*inside.area:
+            if inside.area > SPECK and mass.intersection(inside).area > .5*inside.area:
                 answer[i] = BODY
             continue
         if shut < INKED or not own:
@@ -183,7 +186,10 @@ def body(drawing):
     near = ink.union(broad).buffer(.06)
     slips = [p for p in pieces(seen.difference(broad).buffer(-SLACK).buffer(SLACK)) if p.exterior.intersection(near).length > BESIDE*p.length]
     seen = unary_union([edged(p, drawing, ink) for p in inside(pieces(unary_union([broad, *slips])), shut, ink)])
-    under = seen.buffer(PEN/2+PAST).intersection(ink).difference(holes)
+    seen = kept_off(seen, drawing, ink)
+    edges = drawn(dict(drawing, parts=[r for r in drawing["parts"] if r[0] in "BCHMV"], solid=()))
+    under = seen.buffer(PEN/2+PAST).intersection(ink).union(seen.buffer(PEN/2+EDGE).intersection(edges))
+    under = under.difference(holes).difference(caps(seen, drawing, ink))
     return unary_union([seen, under, *(w.buffer(PEN/2+PAST) for w in shut)]).buffer(.02).buffer(-.02)
 
 
@@ -215,8 +221,36 @@ def edged(area, drawing, ink):
     return unary_union([levelled(p, ink) for p in pieces(area) if p.area > SPECK])
 
 
+def kept_off(area, drawing, ink):
+    """A body whose edge, where no line is on it, comes no farther than the ends of the lines do. Where a line stops well
+    before what it stops for, a badge, the edge goes straight from there to the room the badge has."""
+    from shapely import Point
+    from shapely.ops import unary_union
+    if area.is_empty:
+        return area
+    ends = [((x, y), (u, v)) for (x, y), (u, v) in tips(drawing, ink)
+            if sum(area.contains(Point(x+u*PEN-v*s, y+v*PEN+u*s)) for s in (PEN/2+.25, -PEN/2-.25)) == 1]
+    for thing in pieces(ink):
+        room, gap = thing.convex_hull, thing.distance(area)
+        mine = [tip for tip, _ in ends if gap+PEN/2 < room.distance(Point(tip)) < FAR]
+        if gap > .1 and mine:
+            area = area.difference(unary_union([room.buffer(gap), *map(Point, mine)]).convex_hull)
+    # (the round of a corner between two lines is no such edge)
+    free = area.boundary.difference(ink.buffer(SLACK+.05))
+    return area.difference(unary_union([p for p in getattr(free, "geoms", [free]) if p.length > PEN/2]).buffer(PEN/2-END))
+
+
+def caps(area, drawing, ink):
+    """What a round pen draws past the ends of the lines, but where the body goes on there."""
+    from shapely import Point, Polygon
+    from shapely.ops import unary_union
+    side, deep = PEN/2+.05, PEN/2+.05
+    return unary_union([Polygon([(x-v*side, y+u*side), (x+v*side, y-u*side), (x+v*side+u*deep, y-u*side+v*deep), (x-v*side+u*deep, y+u*side+v*deep)])
+                        for (x, y), (u, v) in tips(drawing, ink) if area.distance(Point(x+u*(PEN/2+.1-END), y+v*(PEN/2+.1-END))) > .02])
+
+
 def tips(drawing, ink):
-    """The ends of the lines that stop in the air, each with the way it goes there."""
+    """The ends of the lines that stop in the air, as far as every pen draws them, each with the way it goes there."""
     from shapely import Point
     out = []
     for op, _, side, pts in drawing["parts"]:
@@ -228,7 +262,7 @@ def tips(drawing, ink):
             far = max(dist((x, y), (jx, jy)), 1e-6)
             u, v = (x-jx)/far, (y-jy)/far
             if ink.distance(Point(x+u*(PEN/2+.2), y+v*(PEN/2+.2))) > .15:
-                out.append(((x+u*PEN/2, y+v*PEN/2), (u, v)))
+                out.append(((x+u*END, y+v*END), (u, v)))
     return out
 
 
@@ -240,7 +274,9 @@ def ended(area, tip, on):
         return area
     a, b = (x-v*30, y+u*30), (x+v*30, y-u*30)
     for tongue in pieces(area.intersection(Polygon([a, b, (b[0]+u*30, b[1]+v*30), (a[0]+u*30, a[1]+v*30)]))):
-        if tongue.distance(Point(tip)) < PEN/2+.1 and tongue.area < .3*area.area and max(dist(tip, p) for p in tongue.exterior.coords) < TONGUE:
+        deep = max((px-x)*u+(py-y)*v for px, py in tongue.exterior.coords)
+        slight = tongue.area < .3*area.area and max(dist(tip, p) for p in tongue.exterior.coords) < TONGUE
+        if tongue.distance(Point(tip)) < PEN/2+.1 and (slight or deep < PEN/2-END+.06):
             area = area.difference(tongue.buffer(.001))
     return area
 
@@ -251,6 +287,8 @@ def struck(area, drawing):
     from shapely.ops import unary_union
     bare = uncut(drawing)
     bar = unary_union([LineString(pts).buffer(PEN/2) for op, _, _, pts in drawing["parts"] if op == "X"])
+    if bar.is_empty:
+        return area
     sides = pieces(area.difference(bar))
     for tip, on in tips(bare, drawn(bare)):
         sides = [ended(p, tip, on) for p in sides]
@@ -445,10 +483,10 @@ def find(drawing, whole=None):
     assert all(ink.distance(Point(p)) > .1 for p in drawing["turned"]), drawing["turned"]
     if whole and ink.difference(drawn(whole).buffer(.1)).area < 1:
         area = body(whole) if whole["body"] is None else drawn(dict(whole, parts=whole["body"], solid=()), solid=True)
-        area = struck(area, drawing)
     else:
         area = body(bare)
-    lines = tones(drawing)
+    area = struck(area, drawing)
+    lines = tones(drawing, area)
     if shown(drawing, lines).symmetric_difference(area).difference(ink).buffer(-.1).buffer(.1).area <= OFF:
         return "".join(map(str, lines)) if any(lines) else ""
     return "".join(f"| {part}{'' if line is None else f':{line}'} "+" ".join(f"{round(x*64)},{round(y*64)}" for x, y in way)

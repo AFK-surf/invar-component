@@ -31,7 +31,7 @@ def draw_heads(add):
     horns = []
     for tip, foot, s in (((6.875, 2), (7.4, 4.9), -1), ((10.25, 2), (9.725, 4.9), 1)):
         way = bearing(foot, tip)
-        horns.append(('U', 0, 0, [*circle_arc(*polar(*tip, .2, way+s*90), .2, way-s*90+s*355, way-s*90), *fillet_chain([tip, foot], 0)[1:]]))
+        horns.append(('U', 0, 0, [*circle_arc(*polar(*tip, .25, way+s*90), .25, way-s*90+s*355, way-s*90), *fillet_chain([tip, foot], 0)[1:]]))
     add('giraffe', 'square', *shell(0, head), *horns, *plates(0, disc(6.75, 7.25, .75)), bead(9.25, 8.9, 1), bead(10.25, 11.75, 1))
 
     # The front of the face goes on into the horn, and the horn's back runs out along the nose: one line. The horn is inked by a second one, for
