@@ -273,15 +273,16 @@ CORNER = .30        # least softness: corner reach as a part of a frame's short 
 # Objects that are a set of equal things, or a letter form built from strokes.
 MANY = {
     "keyboard-light-low": "keys and dots", "keyboard-light-high": "keys and rays", "keyboard-off": "keys and cross", "number-pad": "keys",
-    "double-decker-bus": "decks", "baseball": "stitches", "soccer": "seams", "laurel": "leaves", "crab": "limbs",
+    "double-decker-bus": "decks", "bus-stop": "sign", "baseball": "stitches", "soccer": "seams", "laurel": "leaves", "crab": "limbs",
     "fire-hydrant": "caps", "status-waiting": "dashes", "status-stalled": "dashes", "backlog": "dashes", "sun": "rays", "bug": "legs",
-    "cpu": "pins", "branch-plus": "nodes", "forklift": "mast and fork", "command": "loops", "face-id": "face", "taxi": "sign",
-    "grapes": "berries", "virus": "spikes", "ferris-wheel": "spokes", "bounding-box": "handles", "abacus": "beads", "dice-6": "pips", "ladybug": "spots",
-    "spider": "legs", "square-dashed": "dashes", "dial-pad": "keys", "apps": "tiles", "brightness-low": "dots",
+    "cpu": "pins", "branch-plus": "nodes", "forklift": "mast and fork", "command": "loops", "face-id": "face", "taxi": "sign", "police-car": "lamp",
+    "grapes": "berries", "kiwi": "seeds", "virus": "spikes", "ferris-wheel": "spokes", "bounding-box": "handles", "abacus": "beads", "dice-6": "pips", "colander": "holes", "ladybug": "spots",
+    "spider": "legs", "square-dashed": "dashes", "dial-pad": "keys", "apps": "tiles", "vending-machine": "goods", "brightness-low": "dots",
     "view-in-ar": "faces and corners", "keyboard-hide": "keys", "git-pull-request-closed": "nodes", "git-pull-request-plus": "nodes",
     "scan-barcode": "bars", "typewriter": "keys", "calendar-days": "days", "cpu-sparkle": "pins", "bug-off": "legs", "brain-circuit": "leads",
     "neural-network": "nodes", "voice-id": "corners and bars", "select-all": "dashes", "select-half": "dashes",
-    "gradient": "dots", "film-grain": "grains", "hue": "dashes",
+    "gradient": "dots", "film-grain": "grains", "hue": "dashes", "harmonica": "holes", "synthesizer": "keys and knobs", "molecule": "atoms and bonds", "space-rover": "wheels", "puzzle-cube": "fields",
+    **{f"border-{side}": "dots" for side in ("inner", "top", "bottom", "left", "right", "none")},
 }
 
 
@@ -366,9 +367,31 @@ def within(p, loop):
 
 def segment(p, a, b):
     """Distance from a point to a segment."""
-    u,v = _sub(b,a),_sub(p,a)
-    t = max(0,min(1,_dot(u,v)/_dot(u,u))) if _dot(u,u) else 0
-    return math.dist(p,(a[0]+t*u[0],a[1]+t*u[1]))
+    return apart((p,),(a,b))
+
+
+def apart(points, line):
+    """How near any of the points comes to a line of straight pieces. The gate asks this a million times: nothing in here
+    is a call but the last root."""
+    pieces = []
+    for (ax,ay),(bx,by) in zip(line,line[1:]):
+        ux,uy = bx-ax,by-ay
+        pieces.append((ax,ay,ux,uy,ux*ux+uy*uy))
+    best = math.inf
+    for x,y in points:
+        for ax,ay,ux,uy,long in pieces:
+            vx,vy = x-ax,y-ay
+            along = ux*vx+uy*vy
+            if along > 0:
+                if along < long:
+                    along /= long
+                    vx,vy = vx-along*ux,vy-along*uy
+                else:
+                    vx,vy = vx-ux,vy-uy
+            far = vx*vx+vy*vy
+            if far < best:
+                best = far
+    return math.sqrt(best)
 
 
 REACH = 12.5, 14.75
@@ -442,7 +465,7 @@ def hull(cloud):
 # Solids that are signs: as large as the chevron they stand for.
 # A caret and marks of print are as large as beside a word, and the square that stops a player as heavy as the triangle that starts it.
 # What runs round for as long as something is brought up to date turns within the box, its head too.
-SMALL = {"caret-down", "caret-right", "doc-quote", "quote-open", "stop", "status-updating"}
+SMALL = {"caret-down", "caret-right", "caret-up", "caret-left", "doc-quote", "quote-open", "stop", "status-updating"}
 
 
 def stature(name, drawing):
@@ -481,7 +504,9 @@ def slab(name, drawing):
         return []
     errors = [f"a solid disc of radius {pts[1][0]:g}, at most {SLAB:g}" for op,_,_,pts in drawing["parts"]
               if op in "KD" and pts[1][0] > SLAB]
-    loops = [outline("P",pts) for op,_,_,pts in drawing["parts"] if op == "P"]
+    # A dot on a plate is a hole in it.
+    loops = [outline("P",pts) if op == "P" else [(pts[0][0]+pts[1][0]*math.cos(a*math.pi/12),pts[0][1]+pts[1][0]*math.sin(a*math.pi/12)) for a in range(24)]
+             for op,_,_,pts in drawing["parts"] if op in "PKDO"]
     edges = [(a,b) for loop in loops for a,b in zip(loop,loop[1:]+loop[:1])]
     for loop in loops:
         xs,ys = zip(*loop)
@@ -516,8 +541,7 @@ def air(drawing):
                 if any(inner):
                     errors.append(f"two plates overlap near {p[0][0]:.1f},{p[0][1]:.1f}")
                     continue
-                gap = min(min(segment(v,*e) for v in one for e in zip(two,two[1:]+two[:1]))
-                          for one,two in ((p,q),(q,p)))
+                gap = min(apart(p,q+q[:1]),apart(q,p+p[:1]))
                 if .02 < gap < AIR-.06:
                     errors.append(f"{gap:.2f} between two plates near {q[0][0]:.1f},{q[0][1]:.1f}")
         # A mark inside a frame either joins its line or keeps clear of it.
@@ -527,7 +551,7 @@ def air(drawing):
             for edge,loop in rims:
                 if not all(within(v,loop) for v in p):
                     continue
-                gap = min(segment(v,*e) for v in p for e in zip(edge,edge[1:]))-PEN
+                gap = apart(p,edge)-PEN
                 if .02 < gap < RIM-.06:
                     errors.append(f"{gap:.2f} between a mark and its frame near {p[0][0]:.1f},{p[0][1]:.1f}")
     return errors
@@ -615,7 +639,7 @@ def swells(drawing, grown=1.22):
         x,y = drawing["pivots"][part] if part < len(drawing["pivots"]) else (8,8)
         peak = [(x+grown*(a-x),y+grown*(b-y)) for a,b in ink]
         for loop in frames:
-            depth = lambda cloud: min((1 if within(p,loop) else -1)*min(segment(p,*e) for e in zip(loop,loop[1:]+loop[:1])) for p in cloud)
+            depth = lambda cloud: min((1 if within(p,loop) else -1)*apart((p,),loop+loop[:1]) for p in cloud)
             rest,out = depth(ink),depth(peak)
             if (rest >= PEN+.4 and out < PEN+.1) or (0 <= rest < PEN and out < -.1):
                 errors.append(f"part {part} swells through its frame: {rest:.2f} from its edge at rest, {out:.2f} at the peak")
@@ -796,7 +820,7 @@ def _wedges(rows):
                 continue  # it does not arrive between the arms: a corner of something else
             if math.dist(back[0],tip) < SHORT-.01:
                 errors.append(f"the line runs up to the tip of the head at {tip[0]:g},{tip[1]:g} and pokes out of it when its end is square: stop it {SHORT:.1f} before")
-            white = min(min(segment(end,a,b) for a,b in zip(line,line[1:])) for end in (one,two))-PEN
+            white = apart((one,two),line)-PEN
             if white < MOUTH:
                 errors.append(f"the head at {tip[0]:g},{tip[1]:g} has {white:.2f} of white at its mouth: longer arms, or no line")
     return errors
@@ -1031,7 +1055,7 @@ def weight(drawing):
         elif width < PEN-.1:
             x0,y0,x1,y1 = box(loop)
             grid = [(x0+i/8,y0+j/8) for i in range(int((x1-x0)*8)+2) for j in range(int((y1-y0)*8)+2)]
-            width = 2*max((min(segment(p,*e) for e in edges) for p in grid if within(p,loop)),default=0)
+            width = 2*max((apart((p,),loop+loop[:1]) for p in grid if within(p,loop)),default=0)
         if width < PEN-.1:
             thin.append(f"P{index} is a line of {width:.2f}, the pen draws {PEN:g}")
     return thin
@@ -1076,7 +1100,7 @@ def clash(drawing):
             for j,other,b in plates[k+1:]:
                 if part != other or any(max(p[n] for p in x) <= min(p[n] for p in y) for n in (0,1) for x,y in ((a,b),(b,a))):
                     continue
-                deep = [sum(within(p,y) and min(segment(p,u,v) for u,v in zip(y,y[1:]+y[:1])) > .05 for p in x)/len(x) for x,y in ((a,b),(b,a))]
+                deep = [sum(within(p,y) and apart((p,),y+y[:1]) > .05 for p in x)/len(x) for x,y in ((a,b),(b,a))]
                 if any(0 < d < 1 for d in deep):
                     out.append(f"P{i} and P{j} lie on each other in part")
     return out

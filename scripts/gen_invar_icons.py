@@ -6,6 +6,7 @@ No input artwork, geometry library or network access is required.
 """
 from functools import cache
 from math import dist, pi
+from multiprocessing import Pool
 from pathlib import Path
 import json
 import icon_catalog
@@ -14,7 +15,7 @@ from icon_corners import corners
 from icon_draw import FIT
 from icon_geom import clockwise_shell
 from icon_place import held, placed, standing
-from icon_tones import BODY, PLAIN, told
+from icon_tones import BODY, PLAIN, tones
 from icon_quality import brought, carries, carved, lines_alone, loose, owned
 
 from icon_shards import (
@@ -263,6 +264,11 @@ def masters():
     return {name: dict(g) for name,g in _drawn().items()}
 
 
+def master(name):
+    """The record of one drawing, without those of all the others."""
+    return dict(_drawn()[name])
+
+
 def drawing(name, family, *parts, pivots=(), dx=0, hidden=(), solid=(), seated=True, dark=False, soft=False, body=None):
     """What a call of `add` in a shard comes to: the lines end in the walls they meet, and an object is on its seat.
     What is `dark` is a plate in the outline too, and what is cut out of it is cut out of both.
@@ -394,6 +400,73 @@ def dotted_frame(parts):
             and all(k in "KG" and len(pts)==2 for k,_,_,pts in marks))
 
 
+def record(name, g, off=None):
+    """One drawing as it is written down. No drawing asks about another, but for `off`: what is struck through in one of the two
+    is drawn alike in both, so the line can travel between them."""
+    count=1+max(p[1] for p in g['parts'])
+    family=g['family']
+    # Winding cuts must stay on the same even-odd shape as the shell.
+    # A mark that stands beside the plates and not on one is a part like any other.
+    grouped=carries(g)
+    clipped=any(k=="J" for k,_,_,_ in g['parts'])
+    axes=brought(g)
+    # Keep dots as true disks on both sides of a travelling cut.
+    struck=any(k in 'XZ' for drawing in (g,off or g) for k,_,_,_ in drawing['parts'])
+    grouped=grouped and (g['dark'] or any(k in 'BCMVHF' for k,_,_,_ in g['parts']) or any(k in 'BCMVHFP' for k,_,_,_ in g['solid']))
+    batch=not struck and dotted_frame(g['parts'])
+    flags=int(family=='square')+2*grouped+4*clipped+8*axes+16*struck+32*batch+64*g['dark']
+    blob=one(count)+one(len(g['parts'])+len(g['solid'])+len(g['body'] or ()))+one(flags)+coord(g['dx'])
+    span=FIT.get(family,14)
+    blob+=coord(span/2)+one(sum(1<<part for part in loose(g) if part < 6))
+    pivots=g['pivots'] or [(8,8)]*count
+    assert len(pivots)==count,f"{name}: {len(pivots)} pivots for {count} parts"
+    for x,y in pivots:
+        blob+=coord(x+2)+coord(y+2)    # it may lie outside: what the wind brings comes from there
+    under=g['body'] or ()    # (first, so that what is cut out of the drawing is cut out of it)
+    rows=[(look,when,run) for look,when in ((under,2),(g['parts'],bool(g['solid'])),(g['solid'],2)) for run in look]
+    looks=[[(k,part,side,clockwise_shell(pts) if k in 'VP' else pts) for k,part,side,pts in look] for look in (g['parts'],g['solid'],under)]
+    soft=g['soft'] or GROUP[name] in SOFT
+    bends=[*corners(looks[2],(),soft),*corners(looks[0],looks[1],soft),*corners(looks[1],looks[0],soft)]
+    alone={when: lines_alone(runs) for runs,when in ((g['parts'],bool(g['solid'])),(g['solid'],2))}
+    inks=[*[BODY]*len(under),*tones(g),*[PLAIN]*len(g['solid'])]
+    for (siblings,when,(kind,part,side,pts)),bent,ink in zip(rows,bends,inks):
+        if alone[when]:    # every line of such a sign keeps to the box by one rule, wherever it lies
+            kind={'S':'L','U':'T'}.get(kind,kind)
+        primitive,role=KINDS[kind]
+        internal=interior_run((kind,part,side,pts),siblings)
+        if kind in ('V', 'P'):
+            pts = clockwise_shell(pts)
+        if kind=='A' and any(r[0]=='J' and r[1]==part for r in g['parts']):
+            role='ring'
+        if (role=='axis' and primitive!='Cut') or kind=='F' and not side:
+            side=0 if alone[when] or fitted(family) else FAR if kind=='F' else span*.32
+        legs = kind=='Y'
+        if kind=='F' and (len(pts)<4 or (len(pts)-1)%3 or pts[0]==pts[-1]):
+            raise ValueError(f"{name}: expected an open chain of cubic segments")
+        if primitive=='Arc':
+            assert len(pts)>=3+2*legs and (len(pts)-2*legs)%3==0
+        crown = getattr(side,'crown',1)
+        legs = legs or crown==.5
+        internal = internal or crown==0
+        blob+=one(PRIMITIVES.index(primitive)+8*legs+16*(part in g["hidden"])+32*internal)+one(ROLES.index(role)+12*(ink+3*when))+one(part+16*(len(pts)//89))+one(len(pts)%89)+coord(side)
+        straight=straights(primitive,pts)
+        if straight:
+            blob+=one(sum(straight))
+        blob+=''.join(one(sum(bit<<i for i,bit in enumerate(straight[j:j+6]))) for j in range(0,len(straight),6))
+        for i,(x,y) in enumerate(pts):
+            if i%3 and straight and straight[i//3]:
+                continue
+            if primitive=='Arc' and (i-int(legs))%3==2 and i>=int(legs):
+                blob+=word(round((x/pi+2)*1920))+word(round((y/pi+2)*1920))
+            elif primitive=='Cubic':
+                blob+=coord(x+2)+coord(y+2)
+            else:
+                blob+=coord(x)+coord(y)
+        if primitive=='Cubic':
+            blob+=one(len(bent))+''.join(one(v) for corner in bent for v in corner)
+    return blob
+
+
 def compile_library():
     shared=[row[0] for row in read_map(ROOT/'scripts/desktop_icon_map.txt')]
     keys=names()
@@ -403,78 +476,21 @@ def compile_library():
     blob=''
     offsets={}
     drawings = masters()
-    tones = told(drawings)
-    for name,g in drawings.items():
+    with Pool() as pool:    # (no drawing asks about another, so every core takes some of them)
+        records=pool.starmap(record,((name,g,drawings.get(name+'-off')) for name,g in drawings.items()),32)
+    for name,said in zip(drawings,records):
         offsets[name]=len(blob)
-        count=1+max(p[1] for p in g['parts'])
-        family=g['family']
-        # Winding cuts must stay on the same even-odd shape as the shell.
-        # A mark that stands beside the plates and not on one is a part like any other.
-        grouped=carries(g)
-        clipped=any(k=="J" for k,_,_,_ in g['parts'])
-        axes=brought(g)
-        # Keep dots as true disks on both sides of a travelling cut.
-        strike_pair = drawings.get(name+'-off',g)
-        struck=any(k in 'XZ' for drawing in (g,strike_pair) for k,_,_,_ in drawing['parts'])
-        grouped=grouped and (g['dark'] or any(k in 'BCMVHF' for k,_,_,_ in g['parts']) or any(k in 'BCMVHFP' for k,_,_,_ in g['solid']))
-        batch=not struck and dotted_frame(g['parts'])
-        flags=int(family=='square')+2*grouped+4*clipped+8*axes+16*struck+32*batch+64*g['dark']
-        blob+=one(count)+one(len(g['parts'])+len(g['solid'])+len(g['body'] or ()))+one(flags)+coord(g['dx'])
-        span=FIT.get(family,14)
-        blob+=coord(span/2)+one(sum(1<<part for part in loose(g) if part < 6))
-        pivots=g['pivots'] or [(8,8)]*count
-        assert len(pivots)==count,f"{name}: {len(pivots)} pivots for {count} parts"
-        for x,y in pivots:
-            blob+=coord(x+2)+coord(y+2)    # it may lie outside: what the wind brings comes from there
-        under=g['body'] or ()    # (first, so that what is cut out of the drawing is cut out of it)
-        rows=[(look,when,run) for look,when in ((under,2),(g['parts'],bool(g['solid'])),(g['solid'],2)) for run in look]
-        looks=[[(k,part,side,clockwise_shell(pts) if k in 'VP' else pts) for k,part,side,pts in look] for look in (g['parts'],g['solid'],under)]
-        soft=g['soft'] or GROUP[name] in SOFT
-        bends=[*corners(looks[2],(),soft),*corners(looks[0],looks[1],soft),*corners(looks[1],looks[0],soft)]
-        alone={when: lines_alone(runs) for runs,when in ((g['parts'],bool(g['solid'])),(g['solid'],2))}
-        for (siblings,when,(kind,part,side,pts)),bent,tone in zip(rows,bends,[*[BODY]*len(under),*tones[name],*[PLAIN]*len(g['solid'])]):
-            if alone[when]:    # every line of such a sign keeps to the box by one rule, wherever it lies
-                kind={'S':'L','U':'T'}.get(kind,kind)
-            primitive,role=KINDS[kind]
-            internal=interior_run((kind,part,side,pts),siblings)
-            if kind in ('V', 'P'):
-                pts = clockwise_shell(pts)
-            if kind=='A' and any(r[0]=='J' and r[1]==part for r in g['parts']):
-                role='ring'
-            if (role=='axis' and primitive!='Cut') or kind=='F' and not side:
-                side=0 if alone[when] or fitted(family) else FAR if kind=='F' else span*.32
-            legs = kind=='Y'
-            if kind=='F' and (len(pts)<4 or (len(pts)-1)%3 or pts[0]==pts[-1]):
-                raise ValueError(f"{name}: expected an open chain of cubic segments")
-            if primitive=='Arc':
-                assert len(pts)>=3+2*legs and (len(pts)-2*legs)%3==0
-            crown = getattr(side,'crown',1)
-            legs = legs or crown==.5
-            internal = internal or crown==0
-            blob+=one(PRIMITIVES.index(primitive)+8*legs+16*(part in g["hidden"])+32*internal)+one(ROLES.index(role)+12*(tone+3*when))+one(part+16*(len(pts)//89))+one(len(pts)%89)+coord(side)
-            straight=straights(primitive,pts)
-            if straight:
-                blob+=one(sum(straight))
-            blob+=''.join(one(sum(bit<<i for i,bit in enumerate(straight[j:j+6]))) for j in range(0,len(straight),6))
-            for i,(x,y) in enumerate(pts):
-                if i%3 and straight and straight[i//3]:
-                    continue
-                if primitive=='Arc' and (i-int(legs))%3==2 and i>=int(legs):
-                    blob+=word(round((x/pi+2)*1920))+word(round((y/pi+2)*1920))
-                elif primitive=='Cubic':
-                    blob+=coord(x+2)+coord(y+2)
-                else:
-                    blob+=coord(x)+coord(y)
-            if primitive=='Cubic':
-                blob+=one(len(bent))+''.join(one(v) for corner in bent for v in corner)
+        blob+=said
     index=''
     for n in lookup:
         v=0 if n not in keys else 1+offsets[n.removesuffix('-filled')]
         index+=one(v//7921%89)+word(v%7921)+one(int(n.endswith('-filled'))+v//(7921*89)*2)
     return keys,extra,lookup,index,blob
 
+
+@cache
 def source():
-    """The drawings: what an app that shows one icon needs."""
+    """The drawings: what an app that shows one icon needs. Worked out once: a check asks for it with each rule."""
     keys,extra,lookup,index,blob=compile_library()
     lines=['// Generated by scripts/gen_invar_icons.py. One rail record per foundation drawing.',
            '///| The number a drawing goes by (`invar_draw`), negative where the set has no such name.',

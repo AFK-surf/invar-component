@@ -5,8 +5,6 @@ says it. Every white that the outline closes in is body where the solid has ink 
 goes by the whites that no line further in has. A line that is open counts where ink closes it, or where the solid
 spans its ends. Where neither says it a drawing gives its `body` itself, or none (`gen_invar_icons.drawing`).
 """
-from multiprocessing import Pool
-
 from shapely import LineString, Polygon
 
 from icon_draw import PEN, RATIO, arcs, curve, drawn, rounded, wall
@@ -97,9 +95,3 @@ def tones(drawing):
     if any(painted(white) < .9 if solid >= .5 else painted(white) > .1 for white, solid in whites if not .3 <= solid < .5):
         return [PLAIN]*len(parts)
     return answer
-
-
-def told(drawings):
-    """The tones of every drawing, by its name. None at all: it lies on its own solid."""
-    with Pool() as pool:
-        return dict(zip(drawings, pool.map(tones, drawings.values(), 32)))

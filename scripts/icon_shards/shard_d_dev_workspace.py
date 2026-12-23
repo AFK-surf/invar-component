@@ -9,7 +9,7 @@ Shared skeleton of this shard:
 - solid marks (stars, bars, the urgent tile) cut their counters as even-odd
   spots, one stroke width wide.
 """
-from math import atan2, degrees, dist, pi, sqrt
+from math import dist, pi, sqrt
 import icon_cut as C, icon_geom as G
 
 from icon_bodies import ASKS, BRANCH, FAR, NEAR, TRUNK, commit
@@ -52,14 +52,6 @@ def draw(add):
         ('A', 0, 8, [(1, 1.75), (1, 15), (14.25, 15)]),
         ('L', 1, 0, [(5, 10.25), (7.5, 6.25), (10, 9), (13.75, 3.5)]),
     )
-    # A three-quarter disc and a smaller quarter pulled out along the
-    # diagonal, both cut from true circles.
-    def sector(c, r, a0, a1, f):
-        """A slice whose two rim corners are eased by circles inside the rim."""
-        run = (r - f) ** 2 - f * f
-        lean = degrees(atan2(f, sqrt(run)))
-        return G.belt((*c, r), (*G.polar(*c, r - f, a1 - lean), f), (*c, 0) if a1 - a0 > 180 else
-                      (*G.polar(*c, f * sqrt(2), (a0 + a1) / 2), f), (*G.polar(*c, r - f, a0 + lean), f))
     add('hash', 'square',
         ('L', 0, 0, [(6, 1.75), (4, 14.25)]),
         ('L', 0, 0, [(12, 1.75), (10, 14.25)]),
@@ -328,15 +320,6 @@ def draw(add):
                ('B', 0, 6, [(10, 6.5), (14.5, 6.5), (14.5, 15), (10, 15)]),
                *[('G', 0, 0, [(4.625, y), (6.125, y)]) for y in (5.75, 10.25)]),
     )
-    # A team of three on the same bones as the single figure: a round head
-    # over an open shoulder arch (seven points: feet, shoulders, crown);
-    # the two behind show a smaller round head and an open outer shoulder,
-    # a clear gap from the one in front. The front shoulders close along the
-    # outside of the stroke when filled.
-    def arch(left, right, top=8.75, base=14.25):
-        mid, w = (left + right) / 2, (right - left) / 2
-        return joined(G.line((left, base), (left, top + w)), G.circle_arc(mid, top + w, w, 180, 360),
-                      G.line((right, top + w), (right, base)), closed=False)
     # The one in front whole; beside them a head and the outer shoulder each, turned in no further than leaves a unit
     # of air to the one in front at every pen. Filled, all three are bodies, as in `users`.
     front = [('K', 1, 0, [(8, 3.5), (2.5, 0)]),

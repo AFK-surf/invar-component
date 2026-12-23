@@ -139,7 +139,7 @@ middles misleads the rule. An object made of lines alone takes the family `squar
 2. **List it**: one row in `scripts/invar_icons.txt`, in its category, beside its nearest relative. The month is the one
    you add it in, and the page shows the newest month as "New". Search words are what someone types who does not know the
    name, at least three: other words for the thing (`trash` is also `delete remove bin`), what it is used for, what it
-   belongs to (`apple` is a `fruit`), never the name again. A `*` gives the solid drawing a name of its own; that is for
+   belongs to (`apple` is a `fruit`), never the name again, and no more than fill the two lines a page keeps for them. A `*` gives the solid drawing a name of its own; that is for
    icons a control turns on, all others are filled through the suite.
 3. **Give it a word** in `icon_gesture.pion` if it moves (Motion, below). Without one it rests.
 4. **Say whether it turns** right to left, if it is not its own mirror: in `desktop_tokens::glyph_mirrors`, or among the

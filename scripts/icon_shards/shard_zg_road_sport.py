@@ -7,10 +7,14 @@ from icon_parts import bead, behind, bend, curve, lean, leaned, ring_, steady
 from icon_shards.shard_z_traffic import side_view
 
 
+# The car from the side: its body, the line under the window and the glass of the solid. That line runs on in the bonnet, so that the two are one
+# level and leave no hump where the glass meets it.
+CAR = poly([(1, 12.5), (1, 7), (3, 2.5), (9.5, 2.5), (12, 7), (15, 7), (15, 12.5)], [1, 1.5, 1.5, 1.5, .5, 2.5, 1])
+SILL, GLASS = pen((2, 7.75), (12.25, 7.75)), poly([(2.75, 7), (4, 4), (8.75, 4), (10.25, 7)], .5)
+
+
 def car_parts(add):
-    # The line under the window runs on in the bonnet, so that the two are one level and leave no hump where the glass meets it.
-    body = poly([(1, 12.5), (1, 7), (3, 2.5), (9.5, 2.5), (12, 7), (15, 7), (15, 12.5)], [1, 1.5, 1.5, 1.5, .5, 2.5, 1])
-    side_view(add, 'car-side', body, pen((2, 7.75), (12.25, 7.75)), plate=cut(body, poly([(2.75, 7), (4, 4), (8.75, 4), (10.25, 7)], .5)))
+    side_view(add, 'car-side', CAR, SILL, plate=cut(CAR, GLASS))
     door = poly([(2, 15), (2, 1), (6.5, 1), (14, 7.5), (14, 15)], [1, 1.5, 1.5, 1.5, 2])
     glass, grip = poly([(3.75, 7), (3.75, 2.75), (6, 2.75), (10.75, 7)], .5), bar((4.75, 10.75), (7.25, 10.75))
     add('car-door', 'upright', *shell(0, door), *plates(0, bar((2.5, 7.75), (13.75, 7.75)), grip), pivots=[(8, 8)],
@@ -34,11 +38,11 @@ def car_parts(add):
     head, glint = poly([(1, 3), (9, 3), (11.25, 11.5), (1, 11.5)], [4, 1.75, 1.5, 3]), bar((4, 8.75), (6.75, 6))
     arm = pen((11.75, 4.75), (14.25, 14.25)), pen((10, 9.75), (12.9, 9.75))
     add('side-mirror', 'square', *shell(0, head), *arm, *plates(0, glint), solid=(*plates(0, cut(head, glint)), *arm))
-    # The frame of `alert-triangle`, in it the triangle that goes on and off. The plate reaches as far as that frame once its corners are round.
+    # The frame of `alert-triangle`, in it the triangle that goes on and off.
     plate = poly([(8, -.75), (16, 14.5), (0, 14.5)], 1.5)
     lamp = ease(grow(plate, -3.25), .75)
-    add('hazard-lights', 'triangle', ('B', 0, 6, [(8, 1), (15, 14.5), (1, 14.5)]), *plates(1, lamp), pivots=[(8, 8), (8, 10)],
-        solid=(*plates(0, cut(plate, ease(grow(plate, -2), .5))), *plates(1, lamp)))
+    frame = 'B', 0, 6, [(8, 1), (15, 14.5), (1, 14.5)]
+    add('hazard-lights', 'triangle', frame, *plates(1, lamp), pivots=[(8, 8), (8, 10)], solid=(frame, *plates(0, ease(grow(plate, -2), .5)), *plates(1, lamp)))
 
 
 def gripped(x, y, r, reach, a):

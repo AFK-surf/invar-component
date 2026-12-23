@@ -10,7 +10,7 @@ import numpy as np
 
 from gen_invar_icons import names
 
-COLUMNS = 18
+COLUMNS = 24    # `shots_icons_columns`
 SCALE = 4
 SIDE = 32 * SCALE
 STEPS = 202

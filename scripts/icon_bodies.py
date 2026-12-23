@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from math import atan2, degrees, dist, radians, sin, sqrt
 
 from icon_cut import (
-    HALO, PEN, apart, bar, box, cut, disc, ease, first, grow, last, pen, plates, poly, rail, rails, round_, segments, shell, shift, solid, trim)
+    HALO, PEN, apart, bar, box, cut, disc, ease, first, grow, join, last, pen, plates, poly, rail, rails, round_, segments, shell, shift, solid, trim)
 from icon_geom import (
     arrowhead, belt, chain, circle_arc, circle_circle_intersect, clockwise_shell, fillet_chain, fit_box, gear_from_circles, line, polar, reaching,
     rising, valley)
@@ -123,6 +123,12 @@ def heart_line(r=3.75, top=2, bottom=14.5, side=20, cleft=.5, tip=1.25):
     notch = valley(left[:2], r, right[:2], r, cleft, -1)
     x, y = min((circle_circle_intersect(right[:2], side - r, foot[:2], side - tip, s)[0] for s in (1, -1)), key=lambda p: p[0])
     return clockwise_shell(belt(left, (*notch, -cleft), right, (x, y, side), foot, (16 - x, y, side)))
+
+
+def knuckles(reach=5, r=2.5, wide=4.25, off=1.75, corner=.75):
+    """The bone, upright: a shaft and two knuckles at each end, `reach` from the middle. It lies on the diagonal in what shows it."""
+    ends = [disc(8+s*off, 8+t*reach, r) for s in (1, -1) for t in (1, -1)]
+    return ease(join(box(8-wide/2, 8-reach, 8+wide/2, 8+reach, 0), *ends), corner)
 
 
 def five_star(hollow=.5, side=4):

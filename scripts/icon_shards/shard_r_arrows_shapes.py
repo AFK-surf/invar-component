@@ -7,6 +7,10 @@ from icon_cut import PEN, apart, box, common, cut, disc, ease, grow, pen, plates
 from icon_geom import arrowhead, circle_arc, circle_circle_intersect, fillet_chain, line, polar, round_arrow, spin
 from icon_parts import CORNER_MARKS, DASHED_SQUARE, bead, behind, bend, curve, moored, steady, yielding
 
+# A sign: its measure is the chevron it stands in for, and not the reach of an object. It is as wide as that and much flatter than `play`, and
+# that says which of the two it is.
+CARET = round_((3.75, 6.25, .75), (12.25, 6.25, .75), (8, 10.5, .75))
+
 
 def turned(angle, *parts):
     """The lines of a drawing turned about the middle, so that the ways an arrow can point are one drawing."""
@@ -27,11 +31,8 @@ def arrows(add):
         add(name, 'square', pen((side(4.25), 3.75), (side(4.25), 12.25)), pen((side(11.75), 3.75), (side(7.75), 8), (side(11.75), 12.25), part=1))
     # The two of `chevrons-up-down` turned about. Tip to tip they need more white than back to back, or they are a cross.
     add('chevrons-down-up', 'cross', pen((5, 3), (8, 6), (11, 3)), pen((5, 13), (8, 10), (11, 13), part=1))
-    # A sign: its measure is the chevron it stands in for, and not the reach of an object. It is as wide as that and much flatter than
-    # `play`, and that says which of the two it is.
-    caret = round_((3.75, 6.25, .75), (12.25, 6.25, .75), (8, 10.5, .75))
     for name, angle in (('caret-down', 0), ('caret-right', -90)):
-        add(name, 'square', *steady(0, turn(caret, angle)))
+        add(name, 'square', *steady(0, turn(CARET, angle)))
     add('corner-down-right', 'tray', bend([(1.75, 2.25), (1.75, 10.5), (13.35, 10.5)], 3), ('L', 0, 0, arrowhead((14.25, 10.5), 0, 3.25)))
     # The line of `trending-up`: it begins the same, at its slope, and then runs on level. One peak alone is a way round something.
     add('trending-flat', 'tray', bend([(1.75, 9.5), (4.25, 6.75), (6.75, 9.5), (8, 8), (13.35, 8)], .75), ('L', 0, 0, arrowhead((14.25, 8), 0, 3)))

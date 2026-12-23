@@ -5,8 +5,8 @@ A part that a second drawing needs is moved here from the first. The shapes it i
 """
 from math import acos, cos, degrees, dist, hypot, pi, radians, sin, sqrt
 
-from icon_cut import (AIR, HALO, PEN, apart, bar, box, common, cut, disc, ease, grow, join, pen, plates, poly, rail, ribbon, round_, shell, solid, trim,
-                      turn)
+from icon_cut import (_length, _split, AIR, HALO, PEN, apart, bar, box, common, cut, disc, ease, grow, join, pen, plates, poly, rail, ribbon, round_, shell,
+                      solid, trim, turn)
 from icon_geom import bearing, chain, circle_arc, circle_circle_intersect, circle_line_tangent, fillet_chain, four_circle_star, line, polar, spin, valley
 from icon_quality import HOLDS
 
@@ -25,6 +25,16 @@ def wall(part, shape):
     """The outline of a body as a closed line of the pen: it stays open when the icon is filled, and other lines can end on
     its axis."""
     return 'U', part, 0, rail(grow(shape, -PEN/2)[0], True)
+
+
+def skin(part, shape):
+    """The outline of a body and, filled, the body itself, both in one line of the pen. For a body with a hollow: the wall of a shell is the
+    contour made smaller, which is even all round only where that is full, and in a tight hollow it closes. Here it is moved inwards, and what
+    lies flush with it does so at every pen. `F` asks for two ends, so the line is parted by a hair in the middle of its longest side."""
+    run = grow(shape, -PEN/2)[0]
+    i = max(range(len(run)), key=lambda k: _length(run[k]))
+    before, _, after = _split(run[i], [.498, .502])
+    return 'F', part, 0, rail([after, *run[i+1:], *run[:i], before])
 
 
 def steady(part, *shapes):

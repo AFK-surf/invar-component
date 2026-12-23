@@ -978,6 +978,9 @@ def test_icon_list():
     assert not list(check_icon_ir.listed(now)) and not list(check_icon_ir.listed(now,gen.CATALOG))
     assert 'stale list' in ' '.join(check_icon_ir.listed(now+' '))
     assert 'lemon: give it at least 3 search words' in ' '.join(check_icon_ir.listed(now,catalog=rows))
+    for word,room in (('citrus',True),('unquestionably',False)):
+        said=' '.join(check_icon_ir.listed(now,catalog=[rows[0]._replace(words=[word]*4)]))
+        assert room != (f'{rows[0].name}: its search words take more than two lines' in said), said
     assert 'lemon-pie: a public name' in ' '.join(check_icon_ir.listed(now,icons('[Food] lemon-pie\nlemon-pie 2026-01')))
 
 
@@ -1016,7 +1019,7 @@ def test_icon_cut():
         kept=names.copy()
         names.clear()
         try:
-            idle=[name for name in kept if not rule(name,gen.masters()[name])]
+            idle=[name for name in kept if not rule(name,gen.master(name))]
         finally:
             names.update(kept)
         assert not idle, f"no exceptions any more: {idle}"
@@ -1092,8 +1095,9 @@ def test_icon_plates():
     marked=lambda kind,r: quality.stature("probe",dict(parts=[*ic.shell(0,ic.disc(8,8,r)),(kind,0,0,[(6.5,8),(9.5,8)])]))
     assert all(marked(kind,6) and not marked(kind,7) for kind in quality.STRAIGHT)
     # The outline of an object is not its solid.
-    slab=lambda shape: quality.slab("probe",dict(parts=list(ic.plates(0,shape))))
+    slab=lambda shape,*dots: quality.slab("probe",dict(parts=[*ic.plates(0,shape),*dots]))
     assert slab(ic.box(2,2,14,14)) and not slab(ic.box(1,5,15,10)) and not slab(ic.cut(ic.box(2,2,14,14),ic.disc(8,8,4)))
+    assert slab(ic.disc(8,8,4)) and not slab(ic.disc(8,8,4),("K",0,0,[(8,8),(1.5,0)]))  # a dot on it is a hole
     # A struck icon keeps at every pen what the usual one leaves beside the strike, and no dot is cut in two.
     struck=lambda *row: quality.struck(dict(parts=[row,ic.SLASH]))
     assert struck("K",0,0,[(8,8),(1.75,0)]) and struck("E",0,0,[(8,6),(4.5,4.5),(0,3.1416)])
@@ -1272,7 +1276,6 @@ def test_icon_classification():
 
 def test_circle_construction():
     import math
-    from unittest.mock import patch
     import gen_invar_icons as gen
     import icon_geom as geom
     import icon_quality as quality
@@ -1298,13 +1301,10 @@ def test_circle_construction():
     check(geom.concentric_clip(8,8,2.5,3.25,outer_end=3.75))
     shell = geom.gear_from_circles(8,8,6,7.1,5.78,1.12,2.12)
     assert len(shell)==73 and geom.clockwise_shell(shell[::-1])==shell
-    drawings = gen.masters()
-    with patch.object(gen, "masters", return_value=drawings):
-        for kind in ("V", "P"):
-            drawings["settings"]["parts"] = [(kind,0,0,shell)]
-            forward = gen.compile_library()
-            drawings["settings"]["parts"] = [(kind,0,0,shell[::-1])]
-            assert gen.compile_library() == forward
+    settings = gen.master("settings")
+    for kind in ("V", "P"):
+        one, other = (gen.record("settings", {**settings, "parts": [(kind,0,0,way)]}) for way in (shell, shell[::-1]))
+        assert one == other
     for angle in (0,90,180,270):
         symmetric = geom.ellipse_arc(8,8,6,2,angle-45,angle+45)
         assert quality.cubic_kind(symmetric,True)=="ellipse"
