@@ -1,0 +1,467 @@
+import "desktop_icon_pack"
+import "paint"
+import "desktop_tokens"
+import "icons"
+import "signals"
+import "view"
+
+test "animated glyph: interrupted input and live suite change never invalidate layout" {
+  let preset = signals::signal({ ..desktop_tokens::SuitePreset::default(), icons: desktop_tokens::IconStyle::Invar })
+  let hover = signals::signal(false)
+  let down = signals::signal(false)
+  let spinning = signals::signal(false)
+  let active = signals::signal(false)
+  let t = test_support_tester(preset, fn(p) {
+    let _ = p.box(fn(r) {
+      let _ = r.row(view::Live::Is(true))
+      for name in ["compose","library","folder","clapperboard","briefcase","square-plus","layout-grid","layers","bell","trash","settings","send","heart","refresh","sliders","star"] {
+        let _ = AnimatedGlyph(r,name~,hover=fn(){hover.get()},press=fn(){down.get()})
+      }
+    })
+    let _ = p.box(fn(r) {
+      let _ = r.row(view::Live::Is(true))
+      for name in ["lock","play","eye","copy","status-done","link","sun","bell","mic"] {
+        let _ = AnimatedGlyph(r,name~,active=fn(){active.get()})
+      }
+    })
+    for name in ["status-updating","status-waiting","status-watch","status-busy","status-stalled"] {
+      let _ = AnimatedGlyph(p,name~,active=fn(){spinning.get()})
+    }
+    let _ = AnimatedGlyph(p,name="unknown",size=0.0)
+  })
+  let start = test_support_laid(t,fn(){hover.set(true);active.set(true);spinning.set(true)},frames=3)
+  assert_true(start.length()>0 && test_support_most(start)==0)
+  let rev = test_support_laid(t,fn(){hover.set(false);down.set(true);active.set(false);spinning.set(false)},frames=2)
+  assert_true(rev.length()>0 && test_support_most(rev)==0)
+  test_support_composited(t,fn(){
+    down.set(false)
+    preset.set({ ..preset.get(), icons: desktop_tokens::IconStyle::Tabler, dark:true })
+  },label="interrupted suite")
+  test_support_composited(t,fn(){
+    preset.set({ ..preset.get(), icons: desktop_tokens::IconStyle::Invar })
+    active.set(true)
+  },label="return")
+  t.set_reduce_motion(true)
+  test_support_at_once(t,fn(){active.set(false)},label="reduced")
+  t.dispose()
+}
+
+test "animated glyph: unbound semantic marks retain their master on hover and press" {
+  let preset=signals::signal({ ..desktop_tokens::SuitePreset::default(), icons: desktop_tokens::IconStyle::Invar })
+  let hot=signals::signal(false)
+  let names=["play","pause","play-filled","pause-filled","lock","unlock","eye","eye-off","mic-off","wifi","wifi-off","video-off","copy","sun","moon","sun-filled","moon-filled","bell-off","circle","priority-high"]
+  let nodes : Array[view::View]=[]
+  let t=test_support_tester(preset,fn(p){
+    let _=p.box(fn(row){
+      let _=row.as_row()
+      for name in names {
+        nodes.push(AnimatedGlyph(row,name~,hover=fn(){hot.get()},press=fn(){hot.get()}))
+      }
+    })
+  })
+  hot.set(true)
+  let _=t.frames(10)
+  for i,name in names {
+    let expected=text_glyph_shapes_opt(desktop_tokens::IconStyle::Invar,name,desktop_tokens::g_16,icons::IconWeight::Medium,desktop_tokens::Optical::Off,desktop_tokens::OpticalStrength::Balanced)
+    debug_assert(test_support_drawn(t,nodes[i]).shapes==expected,name)
+  }
+  t.dispose()
+}
+
+test "animated glyph: preview beats reduced motion, suite controls the ink, explicit states arrive at once" {
+  let preset=signals::signal({ ..desktop_tokens::SuitePreset::default(), icons: desktop_tokens::IconStyle::Invar })
+  let active=signals::signal(false)
+  let nodes : Array[view::View]=[]
+  let t=test_support_tester(preset,fn(p){
+    nodes.push(AnimatedGlyph(p,name="play",progress=fn(){0.4},active=fn(){active.get()}))
+    nodes.push(AnimatedGlyph(p,name="copy",active=fn(){active.get()}))
+  })
+  t.set_reduce_motion(true)
+  active.set(true)
+  let _=t.frames(2)
+  let w=icons::IconWeight::Medium
+  debug_assert(test_support_drawn(t,nodes[0]).shapes==glyph_state("play",desktop_tokens::g_16,w,optical=desktop_tokens::Optical::Off)(0.4))
+  debug_assert(test_support_drawn(t,nodes[1]).shapes==text_glyph_shapes_opt(desktop_tokens::IconStyle::Invar,"check",desktop_tokens::g_16,w,desktop_tokens::Optical::Off,desktop_tokens::OpticalStrength::Balanced))
+  test_support_composited(t,fn(){preset.set({ ..preset.get(),icons: desktop_tokens::IconStyle::Tabler })},label="live glyph style")
+  debug_assert(test_support_drawn(t,nodes[0]).shapes==text_glyph_shapes_opt(desktop_tokens::IconStyle::Tabler,"play",desktop_tokens::g_16,w,desktop_tokens::Optical::Off,desktop_tokens::OpticalStrength::Balanced))
+  t.dispose()
+}
+
+test "animated glyph: every registered decorative part returns to identity" {
+  for name in desktop_icon_pack::invar_names() {
+    if desktop_tokens::icon_motion(name)!=desktop_tokens::IconMotion::Script { continue }
+    guard desktop_icon_pack::icon_pack(desktop_icon_pack::IconStyle::Invar,name) is Some(info) else { abort(name) }
+    for i in 0..<desktop_icon_pack::invar_parts(info.id) {
+      let motion=desktop_tokens::icon_track(name,i,desktop_icon_pack::invar_parts(info.id),desktop_icon_pack::invar_pivot(info.id,i))
+      for k in [0.0,1.0] {
+        let p=motion.pose(k)
+        let rest=motion.pose(0.0)
+        debug_assert(p==rest && (p.alpha==0.0 || (p.x,p.y,p.angle,p.scale,p.alpha)==(0.0,0.0,0.0,1.0,1.0)),name)
+      }
+    }
+  }
+}
+
+///| vertices. Internal edges of two touching filled pieces have zero distance.
+fn animated_glyph_test_distance(a : Array[paint::Shape],b : Array[paint::Shape]) -> Double {
+  let mut worst=0.0
+  for sh in a {
+    // A pen that is only just coming down is not seen.
+    if sh.fill==0L && sh.width<0.5 {continue}
+    for run in sh.outlines {
+      let p=run.0
+      let n=p.length()/2
+      for i in 0..<n {
+        let j=if i+1<n {i+1}else if run.1 {0}else{i}
+        for t in [0.0,0.5] {
+          let x=p[2*i]+t*(p[2*j]-p[2*i])
+          let y=p[2*i+1]+t*(p[2*j+1]-p[2*i+1])
+          let mut best=1.0e9
+          for other in b {
+            let mut inside=false
+            for edge in other.outlines {
+              let q=edge.0
+              let m=q.length()/2
+              for k in 0..<m {
+                if k+1==m && !edge.1 {break}
+                let l=(k+1)%m
+                let dx=q[2*l]-q[2*k]
+                let dy=q[2*l+1]-q[2*k+1]
+                let u=x-q[2*k]
+                let v=y-q[2*k+1]
+                if other.fill!=0L && ((v<0.0)!=(v<dy)) && u<dx*v/dy {inside=!inside}
+                let d=dx*dx+dy*dy
+                let f=if d>0.0 {icon_morph_clamp((u*dx+v*dy)/d)}else{0.0}
+                let raw=(u-f*dx)*(u-f*dx)+(v-f*dy)*(v-f*dy)
+                // The edge of a plate may lie on the edge of a line's ink: a dot is a ring here and a disc there.
+                let near=raw.sqrt()-other.width*0.5
+                let e=if sh.stroke==0L && other.stroke!=0L {if near>0.0 {near*near}else{0.0}}else{raw}
+                if e<best {best=e}
+              }
+            }
+            if inside {best=0.0}
+          }
+          if best>worst {worst=best}
+        }
+      }
+    }
+  }
+  worst.sqrt()
+}
+
+///| How high the ink of a glyph reaches, in its own points, and how wide its pens are.
+fn animated_glyph_test_top(d : view::Drawn) -> (Double,Double) {
+  let mut top=1.0e9
+  let mut pen=0.0
+  for sh in d.shapes {
+    if sh.width>pen {pen=sh.width}
+    for run in sh.outlines {
+      for i in 0..<(run.0.length()/2) {if run.0[2*i+1]<top {top=run.0[2*i+1]}}
+    }
+  }
+  (top,pen)
+}
+
+test "animated glyph: an act is played to its end under a pointer that stays, between the pixels too, and nothing is left of it" {
+  let hot=signals::signal(false)
+  let nodes : Array[view::View]=[]
+  let t=test_support_tester(test_support_preset(),fn(p){
+    nodes.push(AnimatedGlyph(p,name="layers",style=desktop_tokens::IconStyle::Invar,size=24.0,hover=fn(){hot.get()}))
+  })
+  t.set_frame_period(1000.0/240.0)
+  let now=fn(){test_support_drawn(t,nodes[0])}
+  let master=now().shapes
+  let (start,pen)=animated_glyph_test_top(now())
+  hot.set(true)
+  let mut crest=0.0
+  let mut sink=0.0
+  let mut between=0
+  for _ in 0..<200 {
+    if t.frame_as_host(){debug_assert(t.frame_perf().laid==0)}
+    let (top,wide)=animated_glyph_test_top(now())
+    let y=start-top
+    // (its lines are moved, not a picture of them: a place is where it is, not on the nearest pixel, and no pen changes)
+    if (y*4.0-(y*4.0).round()).abs()>0.05 {between=between+1}
+    debug_assert(wide==pen && now().alpha==1.0)
+    if y>crest {crest=y}
+    if -y>sink {sink= -y}
+  }
+  // It is lifted, never goes below its place, and is down again although the pointer has not left.
+  debug_assert(crest>1.4 && crest<1.6 && sink<0.001 && between>20 && now().shapes==master && test_support_idle(t)==0,"\{crest} \{sink} \{between}")
+  hot.set(false)
+  let _=t.frames(4)
+  t.set_reduce_motion(true)
+  hot.set(true)
+  let _=t.frames(4)
+  debug_assert(now().shapes==master && test_support_idle(t)==0)
+  t.dispose()
+}
+
+test "animated glyph: a script ignores departure and repeated entrance during playback" {
+  let hot=signals::signal(false)
+  let keep=signals::signal(false)
+  let nodes : Array[view::View]=[]
+  let t=test_support_tester(test_support_preset(),fn(p){
+    for flag in [hot,keep] {
+      nodes.push(AnimatedGlyph(p,name="upload",style=desktop_tokens::IconStyle::Invar,size=24.0,hover=fn(){flag.get()}))
+    }
+  })
+  t.set_frame_period(1000.0/240.0)
+  let top=fn(i : Int){animated_glyph_test_top(test_support_drawn(t,nodes[i])).0}
+  let initial=top(0)
+  hot.set(true)
+  keep.set(true)
+  let mut peak=0.0
+  for i in 0..<145 {
+    if i==8 {hot.set(false)}
+    if i==23 {hot.set(true)}
+    if t.frame_as_host(){debug_assert(t.frame_perf().laid==0)}
+    debug_assert(top(0)==top(1))
+    if initial-top(0)>peak {peak=initial-top(0)}
+  }
+  debug_assert(peak>1.0 && top(0)==initial && test_support_idle(t)==0,"\{peak}")
+  t.dispose()
+}
+
+test "animated glyph: work goes on in a window behind another, and rests hidden, at its end and with motion reduced" {
+  let active=signals::signal(false)
+  let t=test_support_tester(test_support_preset(),fn(p){
+    for name in ["status-watch","status-stalled","status-updating","status-waiting","status-busy"] {
+      let _=AnimatedGlyph(p,name~,style=desktop_tokens::IconStyle::Invar,active=fn(){active.get()})
+    }
+  })
+  t.set_frame_period(1000.0/240.0)
+  t.set_window_state(0,true,true)
+  // Keep every clock running for three periods of the slowest resident.
+  let run=test_support_laid(t,fn(){active.set(true)},frames=3*4*240)
+  debug_assert(run.length()>=3*4*240-1 && test_support_most(run)==0)
+  t.set_window_state(0,true,false)
+  let _=t.frames(5)
+  assert_true(test_support_idle(t)>0)
+  t.set_window_state(0,false,false)
+  let _=t.frames(5)
+  assert_eq(test_support_idle(t),0)
+  t.set_window_state(0,true,true)
+  let _=t.frames(5)
+  active.set(false)
+  let _=t.frames(5)
+  assert_eq(test_support_idle(t),0)
+  t.set_reduce_motion(true)
+  active.set(true)
+  let _=t.frames(5)
+  assert_eq(test_support_idle(t),0)
+  t.dispose()
+}
+
+test "animated glyph: 64 staggered tracks at 240 Hz never lay out or poll after landing" {
+  let phases : Array[signals::Signal[Double]]=[]
+  let names=["compose","library","folder","layers","clapperboard","bell","eye","lock"]
+  let t=test_support_tester(test_support_preset(),fn(p){
+    for i in 0..<8 {
+      let _=p.box(fn(r){
+        let _=r.as_row()
+        for j,name in names {
+          let phase=signals::signal(0.0)
+          phases.push(phase)
+          let shift=(i*8+j).to_double()/64.0
+          let _=AnimatedGlyph(r,name~,size=24.0,style=desktop_tokens::IconStyle::Invar,progress=fn(){
+            let k=phase.get()
+            k+shift*k*(1.0-k)
+          })
+        }
+      })
+    }
+  })
+  t.set_frame_period(1000.0/240.0)
+  for i in 1..=72 {
+    for phase in phases {phase.set(i.to_double()/72.0)}
+    if t.frame_as_host(){debug_assert(t.frame_perf().laid==0)}
+  }
+  for phase in phases {phase.set(0.0)}
+  let _=t.frames(3)
+  assert_eq(test_support_idle(t),0)
+  t.dispose()
+}
+
+test "animated glyph: given an act it is played as that comes on, once, and by nothing else" {
+  let chosen=signals::signal(false)
+  let nodes : Array[view::View]=[]
+  let t=test_support_tester(test_support_preset(),fn(p){
+    nodes.push(AnimatedGlyph(p,name="upload",style=desktop_tokens::IconStyle::Invar,size=24.0,act=fn(){chosen.get()}))
+  })
+  t.set_frame_period(1000.0/240.0)
+  let master=test_support_drawn(t,nodes[0]).shapes
+  // (the pointer over it: nothing)
+  t.move_to(8.0,8.0)
+  let _=t.frames(2)
+  assert_eq(test_support_idle(t),0)
+  let ran=test_support_laid(t,fn(){chosen.set(true)},frames=12)
+  debug_assert(ran.length()>=10 && test_support_most(ran)==0)
+  debug_assert(test_support_drawn(t,nodes[0]).shapes!=master)
+  test_support_acted(t)
+  // (landed, though it is still chosen; let go of, it does not act back)
+  assert_eq(test_support_idle(t),0)
+  debug_assert(test_support_drawn(t,nodes[0]).shapes==master)
+  chosen.set(false)
+  let _=t.frames(2)
+  assert_eq(test_support_idle(t),0)
+  t.dispose()
+}
+
+test "animated glyph: in a row it is brisk, and home at once when something else is chosen" {
+  let chosen=signals::signal(false)
+  let nodes : Array[view::View]=[]
+  let t=test_support_tester(test_support_preset(),fn(p){
+    nodes.push(AnimatedGlyph(p,name="refresh",style=desktop_tokens::IconStyle::Invar,act=fn(){chosen.get()},brisk=true))
+  })
+  t.set_frame_period(1000.0/240.0)
+  let master=test_support_drawn(t,nodes[0]).shapes
+  let lasts=fn(){
+    let from=t.time()
+    let mut last=from
+    for _ in 0..<240 {
+      let _=t.frame_as_host()
+      if test_support_drawn(t,nodes[0]).shapes!=master {last=t.time()}
+    }
+    last-from
+  }
+  chosen.set(true)
+  let whole=lasts()
+  debug_assert(whole>250.0 && whole<=desktop_tokens::icon_brisk+5.0,"\{whole}")
+  chosen.set(false)
+  let _=t.frames(4)
+  chosen.set(true)
+  for _ in 0..<20 {let _=t.frame_as_host()}
+  chosen.set(false)
+  let rest=lasts()
+  debug_assert(rest<=desktop_tokens::icon_hurry+5.0,"\{rest}")
+  assert_eq(test_support_idle(t),0)
+  t.dispose()
+}
+
+test "animated glyph: what is told nothing is the still glyph, in the same ink in every look" {
+  for dark in [false,true] {
+    for stroke in [desktop_tokens::IconStroke::S1,desktop_tokens::IconStroke::S1_5,desktop_tokens::IconStroke::S2] {
+      let base=desktop_tokens::SuitePreset::default()
+      let preset=signals::signal({ ..base,dark,icons:desktop_tokens::IconStyle::Invar,icon_variant:{ ..desktop_tokens::IconVariant::default(),stroke } })
+      let pairs : Array[(view::View,view::View)]=[]
+      let t=test_support_tester(preset,fn(p){
+        for ink in [Ink::Primary,Ink::Secondary,Ink::Tertiary,Ink::Accent] {
+          pairs.push((Glyph(p,name="inbox",ink~),AnimatedGlyph(p,name="inbox",ink~,act=fn(){false})))
+        }
+      })
+      for pair in pairs {
+        let (a,b)=(test_support_drawn(t,pair.0),test_support_drawn(t,pair.1))
+        debug_assert(a.tint==b.tint && a.shapes==b.shapes)
+      }
+      t.dispose()
+    }
+  }
+}
+
+test "animated glyph: let go of before it ever acted, it asks for no frame" {
+  let shown=signals::signal(true)
+  let t=test_support_tester(test_support_preset(),fn(p){
+    p.show(fn(){shown.get()},fn(c){
+      for name in ["settings","folder","inbox","send","search","trash","bell","home"] {
+        let _=AnimatedGlyph(c,name~,style=desktop_tokens::IconStyle::Invar,act=fn(){false})
+      }
+    },at_once=true)
+  })
+  shown.set(false)
+  let _=t.frames(4)
+  assert_eq(test_support_idle(t),0)
+  t.dispose()
+}
+
+test "animated glyph: right to left it points as Glyph does, at rest, and acts in the same mirror" {
+  let size = desktop_tokens::g_16
+  for icons in desktop_tokens::icon_styles {
+    for name in ["send", "undo", "heart", "star"] {
+      let shown = fn(dir : TextDirection) {
+        let still : signals::Ref[Option[view::View]] = signals::ref_new(None)
+        let moved : signals::Ref[Option[view::View]] = signals::ref_new(None)
+        let act = signals::signal(false)
+        let t = test_support_tester(signals::signal(desktop_tokens::SuitePreset::{ ..desktop_tokens::SuitePreset::default(), icons }), fn(p) {
+          let _ = DirectionProvider(p, dir=fn() { dir }, children=fn(d) {
+            still.v = Some(Glyph(d, name~, size~))
+            moved.v = Some(AnimatedGlyph(d, name~, size~, act=fn() { act.get() }))
+          })
+        })
+        let rest = test_support_drawn(t, test_support_node(moved)).shapes
+        debug_assert(rest == test_support_drawn(t, test_support_node(still)).shapes, "\{icons.pack()} \{name}: not as Glyph draws it")
+        act.set(true)
+        let out : Array[Array[paint::Shape]] = [rest]
+        for _ in 0..<8 {
+          let _ = t.frames(3)
+          out.push(test_support_drawn(t, test_support_node(moved)).shapes)
+        }
+        out
+      }
+      let (ltr, rtl) = (shown(TextDirection::Ltr), shown(TextDirection::Rtl))
+      for i in 0..<ltr.length() {
+        let want = if desktop_tokens::glyph_mirrors(name) { text_mirrored(ltr[i], size) } else { ltr[i] }
+        debug_assert(rtl[i] == want, "\{icons.pack()} \{name} \{i}: not its own mirror")
+      }
+    }
+  }
+}
+
+test "animated glyph: enlarged, it is its own drawing and its line as many times as large, at rest and as it acts" {
+  let preset=signals::signal({ ..desktop_tokens::SuitePreset::default(), icons: desktop_tokens::IconStyle::Invar })
+  let at=signals::signal(0.0)
+  let names=["arrow-up","download","heart","loader"]
+  let nodes : Array[view::View]=[]
+  let t=test_support_tester(preset,fn(p){
+    for name in names {
+      for enlarged in [1.0,4.0] {
+        nodes.push(AnimatedGlyph(p,name~,size=desktop_tokens::g_24,enlarged~,progress=fn(){at.get()}))
+      }
+    }
+    // (a still one, too)
+    nodes.push(AnimatedGlyph(p,name="menu",size=desktop_tokens::g_24,enlarged=4.0))
+  })
+  for k in [0.0,0.4,1.0] {
+    at.set(k)
+    let _=t.frames(2)
+    for i,name in names {
+      let small=test_support_drawn(t,nodes[i*2])
+      let large=test_support_drawn(t,nodes[i*2+1])
+      debug_assert(large.w==small.w*4.0 && large.h==small.h*4.0,name)
+      debug_assert(small.shapes.length()>0 && large.shapes==animated_glyph_enlarged(small.shapes,4.0),"\{name} at \{k}")
+    }
+  }
+  debug_assert(test_support_drawn(t,nodes[names.length()*2]).shapes.length()>0,"nothing drawn at rest")
+  t.dispose()
+}
+
+test "animated glyph: a part that gives up some of its ink is seen to, in every colour it is given" {
+  let preset=signals::signal({ ..desktop_tokens::SuitePreset::default(), icons: desktop_tokens::IconStyle::Invar })
+  let ink=0x2F6BFFFFL
+  let at=signals::signal(0.0)
+  // (one clock for all of them here)
+  at.set_broadcast(true)
+  let nodes : Array[view::View]=[]
+  let names=["volume","podcast","airdrop","rss","antenna","footprints","loader"]
+  let t=test_support_tester(preset,fn(p){
+    for name in names {nodes.push(AnimatedGlyph(p,name~,size=desktop_tokens::g_24,ink_by=fn(){ink},progress=fn(){at.get()}))}
+  })
+  let paler=Array::make(names.length(),0xFFL)
+  for k in [0.0,0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9,1.0] {
+    at.set(k)
+    let _=t.frames(2)
+    for i in 0..<names.length() {
+      let d=test_support_drawn(t,nodes[i])
+      for sh in d.shapes {
+        // (either the one colour over all of it, or each part its own share of it)
+        let c=if d.tint!=0L {d.tint}else if sh.stroke!=0L {sh.stroke}else{sh.fill}
+        debug_assert((c>>8)==(ink>>8),"\{names[i]} at \{k}: another colour")
+        if (c&0xFFL)>0L && (c&0xFFL)<paler[i] {paler[i]=c&0xFFL}
+        // (a loader is at rest nowhere on its round)
+        debug_assert(k>0.0 && k<1.0 || names[i]=="loader" || (c&0xFFL)==0xFFL,"\{names[i]} is pale at rest")
+      }
+    }
+  }
+  for i,name in names {debug_assert(desktop_tokens::icon_fades(name) && paler[i]<0xC0L,"\{name}: the ink it gives up is not seen")}
+  t.dispose()
+}

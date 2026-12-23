@@ -58,7 +58,11 @@ function load(ctx) {
     setTimeout,
     navigator: { language: "zh-CN" },
     location: { hash: "", pathname: "/", search: "" },
-    history: { pushed: [], pushState(_s, _t, u) { this.pushed.push(u); sandbox.location.hash = u.startsWith("#") ? u : ""; } },
+    history: {
+      pushed: [], replaced: [],
+      pushState(_s, _t, u) { this.pushed.push(u); sandbox.location.hash = u.startsWith("#") ? u : ""; },
+      replaceState(_s, _t, u) { this.replaced.push(u); sandbox.location.hash = u; },
+    },
     addEventListener(t, f) { listeners[t] = f; },
   }, ctx);
   sandbox.listeners = listeners;
@@ -179,6 +183,16 @@ test("route: opened on a hash, pushed on a page change, told back on Back", asyn
   assert.strictEqual(rt.imports.pion_rt.mb_web_playground_route(), "#/components/avatar");
   assert.strictEqual(rt.imports.pion_rt.mb_web_playground_route(), "", "taken once");
   void frames;
+});
+
+test("route: one icon after another is one step of Back", async () => {
+  const s = load({ localStorage: fakeLocalStorage(), indexedDB: undefined, location: { hash: "#/colors", pathname: "/", search: "" } });
+  const rt = rtOf();
+  s.module.exports.attachPlaygroundStorage(rt);
+  const go = (h) => rt.imports.pion_rt.mb_web_playground_push(h, h.length);
+  for (const h of ["#/icons", "#/icons/bell", "#/icons/heart", "#/colors"]) go(h);
+  assert.deepStrictEqual(s.history.pushed, ["#/icons", "#/colors"]);
+  assert.deepStrictEqual(s.history.replaced, ["#/icons/bell", "#/icons/heart"]);
 });
 
 test("open url: https only, a new tab with no opener and no referrer; nothing where the page cannot open one", async () => {

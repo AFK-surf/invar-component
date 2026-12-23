@@ -1,0 +1,234 @@
+# Invar desktop icons
+
+Use `IconStyle::Invar` on the suite to select the drawings. It is the default of the suite. The list of the set is `scripts/invar_icons.txt`: one row for each icon, with its category, the month it came and its search words. Everything that counts or lists icons is generated from it. Related names may share a construction. All names in the public semantic map resolve to native drawings. A filled alias selects the solid partner even inside an outlined suite. The matrix shows each name's underlying construction under both fill choices. An alias therefore does not count as another independent design.
+
+## Browser
+
+Open **Icons** in the Playground, or `#/icons`. A category on the left, the icons in the middle, the chosen one on the right with its motion on a time line, its sizes and the code that draws it. Stroke, corners, fill and colour are chosen above the icons, for all of them. The name, an SVG, an SVG that moves and the Pion are copied as the page draws the icon at that moment. A search looks in the names and in the search words. `#/icons/<name>` opens one icon. The page reads the list above and holds nothing of its own, so a new icon is there as soon as it is generated.
+
+## Outside an app
+
+`glyph_svg(name, variant~, ink?)` writes an icon as an SVG file, `animated_glyph_svg(name, ms~, progress~, variant~, ink?)` one that plays its motion. Both are whole files: paste one into a page, save it, or open it in a drawing tool. Neither needs a script, a style sheet or an id, so the same one may stand on a page many times.
+
+- Colour is `currentColor`, so an icon pasted into a page takes the colour of the words round it. In an `<img>` there are none: say `ink`.
+- A stroke stays a stroke and a round an arc of its circle. Nothing is flattened into an outline.
+- The one that moves plays once as it appears. Where it is pasted into the page it plays again as a pointer comes over it. What stands for work going on repeats for ever.
+- The motion is the engine's own. The exporter looks at what `AnimatedGlyph` draws 120 times a second and keeps the moments a straight way between two others would miss by more than 0.02 of the 24 units. A part that keeps its form is moved and turned, one that does not has its outline drawn over. A new gesture needs nothing here.
+- A file cannot ask whether motion is to be reduced. Give the still one to who asks for less: `<picture><source srcset="bell.svg" media="(prefers-reduced-motion: reduce)"><img src="bell-moves.svg" alt=""></picture>`.
+- React does not take a written-out `onmouseenter`. Pasted into JSX the icon plays once; use the file as an image, or give the element an `onMouseEnter` that calls `setCurrentTime(0)`.
+- Most are 1 to 5 KB. A filled plate cut by something that turns (`radar`, `disc`) has no simpler telling and takes 100 to 150 KB.
+
+## Coverage
+
+Beside the working set (navigation, files, agents, code) the catalog covers everyday things in thirteen groups: Commerce, Weather, Nature, Food, Travel, Health, Faces, Play, Objects, Shapes, Tools, Home and Clothes. State holds the locks and scans, Interface the devices. Two kinds are left out on purpose. Company logos belong to their owners, and hands beyond the two thumbs do not survive at 16 pt in this pen.
+
+## Appearance
+
+Use `provide_look` to scope a variant to a subtree. For example, a view can draw compact square corners as follows.
+
+```pion
+desktop_tokens::provide_look(v, fn(p) {
+  { ..p, icons: desktop_tokens::IconStyle::Invar,
+    icon_variant: desktop_tokens::IconVariant::{
+      corner: desktop_tokens::IconCorner::R0Sharp,
+      stroke: desktop_tokens::IconStroke::S1_5,
+      fill: desktop_tokens::IconFill::Outlined,
+    } }
+})
+```
+
+The preset encodes the Cartesian product of five corners, three strokes and two fills. The default is R3, S1_5, Outlined. Revisions d through h keep their frozen tables, including the optical strength and metrics profile in h. Revision j appends a radix of 30 to i. It is emitted only for a non-default variant. The decoder rejects longer forms when a shorter revision can express the same choices.
+
+| Axis | Construction at 16 pt |
+| --- | --- |
+| S1, S1_5, S2 | 1, 1.5 and 1.75 pt. In a smaller icon S2 stays at 1.75 sixteenths of it, a heavier line would close its small whites. In a larger one the line grows with the root of the size, and S2 goes evenly from 1.75 pt at 16 to 2.24 pt at 20 (`invar_pen`). The drawings are checked up to 2 sixteenths |
+| R0Sharp | Square caps and continuous mitered outlines, bevel beyond four half-widths |
+| R0Round | Zero design radius, round joins and caps of radius half the stroke |
+| R1, R2, R3 | Outer radius 10%, 17% and 25% of the construction side. A corner its edge cannot hold drops to the next quarter unit |
+| Outlined, Filled | Closed rail or its solid outer silhouette with semantic counters |
+
+The live diameter is 14 in a 16-unit em. Square frames shrink to 13.5 in R0 and R1. The drawing families and their shorter axes are in `FRAMES`. A closed rail records the outer edge. The renderer offsets the centerline inwards by half the stroke. The inner radius is the outer radius minus one stroke, clamped at zero. Open rails describe axes and round caps account for their projection. Pure line icons (including arrows, chevrons, plus, check and close) retain their stroke and geometry in either fill. Only the filled play and send constructions request a horizontal optical shift, recorded with their pivots.
+
+For a free internal mark inside a frame, increasing the stroke beyond 1.5 pulls its furthest point inward by half the additional width. The generator tags the rail once, before filtering by part. The renderer scales both axes about its local bounds, so a handle stays aligned to its drawer. A dot retains its center. Connected dividers keep their anchors. The outer frame and lighter weights are unaffected. A plate keeps its size, or it would get smaller just when every line gets thicker.
+
+### Solid silhouettes and optical alignment
+
+Holding the corner, size and optical decision fixed, a solid outer frame keeps its construction bounds when the stroke changes. The interior counter, isolated rails, cap projections and the minimum round join still depend on the stroke. A closed frame without counters or open attachments can have identical ink at several weights. The contract applies to the outer geometry, without promising identical pixels across weights. Round joins on acute tips, sampled curves and small details can change coverage. Compare outline and fill at the **same** corner and stroke, subtracting any declared optical offset first.
+
+Use `Optical::Off` for balanced artwork, `Auto` with the suite strength for directional glyphs in a holder, and `Measured` for an explicitly measured shift. The offset field represents Full. On the 16-unit grid the filled play and send triangles move right by 0.5 at Balanced and 1 at Full. The same decision applies to all parts. Components read the variant from the current look. The theme provider installs the lazy cache before any child paints. The tokens layer owns the slot because it defines the suite and its lifetime. It only supplies a lazy factory. The icon pack owns the data and the UI atom chooses whether the current glyph is eligible. Balanced defaults and unshifted Off glyphs share the same entry. Child paint never writes a provider into an ancestor.
+
+## Craft standard
+
+The bar is the calm of the best product icon sets, Linear's above all: an icon supports the words beside it and never competes with them. The rules are design principles only. Every shape is drawn here from scratch.
+
+- **An object has a silhouette.** A tray tapers, a box narrows towards its floor, a case flares. A plain rectangle is kept for things that are rectangles, such as a window or a table.
+- **Shapes are cut from circles.** Every radius is a multiple of a quarter unit, so the whole set shares one ladder of circles. A round meets its neighbour on a tangent: `icon_geom.belt` draws an outline from circles joined only by their common tangents, and `valley` finds the circle that eases a cleft between two others. A corner that is meant to be hard is listed with its reason in `CORNERS`.
+- **One solid piece leads.** An outline drawn all in one pen is flat. Where an object has a part that is truly a mass, that part is solid and the rest stays open: a head, a calendar's header, the stripe of a card.
+- **Corners are full and share one softness.** The default corner is 25% of the construction side. A large four-sided frame reaches at least 30% of its short edge with its two corners, and nibs, points and tails are eased with it.
+- **One pen, one air.** Every line is 1.5 units wide: the wall of an object, and also the crease of a letter, the fold of a map, a slat, a seam, a lace. A second, finer weight was tried and taken out. Beside the wall it read as a mistake and not as depth, and at 12 px it was only grey. A drawing that has no room for its lines at this weight has too many of them. A line is stored as its axis and not as a shape, so it follows the pen of every setting, and it ends one unit inside the wall it meets, which hides its round end up to the boldest pen. Two plates stand 1 unit apart, and never under 0.75. In the solid a line that crosses a plate is the air between two plates, so it is 1 unit of white. A mark inside a frame joins its line or keeps at least three quarters of a unit clear.
+- **What lies behind gives way.** Where one thing stands in front of another, the one behind is cut back by an even halo of 1 unit around the one in front: the cloud around its bolt, the lower sheet of a copy, the body of a truck around its wheels. `icon_cut` computes this exactly: `grow` moves an edge outwards, `cut` takes the shape away, `ease` takes the corner off what is left. Circles stay circles through all three.
+- **Name the thing, do not portray it.** Each object carries the one part it is known by, such as the scalloped edge of an awning or the bite in a donut, drawn large and abstract. Everything that only makes it look real is left out. A box with a label is not a drawing, and neither is an engraving.
+- **Nothing ends in a point.** A tip narrower than the pen is gone at 16 pt. `blunt` gives a sharp corner the circle a pen would leave, and a dot is as wide as a line.
+- **What belongs together touches.** A part that is fixed to another ends inside its wall (`moored`). A slit under three quarters of a unit is neither joined nor apart and is refused.
+- **One stature.** An object reaches 12.5 to 14.75 units on its long side. An outline holds no solid that a disc of 5.5 fits into: a part that large is drawn as an outline itself, or the icon is listed in `SOLID` with its reason.
+- **An object sits where the eye finds its middle.** `icon_place` takes the mean of the middle of the box and the middle of the silhouette to the centre of the square. Signs keep the box of the sign beside them.
+- **Small parts have small corners.** A plate eases its corners by 0.25 to 1. The full 25% corner belongs to frames.
+- **A fold is a line.** The turned-down corner of `file` and `sticky-note` is one round elbow from wall to wall (`fold` in `icon_cut.py`). A solid fold is a dark spot, and a corner that is only cut off is a memory card. A page with something on it does without: its content names it, and there is no room for both.
+- **Half a disc has no points.** Its two corners are eased by half a unit, and its straight side stands on the middle of its ring, so the air round it is even: half a unit back, for the sake of its weight, it was seen to be off in every row. The mark a list draws itself has the same measures (`status_linear_pie_soft`).
+- **Lines flow.** A step in a line is a slope with two arcs, never two tight right angles.
+- **One idea, few marks.** An object uses at most six separate marks. Sets of equal things (rays, keys, nodes) are listed by name in `MANY`.
+- **An arrow head is open.** Its two arms stand at 45 degrees to the line, and their ends lie 2.5 units or more beside it, axis to axis, so that one unit of white is left at the mouth. A bare arrow has 3.25, an arrow in a drawing 2.75 where there is room, and never under 2.25. A line that comes round a circle leaves it on its tangent and runs straight into the head, so both sides of the head have the same white. The line ends 0.6 or more before the tip: a square end that reaches it pokes out beside the point. A new one is drawn with `arrowhead` or `round_arrow` in `icon_geom`, and `heads` measures every one of them. Four heads on one crossing (`move`) take 2.25: longer arms would meet. The head of an arrow that comes round stays inside the box of its circle, or a round sign gets two loud corners.
+- **A counter is open or absent.** A box under four units, or a ring under 2.25 in radius, is drawn solid. A dot is at least 0.75 in radius and never loses weight as the pen grows.
+- **Equal weight, not equal width.** A full square stands on 13 units where a circle stands on 14.
+- **Weight sits low.** An object that stands on something may have shoulders at half the corner radius over a full base, written `(side, .5)` in a shard. A body that hangs from a lid is written `(side, 0)` and joins it without a waist.
+- **Marks join the frame.** A ridge, a lip or a divider runs from wall to wall. It does not float in the middle.
+- **A mass follows the pen.** Under a thin pen every edge of a mass moves in, or it is a blot beside its lines, and a head or a dot gives up what a line does and no more. A mass that meets a rim reaches half a unit under it, so nothing opens between them at the hairline. A loose dot is at least a quarter wider than a heavy pen.
+- **No part gets thinner when the pen gets thicker.** A mark may get shorter to leave white in its frame (`I`, `O`), and it goes there evenly with the pen. What a plate does as the pen changes can be said in its `side`: `HOLDS` for a state that has one size at every pen, such as the half disc of `status-busy`, and `BAR` for a bar that stands for a line, a third thicker than one and never longer. A bar is a span with a beginning and an end, such as a lane of `roadmap`. What stands beside `list` in a switch, like the columns of `kanban`, is a line of the pen.
+- **What goes round stays in the box.** A mark of running work turns for as long as the work does, so none of its ink lies further from its hinge than the edge of the box. An arrow head on its ring is part of that, and so the ring is smaller than the keyline.
+- **Walls stand on the pixels.** At 16 pt on a 2x screen a pixel is half a unit. The outer edge of a frame lies on a half unit and the axis of a long line on .25 or .75, so both of its edges do. An object is centred by its box, so a box of odd quarters puts every wall between two pixels.
+- **Letters are as tall as the marks beside them.** The signs of a text toolbar stand on the `letter` frame, 11 by 12. At the full 14 a B outgrows the list and the link next to it.
+- **Solid is built, not inverted.** A solid icon is never the outline with its lines turned white. It is plates with air between them: where the outline has a divider that joins the frame, the renderer parts the plates along a seam of two thirds of a stroke that runs clean through the edge. A door or a portrait is a hole of its own shape. Only a true mark (a tick, a plus, a question mark) is carved in the pen's weight with round ends. Where the outline's parts cannot say this, the shard gives `solid=(...)`, a second list of parts, and a closed `Q` in it is a hole.
+- **A struck icon is still the icon.** The strike is a full diagonal (`SLASH`). The outline runs into it from the upper right and keeps one unit of air on the lower left, so the drawing loses one strip and not two. A heavier strike cuts where the usual one does and gives up a little of its air, down to three quarters of a unit, or it would swallow the thin parts beside it. A dot that the strike goes through is left out: half a pupil on the strike is a lump, and so is half a small ring, of which only the part below the strike stays (`camera-off`). Where the strike ends at the corner of a body it either ends in the bend of that corner, and the two run into one line, or the wall stops short of it: a wall, a rim and a strike that meet in one corner close it. A solid body is parted on both sides. Pieces that would be crumbs are taken out of the struck drawing, and a drawing that runs along the diagonal itself (`pin-off`, `network-off`) stays whole and carries a small cross instead.
+- **Twelve pixels decide.** What only shows at 20 px is not a detail but a smudge at 12. A cell, a slot or a gap inside a frame is 1.5 units or more where the drawing has room, and where it has none there are fewer cells: three squares for the data of a QR code, four keys for a calculator. An outline has at most one enclosed white narrower than a pixel at 12 px, which is 1.33 units: with two it is a grey patch. Small repeated tiles are solid, never frames with a pinhole. The one part that names the thing (the stitches of a ball, the bristles of a brush, the cap of a chili) comes before any other.
+
+`check_icon_ir.py --strict` runs the measurable rules in the gates, and `selftest_desktop_gates.py` keeps a failing example of each.
+
+| Check | Refuses |
+| --- | --- |
+| `craft` | too many marks, a closed counter, a frame with small corners |
+| `cut` | a radius off the quarter ladder, a joint off its tangent |
+| `air`, `stand` | plates or parts closer than three quarters of a unit that do not touch |
+| `seam` | a pen line on the very edge of a plate, which darkens that row |
+| `tips`, `specks` | ink that ends in a point, a dot smaller than the pen |
+| `badges` | a plus under 3 units or a cross under 3.5, which close up at 12 px |
+| `weight` | a line in an outline that is thinner than the pen, also one that is drawn as a plate |
+| `pokes` | a line that runs so far into its frame that its round end comes out on the other side at the boldest pen, or that enters it from outside and looks out as a nub in the white |
+| `slab`, `stature` | a heavy solid in an outline, an object too large or too small |
+| `struck` | a line that a heavy pen loses beside the strike and the usual one keeps, a crumb, a dot cut in two |
+| `thicker` | a mark whose form for the heavy pen is thinner than the usual one |
+| `orbit` | a mark of running work that leaves the box as it goes round |
+| `heads` | an arrow head whose arms end closer than three quarters of a unit to its line, a line that runs up to the tip |
+| `loose_hinges`, `swells` | two hinges in one swing, a gesture without a mark to move, a mark that grows into its frame |
+
+`scripts/icon_draw.py` draws an icon the way the renderer does, at any pen and filled, so that the tools measure what is seen: corners are round, slanted sides stand a little off the drawing, and a wall is thinner in the light setting. Given an overview sheet, it says which icons differ from it. `held` and `pokes` use the same wall.
+
+Silhouette, flow and likeness stay a matter for the eye. `scripts/icon_proof.py` shows a draft in outline, solid and at 16 px before it enters the set, and with `--crowded` names every outline that closes up at 12 px. `scripts/icon_space.py` measures how the white is shared out: nubs, pinched corners, cracks, marks off the middle of their white, rows nearer to the wall than to each other, and long walls that stand between two rows of pixels. `scripts/icon_pieces.py` reads the hairline, usual and heavy overview sheets and names every drawing that falls apart, grows together or loses a white at one of them. `scripts/icon_bench.py` compares a version with another and with a reference set at 10 to 20 px and lays out sheets for a blind reader. How a review round is run is in [skills/invar-icons/REVIEW.md](../skills/invar-icons/REVIEW.md).
+
+## Provenance and encoding
+
+The construction source is `scripts/gen_invar_icons.py`. It uses independently authored boxes, circular arcs, regular polygons and open rails. Comparisons informed the general design rules. No third-party path, coordinate tracing, per-reference width fitting or proprietary data is an input to generation. Shared names come from the public semantic map. Imported icon sets remain separate and retain their respective licenses. Similarity measurements are review aids and cannot establish legal clearance.
+
+Regenerate with `python3 scripts/gen_invar_icons.py`. It writes two files: `data_invar.pion`, the drawings, and `data_invar_list.pion`, the list a browser shows, which an app that only draws icons never links. Each ID addresses a fixed four-character index entry. Each base record stores its frame compensation, optical correction, cap span, part pivots, resting rotations and tagged runs. The five operations are Poly, Cubic, Arc, Circle and Cut. The paint role is independent of the operation. A cut processes every preceding fill and stroke in its scope, including open rails. A clipped ring has an open gap. A moving strike removes only the portion reached by its tip. A cubic stores its start and successive triples of controls and endpoints. Elliptical arcs store a center, two radii and a pair of angles, with an explicit bit for tangent legs and room for contiguous arcs. A polygon limits its corner radius to 0.45 times the shorter incident edge times the tangent of half the included angle. Cubic subdivision uses the second derivative bound on chord error. A coordinate takes two printable digits at 1/256 resolution in the 24-unit rendering grid. The evaluator uses 3–12 subdivisions per rounded corner and coalesces compatible contours. Overlapping knockout contours are united before a single even-odd subtraction from the shell. Expanded sharp outlines use the nonzero winding rule. Hidden rails belong only to an articulated part and are omitted from a complete resting drawing. The tested sizes are rendered from vectors directly at the requested resolution.
+
+Use the `F` paint role for an open cubic that needs a closed silhouette when filled. Supply the same centerline as `U` with a start point and one or more triples of control points and endpoints. Keep the ends distinct. The outline uses the normal caps. The solid silhouette follows the outside of that stroke and closes across its tips. Sharp caps retain their projected corners. An optional positive span fits the same rail before either operation.
+
+Each theme scope owns the cache. The first eligible medium-weight request (balanced Auto or zero-offset Off) at 16, 20 or 24 pt populates one slot. Repeated lookups return the same arrays in constant time. Treat the returned arrays as borrowed and read-only. The renderer checks their contents before and after drawing. Other sizes and variants are evaluated on demand. No process-wide table of paths is built on startup.
+
+## Animation
+
+`AnimatedGlyph` accepts the same name and appearance roles as `Glyph`. Told nothing it is a `Glyph` and stands still. Reduced motion resolves a bound state immediately and suppresses every other motion.
+
+### When an icon moves
+
+An icon moves when what it stands for happens, and at no other time. A pointer passing over a list is not an event: a row of icons that all stir under it is noise, and Linear's never do. Nor does an icon play as it comes into view.
+
+| It is told | It does | In the library |
+| --- | --- | --- |
+| `active` | turns into its other state and back | a bell that is muted, an eye, a microphone, play and pause, copy; a star, a heart, a bookmark, a pin and a thumb fill in |
+| `done` (a count) | acts once each time the count goes up | "Again" under an answer, an `IconButton` with `acts` |
+| `act` with `brisk` and `place` | if its body turns or swings (`icon_acts_in_place`: a gear goes on by one tooth), acts once as its place is chosen, in 333 ms at most, and hurries home in 100 ms when it is let go; every other one stands still | tabs, a sidebar's rows, a segmented control |
+| the name of a state | the mark of one state is rebuilt into the next: `WorkMark` | an agent's tag, a thought, a notice, the steps of a setup |
+| nothing | runs as long as the work does | `spinner` |
+| `by`, `hover`, `press`, `progress` | follows a view or a number | the gallery and the filming bench |
+
+A press that is dragged off or refused is no event. An act never waits for the act before it: the state it ends in is right from the first frame, for the eye and for a screen reader.
+
+Where a place is chosen, a thumb, a line or a ground already moves there. In a blind comparison with icons that stood still the readers preferred stillness for everything but the gear: columns that are written again and a line that sinks in a folder read as a flicker beside a word that does not move, and a lid says that something is put in or taken out, which going to a place does not.
+
+`WorkMark` is one mark for all states of a piece of work, and never two pictures over each other. The arc of work under way is a piece of the very ring that round glyphs stand in. It closes to that ring as the work is done, a clock's ring opens to it as the work begins, and where the next glyph has no ring its tail runs after its head and is gone in 117 ms. What stood in the ring is wiped off, what stands there next is written, and the ink goes from one to the other. The mark is never absent.
+
+Every frame is drawn from the points of the drawing, turned, moved or cut, with the pen at its full width. Nothing is scaled, blurred or laid over as a picture, so an edge can stand on any fraction of a pixel and a line is as sharp under way as at rest. The first and the last frame are the drawing itself.
+
+### What may move
+
+An icon acts only if the thing it shows does so in life, and only if its few lines can tell it. About half of the names have an act of their own, some two dozen change with the state of their owner and a few run while something is at work. The rest stand still on purpose: signs and letters, priorities and states, buildings, furniture, and everything whose motion was drawn, looked at and said nothing about the thing. A status that stirs under the pointer looks as if it had changed. No motion is better than a doubtful one, so a name that is not in the table of `icon_gesture` rests. A `-filled` name does what its outline does.
+
+Each act is one word of `IconGesture`, and the word keeps the law of the thing:
+
+| The thing | Words | Law |
+| --- | --- | --- |
+| hangs, or is swung by a handle | `Rock`, `Dangle`, `Ring`, `Sway`, `Slosh` | turns about its hinge; the far end goes 2.3 units at most, so a long arm swings through fewer degrees |
+| sits on an axle | `Spin`, `Round`, `Rotor`, `Globe`, `Sweep` | sets off slowly, runs, runs out; never swings back, and ends where it lands on itself |
+| opens and shuts | `Lid`, `Gape`, `Open`, `Flap`, `Slide`, `Widen`, `Snip`, `Iris` | keeps its hinge or its rail, and stops where it is shut |
+| is pressed, hit or thrown | `Press`, `Strike`, `Tap`, `Toss`, `Hop`, `Catch` | falls faster than it rises; bounces off, never goes through |
+| is carried or drives | `Float`, `Drive`, `Lean`, `Nudge`, `Pass`, `Banks` | goes the way it points and comes back |
+| flows, sends, glows | `Flow`, `Spray`, `Emit`, `Flicker`, `Twinkle`, `Flash`, `Signal`, `Bolt` | one after the other from the source outwards; never flows back, and never all gone at once |
+| is written or counted | `Draw`, `Mark`, `Write`, `Grow`, `Rise`, `Scan` | one piece all the way; the edge it stands on stays, and a pen goes with the end of its line |
+| is soft or alive | `Dip`, `Talk`, `Beat`, `Breathe`, `Blink`, `Pulse`, `Fold` | what it loses in height it gains in width |
+
+### Beats
+
+The rhythm was measured frame by frame, at 60 frames a second, on the icon animations of Telegram for macOS. Only timing and technique are taken from there. No drawing, path or animation file of theirs is an input to this set. The values live in `icon_beat.pion`:
+
+| Beat | Times in ms | For |
+| --- | --- | --- |
+| `icon_act` | gather 150, crest 333, counter 467, rest 600 | what has a body |
+| `icon_go` | 83, 250, 383, 517 | arrows, parts that go a little way |
+| `icon_quick` | crest 167, counter 283, rest 400 | marks that answer at once |
+| `icon_shut` | out 267, shut 533 | doors, drawers, lids |
+| `icon_axle` | 717, cubic (.28, 0, .43, 1) | wheels, gears, hands |
+| `icon_quarter_turn` | 67 to 433, cubic (.69, 0, .68, 1) | a plus or a cross |
+| `icon_lift`, `icon_write` | 0 to 133, 133 to 350, cubic (.4, 0, .3, 1) | strokes written anew; rows keep 45 % of their length, a single stroke 30 % |
+| `icon_next_wisp` | 66 apart | rain, steam, confetti |
+
+Parts answer 33 to 100 ms apart, never the whole drawing at once. There are at most three swings, each smaller than the last. Only what has a body goes past its place; strokes and changes of state stop dead. The first and the last frame are the drawing at rest, the pen has its width in every frame, and an act that has begun is played to its end. A thicker pen leaves less white between the parts, so a part that goes a way goes that much less far (`IconTrack::spared`). Nothing that stood clear of its neighbour touches it on the way, except what is meant to: a stamp, a hammer, a letter in its tray.
+
+### Changes of state
+
+A change is made of the parts of both drawings and never fades one into the other. A strike is drawn in 217 ms, is taken off in 183, and what it passes makes room for it as it passes. A mark that is given to a thing (a star, a heart, a bookmark, a pin, a thumb) gets its body: its line grows inwards, everywhere at once, until the hollow is closed, in 200 ms, and it stops dead there; taken back, the hollow opens from its middle in 183. (A plate that grew in the middle of its line was a star in a star.) Play and pause, sun and moon and network take 317 ms, copy and check 267: a triangle is divided by one line and its halves become the bars, the rays go in before the sun is bitten, the sheet behind is drawn in to its corner on its way under the front one, and a corner of that turns into the tick. Two solid halves are one body for the last seventh of the way together and go on taking their form as one: if they met only at the end, a hair of ground would stand between them for a tenth of a second; much sooner, and the one body has a dent in its sides. The pupil of an eye shuts as the strike runs through it, not before. A line is drawn slowly at first and wiped off fastest at its end, so that no last crumb of it stands about. The rays of the sun grow from their own feet, clear of the disc. A tick is written in 233 ms and leaves in 133. A lock opens in 317 ms and snaps shut in 217. There and back are told separately, and a change that is interrupted runs back the way it came. The clock is linear and each step has an ease of its own.
+
+### Filled icons
+
+In a solid the marks are cuts in one plate. A cut moves exactly as the same part of the line drawing does, and the plate is drawn anew around it in every frame (`a_glyph_cut.pion`), so the eyes of a filled face shut and the hands of a filled clock turn. Only ink can turn pale: where a line would dim, a dot closes and a word gets shorter. A part of the plate that lies apart, such as an arrow under a cloud, moves as a layer of its own. In the generator a cut that is baked into the plate belongs to the part whose line mark lies in it (`owned` in `icon_quality.py`). The flap of a filled folder and the level of a filled battery cannot be seen and do not move.
+
+### The rest
+
+`loader` and `progress-ring` turn for as long as the work runs. What runs round has its ink on its ring: a corner that stands outside swings out of the box. `icon_motion` lists the names that answer to a state or run on. Resident status marks release their clocks when inactive, hidden or under reduced motion. In a window behind another they go on: the work does too. A dormant segmented mark uses the original unsplit geometry to preserve coverage at joins.
+
+The mounted audit takes 203 samples at 240 Hz through the longest script. No icon may keep less than a quarter of its ink in any frame or change by more than a fifth between two of them, and there are no exceptions by name. A script has to land on its drawing to one grey level, every registered action must move and unregistered drawings must remain still.
+
+The review reel hovers one target at a time for 900 ms and leaves 400 ms between targets. Set `INVAR_LIGHT=1` for light, `INVAR_SIZE=24` for actual size and `INVAR_SCALE=1` for single density. `INVAR_CHAPTER` accepts up to nine space-separated names. A resident status runs for three periods, with a final two-second idle interval.
+
+## Reproduction
+
+Run the normal repository gates. For a native release build of desktop_shots, supply its binary and an output directory to the following command. The offline checks require Python, NumPy, OpenCV, Shapely 2 and Pillow. Film export also needs ffmpeg.
+
+```sh
+python3 scripts/bench_icons_visual.py --shots "$SHOTS" --out "$OUT" --film --verify
+python3 scripts/check_icon_motion.py --shots "$SHOTS" --out "$OUT/motion"
+python3 scripts/check_icon_budget.py --base "$BASE" --native arm64_apple --out "$BUDGET"
+DESKTOP_BENCH_DECODE=1 "$BENCH" > "$OUT/decode.csv"
+DESKTOP_BENCH_RUNS=5 DESKTOP_BENCH_FRAMES=all DESKTOP_BENCH_ONLY=icons_ DESKTOP_BENCH_OUT="$OUT/perf.json" "$BENCH"
+python3 scripts/check_icon_frames.py "$OUT/perf.json"
+```
+
+The visual audit compares the public view against direct evaluation on the same rasterizer. It checks all 30 variants at 16, 20 and 24 pt. A separate 1× pass samples coverage at the second percentile channel width. If several adjacent samples have that width, use the middle of the first run. The CSV also retains the first sample in scan order, which can fall on a cap. The distance transform uses 24 samples per design unit and requires opposed boundary normals. Unavailable ridges are left blank. For peer comparisons group by frame, outline or solid role, sorted rail types, number of parts and control point count. Compare to the arithmetic mean at identical size and variant, counting each base once. A single-member group has no peer evidence. Bare signs are reported separately. Outlined density limits scale with stroke. Solid area is measured against the convex hull. The audit reports geometric and pixel errors separately.
+
+A convex hull spans intentional air between rays, separate tracks and interrupted frames. These compound drawings have their own rows and retain raw ink fractions. For triangular frames at S1 and S2 the CSV keeps the linear extrapolation alongside a perimeter-based bound for the rim plus the area of any interior mark. The warning frame is a complete 14-unit triangle. Its internal mark has a shorter axis on the heaviest outline and is as thick as beside the usual one. All stroke settings record the same raw clearance measurements. The separate alpha-boundary table includes all samples whose coverage rounds to 128.
+
+Optional local comparisons use numbered slots `INVAR_REF_1_LABEL`, `INVAR_REF_2_LABEL` and per-name environment values. Keep reference adapters and outputs outside the checkout. Only numbers are needed for `--metrics`.
+
+Compare matched names for cold evaluation, warm lookup and first mounted frame separately. The size probe builds identical consumers, measures decimal KB and alternates process launches. Startup CPU and peak resident memory are process measurements, including runtime and loader costs. The 120 KB Wasm budget and unused-process startup guard are independent of the platform-neutral test gate.
+
+
+### Reading the audit reports
+
+Run `python3 scripts/check_icon_geometry.py "$OUT"` on the native captures. The offline audit is separate from the compiler and unit tests. The command exits with status 1 for any remaining measurement failure, including findings that need visual inspection. Read `blocking` for release failures and `advisory` for visual review. Keep the original measurements and review both columns even when the command succeeds. A pixel mismatch blocks at any size or variant.
+
+- `hero.csv` covers every master at S1.5 / R3 / Outlined at 16, 20 and 24 pt. Broken connections, unintended fragments below two square units and G1 discontinuities block release. A curve meeting a line fails at a turn above 20 degrees or a parallel step above one eighth of a design unit. Intentional dots and declared corners have separate rules.
+- `outlined-s2.csv` records heavy-stroke channels. For S2 or R0Sharp, treat tapers at measured welds and extreme acute corners as advisory warnings for visual inspection. High 1× coverage alone cannot identify a broken design. The `gap_policy` column grades the clearance measurement. For example, `block` marks a remaining S2 measurement failure above half coverage, including 128/255. It does not establish that the primary shape has lost a channel. Compare `clearance_p2`, `alpha_1x` and the raw coordinates with `remaining_p2`, `remaining_alpha` and the final coordinates after local exclusions. Inspect holes and independent channels separately. Preserve physical connections in the hero drawing even when a heavier or sharper variant narrows a gap.
+- `collisions.csv` compares registered binary masks at 1× and 4×. Overlap above 0.90 is a warning. Exact matches across all six samples block unless declared aliases. The aliases are `more` and `more-horizontal`, `git-pr` and `git-pull-request`, and `check-circle` and `status-done`.
+
+`check_icon_geometry.py` keeps the original result for each test in `raw_*`, plus the adjusted result and the rule used. A solid mark has no stroke ridge. A measured negative stroke within 0.25 of the requested width removes only the samples in that counter from the clearance test. The remaining channels still have to pass. Struck variants compare the uncut hull and the strike separately. Document marks compare normalized ink across sizes within their own typographic cohorts. The lower priority levels register to the three-column frame and baseline of the full scale. The single-wave speaker uses a compact ten-unit frame. Solid marks use the solid density range even in the outline setting.
+
+`python3 scripts/check_icon_similarity.py full-iou.csv ip-review.csv` expects the complete ordered list of names with numeric overlap scores. It preserves the input scores and original classification. The constrained constructions include the 14-unit status and information rings, the clock and history dials, the solid alert disk with its cross counter, and the aligned plus and minus of the difference sign. The script checks the drawing before assigning `spec-primitive`. A raw crossing stays visible even for those primitives. A common construction needs matching keys from at least three independent open libraries. A score more than 0.10 above the largest open-library score requires review when the input also identifies a distinctive private detail in `private_feature`. Unexplained non-generic differences are listed under `feature_pending`. Retain both counts when reporting results.

@@ -25,7 +25,7 @@ Two layers (`SKILL.md` §1 has the whole table):
 
 | The request | What to build |
 |---|---|
-| Says nothing about style, brand or product type | The default look, `SuitePreset::default()` (`d000tkb`), as `SKILL.md` §4 describes it. Do not invent a style nobody asked for. |
+| Says nothing about style, brand or product type | The default look, `SuitePreset::default()` (`d0s0tkr`), as `SKILL.md` §4 describes it. Do not invent a style nobody asked for. |
 | Names a style ("soft", "dense", "brutalist", "like a newspaper"), a brand (a colour, a font, "on brand"), or a product type whose look is part of the job ("trading terminal", "writing app", "consumer music app", "developer tool") | The protocol of §4. Delivering the default grey and white here is a failed task, however well it is built. |
 | Names one thing only ("make it rounder", "use our purple") | The protocol too, on that axis alone: every other axis stays at its default. |
 | Names a product to look like ("like our streaming player", "match this design tool", a screenshot, a brand guide with values) | The protocol, read from that product's own values (§7): its canvas and panel greys, its brand's fill and the ink on it, its fields, menus, corners and weights, each said as a preset choice or a role and then measured against the product. Never a hex copied into a screen. |
@@ -47,7 +47,7 @@ corrects the combinations that cannot stand.
 | 3 Edges and fields | borderless, hairlines, outlined, heavy black borders; grey filled inputs, a blue frame round the field being typed in | `edge`, `field_style`, `focus_style` | `EdgeStyle` `Hairline` · `None` · `Line` · `Bold`; `FieldStyle` `Outlined` · `Filled`; `FocusRingStyle` `Ink` · `Accent` |
 | 4 Finish, lift and menus | flat, soft shadows, hard shadows, glass; dark menus on a light window, a solid highlight on the lit row | `finish`, `material`, `menu_look`, `menu_accent` | `Finish` `Keycap` · `Flat` · `Soft` · `Hard`; `SurfaceMaterial` `Solid` · `LiquidGlass`; `MenuLook` `Default` · `Inverted` · `Translucent`; `MenuAccent` `Subtle` · `Bold` |
 | 5 Shape | square, sharp, round, pill buttons, "round cards but compact rows" | `style`, `radius_override`, `control_shape` | `DesktopStyle` `Vega` · `Nova` · `Maia` · `Lyra` · `Mira` · `Luma` · `Sera` · `Rhea`; `RadiusOverride` `Auto` · `None` · `Small` · `Medium` · `Large`; `ControlShape` `Auto` · `Capsule` |
-| 6 Density and type | compact, airy, serif headings, monospace, our typeface, heavy headlines and figures | `style`, `heading`, `body`, `icons`, `display_weight` | the same eight styles; `FontChoice` `Inter` · `System` · `Mono` · `Brand`; `IconStyle` `Lucide` · `Tabler` · `Phosphor` · `Remix`; `DisplayWeight` `Semibold` · `Bold` · `Black` · `Regular` · `Light` |
+| 6 Density and type | compact, airy, serif headings, monospace, our typeface, heavy headlines and figures | `style`, `heading`, `body`, `icons`, `display_weight` | the same eight styles; `FontChoice` `Inter` · `System` · `Mono` · `Brand`; `IconStyle` `Invar` · `Lucide` · `Tabler` · `Phosphor` · `Remix`; `DisplayWeight` `Semibold` · `Bold` · `Black` · `Regular` · `Light` |
 | 7 Motion character | calm, snappy, no animation, playful | `feel` | `MotionFeel` `Restrained` · `Instant` · `Lively` |
 
 Light or dark is not an axis: it is the person's (`with_dark(ui::system_dark())`), unless the product is one look by
@@ -298,7 +298,8 @@ pub fn provide_faces() -> Unit {
 ```
 
 The sizes stay on the type ladder (11 to 24pt) in every face; tracking is Inter's own table and is left at zero in any
-other face. `icons` picks one of the four open-source sets. Dense screens want `tabular=true` on every figure.
+other face. `icons` picks Invar's own set or one of the four open-source ones; `icon_variant` turns the corners, the
+stroke and the fill of Invar's. Dense screens want `tabular=true` on every figure.
 
 `display_weight` says how heavy the display words are: the titles (`Title1`, `Title2`, `Title3`: `Title(level=1…3)`
 and any `Label` in those styles) and a metric's figures (`MetricCard`, `StatCard`, `KpiChart`).
@@ -481,7 +482,7 @@ Brief: "A long-form writing app. Warm, calm, bookish. Serif headings. No shadows
 | 6 Type | headings `Brand` (the app's serif), body `Inter` | |
 | 7 Motion | `Restrained` | calm |
 
-Code `e3zu9eax`. Ink on canvas reads Lc 98 in light, 103 in dark.
+Code `en4fleah`. Ink on canvas reads Lc 98 in light, 103 in dark.
 
 ```pion
 ///| A writing tool on warm paper.
@@ -562,7 +563,7 @@ Brief: "A trading terminal. Dark, dense, numbers first, nothing moves."
 | 6 Type | `Inter`, every figure `tabular` | |
 | 7 Motion | `Instant` | a price that glides is a price read late |
 
-Code `ebitcto7` (`SuitePreset::finance_high_contrast()`).
+Code `ep05ctoo` (`SuitePreset::finance_high_contrast()`).
 
 ```pion
 ///| A trading desk: dense, lined, instant, high in contrast.
@@ -626,7 +627,7 @@ Brief: "Our brand is teal `#0F766E`. Modern SaaS. The main button is the brand. 
 | 5 Shape | `Vega`, the main actions capsules by `ControlShape::Capsule` | "pill buttons" without rounding every card |
 | 7 Motion | `Restrained` | |
 
-Code `e4ydnpko.0f766e` (an `e` code, the seed after it).
+Code `end1npk5.0f766e` (an `e` code, the seed after it).
 
 ```pion
 ///| A SaaS product led by its brand's colour.
@@ -767,7 +768,7 @@ Brief: "A friendly consumer music app. Coral brand `#F2545B`, big round shapes, 
 | 6 Type | headings and body `Brand` | |
 | 7 Motion | `Lively` | slower springs with a give on what moves |
 
-Code `e9djmv13.f2545b` (`SuitePreset::consumer_soft()` on a warm base).
+Code `eogyav1n.f2545b` (`SuitePreset::consumer_soft()` on a warm base).
 
 ```pion
 ///| A consumer app: round, airy, soft, lively, led by its brand.
@@ -859,7 +860,7 @@ pub fn admin_preset() -> desktop_tokens::SuitePreset {
 }
 ```
 
-Their codes: `e45fh5d2`, `e3oqo02v` (drawn `Soft`: no edge and no lift cannot stand, §2.4), `ecg1ytkr`.
+Their codes: `en5vh5dp`, `en1mo02c` (drawn `Soft`: no edge and no lift cannot stand, §2.4), `ep8hytke`.
 
 ### 6.7 Role parameters the recipes did not use
 
@@ -960,7 +961,7 @@ a thin green progress line.
 | 5 Shape | `Vega` corners, `ControlShape::Capsule` | pill buttons on 12pt cards |
 | 6 Type | `DisplayWeight::Bold` | titles 700 |
 
-Code `f05khw5gpk2.1ed760-000000`.
+Code `f1qugx1gpkv.1ed760-000000`.
 
 ```pion
 ///| A music player matched to a streaming app: a black shell, the brand's green as it is, heavy titles, a scrubber.
@@ -1047,7 +1048,7 @@ dark in both looks, their lit row solid blue.
 | 5 Shape | `RadiusOverride::Small` | a control 6, a card 8, a menu 8 |
 | 6 Density | `Nova` | 8 / 12 / 16 gaps become 6 / 8 / 12 |
 
-Codes `f1dqal1ctls.0d99ff` (light), `f1cuyadctl6.0d99ff` (dark). Its floating tool dock, layers panel and compact
+Codes `f21vx39ctld.0d99ff` (light), `f21o30lctlr.0d99ff` (dark). Its floating tool dock, layers panel and compact
 segmented controls come with `.with_metrics(MetricsProfile::DesignTool)` (§2.5), written then in an `h` code.
 
 ```pion
@@ -1143,7 +1144,7 @@ titles.
 | 6 Type | `DisplayWeight::Black` | titles 800 |
 | Roles | `Avatar(shape=Rounded)` | faces with a corner of 8 at 32pt |
 
-Code `f0a8uww8lk5.4a154b`.
+Code `f1s0k688lk4.4a154b`.
 
 ```pion
 ///| A team chat matched to a messaging app: the sidebar on the brand's deep colour, rounded-square faces, heavy titles.
@@ -1250,7 +1251,7 @@ buttons on large round cards; very heavy headlines and balances.
 | 5 Shape | `RadiusOverride::Large`, `ControlShape::Capsule` | a card 20, a field 16, pill buttons |
 | 6 Type | `DisplayWeight::Black` | titles 800, balances 900 |
 
-Code `f0b0il1i9kp.9fe870-163300`.
+Code `f1s7h39i9kd.9fe870-163300`.
 
 ```pion
 ///| A money app matched to its brand: a lime kept as it is under the brand's own deep green, round cards, heavy figures.

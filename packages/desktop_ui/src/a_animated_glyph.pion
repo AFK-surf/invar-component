@@ -1,0 +1,459 @@
+import "desktop_icon_pack"
+import "desktop_tokens"
+import "icons"
+import "paint"
+import "view"
+import "ui"
+import "signals"
+
+///| Resident decorations use the compositor's visibility test. A window
+///| losing focus also releases its clock, even when the view is still mounted.
+#render_thread
+fn animated_glyph_cycle(v : view::View,name : String,i : Int,runs : () -> Bool) -> Unit {
+  v.reacts(runs,fn(on){
+    if !on {ui::cycle_look_clear(v);return}
+    let period=desktop_tokens::icon_period(name)
+    match name {
+      "status-updating" | "progress-ring" => ui::cycle_spin(v,period)
+      "loader" => ui::cycle_look(v,period,fn(t){ui::look(alpha=desktop_tokens::icon_load_ink(t,i))})
+      "status-watch" if i==0 => ui::cycle_look(v,period,fn(t){
+        let (scale,alpha)=desktop_tokens::icon_radar(t)
+        ui::look(scale~,alpha~)
+      })
+      "status-busy" if i==1 => ui::cycle_look(v,period,fn(t){
+        ui::look(rot=t*desktop_tokens::icon_quarter*8.0,ox=desktop_tokens::icon_busy_hinge,oy=0.5)
+      })
+      "status-waiting" if i==0 => ui::cycle_turn(v,period,desktop_tokens::icon_wait_turn)
+      _ => ()
+    }
+  })
+}
+
+///| Where a point goes when what it lies on is made wider and taller about `foot`, and turned about the upright line
+///| through it, seen from `icon_body_depth` sizes away at the height of `eye`.
+fn animated_glyph_bent(x : Double,y : Double,foot : (Double,Double),wide : Double,tall : Double,turn : Double,size : Double,eye : Double) -> (Double,Double) {
+  let dx=(x-foot.0)*wide
+  let ny=foot.1+(y-foot.1)*tall
+  if turn==0.0 {return (foot.0+dx,ny)}
+  let depth=size*desktop_tokens::icon_body_depth
+  let near=depth/(depth+dx*turn.sin())
+  (foot.0+dx*turn.cos()*near,eye+(ny-eye)*near)
+}
+
+///| One part at one moment, every point of it where it is now: its strokes written so far, wider or taller about their
+///| pivot, turned and moved by its own pose, and all that carried by the body it belongs to. Only points move. The pen
+///| stays as wide as it was, a stroke that is cut ends round, and nothing is set on whole pixels, as a layer would be.
+fn animated_glyph_moved(shapes : Array[paint::Shape],pose : desktop_tokens::IconPose,track : desktop_tokens::IconTrack,size : Double,half : Double,body : desktop_tokens::IconBody) -> Array[paint::Shape] {
+  let s=size/24.0
+  let pivot=(track.pivot.0*s,track.pivot.1*s)
+  let from=animated_glyph_from(track)
+  let own=pose.wide!=1.0 || pose.tall!=1.0 || pose.turn!=0.0
+  let out : Array[paint::Shape]=[]
+  for sh in shapes {
+    let paths : Array[(Array[Double],Bool)]=[]
+    for run in sh.outlines {
+      for piece in (if pose.ink<1.0 {animated_glyph_rewritten(sh,run,pose,from,s)}else{[run]}) {
+        let mut pts=piece.0.copy()
+        if own && track.gesture is Blink && sh.stroke==0L {
+          pts=glyph_cut_lid(pts,pose,half)
+        }else if own && track.gesture is Grow(_) && piece.1 && glyph_cut_bar(pts) {
+          animated_glyph_longer(pts,1,pivot.1,pose.tall)
+        }else if track.gesture is Widen(_,_) {
+          animated_glyph_longer(pts,0,pivot.0,pose.wide)
+          animated_glyph_longer(pts,1,pivot.1,pose.tall)
+        }else if own {
+          let hinge=glyph_cut_hinge(track,pts,s)
+          for i in 0..<(pts.length()/2) {
+            let q=animated_glyph_bent(pts[2*i],pts[2*i+1],hinge,pose.wide,pose.tall,pose.turn,size,pivot.1)
+            pts[2*i]=q.0
+            pts[2*i+1]=q.1
+          }
+        }
+        if pose.scale!=1.0 {animated_glyph_turned_about(pts,pivot,0.0,(0.0,0.0),scale=pose.scale)}
+        // (a pose turns about the middle of the icon, and its way brings the hinge back to where it was)
+        animated_glyph_turned_about(pts,(size*0.5,size*0.5),pose.angle,(pose.x*s,pose.y*s))
+        paths.push((pts,if own && track.gesture is Blink && sh.stroke==0L {true}else{piece.1}))
+      }
+    }
+    if !paths.is_empty() {out.push(animated_glyph_paled({ ..sh,outlines:paths },pose.alpha))}
+  }
+  animated_glyph_carried(out,body,size)
+}
+
+///| How much of its ink a shape has.
+fn animated_glyph_share(sh : paint::Shape) -> Double {
+  ((if sh.stroke==0L {sh.fill}else{sh.stroke}) & 0xFFL).to_double()/255.0
+}
+
+///| `shapes`, each in `ink` and as pale as it is. A node draws all it holds in one tint, and knows no paler one.
+fn animated_glyph_inked(shapes : Array[paint::Shape],ink : Int64) -> Array[paint::Shape] {
+  let out : Array[paint::Shape]=[]
+  for sh in shapes {
+    let share=animated_glyph_share(sh)
+    let put=fn(old : Int64){if old==0L {0L}else{desktop_tokens::with_alpha(ink,share)}}
+    out.push({ ..sh,fill:put(sh.fill),stroke:put(sh.stroke) })
+  }
+  out
+}
+
+///| What is seen of a shape that has given up some of its ink.
+fn animated_glyph_paled(sh : paint::Shape,share : Double) -> paint::Shape {
+  if share>=1.0 {return sh}
+  let pale=fn(ink : Int64){if ink==0L {0L}else{desktop_tokens::with_alpha(ink,share)}}
+  { ..sh,fill:pale(sh.fill),stroke:pale(sh.stroke) }
+}
+
+///| Points turned about one of them all, made larger from it and moved.
+fn animated_glyph_turned_about(pts : Array[Double],about : (Double,Double),angle : Double,way : (Double,Double),scale~ : Double=1.0) -> Unit {
+  if angle==0.0 && scale==1.0 && way.0==0.0 && way.1==0.0 {return}
+  let (c,d)=(angle.cos()*scale,angle.sin()*scale)
+  for i in 0..<(pts.length()/2) {
+    let (x,y)=(pts[2*i]-about.0,pts[2*i+1]-about.1)
+    pts[2*i]=about.0+way.0+x*c-y*d
+    pts[2*i+1]=about.1+way.1+x*d+y*c
+  }
+}
+
+///| The body carries, swings, turns or presses everything that is in it.
+fn animated_glyph_carried(shapes : Array[paint::Shape],body : desktop_tokens::IconBody,size : Double) -> Array[paint::Shape] {
+  if body==desktop_tokens::icon_body_of(foot=body.foot) {return shapes}
+  let s=size/24.0
+  let foot=(body.foot.0*s,body.foot.1*s)
+  let held=body.wide!=1.0 || body.tall!=1.0 || body.turn!=0.0
+  let out : Array[paint::Shape]=[]
+  for sh in shapes {
+    let paths : Array[(Array[Double],Bool)]=[]
+    for run in sh.outlines {
+      let pts=run.0.copy()
+      if held {
+        for i in 0..<(pts.length()/2) {
+          let q=animated_glyph_bent(pts[2*i],pts[2*i+1],foot,body.wide,body.tall,body.turn,size,size*0.5)
+          pts[2*i]=q.0
+          pts[2*i+1]=q.1
+        }
+      }
+      animated_glyph_turned_about(pts,foot,body.angle,(body.x*s,body.y*s))
+      paths.push((pts,run.1))
+    }
+    out.push({ ..sh,outlines:paths })
+  }
+  out
+}
+
+///| What gets longer moves its far end away from where it is held. Its corners stay as round as they are.
+fn animated_glyph_longer(pts : Array[Double],axis : Int,held : Double,share : Double) -> Unit {
+  if share==1.0 {return}
+  let (lo,hi)=glyph_cut_reach(pts,axis)
+  let mid=(lo+hi)*0.5
+  let far=if mid>held {hi}else{lo}
+  for i in 0..<(pts.length()/2) {
+    let k=2*i+axis
+    if (pts[k]>mid)==(far>mid) {pts[k]=pts[k]+(far-held)*(share-1.0)}
+  }
+}
+
+///| Where a stroke is written from.
+fn animated_glyph_from(track : desktop_tokens::IconTrack) -> Double {
+  match track.gesture { Write(share)=>share; _=>desktop_tokens::icon_write_forward }
+}
+
+///| A stroke while it is written anew: the piece of it that is there, from where it is written.
+fn animated_glyph_rewritten(sh : paint::Shape,run : (Array[Double],Bool),pose : desktop_tokens::IconPose,from : Double,s : Double) -> Array[(Array[Double],Bool)] {
+  let out : Array[(Array[Double],Bool)]=[]
+  if pose.ink<=0.0 {return out}
+  if sh.stroke==0L {
+    // A plate has no length. It draws back to the end it is written from, never to less than a pen, and fills up again.
+    let pts=run.0.copy()
+    if pts.length()<2 {return out}
+    let mut lo=pts[0]
+    let mut hi=lo
+    for i in 0..<(pts.length()/2) {
+      if pts[2*i]<lo {lo=pts[2*i]}
+      if pts[2*i]>hi {hi=pts[2*i]}
+    }
+    let mut share=pose.ink
+    if (hi-lo)*share<2.25*s {share=if hi-lo>2.25*s {2.25*s/(hi-lo)}else{1.0}}
+    // Its two ends come nearer as they are. Squeezed, a round end would be a blunt one.
+    let gone=(hi-lo)*(1.0-share)
+    let start=if from<0.0 {0.0}else{from}
+    let mid=(lo+hi)*0.5
+    for i in 0..<(pts.length()/2) {pts[2*i]=pts[2*i]+(if pts[2*i]<mid {gone*start}else{gone*(start-1.0)})}
+    out.push((pts,run.1))
+    return out
+  }
+  let line=icon_morph_run({ ..sh,outlines:[run] })
+  if line.length()<2 {return [run]}
+  if run.1 {line.push(line[0])}
+  let lens=icon_morph_lengths(line)
+  let whole=lens[lens.length()-1]
+  // The end that comes first in reading is the one a row is written from.
+  let start=if from==desktop_tokens::icon_write_forward {0.0}else if line[0].0>line[line.length()-1].0 {1.0-from}else{from}
+  // What is left of it is never shorter than a pen, or it is a dot.
+  let least=2.25*s
+  // It gets longer from its first moment on. Held at that length until its ink has caught up, it would be a crumb.
+  let share=if whole>least {least/whole+(1.0-least/whole)*pose.ink}else{1.0}
+  let to=animated_glyph_turned(line,lens,whole*(start+(1.0-start)*share),0.5*sh.width)
+  out.push((animated_glyph_span(line,lens,whole*start*(1.0-share),to),false))
+  out
+}
+
+///| A stroke that ends a hair past a corner looks like a crumb on it. It waits on the corner until it has gone half a pen
+///| (`half`) further.
+fn animated_glyph_turned(line : Array[(Double,Double)],lens : Array[Double],to : Double,half : Double) -> Double {
+  for i in 1..<(line.length()-1) {
+    if to<=lens[i] || to>=lens[i]+half || to>=lens[lens.length()-1] {continue}
+    let (a,b)=(line[i].0-line[i-1].0,line[i].1-line[i-1].1)
+    let (c,d)=(line[i+1].0-line[i].0,line[i+1].1-line[i].1)
+    if a*c+b*d<0.7*((a*a+b*b)*(c*c+d*d)).sqrt() {return lens[i]}
+  }
+  to
+}
+
+///| The piece of a line between two lengths along it.
+fn animated_glyph_span(line : Array[(Double,Double)],lens : Array[Double],from : Double,to : Double) -> Array[Double] {
+  let out : Array[Double]=[]
+  let at=fn(d : Double,i : Int){
+    let gap=lens[i]-lens[i-1]
+    icon_morph_mix(line[i-1],line[i],if gap>0.0 {(d-lens[i-1])/gap}else{0.0})
+  }
+  let put=fn(p : (Double,Double)){out.push(p.0);out.push(p.1)}
+  let mut begun=false
+  for i in 1..<line.length() {
+    if !begun && lens[i]>=from {put(at(from,i));begun=true}
+    if begun {
+      if lens[i]>=to {put(at(to,i));break}
+      put(line[i])
+    }
+  }
+  out
+}
+
+///| One part of an icon that is at work, a layer of its own: the compositor turns it or lets it fade, and draws nothing
+///| anew.
+#render_thread
+fn animated_glyph_resident(g : view::View,name : String,part : Int,size : Double,shapes : () -> Array[paint::Shape],tint : () -> Int64,runs : () -> Bool) -> Unit {
+  let _=g.box(fn(v : view::View) {
+    let _=v.over(view::Live::Is(true)).over_logical(view::Live::Is((Some(0.0),None,None,Some(0.0)))).fixed(size,size)
+    .points(view::Live::Is(false)).shapes(view::Live::By(shapes)).tint(view::Live::By(tint))
+    animated_glyph_cycle(v,name,part,runs)
+  })
+}
+
+///| A drawing whose parts move, at any moment of its act. A plate stays one piece: what is cut out of it moves, and it
+///| is cut anew. `read` gives a part (-1: the whole) in the look it has now, as lines (`rails`) where its form changes.
+///| Asked for one part alone (`only`, -1: all of them) it draws that one, carried as it is among the others.
+fn animated_glyph_scene(tracks : Array[desktop_tokens::IconTrack],read : (Int,Bool) -> Array[paint::Shape],plate : Option[((Int,Array[Double],Bool) -> (Array[Double],Double)) -> Array[paint::Shape]],size : Double,half : Double,thicker : Double,sharp : Bool) -> (Double,Int) -> Array[paint::Shape] {
+  let lines : Array[Array[paint::Shape]]=[]
+  let still : Array[Array[paint::Shape]]=[]
+  if plate is None {
+    for i in 0..<tracks.length() {
+      lines.push(read(i,true))
+      still.push(if sharp {read(i,false)}else{lines[i]})
+    }
+  }
+  fn(t,only){
+    let body=tracks[0].body(t)
+    if plate is Some(cut) {
+      let poses : Array[desktop_tokens::IconPose]=[]
+      for it in tracks {poses.push(it.spared(it.pose(t),thicker))}
+      return animated_glyph_carried(cut(fn(k,run,closed){glyph_cut_placed(tracks[k],poses[k],run,closed,size,half)}),body,size)
+    }
+    let out : Array[paint::Shape]=[]
+    for i,track in tracks {
+      if only>=0 && i!=only {continue}
+      let pose=track.spared(track.pose(t),thicker)
+      if pose.alpha<=0.0 {continue}
+      // (a corner without a round is laid out from its line, so it is laid out again where the line changes its form)
+      let stiff=pose.ink==1.0 && pose.wide==1.0 && pose.tall==1.0 && pose.turn==0.0 && body.wide==1.0 && body.tall==1.0 && body.turn==0.0
+      let moved=animated_glyph_moved(if stiff {still[i]}else{lines[i]},pose,track,size,half,body)
+      for sh in (if sharp && !stiff {desktop_icon_pack::invar_sharp(moved)}else{moved}) {out.push(sh)}
+    }
+    out
+  }
+}
+
+///| The act of the glyph `info`, called `name`, as it is drawn in one look: every part of it, or one (`only`), at any
+///| moment from nought to one. `rails`: strokes with a corner without a round are left as lines, for who draws such a
+///| corner himself.
+fn animated_glyph_act(info : desktop_icon_pack::IconGlyph,name : String,size : Double,weight : icons::IconWeight,optical : desktop_tokens::Optical,strength : desktop_tokens::OpticalStrength,variant : desktop_tokens::IconVariant,rails~ : Bool=false) -> (Double,Int) -> Array[paint::Shape] {
+  let count=desktop_icon_pack::invar_parts(info.id)
+  let offset=if optical==desktop_tokens::Optical::Auto {(info.optical_dx,info.optical_dy)}else{(0.0,0.0)}
+  let tracks : Array[desktop_tokens::IconTrack]=[]
+  for i in 0..<count {
+    let pivot=desktop_icon_pack::invar_pivot(info.id,i)
+    tracks.push(desktop_tokens::icon_track(name,i,count,(pivot.0+offset.0,pivot.1+offset.1),loose=desktop_icon_pack::invar_loose(info.id,i)))
+  }
+  let half=0.5*text_invar_pen(size,weight,variant)
+  let usual=0.5*text_invar_pen(size,icons::IconWeight::Medium,desktop_tokens::IconVariant::default())
+  let read=fn(part : Int,lines : Bool){text_invar_shapes(name,size,weight,optical,strength,variant~,part~,rails=rails || lines).unwrap_or([])}
+  animated_glyph_scene(tracks,read,
+    if animated_glyph_plate(info,name,size,weight,variant) {Some(fn(placed){text_invar_shapes(name,size,weight,optical,strength,variant~,placed~,rails~).unwrap_or([])})}else{None},
+    size,half,2.0*(half-usual)*24.0/size,!rails && variant.corner==desktop_tokens::IconCorner::R0Sharp)
+}
+
+///| Whether what moves in this glyph is cut out of one plate, which is then drawn in one piece.
+fn animated_glyph_plate(info : desktop_icon_pack::IconGlyph,name : String,size : Double,weight : icons::IconWeight,variant : desktop_tokens::IconVariant) -> Bool {
+  text_base_name(name,size,weight)!="trash" && desktop_icon_pack::invar_grouped(info.id,name.ends_with("-filled") || variant.fill==desktop_tokens::IconFill::Filled)
+}
+
+///| `shapes` `by` times as large, their lines as much wider.
+fn animated_glyph_enlarged(shapes : Array[paint::Shape],by : Double) -> Array[paint::Shape] {
+  if by==1.0 {return shapes}
+  let out : Array[paint::Shape]=[]
+  for sh in shapes {
+    let lines : Array[(Array[Double],Bool)]=[]
+    for line in sh.outlines {
+      let pts : Array[Double]=[]
+      for x in line.0 {pts.push(x*by)}
+      lines.push((pts,line.1))
+    }
+    out.push(paint::Shape::{..sh,outlines: lines,width: sh.width*by})
+  }
+  out
+}
+
+///| A glyph that has an act of its own, or another state to turn into. Told nothing, it is as still as `Glyph`: in an
+///| interface a glyph acts when what it stands for happens, never because a pointer passes.
+///| `act`: its act is played as this comes on, once and to its end. `done`: each time this number has gone up instead, for
+///| what is pressed again and again. `by`, `hover`, `press`: played under a pointer, for a gallery of glyphs. `brisk`: in
+///| a row, a tab or a button, where it takes no longer than the mark that goes with it, and is home at once when
+///| something else is chosen. `place`: it stands for a place, and acts as that is chosen only if what it draws turns or
+///| opens (`icon_acts_in_place`). `active`: its other state (a struck bell, a solid star, a tick after a copy).
+///| A mark that comes where work ended is `WorkMark`'s. `enlarged`: seen so many times as large as it is drawn, its line
+///| with it: an icon looked at closely, not one of that size, whose line would be a finer one.
+#render_thread
+pub fn AnimatedGlyph(
+  parent : view::View,
+  name~ : String,
+  size~ : Double = desktop_tokens::g_16,
+  ink~ : Ink = Ink::Primary,
+  ink_by? : () -> Int64,
+  weight~ : icons::IconWeight = icons::IconWeight::Medium,
+  by? : view::View,
+  hover? : () -> Bool,
+  press? : () -> Bool,
+  act? : () -> Bool,
+  done? : () -> Int,
+  brisk~ : Bool=false,
+  place~ : Bool=false,
+  active? : () -> Bool,
+  progress? : () -> Double,
+  style? : desktop_tokens::IconStyle,
+  optical~ : desktop_tokens::Optical=desktop_tokens::Optical::Off,
+  enlarged~ : Double=1.0,
+) -> view::View {
+  let size=if size.is_finite() && size>0.0 { size } else { 0.0 }
+  let box=size*enlarged
+  let motion=desktop_tokens::icon_motion(name)
+  let state=desktop_tokens::icon_state(name) || (active is Some(_) && desktop_tokens::icon_toggle(name))
+  let bound=active is Some(_) || progress is Some(_)
+  let led=act is Some(_) || done is Some(_) || by is Some(_) || hover is Some(_) || press is Some(_)
+  if enlarged==1.0 && ((motion==desktop_tokens::IconMotion::Still && !state) || (place && !bound && !desktop_tokens::icon_acts_in_place(name)) || (!bound && (state || !led || motion==desktop_tokens::IconMotion::Cycle))) {
+    return Glyph(parent,name~,size~,ink~,ink_by?=ink_by,weight~,style?=style,optical~)
+  }
+  parent.box(fn(g : view::View) {
+    let _=g.fixed(box,box).shrink(view::Live::Is(0.0)).points(view::Live::Is(false))
+    if size<=0.0 { return }
+    let hot=hover.unwrap_or(fn(){match by {Some(v)=>pressable_hovered(v) || v.focused();None=>false}})
+    let down=press.unwrap_or(fn(){match by {Some(v)=>pressable_held(v);None=>false}})
+    let tint=ink_by.unwrap_or(fn(){glyph_ink_on(g,ink)})
+    let strength_of=fn(){if optical==desktop_tokens::Optical::Auto {desktop_tokens::optical_strength(g)}else{desktop_tokens::OpticalStrength::Balanced}}
+    let suite=fn(){ match style { Some(st)=>st; None=>desktop_tokens::icon_style(g) } }
+    let native=fn(){suite()==desktop_tokens::IconStyle::Invar}
+    // (what points along the reading points the other way right to left, its act with it: `glyph_seen`)
+    let seen=fn(shapes : Array[paint::Shape]){glyph_seen(g,name,animated_glyph_enlarged(shapes,enlarged),box)}
+    let target=active.unwrap_or(fn(){false})
+    let external=fn(){
+      let on=state && match progress { Some(f)=>(f()-1.0).abs()<=0.5; None=>target() }
+      let base=if name=="bell-off" && bound { "bell" } else { name }
+      let turned=state && on && !(desktop_tokens::icon_fills(base) && text_filled_name(base) is None)
+      text_glyph_shapes_opt(suite(),if turned { desktop_tokens::icon_target(base) } else { base },size,weight,optical,strength_of())
+    }
+    let glyph=desktop_icon_pack::icon_pack(desktop_icon_pack::IconStyle::Invar,name)
+    let count=match glyph { Some(it)=>desktop_icon_pack::invar_parts(it.id); None=>0 }
+    if count==0 || (style is Some(_) && !native()) {
+      let _=g.shapes(view::Live::By(fn(){seen(external())})).tint(view::Live::By(tint))
+      return
+    }
+    guard glyph is Some(info) else { return }
+    let trigger=match act { Some(f)=>fn(){native() && f()}; None=>fn(){native() && (hot() || down() || target())} }
+    let looped=motion==desktop_tokens::IconMotion::Cycle
+    // (in a window that is seen, also behind another: work is what one watches from elsewhere)
+    let runs=fn(){native() && target() && !ui::reduced_motion() && ui::this_window_visible()}
+    let cycle=if looped && progress is None {Some(runs)}else{None}
+    let timed=!state && motion==desktop_tokens::IconMotion::Script
+    let phase=if progress is Some(scrub) {
+      fn(){if native(){desktop_tokens::icon_progress(scrub())}else{0.0}}
+    } else if timed {
+      let whole=desktop_tokens::icon_duration(name)
+      let duration=if brisk && whole>desktop_tokens::icon_brisk {desktop_tokens::icon_brisk}else{whole}
+      let clock=match done {
+        Some(count)=>desktop_tokens::icon_script_done(g,count,duration)
+        None=>desktop_tokens::icon_script(g,trigger,duration,hurries=brisk)
+      }
+      fn(){if !native() || ui::reduced_motion(){0.0}else{clock.shown(g)}}
+    }else{fn(){0.0}}
+    if state {
+      let value=match progress {
+        Some(scrub)=>scrub
+        None=>{
+          let (there,back)=desktop_tokens::icon_state_way(name)
+          let on=desktop_tokens::way_on(g,target,spec=there,back~)
+          fn(){if ui::reduced_motion(){if target(){1.0}else{0.0}}else{on.shown(g)}}
+        }
+      }
+      // What was begun is taken back the way it went. Only from its other state does a drawing take the way back.
+      let back : signals::Ref[Bool]=signals::ref_new(false)
+      let memo : signals::Ref[Option[(desktop_tokens::IconVariant,desktop_tokens::OpticalStrength,(Double) -> Array[paint::Shape])]]=signals::ref_new(None)
+      let _=g.shapes(view::Live::By(fn(){
+        if !native(){return seen(external())}
+        let variant=desktop_tokens::icon_variant(g)
+        let strength=strength_of()
+        let draw=match memo.v {
+          Some((old,k,f)) if old==variant && k==strength=>f
+          _=>{
+            let f=glyph_state(name,size,weight,optical~,strength~,variant~)
+            memo.v=Some((variant,strength,f))
+            f
+          }
+        }
+        let k=value()
+        if progress is Some(_) {return seen(draw(k))}
+        if k<=0.0 {back.v=false}else if k>=1.0 {back.v=true}
+        seen(draw(if back.v {2.0-k}else{k}))
+      })).tint(view::Live::By(tint))
+      return
+    }
+    let shown=fn(){desktop_tokens::icon_variant(g)}
+    let read=fn(part : Int,rails : Bool,variant : desktop_tokens::IconVariant,strength : desktop_tokens::OpticalStrength){
+      text_invar_shapes(name,size,weight,optical,strength,variant~,part~,rails~).unwrap_or([])
+    }
+    if cycle is Some(at_work) {
+      for i in 0..<count {
+        animated_glyph_resident(g,name,i,box,fn(){animated_glyph_enlarged(if native(){read(i,false,shown(),strength_of())}else if i==0{external()}else{[]},enlarged)},tint,at_work)
+      }
+      return
+    }
+    // (while a part is paler than the others each shape has its own ink)
+    let fades=desktop_tokens::icon_fades(name)
+    let paled=fn(t : Double){fades && t>0.0 && t<1.0}
+    // One view draws it at rest and in motion: at rest the master itself, in motion every part where it is now.
+    let made : signals::Ref[Option[(desktop_tokens::IconVariant,desktop_tokens::OpticalStrength,(Double,Int) -> Array[paint::Shape])]]=signals::ref_new(None)
+    let _=g.shapes(view::Live::By(fn(){
+      if !native(){return seen(external())}
+      let variant=shown()
+      let strength=strength_of()
+      let t=phase()
+      if t<=0.0 || t>=1.0 {return seen(read(-1,false,variant,strength))}
+      let draw=match made.v {
+        Some((old,k,f)) if old==variant && k==strength=>f
+        _=>{
+          let f=animated_glyph_act(info,name,size,weight,optical,strength,variant)
+          made.v=Some((variant,strength,f))
+          f
+        }
+      }
+      seen(if paled(t) {animated_glyph_inked(draw(t,-1),tint())}else{draw(t,-1)})
+    })).tint(view::Live::By(fn(){if paled(phase()) {0L}else{tint()}}))
+  })
+}

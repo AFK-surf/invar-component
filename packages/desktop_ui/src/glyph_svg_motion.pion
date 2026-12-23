@@ -1,0 +1,787 @@
+///| An Invar glyph's motion as one SVG file (`animated_glyph_svg`) that moves by itself wherever a browser shows it: no
+///| script to load, no style sheet, nothing to install. It is played as it comes on, and again as the pointer comes over
+///| it where it stands in the page itself; what runs as long as work does goes round without an end.
+///|
+///| Nothing here knows how a glyph moves. The very drawing that is on the screen (`animated_glyph_act`, `glyph_state`) is
+///| asked for at one moment after another, and what comes of it is told in the plainest words that are true: a part
+///| that keeps its form is moved and turned, one that does not has its outline drawn over, and only the moments a straight
+///| way between two others would miss are written down.
+
+import "desktop_icon_pack"
+import "desktop_tokens"
+import "icons"
+import "paint"
+
+///| What one part of the drawing is at one moment: its outlines and how much ink it has.
+struct GlyphSvgLook {
+  mut lines : Array[Array[Double]]
+  alpha : Double
+}
+
+///| One thing that is drawn, from the look it is first there (`from`) on, one of `looks` after another. `closed`: which
+///| of its outlines are.
+struct GlyphSvgTrack {
+  solid : Bool
+  even_odd : Bool
+  closed : Array[Bool]
+  from : Int
+  looks : Array[GlyphSvgLook]
+}
+
+///| One thing as it comes from the drawing, not yet known which one it is.
+struct GlyphSvgSeen {
+  solid : Bool
+  even_odd : Bool
+  closed : Array[Bool]
+  look : GlyphSvgLook
+}
+
+///| What is seen in `shapes`: each a thing, or, `apart`, every stroke of them.
+fn glyph_svg_seen(shapes : Array[paint::Shape], apart : Bool) -> Array[GlyphSvgSeen] {
+  let out : Array[GlyphSvgSeen] = []
+  for sh in shapes {
+    let solid = sh.stroke == 0L
+    let put = fn(lines : Array[(Array[Double], Bool)]) {
+      let pts : Array[Array[Double]] = []
+      let closed : Array[Bool] = []
+      for l in lines {
+        pts.push(l.0)
+        closed.push(l.1)
+      }
+      out.push(GlyphSvgSeen::{ solid, even_odd: sh.even_odd, closed, look: GlyphSvgLook::{ lines: pts, alpha: animated_glyph_share(sh) } })
+    }
+    if apart && !solid {
+      for l in sh.outlines {
+        put([l])
+      }
+    } else if !sh.outlines.is_empty() {
+      put(sh.outlines)
+    }
+  }
+  out
+}
+
+///| Whether `it` can be what `track` was a look ago, and how far it has gone since.
+fn GlyphSvgTrack::gone(self : GlyphSvgTrack, it : GlyphSvgSeen) -> Option[Double] {
+  if self.solid != it.solid || self.even_odd != it.even_odd || self.closed != it.closed {
+    return None
+  }
+  let last = self.looks[self.looks.length() - 1]
+  let mut far = 0.0
+  for i, line in it.look.lines {
+    for axis in 0..<2 {
+      let (a, b) = (glyph_cut_reach(last.lines[i], axis), glyph_cut_reach(line, axis))
+      far = far + (a.0 - b.0).abs() + (a.1 - b.1).abs()
+    }
+  }
+  if far <= desktop_tokens::svg_leap { Some(far) } else { None }
+}
+
+///| The things a drawing is made of, followed through `n` steps of it. What is there no more has fewer looks than the rest.
+fn glyph_svg_follow(draw : (Double) -> Array[paint::Shape], n : Int) -> Array[GlyphSvgTrack] {
+  let frames : Array[Array[paint::Shape]] = []
+  for k in 0..=n {
+    frames.push(draw(k.to_double() / n.to_double()))
+  }
+  // (as many things all the way are known by their order; else each stroke is one, known by where it was)
+  let same = fn(a : Array[paint::Shape], b : Array[paint::Shape]) {
+    if a.length() != b.length() {
+      return false
+    }
+    for i in 0..<a.length() {
+      if (a[i].stroke == 0L) != (b[i].stroke == 0L) || a[i].even_odd != b[i].even_odd || a[i].outlines.length() != b[i].outlines.length() {
+        return false
+      }
+      for j in 0..<a[i].outlines.length() {
+        if a[i].outlines[j].1 != b[i].outlines[j].1 {
+          return false
+        }
+      }
+    }
+    true
+  }
+  let mut steady = true
+  for f in frames {
+    steady = steady && same(frames[0], f)
+  }
+  let out : Array[GlyphSvgTrack] = []
+  // (which track each thing of the look before is)
+  let mut now : Array[Int] = []
+  for k, shapes in frames {
+    let seen = glyph_svg_seen(shapes, !steady)
+    let was = now
+    now = Array::make(seen.length(), -1)
+    if steady && k > 0 {
+      now = was.copy()
+    } else {
+      // (the nearest two first)
+      let free = was.copy()
+      while true {
+        let mut best = (-1, -1, 0.0)
+        for i, it in seen {
+          for j, track in free {
+            if now[i] < 0 && track >= 0 {
+              if out[track].gone(it) is Some(far) {
+                if best.0 < 0 || far < best.2 {
+                  best = (i, j, far)
+                }
+              }
+            }
+          }
+        }
+        if best.0 < 0 {
+          break
+        }
+        now[best.0] = free[best.1]
+        free[best.1] = -1
+      }
+    }
+    for i, it in seen {
+      if now[i] < 0 || !out[now[i]].joins(it.look) {
+        now[i] = out.length()
+        out.push(GlyphSvgTrack::{ solid: it.solid, even_odd: it.even_odd, closed: it.closed, from: k, looks: [it.look] })
+      }
+    }
+  }
+  out
+}
+
+///| One look more. An outline that has more points than it had, or fewer, is brought to as many: those that are gone lie on
+///| the one next to them, as they did before they came. Where most of them would be such points it is not taken, and
+///| another thing begins (`false`).
+fn GlyphSvgTrack::joins(self : GlyphSvgTrack, look : GlyphSvgLook) -> Bool {
+  let last = self.looks[self.looks.length() - 1]
+  let matched : Array[Array[(Int, Int)]] = []
+  for i, line in look.lines {
+    let old = last.lines[i]
+    let mut pairs : Array[(Int, Int)] = []
+    if line.length() != old.length() || !glyph_svg_smooth(old, line, pairs) {
+      if self.closed[i] {
+        look.lines[i] = glyph_svg_begun(line, (old[0], old[1]))
+      }
+      pairs = glyph_svg_pairs(old, look.lines[i])
+      if !glyph_svg_smooth(old, look.lines[i], pairs) || (pairs.length() > desktop_tokens::svg_crowd && pairs.length() > line.length() * 3 / 4) {
+        return false
+      }
+    }
+    matched.push(pairs)
+  }
+  for i, pairs in matched {
+    if pairs.is_empty() {
+      continue
+    }
+    if pairs.length() * 2 != last.lines[i].length() {
+      for old in self.looks {
+        let pts : Array[Double] = []
+        for q in pairs {
+          pts.push(old.lines[i][2 * q.0])
+          pts.push(old.lines[i][2 * q.0 + 1])
+        }
+        old.lines[i] = pts
+      }
+    }
+    let pts : Array[Double] = []
+    for q in pairs {
+      pts.push(look.lines[i][2 * q.1])
+      pts.push(look.lines[i][2 * q.1 + 1])
+    }
+    look.lines[i] = pts
+  }
+  self.looks.push(look)
+  true
+}
+
+///| A closed outline begun at the point of it nearest to `p`.
+fn glyph_svg_begun(line : Array[Double], p : (Double, Double)) -> Array[Double] {
+  let n = line.length() / 2
+  let far = fn(i : Int) { icon_morph_dist((line[2 * i], line[2 * i + 1]), p) }
+  let mut from = 0
+  for i in 1..<n {
+    if far(i) < far(from) {
+      from = i
+    }
+  }
+  let out : Array[Double] = []
+  for i in 0..<line.length() {
+    out.push(line[(2 * from + i) % line.length()])
+  }
+  out
+}
+
+///| Whether `b` is what `a` becomes a moment later, point by point (`pairs`, none: each its own): two points that are side
+///| by side go nearly the same way. Else a browser would draw a tangle between the two.
+fn glyph_svg_smooth(a : Array[Double], b : Array[Double], pairs : Array[(Int, Int)]) -> Bool {
+  let n = if pairs.is_empty() { a.length() / 2 } else { pairs.length() }
+  let at = fn(k : Int) { if pairs.is_empty() { (k, k) } else { pairs[k] } }
+  let mut last = (0.0, 0.0)
+  for k in 0..<n {
+    let (i, j) = at(k)
+    let way = (b[2 * j] - a[2 * i], b[2 * j + 1] - a[2 * i + 1])
+    if k > 0 {
+      let (p, q) = at(k - 1)
+      let side = icon_morph_dist((a[2 * i], a[2 * i + 1]), (a[2 * p], a[2 * p + 1])) + icon_morph_dist((b[2 * j], b[2 * j + 1]), (b[2 * q], b[2 * q + 1]))
+      if icon_morph_dist(way, last) > 0.3 * side + desktop_tokens::svg_jolt {
+        return false
+      }
+    }
+    last = way
+  }
+  true
+}
+
+///| Which point of `b` each point of `a` has become, both in their order, so that all of them together go the least.
+fn glyph_svg_pairs(a : Array[Double], b : Array[Double]) -> Array[(Int, Int)] {
+  let (n, m) = (a.length() / 2, b.length() / 2)
+  // (only near the straight way from the first two to the last two: a long outline costs its length, not its square)
+  let half = (n - m).abs() + desktop_tokens::svg_drift
+  let wide = 2 * half + 1
+  let cost : Array[Double] = Array::make(n * wide, 0.0)
+  let from = fn(i : Int) { if n > 1 { i * (m - 1) / (n - 1) - half } else { -half } }
+  let least = fn(i : Int, j : Int) -> (Double, Int, Int) {
+    let mut out = (0.0, -1, -1)
+    for step in [(1, 1), (1, 0), (0, 1)] {
+      let (p, q) = (i - step.0, j - step.1)
+      if p >= 0 && q >= 0 {
+        let k = q - from(p)
+        if k >= 0 && k < wide {
+          let c = cost[p * wide + k]
+          if out.1 < 0 || c < out.0 {
+            out = (c, p, q)
+          }
+        }
+      }
+    }
+    out
+  }
+  for i in 0..<n {
+    let lead = from(i)
+    for k in 0..<wide {
+      let j = lead + k
+      if j >= 0 && j < m {
+        let (x, y) = (a[2 * i] - b[2 * j], a[2 * i + 1] - b[2 * j + 1])
+        cost[i * wide + k] = x * x + y * y + least(i, j).0
+      }
+    }
+  }
+  let back : Array[(Int, Int)] = []
+  let mut at = (n - 1, m - 1)
+  while at.0 >= 0 {
+    back.push(at)
+    let l = least(at.0, at.1)
+    at = (l.1, l.2)
+  }
+  let out : Array[(Int, Int)] = []
+  for i in 0..<back.length() {
+    out.push(back[back.length() - 1 - i])
+  }
+  out
+}
+
+///| The fewest of `n` moments, the first and the last among them, between which everything goes straight: `holds(i, j)`
+///| says whether it does from `i` to `j`.
+fn glyph_svg_keys(n : Int, holds : (Int, Int) -> Bool) -> Array[Int] {
+  let out = [0]
+  let mut i = 0
+  while i < n - 1 {
+    let mut j = i + 1
+    while j + 1 < n && holds(i, j + 1) {
+      j = j + 1
+    }
+    out.push(j)
+    i = j
+  }
+  out
+}
+
+///| How a part that keeps its form lies against its first look: turned and as many times as large about a pin, then moved.
+struct GlyphSvgPose {
+  turn : Double
+  size : Double
+  x : Double
+  y : Double
+}
+
+///| The poses of such a part, one a look, and the pin.
+struct GlyphSvgWay {
+  pin : (Double, Double)
+  poses : Array[GlyphSvgPose]
+}
+
+///| How it turns and grows, along and across.
+fn GlyphSvgPose::bent(self : GlyphSvgPose) -> (Double, Double) {
+  (self.turn.cos() * self.size, self.turn.sin() * self.size)
+}
+
+///| `p` as it lies in one of its poses.
+fn GlyphSvgWay::put(self : GlyphSvgWay, pose : GlyphSvgPose, x : Double, y : Double) -> (Double, Double) {
+  let (c, s) = pose.bent()
+  let (dx, dy) = (x - self.pin.0, y - self.pin.1)
+  (self.pin.0 + dx * c - dy * s + pose.x, self.pin.1 + dx * s + dy * c + pose.y)
+}
+
+///| The middle of all points of a look, and how many there are.
+fn GlyphSvgLook::middle(self : GlyphSvgLook) -> (Double, Double, Int) {
+  let mut x = 0.0
+  let mut y = 0.0
+  let mut n = 0
+  for line in self.lines {
+    for i in 0..<(line.length() / 2) {
+      x = x + line[2 * i]
+      y = y + line[2 * i + 1]
+      n = n + 1
+    }
+  }
+  if n == 0 { (0.0, 0.0, 0) } else { (x / n.to_double(), y / n.to_double(), n) }
+}
+
+///| The way of a part whose form is the same in every look (none where it is not).
+fn GlyphSvgTrack::way(self : GlyphSvgTrack) -> Option[GlyphSvgWay] {
+  let first = self.looks[0]
+  let (mx, my, n) = first.middle()
+  if n == 0 {
+    return None
+  }
+  let about = GlyphSvgWay::{ pin: (mx, my), poses: [] }
+  let mut reach = 0.0
+  for line in first.lines {
+    for i in 0..<(line.length() / 2) {
+      let (x, y) = (line[2 * i] - mx, line[2 * i + 1] - my)
+      reach = reach + x * x + y * y
+    }
+  }
+  let mut last = 0.0
+  for look in self.looks {
+    let (tx, ty, _) = look.middle()
+    let mut c = 0.0
+    let mut s = 0.0
+    for l, line in look.lines {
+      for i in 0..<(line.length() / 2) {
+        let (ax, ay) = (first.lines[l][2 * i] - mx, first.lines[l][2 * i + 1] - my)
+        let (bx, by) = (line[2 * i] - tx, line[2 * i + 1] - ty)
+        c = c + ax * bx + ay * by
+        s = s + ax * by - ay * bx
+      }
+    }
+    let still = reach < 0.000001
+    let mut size = if still { 1.0 } else { (c * c + s * s).sqrt() / reach }
+    if (size - 1.0).abs() < 0.0002 {
+      size = 1.0
+    }
+    // (one that grows from next to nothing has no form to keep yet)
+    if size < 1.0 / desktop_tokens::svg_swell || size > desktop_tokens::svg_swell {
+      return None
+    }
+    // (round and round it goes on from the angle it had)
+    let whole = 6.283185307179586
+    let mut turn = if still { 0.0 } else { s.atan2(c) }
+    turn = turn + ((last - turn) / whole + 0.5).floor() * whole
+    if turn.abs() < 0.0001 {
+      turn = 0.0
+    }
+    last = turn
+    let pose = GlyphSvgPose::{ turn, size, x: tx - mx, y: ty - my }
+    for l, line in look.lines {
+      for i in 0..<(line.length() / 2) {
+        let q = about.put(pose, first.lines[l][2 * i], first.lines[l][2 * i + 1])
+        if (q.0 - line[2 * i]).abs() > desktop_tokens::svg_stiff || (q.1 - line[2 * i + 1]).abs() > desktop_tokens::svg_stiff {
+          return None
+        }
+      }
+    }
+    about.poses.push(pose)
+  }
+  Some(about.pinned())
+}
+
+///| The same way about the one point that stays where it is, as far as there is one: what turns about a pin needs no
+///| moving besides.
+fn GlyphSvgWay::pinned(self : GlyphSvgWay) -> GlyphSvgWay {
+  let mut most = 0.0
+  let mut pin = self.pin
+  for pose in self.poses {
+    let (along, across) = pose.bent()
+    let (c, s) = (1.0 - along, -across)
+    let bend = c * c + s * s
+    if bend > most {
+      most = bend
+      pin = (self.pin.0 + (c * pose.x + s * pose.y) / bend, self.pin.1 + (c * pose.y - s * pose.x) / bend)
+    }
+  }
+  if most < 0.0001 {
+    return self
+  }
+  let out = GlyphSvgWay::{ pin, poses: [] }
+  for pose in self.poses {
+    let q = self.put(pose, pin.0, pin.1)
+    out.poses.push(GlyphSvgPose::{ ..pose, x: q.0 - pin.0, y: q.1 - pin.1 })
+  }
+  out
+}
+
+///| `a` and `b` mixed, `k` of the way.
+fn glyph_svg_mix(a : Double, b : Double, k : Double) -> Double {
+  a + (b - a) * k
+}
+
+///| How far `i` is between two moments.
+fn glyph_svg_share(from : Int, to : Int, i : Int) -> Double {
+  (i - from).to_double() / (to - from).to_double()
+}
+
+///| The moments that a way is told by: as it is told, every end of its first look comes where it is drawn.
+fn GlyphSvgWay::keys(self : GlyphSvgWay, first : GlyphSvgLook) -> Array[Int] {
+  let mut box = (0.0, 0.0, 0.0, 0.0)
+  for i, line in first.lines {
+    let (x, y) = (glyph_cut_reach(line, 0), glyph_cut_reach(line, 1))
+    box = if i == 0 { (x.0, y.0, x.1, y.1) } else {
+      let low = fn(a : Double, b : Double) { if a < b { a } else { b } }
+      (low(box.0, x.0), low(box.1, y.0), -low(-box.2, -x.1), -low(-box.3, -y.1))
+    }
+  }
+  glyph_svg_keys(self.poses.length(), fn(i, j) {
+    let (a, b) = (self.poses[i], self.poses[j])
+    for k in (i + 1)..<j {
+      let f = glyph_svg_share(i, j, k)
+      let told = GlyphSvgPose::{
+        turn: glyph_svg_mix(a.turn, b.turn, f),
+        size: glyph_svg_mix(a.size, b.size, f),
+        x: glyph_svg_mix(a.x, b.x, f),
+        y: glyph_svg_mix(a.y, b.y, f),
+      }
+      // (the pen is made as much finer as the part is larger)
+      if (glyph_svg_mix(1.0 / a.size, 1.0 / b.size, f) * told.size - 1.0).abs() > 0.01 {
+        return false
+      }
+      for corner in [(box.0, box.1), (box.2, box.1), (box.0, box.3), (box.2, box.3)] {
+        let (p, q) = (self.put(told, corner.0, corner.1), self.put(self.poses[k], corner.0, corner.1))
+        if (p.0 - q.0).abs() > desktop_tokens::svg_off || (p.1 - q.1).abs() > desktop_tokens::svg_off {
+          return false
+        }
+      }
+    }
+    true
+  })
+}
+
+///| Whether each point of `a` lies on the outline `b` (as many points, nearly in the same places), as far as is seen.
+fn glyph_svg_lies(a : Array[Double], b : Array[Double], closed : Bool) -> Bool {
+  let n = a.length() / 2
+  if n == 1 {
+    return (a[0] - b[0]).abs() <= desktop_tokens::svg_off && (a[1] - b[1]).abs() <= desktop_tokens::svg_off
+  }
+  let last = if closed { n } else { n - 1 }
+  let mut x = 0.0
+  let mut y = 0.0
+  // (from piece `i` on, one way or the other, over as many as have a length)
+  let near = fn(i : Int, step : Int) {
+    let mut k = i
+    let mut left = desktop_tokens::svg_slide
+    let mut looks = n
+    while left > 0 && looks > 0 {
+      if k < 0 || k >= last {
+        if !closed {
+          return false
+        }
+        k = if k < 0 { last - 1 } else { 0 }
+      }
+      let j = if k + 1 == n { 0 } else { k + 1 }
+      let (ux, uy) = (b[2 * k], b[2 * k + 1])
+      let (dx, dy) = (b[2 * j] - ux, b[2 * j + 1] - uy)
+      let len = dx * dx + dy * dy
+      let f = if len > 0.0 { icon_morph_clamp(((x - ux) * dx + (y - uy) * dy) / len) } else { 0.0 }
+      let (ex, ey) = (x - ux - dx * f, y - uy - dy * f)
+      if ex * ex + ey * ey <= desktop_tokens::svg_off * desktop_tokens::svg_off {
+        return true
+      }
+      if len > 0.0 {
+        left = left - 1
+      }
+      looks = looks - 1
+      k = k + step
+    }
+    false
+  }
+  for i in 0..<n {
+    x = a[2 * i]
+    y = a[2 * i + 1]
+    if !near(i, 1) && !near(i - 1, -1) {
+      return false
+    }
+  }
+  true
+}
+
+///| The moments an outline that changes its form is told by. A point may go along the outline as it likes: what is seen
+///| is the outline.
+fn GlyphSvgTrack::keys(self : GlyphSvgTrack) -> Array[Int] {
+  glyph_svg_keys(self.looks.length(), fn(i, j) {
+    let (a, b) = (self.looks[i], self.looks[j])
+    for k in (i + 1)..<j {
+      let f = glyph_svg_share(i, j, k)
+      for l, line in self.looks[k].lines {
+        let told : Array[Double] = []
+        let mut there = true
+        for q in 0..<line.length() {
+          told.push(glyph_svg_mix(a.lines[l][q], b.lines[l][q], f))
+          there = there && (told[q] - line[q]).abs() <= desktop_tokens::svg_off * 0.7
+        }
+        if !there && !(glyph_svg_lies(told, line, self.closed[l]) && glyph_svg_lies(line, told, self.closed[l])) {
+          return false
+        }
+      }
+    }
+    true
+  })
+}
+
+///| How an outline that is drawn over is told: by those of its points that are needed, or as it is all the way, already
+///| written.
+enum GlyphSvgLine {
+  Goes(Array[Int])
+  Rests(String)
+}
+
+///| Which points of the outline `l` are needed: the others lie on the line between two that are, at every moment written.
+///| One that is the same at all of them is told as it is at rest.
+fn GlyphSvgTrack::needed(self : GlyphSvgTrack, l : Int, keys : Array[Int]) -> GlyphSvgLine {
+  let n = self.looks[0].lines[l].length() / 2
+  let mut still = true
+  for key in keys {
+    for q, x in self.looks[key].lines[l] {
+      still = still && (x - self.looks[0].lines[l][q]).abs() < desktop_tokens::svg_stiff
+    }
+  }
+  if still {
+    return GlyphSvgLine::Rests(glyph_svg_d([(self.looks[0].lines[l], self.closed[l])]))
+  }
+  // (a closed one goes back to its first point)
+  let whole = if self.closed[l] { n + 1 } else { n }
+  let out = glyph_svg_keys(whole, fn(i, j) {
+    for key in keys {
+      let line = self.looks[key].lines[l]
+      let at = fn(k : Int) { (line[2 * (k % n)], line[2 * (k % n) + 1]) }
+      let (a, b) = (at(i), at(j))
+      let (dx, dy) = (b.0 - a.0, b.1 - a.1)
+      let len = dx * dx + dy * dy
+      for k in (i + 1)..<j {
+        let p = at(k)
+        let f = if len > 0.0 { icon_morph_clamp(((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len) } else { 0.0 }
+        if icon_morph_dist(p, icon_morph_mix(a, b, f)) > desktop_tokens::svg_off * 0.75 {
+          return false
+        }
+      }
+    }
+    true
+  })
+  if self.closed[l] && out.length() > 1 {
+    let _ = out.pop()
+  }
+  GlyphSvgLine::Goes(out)
+}
+
+///| Its outlines at one moment, as `told` says: every moment is written in the same letters, so a browser
+///| goes from one to the next. Each point is told by how far it is from the last.
+fn GlyphSvgTrack::drawn(self : GlyphSvgTrack, key : Int, told : Array[GlyphSvgLine]) -> String {
+  let to = GlyphSvgText::new()
+  let tidy = fn(x : Double) { (x * 100.0 + 0.5).floor() / 100.0 }
+  for l, one in told {
+    let line = self.looks[key].lines[l]
+    let picked = match one {
+      Goes(picked) => picked
+      Rests(d) => {
+        to.letter(d)
+        continue
+      }
+    }
+    let mut at = (0.0, 0.0)
+    for i, k in picked {
+      let p = (tidy(line[2 * k]), tidy(line[2 * k + 1]))
+      if i == 0 {
+        to.letter("M")
+        to.num(p.0)
+        to.num(p.1)
+      } else {
+        if i == 1 {
+          to.letter("l")
+        }
+        to.num(p.0 - at.0)
+        to.num(p.1 - at.1)
+      }
+      at = p
+    }
+    if self.closed[l] {
+      to.letter("Z")
+    }
+  }
+  to.out.to_string()
+}
+
+///| How long it is, over how many steps, and whether it goes round for ever.
+struct GlyphSvgClock {
+  ms : Double
+  steps : Int
+  rounds : Bool
+}
+
+///| One property that changes, as an element: `value` at each of `keys`, counted from the look `from`. Before the first and
+///| after the last it is what it is there.
+fn GlyphSvgClock::told(self : GlyphSvgClock, tag : String, from : Int, keys : Array[Int], value : (Int) -> String, jumps~ : Bool = false) -> String {
+  let values : Array[String] = []
+  let times : Array[String] = []
+  let put = fn(at : Int, v : String) {
+    values.push(v)
+    times.push(glyph_svg_num(at.to_double() / self.steps.to_double(), digits=4))
+  }
+  if from + keys[0] > 0 {
+    put(0, value(keys[0]))
+  }
+  for k in keys {
+    put(from + k, value(k))
+  }
+  let last = keys[keys.length() - 1]
+  if from + last < self.steps && !jumps {
+    put(self.steps, value(last))
+  }
+  let how = (if jumps { " calcMode=\"discrete\"" } else { "" }) + (if self.rounds { " repeatCount=\"indefinite\"" } else { "" })
+  "    <\{tag} dur=\"\{glyph_svg_num(self.ms, digits=0)}ms\"\{how} keyTimes=\"\{times.join(";")}\" values=\"\{values.join(";")}\"/>\n"
+}
+
+///| One thing of the drawing as an element, with all that changes of it.
+fn GlyphSvgTrack::written(self : GlyphSvgTrack, clock : GlyphSvgClock, pen : Double, colour : String) -> String {
+  let moving = StringBuilder::new()
+  let n = self.looks.length()
+  let first = self.looks[0]
+  let lines : Array[(Array[Double], Bool)] = []
+  for l, line in first.lines {
+    lines.push((line, self.closed[l]))
+  }
+  let mut d = ""
+  let mut place = ""
+  match self.way() {
+    Some(way) => {
+      let keys = way.keys(first)
+      let mut shifts = false
+      let mut turns = false
+      let mut swells = false
+      for k in keys {
+        let pose = way.poses[k]
+        turns = turns || pose.turn.abs() > 0.0005
+        swells = swells || pose.size != 1.0
+        shifts = shifts || pose.x.abs() > desktop_tokens::svg_near || pose.y.abs() > desktop_tokens::svg_near
+      }
+      // (what is made larger is drawn about its pin, and the pin put where it belongs)
+      let at = if swells { way.pin } else { (0.0, 0.0) }
+      if swells {
+        let near : Array[(Array[Double], Bool)] = []
+        for line in lines {
+          let pts = line.0.copy()
+          animated_glyph_turned_about(pts, (0.0, 0.0), 0.0, (-at.0, -at.1))
+          near.push((pts, line.1))
+        }
+        d = glyph_svg_d(near)
+        place = " transform=\"translate(\{glyph_svg_nums([at.0, at.1])})\""
+      } else {
+        d = glyph_svg_d(lines)
+      }
+      let turned = fn(kind : String, more : Bool, value : (GlyphSvgPose) -> Array[Double]) {
+        let after = if more { " additive=\"sum\"" } else { "" }
+        moving.write_string(clock.told("animateTransform attributeName=\"transform\" type=\"\{kind}\"\{after}", self.from, keys, fn(k) { glyph_svg_nums(value(way.poses[k]), digits=if kind == "scale" { 3 } else { 2 }) }))
+      }
+      if shifts || swells {
+        turned("translate", false, fn(p) { [at.0 + p.x, at.1 + p.y] })
+      }
+      if turns {
+        turned("rotate", shifts || swells, fn(p) {
+          let angle = p.turn * 57.29577951308232
+          if swells { [angle] } else { [angle, way.pin.0, way.pin.1] }
+        })
+      }
+      if swells {
+        turned("scale", true, fn(p) { [p.size] })
+        if !self.solid {
+          moving.write_string(clock.told("animate attributeName=\"stroke-width\"", self.from, keys, fn(k) { glyph_svg_num(pen / way.poses[k].size, digits=3) }))
+        }
+      }
+    }
+    None => {
+      let keys = self.keys()
+      let told : Array[GlyphSvgLine] = []
+      for l in 0..<self.closed.length() {
+        told.push(self.needed(l, keys))
+      }
+      d = if self.from == 0 { glyph_svg_d(lines) } else { self.drawn(0, told) }
+      moving.write_string(clock.told("animate attributeName=\"d\"", self.from, keys, fn(k) { self.drawn(k, told) }))
+    }
+  }
+  let inks = glyph_svg_keys(n, fn(i, j) {
+    for k in (i + 1)..<j {
+      if (glyph_svg_mix(self.looks[i].alpha, self.looks[j].alpha, glyph_svg_share(i, j, k)) - self.looks[k].alpha).abs() > 0.01 {
+        return false
+      }
+    }
+    true
+  })
+  if inks.length() > 2 || (self.looks[n - 1].alpha - first.alpha).abs() > 0.002 {
+    moving.write_string(clock.told("animate attributeName=\"opacity\"", self.from, inks, fn(k) { glyph_svg_num(self.looks[k].alpha) }))
+  }
+  // (what is not there all the way is hidden before it comes and after it has gone)
+  let late = self.from > 0
+  let gone = self.from + n - 1 < clock.steps
+  if late || gone {
+    let at = [0]
+    if late {
+      at.push(self.from)
+    }
+    if gone {
+      at.push(self.from + n)
+    }
+    moving.write_string(clock.told("animate attributeName=\"visibility\"", 0, at, fn(k) { if k >= self.from && k < self.from + n { "visible" } else { "hidden" } }, jumps=true))
+  }
+  let look = glyph_svg_pen(self.solid, self.even_odd, first.alpha, colour) + place + (if late { " visibility=\"hidden\"" } else { "" })
+  let inner = moving.to_string()
+  if inner == "" { "  <path\{look} d=\"\{d}\"/>\n" } else { "  <path\{look} d=\"\{d}\">\n\{inner}  </path>\n" }
+}
+
+///| What `name` is drawn as while it moves, each of its parts apart, at `t` of its act (`0 … 1`), of its two states
+///| (`0 … 2`) or of a round. None where it does not move.
+fn glyph_svg_acts(name : String, variant : desktop_tokens::IconVariant) -> Array[(Double) -> Array[paint::Shape]] {
+  let motion = desktop_tokens::icon_motion(name)
+  if motion == desktop_tokens::IconMotion::Still {
+    return []
+  }
+  guard desktop_icon_pack::icon_pack(desktop_icon_pack::IconStyle::Invar, name) is Some(info) else { return [] }
+  let (size, weight) = (glyph_svg_size, icons::IconWeight::Medium)
+  if motion == desktop_tokens::IconMotion::StateMorph {
+    return [glyph_state(name, size, weight, optical=desktop_tokens::Optical::Off, variant~, rails=true)]
+  }
+  let act = animated_glyph_act(info, name, size, weight, desktop_tokens::Optical::Off, desktop_tokens::OpticalStrength::Balanced, variant, rails=true)
+  if animated_glyph_plate(info, name, size, weight, variant) {
+    return [fn(t) { act(t, -1) }]
+  }
+  let out : Array[(Double) -> Array[paint::Shape]] = []
+  for i in 0..<desktop_icon_pack::invar_parts(info.id) {
+    out.push(fn(t) { act(t, i) })
+  }
+  out
+}
+
+///| The glyph `name` as an SVG file that plays its motion by itself, drawn as `variant` says, in `ink` (`currentColor`
+///| unless said): once, `ms` long, as it comes on and as a pointer comes over it, or for ever where it is one that runs as
+///| long as work does. `progress` says where in its motion it is at `k` of that time (`0 … 1`), as `AnimatedGlyph`'s
+///| `progress` does. A glyph that does not move is `glyph_svg`'s.
+pub fn animated_glyph_svg(name : String, ms~ : Double, progress~ : (Double) -> Double = fn(k) { k }, variant~ : desktop_tokens::IconVariant = desktop_tokens::IconVariant::default(), ink? : Int64) -> String {
+  let acts = glyph_svg_acts(name, variant)
+  if acts.is_empty() || !(ms > 0.0) || !ms.is_finite() {
+    return glyph_svg(name, variant~, ink?=ink)
+  }
+  let clock = GlyphSvgClock::{ ms, steps: (ms * desktop_tokens::svg_rate / 1000.0).ceil().to_int(), rounds: desktop_tokens::icon_motion(name) == desktop_tokens::IconMotion::Cycle }
+  let colour = glyph_svg_colour(ink)
+  let body = StringBuilder::new()
+  for act in acts {
+    for track in glyph_svg_follow(fn(k) { act(progress(k)) }, clock.steps) {
+      body.write_string(track.written(clock, glyph_svg_width(variant), colour))
+    }
+  }
+  let again = if clock.rounds { "" } else { " onmouseenter=\"if(this.getCurrentTime()&gt;\{glyph_svg_num(ms / 1000.0, digits=3)})this.setCurrentTime(0)\"" }
+  glyph_svg_file(body.to_string(), glyph_svg_width(variant), colour, variant.corner == desktop_tokens::IconCorner::R0Sharp, more=again)
+}

@@ -42,10 +42,10 @@ Sections: [Buttons and toggles](#buttons-and-toggles) · [Selection and sliders]
 | Component | Required | Optional | Use for | Not for |
 |---|---|---|---|---|
 | **`Button`**<br>`button.pion` | `label`, `on_press` | `kind`, `size`, `icon`, `trailing_icon`, `fill`, `disabled`, `loading`, `liquid`, `said_by`, `haptic`, `style`, `shape`, `flush`, `lead`, `value` | Any labelled act. `Ink` is the one main call to action of a view (ink by default, the brand under `CtaSource::Accent`); `Accent` for the single accented commit (on the accent's fill: a brand's own colour as it is, what reads on it its words); `Outline`/`Secondary` beside it; `Ghost` in dense chrome; `Destructive` to delete; `Link` inline. `style`: a look by role over the kind's (a tinted accent, an outlined danger, a solid positive); `shape=Capsule`: round ends whatever the suite's style. `flush=ControlFlush::End` (`Start`): a clear button at a row's end, its words on the row's edge, its ground out past it. | Two `Ink` buttons side by side; an icon with no words (`IconButton`); a state that stays on (`Toggle`). |
-| **`IconButton`**<br>`icon_button.pion` | `label`, `on_press` | `kind`, `size`, `shape`, `disabled`, `liquid`, `haptic`, `compact_layout`, `flush`, `icon`, `turn`, `mark` | A glyph-only act in a toolbar, a row or a card head (`flush=ControlFlush::End`: its glyph on the head's edge). Always wrap in `Tooltip`; `label` is its spoken name. | The main commit of a form; anything whose meaning needs words. |
+| **`IconButton`**<br>`icon_button.pion` | `label`, `on_press` | `kind`, `size`, `shape`, `disabled`, `liquid`, `haptic`, `compact_layout`, `flush`, `icon`, `turn`, `mark`, `turned`, `acts` | A glyph-only act in a toolbar, a row or a card head (`flush=ControlFlush::End`: its glyph on the head's edge). Always wrap in `Tooltip`; `label` is its spoken name. `acts`: its glyph plays its act once at each press (copy, send, refresh); `turned` (followed): the glyph has another state and turns into it (an eye, a bell, a pin). | The main commit of a form; anything whose meaning needs words. |
 | **`ButtonGroup`**<br>`button_group.pion` | `label`, `children` | `vertical`, `size` | 2–5 related buttons joined on one seam (undo/redo, a range). | Mutually exclusive choices (`Segmented`, `ToggleGroup(single=true)`). |
 | **`SplitButton`**<br>`split_button.pion` | `label`, `on_press` | `menu_label`, `entries`, `on_menu`, `open`, `icon`, `kind`, `size`, `disabled` | A button and its menu's chevron joined into one control (a commit with its other ways to commit, a tool with its variants): a seam standing `split_divider_inset` in, the chevron 24 wide, a soft round under it while its menu is open. `entries`: a menu of its own; otherwise `on_menu` and `open`. | Two separate acts side by side (`ButtonGroup`); a menu with no default act (`DropdownMenu`). |
-| **`Toggle`**<br>`toggle.pion` | `label`, `on`, `on_change` | `icon`, `text`, `variant`, `size`, `disabled`, `turn`, `value` | One formatting or view flag that stays on (bold, pin). | A setting that takes effect on its own (`Switch`); a choice among several (`ToggleGroup`). |
+| **`Toggle`**<br>`toggle.pion` | `label`, `on`, `on_change` | `icon`, `text`, `variant`, `size`, `disabled`, `turn`, `value`, `turned` | One formatting or view flag that stays on (bold, pin); `turned` (followed): its glyph turns into its other state. | A setting that takes effect on its own (`Switch`); a choice among several (`ToggleGroup`). |
 | **`ToggleGroup`**<br>`toggle_group.pion` | `label`, `items`, `value`, `on_change` | `single`, `variant`, `size`, `vertical`, `joined`, `disabled` | A set of flags, single or multiple, with roving focus (alignment, text style). | Switching views of a page (`Segmented`, `Tabs`). |
 | **`Toolbar`**<br>`toolbar.pion` | `label`, `items` | `vertical`, `disabled`, `more_label` | A compact bar of buttons, toggles and links that is one Tab stop (`toolbar_button`, `toolbar_toggle`, `toolbar_link`, `toolbar_separator`, `toolbar_group`: items set together, on a well where the suite's metrics say). A design tool's suite floats it (`MetricsProfile::DesignTool`). A row wider than its holder moves its last items whole into a `⋯` menu (`more_label`). | Page navigation (`Tabs`, `TabNav`); more than one row of controls. |
 
@@ -92,7 +92,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles) · [Selection and sliders]
 | Component | Required | Optional | Use for | Not for |
 |---|---|---|---|---|
 | **`AmountDisplay`**<br>`amount_display.pion` | `text` | `prefix`, `placeholder`, `refused`, `label`, `fill`, `group` | A large amount, its whole digits grouped by three, that shrinks as it grows and shakes off a refused key. | A figure in running text (`FigureLabel`). |
-| **`ColorPicker`**<br>`color_picker.pion` | `color`, `on_change` | `mode`, `presets`, `label`, `copy_text`, `on_copied` | Choosing a colour by sliders or grid, with presets and a copyable hex. `ColorWell` is its trigger. | Picking among a few brand colours (`Swatch` in a `RadioGroup`-like row). |
+| **`ColorPicker`**<br>`color_picker.pion` | `color`, `on_change` | `mode`, `presets`, `label`, `copy_text`, `on_copied`, `card` | Choosing a colour by sliders or grid, with presets and a copyable hex. `ColorWell` is its trigger. | Picking among a few brand colours (`Swatch` in a `RadioGroup`-like row). |
 | **`MediaPickerField`**<br>`dropzone.pion` | `items`, `on_remove`, `on_add` | `on_files`, `label`, `add_label`, `disabled` | Attachment tiles with progress, remove and a drop target. `Dropzone` is the bare drop area. | A chat's attachments (`ChatComposer(attachments=…)`). |
 | **`Select`**<br>`select.pion` | `label`, `options`, `value`, `on_change` | `placeholder`, `icon`, `disabled`, `size`, `variant`, `content_variant`, `position`, `radius`, `high_contrast`, `open`, `lead` | One of a known list, 5–50 options, grouped. Opens with no animation; `ItemAligned` lays the chosen option over the trigger. | Fewer than 5 visible choices (`RadioGroup`, `Segmented`); searching (`Combobox`). |
 | **`Combobox`**<br>`combobox.pion` | `label`, `options`, `value`, `on_change` | `multiple`, `placeholder`, `search`, `empty`, `icon`, `disabled`, `open`, `query` | A long list filtered by typing, single or multiple. | A short list (`Select`); free entries (`TokenField`). |
@@ -174,7 +174,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles) · [Selection and sliders]
 | **`ShapeCanvas`**<br>`a_shape.pion` | `width`, `height`, `build` | (none) | Any outline worked out of the theme (`ShapePath`: lines, quadratics, cubics, arcs cut within `paint::curve_tol(v.pixel_scale())`). | A glyph (`Glyph`); a corner (a node's `radius`). |
 | **`Card`**<br>`card.pion` | `children` | `style`, `padded`, `tone`, `edge`, `liquid`, `lifted` | A grouped surface: `CardFilled` (flat grey) or `CardRaised` (the floating fill, the look's edge and low lift); `liquid` for one over a wallpaper, of glass where the material is; `tone=SurfaceTone::Tinted(…)` / `Solid(…)` for a toned one (what it holds reads on it by itself), `Wash(…)` for a tone fading down from its top, `edge` for an edge of its own; `CardHeader`, `CardFooter`, `WellGroup`, `WellRow`, `Section`. | Wrapping every block: a page is not a wall of cards. |
 | **`ProjectCard`**<br>`card.pion` | `title`, `subtitle`, `on_press` | `cover`, `people`, `progress`, `disabled` | A project tile with cover, people and progress. | A generic card. |
-| **`Item`**<br>`item.pion` | `title` | `subtitle`, `lead`, `trailing`, `actions`, `selected`, `on_press`, `disabled`, `status`, `meta`, `lead_mark`, `one_line`, `value` | A list row: lead, title, second line, trailing, hover actions, `status`/`meta`. | A table's row (`TableRow`); a menu's row (`MenuEntry`). |
+| **`Item`**<br>`item.pion` | `title` | `subtitle`, `lead`, `trailing`, `actions`, `selected`, `on_press`, `disabled`, `status`, `meta`, `lead_mark`, `one_line`, `value`, `opens` | A list row: lead, title, second line, trailing, hover actions, `status`/`meta`; `opens`: a chevron at its end, for a row that opens something. A setting's row leads with `LeadTile` (a glyph on a quiet tile). | A table's row (`TableRow`); a menu's row (`MenuEntry`). |
 | **`PeopleList`**<br>`item.pion` | `people` | `selected`, `on_select`, `scroll` | A windowed list of people with avatars and selection (`AvatarGroup` for a cluster). | A handful of rows (`Item`). |
 | **`ImageViewer`**<br>`image_viewer.pion` | `photos`, `open`, `index` | `label` | A cover grid that opens a zoomable viewer (`CoverGrid`, `PhotoStack`). | A single inline picture (`Photo`). |
 | **`AudioPlayer`**<br>`audio_player.pion` | `media` | `label`, `download` | A sound with its controls on a card: play, volume, a timeline, speed and, where given, a download (`MediaDownload::new`, how it stands its app's to say: `DownloadState`). `media` is the framework's own `player::Media`, opened by the app. | A voice call going on (`VoiceSession`). |
@@ -269,6 +269,7 @@ app may call directly. Each takes `parent` first and returns `view::View`.
 
 | File | Components (required arguments) |
 |---|---|
+| `a_animated_glyph.pion` | `AnimatedGlyph`(name) — a glyph with an act of its own (`act`, `done`) or another state to turn into (`active`: a struck bell, a solid star); told nothing, as still as `Glyph`. It acts when what it stands for happens, never because a pointer passes. As a file to use outside an app: `glyph_svg`, and `animated_glyph_svg` for one that plays by itself |
 | `a_chart_canvas.pion` | `ChartCanvas`(spec) |
 | `a_day.pion` | `DayMark`(number, state, by) |
 | `a_drop_well.pion` | `DropDisc`(over, children) · `MediaThumb`(src, children) |
@@ -294,6 +295,7 @@ app may call directly. Each takes `parent` first and returns `view::View`.
 | `a_swatch.pion` | `Swatch`(color) · `SwatchChip`(color) · `SwatchTrack`(stops, count) · `SwatchPlane`(hue) · `SwatchKnob`(color) |
 | `a_tag.pion` | `Tag`() — `text` or `parts` (`TagPart`), `tone`, `size` (`TagSize`), `fill` (`TagFill`), `radius` (`TagRadius`), `role`, `max_width`: a compact face of a tone ("10 connected", "Exceeded limit 329%"), as wide as its parts, never given a width |
 | `a_waterfall_bar.pion` | `WaterfallBar`(spec) — thousands of spans on one node, those in sight named; `zoom_wheel=false`: the wheel pans and never zooms, `follows=true`: it stands at `viewport` at once as another control turns it (a slider zooming it) |
+| `a_work_mark.pion` | `WorkMark`(glyph, ink_by) — the mark of work that goes on and ends: the loader's arc closes into the tick, the cross or the like that comes after it |
 | `ai_answer.pion` | `ResponseStream`(text) · `CitedAnswer`(parts, sources) · `ThinkingLoader`() · `ThinkingState`(thinking) · `ReasoningSummary`(title, steps, open, on_toggle) |
 | `amount_field.pion` | `AmountField`(field, currency) · `AmountPair`(top, bottom, from, to, rate) |
 | `breakdown_chart.pion` | `ShareBar`(items) · `CompactBreakdown`(items) · `MeteringChart`(data, quota) |
@@ -338,7 +340,7 @@ app may call directly. Each takes `parent` first and returns `view::View`.
 | `voice_bubble.pion` | `VoiceBubble`(levels, seconds, played, playing, on_toggle) |
 
 The atoms most pages reach for: `Label` / `Title` / `Body` / `Caption` / `Footnote` (every run of text), `Glyph`
-(every icon; `optical=.Auto` for a directional glyph alone in a disc, a square or a capsule's end, `.Off` by default), `Surface` (every ground: `SurfaceKind`,
+(every icon that stays still; `optical=.Auto` for a directional glyph alone in a disc, a square or a capsule's end, `.Off` by default), `Surface` (every ground: `SurfaceKind`,
 `SurfaceRadius`, `SurfaceLift`; `tone=` a `SurfaceTone`, `edge=` an `EdgeStyle` of its own), `Pressable` (every press), `Selection` (a chosen row's fill), `Separator`, `Gap`
 (a step of the spacing ladder as a spacer), `FieldFrame` (a field's box round a custom control). `FigureLabel` takes
 `weight_by` beside `weight` (a weight that follows the look: a metric's figures); a figure past its format's room is
@@ -534,11 +536,11 @@ latency_sample(label : String, p50 : Double, p95 : Double, p99 : Double) -> Late
 TimeOfDay::new(hour : Int, minute : Int) -> TimeOfDay
 
 // toggle_group.pion
-toggle_item(value : String, label~ : String, icon? : String, text? : String, disabled~ : Bool = false) -> ToggleItem
+toggle_item(value : String, label~ : String, icon? : String, text? : String, disabled~ : Bool = false, turned? : () -> Bool) -> ToggleItem
 
 // toolbar.pion
 toolbar_button(label~ : String, icon? : String, text? : String, on_press~ : () -> Unit, disabled~ : () -> Bool = fn() { false }) -> ToolbarItem
-toolbar_toggle(label~ : String, icon? : String, text? : String, on~ : () -> Bool, on_change~ : (Bool) -> Unit, disabled~ : () -> Bool = fn() { false }) -> ToolbarItem
+toolbar_toggle(label~ : String, icon? : String, text? : String, on~ : () -> Bool, on_change~ : (Bool) -> Unit, disabled~ : () -> Bool = fn() { false }, turned? : () -> Bool) -> ToolbarItem
 toolbar_link(text~ : String, on_press~ : () -> Unit, disabled~ : () -> Bool = fn() { false }) -> ToolbarItem
 toolbar_separator() -> ToolbarItem
 
@@ -687,7 +689,7 @@ written leading-dot: `kind={.Outline}`.
 | `ControlFlush` | `Inset` (default) · `Start` · `End` |
 | `DiffLayout` | `Unified` · `Split` |
 | `InputAddon` | `Text(() -> String)` · `Icon(String)` · `Unit(() -> String)` · `Button(() -> String, () -> Unit)` · `IconButton(String, () -> String, () -> Unit)` |
-| `ItemLead` | `LeadNone` · `LeadGlyph(String)` · `LeadAvatar(String)` · `LeadCustom((view::View) -> Unit)` |
+| `ItemLead` | `LeadNone` · `LeadGlyph(String)` · `LeadTile(String)` · `LeadAvatar(String)` · `LeadCustom((view::View) -> Unit)` |
 | `AgentState` | `AgentIdle` · `AgentQueued` · `AgentRunning` · `AgentWaiting` · `AgentPaused` · `AgentDone` · `AgentFailed` |
 | `NoticeLead` | `NoLead` · `Toned(NoticeTone)` · `Busy` |
 | `MessageRole` | `User` · `Assistant` · `System` |

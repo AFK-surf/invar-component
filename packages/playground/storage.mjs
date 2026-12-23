@@ -243,7 +243,10 @@ function attachPlaygroundStorage(rt) {
       try {
         const hash = rt.readUtf8(p, n);
         if (typeof location !== "undefined" && location.hash !== hash && typeof history !== "undefined") {
-          history.pushState(null, "", hash === "#/" ? location.pathname + location.search : hash);
+          // (one icon after another is one page: Back leaves it, and does not go through every icon looked at)
+          const onIcons = (h) => h === "#/icons" || h.startsWith("#/icons/");
+          const how = onIcons(hash) && onIcons(location.hash) ? "replaceState" : "pushState";
+          history[how](null, "", hash === "#/" ? location.pathname + location.search : hash);
         }
       } catch {}
     }

@@ -1,0 +1,176 @@
+///| The chosen icon's motion, played, held and moved by hand: one clock along its line of time (`IconsLine`), read by the
+///| stage it is drawn on and by the scrubber under it. The clock is a way of the host's, so a frame of it draws one glyph
+///| and a knob, and lays nothing out; at rest there is no clock.
+
+import "desktop_tokens"
+import "desktop_ui"
+import "motion"
+import "paint"
+import "signals"
+import "ui"
+import "view"
+
+///| How fast it goes, as its button says it.
+let icons_paces : Array[(Double, String)] = [(1.0, "1×"), (0.5, "½×"), (0.25, "¼×")]
+
+///| Between one time and the next, played over and over. What runs goes round without a stop.
+let icons_breath : Double = 500.0
+
+///|
+pub struct IconsPlayer {
+  st : St
+  by : view::View
+  clock : motion::NodeWay
+  ///| Whether it plays, the breath between two times too.
+  on : signals::Signal[Bool]
+  mut next : Option[() -> Unit]
+}
+
+///| The player of the icon `St::icons` has chosen, its clock `by`'s: another icon chosen is played once from its start.
+pub fn IconsPlayer::new(by : view::View, st : St) -> IconsPlayer {
+  let p = IconsPlayer::{ st, by, clock: motion::NodeWay::new(0.0), on: signals::signal(false), next: None }
+  by.reacts(fn() { st.icons.name.get() }, fn(_name) {
+    p.hold()
+    p.clock.put(0.0)
+    if !ui::reduced_motion() {
+      p.play()
+    }
+  }, at_start=false)
+  let _ = by.owns(fn() { p.hold() })
+  p
+}
+
+///| The line of the icon chosen (followed).
+fn IconsPlayer::line(self : IconsPlayer) -> IconsLine {
+  icons_line(self.st.icons.name.get())
+}
+
+///| Whether there is anything to play (followed).
+fn IconsPlayer::moves(self : IconsPlayer) -> Bool {
+  desktop_tokens::icon_motion(self.st.icons.name.get()) != desktop_tokens::IconMotion::Still
+}
+
+///| How far along its line it is drawn, `0 … 1` (followed).
+fn IconsPlayer::at(self : IconsPlayer) -> Double {
+  self.clock.shown(self.by)
+}
+
+///| Stopped where it stands.
+fn IconsPlayer::hold(self : IconsPlayer) -> Unit {
+  match self.next {
+    Some(stop) => {
+      self.next = None
+      stop()
+    }
+    None => ()
+  }
+  if self.on.untracked() {
+    self.on.set(false)
+  }
+  self.clock.put(self.clock.value_at(self.by.cause_at()))
+}
+
+///| On from where it stands, from its start where it is at its end.
+fn IconsPlayer::play(self : IconsPlayer) -> Unit {
+  self.hold()
+  let whole = signals::untracked(fn() { self.line().whole }) / icons_paces[self.st.icons.pace.untracked()].0
+  if whole <= 0.0 {
+    return
+  }
+  let stands = self.clock.value_at(self.by.cause_at())
+  let from = if stands >= 1.0 { 0.0 } else { stands }
+  self.on.set(true)
+  desktop_tokens::go_way_from(self.clock, self.by, from, 1.0, motion::tween_to(duration=(1.0 - from) * whole, ease=motion::linear), lands=false)
+  self.next = Some(self.by.at_moment(self.clock.end(), fn() { self.landed() }))
+}
+
+///| At its end: over, or once more. With motion reduced it is there at once, so it is never told to go on for ever.
+fn IconsPlayer::landed(self : IconsPlayer) -> Unit {
+  self.next = None
+  if !self.st.icons.loops.untracked() || ui::reduced_motion() {
+    self.on.set(false)
+  } else if signals::untracked(fn() { self.line().motion }) == desktop_tokens::IconMotion::Cycle {
+    self.play()
+  } else {
+    self.next = Some(self.by.at_moment(self.by.cause_at() + icons_breath, fn() {
+      self.next = None
+      self.play()
+    }))
+  }
+}
+
+///| Held at `k` of its line, by hand.
+fn IconsPlayer::seek(self : IconsPlayer, k : Double) -> Unit {
+  self.hold()
+  self.clock.put(k)
+}
+
+///| The chosen icon where the clock says, as it is drawn 24 points large, seen `size` large: its line as wide for its size
+///| as beside words, at every stroke. Made anew with another icon; its box stays.
+pub fn IconsPlayer::stage(self : IconsPlayer, parent : view::View, size : Double) -> view::View {
+  parent.box(fn(box : view::View) {
+    let _ = box.fixed(size, size).shrink(view::Live::Is(0.0)).points(view::Live::Is(false)).hides(view::Live::Is(true))
+    box.pick(fn() { self.st.icons.name.get() }, fn(slot, name) {
+      let line = icons_line(name)
+      let _ = desktop_ui::AnimatedGlyph(slot, name~, size=icons_unit, enlarged=size / icons_unit, ink_by=fn() { self.st.icons_ink() }, progress=fn() { line.progress(self.at()) })
+    }, at_once=true, contents=true)
+  })
+}
+
+///| The grid the icons are drawn on, and the size they are looked at.
+let icons_unit : Double = desktop_tokens::g_24
+
+///| The square an icon is drawn in, `size` large: its grid of 24, every other line of it, and the circle the round ones
+///| fill.
+pub fn icons_grid_shapes(size : Double) -> Array[paint::Shape] {
+  let u = size / icons_unit
+  let lines : Array[(Array[Double], Bool)] = []
+  for i in 0..<13 {
+    let x = (i * 2).to_double() * u
+    lines.push(([x, 0.0, x, size], false))
+    lines.push(([0.0, x, size, x], false))
+  }
+  let ring : Array[Double] = []
+  for i in 0..<96 {
+    let a = i.to_double() * 6.283185307179586 / 96.0
+    ring.push(size / 2.0 + 10.5 * u * a.cos())
+    ring.push(size / 2.0 + 10.5 * u * a.sin())
+  }
+  [paint::shape_of(lines, stroke=0x00000080L, width=0.5), paint::shape_of([(ring, true)], stroke=0x000000FFL, width=0.75)]
+}
+
+///| What it is played with: play or pause, the scrubber, over and over, how fast. A still icon's stand there switched off,
+///| so nothing moves from one icon to the next.
+pub fn IconsPlayer::bar(self : IconsPlayer, parent : view::View) -> view::View {
+  let st = self.st
+  let still = fn() { !self.moves() }
+  hrow(parent, 6.0, fn(r) {
+    self.button(r, desktop_ui::IconButtonSize::Compact)
+    let _ = r.box(fn(track : view::View) {
+      let _ = track.grow(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+      let _ = desktop_ui::Slider(track, value=fn() { self.at() }, on_change=fn(k) { self.seek(k) }, label=fn() { st.tr("Time", "时间") }, disabled=still, look=desktop_tokens::SliderLook::Scrubber)
+    })
+    let _ = desktop_ui::Button(r, label=fn() { icons_paces[st.icons.pace.get()].1 }, on_press=fn() {
+      let was = self.on.untracked()
+      self.hold()
+      st.icons.pace.set((st.icons.pace.untracked() + 1) % icons_paces.length())
+      if was {
+        self.play()
+      }
+    }, kind=desktop_ui::ButtonKind::Ghost, size=desktop_ui::ButtonSize::S, disabled=still)
+    let _ = desktop_ui::IconButton(r, icon="repeat", label=fn() { st.tr("Repeat", "循环播放") }, on_press=fn() {
+      let to = !st.icons.loops.untracked()
+      st.icons.loops.set(to)
+      if to && !self.on.untracked() {
+        self.play()
+      }
+    }, turned=fn() { st.icons.loops.get() }, size=desktop_ui::IconButtonSize::Compact, disabled=still)
+  })
+}
+
+///| Play, or pause.
+pub fn IconsPlayer::button(self : IconsPlayer, parent : view::View, size : desktop_ui::IconButtonSize) -> Unit {
+  let _ = desktop_ui::IconButton(parent, label=fn() { if self.on.get() { self.st.tr("Pause", "暂停") } else { self.st.tr("Play", "播放") } }, on_press=fn() {
+    if self.on.untracked() { self.hold() } else { self.play() }
+  }, turn=desktop_ui::IconTurn::PlayPause(fn() { self.on.get() }), size~, disabled=fn() { !self.moves() })
+}
