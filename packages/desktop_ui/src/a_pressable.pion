@@ -21,15 +21,13 @@ import "view"
 
 ///| How a press shows: `Face`, by a face the target holds (`Pressable` lays one in it), which draws its press itself (its
 ///| surface's wash, `control_face`; nothing scaled); `RowWash`, a clear row washed with the
-///| theme's `press` under the finger; `Wash(kind)`, `press` laid over the surface `kind`'s fill; `Ink`, an ink ground
-///| (`Theme::ink`) turned a little towards the canvas (a darkening wash does not show on it); `None`, nothing (its look
-///| its own).
+///| theme's `press` under the finger; `Wash(kind)`, `press` laid over the surface `kind`'s fill; `None`, nothing (its
+///| look its own).
 #derive(Eq)
 pub enum PressFeel {
   Face
   RowWash
   Wash(SurfaceKind)
-  Ink
   None
 }
 
@@ -101,15 +99,19 @@ pub fn pressable(
     _ => false
   }
   if capsule {
-    let _ = v.radius(view::Live::By(fn() { desktop_tokens::theme(v).capsule(reach) }))
+    let _ = v.radius(view::Live::By(fn() { desktop_tokens::theme(v).corner(desktop_tokens::r_capsule_any) }))
   }
+  // (a row filling its holder rings itself inside its own box, hard against its edge, whatever clips round it; any other
+  // rings outside, `focus_ring_room` out)
+  let inside = feel == PressFeel::RowWash
   let _ = v
   .min_width(view::Live::Is(Some(reach)))
   .min_height(view::Live::Is(Some(reach)))
   .presses(view::Live::By(able))
   .focusable(view::Live::By(able))
   .cursor(view::Live::By(fn() { Some(pressable_cursor(link, able())) }))
-  .focus_ring(view::Live::By(fn() { Some((desktop_tokens::focus_w, desktop_tokens::focus_gap, desktop_tokens::theme(v).focus)) }))
+  .focus_ring(view::Live::By(fn() { Some((desktop_tokens::focus_w, if inside { 0.0 } else { desktop_tokens::focus_gap }, desktop_tokens::theme(v).focus)) }))
+  .ring_inset(view::Live::Is(inside))
   .says(view::Live::By(fn() {
     let words = match value {
       Some(f) => f()
@@ -120,6 +122,7 @@ pub fn pressable(
   .on_press(fn() {
     // (a press on its way as it was disabled, the tree not yet told: none)
     if able() {
+      pressable_keyed(v)
       pressable_play(haptic)
       on_press()
     }
@@ -130,6 +133,29 @@ pub fn pressable(
     _ => pressable_wash(v, by=v, feel=feel, radius_by?=radius_by)
   }
   v
+}
+
+///| The keyboard's focus shown on `v`, pressed now by a key on it (Enter, Space), though a pointer gave it the focus: the
+///| window tells what the press opens, and `v` as it closes, that the keys are in use.
+fn pressable_keyed(v : view::View) -> Unit {
+  if v.tree.press_by_now() == Some(view::MenuBy::Keys) {
+    pressable_by_key(v)
+  }
+}
+
+///| The keyboard's focus shown on `v` where it has it unseen: a key is used on it (a press, an arrow that opens it).
+fn pressable_by_key(v : view::View) -> Unit {
+  if v.tree.focused_now() == (Some(v.id()), false) {
+    let _ = v.ask_focus(visible=true)
+  }
+}
+
+///| The keyboard's focus shown where it is, unseen, in `v`'s window (never moved): a key is used that moves something
+///| other than it, a list's active row.
+fn pressable_key_used(v : view::View) -> Unit {
+  if v.tree.focused_now() is (Some(id), false) && v.tree.view_of(id) is Some(at) {
+    pressable_by_key(at)
+  }
 }
 
 ///| The pointer's shape over a control: an arrow, as a desktop's own controls keep it (a hand only over a link, where
@@ -251,6 +277,10 @@ fn pressable_follow_able(v : view::View, able : () -> Bool) -> Unit {
   pressable_over_ctx.provide_is(target, Some((target.id(), over, able)))
   pressable_yield_ctx.provide_is(target, Some((target.id(), PressableYield::{ told: signals::signal(0), held: ui::ref_new(None) })))
   let _ = target.claims(fn(dx : Double, dy : Double) -> Bool {
+    // (a finger on a control inside it is that control's: this one, never pressed, is let go of by nothing after)
+    if !signals::untracked(fn() { target.pressed() }) {
+      return false
+    }
     let (x0, y0) = target.window_down_point()
     let now = target.finger_target(x0 + dx, y0 + dy)
     if now != over.untracked() {
@@ -295,10 +325,29 @@ pub fn pressable_hovered(by : view::View) -> Bool {
   target.pointed() && able
 }
 
+///| The two steps of a press on `by` with no way between them (followed: `1` held, `hover_share` with the pointer over it
+///| or what it holds, `0` else): a row of a list a pointer sweeps or the keys step, never trailing a wash behind them.
+pub fn pressable_lit(by : view::View) -> Double {
+  if pressable_held(by) {
+    return 1.0
+  }
+  let target = pressable_target(by)
+  let able = match pressable_over_ctx.get(target) {
+    Some((id, _, a)) if id == target.id() => a()
+    _ => true
+  }
+  if target.pointed_in() && able { desktop_tokens::hover_share } else { 0.0 }
+}
+
 ///| How much of a pressed look `face` shows now (followed, `0 … 1`): the press's way, or the pointer's over it at
-///| `hover_share` of it, the more of the two. Both ways go from wherever they are drawn and land by `tint`.
-fn pressable_look(face : view::View, by : view::View, tint~ : () -> Double) -> () -> Double {
-  let press = pressable_way_on(face, pressable_on(by), tint~)
+///| `hover_share` of it, the more of the two. Both ways go from wherever they are drawn and land by `tint`. `held`:
+///| what holds it where that is a hand sliding it (`SlideHand`), not a press.
+fn pressable_look(face : view::View, by : view::View, held? : () -> Bool, tint~ : () -> Double) -> () -> Double {
+  let on = match held {
+    Some(f) => f
+    None => pressable_on(by)
+  }
+  let press = pressable_way_on(face, on, tint~)
   let hover = motion::NodeWay::new(0.0)
   face.reacts(fn() { pressable_hovered(by) }, fn(now : Bool) -> Unit {
     let tint = signals::untracked(tint)
@@ -312,6 +361,38 @@ fn pressable_look(face : view::View, by : view::View, tint~ : () -> Double) -> (
     let p = press.shown(face)
     let h = hover.shown(face) * desktop_tokens::hover_share
     if p > h { p } else { h }
+  }
+}
+
+///| What a fill of `face`'s own (a chip's tint, a switch's track) is drawn as with the two steps of a press on `by` laid
+///| over it (followed): given the fill and how much of it is there (`0 … 1`: none, a clear wash).
+pub fn pressable_over(face : view::View, by~ : view::View) -> (Int64, Double) -> Int64 {
+  let look = pressable_look(face, by, tint=fn() { desktop_tokens::fade_tint(surface_fill_here(face), desktop_tokens::theme(face).press) })
+  fn(fill : Int64, shown : Double) { press_over(desktop_tokens::theme(face), fill, shown, look()) }
+}
+
+///| `fill`, there as far as `shown`, under a press's wash `k` of the way.
+fn press_over(th : desktop_tokens::Theme, fill : Int64, shown : Double, k : Double) -> Int64 {
+  desktop_tokens::lerp_color(desktop_tokens::with_alpha(th.press, k), desktop_tokens::lerp_color(fill, desktop_tokens::over(fill, th.press), k), shown)
+}
+
+///| How far what stands on `face` (a quiet glyph, a tab's words, a link's underline) comes up with its target `by`
+///| (followed, `0 … 1`): the two steps of a wash, `hover_share` of the way under the pointer and all of it held
+///| (`pressable_look`), or all of it while `also` says so (what it opens is open, a row chosen). `tint`: how far the
+///| whole way turns the colour drawn, so it lands once that is within a level.
+pub fn pressable_lift(face : view::View, by~ : view::View, tint~ : () -> Double, also? : () -> Bool) -> () -> Double {
+  let look = pressable_look(face, by, tint~)
+  match also {
+    None => look
+    Some(on) => {
+      let up = desktop_tokens::way_on(face, on, spec=desktop_tokens::m_hover_in, back=desktop_tokens::m_hover_out, tint_by=tint)
+      let _ = face.owns(fn() { up.stop() })
+      fn() {
+        let l = look()
+        let u = up.shown(face)
+        if u > l { u } else { l }
+      }
+    }
   }
 }
 
@@ -403,7 +484,7 @@ pub fn Pressable(
         // (the target `b` reaches past what is seen; the face, `w × h`, is what is seen: its wash and its ring)
         let _ = pressable(b, label=label, on_press=on_press, feel=PressFeel::None, hit=hit, haptic=haptic, disabled=disabled, role=role, value?=value, selected?=selected, shown?=shown)
         let _ = b.group_alpha(view::Live::By(fn() { menu_trigger_alpha(b) }))
-        pressable_extend_rect(b, w, h)
+        pressable_extend_rect(b, fn() { (w, h) })
         let _ = b.box(fn(face : view::View) -> Unit {
           let _ = face.fixed(w, h).center()
           pressable_host_ctx.provide_is(face, Some((face.id(), b)))
@@ -438,7 +519,7 @@ pub fn Pressable(
   })
 }
 
-///| A wash (`RowWash`, `Wash`, `Ink`) drawn on `face` as the target `by` is held (`pressable_held`): where what is seen
+///| A wash (`RowWash`, `Wash`) drawn on `face` as the target `by` is held (`pressable_held`): where what is seen
 ///| is not the target itself (a capsule inside a taller target, a disc inside its reach). `Face` and `None` draw nothing
 ///| here (the face's own). The way between rest and pressed is `pressable_way_on`'s. `Wash(kind)` washes `kind`'s fill as it stands where `face` is (a pill on a well its step
 ///| darker: `surface_fill_on`). `shown` (followed, `0 … 1`, `Wash(kind)` only): how much of the surface is there under
@@ -454,6 +535,7 @@ pub fn pressable_wash(
   shown? : () -> Double,
   radius? : SurfaceRadius,
   radius_by? : () -> Double,
+  held? : () -> Bool,
 ) -> Unit {
   match (radius_by, radius) {
     // (a corner worked out from its holder's (concentric with a well whose own corner the suite's style moves): drawn
@@ -465,7 +547,7 @@ pub fn pressable_wash(
   }
   match feel {
     RowWash => {
-      let look = pressable_look(face, by, tint=fn() { desktop_tokens::fade_tint(surface_fill_here(face), desktop_tokens::theme(face).press) })
+      let look = pressable_look(face, by, held?=held, tint=fn() { desktop_tokens::fade_tint(surface_fill_here(face), desktop_tokens::theme(face).press) })
       let _ = face.ground(view::Live::By(fn() { desktop_tokens::with_alpha(desktop_tokens::theme(face).press, look()) }))
     }
     Wash(kind) =>
@@ -483,18 +565,11 @@ pub fn pressable_wash(
         })
         let _ = face.ground(view::Live::By(fn() {
           let th = desktop_tokens::theme(face)
-          let k = look()
-          let fill = pressable_fill(face, kind)
-          let clear = desktop_tokens::with_alpha(th.press, k)
-          desktop_tokens::lerp_color(clear, desktop_tokens::lerp_color(fill, desktop_tokens::over(fill, th.press), k), f())
+          press_over(th, pressable_fill(face, kind), f(), look())
         }))
       }
       None => pressable_tint(face, by~, fn(_th) { pressable_fill(face, kind) })
     }
-    Ink =>
-    pressable_tint(face, by~, fn(th) { th.ink }, pressed=fn(th, base) {
-      desktop_tokens::lerp_color(base, th.canvas, desktop_tokens::press_ink_to_canvas)
-    })
     _ => ()
   }
 }
@@ -578,14 +653,23 @@ fn pressable_fill(face : view::View, kind : SurfaceKind) -> Int64 {
 ///| it on each side (`margin` `-dx, -dy`), its middle where the visual's is, laid out as `w × h` alone (nothing beside
 ///| it pushed, never squeezed by its row). Nothing past a side already that large. Its face, the `w × h` box what is
 ///| seen is drawn in, is its caller's (`Pressable(visual=)`, `IconButton(compact_layout=true)`).
-pub fn pressable_extend_rect(v : view::View, w : Double, h : Double) -> Unit {
+pub fn pressable_extend_rect(v : view::View, seen : () -> (Double, Double)) -> Unit {
   let target = pressable_target(v)
-  let reach = hit_of(target)
-  let dx = if reach > w { (reach - w) / 2.0 } else { 0.0 }
-  let dy = if reach > h { (reach - h) / 2.0 } else { 0.0 }
+  let past = fn(side : Double) -> Double {
+    let reach = hit_of(target)
+    if reach > side { (reach - side) / 2.0 } else { 0.0 }
+  }
   let _ = target
-  .fixed(w + 2.0 * dx, h + 2.0 * dy)
-  .margin(view::Live::Is((-dx, -dy, -dx, -dy)))
+  .sets_together(fn() {
+    let (w, h) = seen()
+    (w, h, past(w), past(h))
+  }, fn(at) {
+    let (w, h, dx, dy) = at
+    let _ = target
+    .width(view::Live::Is(Some(w + 2.0 * dx)))
+    .height(view::Live::Is(Some(h + 2.0 * dy)))
+    .margin(view::Live::Is((-dx, -dy, -dx, -dy)))
+  })
   .shrink(view::Live::Is(0.0))
   .center()
 }
@@ -594,15 +678,7 @@ pub fn pressable_extend_rect(v : view::View, w : Double, h : Double) -> Unit {
 ///| target, `pressable_extend_rect`), not round the larger target: `by` draws none, `face` the theme's (`focus_w`,
 ///| `focus_gap`, `Theme::focus`) while `by` shows the keyboard's focus (`View::focus_shown`). A colour: nothing laid out.
 pub fn pressable_face_ring(face : view::View, by~ : view::View) -> Unit {
-  let target = pressable_target(by)
-  let _ = target.focus_ring(view::Live::Is(None))
-  let _ = face.ring(view::Live::By(fn() {
-    if target.focus_shown() {
-      (desktop_tokens::focus_w, desktop_tokens::focus_gap, desktop_tokens::theme(face).focus)
-    } else {
-      (0.0, 0.0, 0L)
-    }
-  }))
+  let _ = focus_ring_on(face, by=pressable_target(by))
 }
 
 ///| The target `v` reaching past what is seen of it, `visual` points across, to the least a finger presses: clear, as
@@ -610,13 +686,57 @@ pub fn pressable_face_ring(face : view::View, by~ : view::View) -> Unit {
 ///| pushed). `wide`: what is seen is as wide as what it holds (a capsule of words): it reaches past it above and below
 ///| only, and is at least a finger's reach across. Nothing where the visual is already that large.
 pub fn pressable_extend(v : view::View, visual~ : Double, wide~ : Bool = false) -> Unit {
+  pressable_extend_by(v, fn() { visual }, wide~)
+}
+
+///| `pressable_extend` past a visual whose size the suite's density says (`visual`, followed).
+fn pressable_extend_by(v : view::View, visual : () -> Double, wide~ : Bool = false) -> Unit {
   let target = pressable_target(v)
-  let reach = hit_of(target)
-  let out = if reach > visual { (reach - visual) / 2.0 } else { 0.0 }
-  let side = visual + 2.0 * out
-  if wide {
-    let _ = target.height(view::Live::Is(Some(side))).min_width(view::Live::Is(Some(reach))).margin(view::Live::Is((0.0, -out, 0.0, -out))).center()
-  } else {
-    let _ = target.fixed(side, side).margin(view::Live::Is((-out, -out, -out, -out))).center()
+  let _ = target.sets_together(fn() { (visual(), hit_of(target)) }, fn(at) {
+    let (seen, reach) = at
+    let out = if reach > seen { (reach - seen) / 2.0 } else { 0.0 }
+    let side = view::Live::Is(Some(seen + 2.0 * out))
+    let _ = target.height(side)
+    if wide {
+      let _ = target.min_width(view::Live::Is(Some(reach))).margin(view::Live::Is((0.0, -out, 0.0, -out)))
+    } else {
+      let _ = target.width(side).margin(view::Live::Is((-out, -out, -out, -out)))
+    }
+  }).center()
+  if !wide {
+    let _ = target.shrink(view::Live::Is(0.0))
   }
+}
+
+///| What is seen of the target `b` (made by `pressable`), `h` tall and `w` wide (unsaid: as wide as what it holds), each
+///| followed: `b`
+///| itself where that is as large as a press needs (`hit_of`), else a box of its own in its middle, `b` reaching past it
+///| on every side it is smaller (a finger on a `32pt` button) and laid out as the box alone. The wash, the keyboard's
+///| ring and a menu that comes out of it are the box's. `under`: what is seen may turn smaller than a press needs while it
+///| stands (a button inside a control, a step under it at a denser suite): always a box of its own.
+pub fn pressable_seen(b : view::View, w? : () -> Double, h~ : () -> Double, under~ : Bool = false) -> view::View {
+  let reach = hit_of(b)
+  if !under && reach <= signals::untracked(fn() { match w { Some(w) if w() < h() => w(); _ => h() } }) {
+    return b
+  }
+  match w {
+    Some(w) => pressable_extend_rect(b, fn() { (w(), h()) })
+    None => pressable_extend_by(b, h, wide=true)
+  }
+  let mut seen : Option[view::View] = None
+  let _ = b.box(fn(face : view::View) -> Unit {
+    match w {
+      Some(w) => {
+        let _ = face.sets_together(fn() { (w(), h()) }, fn(at) {
+          let _ = face.width(view::Live::Is(Some(at.0))).height(view::Live::Is(Some(at.1)))
+        }).shrink(view::Live::Is(0.0)).center()
+      }
+      None => ()
+    }
+    pressable_host_ctx.provide_is(face, Some((face.id(), b)))
+    pressable_face(face, by=b)
+    pressable_face_ring(face, by=b)
+    seen = Some(face)
+  })
+  seen.unwrap_or(b)
 }

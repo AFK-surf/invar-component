@@ -27,9 +27,45 @@ pub fn attached_thumb_r() -> Double {
   mobile_tokens::concentric(mobile_tokens::r_l, mobile_tokens::addon_inset)
 }
 
+///| Where the photographs a strip shows stand (`AttachedThumbs`, handed out while it does): worked out as it is asked,
+///| never kept, so it is never what it was.
+pub struct AttachSeats {
+  // (which each is along the row, followed; the row they stand in, its slides, and what it scrolls in)
+  order : signals::Computed[Map[String, Int]]
+  row : view::View
+  slide : RowSlide
+  strip : view::View
+}
+
+///| The part of the window the strip shows them in (`None`: laid out nowhere yet).
+pub fn AttachSeats::shown_in(self : AttachSeats) -> Option[(Double, Double, Double, Double)] {
+  let r = self.strip.placed_window_now()
+  if r.2 > 0.0 { Some(r) } else { None }
+}
+
+///| Where the thumbnail of `id` is drawn in the window now, on its way to its place or there, in sight or not, made or not
+///| (`None`: not attached, or laid out nowhere yet).
+pub fn AttachSeats::seat_of(self : AttachSeats, id : String) -> Option[(Double, Double, Double, Double)] {
+  let d = mobile_tokens::attached_thumb
+  match (self.order.untracked().get(id), self.shown_in()) {
+    (Some(i), Some(_)) => {
+      let (x, y, w, _) = self.row.placed_window_now()
+      let in_ = i.to_double() * (d + mobile_tokens::attached_gap) + self.slide.off_by(id)
+      let rtl = signals::untracked(fn() { self.row.dir_is_rtl() })
+      Some((if rtl { x + w - d - in_ } else { x + in_ }, y, d, d))
+    }
+    _ => None
+  }
+}
+
+///| How many are attached.
+pub fn AttachSeats::count(self : AttachSeats) -> Int {
+  self.order.untracked().length()
+}
+
 ///| One thumbnail of `a` (followed: kept by its id, its picture and name redrawn as they change) in `slide`'s row;
 ///| `fresh`: it came after the row was made. While `hidden` (followed) says so it is not seen (what flies into its
-///| place stands for it); `placed` is told where it is laid out in the window, and `None` as it goes.
+///| place stands for it).
 fn attached_thumbs_one(
   row : view::View,
   a : signals::Signal[AttachPhoto],
@@ -37,7 +73,6 @@ fn attached_thumbs_one(
   fresh : Bool,
   remove : (String) -> Unit,
   hidden : (String) -> Bool,
-  placed : (String, Option[(Double, Double, Double, Double)]) -> Unit,
 ) -> Unit {
   let d = mobile_tokens::attached_thumb
   let id = signals::untracked(fn() { a.get().id })
@@ -52,10 +87,6 @@ fn attached_thumbs_one(
         let _ = Surface(f, kind=SurfaceKind::Well, radius=r, fill_by=fn() { a.get().tint }, children=fn(x : view::View) -> Unit { let _ = x.fixed(d, d) })
       }
     })
-    // (where it is laid out, without what draws it off: where what flies to it lands)
-    let told = t.on_layout(fn(_x : Double, _y : Double, _w : Double, _h : Double) { placed(id, Some(t.placed_window_now())) })
-    let _ = t.owns(told)
-    let _ = t.owns(fn() { placed(id, None) })
     // (in, popped; out, popped back, then let go of; flown in, there at once as it lands; with motion reduced only
     // faded, never scaled)
     let flown = signals::untracked(fn() { hidden(id) })
@@ -86,7 +117,7 @@ fn attached_thumbs_one(
         let _ = pop
         .group_alpha(view::Live::By(fn() { badge.shown(pop) }))
         .scale(view::Live::By(fn() { popped(pop, badge) }), about=view::Pivot::At(0.5, 0.5))
-        let _ = RemoveBadge(pop, label=fn() { "Remove " + a.get().label }, disabled=fn() { hidden(id) }, on_press=fn() {
+        let _ = RemoveBadge(pop, label=fn() { (words_here(pop).common.remove_named)(a.get().label) }, disabled=fn() { hidden(id) }, on_press=fn() {
           if !gone.v {
             gone.v = true
             come.go(t, 0.0, mobile_tokens::m_leave_now())
@@ -100,45 +131,52 @@ fn attached_thumbs_one(
 }
 
 ///| The photographs `items` (followed) attached, each removed through `on_remove` once it has popped out; one
-///| `hidden` (followed) is not seen while what flies into its place (`ComposerAttachFlow`) stands for it, each is
-///| `placed` where it is laid out in the window, and `strip` is told the horizontal scroll viewport's window rect.
+///| `hidden` (followed) is not seen while what flies into its place (`ComposerAttachFlow`) stands for it. `seats`
+///| is handed what says where they stand as the strip is put up, `None` as it is taken down.
 #render_thread
 pub fn AttachedThumbs(
   parent : view::View,
   items~ : () -> Array[AttachPhoto],
   on_remove~ : (String) -> Unit,
   hidden~ : (String) -> Bool = fn(_id) { false },
-  placed~ : (String, Option[(Double, Double, Double, Double)]) -> Unit = fn(_id, _r) { () },
-  strip~ : (Option[(Double, Double, Double, Double)]) -> Unit = fn(_r) { () },
+  seats~ : (Option[AttachSeats]) -> Unit = fn(_s) { () },
 ) -> view::View {
   parent.box(fn(host : view::View) -> Unit {
-    let built = ui::ref_new(false)
-    let keys = fn() {
-      let out : Array[String] = []
-      for x in items() {
-        out.push(x.id)
-      }
-      out
-    }
     let sc = view::Scroll::across()
     let vp_w : signals::Ref[Double] = ui::ref_new(0.0)
     let _ = host.height(view::Live::Is(Some(mobile_tokens::attached_thumb))).fills_across(view::Live::Is(true))
+    // (which each is along the row, one id given twice the one place it has)
+    let order = signals::computed_ref(fn(_was : Option[Map[String, Int]]) -> Map[String, Int] {
+      let out : Map[String, Int] = Map::new()
+      for a in items() {
+        if !out.contains(a.id) {
+          out.set(a.id, out.length())
+        }
+      }
+      out
+    })
+    let made : signals::Ref[Option[(view::View, RowSlide)]] = signals::ref_new(None)
     let vp = ui::scroll_row(host, scroll=sc, fill=false, bar=false, fn(row : view::View) -> Unit {
       let _ = row.row(view::Live::Is(true)).gap(view::Live::Is(mobile_tokens::attached_gap))
-      let slide = RowSlide::new(row, keys, mobile_tokens::attached_gap, width=mobile_tokens::attached_thumb)
-      row.each(items, fn(a : AttachPhoto) { a.id }, at_once=true, fn(cell : view::View, a : signals::Signal[AttachPhoto]) -> Unit {
-        attached_thumbs_one(cell, a, slide, built.v, on_remove, hidden, placed)
+      let slide = row_slide_each(row, sc, items, key=fn(a : AttachPhoto) -> String { a.id }, gap=mobile_tokens::attached_gap, wide=RowSlideWide::Same(mobile_tokens::attached_thumb), make=fn(
+        cell : view::View,
+        a : signals::Signal[AttachPhoto],
+        slide : RowSlide,
+        fresh : Bool,
+      ) -> Unit {
+        attached_thumbs_one(cell, a, slide, fresh, on_remove, hidden)
       })
+      made.v = Some((row, slide))
     })
     let _ = vp.fills_across(view::Live::Is(true))
-    let vp_stop = vp.on_layout(fn(_x : Double, _y : Double, w : Double, _h : Double) {
-      vp_w.v = w
-      strip(Some(vp.placed_window_now()))
-    })
-    let _ = vp.owns(vp_stop)
-    let _ = vp.owns(fn() { strip(None) })
-    let prev_len : signals::Ref[Int] = ui::ref_new(signals::untracked(fn() { items().length() }))
-    host.reacts(fn() { items().length() }, at_start=false, fn(n : Int) {
+    let _ = vp.owns(vp.on_layout(fn(_x : Double, _y : Double, w : Double, _h : Double) { vp_w.v = w }))
+    match made.v {
+      Some((row, slide)) => seats(Some(AttachSeats::{ order, row, slide, strip: vp }))
+      None => ()
+    }
+    let _ = vp.owns(fn() { seats(None) })
+    let prev_len : signals::Ref[Int] = ui::ref_new(signals::untracked(fn() { order.get().length() }))
+    host.reacts(fn() { order.get().length() }, at_start=false, fn(n : Int) {
       let grew = n > prev_len.v
       prev_len.v = n
       if grew && n > 0 {
@@ -155,6 +193,5 @@ pub fn AttachedThumbs(
         }
       }
     })
-    built.v = true
   })
 }

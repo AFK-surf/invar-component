@@ -1,0 +1,665 @@
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| A phone's window of what `body` puts in it, settled.
+fn a_row_slide_test_phone(body : (view::View) -> Unit) -> ui::Tester {
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      let _ = p.fill().padding(view::Live::Is((0.0, 80.0, 0.0, 40.0))).ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      body(p)
+    })
+  }, w=393.0, h=852.0, platform=1)
+  mobile_audit::walk_on(t, 30)
+  t
+}
+
+///| The nodes of `n` attachments, photographs and filters, each in its own strip.
+fn a_row_slide_test_nodes(n : Int) -> Int {
+  let t = a_row_slide_test_phone(fn(p : view::View) {
+    let files : Array[AgentAttachment] = []
+    let photos : Array[AttachPhoto] = []
+    let filters : Array[FilterItem] = []
+    for i in 0..<n {
+      files.push(AgentAttachment::new("\{i}", "File \{i}"))
+      photos.push(AttachPhoto::new("\{i}", "Photo \{i}", tint=0xFF8899AAL))
+      filters.push(filter_item("\{i}", "Filter \{i}"))
+    }
+    let _ = AttachmentStrip(p, items=fn() { files }, on_remove=fn(_k) { () })
+    let _ = AttachedThumbs(p, items=fn() { photos }, on_remove=fn(_k) { () })
+    let _ = FilterBar(p, field=ui::Field::new(), items=fn() { filters }, active=fn() { [] }, on_toggle=fn(_k) { () }, on_clear_all=fn() { () })
+  })
+  mobile_audit::assert_idle_quiet(t)
+  match ui::view_tree() {
+    Some(tree) => tree.alive()
+    None => 0
+  }
+}
+
+test "a_row_slide: a strip of a thousand attachments, photographs or filters makes what a screenful does" {
+  let few = a_row_slide_test_nodes(40)
+  let many = a_row_slide_test_nodes(1000)
+  debug_assert(many <= few + 20, "40: \{few} nodes, 1000: \{many}")
+}
+
+///|
+struct ARowSlideTestStrip {
+  t : ui::Tester
+  sc : view::Scroll
+  cells : Map[String, view::View]
+  // (the keys of those let go of)
+  gone : Array[String]
+  rtl : Bool
+  // (the row's slides, one a cell it made)
+  slides : Array[RowSlide]
+}
+
+///| `n` attachments of two widths.
+fn a_row_slide_test_files(n : Int) -> Array[AgentAttachment] {
+  let items : Array[AgentAttachment] = []
+  for i in 0..<n {
+    items.push(AgentAttachment::new("\{i}", if i % 3 == 0 { "File \{i}" } else { "A longer name of file \{i}" }))
+  }
+  items
+}
+
+///| A strip of `n` attachments of two widths (or what `given` says) across a phone's window, laid out right to left where
+///| `rtl`.
+fn a_row_slide_test_strip(n : Int, rtl~ : Bool = false, given? : signals::Signal[Array[AgentAttachment]]) -> ARowSlideTestStrip {
+  let items = given.unwrap_or(signals::signal(a_row_slide_test_files(n)))
+  let sc = view::Scroll::across()
+  let cells : Map[String, view::View] = Map::new()
+  let gone : Array[String] = []
+  let slides : Array[RowSlide] = []
+  let t = a_row_slide_test_phone(fn(p : view::View) {
+    let _ = p.dir(view::Live::Is(Some(if rtl { view::Direction::Rtl } else { view::Direction::Ltr })))
+    let _ = ui::scroll_row(p, scroll=sc, fill=false, bar=false, fn(row : view::View) -> Unit {
+      let _ = row.row(view::Live::Is(true)).gap(view::Live::Is(mobile_tokens::attach_gap))
+      row_slide_each(row, sc, fn() { items.get() }, key=fn(a : AgentAttachment) -> String { a.key }, gap=mobile_tokens::attach_gap, wide=RowSlideWide::About(mobile_tokens::attach_about), make=fn(
+        cell : view::View,
+        a : signals::Signal[AgentAttachment],
+        slide : RowSlide,
+        fresh : Bool,
+      ) -> Unit {
+        let key = a.untracked().key
+        debug_assert(!fresh || given is Some(_), "\{key}: there from the start, only not made")
+        slide.cell(cell, key)
+        slides.push(slide)
+        cells.set(key, cell)
+        let _ = cell.owns(fn() {
+          cells.remove(key) |> ignore
+          gone.push(key)
+        })
+        if key == "x" || key == "y" {
+          // (no words of its own, so none are drawn over the others' as they slide out from over it)
+          let _ = cell.box(fn(v : view::View) -> Unit { let _ = v.fixed(260.0, 40.0) })
+          return
+        }
+        let _ = AttachmentCard(cell, title=fn() { a.get().title }, subtitle=fn() { "" }, icon="file-text")
+      })
+    })
+  })
+  ARowSlideTestStrip::{ t, sc, cells, gone, rtl, slides }
+}
+
+test "a_row_slide: first drawn, it makes about what stays once its widths are known, not a window full of the narrowest" {
+  let s = a_row_slide_test_strip(1000)
+  debug_assert(s.cells.length() > 3 && s.gone.length() <= 2, "\{s.cells.length()} stand, \{s.gone.length()} made for nothing")
+}
+
+///| Every cell made stands a gap past the one made before it.
+fn ARowSlideTestStrip::closed_up(self : ARowSlideTestStrip, said : String) -> Unit {
+  for k in self.cells.keys() {
+    let i = k.to_int().unwrap_or(0)
+    match (self.cells.get(k), self.cells.get("\{i + 1}")) {
+      (Some(a), Some(b)) => {
+        let (ax, _, aw, _) = a.rect()
+        let (bx, _, bw, _) = b.rect()
+        let apart = if self.rtl { ax - bx - bw } else { bx - ax - aw }
+        debug_assert((apart - mobile_tokens::attach_gap).abs() < 0.6, "\{said}: \{i} at \{ax}, \{aw} wide, the next at \{bx}, \{bw} wide")
+      }
+      _ => ()
+    }
+  }
+}
+
+///| Where each cell in the window stands.
+fn ARowSlideTestStrip::seen(self : ARowSlideTestStrip) -> Map[String, Double] {
+  let out : Map[String, Double] = Map::new()
+  for k in self.cells.keys() {
+    match self.cells.get(k) {
+      Some(c) => {
+        let (x, _, w, _) = c.rect()
+        if x + w > 0.0 && x < self.t.size().0 {
+          out.set(k, x)
+        }
+      }
+      None => ()
+    }
+  }
+  out
+}
+
+///| How far cell `i` stands in from the row's start (`end`: from its end).
+fn ARowSlideTestStrip::inset(self : ARowSlideTestStrip, i : Int, end~ : Bool) -> Double {
+  match self.cells.get("\{i}") {
+    Some(v) => {
+      let (x, _, w, _) = v.rect()
+      if self.rtl != end { self.t.size().0 - x - w } else { x }
+    }
+    None => abort("\{i} is made")
+  }
+}
+
+test "a_row_slide: scrolled across a thousand cells of many widths, either way round, each stands a gap after the one before it, to the last" {
+  for rtl in [false, true] {
+    let s = a_row_slide_test_strip(1000, rtl~)
+    s.closed_up("rtl \{rtl}, at the start")
+    for _i in 0..<30 {
+      s.sc.put(s.sc.drawn_now() + 300.0)
+      let _ = s.t.frames(1, ms=16.0)
+      s.closed_up("rtl \{rtl}, scrolled")
+    }
+    for _i in 0..<2 {
+      s.sc.put(1.0e6)
+      let _ = s.t.frames(4, ms=16.0)
+    }
+    s.closed_up("rtl \{rtl}, at the end")
+    debug_assert(s.inset(999, end=true).abs() < 1.0, "rtl \{rtl}: the last ends at the window's side: \{s.inset(999, end=true)}")
+    debug_assert(s.cells.length() < 60, "\{s.cells.length()} cells made at the end")
+  }
+}
+
+test "a_row_slide: scrolled back from the end over what was never laid out, all in sight moves by just as much, to the first" {
+  for rtl in [false, true] {
+    let s = a_row_slide_test_strip(100, rtl~)
+    for _i in 0..<2 {
+      s.sc.put(1.0e6)
+      let _ = s.t.frames(4, ms=16.0)
+    }
+    let mut was = s.seen()
+    let mut left = 1000
+    while s.sc.drawn_now() > 0.0 && left > 0 {
+      left = left - 1
+      let by = if s.sc.drawn_now() < 40.0 { s.sc.drawn_now() } else { 40.0 }
+      s.sc.put(s.sc.drawn_now() - by)
+      let _ = s.t.frames(1, ms=16.0)
+      let now = s.seen()
+      for k in now.keys() {
+        match (was.get(k), now.get(k)) {
+          (Some(a), Some(b)) => {
+            let went = if rtl { a - b } else { b - a }
+            debug_assert((went - by).abs() < 0.5, "rtl \{rtl}: \{k} went \{went} of \{by}, \{s.sc.drawn_now()} along")
+          }
+          _ => ()
+        }
+      }
+      was = now
+    }
+    debug_assert(left > 0 && s.inset(0, end=false).abs() < 1.0, "rtl \{rtl}: the first at the start: \{s.inset(0, end=false)}")
+    s.closed_up("rtl \{rtl}, back at the start")
+  }
+}
+
+test "a_row_slide: a glide back over what was never laid out goes all its way, nothing in sight drawn off it" {
+  let s = a_row_slide_test_strip(100)
+  for _i in 0..<2 {
+    s.sc.put(1.0e6)
+    let _ = s.t.frames(4, ms=16.0)
+  }
+  s.sc.spring_to(s.sc.drawn_now() - 3000.0)
+  let mut was = s.seen()
+  let mut gone = 0.0
+  for _i in 0..<200 {
+    let _ = s.t.frames(1, ms=8.0)
+    let now = s.seen()
+    let mut by : Option[Double] = None
+    for k in now.keys() {
+      match (was.get(k), now.get(k)) {
+        (Some(a), Some(b)) => {
+          debug_assert((b - a - by.unwrap_or(b - a)).abs() < 0.5, "\{k} went \{b - a}, one before it \{by.unwrap_or(0.0)}")
+          by = Some(b - a)
+        }
+        _ => ()
+      }
+    }
+    gone = gone + by.unwrap_or(0.0)
+    was = now
+  }
+  debug_assert((gone - 3000.0).abs() < 2.0, "went \{gone} of 3000")
+  mobile_audit::assert_idle_quiet(s.t)
+}
+
+test "a_row_slide: emptied on the way of a glide over what came out otherwise, what comes next starts where the row does" {
+  let items = signals::signal(a_row_slide_test_files(200))
+  let s = a_row_slide_test_strip(0, given=items)
+  let from = match s.cells.get("0") {
+    Some(v) => v.rect().0
+    None => abort("the first is made")
+  }
+  for _i in 0..<2 {
+    s.sc.put(1.0e6)
+    let _ = s.t.frames(4, ms=16.0)
+  }
+  s.sc.spring_to(s.sc.drawn_now() - 4000.0)
+  let _ = s.t.frames(20, ms=8.0)
+  debug_assert(s.sc.goes_on(), "on its way")
+  items.set([])
+  let _ = s.t.frames(1, ms=8.0)
+  items.set(a_row_slide_test_files(3))
+  let _ = s.t.frames(1, ms=8.0)
+  match s.cells.get("0") {
+    Some(v) => debug_assert((v.rect().0 - from).abs() < 1.0, "the first at \{v.rect().0}, \{from} at first")
+    None => abort("the first is made")
+  }
+}
+
+test "a_row_slide: what the row is off by is never put into it under a finger that holds it, the finger followed one to one" {
+  let items = signals::signal(a_row_slide_test_files(60))
+  let s = a_row_slide_test_strip(0, given=items)
+  s.sc.put(300.0)
+  let _ = s.t.frames(4, ms=16.0)
+  let y = match s.cells.get("4") {
+    Some(v) => v.rect().1 + v.rect().3 / 2.0
+    None => abort("the fifth is made")
+  }
+  let by = 15.0
+  let mut x = 60.0
+  s.t.touch(0, x, y)
+  // (past what tells a pan from a press)
+  for _i in 0..<2 {
+    x = x + by
+    s.t.touch(1, x, y)
+    let _ = s.t.frames(1, ms=8.0)
+  }
+  // (others in their place while it is held, all narrower than they are counted: the row's start is come to sooner)
+  let now : Array[AgentAttachment] = []
+  for i in 0..<60 {
+    now.push(AgentAttachment::new("n\{i}", "a"))
+  }
+  items.set(now)
+  let _ = s.t.frames(2, ms=8.0)
+  let mut was = s.seen()
+  let mut told = 0
+  while s.sc.drawn_now() > by {
+    x = x + by
+    s.t.touch(1, x, y)
+    let _ = s.t.frames(1, ms=8.0)
+    debug_assert(s.sc.in_hand(), "held on to, \{s.sc.drawn_now()} along")
+    let here = s.seen()
+    for k in here.keys() {
+      match (was.get(k), here.get(k)) {
+        (Some(a), Some(b)) => {
+          told = told + 1
+          debug_assert((b - a - by).abs() < 0.5, "\{k} went \{b - a} of \{by}, \{s.sc.drawn_now()} along")
+        }
+        _ => ()
+      }
+    }
+    was = here
+  }
+  debug_assert(told > 20, "\{told} seen to move")
+  s.t.touch(2, x, y)
+  let _ = s.t.frames(60, ms=16.0)
+  s.closed_up("let go of")
+}
+
+///| Where the words of `title` are drawn.
+fn ARowSlideTestStrip::drawn_at(self : ARowSlideTestStrip, title : String) -> Option[Double] {
+  for d in self.t.drawn() {
+    if d.words == title {
+      return Some(d.x)
+    }
+  }
+  None
+}
+
+///| `change` told, and drawn a millisecond on: whatever was in sight and still is stands where it was drawn, `by` along
+///| (it slides from there), then every cell a gap after the one before it.
+fn ARowSlideTestStrip::slides(self : ARowSlideTestStrip, items : signals::Signal[Array[AgentAttachment]], by~ : Double = 0.0, change : () -> Unit) -> Unit {
+  let was : Map[String, Double] = Map::new()
+  for a in items.untracked() {
+    match self.drawn_at(a.title) {
+      Some(x) if x > 0.0 && x < 300.0 => was.set(a.title, x)
+      _ => ()
+    }
+  }
+  change()
+  let _ = self.t.frames(2, ms=0.5)
+  let mut told = 0
+  for a in items.untracked() {
+    match (was.get(a.title), self.drawn_at(a.title)) {
+      (Some(x), Some(now)) => {
+        told = told + 1
+        debug_assert((now - x - by).abs() < 2.0, "\{a.title} drawn at \{x}, then at \{now}")
+      }
+      _ => ()
+    }
+  }
+  debug_assert(told > 0, "none seen before and after")
+  let _ = self.t.frames(90, ms=16.0)
+  mobile_audit::assert_idle_quiet(self.t)
+}
+
+///|
+let a_row_slide_test_long : String = "One of a far longer name than any of the others has"
+
+///| `files` with `news` put in at `at`.
+fn a_row_slide_test_with(files : Array[AgentAttachment], at : Int, news : Array[AgentAttachment]) -> Array[AgentAttachment] {
+  let out : Array[AgentAttachment] = []
+  for i, a in files {
+    if i == at {
+      for n in news {
+        out.push(n)
+      }
+    }
+    out.push(a)
+  }
+  out
+}
+
+test "a_row_slide: one new to the row given twice is one, and the others slide from where they were" {
+  let files = a_row_slide_test_files(5)
+  let items = signals::signal(files)
+  let s = a_row_slide_test_strip(0, given=items)
+  let x = AgentAttachment::new("x", "x")
+  s.slides(items, fn() { items.set(a_row_slide_test_with(files, 1, [x, x])) })
+  debug_assert(s.cells.length() == 6, "\{s.cells.length()} cells")
+}
+
+test "a_row_slide: of two new to the row one is gone again before it was laid out: the others wait for the one that stays" {
+  let files = a_row_slide_test_files(5)
+  let items = signals::signal(files)
+  let s = a_row_slide_test_strip(0, given=items)
+  let x = AgentAttachment::new("x", "x")
+  let y = AgentAttachment::new("y", "y")
+  s.slides(items, fn() {
+    items.set(a_row_slide_test_with(files, 1, [x, y]))
+    items.set(a_row_slide_test_with(files, 1, [x]))
+  })
+  // (gone, and none waited for)
+  s.slides(items, fn() {
+    items.set(a_row_slide_test_with(files, 1, [y]))
+    items.set(files)
+  })
+}
+
+test "a_row_slide: scrolled over cells never laid out as one new comes: laid out, those never stand for it" {
+  let files = a_row_slide_test_files(200)
+  let items = signals::signal(files)
+  let s = a_row_slide_test_strip(0, given=items)
+  s.sc.put(9000.0)
+  let _ = s.t.frames(4, ms=16.0)
+  let mut at = 0
+  for i, a in files {
+    match s.drawn_at(a.title) {
+      Some(x) if at == 0 && x > 0.0 => at = i
+      _ => ()
+    }
+  }
+  debug_assert(at > 20, "\{at} in sight")
+  s.slides(items, by=200.0, fn() {
+    s.sc.put(s.sc.drawn_now() - 200.0)
+    items.set(a_row_slide_test_with(files, at + 1, [AgentAttachment::new("x", "x")]))
+  })
+}
+
+test "a_row_slide: changed again while one is waited for: from where they were drawn at first" {
+  let files = a_row_slide_test_files(5)
+  let items = signals::signal(files)
+  let s = a_row_slide_test_strip(0, given=items)
+  let x = AgentAttachment::new("x", "x")
+  let z = AgentAttachment::new("z", "z")
+  s.slides(items, fn() {
+    items.set(a_row_slide_test_with(files, 1, [x]))
+    let more = a_row_slide_test_with(files, 1, [x])
+    more.push(z)
+    items.set(more)
+  })
+}
+
+test "a_row_slide: emptied, what comes next is counted by its own widths" {
+  let files : Array[AgentAttachment] = []
+  for i in 0..<60 {
+    files.push(AgentAttachment::new("a\{i}", a_row_slide_test_long))
+  }
+  let items = signals::signal(files)
+  let s = a_row_slide_test_strip(0, given=items)
+  items.set([])
+  let _ = s.t.frames(4, ms=16.0)
+  let short : Array[AgentAttachment] = []
+  for i in 0..<60 {
+    short.push(AgentAttachment::new("\{i}", "b"))
+  }
+  items.set(short)
+  // (as long, most of it never laid out, as a row of them made afresh)
+  let end = fn(s : ARowSlideTestStrip) -> Double {
+    let _ = s.t.frames(4, ms=16.0)
+    s.sc.put(1.0e6)
+    let _ = s.t.frames(1, ms=16.0)
+    s.sc.drawn_now()
+  }
+  let at = end(s)
+  let afresh = end(a_row_slide_test_strip(0, given=signals::signal(short)))
+  debug_assert((at - afresh).abs() < 1.0, "\{at} along at its end, \{afresh} afresh")
+}
+
+test "a_row_slide: a row of `across_whole_most` is made whole, the last reached by Shift+Tab; one more and it makes what is in sight; coming, going and scrolled lay nothing out" {
+  let files = a_row_slide_test_files(across_whole_most)
+  let items = signals::signal(files)
+  let s = a_row_slide_test_strip(0, given=items)
+  debug_assert(s.cells.length() == across_whole_most, "\{s.cells.length()} made")
+  let still = fn(said : String, act : () -> Unit) {
+    act()
+    // (the change itself laid out as it is told)
+    let _ = s.t.frame(ms=1000.0 / 240.0)
+    for _i in 0..<240 {
+      if s.t.frame_as_host() {
+        let p = s.t.frame_perf()
+        debug_assert(p.laid + p.tree_laid == 0, "\{said}: \{p.laid} and \{p.tree_laid} laid out")
+      }
+    }
+  }
+  s.t.set_frame_period(1000.0 / 240.0)
+  still("one taken away", fn() { items.set(a_row_slide_test_files(across_whole_most - 1)) })
+  still("one put in", fn() { items.set(files) })
+  still("scrolled", fn() { s.sc.spring_to(1500.0) })
+  items.set(a_row_slide_test_files(across_whole_most + 1))
+  let _ = s.t.frames(4, ms=16.0)
+  debug_assert(s.cells.length() < across_whole_most, "\{s.cells.length()} made of one more")
+  // (back from the row's start: its last, far out of sight, is next)
+  let t = a_row_slide_test_phone(fn(p : view::View) { let _ = AttachmentStrip(p, items=fn() { files }, on_remove=fn(_k) { () }) })
+  t.tab(back=true)
+  mobile_audit::walk_on(t, 30)
+  let last = files[across_whole_most - 1].title
+  match t.focused() {
+    Some(n) => debug_assert(n.label.contains(last), "on \{n.label}, not \{last}")
+    None => abort("nothing has the keys")
+  }
+}
+
+test "a_row_slide: sent to the end at once, the last ends there; one fewer and all are made, those never laid out narrower or wider than counted, what is in sight closes up over the one gone and no further, at the end, near it or half way" {
+  for rtl in [false, true] {
+    for title in ["b", a_row_slide_test_long] {
+      let files : Array[AgentAttachment] = []
+      for i in 0..<across_whole_most + 1 {
+        files.push(AgentAttachment::new("\{i}", if i < 5 { "File of a name" } else { title }))
+      }
+      for back in [0.0, 50.0, 300.0, 1500.0] {
+        let said = "rtl \{rtl}, \{title.length()} long, \{back} back"
+        let items = signals::signal(files)
+        let s = a_row_slide_test_strip(0, given=items, rtl~)
+        let gone = match s.cells.get("3") {
+          Some(v) => v.rect().2 + mobile_tokens::attach_gap
+          None => abort("made")
+        }
+        s.sc.put(1.0e6)
+        let _ = s.t.frames(4, ms=16.0)
+        debug_assert(s.inset(across_whole_most, end=true).abs() < 1.0, "\{said}: the last \{s.inset(across_whole_most, end=true)} from the end")
+        s.sc.put(s.sc.drawn_now() - back)
+        let _ = s.t.frames(2, ms=16.0)
+        debug_assert(s.cells.length() < across_whole_most, "\{said}: some never laid out")
+        let left = s.sc.most() - s.sc.drawn_now()
+        let was = s.seen()
+        let fewer = files.copy()
+        fewer.remove(3) |> ignore
+        items.set(fewer)
+        let _ = s.t.frames(60, ms=16.0)
+        let by = if gone > left { left } else { gone }
+        for k in was.keys() {
+          let from = was.get(k).unwrap_or(0.0)
+          let went = match s.cells.get(k) {
+            Some(v) => if rtl { v.rect().0 - from } else { from - v.rect().0 }
+            None => abort("\{k} is made")
+          }
+          debug_assert((went - by).abs() < 1.0, "\{said}: \{k} went \{went}, not \{by}")
+        }
+      }
+    }
+  }
+}
+
+test "a_row_slide: cut short as things are taken away and the rest named shorter, or as its viewport widens, one then named longer or shorter leaves the first in sight where it is" {
+  for rtl in [false, true] {
+    for wide in [393.0, 430.0] {
+      for at in [(3, 0), (3, 2), (10, 0), (10, 6), (10, 8), (10, 9)] {
+        let (left, i) = at
+        let items = signals::signal(a_row_slide_test_files(15))
+        let s = a_row_slide_test_strip(0, given=items, rtl~)
+        s.sc.put(1.0e6)
+        let _ = s.t.frames(4, ms=16.0)
+        for title in ["", a_row_slide_test_long, "b", a_row_slide_test_long] {
+          let mut first = left
+          for k in s.seen().keys() {
+            let j = k.to_int().unwrap_or(left)
+            if j < first {
+              first = j
+            }
+          }
+          let at = s.inset(first, end=false)
+          let now : Array[AgentAttachment] = []
+          for j in 0..<left {
+            now.push(AgentAttachment::new("\{j}", if i == j && title != "" { title } else { "File \{j}" }))
+          }
+          items.set(now)
+          let _ = s.t.frames(40, ms=16.0)
+          let said = "rtl \{rtl}, \{wide} wide, \{left} left, \{i} now \"\{title}\""
+          if title == "" {
+            s.t.resize(wide, 852.0)
+            let _ = s.t.frames(4, ms=16.0)
+          } else {
+            // (no further than the row goes)
+            debug_assert((s.inset(first, end=false) - at).abs() < 1.0 || (title == "b" && s.sc.drawn_now() >= s.sc.most()), "\{said}: \{first} at \{s.inset(first, end=false)}, was \{at}")
+          }
+          s.closed_up(said)
+        }
+      }
+    }
+  }
+}
+
+test "a_row_slide: cut short as things are taken away, one before what is in sight then named shorter and one after it longer at once leaves the first in sight where it is" {
+  for rtl in [false, true] {
+    for wide in [393.0, 430.0] {
+      for other in [a_row_slide_test_long, "A longer name of file"] {
+        let named = fn(n : Int, long : Int, title : String) -> Array[AgentAttachment] {
+          let out : Array[AgentAttachment] = []
+          for i in 0..<n {
+            out.push(AgentAttachment::new("\{i}", if i == long { title } else { "File \{i}" }))
+          }
+          out
+        }
+        // (the view wider with as many things, or as wide with fewer)
+        let items = signals::signal(named(if wide == 393.0 { 15 } else { 10 }, 1, a_row_slide_test_long))
+        let s = a_row_slide_test_strip(0, given=items, rtl~)
+        s.sc.put(1.0e6)
+        let _ = s.t.frames(4, ms=16.0)
+        s.t.resize(wide, 852.0)
+        items.set(named(10, 1, a_row_slide_test_long))
+        let _ = s.t.frames(40, ms=16.0)
+        let mut first = 10
+        for k in s.seen().keys() {
+          let i = k.to_int().unwrap_or(10)
+          if i < first {
+            first = i
+          }
+        }
+        let at = s.inset(first, end=false)
+        items.set(named(10, 9, other))
+        let _ = s.t.frames(4, ms=16.0)
+        debug_assert((s.inset(first, end=false) - at).abs() < 1.0, "rtl \{rtl}, \{wide} wide, \{other.length()} long: \{first} at \{s.inset(first, end=false)}, was \{at}")
+      }
+    }
+  }
+}
+
+test "a_row_slide: scrolled to the end or near it, one taken away at once or by its button, first or last in sight: none in sight ever jumps, and the row ends at its end" {
+  for rtl in [false, true] {
+    for back in [0.0, 60.0] {
+      for n in [8, 40] {
+        // (from the end: the last, the one before it, one just out of sight)
+        for off in [1, 2, 4] {
+          for button in [false, true] {
+            let said = "rtl \{rtl}, \{back} back, \{n - off} of \{n}\{if button { " by its button" } else { "" }}"
+            let items = signals::signal(a_row_slide_test_files(n))
+            let gone = fn(k : String) {
+              let left : Array[AgentAttachment] = []
+              for a in items.untracked() {
+                if a.key != k {
+                  left.push(a)
+                }
+              }
+              items.set(left)
+            }
+            let s = a_row_slide_test_strip(0, given=items, rtl~)
+            let t = s.t
+            t.motion_unjudged(true)
+            s.sc.put(1.0e6)
+            let _ = t.frames(4, ms=16.0)
+            s.sc.put(s.sc.drawn_now() - back)
+            let _ = t.frames(4, ms=16.0)
+            let at = fn() -> Map[String, Double] {
+              let out : Map[String, Double] = Map::new()
+              for d in t.drawn() {
+                if d.words.contains("ile ") && d.x + d.w > 0.0 && d.x < 393.0 {
+                  out.set(d.words, d.x)
+                }
+              }
+              out
+            }
+            let key = "\{n - off}"
+            let title = items.untracked()[n - off].title
+            let mut was = at()
+            debug_assert(was.length() > 0, "\{said}: none in sight")
+            t.set_frame_period(1000.0 / 240.0)
+            if button { s.slides[0].leaving(key) } else { gone(key) }
+            let mut most = 0.0
+            for i in 0..<240 {
+              // (the button's: gone from the row's things once it has shrunk away)
+              if button && i == 40 {
+                gone(key)
+              }
+              let _ = t.frame_as_host()
+              let now = at()
+              for k in now.keys() {
+                if k != title && was.get(k) is Some(x) && now.get(k) is Some(y) {
+                  let step = (y - x).abs()
+                  most = if step > most { step } else { most }
+                  debug_assert(step < 12.0, "\{said}: \{k} from \{x} to \{y} on frame \{i}")
+                }
+              }
+              was = now
+            }
+            debug_assert(most > 0.5 || off > 1, "\{said}: they close up")
+            mobile_audit::assert_idle_quiet(t)
+            s.closed_up(said)
+            t.dispose()
+          }
+        }
+      }
+    }
+  }
+}

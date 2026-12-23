@@ -75,6 +75,29 @@ check("the two releases before keep their own assets, hard-linked", () => {
     }
   }
 });
+check("--shell puts home's pictures in the release served and in its boot page, whose script still parses", () => {
+  const shots = fs.mkdtempSync(path.join(os.tmpdir(), "pg-shots-"));
+  const files = [];
+  for (const [k, l, w] of [["wall", "", 1440], ["words", "en", 1440], ["words", "zh", 390]]) for (const d of [0, 1]) {
+    const raw = Buffer.concat([Buffer.from("RIFF"), Buffer.from([k, l, w, d].join())]);
+    const h = require("crypto").createHash("sha256").update(raw).digest("hex").slice(0, 12), look = d ? "dark" : "light";
+    const f = `${k === "wall" ? "wall" : "words-" + l}-${look}-${w}.${h}.webp`;
+    fs.writeFileSync(path.join(shots, f), raw);
+    files.push({ f, k, d, w, ...(l ? { l } : {}) });
+  }
+  fs.writeFileSync(path.join(shots, "shots.json"), JSON.stringify({ bar: 80, files }));
+  execFileSync("python3", [path.join(here, "deploy.py"), "--shell", shots], { env: { ...process.env, PG_DEPLOY_ROOT: root }, encoding: "utf8" });
+  const d = path.join(root, "current"), m = JSON.parse(fs.readFileSync(path.join(d, "manifest.json"), "utf8"));
+  for (const x of files) {
+    assert.ok(fs.existsSync(path.join(d, "shell", x.f)), x.f);
+    const t = x.k === "wall" ? m.shell.wall : m.shell.words[x.l];
+    assert.strictEqual(t[x.d ? "dark" : "light"][x.w], x.f.split(".")[1]);
+  }
+  const html = fs.readFileSync(path.join(d, "index.html"), "utf8");
+  new (require("vm").Script)([...html.matchAll(/<script(?:[^>]*)>([\s\S]*?)<\/script>/g)].map(x => x[1]).filter(x => x.trim())[0]);
+  assert.ok(html.includes(m.shell.wall.light[1440]) && html.includes('class="pg-hb"'));
+  assert.strictEqual(require("zlib").gunzipSync(fs.readFileSync(path.join(d, "index.html.gz"))).toString(), html, "its .gz is of the page as it is now");
+});
 check("never recursive: release 1's own wasm is not carried into release 4", () => {
   const w1 = own(1)[0];
   assert.ok(!own(2).includes(w1) && !own(3).includes(w1));
@@ -112,6 +135,15 @@ check("the boot page sets its words in the library's Inter Variable, hashed, pre
 
 // The instant shell's palette: affect_theme.pion's pal_of over mobile_tokens' theme.pion, byte for byte.
 const bootHtml = () => fs.readFileSync(path.join(root, "releases", "v4", "index.html"), "utf8");
+check("the page has its icon and its share picture, each served beside it", () => {
+  const html = bootHtml();
+  for (const f of ["favicon.svg", "favicon.png", "apple-touch-icon.png"]) assert.ok(html.includes(`href="./${f}"`), f);
+  assert.ok(html.includes('<meta property="og:image" content="https://afk-surf.github.io/invar-component/og.png">'));
+  assert.ok(html.includes('<meta name="twitter:card" content="summary_large_image">'));
+  for (const f of ["favicon.svg", "favicon.png", "apple-touch-icon.png", "og.png"]) assert.ok(fs.statSync(path.join(root, "releases", "v4", f)).size > 0, f);
+  const og = fs.readFileSync(path.join(root, "releases", "v4", "og.png"));
+  assert.deepStrictEqual([og.readUInt32BE(16), og.readUInt32BE(20)], [1200, 630], "og.png is as big as the page says");
+});
 check("the shell's palette is AffectUI's (affect_theme.pion + mobile_tokens theme.pion)", () => {
   const html = bootHtml();
   const light = html.match(/:root,:root\.l\{([^}]*)\}/)[1];
@@ -120,35 +152,38 @@ check("the shell's palette is AffectUI's (affect_theme.pion + mobile_tokens them
   const vars = s => Object.fromEntries(s.split(";").filter(Boolean).map(kv => kv.split(":")));
   assert.deepStrictEqual(vars(light), {
     "--bg": "#F2F2F2", "--pn": "#FFFFFF", "--ed": "#E8E8E8", "--cd": "#FFFFFF", "--ce": "rgba(13,13,13,.055)", "--pv": "#F9F9F9",
-    "--hv": "#E7E7E7", "--mt": "#F2F2F2", "--ik": "#0D0D0D", "--i2": "#6B6B6B", "--i3": "#A3A3A3", "--ac": "#0285FF", "color-scheme": "light",
+    "--sf": "#FFFFFF", "--hv": "#E4E4E4", "--mt": "#F2F2F2", "--ik": "#0D0D0D", "--i2": "#6B6B6B", "--i3": "#A3A3A3", "--ac": "#0E87FF", "color-scheme": "light",
   });
   const want = {
     "--bg": "#0F0F0F", "--pn": "#1A1A1A", "--ed": "#262626", "--cd": "#212121", "--ce": "rgba(255,255,255,.07)", "--pv": "#2C2C2E",
-    "--hv": "#363638", "--mt": "#262626", "--ik": "#F5F5F5", "--i2": "#9C9C9C", "--i3": "#5E5E5E", "--ac": "#3D9BFF", "color-scheme": "dark",
+    "--sf": "#181818", "--hv": "#222222", "--mt": "#262626", "--ik": "#F5F5F5", "--i2": "#BABABA", "--i3": "#808080", "--ac": "#4EA1FF", "color-scheme": "dark",
   };
   assert.deepStrictEqual(vars(dark), want);
   assert.deepStrictEqual(vars(media), want);
   for (const old of ["#F2F2F7", "#090A0E", "#111217", "#17181E", "#007AFF", "#0A84FF"]) assert.ok(!html.includes(old), "no old " + old);
   assert.ok(html.includes('<meta name="theme-color" content="#F2F2F2">'));
   assert.ok(!/pg-ni on/.test(html), "no Library highlight written in: the route says it");
-  assert.ok(html.includes('data-r="desktop">Desktop<em>137</em>'));
+  assert.ok(html.includes('data-r="desktop">Desktop<em>143</em>'));
   assert.ok(html.includes('<div class="pg-ns pg-style">Style</div>'), "Style row tagged for desktop/create hide");
   assert.ok(html.includes('<span class="pg-pl pg-style" style="width:94px"></span><span class="pg-pl" style="width:32px"></span></header>'), "topbar Style pill tagged for desktop/create hide and followed by GitHub button");
-  assert.ok(html.includes(':root[data-route="styles"] .pg-style,:root[data-route="create"] .pg-style{display:none}'), "Product Styles and create routes hide Style controls");
-  assert.ok(html.includes('<nav class="pg-nv"><div class="pg-ni" data-r="lib">Library</div><div class="pg-ni" data-r="saved">Saved</div><div class="pg-ni" data-r="styles">Product Styles<em>21</em></div><div class="pg-ni" data-r="create">Create</div></nav>'), "sidebar nav has exactly Library, Saved, Product Styles, Create");
+  assert.ok(html.includes(':root[data-route="styles"] .pg-style,:root[data-route="colors"] .pg-style,:root[data-route="create"] .pg-style{display:none}'), "Product Styles, Colors and create routes hide Style controls");
+  assert.ok(html.includes('<nav class="pg-nv"><div class="pg-ni" data-r="lib">Library</div><div class="pg-ni" data-r="saved">Saved</div><div class="pg-ni" data-r="styles">Product Styles<em>21</em></div><div class="pg-ni" data-r="colors">Colors<em>17</em></div><div class="pg-ni" data-r="create">Create</div></nav>'), "sidebar nav has exactly Library, Saved, Product Styles, Colors, Create");
   assert.ok(!html.includes('data-r="cases"') && !html.includes('>Cases<'), "no removed Cases in instant shell");
   assert.ok(!html.includes("Mobile Preview") && !html.includes("Desktop Preview"), "no removed Mobile Preview or Desktop Preview in instant shell");
   assert.ok(html.includes(':root[data-route="styles"] .pg-ni[data-r="styles"]'), "Product Styles's row lit on its route");
+  assert.ok(html.includes(':root[data-route="colors"] .pg-ni[data-r="colors"]'), "Colors's row lit on its route");
 });
 check("the palette's values are the ones the Pion sources hold", () => {
   const src = fs.readFileSync(path.join(here, "src", "affect_theme.pion"), "utf8");
-  // (mobile_tokens lives in this repository; INVAR_MOBILE_ROOT may still override the root path)
-  const mobile = process.env.INVAR_MOBILE_ROOT || path.resolve(here, "../..");
-  const tok = fs.readFileSync(path.join(mobile, "packages", "mobile_tokens", "src", "theme.pion"), "utf8");
   for (const v of ["0x262626FFL", "0xFFFFFF12L", "0xE8E8E8FFL", "0x0D0D0D0EL"]) assert.ok(src.includes(v), v);
-  for (const v of ["0xF2F2F2FFL", "0xF9F9F9FFL", "0xE7E7E7FFL", "0x0D0D0DFFL", "0x6B6B6BFFL", "0xA3A3A3FFL", "0x0285FFFFL",
-    "0x0F0F0FFFL", "0x1A1A1AFFL", "0x212121FFL", "0x2C2C2EFFL", "0x363638FFL", "0xF5F5F5FFL", "0x9C9C9CFFL", "0x5E5E5EFFL", "0x3D9BFFFFL"]) {
-    assert.ok(tok.includes(v), "theme.pion " + v);
+  // (mobile_tokens says its colours in OKLCH: boot_palette_test.pion holds each of these against the theme it works out)
+  const held = fs.readFileSync(path.join(here, "src", "boot_palette_test.pion"), "utf8");
+  const css = bootHtml();
+  for (const look of [css.match(/:root,:root\.l\{([^}]*)\}/)[1], css.match(/:root\.d\{([^}]*)\}/)[1]]) {
+    for (const name of ["bg", "pv", "sf", "hv", "ik", "i2", "i3", "ac"]) {
+      const v = look.match(new RegExp("--" + name + ":#([0-9A-F]{6})"))[1];
+      assert.ok(held.includes("0x" + v + "FFL"), "boot_palette_test.pion " + name + " " + v);
+    }
   }
 });
 
@@ -168,10 +203,10 @@ function boot({ saved, search = "", hash = "", language = "en-US" }) {
     localStorage: { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, v) },
     navigator: { language },
     performance: { now: () => 0 }, WebAssembly: {}, URL, URLSearchParams, CustomEvent: class {},
-    fetch: () => new Promise(() => {}), setTimeout: () => 0, clearTimeout() {}, dispatchEvent() {}, addEventListener() {},
+    fetch: () => new Promise(() => {}), imported: () => new Promise(() => {}), setTimeout: () => 0, clearTimeout() {}, dispatchEvent() {}, addEventListener() {},
   };
   sandbox.window = sandbox;
-  new (require("vm").Script)(script, { importModuleDynamically: () => new Promise(() => {}) }).runInNewContext(sandbox);
+  new (require("vm").Script)(script.replace(/\bimport\(/g, "imported(")).runInNewContext(sandbox);
   return { de, color: meta.getAttribute("content") };
 }
 check("boot: [key, line] pairs dark, sidebar folded, Chinese", () => {
@@ -181,8 +216,8 @@ check("boot: [key, line] pairs dark, sidebar folded, Chinese", () => {
   assert.strictEqual(b.color, "#0F0F0F");
   assert.strictEqual(b.de.dataset.side, "0");
   assert.strictEqual(b.de.dataset.lang, "zh");
-  assert.strictEqual(b.de.dataset.route, "lib");
-  assert.strictEqual(b.de.dataset.page, "lib");
+  assert.strictEqual(b.de.dataset.route, "home");
+  assert.strictEqual(b.de.dataset.page, "other");
 });
 check("boot: light, an old pg zh 1 over the browser's, #/desktop", () => {
   const b = boot({ saved: [["pg dark", "pg dark 0"], ["pg zh", "pg zh 1"]], hash: "#/desktop", language: "de-DE" });
@@ -220,10 +255,64 @@ check("boot: ?pg= and ?dark= over localStorage", () => {
 });
 check("boot: routes", () => {
   const r = h => boot({ hash: h }).de.dataset.route;
-  assert.deepStrictEqual(["", "#", "#/", "#/desktop", "#/desktop/window", "#/create", "#/design-system", "#/saved", "#/device", "#/desktop-preview", "#/desktop-preview/", "#/styles", "#/styles/linear", "#/cases", "#/cases/roadmap", "#/cases/ios", "#/components/avatar"].map(r),
-    ["lib", "lib", "lib", "desktop", "desktop", "create", "lib", "saved", "lib", "lib", "lib", "styles", "styles", "lib", "lib", "lib", "detail"]);
+  assert.deepStrictEqual(["", "#", "#/", "#/desktop", "#/desktop/window", "#/create", "#/design-system", "#/saved", "#/device", "#/desktop-preview", "#/desktop-preview/", "#/styles", "#/styles/linear", "#/colors", "#/colors/", "#/cases", "#/cases/roadmap", "#/cases/ios", "#/components/avatar", "#/components"].map(r),
+    ["home", "home", "home", "desktop", "desktop", "create", "lib", "saved", "lib", "lib", "lib", "styles", "styles", "colors", "colors", "lib", "lib", "lib", "detail", "lib"]);
+});
+
+// What the boot script asks for, in order, on a window `innerWidth` wide: its pictures (`img`), and the program's scripts.
+function asked({ hash = "", innerWidth = 1440 }) {
+  const script = [...fs.readFileSync(path.join(root, "current", "index.html"), "utf8").matchAll(/<script(?:[^>]*)>([\s\S]*?)<\/script>/g)].map(m => m[1]).filter(s => s.trim())[0];
+  const seen = [], images = [], timers = [];
+  const de = { className: "", style: { setProperty() {} }, dataset: {} };
+  class Image {
+    constructor() { this.on = {}; images.push(this); }
+    set src(u) { seen.push("img"); }
+    addEventListener(k, f) { this.on[k] = f; }
+    decode() { return new Promise(() => {}); }
+  }
+  const sandbox = {
+    document: {
+      readyState: "loading", documentElement: de, head: { appendChild(l) { if (/preload$/.test(l.rel || "")) seen.push(l.rel); } },
+      addEventListener() {}, createElement: () => ({ remove() {} }), querySelector: () => null, getElementById: () => null,
+    },
+    location: { search: "", hash, href: "https://example.com/" + hash }, localStorage: { getItem: () => null, setItem() {} },
+    navigator: { language: "en-US" }, performance: { now: () => 0 }, WebAssembly: {}, URL, URLSearchParams, CustomEvent: class {},
+    fetch: () => new Promise(() => {}), imported: () => new Promise(() => {}), setTimeout: (f, ms) => { timers.push([f, ms]); return 0; }, clearTimeout() {}, dispatchEvent() {}, addEventListener() {},
+    innerWidth, innerHeight: 900, Image,
+  };
+  sandbox.window = sandbox;
+  new (require("vm").Script)(script.replace(/\bimport\(/g, "imported(")).runInNewContext(sandbox);
+  return { seen, images, timers };
+}
+const turned = () => new Promise(a => setImmediate(a));
+const scriptsOf = b => b.seen.filter(x => x !== "img").length;
+const later = async (name, fn) => { try { await fn(); console.log("PASS", name); } catch (e) { failed++; console.log("FAIL", name, "\n ", e.stack || e); } };
+(async () => {
+await later("boot: home's pictures are asked for first, the program's scripts once they are in, or have failed", async () => {
+  const b = asked({});
+  await turned();
+  assert.ok(b.images.length > 0, "home has pictures");
+  assert.strictEqual(scriptsOf(b), 0, "no script beside the pictures: " + b.seen);
+  b.images.forEach((i, k) => i.on[k ? "load" : "error"]());
+  await turned();
+  assert.strictEqual(scriptsOf(b), 3, "all three behind them: " + b.seen);
+});
+await later("boot: pictures that never come hold the scripts back 900 ms, no longer", async () => {
+  const b = asked({});
+  await turned();
+  const t = b.timers.filter(([, ms]) => ms === 900);
+  assert.strictEqual(t.length, 1);
+  t[0][0]();
+  await turned();
+  assert.strictEqual(scriptsOf(b), 3);
+});
+await later("boot: a page without home's pictures asks for the scripts at once", async () => {
+  const b = asked({ hash: "#/components" });
+  assert.strictEqual(b.images.length, 0);
+  assert.strictEqual(scriptsOf(b), 3);
 });
 
 fs.rmSync(root, { recursive: true, force: true });
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);
+})();

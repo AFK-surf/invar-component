@@ -3,8 +3,9 @@
 ///| `base_layer_stacked`), so nothing laid after the trigger is drawn over it; the trigger's look (its suite, material,
 ///| platform, type scale and direction) carried into it, let go with the trigger.
 ///|
-///| The card is made once, with its trigger, and laid out then at its size: opening and closing it lays nothing out
-///| (`laid == 0`). It comes out of the trigger's edge (`Pivot::FromBeside`) from `dropdown_from_scale` as it fades in,
+///| The card and its layer are made the first time it opens, never with its trigger (a page of a hundred pickers makes
+///| none of their lists), and kept: that frame lays the card out at its size, no other of its way does, nor opening and
+///| closing it again (`laid == 0`). It comes out of the trigger's edge (`Pivot::FromBeside`) from `dropdown_from_scale` as it fades in,
 ///| on the `Medium` tempo, and goes back the same way on its quicker exit (`exit_share`), from wherever it is drawn when
 ///| it is turned (reopened on its way out, it grows on from there). With motion reduced it only fades.
 ///|
@@ -28,11 +29,15 @@ import "signals"
 import "ui"
 import "view"
 
-///| An open card's parts: the layer over the window, the card, the way it comes and goes on (`0` gone, `1` there).
+///| A dropdown's parts: its card once it is made (`Dropdown::card`), the way it comes and goes on (`0` gone, `1` there).
 pub struct Dropdown {
-  pub layer : view::View
-  pub card : view::View
+  made : signals::Ref[Option[view::View]]
   pub way : motion::NodeWay
+}
+
+///| Its card; none until it first opens.
+pub fn Dropdown::card(self : Dropdown) -> Option[view::View] {
+  self.made.v
 }
 
 ///| How opaque the card is drawn at `k` of its way: the fade leads the grow (`dropdown_fade_share`).
@@ -50,17 +55,6 @@ pub fn dropdown_scale_at(k : Double, reduced : Bool) -> Double {
   }
 }
 
-///| `layer`'s subtree drawn as `anchor`'s is: its theme, icon style, material, platform, type scale and direction,
-///| followed.
-fn m_dropdown_mirror(layer : view::View, anchor : view::View) -> Unit {
-  base_mirror_dir(layer, anchor)
-  desktop_tokens::theme_ctx.provide_by(layer, fn() { desktop_tokens::theme(anchor) })
-  desktop_tokens::provide_icons_of(layer, anchor)
-  desktop_tokens::provide_material(layer, fn() { desktop_tokens::material(anchor) })
-  desktop_tokens::platform_ctx.provide_by(layer, fn() { desktop_tokens::platform(anchor) })
-  desktop_tokens::type_scale_ctx.provide_by(layer, fn() { desktop_tokens::type_scale_ctx.get(anchor) })
-}
-
 ///| The card's ground drawn from its height as it was to its height as it is laid out, on `tall` (the height drawn).
 fn m_dropdown_resized(card : view::View, tall : motion::NodeWay, laid_h : signals::Ref[Double]) -> view::GroundShape {
   let h = laid_h.v
@@ -76,13 +70,13 @@ fn m_dropdown_resized(card : view::View, tall : motion::NodeWay, laid_h : signal
 }
 
 ///| A dropdown card beside `anchor` (its trigger) on `side`, lined up `along` it, `dropdown_gap` off it, kept
-///| `dropdown_edge` clear of the window, open while `open` says so (followed); `dismiss` asked to close it (a press
+///| `dropdown_edge` clear of the window (and never wider than leaves it so), open while `open` says so (followed); `dismiss` asked to close it (a press
 ///| outside, `Escape`). Read out as `role` called `label`. At least `min_w` wide (`Anchor`: as wide as its trigger at the
 ///| least), at most `max_w` (`fit_anchor`: as wide as its trigger exactly, `min_w` at the least); what it holds `pad` in
 ///| from its sides, top and foot (`sides`: from its sides alone, where what it holds stands in by its own margin so a rule
 ///| in it runs from side to side). `focus_back`: what the keys go back to as it closes (the trigger where none is said:
-///| say it where the trigger is no target of its own, a field's box holding its button). `focus`: what takes the keys as it opens (the card
-///| itself where none is said); `on_key`: what the card does with a key while it is open. `body` puts what it holds in
+///| say it where the trigger is no target of its own, a field's box holding its button). `takes`: which of what it holds takes the keys as it opens, the first
+///| said so (the card itself where none is said); `on_key`: what the card does with a key while it is open. `body` puts what it holds in
 ///| it. `radius`: the card's corners (moved by the suite's style); `widen`: how much wider than its trigger it is at the
 ///| least. `instant`: no way in or out (a select's list, Radix's and the system's): whole and opaque on the frame it
 ///| opens, gone on the frame it closes.
@@ -90,7 +84,7 @@ pub fn dropdown(
   anchor : view::View,
   open~ : () -> Bool,
   dismiss~ : () -> Unit,
-  label~ : String,
+  label~ : () -> String,
   role~ : view::Role = view::Role::Listbox,
   side~ : view::Side = view::Side::Bottom,
   along~ : view::Along = view::Along::Start,
@@ -105,27 +99,34 @@ pub fn dropdown(
   instant~ : Bool = false,
   widen~ : () -> Double = fn() { 0.0 },
   aligned? : () -> Option[(Double, Double)],
-  focus? : () -> view::View,
+  realign? : () -> Unit,
+  takes? : (view::Said) -> Bool,
   focus_back? : () -> view::View,
   on_key? : (view::Key) -> Bool,
   body~ : (view::View) -> Unit,
 ) -> Dropdown {
   let held_card : signals::Ref[Option[view::View]] = ui::ref_new(None)
-  let held_way : signals::Ref[Option[motion::NodeWay]] = ui::ref_new(None)
   // (the card's layer in its window's stack of overlays: what `Escape` is handed to)
   let held_overlay : signals::Ref[Option[headless::Overlay]] = ui::ref_new(None)
-  let layer = anchor.tree.root().box(fn(layer : view::View) -> Unit {
-    let _ = base_layer_stacked(layer.over(view::Live::Is(true))).points(view::Live::Is(false))
-    m_dropdown_mirror(layer, anchor)
-    let _ = layer.lives_with(anchor)
+  let from_open = signals::untracked(open)
+  let way = motion::NodeWay::new(if from_open { 1.0 } else { 0.0 })
+  let make = fn() { overlay_layer(anchor, fn(layer : view::View) -> Unit {
     // (modal, taking presses, read out and closed by `Escape` while open; from the first frame of its way out none of
     // it: what is under it takes the presses and the keys again)
-    let _ = base_overlay_modal(layer, open, on_dismiss=dismiss, raises=false, stack=held_overlay)
+    let _ = base_overlay_modal(layer, open, on_dismiss=dismiss, raises=false, stack=held_overlay, focuses=false)
     // (a press anywhere outside the card closes it and reaches nothing under it)
+    // (where its caller puts it goes by the window and its trigger: worked out anew once either is laid out otherwise)
+    if realign is Some(again) {
+      let told = fn(_x : Double, _y : Double, _w : Double, _h : Double) { if signals::untracked(open) { again() } }
+      let _ = layer.owns(layer.on_layout(told))
+      let _ = layer.owns(anchor.on_layout(told))
+      // (and as the reading turns, though neither moves)
+      layer.reacts(fn() { start_side(anchor) }, fn(_start : Double) -> Unit { if signals::untracked(open) { again() } }, at_start=false)
+    }
     let _ = layer.box(fn(catch : view::View) -> Unit {
       let _ = catch
       .over(view::Live::Is(true))
-      .says(view::Live::Is(Some(view::said(view::Role::Button, label="Dismiss"))))
+      .says(view::Live::By(fn() { Some(view::said(view::Role::Button, label=words_here(catch).common.dismiss)) }))
       // (an arrow over it, as over all of a desktop's window but a link: what lies under it is no link)
       .cursor(view::Live::Is(Some(pressable_cursor(false, true))))
       .on_press(dismiss)
@@ -135,6 +136,12 @@ pub fn dropdown(
       let w_anchor = fn() -> Double {
         let (_, _, w, _) = anchor.placed_window_now()
         w
+      }
+      // (never wider than the window with `dropdown_edge` clear on either side: a narrow window's card says less across,
+      // none of it past the window's side)
+      let within = fn(w : Double) -> Double {
+        let room = card.window_w() - 2.0 * desktop_tokens::dropdown_edge
+        if room > 0.0 && w > room { room } else { w }
       }
       let _ = card.over(view::Live::Is(true))
       let _ = match aligned {
@@ -155,51 +162,38 @@ pub fn dropdown(
             None => (0.0, 0.0)
           }
         }))
-        None => card.beside(anchor.id(), side~, along~, offset=desktop_tokens::dropdown_gap, padding=desktop_tokens::dropdown_edge, holds_side=resizes)
+        None => {
+          // (on its way out it stays where it stands, however its trigger moves then)
+          let piece = float_stays(card, fn() { !open() && way.goes(card) })
+          card
+          .beside(anchor.id(), side~, along~, offset=desktop_tokens::dropdown_gap, padding=desktop_tokens::dropdown_edge, holds_side=resizes, piece~)
+        }
       }
       // (placed afresh as its trigger moves, open or closed: on its own side where it has the room there, never on one a
-      // place long gone chose (made with its trigger, it is placed while closed too, its trigger maybe low on a page
-      // still settling). Only a card that follows what it holds growing or shrinking (`resizes`) keeps the side it is on
+      // place long gone chose (kept once made, it is placed while closed too, its trigger maybe low on a page still
+      // settling). Only a card that follows what it holds growing or shrinking (`resizes`) keeps the side it is on
       // while it has the room there, so a list filtered never flips it across its trigger.)
       let _ = card
       .min_width(view::Live::By(fn() {
         let _ = anchor.laid_size_told()
         let wa = if anchor_wide || fit_anchor { w_anchor() + widen() } else { 0.0 }
-        Some(if wa > min_w { wa } else { min_w })
+        Some(within(if wa > min_w { wa } else { min_w }))
       }))
       .max_width(view::Live::By(fn() {
         if fit_anchor {
           // (as wide as its trigger, `min_w` at the least: what it holds cut at its end, never widening it)
           let _ = anchor.laid_size_told()
           let wa = w_anchor() + widen()
-          Some(if wa > min_w { wa } else { min_w })
+          Some(within(if wa > min_w { wa } else { min_w }))
         } else {
-          Some(max_w)
+          Some(within(max_w))
         }
       }))
       .padding(view::Live::Is((sides.unwrap_or(pad), pad, sides.unwrap_or(pad), pad)))
-      .says(view::Live::Is(Some(view::said(role, label~))))
+      .says(view::Live::By(fn() { Some(view::said(role, label=label())) }))
       // (said once: whether it takes the focus is its layer's (taking no press while closed), never toggled with it, as a
       // toggle lays out what it holds again)
       .focusable(view::Live::Is(true), keys=0, tab=false)
-      // (its way: `Medium` in, its quicker exit out, from wherever it is drawn; a fade alone with motion reduced)
-      let way = if instant {
-        // (no way: put where it is, open or closed, on the frame it changes)
-        let w = motion::NodeWay::new(if signals::untracked(open) { 1.0 } else { 0.0 })
-        card.reacts(open, fn(on : Bool) -> Unit { w.put(if on { 1.0 } else { 0.0 }) }, at_start=false)
-        w
-      } else {
-        desktop_tokens::way_on(
-          card,
-          open,
-          spec=desktop_tokens::m_dropdown_in(),
-          back=desktop_tokens::m_dropdown_out(),
-          reach=(1.0 - desktop_tokens::dropdown_from_scale) * max_w,
-          tint=1.0,
-          reduced_fade_ms=desktop_tokens::dropdown_reduced_fade_ms,
-        )
-      }
-      held_way.v = Some(way)
       // (whether it only fades: as motion was when it last set out, the way's own judgement, so its size and its fade
       // never disagree on a frame)
       let faded = signals::signal(signals::untracked(ui::reduced_motion))
@@ -226,59 +220,54 @@ pub fn dropdown(
       .clips(view::Live::Is(true))
       .scale(view::Live::By(fn() { if instant { 1.0 } else { dropdown_scale_at(way.shown(card), faded.get()) } }), about~)
       .group_alpha(view::Live::By(fn() { m_dropdown_alpha(way.shown(card)) }))
-      match on_key {
-        // (asked before what holds the focus in it: a search field's caret takes no ↑ / ↓ / `Enter` / `Escape` of its.
-        // `Escape` handed to the window's stack of overlays, never taken here: it closes the topmost open layer, a
-        // popover or a menu opened over the card before the card)
-        Some(f) => {
-          let _ = card.on_key_first(fn(k : view::Key) -> Bool {
-            if !signals::untracked(open) {
-              false
-            } else if k.code == ui::key_escape && k.mods == 0 {
-              match held_overlay.v {
-                Some(o) => o.escape()
-                None => false
-              }
-            } else {
-              f(k)
-            }
-          })
+      // (asked before what holds the focus in it: a search field's caret takes no ↑ / ↓ / `Enter` / `Escape` of its.
+      // `Escape` handed to the window's stack of overlays, never taken here: it closes the topmost open layer, a popover
+      // or a menu opened over the card before the card)
+      let _ = card.on_key_first(fn(k : view::Key) -> Bool {
+        if !signals::untracked(open) {
+          return false
         }
-        None => ()
-      }
+        // (a card a pointer opened shows no ring; once a key is used in it, its trigger does as it closes. `Escape`
+        // alone is none, as in every overlay)
+        if k.code != ui::key_escape {
+          pressable_key_used(card)
+        }
+        match on_key {
+          None => false
+          Some(_) if k.code == ui::key_escape && k.mods == 0 =>
+          match held_overlay.v {
+            Some(o) => o.escape()
+            None => false
+          }
+          Some(f) => f(k)
+        }
+      })
       body(card)
     })
-    // (the keys to what the card gives them to as it opens, back to the trigger as it closes where they were in it)
-    layer.reacts(open, fn(on : Bool) -> Unit {
-      match held_card.v {
-        Some(card) =>
-        if on {
-          // (once the change that opened it is committed whole: what it gives the keys to may be made able to take
-          // them by that change, a month's day turned to)
-          let _ = layer.at_moment(layer.cause_at(), fn() {
-            if signals::untracked(open) {
-              let to = match focus {
-                Some(f) => f()
-                None => card
-              }
-              let _ = to.ask_focus(visible=true)
-            }
-          }, later=true)
-        } else {
-          // (a press outside it is taken by the layer, so nothing else took the keys meanwhile: back to what opened it,
-          // the trigger unless said)
-          let back = match focus_back {
-            Some(f) => f()
-            None => anchor
-          }
-          let _ = back.ask_focus(visible=true)
-        }
-        None => ()
+    // (said once what it holds is made; back to its trigger whatever had the keys as it opened)
+    let _ = match (takes, held_card.v) {
+      (None, Some(card)) => layer.focus_opens(card, active=open)
+      _ => layer.focus_opens_first(takes?=takes, active=open).focusable(view::Live::By(open), keys=0, tab=false)
+    }
+    let _ = layer.opened_by(view::Opener::ByNode(match focus_back { Some(f) => f().id(), None => anchor.id() }))
+  }) }
+  // (made the first time it opens, kept from then on; then its way: `Medium` in, its quicker exit out, from wherever it
+  // is drawn; a fade alone with motion reduced. `instant`: no way, put where it is, open or closed, on the frame it
+  // changes. Followed from here, not from the card: what opens it and follows `open` after this reads the way as it goes
+  // now, when it ends too)
+  anchor.reacts(open, fn(on : Bool) -> Unit {
+    if on && held_card.v is None {
+      make()
+    }
+    if held_card.v is Some(card) {
+      let to = if on { 1.0 } else { 0.0 }
+      if instant {
+        way.put(to)
+      } else if way.target() != to {
+        let spec = if on { desktop_tokens::m_dropdown_in() } else { desktop_tokens::m_dropdown_out() }
+        desktop_tokens::go_way(way, card, to, spec, reach=(1.0 - desktop_tokens::dropdown_from_scale) * max_w, tint=1.0, reduced_fade_ms=desktop_tokens::dropdown_reduced_fade_ms)
       }
-    }, at_start=false)
+    }
   })
-  match (held_card.v, held_way.v) {
-    (Some(card), Some(way)) => Dropdown::{ layer, card, way }
-    _ => abort("dropdown: its card was not made")
-  }
+  Dropdown::{ made: held_card, way }
 }

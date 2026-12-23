@@ -76,11 +76,26 @@ pub fn avatar_tint_of(name : String) -> AvatarTint {
   AvatarTint::Hue(h % desktop_tokens::avatar_hue_count)
 }
 
-///| The disc's ground under `tint`.
-fn avatar_ground(th : desktop_tokens::Theme, tint : AvatarTint) -> Int64 {
+///| The tint of each of `names` standing side by side: its own (`avatar_tint_of`), the next hue of the ring where that is
+///| the one before it, so no two next to each other are one colour.
+pub fn avatar_tints_of(names : Array[String]) -> Array[AvatarTint] {
+  let out : Array[AvatarTint] = []
+  for i, name in names {
+    let own = avatar_tint_of(name)
+    out.push(match own {
+      Hue(n) if i > 0 && out[i - 1] == own => AvatarTint::Hue((n + 1) % desktop_tokens::avatar_hue_count)
+      _ => own
+    })
+  }
+  out
+}
+
+///| The disc's ground under `tint` standing on `under`: the neutral one the pill grey, its step darker on a well or on a
+///| pill's own grey (a chosen row's), so a disc is never lost in its row.
+fn avatar_ground(th : desktop_tokens::Theme, tint : AvatarTint, under : Int64) -> Int64 {
   match tint {
-    Accent => th.accent
-    Neutral => th.pill
+    Accent => th.chosen
+    Neutral => if under == th.well || under == th.pill { th.pill_on_well } else if under == th.pill_on_well { desktop_tokens::fill_step(th, under) } else { th.pill }
     Hue(n) => desktop_tokens::avatar_hue(th, n)
   }
 }
@@ -89,15 +104,15 @@ fn avatar_ground(th : desktop_tokens::Theme, tint : AvatarTint) -> Int64 {
 ///| (`desktop_tokens::ink_on_color`: a hue's own, never the accent's ink borrowed for it); on a dashed disc (no one's
 ///| yet) the secondary grey, on what the disc stands on.
 fn avatar_ink(th : desktop_tokens::Theme, tint : AvatarTint, dashed~ : Bool = false) -> Int64 {
-  if dashed || tint == AvatarTint::Neutral { th.ink2 } else { desktop_tokens::ink_on_color(avatar_ground(th, tint)) }
+  if dashed || tint == AvatarTint::Neutral { th.ink2 } else { desktop_tokens::ink_on_color(avatar_ground(th, tint, th.canvas)) }
 }
 
 ///| The colour of a presence dot.
 pub fn avatar_presence_ink(th : desktop_tokens::Theme, p : AvatarPresence) -> Int64 {
   match p {
-    Online => th.positive
-    Away => th.warning
-    Busy => th.danger
+    Online => th.positive_mark
+    Away => th.warning_mark
+    Busy => th.danger_mark
     Offline => th.ink3
   }
 }
@@ -127,8 +142,9 @@ pub fn avatar_presence_cut(d : Double) -> (Double, Double, Double, Double, Doubl
   (at, at, w, w, w / 2.0)
 }
 
-///| An avatar of `content` (followed), `size` across, on `tint`; `badge` (followed) sits on its round at the top-right,
-///| ringed `2pt` in `ring_by` (what is under the avatar: the canvas unless said). Laid out as a disc that takes no press.
+///| An avatar of `content` (followed), `size` across, on `tint` (`tint_by`, followed: one that turns with the name it
+///| stands for); `badge` (followed) sits on its round at the top-right,
+///| ringed `2pt` in `ring_by` (what is under the avatar, `surface_fill_here`, unless said). Laid out as a disc that takes no press.
 ///| `whole`: initials shown whole at every size, `S` too (a count standing for people: `AvatarStack`'s `+N`); two letters
 ///| on the compact `Xxs` and `Xs18`. `shape`: a disc (the default) or a rounded square (`AvatarShape::Rounded`, Slack's),
 ///| a colour of its corner alone. `presence` (followed): a dot in its foot's trailing corner, the disc cut away round it
@@ -140,6 +156,7 @@ pub fn Avatar(
   content~ : () -> AvatarContent,
   size~ : AvatarSize = AvatarSize::M,
   tint~ : AvatarTint = AvatarTint::Accent,
+  tint_by? : () -> AvatarTint,
   badge~ : () -> BadgeKind = fn() { NoBadge },
   ring_by? : () -> Int64,
   whole~ : Bool = false,
@@ -148,6 +165,7 @@ pub fn Avatar(
   dashed~ : Bool = false,
 ) -> view::View {
   let d = size.d()
+  let hue = tint_by.unwrap_or(fn() { tint })
   parent.box(fn(a : view::View) -> Unit {
     let _ = a.fixed(d, d).shrink(view::Live::Is(0.0)).points(view::Live::Is(false))
     // (with a presence dot, the disc stands in a box of its own that cuts it away round the dot: the dot itself, laid
@@ -160,7 +178,14 @@ pub fn Avatar(
           let _ = cut
           .fixed(d, d)
           .points(view::Live::Is(false))
-          .clip_out(view::Live::By(fn() { if p() is Some(_) { Some(avatar_presence_cut(d)) } else { None } }))
+          .clip_out(view::Live::By(fn() {
+            if p() is Some(_) {
+              let (x, y, w, h, r) = avatar_presence_cut(d)
+              Some((span_from_start(cut, x, w, d), y, w, h, r))
+            } else {
+              None
+            }
+          }))
         })
         h
       }
@@ -179,7 +204,7 @@ pub fn Avatar(
       .center()
       .ground(view::Live::By(fn() {
         let th = desktop_tokens::theme(disc)
-        if dashed { desktop_tokens::with_alpha(th.canvas, 0.0) } else { avatar_ground(th, tint) }
+        if dashed { desktop_tokens::with_alpha(th.canvas, 0.0) } else { avatar_ground(th, hue(), surface_fill_here(disc)) }
       }))
       // (a picture fills the disc over its ground, which stands in until it is decoded; asked for at `3×`)
       .image(view::Live::By(fn() {
@@ -194,22 +219,18 @@ pub fn Avatar(
         .edge_dashed(view::Live::Is(true))
       }
       disc.show(fn() { content() is Initials(_) }, fn(i : view::View) -> Unit {
-        let _ = Label(i, text=fn() { match content() { Initials(s) => avatar_initials_at(s, size, whole~); _ => "" } }, style=desktop_tokens::avatar_initials_style(d), weight=desktop_tokens::avatar_initials_weight_at(d), ink_by=fn() { avatar_ink(desktop_tokens::theme(i), tint, dashed~) }, role=desktop_tokens::TextRole::AvatarInitials).words_trim(
+        let _ = Label(i, text=fn() { match content() { Initials(s) => avatar_initials_at(s, size, whole~); _ => "" } }, style=desktop_tokens::avatar_initials_style(d), weight=desktop_tokens::avatar_initials_weight_at(d), ink_by=fn() { avatar_ink(desktop_tokens::theme(i), hue(), dashed~) }, role=desktop_tokens::TextRole::AvatarInitials).words_trim(
           view::Live::Is(true),
         )
       }, at_once=true, contents=true)
       // (a glyph made again as its name changes: its outlines are the name's)
       disc.pick(fn() { match content() { Glyph(n) => n; _ => "" } }, fn(g : view::View, name : String) -> Unit {
         if name != "" {
-          let _ = Glyph(g, name~, size=desktop_tokens::avatar_glyph(d), ink_by=fn() { avatar_ink(desktop_tokens::theme(g), tint, dashed~) }, optical=.Auto)
+          let _ = Glyph(g, name~, size=desktop_tokens::avatar_glyph(d), ink_by=fn() { avatar_ink(desktop_tokens::theme(g), hue(), dashed~) }, optical=.Auto)
         }
       }, at_once=true, contents=true)
     })
-    let ring = match ring_by {
-      Some(f) => f
-      None => fn() { desktop_tokens::theme(a).canvas }
-    }
-    badge_corner(a, kind=badge, box=d, ring_by=ring, out=desktop_tokens::avatar_badge_out(d))
+    badge_corner(a, kind=badge, box=d, ring_by=ring_by.unwrap_or(fn() { surface_fill_here(a) }), out=desktop_tokens::avatar_badge_out(d))
     match presence {
       Some(p) => {
         // (the dot in the cut's middle, seen while there is a presence to show, in its colour: drawn again, never laid
@@ -220,7 +241,7 @@ pub fn Avatar(
           let ring = desktop_tokens::avatar_presence_ring
           let _ = dot
           .over(view::Live::Is(true))
-          .over_at(view::Live::Is((Some(x + ring), Some(y + ring), None, None)))
+          .over_logical(view::Live::Is((Some(y + ring), None, None, Some(x + ring))))
           .fixed(dd, dd)
           .points(view::Live::Is(false))
           .radius(view::Live::Is(dd / 2.0))

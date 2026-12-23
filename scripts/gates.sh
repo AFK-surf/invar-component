@@ -3,16 +3,17 @@
 #
 # usage: bash scripts/gates.sh [--commits BASE] [--native-only] [--scope all|desktop|mobile|playground] [--changed-from BASE] [--print-scope]
 #   --commits BASE       also look over the commits since BASE (scripts/check_hygiene.py --commits).
-#   --native-only        only what depends on the machine: the native checks and the tests. A second CI platform runs
-#                        this, the format, wasm32 and script gates being the same on every machine.
+#   --native-only        only what the full run on Linux leaves out: the native checks and the playground's own tests. The
+#                        macOS job runs this, so that each test runs in CI once.
 #   --scope SCOPE        limit compiler checks/tests to all (default), desktop, mobile, or playground; all Python
 #                        static gates and selftests always run in full (non-native-only mode).
 #   --changed-from BASE  derive the minimal safe scope from `git diff --name-only --no-renames BASE...HEAD` (fail-open to all).
 #   --print-scope        print the resolved scope and exit 0 (useful for testing scope derivation).
 #
-# Note: packages/playground native unit tests (`pionc test --deps --json packages/playground`) are executed by
-# `packages/playground/verify.sh` rather than here, keeping single-job Linux/macOS CI under the 3-minute ceiling;
-# gates.sh still verifies playground formatting, registry completeness, native + wasm32 checks, and doc snippets.
+# The playground's own tests run on macOS alone, whatever the scope (every scope is something it shows): its app links the
+# system's windows, which on Linux are GTK 4 and libepoxy, not on the CI image. Elsewhere they are said to be
+# skipped. `--only-pkg`: what the playground depends on is tested on its own (in CI by the Linux job: those tests ask the
+# system for nothing, a Tester playing its host, and are the same on every machine).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -178,7 +179,17 @@ for warning in result.get("warnings", []):
         sys.exit(f"Unexpected duplicate sources for {package}")
 if sys.argv[1] == "test":
     print("  tests " + " ".join(f"{key}={result.get(key)}" for key in ("passed", "failed", "deps_skipped", "total")))
+timings = result.get("timings")
+if timings:
+    # (where a run's time goes: the build, the run, and the tests that take the most of it)
+    print(f"  build {timings['build_ms'] / 1000:.1f}s, run {timings['run_ms'] / 1000:.1f}s, tests {timings['tests_us'] / 1e6:.1f}s in all")
+    for p in sorted(timings.get("packages", []), key=lambda p: -p["tests_us"])[:4]:
+        print(f"  {p['tests_us'] / 1e6:6.1f}s {p['package']} ({p['tests']} tests)")
+    for t in sorted(result.get("tests", []), key=lambda t: -t.get("duration_us", 0))[:20]:
+        print(f"  {t.get('duration_us', 0) / 1e6:6.2f}s {t.get('pkg')}: {t.get('name', '')[:120]}")
 only_pkg = len(sys.argv) > 4 and sys.argv[4] == "1"
+if sys.argv[1] == "test" and not result.get("total"):
+    sys.exit("No test was run")
 if sys.argv[1] == "test" and (result.get("failed") != 0 or (not only_pkg and result.get("deps_skipped") != 0) or result.get("passed") != result.get("total")):
     sys.exit("Workspace has failing or skipped tests")
 PY
@@ -242,7 +253,7 @@ desktop_test_pkgs() {
   if [ -d packages/desktop_pages ]; then
     args+=(-p desktop_pages)
   fi
-  gate test --json "${args[@]}"
+  gate test --json --timings "${args[@]}"
 }
 
 task_desktop_wasm_and_tools() {
@@ -270,14 +281,21 @@ task_mobile_wasm_and_tools() {
 
 # All Python static gates and all 3 selftest suites always run regardless of --scope so no PR can bypass
 # cross-paradigm, glass/blur, layer/arch, hygiene, or monorepo selftest checks.
-task_static_gates_all() {
+# `check_cross_paradigm.py` already runs in batch-1 for every non-native-only scope.
+task_static_fast() {
   check_glass_and_blur
   python3 scripts/check_hygiene.py ${hygiene[@]+"${hygiene[@]}"}
   python3 scripts/check_layers.py --scope all
   python3 scripts/check_icon_ir.py --strict
-  python3 scripts/check_arch.py --scope all
+  python3 scripts/check_color.py
+  python3 scripts/check_real_components.py
+  python3 scripts/check_playground_waits.py
   python3 scripts/check_showcase.py
-  python3 scripts/selftest_gates.py
+}
+
+# On its own: with a cold compiler cache it builds the tokens (seconds), so it runs beside the script gates.
+task_doc_colors() {
+  python3 scripts/check_doc_colors.py
 }
 
 task_playground_checks_only() {
@@ -298,6 +316,20 @@ task_playground_checks_all() {
   gate check --target wasm32 --json packages/playground
 }
 
+task_playground_tests() {
+  if [ ! -d packages/playground ]; then
+    return 0
+  fi
+  if [ "$(uname -s)" != Darwin ]; then
+    echo "[gates] playground tests: skipped on $(uname -s), run by the macOS job"
+    return 0
+  fi
+  local t
+  t="$(date +%s)"
+  gate test --json --timings --only-pkg packages/playground
+  echo "[gates] playground-test: $(( $(date +%s) - t ))s"
+}
+
 if [ "$native_only" = 1 ]; then
   t0="$(date +%s)"
   case "$scope" in
@@ -312,10 +344,6 @@ if [ "$native_only" = 1 ]; then
         spawn_task "playground_check" gate check --json packages/playground
       fi
       wait_tasks
-      echo "[gates] native-check: $(( $(date +%s) - t0 ))s"
-      t1="$(date +%s)"
-      gate test --json
-      echo "[gates] native-test: $(( $(date +%s) - t1 ))s"
       ;;
     desktop)
       gate check --json
@@ -325,10 +353,6 @@ if [ "$native_only" = 1 ]; then
         spawn_task "playground_check" gate check --json packages/playground
       fi
       wait_tasks
-      echo "[gates] native-check: $(( $(date +%s) - t0 ))s"
-      t1="$(date +%s)"
-      desktop_test_pkgs
-      echo "[gates] native-test: $(( $(date +%s) - t1 ))s"
       ;;
     mobile)
       gate check --json
@@ -339,18 +363,15 @@ if [ "$native_only" = 1 ]; then
         spawn_task "playground_check" gate check --json packages/playground
       fi
       wait_tasks
-      echo "[gates] native-check: $(( $(date +%s) - t0 ))s"
-      t1="$(date +%s)"
-      gate test --json -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages
-      echo "[gates] native-test: $(( $(date +%s) - t1 ))s"
       ;;
     playground)
       if [ -d packages/playground ]; then
         gate check --json packages/playground
       fi
-      echo "[gates] native-check: $(( $(date +%s) - t0 ))s"
       ;;
   esac
+  echo "[gates] native-check: $(( $(date +%s) - t0 ))s"
+  task_playground_tests
   echo "[gates] total (native-only, scope=${scope}): $(( $(date +%s) - TOTAL_START ))s"
   exit 0
 fi
@@ -374,7 +395,13 @@ echo "[gates] batch-1 (preflight, scope=${scope}): $(( $(date +%s) - t1 ))s"
 
 # --- Batch 2: parallel read-only gates (full static python gates + scoped wasm32/tool/playground checks) ---
 t2="$(date +%s)"
-spawn_task "static_gates_all" task_static_gates_all
+spawn_task "static_fast" task_static_fast
+spawn_task "arch_desktop" python3 scripts/check_arch.py --scope all --part desktop
+spawn_task "arch_mobile" python3 scripts/check_arch.py --scope all --part mobile
+spawn_task "selftest_desktop" python3 scripts/selftest_gates.py --suite desktop
+spawn_task "selftest_mobile" python3 scripts/selftest_gates.py --suite mobile
+spawn_task "selftest_unified" python3 scripts/selftest_gates.py --suite unified
+spawn_task "doc_colors" task_doc_colors
 case "$scope" in
   all)
     spawn_task "desktop_wasm_and_tools" task_desktop_wasm_and_tools
@@ -416,16 +443,17 @@ fi
 t3="$(date +%s)"
 case "$scope" in
   all)
-    gate test --json
+    gate test --json --timings
     ;;
   desktop)
     desktop_test_pkgs
     ;;
   mobile)
-    gate test --json -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages
+    gate test --json --timings -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages
     ;;
   playground)
     ;;
 esac
+task_playground_tests
 echo "[gates] batch-3 (tests, scope=${scope}): $(( $(date +%s) - t3 ))s"
 echo "[gates] total (scope=${scope}): $(( $(date +%s) - TOTAL_START ))s"

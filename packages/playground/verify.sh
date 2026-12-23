@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # The playground's whole gate on macOS arm64, from the repository root:
 #   bash packages/playground/verify.sh [out_dir]
-# Unit tests (native check, wasm32 check, every test), the web storage / deploy tests, the WebGPU build, a release
-# published by deploy.py, and real Chrome on WebGPU against it (webgpu_smoke.mjs, r17_verify.mjs). Leaves the site to
-# publish in <out_dir>/site and every log in <out_dir>. DEPS=1 also runs the workspace mobile packages' own tests. Node and Chrome for Testing are fetched into
+# The playground's own tests (native check, wasm32 check, every test of its own: the packages it shows are tested by
+# scripts/gates.sh), the web storage / deploy tests, the WebGPU build, a release published by deploy.py, and real Chrome
+# on WebGPU against it (webgpu_smoke.mjs, r17_verify.mjs). Leaves the site to publish in <out_dir>/site and every log in
+# <out_dir>. DEPS=1 also runs the workspace mobile packages' own tests. Node and Chrome for Testing are fetched into
 # ~/.cache/invar-component-tools when they are not on the machine (CHROME / a node on PATH win).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 D=packages/playground
 out=$(mkdir -p "${1:-target/verify}" && cd "${1:-target/verify}" && pwd)
-INVAR_REV=e7ee456b054c8af9b9f31346f9b8892c9581ceb4
+INVAR_REV=8b8c4f58512f46cf50e11ac19e31d0a9265e116d
 tools=$HOME/.cache/invar-component-tools
 mkdir -p "$tools"
 step() { printf '\n== %s (%s)\n' "$1" "$(date -u +%H:%M:%S)"; }
@@ -83,7 +84,7 @@ step "check (wasm32)"
 bash $D/tool.sh checkw 2>&1 | tee "$out/checkw.log" | tail -3
 grep -q '^exit=0$' "$out/checkw.log"
 step "unit tests"
-$PIONC test --json $D > "$out/test.json" || true
+$PIONC test --json --only-pkg $D > "$out/test.json" || true
 python3 $D/report.py "$out/test.json" > "$out/test.log"
 tail -1 "$out/test.log"
 python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if r.get("ok") and r.get("failed")==0 and r.get("total",0)>0 else 1)' "$out/test.json"
@@ -116,11 +117,22 @@ step "real Chrome on WebGPU"
 serve=target/pg-serve
 rm -rf "$serve" && mkdir -p "$serve" && ln -s "$out/site" "$serve/invar-component"
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-python3 -m http.server "$port" --bind 127.0.0.1 --directory "$serve" > "$out/http.log" 2>&1 &
+# (`http.server` alone keeps 5 connections waiting and resets the rest: a page of photographs on a busy machine asks for more)
+python3 - "$port" "$serve" > "$out/http.log" 2>&1 <<'PY' &
+import functools, http.server, sys
+http.server.ThreadingHTTPServer.request_queue_size = 128
+handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=sys.argv[2])
+http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), handler).serve_forever()
+PY
 server=$!
 trap 'kill "$server" 2> /dev/null || true' EXIT
 sleep 1
 base="http://127.0.0.1:$port/invar-component/"
+# (home's first screen pictured from this very site, for the boot page to show at once)
+node $D/shell_shots.mjs "$base" target/pg-shell 2>&1 | tee "$out/shell_shots.log"
+PG_DEPLOY_ROOT="$PWD/$root" python3 $D/deploy.py --shell target/pg-shell 2>&1 | tee -a "$out/shell_shots.log"
+rm -rf "$out/site/shell" && cp -R "$root/current/shell" "$out/site/shell"
+cp "$root"/current/index.html* "$root"/current/manifest.json* "$out/site/"
 node $D/webgpu_smoke.mjs "$base" "$out/webgpu" 2>&1 | tee "$out/webgpu_smoke.log"
 node $D/r17_verify.mjs "$base" "$out/r17" 2>&1 | tee "$out/r17_verify.log"
 

@@ -1,3 +1,4 @@
+import "desktop_audit"
 import "desktop_tokens"
 import "signals"
 import "ui"
@@ -12,7 +13,7 @@ test "m_reshape: a card changed for a press is laid out once and drawn to its ne
     card.v = Some(Surface(p, kind=SurfaceKind::Well, clips=true, children=fn(w) {
       r.card(w)
       let _ = Pressable(w, label=fn() { "More" }, on_press=fn() { r.change(fn() { open.set(!open.untracked()) }) }, children=fn(b) {
-        let _ = b.fixed(100.0, desktop_tokens::ctl_m)
+        let _ = b.fixed(100.0, desktop_tokens::ControlStep::M.metrics().h)
       })
       let _ = w.box(fn(x) {
         let _ = reshape_hides(x, fn() { !open.get() })
@@ -35,7 +36,7 @@ test "m_reshape: a card changed for a press is laid out once and drawn to its ne
   assert_eq(test_support_idle(t), 0)
   // (hidden, what it holds is kept from presses and from a screen reader)
   let _ = t.tap_by_name("More")
-  let _ = t.frames(60, ms=16.0)
+  desktop_audit::walk_on(t, 60)
   assert_true(!open.get())
 }
 
@@ -51,7 +52,7 @@ fn m_reshape_test_frames(t : ui::Tester, during : () -> Unit, read : () -> Doubl
       xs.push(read())
     }
   }
-  let _ = t.frames(60, ms=16.0)
+  desktop_audit::walk_on(t, 60)
   xs.push(read())
   (laid, xs)
 }
@@ -68,7 +69,7 @@ fn m_reshape_test_card(p : view::View, name : String, open : signals::Signal[Boo
   let _ = Surface(p, kind=SurfaceKind::Well, clips=true, children=fn(w) {
     r.card(w)
     let _ = Pressable(w, label=fn() { name }, on_press=fn() { r.change(fn() { open.set(!open.untracked()) }) }, children=fn(b) {
-      let _ = b.fixed(100.0, desktop_tokens::ctl_m)
+      let _ = b.fixed(100.0, desktop_tokens::ControlStep::M.metrics().h)
     })
     let _ = w.box(fn(x) {
       let _ = reshape_hides(x, fn() { !open.get() })
@@ -107,7 +108,7 @@ test "m_reshape: a part inside a part that goes is carried once, and one folding
     let _ = Surface(p, kind=SurfaceKind::Well, clips=true, children=fn(w) {
       r.card(w)
       let _ = Pressable(w, label=fn() { "Open" }, on_press=fn() { r.change(fn() { open.set(!open.untracked()) }) }, children=fn(b) {
-        let _ = b.fixed(100.0, desktop_tokens::ctl_m)
+        let _ = b.fixed(100.0, desktop_tokens::ControlStep::M.metrics().h)
       })
       let _ = w.box(fn(x) {
         let _ = reshape_hides(x, fn() { !open.get() })
@@ -169,7 +170,82 @@ test "m_reshape: a node said to ride twice rides once, found by its key; one let
   let _ = t.frames(4, ms=16.0)
   // (a change: what was let go of let go of here too, from what is said as well)
   view::transition(fn() { open.set(true) })
-  let _ = t.frames(30, ms=16.0)
+  desktop_audit::walk_on(t, 30)
   assert_eq(rs.inside.length(), 3000)
   assert_eq(rs.said.length(), 3000)
+}
+
+test "m_reshape: what comes to another line of a wrapping row keeps the opacity it stood at; what another motion owns is left be" {
+  let first = signals::signal(true)
+  let more = signals::signal(false)
+  let dim : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let owned : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let part = fn(row : view::View, w : Double) -> view::View {
+    row.box(fn(v) {
+      let _ = v.fixed(w, 20.0).shrink(view::Live::Is(0.0))
+      let _ = surface(v, SurfaceKind::Raised)
+    })
+  }
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = p.box(fn(row) {
+      let _ = row.width(view::Live::Is(Some(200.0))).row(view::Live::Is(true)).wraps(view::Live::Is(Some(8.0))).gap(view::Live::Is(8.0))
+      row.show(fn() { first.get() }, at_once=true, contents=true, fn(v) { let _ = part(v, 90.0) })
+      let _ = part(row, 90.0)
+      dim.v = Some(part(row, 60.0).group_alpha(view::Live::Is(0.4)))
+      row.show(fn() { more.get() }, at_once=true, contents=true, fn(v) { owned.v = Some(motion_owns(part(v, 30.0)).group_alpha(view::Live::Is(0.7))) })
+      reshape_turns(row, fn() { (first.get(), more.get()) }, lines=fn() { [row] })
+    })
+  })
+  let alpha = fn(v : signals::Ref[Option[view::View]]) -> Double {
+    match v.v {
+      Some(v) => v.tree.group_alpha_of(v.id())
+      None => abort("not made")
+    }
+  }
+  assert_true(test_support_near(alpha(dim), 0.4))
+  first.set(false)
+  more.set(true)
+  let _ = t.frame(ms=test_support_240)
+  debug_assert(alpha(dim) < 0.05, "it comes in on its new line: \{alpha(dim)}")
+  debug_assert(test_support_near(alpha(owned), 0.7), "another motion's: \{alpha(owned)}")
+  let _ = test_support_goes(t, 160)
+  debug_assert(test_support_near(alpha(dim), 0.4), "as it stood: \{alpha(dim)}")
+  assert_eq(test_support_idle(t), 0)
+  t.dispose()
+}
+
+test "m_reshape: what alone fills a chip and draws its ground by a motion of its own keeps it so as the chip is covered" {
+  let names = signals::signal(["a", "b", "c"])
+  let kept : Map[String, view::View] = Map::new()
+  let own = view::GroundShape::{ ..view::ground_as_laid, dx: 3.0, dw: -3.0 }
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = p.box(fn(row) {
+      let _ = row.width(view::Live::Is(Some(400.0))).row(view::Live::Is(true)).wraps(view::Live::Is(Some(8.0))).gap(view::Live::Is(8.0))
+      row.each(fn() { names.get() }, fn(n : String) { n }, at_once=true, leave=desktop_tokens::reshape_leave_ms, pop_leave=true, fn(v : view::View, n : signals::Signal[String]) {
+        kept.set(n.untracked(), v.box(fn(face) {
+          let _ = face.fixed(90.0, 20.0).shrink(view::Live::Is(0.0))
+          let _ = surface(face, SurfaceKind::Raised, drawn_by=fn() { own })
+        }))
+      })
+      reshape_turns(row, fn() { names.get() }, lines=fn() { [row] })
+    })
+  })
+  t.set_frame_period(test_support_240)
+  view::transition(fn() { names.set(["b", "c"]) })
+  let mut cut = 0
+  for _i in 0..<20 {
+    t.frame(ms=test_support_240)
+    guard ui::view_tree() is Some(tree) else { abort("no tree") }
+    if kept.get("a") is Some(face) && face.alive() && face.leaving_now() {
+      let g = tree.ground_drawn_of(face.id())
+      debug_assert(g.dx == 3.0 && g.dw == -3.0, "its own: \{g.dx} \{g.dw}")
+      if face.parent() is Some(chip) && tree.ground_drawn_of(chip.id()).dw < -8.0 {
+        cut = cut + 1
+      }
+    }
+  }
+  debug_assert(cut > 0, "covered by the one after it")
+  let _ = test_support_goes(t, 160)
+  assert_eq(test_support_idle(t), 0)
+  t.dispose()
 }

@@ -65,7 +65,8 @@ fn pressable_play(haptic : Haptic) -> Unit {
 ///| `v` made a target called `label` (with `value` said beside it) in `role` (a `Button`, `Link` or `Tab`), at least
 ///| `hit` across and down (`0`: the least a finger presses, `44pt` / `48dp`; never less than that), its press shown as
 ///| `feel` says. Pressed, `haptic` plays and `on_press` runs; while `disabled` it takes no press, no focus and plays
-///| nothing (how it is drawn then is its caller's: `mobile_tokens::press_off_alpha`). A blank `label` is a target with
+///| nothing (how it is drawn then is its caller's: `mobile_tokens::press_off_alpha`). A `Radio` in a `choice_group` is one of
+///| its choices. A blank `label` is a target with
 ///| no name: the Tester's gate says it `UNNAMED_PRESS`. `capsule`: a target as tall as that least reach, its ends round
 ///| (half of it), so a press in a corner of its box is off it (a toast's trailing word).
 pub fn pressable(
@@ -89,22 +90,33 @@ pub fn pressable(
   let _ = v
   .min_width(view::Live::Is(Some(reach)))
   .min_height(view::Live::Is(Some(reach)))
-  .presses(view::Live::By(able))
-  .focusable(view::Live::By(able))
-  .says(view::Live::By(fn() {
-    let words = match value {
-      Some(f) => f()
-      Option::None => ""
-    }
-    Some(pressable_said(role, label(), words, match selected { Some(f) => Some(f()); Option::None => Option::None }))
-  }))
-  .on_press(fn() {
-    // (a press on its way as it was disabled, the tree not yet told: none)
-    if able() {
-      pressable_play(haptic)
-      on_press()
-    }
-  })
+  let press = fn() {
+    pressable_play(haptic)
+    on_press()
+  }
+  // (a radio of a group: its press, focus and keys the group's, `choice_group`)
+  let joined = role == view::Role::Radio && choice_group_join(v, label, selected.unwrap_or(fn() { false }), press, disabled)
+  if !joined {
+    let _ = v
+    .presses(view::Live::By(able))
+    .focusable(view::Live::By(able))
+    .on_press(fn() {
+      // (a press on its way as it was disabled, the tree not yet told: none)
+      if able() {
+        press()
+      }
+    })
+  }
+  // (one of a group says so itself: what stands beside its name is all there is to add)
+  if !joined || value is Some(_) {
+    let _ = v.says(view::Live::By(fn() {
+      let words = match value {
+        Some(f) => f()
+        Option::None => ""
+      }
+      Some(pressable_said(role, label(), words, match selected { Some(f) => Some(f()); Option::None => Option::None }))
+    }))
+  }
   pressable_follow_able(v, able)
   match feel {
     Sink => pressable_sink(v)
@@ -128,11 +140,21 @@ fn pressable_target(v : view::View) -> view::View {
   }
 }
 
-///| Whether the finger held on a target is still over it (`pressable_follow`), plus its live `able` predicate, kept on
-///| the target with its id, so a target inside another never reads the outer one's.
-let pressable_over_ctx : ui_context::Context[Option[(view::NodeId, signals::Signal[Bool], () -> Bool)]] = ui_context::Context::new(fn() {
-  None
-})
+///| What a target keeps (`pressable_follow_able`), with its id, so a target inside another never reads the outer one's:
+///| whether the finger held on it is still over it (`over`), its live `able`, and its hand-over to what it opens
+///| (`MenuMorph`): while it is turning into its menu or back, `held` the owner (the menu's node, one each opening) and
+///| how opaque the target is drawn then (`0 … 1`, read as it is drawn), `told` counting each change. None at rest: the
+///| target drawn whole.
+struct PressableKept {
+  id : view::NodeId
+  over : signals::Signal[Bool]
+  able : () -> Bool
+  told : signals::Signal[Int]
+  held : signals::Ref[Option[(view::NodeId, (view::View) -> Double)]]
+}
+
+///| One each target: a context costs a screen of controls as it opens, so what is kept of one goes in this.
+let pressable_kept_ctx : ui_context::Context[Option[PressableKept]] = ui_context::Context::new(fn() { None })
 
 ///| Tracks active sink ownership in an ancestor subtree `(face_id, target_id, active_descendants)` so nested pressables
 ///| or duplicate sink bindings never double-shrink a parent and child at the same time.
@@ -146,26 +168,12 @@ let pressable_presented_ctx : ui_context::Context[Option[(view::NodeId, view::Vi
   None
 })
 
-///| A target's hand-over to what it opens (`MenuMorph`): on the target with its id, what holds, while the target is
-///| turning into its menu or back, the owner (the menu's node, one each opening) and how opaque the target is drawn
-///| then (`0 … 1`, read as it is drawn), and a count told each time that changes. None at rest: the target drawn whole.
-let pressable_yield_ctx : ui_context::Context[Option[(view::NodeId, PressableYield)]] = ui_context::Context::new(fn() {
-  None
-})
-
-///| What a target holds of its hand-over: a count told each time it changes, and the owner and the opacity while it is
-///| handed over.
-struct PressableYield {
-  told : signals::Signal[Int]
-  held : signals::Ref[Option[(view::NodeId, (view::View) -> Double)]]
-}
-
 ///| How opaque `v` (a `Button`, an `IconButton`, a `Pressable`, or what `pressable` makes) is drawn as it hands over to
 ///| the menu it turned into (`menu_trigger_yield_bind`): `1` at rest. Followed: read it in a `view::Live::By`.
 pub fn menu_trigger_alpha(v : view::View) -> Double {
   let target = pressable_target(v)
-  match pressable_yield_ctx.untracked(target) {
-    Some((id, y)) if id == target.id() => {
+  match pressable_kept_ctx.untracked(target) {
+    Some(y) if y.id == target.id() => {
       let _ = y.told.get()
       match y.held.v {
         Some((_, f)) => f(v)
@@ -180,8 +188,8 @@ pub fn menu_trigger_alpha(v : view::View) -> Double {
 ///| `Button`, an `IconButton`, a `Pressable`, what `pressable` makes).
 pub fn menu_trigger_yields(v : view::View) -> Bool {
   let target = pressable_target(v)
-  match pressable_yield_ctx.untracked(target) {
-    Some((id, _)) => id == target.id()
+  match pressable_kept_ctx.untracked(target) {
+    Some(k) => k.id == target.id()
     None => false
   }
 }
@@ -191,8 +199,8 @@ pub fn menu_trigger_yields(v : view::View) -> Bool {
 ///| (a newer opening's hand-over never undone by an older one let go). Nothing on what is no target.
 pub fn menu_trigger_yield_bind(v : view::View, owner : view::NodeId, alpha : Option[(view::View) -> Double]) -> Unit {
   let target = pressable_target(v)
-  match pressable_yield_ctx.untracked(target) {
-    Some((id, y)) if id == target.id() =>
+  match pressable_kept_ctx.untracked(target) {
+    Some(y) if y.id == target.id() =>
     match alpha {
       Some(f) => {
         y.held.v = Some((owner, f))
@@ -217,16 +225,16 @@ pub fn menu_trigger_yield_bind(v : view::View, owner : view::NodeId, alpha : Opt
 ///| past the slop. Once per target; `able` lets a control that becomes disabled mid-press release immediately.
 fn pressable_follow_able(v : view::View, able : () -> Bool) -> Unit {
   let target = pressable_target(v)
-  match pressable_over_ctx.untracked(target) {
-    Some((id, over, _)) if id == target.id() => {
-      pressable_over_ctx.provide_is(target, Some((target.id(), over, able)))
+  match pressable_kept_ctx.untracked(target) {
+    Some(k) if k.id == target.id() => {
+      pressable_kept_ctx.provide_is(target, Some(PressableKept::{ ..k, able }))
       return
     }
     _ => ()
   }
+  let ring = focus_ring_held(target, followed=true)
   let over = signals::signal(true)
-  pressable_over_ctx.provide_is(target, Some((target.id(), over, able)))
-  pressable_yield_ctx.provide_is(target, Some((target.id(), PressableYield::{ told: signals::signal(0), held: ui::ref_new(None) })))
+  pressable_kept_ctx.provide_is(target, Some(PressableKept::{ id: target.id(), over, able, told: signals::signal(0), held: ui::ref_new(None) }))
   let _ = target.claims(fn(dx : Double, dy : Double) -> Bool {
     let (x0, y0) = target.window_down_point()
     let now = target.finger_target(x0 + dx, y0 + dy)
@@ -235,18 +243,34 @@ fn pressable_follow_able(v : view::View, able : () -> Bool) -> Unit {
     }
     false
   })
-  target.reacts(fn() { target.pressed() }, fn(down : Bool) -> Unit {
-    if !down && !over.untracked() {
+  // (one reaction for both: let go, over it again; a key's focus on it, its ring)
+  target.reacts(fn() { (target.pressed(), target.focus_shown()) }, fn(now : (Bool, Bool)) -> Unit {
+    if !now.0 && !over.untracked() {
       over.set(true)
     }
+    if now.1 {
+      focus_ring_first(target, ring)
+    }
   }, at_start=false)
+}
+
+///| Where the finger (or the pointer) went down of the press whose `on_press` runs now, in the window; None for one with
+///| no place: Enter or Space on what has the focus, a screen reader's Activate, code's. What does something by where it
+///| is pressed asks this and does nothing without it, never `window_down_point` in an `on_press`: that is wherever a
+///| finger last went down, on it or not.
+fn pressable_point(v : view::View) -> Option[(Double, Double)] {
+  if v.tree.press_by_now() == Some(view::MenuBy::Pointer) {
+    Some(signals::untracked(fn() { v.window_down_point() }))
+  } else {
+    None
+  }
 }
 
 ///|
 fn pressable_follow(v : view::View) -> Unit {
   let target = pressable_target(v)
-  match pressable_over_ctx.untracked(target) {
-    Some((id, _, _)) if id == target.id() => return
+  match pressable_kept_ctx.untracked(target) {
+    Some(k) if k.id == target.id() => return
     _ => pressable_follow_able(target, fn() { true })
   }
 }
@@ -255,8 +279,8 @@ fn pressable_follow(v : view::View) -> Unit {
 ///| scrolls, so a scroll flashes nothing) while the finger is still over it and the target remains enabled.
 pub fn pressable_held(by : view::View) -> Bool {
   let target = pressable_target(by)
-  let (over, able) = match pressable_over_ctx.get(target) {
-    Some((id, s, a)) if id == target.id() => (s.get(), a())
+  let (over, able) = match pressable_kept_ctx.get(target) {
+    Some(k) if k.id == target.id() => (k.over.get(), (k.able)())
     _ => (true, true)
   }
   target.press_shown() && over && able
@@ -390,7 +414,7 @@ pub fn PressSink::scale(self : PressSink, v : view::View) -> Double {
 ///| `child` by `container`'s own scale and pulling its center towards `container`'s center via compositor-only
 ///| `drawn_off`), adding zero wrapper nodes and leaving sibling overlays (like row separators) completely stationary.
 pub fn PressSink::apply_in(self : PressSink, child : view::View, container : view::View) -> Unit {
-  let _ = child
+  let _ = motion_owns(child)
   .scale(view::Live::By(fn() { self.scale(child) }), moves_besides=false)
   .drawn_off(view::Live::By(fn() {
     let s = self.scale(child)
@@ -416,6 +440,7 @@ pub fn PressSink::apply_in(self : PressSink, child : view::View, container : vie
 ///| `face` stays at `1.0` (no spatial scale jump). A scale draws on the compositor alone: it lays nothing out.
 pub fn pressable_sink_of(face : view::View, by~ : view::View, scale~ : Double = mobile_tokens::press_scale, still? : () -> Bool) -> Unit {
   let target = pressable_target(by)
+  focus_ring_face(face, by=target, sure=focus_ring_sinks)
   match pressable_attach_sink(face, target, scale) {
     Some(way) => {
       let _ = face.scale(view::Live::By(fn() {
@@ -532,7 +557,23 @@ pub fn Pressable(
 ///| the two in proportion. `radius`: `face`'s corners, where what the wash fills is a shape of no surface's own (a
 ///| capsule, a disc): `Auto` the corners of `Wash(kind)`'s surface; unsaid, `RowWash` takes `press_wash_r` (`r_s`) and any
 ///| other feel the face's own.
-pub fn pressable_wash(face : view::View, by~ : view::View, feel~ : PressFeel, shown? : () -> Double, radius? : SurfaceRadius) -> Unit {
+pub fn pressable_wash(
+  face : view::View,
+  by~ : view::View,
+  feel~ : PressFeel,
+  shown? : () -> Double,
+  fill_by? : (mobile_tokens::Theme) -> Int64,
+  radius? : SurfaceRadius,
+) -> Unit {
+  let target = pressable_target(by)
+  let row = feel == PressFeel::RowWash && face.id() == target.id()
+  focus_ring_face(face, by=target, sure=focus_ring_grounded, inside=row, plain=row && radius is None)
+  let own_fill = fn(th : mobile_tokens::Theme, kind : SurfaceKind) -> Int64 {
+    match fill_by {
+      Some(f) => f(th)
+      None => pressable_fill(face, kind)
+    }
+  }
   match radius {
     Some(r) => pressable_corners(face, feel, r)
     // (a row's wash says its corners where nothing else does: a compact step, never a square grey block)
@@ -549,7 +590,7 @@ pub fn pressable_wash(face : view::View, by~ : view::View, feel~ : PressFeel, sh
         // (between a clear wash and the surface's own, as `f` says: it turns no channel more than the more of the two)
         let way = pressable_way_on(face, pressable_on(by), tint=fn() {
           let th = mobile_tokens::theme(face)
-          let fill = pressable_fill(face, kind)
+          let fill = own_fill(th, kind)
           let own = mobile_tokens::turn_tint(fill, fill, mobile_tokens::over(fill, th.press))
           // (the clear wash over what shows where the surface is not: the one round it)
           let here = surface_on(face)
@@ -559,12 +600,12 @@ pub fn pressable_wash(face : view::View, by~ : view::View, feel~ : PressFeel, sh
         let _ = face.ground(view::Live::By(fn() {
           let th = mobile_tokens::theme(face)
           let k = way.shown(face)
-          let fill = pressable_fill(face, kind)
+          let fill = own_fill(th, kind)
           let clear = mobile_tokens::with_alpha(th.press, k)
           mobile_tokens::lerp_color(clear, mobile_tokens::lerp_color(fill, mobile_tokens::over(fill, th.press), k), f())
         }))
       }
-      None => pressable_tint(face, by~, fn(_th) { pressable_fill(face, kind) })
+      None => pressable_tint(face, by~, fn(th) { own_fill(th, kind) })
     }
     Ink =>
     pressable_tint(face, by~, fn(th) { th.ink }, pressed=fn(th, base) {
@@ -579,19 +620,68 @@ pub fn pressable_wash(face : view::View, by~ : view::View, feel~ : PressFeel, sh
 ///| followed: a white key's or a chosen tile's line its lip too) or the brand's own lip under its fill
 ///| (`mobile_tokens::lip_for_surface`), `lip_depth` deep at rest, its corners `face`'s own; as the target `by` is held
 ///| `face` goes down `lip_press` into it on `pressable_way_on`'s way, the lip as much shallower, so its foot stays where
-///| it stood. Drawn on the compositor and as paint: nothing laid out again.
-pub fn pressable_key_lip(face : view::View, by~ : view::View, ground : (mobile_tokens::Theme) -> Int64, edge_by? : (mobile_tokens::Theme) -> (Double, Int64)) -> Unit {
-  let _ = pressable_key_down(face, by~, ground, edge_by?=edge_by)
+///| it stood. Drawn on the compositor and as paint: nothing laid out again. `off` (followed): none while it says so (a
+///| key drawn of glass).
+pub fn pressable_key_lip(face : view::View, by~ : view::View, ground : (mobile_tokens::Theme) -> Int64, edge_by? : (mobile_tokens::Theme) -> (Double, Int64), off? : () -> Bool) -> Unit {
+  let _ = pressable_key_down(face, by~, ground, edge_by?=edge_by, off?=off)
+}
+
+///| Whether a quiet or a floating key in `th` is a lined key of its own (a tactile look with a line round its cards,
+///| `MobileFinish::Tactile3D` and `MobileEdge`): the floating surface's ground (white in light, `well` in dark) with that
+///| line round it, standing on a lip of the line's colour, as a learning app's secondary keys. One look for every key
+///| of a page: a button, a round button, a stepper, a chip.
+pub fn key_lined(th : mobile_tokens::Theme) -> Bool {
+  mobile_tokens::tactile(th) && th.preset.edge != mobile_tokens::MobileEdge::None
+}
+
+///| A quiet key's ground in `th`: the pill's as it stands where `face` is (a step darker on a well), or a lined key's
+///| (`key_lined`).
+pub fn key_quiet_fill(face : view::View, th : mobile_tokens::Theme) -> Int64 {
+  if key_lined(th) {
+    if th.dark { th.well } else { th.floating }
+  } else {
+    pressable_fill(face, SurfaceKind::Pill)
+  }
+}
+
+///| The line round a quiet key in `th` where it is a lined key (`key_lined`), none otherwise.
+pub fn key_quiet_edge(th : mobile_tokens::Theme) -> (Double, Int64) {
+  if key_lined(th) { mobile_tokens::edge_crisp(th) } else { (0.0, 0L) }
+}
+
+///| The tactile look's lip under `face`, whose ground is `ground` (followed), standing still on it: what is slid or whose
+///| halves are pressed, never going down itself (`pressable_key_lip` for a key that does). None in any other look.
+pub fn key_stands(face : view::View, ground : (mobile_tokens::Theme) -> Int64, edge_by? : (mobile_tokens::Theme) -> (Double, Int64)) -> Unit {
+  let _ = face.shadows(view::Live::By(fn() {
+    let th = mobile_tokens::theme(face)
+    if mobile_tokens::tactile(th) {
+      let edge = match edge_by { Some(f) => f(th); None => (0.0, 0L) }
+      [paint::drop_shadow(color=mobile_tokens::lip_for_surface(th, ground(th), edge), dy=mobile_tokens::lip_depth)]
+    } else {
+      []
+    }
+  }))
+}
+
+///| `face`, a surface of the pill grey, drawn as the look's quiet keys are and never going down itself (a stepper: its
+///| halves are what is pressed): a lined key's ground, line and lip where the look lines them, its own ground on a lip a
+///| step darker in a tactile look that lines nothing.
+pub fn key_quiet_ground(face : view::View) -> Unit {
+  let _ = face.ground(view::Live::By(fn() { key_quiet_fill(face, mobile_tokens::theme(face)) }))
+  key_stands(face, fn(th) { key_quiet_fill(face, th) }, edge_by=key_quiet_edge)
+  surface_line(face, key_quiet_edge)
 }
 
 ///| `pressable_key_lip`, telling how far down the key is (`0` at rest, `1` all the way, followed on `face`): what stands
 ///| over the key and must go down with it reads it (a chosen tile's ring).
-pub fn pressable_key_down(face : view::View, by~ : view::View, ground : (mobile_tokens::Theme) -> Int64, edge_by? : (mobile_tokens::Theme) -> (Double, Int64)) -> () -> Double {
+pub fn pressable_key_down(face : view::View, by~ : view::View, ground : (mobile_tokens::Theme) -> Int64, edge_by? : (mobile_tokens::Theme) -> (Double, Int64), off? : () -> Bool) -> () -> Double {
+  focus_ring_face(face, by=pressable_target(by), sure=focus_ring_grounded)
+  let stands = fn() { mobile_tokens::tactile(mobile_tokens::theme(face)) && !(match off { Some(f) => f(); None => false }) }
   let way = pressable_way_on(face, pressable_on(by), reach=mobile_tokens::lip_press, tint=fn() { 0.0 })
   let _ = face
   .shadows(view::Live::By(fn() {
     let th = mobile_tokens::theme(face)
-    if !mobile_tokens::tactile(th) {
+    if !stands() {
       return []
     }
     let edge = match edge_by {
@@ -601,9 +691,9 @@ pub fn pressable_key_down(face : view::View, by~ : view::View, ground : (mobile_
     [paint::drop_shadow(color=mobile_tokens::lip_for_surface(th, ground(th), edge), dy=mobile_tokens::lip_at(way.shown(face)))]
   }))
   .offset(view::Live::By(fn() {
-    if mobile_tokens::tactile(mobile_tokens::theme(face)) { (0.0, mobile_tokens::lip_press * way.shown(face)) } else { (0.0, 0.0) }
+    if stands() { (0.0, mobile_tokens::lip_press * way.shown(face)) } else { (0.0, 0.0) }
   }))
-  fn() { if mobile_tokens::tactile(mobile_tokens::theme(face)) { way.shown(face) } else { 0.0 } }
+  fn() { if stands() { way.shown(face) } else { 0.0 } }
 }
 
 ///| `face`'s ground `rest` (followed), turned to `pressed` (the theme's `press` laid over it, unless said) as the target
@@ -620,6 +710,7 @@ fn pressable_tint(
     Some(r) => pressable_corners(face, PressFeel::None, r)
     None => ()
   }
+  focus_ring_face(face, by=pressable_target(by), sure=focus_ring_grounded)
   // (it lands by the turn from `rest` to `pressed`, over what `face` stands on)
   let way = pressable_way_on(face, pressable_on(by), tint=fn() {
     let th = mobile_tokens::theme(face)
@@ -797,7 +888,7 @@ pub fn pressable_lift_reach(v : view::View) -> Double {
 ///| the moment a finger comes down on it, held so while it is carried, and back on `m_sink_out` (a touch past its rest)
 ///| as it is let go or its drag is called off, each from where it is drawn. A scale on the compositor: nothing laid
 ///| out. Reduce Motion: unscaled throughout. Made before its knob (`pressable_knob`), put on it with
-///| `PressKnob::on`, and following whether it is held with `PressKnob::follow`.
+///| `PressKnob::on`, and told whether it is held with `PressKnob::hold`.
 pub struct PressKnob {
   way : motion::NodeWay
   knob : signals::Ref[Option[view::View]]
@@ -825,12 +916,6 @@ pub fn PressKnob::on(self : PressKnob, k : view::View) -> view::View {
       1.0 + (g - 1.0) * self.way.shown(k)
     }
   }), moves_besides=false)
-}
-
-///| The knob following `on` (followed, on `v`): held while it says so (a finger down on it, shown pressed as a press is,
-///| or carrying it), let go as it no longer does (up, taken by what scrolls round it, called off, disabled).
-pub fn PressKnob::follow(self : PressKnob, v : view::View, on : () -> Bool) -> Unit {
-  v.reacts(on, fn(held : Bool) -> Unit { self.hold(held) }, at_start=false)
 }
 
 ///| The knob held (`true`) or let go (`false`), sprung from where it is drawn. Under Reduce Motion it is never held.

@@ -1,0 +1,120 @@
+///| Words with one figure in them, said by the caller as words (`$48.00`, `1,204 kcal`), whose figure rolls to a new one
+///| (`FigureLabel`) while all else they say stays as it is: written the same way, with room for as many digits by threes.
+///| Written another way (another currency, a digit past that room, no figure at all) the old words fade out where they
+///| stood, then the new ones in (`words_turn`). Nothing is laid out on the way, and at rest nothing is drawn.
+
+import "mobile_tokens"
+import "signals"
+import "view"
+
+///| `text` read as one figure and how it is written: `None` where it holds none, more than one, one longer than a figure
+///| shows, or one not written as a `FigureFormat` writes it (`1.234,56`).
+pub fn figure_words_of(text : String) -> Option[(Double, FigureFormat)] {
+  let digit = fn(i : Int) -> Bool {
+    let c = text.code_unit_at(i)
+    c >= '0'.to_int() && c <= '9'.to_int()
+  }
+  let n = text.length()
+  let mut from = 0
+  while from < n && !digit(from) {
+    from = from + 1
+  }
+  if from == n {
+    return None
+  }
+  // (the figure: digits, and a comma or a point between two)
+  let mut to = from
+  let mut value = 0.0
+  let mut whole = 0
+  let mut decimals = 0
+  let mut point = false
+  let mut unit = 1.0
+  while to < n {
+    let c = text.code_unit_at(to)
+    if digit(to) {
+      let d = (c - '0'.to_int()).to_double()
+      if point {
+        decimals = decimals + 1
+        unit = unit / 10.0
+        value = value + d * unit
+      } else {
+        whole = whole + 1
+        value = value * 10.0 + d
+      }
+    } else if c == '.'.to_int() && !point && to + 1 < n && digit(to + 1) {
+      point = true
+    } else if !(c == ','.to_int() && !point && to + 1 < n && digit(to + 1)) {
+      break
+    }
+    to = to + 1
+  }
+  for i in to..<n {
+    if digit(i) {
+      return None
+    }
+  }
+  let room = (whole + 2) / 3 * 3
+  let format = figure_format(decimals~, whole=room, prefix=text.slice(0, from).to_string(), suffix=text.slice(to, n).to_string())
+  // (one written another way is words)
+  let shown = figure_text(value, format)
+  if shown == text { Some((value, format)) } else { None }
+}
+
+///| The words `text` (followed) on one line, their figure rolling, in `style` (its `weight`), in `ink_by`'s colour; lined
+///| up at their `end`, or their start.
+#render_thread
+pub fn figure_words(
+  parent : view::View,
+  text~ : () -> String,
+  style~ : mobile_tokens::TextStyle = mobile_tokens::TextStyle::Body,
+  weight? : Int,
+  ink_by~ : () -> Int64,
+  end~ : Bool = false,
+) -> view::View {
+  parent.box(fn(holder : view::View) -> Unit {
+    let _ = holder.row(view::Live::Is(true)).shrink(view::Live::Is(if end { 0.0 } else { 1.0 }))
+    // (how it is written: the same as long as a new figure only rolls)
+    let written = fn(s : String) -> (Option[FigureFormat], String) {
+      match figure_words_of(s) {
+        Some((_, f)) => (Some(f), "")
+        None => (None, s)
+      }
+    }
+    let first = signals::untracked(text)
+    let now = signals::ref_new(first)
+    let was = signals::signal(first)
+    let turns = signals::signal(0)
+    holder.reacts(text, fn(s : String) -> Unit {
+      if written(s) != written(now.v) {
+        was.set(now.v)
+        turns.set(turns.untracked() + 1)
+      }
+      now.v = s
+    }, at_start=false)
+    let at : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let turned = words_turn(holder, text=fn() { "\{turns.get()}" }, at=fn() { at.v }, hidden=fn() { false }, leaving=fn(gone, _text, seen) {
+      let _ = gone.box(fn(old : view::View) -> Unit {
+        let _ = old.fills_across(view::Live::Is(true)).lines_up(view::Live::Is(Some(if end { view::Along::End } else { view::Along::Start })))
+        let _ = Label(old, text=fn() { was.get() }, style~, weight?=weight, ink_by~, tabular=true, lines=Lines::Clip).alpha(view::Live::By(seen))
+      })
+    }, stays=true)
+    let _ = holder.box(fn(words : view::View) -> Unit {
+      at.v = Some(words)
+      let _ = words.row(view::Live::Is(true)).shrink(view::Live::Is(if end { 0.0 } else { 1.0 })).alpha(view::Live::By(turned))
+      words.pick(fn() { written(text()).0 }, fn(v : view::View, format : Option[FigureFormat]) -> Unit {
+        match format {
+          Some(f) => {
+            let value = fn() -> Double {
+              match figure_words_of(text()) {
+                Some((x, _)) => x
+                None => 0.0
+              }
+            }
+            let _ = FigureLabel(v, value~, format=f, style~, weight?=weight, ink_by~, end~, rolls=true)
+          }
+          None => { let _ = Label(v, text~, style~, weight?=weight, ink_by~, tabular=true, lines=Lines::Clip) }
+        }
+      }, at_once=true, contents=true)
+    })
+  })
+}

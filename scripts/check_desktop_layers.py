@@ -4,7 +4,7 @@
 The layers of `invar-component`, each reading only those under it:
 
 - `desktop_tokens`: values (colours, ladders, springs). Reads no component package.
-- atoms (`desktop_ui/src/a_*.pion`, `base.pion`, `text.pion`): the only files that call `view`'s styling API
+- atoms (`desktop_ui/src/a_*.pion`, `base.pion`, `direction.pion`, `text.pion`, and `words.pion`, the table of what components say): the only files that call `view`'s styling API
   (`.ground(`, `.radius(`, `.edge(`, `.shadow(`, `.shadows(`, `.inset_shadows(`, `.gradient(`, `.tint(`, `.shapes(`,
   `.lines(`, ...). An atom calls atoms alone.
 - molecules (`desktop_ui/src/m_*.pion`): lay out and move what atoms drew; call atoms, the layout files
@@ -42,9 +42,10 @@ COMPONENT_PACKAGES = {UI, PAGES, "desktop_audit", "desktop_shots", "desktop_benc
 ICON_PACK_SRC = "packages/desktop_icon_pack/src"
 
 # (a node's layered lift and its gradient too: `View::shadows`, `View::inset_shadows`, `View::gradient` and the paint
-# values they take, so no organism dresses a surface with shadows of its own past `elevate` and `a_surface.pion`)
+# values they take, so no organism dresses a surface with shadows of its own past `elevate` and `a_surface.pion`;
+# a node's shadow is told by its `Live`: `Theme::shadow` reads a step of the shadow ladder, painting nothing)
 STYLE = re.compile(
-    r"(?:\.|::)(ground|ink|radius|corners|edge|shadow|shadows|inset_shadows|drop_shadow|inset_shadow|gradient|lift|words_look|"
+    r"(?:\.|::)(ground|ink|radius|corners|edge|shadow(?=\(\s*(?:\w+\s*,\s*)?(?:view::)?Live::)|shadows|inset_shadows|drop_shadow|inset_shadow|gradient|lift|words_look|"
     r"tint|group_tint|ring|focus_ring|shapes|lines)\(|(?:Drop|Inset)?Shadow::\{|0x[0-9A-Fa-f]{6,8}L\b"
 )
 LAYOUT = re.compile(
@@ -126,7 +127,7 @@ LAYOUT_FILES = {"gap.pion", "padded.pion", "spacer.pion", "stack.pion", "scroll_
 
 
 def is_atom(name):
-    return name.startswith("a_") or name in ("base.pion", "text.pion")
+    return name.startswith("a_") or name in ("base.pion", "direction.pion", "text.pion", "words.pion")
 
 
 def is_molecule(name):
@@ -360,6 +361,11 @@ def iter_jsx_tags(stripped):
 
 # --- Direction (zero tolerance) ---------------------------------------------------------------------------------
 TOP_FN_RE = re.compile(r"^(?:pub\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:\[[^\]]*\])?\s*\(", re.M)
+# (a type and what is said of it, `fn Type::method(`, stand in their file's layer as a function does)
+TOP_TYPE_RE = re.compile(r"^(?:pub(?:\(\w+\))?\s+)?(?:struct|enum|type|trait)\s+([A-Z][A-Za-z0-9_]*)", re.M)
+TOP_METHOD_RE = re.compile(r"^(?:pub\s+)?fn\s+([A-Z][A-Za-z0-9_]*::[A-Za-z_][A-Za-z0-9_]*)", re.M)
+TYPE_USE_RE = re.compile(r"(?<![:\w.])([A-Z][A-Za-z0-9_]*)\b(?!\s*[(~])")
+METHOD_USE_RE = re.compile(r"(?<![:\w.])([A-Z][A-Za-z0-9_]*::[a-z_][A-Za-z0-9_]*)\b")
 CALL_RE = re.compile(r"(?<![:\w.])([A-Za-z_][A-Za-z0-9_]*)\s*(?:\[[^\]]*\])?\s*\(", re.S)
 LOCAL_BIND_RE = re.compile(r"\blet\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)\b")
 LOCAL_TUPLE_BIND_RE = re.compile(r"\blet\s+\(([^)]+)\)")
@@ -407,9 +413,20 @@ def ui_functions(root):
     return defined
 
 
+def ui_types(root):
+    """The file of each type of `UI`, and of each `Type::method`."""
+    defined = {}
+    for name, _rel, path in sources(UI_SRC, root=root):
+        text = read_stripped(path)
+        for m in (*TOP_TYPE_RE.finditer(text), *TOP_METHOD_RE.finditer(text)):
+            defined.setdefault(m.group(1), name)
+    return defined
+
+
 def direction_faults(root=ROOT):
     faults = []
     defined = ui_functions(root)
+    types = ui_types(root)
     for name, rel, path in sources(UI_SRC, root=root):
         mine = layer_of(name)
         if mine not in ("atom", "molecule"):
@@ -436,6 +453,13 @@ def direction_faults(root=ROOT):
 
             for m in CALL_RE.finditer(block):
                 check_sym(m.group(1), m.start())
+            for m in (*TYPE_USE_RE.finditer(block), *METHOD_USE_RE.finditer(block)):
+                sym = m.group(1)
+                theirs = layer_of(types.get(sym, name))
+                if (mine == "atom" and theirs != "atom") or (mine == "molecule" and theirs == "organism"):
+                    line = start + block[: m.start()].count("\n")
+                    code = "LAYER_ATOM_UP" if mine == "atom" else "LAYER_MOLECULE_UP"
+                    faults.append(f"[{code}] {rel}:{line}: {mine} code stands on `{sym}` (of a {theirs}, {types[sym]}); what it stands on is of its own layer or under it")
             for tag_name, tag_start, _tag_end, _attrs in iter_jsx_tags(block):
                 if "::" in tag_name:
                     pkg_name, sym = tag_name.rsplit("::", 1)

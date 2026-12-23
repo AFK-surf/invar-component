@@ -40,37 +40,49 @@ pub fn Question::new(title : String, options~ : Array[String]) -> Question {
 ///| What asks a card's questions, takes it from one to another and closes it.
 pub struct QuestionHost {
   open : signals::Signal[Bool]
-  questions : signals::Ref[Array[Question]]
+  questions : signals::Ref[() -> Array[Question]]
   // (the question shown, followed)
   at : signals::Signal[Int]
   answers : signals::Ref[Array[String]]
   // (told by the card as it is made: what takes it down from where it is drawn)
   steer : signals::Ref[Option[() -> Unit]]
+  // (how many times it was asked: asked on its way down, it is made anew and comes up from where it is drawn, `going`)
+  asked : signals::Signal[Int]
+  going : signals::Ref[Option[motion::NodeWay]]
 }
 
 ///|
 pub fn QuestionHost::new() -> QuestionHost {
-  QuestionHost::{ open: signals::signal(false), questions: ui::ref_new([]), at: signals::signal(0), answers: ui::ref_new([]), steer: ui::ref_new(None) }
+  QuestionHost::{ open: signals::signal(false), questions: ui::ref_new(fn() { [] }), at: signals::signal(0), answers: ui::ref_new([]), steer: ui::ref_new(None), asked: signals::signal(0), going: ui::ref_new(None) }
 }
 
-///| Ask `questions`, from the first; nothing while it is up or with none.
-pub fn QuestionHost::ask(self : QuestionHost, questions : Array[Question]) -> Unit {
-  if self.open.untracked() || questions.length() == 0 {
+///| Ask `questions`, from the first; on its way down too. Nothing while it is up or with none.
+pub fn QuestionHost::ask(self : QuestionHost, questions : () -> Array[Question]) -> Unit {
+  let now = signals::untracked(questions)
+  if (self.open.untracked() && self.going.v is None) || now.length() == 0 {
     return
   }
   self.questions.v = questions
   let none : Array[String] = []
-  for _q in questions {
+  for _q in now {
     none.push("")
   }
   self.answers.v = none
-  self.at.set(0)
-  self.open.set(true)
+  signals::batch(fn() {
+    self.at.set(0)
+    self.open.set(true)
+    self.asked.set(self.asked.untracked() + 1)
+  })
+}
+
+///| How many questions there are (followed).
+fn QuestionHost::count(self : QuestionHost) -> Int {
+  (self.questions.v)().length()
 }
 
 ///| Go to question `i` (kept to those there are).
 pub fn QuestionHost::go(self : QuestionHost, i : Int) -> Unit {
-  let n = self.questions.v.length()
+  let n = signals::untracked(fn() { self.count() })
   let to = if i < 0 { 0 } else if i >= n { n - 1 } else { i }
   if to >= 0 && to != self.at.untracked() {
     self.at.set(to)
@@ -95,6 +107,18 @@ pub fn QuestionHost::step(self : QuestionHost) -> Int {
   self.at.get()
 }
 
+///| The answers given so far kept to `n` questions: those of questions taken away go with them.
+fn QuestionHost::fit(self : QuestionHost, n : Int) -> Array[String] {
+  let all = self.answers.v
+  while all.length() > n {
+    let _ = all.pop()
+  }
+  while all.length() < n {
+    all.push("")
+  }
+  all
+}
+
 ///| The answers given so far, one a question (`""` where none is).
 pub fn QuestionHost::answers(self : QuestionHost) -> Array[String] {
   self.answers.v.copy()
@@ -107,15 +131,16 @@ pub fn QuestionCard(
   parent : view::View,
   host~ : QuestionHost,
   field~ : ui::Field,
-  placeholder~ : String = "Type your answer...",
+  placeholder~ : () -> String = fn() { words_here(parent).chat.answer_hint },
   on_done~ : (Array[String]) -> Unit,
   on_close~ : () -> Unit = fn() { () },
 ) -> view::View {
   parent.box(fn(layer : view::View) -> Unit {
     let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
     let room = base_overlay_size(layer)
-    layer.show(fn() { host.open.get() }, at_once=true, fn(s : view::View) -> Unit {
-      question_card_up(s, host, field, placeholder, room, on_done, on_close)
+    layer.show(fn() { host.open.get() }, at_once=true, fn(o : view::View) -> Unit {
+      let _ = o.over(view::Live::Is(true)).points(view::Live::Is(false))
+      o.switch_by(fn() { host.asked.get() }, fn(s : view::View, mine : Int) -> Unit { question_card_up(s, host, mine, field, placeholder, room, on_done, on_close) })
     })
   })
 }
@@ -124,15 +149,18 @@ pub fn QuestionCard(
 fn question_card_up(
   s : view::View,
   host : QuestionHost,
+  mine : Int,
   field : ui::Field,
-  placeholder : String,
+  placeholder : () -> String,
   room : () -> (Double, Double),
   on_done : (Array[String]) -> Unit,
   on_close : () -> Unit,
 ) -> Unit {
   let faded = signals::untracked(ui::reduced_motion)
   // (`shown`: `0` under the room's foot, `1` up; with motion reduced how opaque it is instead)
-  let shown = motion::NodeWay::new(0.0)
+  let was = host.going.v
+  host.going.v = None
+  let shown = was.unwrap_or(motion::NodeWay::new(0.0))
   // (how tall what rises is, a unit of `shown` moving it that far)
   let tall : signals::Ref[Double] = ui::ref_new(mobile_tokens::qc_tall_guess)
   // (how far it is drawn off where its foot is laid: the keyboard came or went, on to the new foot from there)
@@ -141,6 +169,10 @@ fn question_card_up(
   let morph = CardMorph::new()
   let closing = signals::signal(false)
   let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
+  // (read once a change however many ask, and on its way down as they stood)
+  let asked = host.questions.v
+  let now_asked = follow_once(asked)
+  host.questions.v = follow_until(now_asked, fn() { closing.get() || now_asked().length() == 0 })
   let _ = s.over(view::Live::Is(true)).points(view::Live::Is(false))
   // (how far over the room's foot it stands: on the foot's room, or over the keyboard while it is up)
   let foot = fn() {
@@ -158,7 +190,7 @@ fn question_card_up(
   go(1.0)
   // (its card drawn from the frame after the one that makes and lays it out: asked as the screen is first built, its
   // room is laid out with it, and it is never drawn where that first layout put it)
-  let drawn = signals::signal(false)
+  let drawn = signals::signal(was is Some(_))
   let hook : signals::Ref[Int] = ui::ref_new(0)
   hook.v = ui::on_before_frame(fn() {
     ui::remove_before_frame(hook.v)
@@ -175,6 +207,7 @@ fn question_card_up(
     pending.v = Some(s.at_moment(out_at(), fn() {
       pending.v = None
       host.steer.v = None
+      host.going.v = None
       host.open.set(false)
     }))
   }
@@ -183,21 +216,41 @@ fn question_card_up(
       return
     }
     closing.set(true)
+    host.going.v = Some(shown)
     field.let_go()
     go(0.0)
     close_at()
   }
   host.steer.v = Some(down)
+  // (questions taken away: on to the last there is where the one shown went with them; with none left it goes)
+  s.reacts(fn() { now_asked().length() }, at_start=false, fn(n : Int) -> Unit {
+    if signals::untracked(fn() { closing.get() }) {
+      return
+    }
+    if n == 0 {
+      down()
+      return
+    }
+    let _ = host.fit(n)
+    if host.at.untracked() >= n {
+      host.at.set(n - 1)
+    }
+  })
   let _ = s.owns(fn() {
     match pending.v {
       Some(stop) => stop()
       None => ()
     }
-    host.steer.v = None
+    if host.asked.untracked() == mine {
+      host.questions.v = asked
+      host.steer.v = None
+      host.going.v = None
+    }
   })
-  // (drawn `by` further off its foot than at `now`, then on to the foot from there as fast as it went)
-  let drawn_off = fn(by : Double, now : Double) {
-    let v = lift.speed_at(now)
+  // (drawn `by` further off its foot than at `now`, then on to the foot from there as fast as it went, and `more` a
+  // second)
+  let drawn_off = fn(by : Double, now : Double, more : Double) {
+    let v = lift.speed_at(now) + more
     lift.put(lift.value_at(now) + by)
     mobile_tokens::go_way(lift, s, 0.0, mobile_tokens::m_dialog, reach=1.0, tint=0.0, velocity=v, marks_turn=true)
     match pending.v {
@@ -218,17 +271,20 @@ fn question_card_up(
     if faded || moved.abs() < 0.01 || !signals::untracked(fn() { drawn.get() }) {
       return
     }
-    drawn_off(-moved, s.cause_at())
+    drawn_off(-moved, s.cause_at(), 0.0)
   })
   let answer = fn(i : Int, words : String) {
     if signals::untracked(fn() { closing.get() }) {
       return
     }
-    let all = host.answers.v
-    if i >= 0 && i < all.length() {
-      all[i] = words
+    let n = signals::untracked(fn() { host.count() })
+    // (a question come since has its place in them too, one gone since has none)
+    let all = host.fit(n)
+    if i < 0 || i >= n {
+      return
     }
-    if i + 1 < host.questions.v.length() {
+    all[i] = words
+    if i + 1 < n {
       host.go(i + 1)
     } else {
       down()
@@ -254,7 +310,7 @@ fn question_card_up(
     .presses(view::Live::By(fn() { !closing.get() }))
     .group_alpha(view::Live::By(fn() { if !drawn.get() { 0.0 } else if faded { shown.shown(c) } else { 1.0 } }))
     .takes_back(dismiss)
-    said_group(c, question_card_said(host))
+    said_group(c, fn() { question_card_said(host, words_here(c).chat) })
     // (its ground and the cut of what it holds, as tall as it is drawn, its foot where it is laid)
     let _ = surface(c, SurfaceKind::Floating, radius=SurfaceRadius::R(mobile_tokens::r_l), drawn_by=fn() {
       morph.cut(c, 0.0, 0.0, mobile_tokens::r_l)
@@ -269,8 +325,15 @@ fn question_card_up(
     let told = c.on_layout(fn(_x : Double, _y : Double, _w : Double, h : Double) {
       if h > 0.0 {
         let now = c.cause_at()
+        let was = tall.v
         tall.v = h + signals::untracked(foot)
-        morph.told(s, h, now, goes=!faded && !shown.goes_at(now))
+        let goes = !faded && signals::untracked(fn() { drawn.get() })
+        // (told as it still rises or leaves too, a question answered then: on to the next one's height the same, its
+        // way in or out, now as long as that height, gone on with from where it is drawn)
+        morph.told(s, h, now, goes~)
+        if goes && shown.goes_at(now) && (tall.v - was).abs() >= 0.01 {
+          drawn_off((1.0 - shown.value_at(now)) * (was - tall.v), now, shown.speed_at(now) * (tall.v - was))
+        }
       }
     })
     let _ = c.owns(told)
@@ -290,30 +353,30 @@ fn question_card_up(
 }
 
 ///| What a screen reader calls the card: the question it is on, and where in them it is.
-fn question_card_said(host : QuestionHost) -> String {
-  let qs = host.questions.v
-  if qs.length() == 0 {
-    return "Questions"
+fn question_card_said(host : QuestionHost, words : ChatWords) -> String {
+  let n = signals::untracked(fn() { host.count() })
+  if n == 0 {
+    return words.questions
   }
-  "Question \{host.at.untracked() + 1} of \{qs.length()}"
+  (words.question_of)(host.at.untracked() + 1, n)
 }
 
 ///| The head: the step switcher at its start, the quiet `×` at its end.
 fn question_card_head(c : view::View, host : QuestionHost, dismiss : () -> Unit) -> Unit {
   let _ = c.box(fn(h : view::View) -> Unit {
     let _ = h.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle))).shrink(view::Live::Is(0.0))
-    let n = fn() { host.questions.v.length() }
+    let n = fn() { host.count() }
     let _ = h.box(fn(sw : view::View) -> Unit {
       let _ = gives_way(sw).row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle)))
-      let _ = IconButton(sw, icon="chevron-left", label="Previous question", kind=IconButtonKind::Plain, disabled=fn() {
+      let _ = IconButton(sw, icon="chevron-left", label=fn() { words_here(sw).chat.previous_question }, kind=IconButtonKind::Plain, disabled=fn() {
         host.at.get() <= 0
       }, on_press=fn() { host.go(host.at.untracked() - 1) }, tier=RoundTier::Compact)
-      let _ = Label(sw, text=fn() { "\{host.at.get() + 1} of \{n()}" }, style=mobile_tokens::TextStyle::Subheadline, ink=Ink::Secondary, tabular=true)
-      let _ = IconButton(sw, icon="chevron-right", label="Next question", kind=IconButtonKind::Plain, disabled=fn() {
+      let _ = Label(sw, text=fn() { (words_here(sw).common.out_of)((host.at.get() + 1).to_string(), n().to_string()) }, style=mobile_tokens::TextStyle::Subheadline, ink=Ink::Secondary, tabular=true)
+      let _ = IconButton(sw, icon="chevron-right", label=fn() { words_here(sw).chat.next_question }, kind=IconButtonKind::Plain, disabled=fn() {
         host.at.get() >= n() - 1
       }, on_press=fn() { host.go(host.at.untracked() + 1) }, tier=RoundTier::Compact)
     })
-    let _ = IconButton(h, icon="close", label="Close", kind=IconButtonKind::Quiet, on_press=dismiss, tier=RoundTier::Compact)
+    let _ = IconButton(h, icon="close", label=fn() { words_here(h).common.close }, kind=IconButtonKind::Quiet, on_press=dismiss, tier=RoundTier::Compact)
   })
 }
 
@@ -323,9 +386,8 @@ fn question_card_head(c : view::View, host : QuestionHost, dismiss : () -> Unit)
 fn question_card_panes(c : view::View, host : QuestionHost, morph : CardMorph, answer : (Int, String) -> Unit) -> Unit {
   let _ = c.box(fn(area : view::View) -> Unit {
     step_crossfade_flow(area, morph~, now=fn() { host.at.get().to_string() }, ground=SurfaceKind::Floating, pane=fn(pane : view::View, key : String, _on : () -> Bool, _crowded : () -> Bool) -> Unit {
-      let qs = host.questions.v
       let mut i = -1
-      for k = 0; k < qs.length(); k = k + 1 {
+      for k = 0; k < signals::untracked(fn() { host.count() }); k = k + 1 {
         if k.to_string() == key {
           i = k
         }
@@ -333,34 +395,41 @@ fn question_card_panes(c : view::View, host : QuestionHost, morph : CardMorph, a
       if i < 0 {
         return
       }
-      question_card_pane(pane, host, i, qs[i], answer)
+      question_card_pane(pane, host, i, answer)
     })
   })
 }
 
 ///| What question `i` holds: its words, then its answers, a rule between two.
-fn question_card_pane(pane : view::View, host : QuestionHost, i : Int, q : Question, answer : (Int, String) -> Unit) -> Unit {
+fn question_card_pane(pane : view::View, host : QuestionHost, i : Int, answer : (Int, String) -> Unit) -> Unit {
+  // (as asked now; as it was last asked where it is asked no more: its pane goes out as it stood)
+  let asked = host.questions.v
+  let shown = signals::computed_ref(fn(was : Option[Question]) -> Question {
+    let now = asked()
+    if i < now.length() { now[i] } else { was.unwrap_or(Question::new("", options=[])) }
+  })
+  let q = fn() { shown.get() }
   let _ = pane.box(fn(t : view::View) -> Unit {
     let _ = t.fills_across(view::Live::Is(true)).margin(view::Live::Is((0.0, mobile_tokens::qc_title_gap, 0.0, mobile_tokens::qc_title_gap)))
-    let _ = Label(t, text=fn() { q.title }, style=mobile_tokens::TextStyle::Title3, weight=mobile_tokens::w_semibold, wrap=true)
+    let _ = Label(t, text=fn() { q().title }, style=mobile_tokens::TextStyle::Title3, weight=mobile_tokens::w_semibold, wrap=true)
   })
-  for k, words in q.options {
+  follow_words(pane, fn() { q().options }, fn(slot, words, k) {
     if k > 0 {
-      let _ = Separator(pane)
+      let _ = Separator(slot)
     }
-    question_card_option(pane, host, i, k, words, answer)
-  }
+    question_card_option(slot, host, i, k, words, answer)
+  })
 }
 
 ///| Answer `k` of question `i`: its number in a soft disc (an accent disc with a white tick once it is the answer
 ///| given), its words; pressed, it answers.
-fn question_card_option(pane : view::View, host : QuestionHost, i : Int, k : Int, words : String, answer : (Int, String) -> Unit) -> Unit {
+fn question_card_option(pane : view::View, host : QuestionHost, i : Int, k : Int, words : () -> String, answer : (Int, String) -> Unit) -> Unit {
   let given = fn() {
     let _ = host.at.get()
     let all = host.answers.v
-    i < all.length() && all[i] == words
+    i < all.length() && all[i] == words()
   }
-  let r = Pressable(pane, label=fn() { words }, on_press=fn() { answer(i, words) }, feel=PressFeel::RowWash, haptic=Haptic::Select, selected=given, children=fn(r : view::View) -> Unit {
+  let r = Pressable(pane, label=words, on_press=fn() { answer(i, signals::untracked(words)) }, feel=PressFeel::RowWash, haptic=Haptic::Select, selected=given, children=fn(r : view::View) -> Unit {
     let _ = r
     .row(view::Live::Is(true))
     .fills_across(view::Live::Is(true))
@@ -377,14 +446,14 @@ fn question_card_option(pane : view::View, host : QuestionHost, i : Int, k : Int
         let _ = Label(num, text=fn() { "\{k + 1}" }, style=mobile_tokens::TextStyle::Subheadline, weight=mobile_tokens::w_medium, ink=Ink::Secondary, tabular=true).words_trim(view::Live::Is(true))
       })
       let _ = d.box(fn(tick : view::View) -> Unit {
-        let _ = surface(tick, SurfaceKind::Pill, radius=SurfaceRadius::Capsule, fill_by=fn() { mobile_tokens::theme(tick).accent })
+        let _ = surface(tick, SurfaceKind::Pill, radius=SurfaceRadius::Capsule, fill_by=fn() { mobile_tokens::theme(tick).chosen })
         let _ = tick.over(view::Live::Is(true)).center().group_alpha(view::Live::By(fn() { chosen.shown(tick) }))
-        let _ = Glyph(tick, name="check", size=mobile_tokens::qc_pencil, ink=Ink::OnAccent, weight=.Semibold)
+        let _ = Glyph(tick, name="check", size=mobile_tokens::qc_pencil, ink=Ink::OnChosen, weight=.Semibold)
       })
     })
     let _ = r.box(fn(wd : view::View) -> Unit {
       let _ = gives_way(wd)
-      let _ = Label(wd, text=fn() { words }, style=mobile_tokens::TextStyle::Body, wrap=true)
+      let _ = Label(wd, text=words, style=mobile_tokens::TextStyle::Body, wrap=true)
     })
   })
   ignore(r)
@@ -397,7 +466,7 @@ fn question_card_write(
   c : view::View,
   host : QuestionHost,
   field : ui::Field,
-  placeholder : String,
+  placeholder : () -> String,
   morph : CardMorph,
   faded : Bool,
   answer : (Int, String) -> Unit,
@@ -424,7 +493,7 @@ fn question_card_write(
 fn question_card_write_row(
   foot : view::View,
   field : ui::Field,
-  placeholder : String,
+  placeholder : () -> String,
   faded : Bool,
   words : () -> String,
   send : () -> Unit,
@@ -445,13 +514,13 @@ fn question_card_write_row(
       let f = ui::field(
         w,
         field,
-        placeholder=placeholder,
+        placeholder_by=placeholder,
         size_by=fn() { field_type_size(mobile_tokens::TextStyle::Body) },
         line_by=fn() { field_type_line(mobile_tokens::TextStyle::Body) },
         max_lines=1,
         enter_sends=true,
         submitted=fn(_s : String) { send() },
-        label=placeholder,
+        label_by=placeholder,
         colors_by=fn() {
           let th = mobile_tokens::theme(w)
           (th.ink, th.ink3, th.accent)
@@ -463,7 +532,7 @@ fn question_card_write_row(
     let can = fn() { words().length() > 0 }
     let way = mobile_tokens::way_on(row, can, reach=(1.0 - mobile_tokens::pop_from_scale) * mobile_tokens::send_d / 2.0, tint_by=fn() {
       let th = mobile_tokens::theme(row)
-      mobile_tokens::fade_tint_of(surface_fill_here(row), [th.accent, th.on_accent])
+      mobile_tokens::fade_tint_of(surface_fill_here(row), [th.chosen, th.on_chosen])
     })
     let _ = row.box(fn(slot : view::View) -> Unit {
       let _ = slot.fixed(mobile_tokens::send_d, mobile_tokens::send_d).shrink(view::Live::Is(0.0))
@@ -475,7 +544,7 @@ fn question_card_write_row(
         .presses(view::Live::By(fn() { way.target() == 1.0 }))
         .group_alpha(view::Live::By(k))
         .scale(view::Live::By(fn() { if faded { 1.0 } else { mobile_tokens::pop_from_scale + (1.0 - mobile_tokens::pop_from_scale) * k() } }), about=view::Pivot::At(0.5, 0.5))
-        let _ = IconButton(x, icon="arrow-up", label="Send", on_press=send, kind=IconButtonKind::Accent, tier=RoundTier::Compact)
+        let _ = IconButton(x, icon="arrow-up", label=fn() { words_here(x).common.send }, on_press=send, kind=IconButtonKind::Accent, tier=RoundTier::Compact)
       })
     })
   })

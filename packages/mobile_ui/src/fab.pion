@@ -93,7 +93,7 @@ fn fab_clamp01(x : Double) -> Double {
 ///| `1` in its resting place).
 fn fab_dial_item(
   items : view::View,
-  a : FabAction,
+  item : () -> FabAction,
   index : Int,
   way : motion::NodeWay,
   open : () -> Bool,
@@ -101,9 +101,10 @@ fn fab_dial_item(
 ) -> Unit {
   let origin_dy = mobile_tokens::fab_dial_origin_dy(index)
   let _ = items.box(fn(row : view::View) -> Unit {
-    let _ = pressable(row, label=fn() { a.label }, on_press=fn() {
+    let _ = pressable(row, label=fn() { item().label }, on_press=fn() {
+      let run = signals::untracked(item).on_press
       close()
-      (a.on_press)()
+      run()
     }, feel=PressFeel::None, haptic=Haptic::Select, disabled=fn() { !open() })
     let _ = row
     .row(view::Live::Is(true))
@@ -130,7 +131,7 @@ fn fab_dial_item(
       let _ = content.box(fn(cap : view::View) -> Unit {
         let _ = surface(cap, SurfaceKind::Floating, radius=SurfaceRadius::Half(mobile_tokens::fab_mini_d), liquid=LiquidLook::sheet(pressed=row))
         liquid_press(cap, by=row, rest=fn(_th) { pressable_fill(cap, SurfaceKind::Floating) }, pressed=washed, veil~)
-        let _ = cap
+        let _ = motion_owns(cap)
         .row(view::Live::Is(true))
         .height(view::Live::Is(Some(mobile_tokens::fab_dial_label_h)))
         .padding(view::Live::Is((mobile_tokens::fab_dial_label_pad, 0.0, mobile_tokens::fab_dial_label_pad, 0.0)))
@@ -159,7 +160,7 @@ fn fab_dial_item(
             fab_clamp01((t - start) / (1.0 - start))
           }
         }))
-        let _ = Label(cap, text=fn() { a.label }, style=mobile_tokens::TextStyle::Subheadline, weight=mobile_tokens::w_medium, lines=Lines::Clip).words_trim(view::Live::Is(true))
+        let _ = Label(cap, text=fn() { item().label }, style=mobile_tokens::TextStyle::Subheadline, weight=mobile_tokens::w_medium, lines=Lines::Clip).words_trim(view::Live::Is(true))
       })
       // (its disc, its middle locked to the main disc's vertical axis, scaling about its own centre)
       let _ = content.box(fn(disc : view::View) -> Unit {
@@ -176,7 +177,7 @@ fn fab_dial_item(
           }
         }), moves_besides=false)
         .group_alpha(view::Live::By(fn() { fab_clamp01(way.shown(disc)) }))
-        let _ = Glyph(disc, name=a.icon, size=mobile_tokens::fab_mini_glyph, weight=.Semibold, optical=true)
+        let _ = Glyph(disc, name=signals::untracked(item).icon, size=mobile_tokens::fab_mini_glyph, weight=.Semibold, optical=true)
       })
     })
   })
@@ -196,7 +197,7 @@ pub fn FAB(
   kind~ : FabKind = FabKind::Accent,
   extended~ : () -> Bool = fn() { false },
   hidden~ : () -> Bool = fn() { false },
-  actions~ : Array[FabAction] = [],
+  actions~ : () -> Array[FabAction] = fn() { [] },
   dial? : FabDial,
   disabled~ : () -> Bool = fn() { false },
 ) -> view::View {
@@ -204,8 +205,9 @@ pub fn FAB(
     Some(d) => d
     None => FabDial::new()
   }
-  let has_dial = actions.length() > 0
-  let open = fn() { has_dial && dial.open.get() }
+  let actions = follow_once(actions)
+  let has_dial = fn() { actions().length() > 0 }
+  let open = fn() { has_dial() && dial.open.get() }
   let close = fn() { dial.close() }
   parent.box(fn(layer : view::View) -> Unit {
     let _ = layer
@@ -219,22 +221,26 @@ pub fn FAB(
       }
       false
     })
+    // (its disc stays, now what closes it: the focus on it too)
+    base_overlay_focus(layer, OverlayFocus::Keeps, open)
     // (the system's Back closes the dial first, only while it is open: gone the moment it starts closing)
     layer.show(open, at_once=true, fn(bk : view::View) -> Unit {
       let _ = bk.over(view::Live::Is(true)).points(view::Live::Is(false)).takes_back(close)
     })
-    // (taken out of sight or disabled: the dial closes with it)
-    layer.reacts(fn() { hidden() || disabled() }, fn(gone : Bool) -> Unit {
+    // (taken out of sight or disabled, or left with no action: the dial closes with it)
+    layer.reacts(fn() { hidden() || disabled() || !has_dial() }, fn(gone : Bool) -> Unit {
       if gone {
         close()
       }
     }, at_start=false)
     // (the dial's ways: the scrim's and each action's, `0` in the disc, `1` up; laid out from the press that opens it
     // till the last of them is back in the disc)
-    let n = actions.length()
     let ways : Array[motion::NodeWay] = []
-    for _ in 0..<n {
-      ways.push(motion::NodeWay::new(0.0))
+    let way_of = fn(i : Int, at : Double) -> motion::NodeWay {
+      while ways.length() <= i {
+        ways.push(motion::NodeWay::new(at))
+      }
+      ways[i]
     }
     let dim = motion::NodeWay::new(0.0)
     let laid = signals::signal(false)
@@ -249,10 +255,14 @@ pub fn FAB(
       let to = if o { 1.0 } else { 0.0 }
       let spec = if o { mobile_tokens::m_fab_dial } else { mobile_tokens::m_fab_dial_close }
       let stagger = if o { mobile_tokens::fab_dial_stagger_ms } else { mobile_tokens::fab_dial_close_stagger_ms }
+      let n = signals::untracked(actions).length()
+      if n > 0 {
+        let _ = way_of(n - 1, 0.0)
+      }
       for i, w in ways {
         // (at rest each sets out after the one before, farthest first, so items fan out and fold back without crossing
         // or accordioning; one on its way turns at once, from where it is drawn)
-        let order = n - 1 - i
+        let order = if i < n { n - 1 - i } else { 0 }
         let delay = if w.goes_at(at) { 0.0 } else { order.to_double() * stagger }
         mobile_tokens::go_way(
           w,
@@ -310,9 +320,21 @@ pub fn FAB(
         .gap(view::Live::Is(mobile_tokens::fab_dial_gap))
         .padding(view::Live::Is((0.0, 0.0, (mobile_tokens::fab_d - mobile_tokens::fab_mini_d) / 2.0, 0.0)))
         .points(view::Live::Is(false))
-        for k = n - 1; k >= 0; k = k - 1 {
-          fab_dial_item(items, actions[k], k, ways[k], open, close)
+        // (as they stood while they go back into the disc: one done changes nothing on the way out)
+        let up = follow_until(actions, fn() { !dial.open.get() })
+        let far_first = fn() {
+          let now = up()
+          let out : Array[(Int, FabAction)] = []
+          for k = now.length() - 1; k >= 0; k = k - 1 {
+            out.push((k, now[k]))
+          }
+          out
         }
+        follow(items, far_first, fn(_i : Int, a : (Int, FabAction)) -> String { "\{a.0} \{a.1.icon}" }, fn(slot, item, _at) {
+          let k = signals::untracked(item).0
+          // (one come while the others are out stands out with them)
+          fab_dial_item(slot, fn() { item().1 }, k, way_of(k, if signals::untracked(open) { 1.0 } else { 0.0 }), open, close)
+        }, same=fn(a, b) { a.0 == b.0 && physical_equal(a.1, b.1) })
       })
       // (the disc or capsule)
       let _ = stack.box(fn(wrap : view::View) -> Unit {
@@ -369,7 +391,7 @@ pub fn FAB(
             label~,
             on_press=fn() {
               // (a screen's commit locks in (rigid); the dial's opening plays its own, its closing a light tap)
-              if has_dial {
+              if signals::untracked(has_dial) {
                 if dial.open.untracked() {
                   mobile_tokens::haptic_tap()
                   close()
@@ -385,9 +407,7 @@ pub fn FAB(
             hit=mobile_tokens::fab_d,
             disabled=fn() { disabled() || hidden() },
           )
-          if has_dial {
-            let _ = hit.says(view::Live::By(fn() { Some(view::said(view::Role::Button, label=label(), expanded=open(), disabled=disabled())) }))
-          }
+          let _ = hit.says_over(fn(s : view::Said) -> view::Said { if has_dial() { view::said(view::Role::Button, label=label(), expanded=open(), disabled=disabled()) } else { s } })
           let _ = hit.height(view::Live::Is(Some(mobile_tokens::fab_d))).shrink(view::Live::Is(0.0))
           let _ = hit.box(fn(cap : view::View) -> Unit {
             // (of glass where its subtree is drawn of it: regular glass, an accent one a commit's glass, lit under the
@@ -396,7 +416,7 @@ pub fn FAB(
             let _ = surface(
               cap,
               SurfaceKind::Floating,
-              radius=SurfaceRadius::Capsule,
+              radius=SurfaceRadius::Key(mobile_tokens::fab_d),
               fill_by?=if accent { Some(fn() { mobile_tokens::theme(cap).accent_fill }) } else { None },
               liquid=LiquidLook::sheet(tinted=accent, pressed=hit),
               drawn_by=fn() {
@@ -410,6 +430,7 @@ pub fn FAB(
               Floating => liquid_press(cap, by=hit, rest=fn(_th) { pressable_fill(cap, SurfaceKind::Floating) }, pressed=washed, veil=fn(th) { mobile_tokens::liquid_press_veil(th.dark) })
             }
             pressable_sink_of(cap, by=hit)
+            pressable_key_lip(cap, by=hit, fn(th) { if accent { th.accent_fill } else { pressable_fill(cap, SurfaceKind::Floating) } }, off=fn() { liquid_drawn(cap) })
             let _ = cap
             .row(view::Live::Is(true))
             .height(view::Live::Is(Some(mobile_tokens::fab_d)))
@@ -422,11 +443,11 @@ pub fn FAB(
             let g = Glyph(cap, name=icon, size=mobile_tokens::fab_glyph, ink~, weight=.Semibold, turn=fn() {
               mobile_tokens::fab_open_turn * turned.shown(cap)
             })
-            let _ = g.drawn_off(view::Live::By(fn() { (glyph_at(g) - glyph_laid(), 0.0) }))
+            let _ = motion_owns(g).drawn_off(view::Live::By(fn() { (glyph_at(g) - glyph_laid(), 0.0) }))
             // (the words: laid out as wide as they are set, after the glyph, kept beside it where it is drawn, seen as
             // the way has them, cut where the ground is drawn)
             let _ = cap.box(fn(lb : view::View) -> Unit {
-              let _ = lb
+              let _ = motion_owns(lb)
               .shrink(view::Live::Is(0.0))
               .width(view::Live::By(fn() { Some(set_w()) }))
               .group_alpha(view::Live::By(fn() { wide.shown(lb) }))

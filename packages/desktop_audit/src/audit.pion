@@ -70,6 +70,13 @@ pub fn desktop_native_faults(t : ui::Tester, allow_glass~ : Bool = false) -> Arr
   }
   // (3) every interactive target reaches `desktop_tokens::hit_min` (24pt)
   let least = min_target()
+  // (radios in a group that takes the press itself, for the one nearest it: the group is their target)
+  let groups : Array[view::Drawn] = []
+  for d in drawn {
+    if d.w >= least - 0.01 && d.h >= least - 0.01 && ui::view_tree() is Some(tree) && tree.presses_do(d.id) && tree.said_of(d.id) is Some(s) && s.role == view::Role::RadioGroup {
+      groups.push(d)
+    }
+  }
   for role in pressed_roles {
     for n in t.all(role) {
       if n.hidden || n.disabled {
@@ -79,7 +86,11 @@ pub fn desktop_native_faults(t : ui::Tester, allow_glass~ : Bool = false) -> Arr
       if w <= 0.0 || h <= 0.0 {
         continue
       }
-      if w < least - 0.01 || h < least - 0.01 {
+      let mut grouped = false
+      for g in groups {
+        grouped = grouped || role == view::Role::Radio && x >= g.x && y >= g.y && x + w <= g.x + g.w && y + h <= g.y + g.h
+      }
+      if !grouped && (w < least - 0.01 || h < least - 0.01) {
         out.push("small target: \{role.to_string()} \"\{n.label}\" at (\{x}, \{y}) is \{w}×\{h}, under \{least}pt")
       }
     }
@@ -100,8 +111,16 @@ pub fn desktop_native_faults(t : ui::Tester, allow_glass~ : Bool = false) -> Arr
     }
   }
   // (5) words and square pieces clear of a rounded container's corners, and every scroller bounded
+  let badges = audit_badge_words(tree_now, drawn)
   for f in t.corner_clearance_faults() {
-    out.push("corner: " + f)
+    // (a count on a badge that sits on its holder's round, half off it: the badge's own words, never the holder's)
+    let mut own = false
+    for words in badges {
+      own = own || f.starts_with("corner_clearance: \{words} in ")
+    }
+    if !own {
+      out.push("corner: " + f)
+    }
   }
   for f in t.scroll_faults() {
     out.push("scroll: " + f)
@@ -121,6 +140,27 @@ pub fn desktop_native_faults(t : ui::Tester, allow_glass~ : Bool = false) -> Arr
   // (9) zero transparent click-through controls
   for f in t.unseen_press_faults() {
     out.push("hover: " + f)
+  }
+  out
+}
+
+///| The words standing on a compact ground of their own that lies half off a larger rounded one (a count's badge on an
+///| avatar's round).
+fn audit_badge_words(tree : Option[view::Tree], drawn : Array[view::Drawn]) -> Array[String] {
+  let out : Array[String] = []
+  guard tree is Some(tr) else { return out }
+  for pair in align_words_on_grounds(drawn) {
+    let (d, g) = pair
+    if !tr.holds(g.id, d.id) || out.contains(d.words) {
+      continue
+    }
+    for o in drawn {
+      let meets = o.x < g.x + g.w && g.x < o.x + o.w && o.y < g.y + g.h && g.y < o.y + o.h
+      if o.id != g.id && align_is_ground(o) && o.radius > 0.0 && o.h > g.h && meets && !tr.holds(g.id, o.id) && !align_within(g, o, align_slack) {
+        out.push(d.words)
+        break
+      }
+    }
   }
   out
 }
@@ -252,9 +292,8 @@ pub fn assert_desktop_native(t : ui::Tester, label~ : String = "", allow_glass~ 
 }
 
 ///| How many frames a host that draws only those asked for draws over the next `ms` (each display frame walked by
-///| `Tester::frame_as_host`), recording them as the host gets them.
+///| `Tester::frame_as_host`).
 pub fn host_frames_over(t : ui::Tester, ms : Double) -> Int {
-  t.record_host()
   let mut drew = 0
   let end = t.time() + ms
   while t.time() < end {
@@ -262,7 +301,6 @@ pub fn host_frames_over(t : ui::Tester, ms : Double) -> Int {
       drew = drew + 1
     }
   }
-  let _ = t.host_frames()
   drew
 }
 
@@ -304,7 +342,6 @@ pub fn assert_host_driven_motion(
   min_travel~ : Double = 1.0,
   label~ : String = "",
 ) -> Array[Double] {
-  t.record_host()
   let before = probe()
   act()
   let seen : Array[Double] = [before]
@@ -316,7 +353,6 @@ pub fn assert_host_driven_motion(
       seen.push(probe())
     }
   }
-  let _ = t.host_frames()
   let mut distinct = 1
   for i = 1; i < seen.length(); i = i + 1 {
     if (seen[i] - seen[i - 1]).abs() > 0.01 {
@@ -344,7 +380,6 @@ pub fn assert_lands_near(
   snapped~ : Bool = false,
   label~ : String = "",
 ) -> (Double, Int) {
-  t.record_host()
   let start = t.time()
   let seen : Array[Array[Double]] = [probe()]
   let at : Array[Double] = [0.0]
@@ -356,7 +391,6 @@ pub fn assert_lands_near(
       at.push(t.time() - start)
     }
   }
-  let _ = t.host_frames()
   let n = seen.length()
   let last = seen[n - 1]
   let same = fn(a : Array[Double], b : Array[Double]) -> Bool {
@@ -405,4 +439,15 @@ pub fn assert_lands_near(
     halt::saying("lands \{label}: frames asked for after it landed", loc="desktop_audit/audit.pion")
   }
   (at[k], k)
+}
+
+///| `n` frames' time at 60Hz, walked as a host that draws only the frames asked for (`Tester::frame_as_host`): what is on
+///| its way goes on to its rest, every frame of it held to the Tester's own checks, and a screen at rest costs nothing.
+///| For waiting till something is over; a test that counts its frames, or walks them at another rate, takes
+///| `Tester::frames`.
+pub fn walk_on(t : ui::Tester, n : Int) -> Unit {
+  let end = t.time() + n.to_double() * 16.0
+  while t.time() < end {
+    let _ = t.frame_as_host()
+  }
 }

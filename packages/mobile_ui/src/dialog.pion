@@ -38,11 +38,12 @@ pub fn DialogAction::new(label : String, on_press~ : () -> Unit, destructive~ : 
 ///| A screen's confirmation: what it asks, and whether it is up.
 pub struct DialogHost {
   open : signals::Signal[Bool]
-  title : signals::Ref[String]
-  message : signals::Ref[String]
+  title : signals::Ref[() -> String]
+  message : signals::Ref[() -> String]
   icon : signals::Ref[Option[(String, Ink)]]
-  actions : signals::Ref[Array[DialogAction]]
-  cancel_label : signals::Ref[String]
+  actions : signals::Ref[() -> Array[DialogAction]]
+  cancel_label : signals::Ref[Option[() -> String]]
+  show_close : signals::Ref[Bool]
   closing : signals::Ref[Option[() -> Unit]]
   // (how many times it was asked: asked on its way down, it is made anew)
   asked : signals::Signal[Int]
@@ -63,26 +64,29 @@ struct DialogGoing {
 pub fn DialogHost::new() -> DialogHost {
   DialogHost::{
     open: signals::signal(false),
-    title: ui::ref_new(""),
-    message: ui::ref_new(""),
+    title: ui::ref_new(fn() { "" }),
+    message: ui::ref_new(fn() { "" }),
     icon: ui::ref_new(None),
-    actions: ui::ref_new([]),
-    cancel_label: ui::ref_new("Cancel"),
+    actions: ui::ref_new(fn() { [] }),
+    cancel_label: ui::ref_new(None),
+    show_close: ui::ref_new(true),
     closing: ui::ref_new(None),
     asked: signals::signal(0),
     going: ui::ref_new(None),
   }
 }
 
-///| Ask `actions` (under `title` and `message`, where given, and `icon` in `icon_ink` over them), the × at its top end
-///| said `cancel_label`. Asked while one is up, that one stays as it is; asked while one is on its way down, it takes
-///| that one's place, turning back up from where that one is drawn.
+///| Ask `actions` (followed till it goes down; under `title` and `message`, where given, and `icon` in `icon_ink` over
+///| them), the × at its top end said `cancel_label` (omitted when `show_close` is `false`; the scrim and system
+///| Back still cancel). Asked while one is up, that one stays as it is; asked while one is on its way down, it
+///| takes that one's place, turning back up from where that one is drawn.
 pub fn DialogHost::show(
   self : DialogHost,
-  title~ : String = "",
-  message~ : String = "",
-  actions~ : Array[DialogAction],
-  cancel_label~ : String = "Cancel",
+  title~ : () -> String = fn() { "" },
+  message~ : () -> String = fn() { "" },
+  actions~ : () -> Array[DialogAction],
+  cancel_label? : () -> String,
+  show_close~ : Bool = true,
   icon? : String,
   icon_ink~ : Ink = Ink::Primary,
 ) -> Unit {
@@ -97,6 +101,7 @@ pub fn DialogHost::show(
   }
   self.actions.v = actions
   self.cancel_label.v = cancel_label
+  self.show_close.v = show_close
   view::transition(fn() {
     self.open.set(true)
     self.asked.set(self.asked.untracked() + 1)
@@ -138,54 +143,69 @@ struct DialogAnswer {
   run : () -> Unit
 }
 
+///| Its look, which its capsule is made with.
+fn DialogAnswer::kind_key(self : DialogAnswer) -> String {
+  match self.kind {
+    Primary => "commit"
+    DestructiveFilled => "destroys"
+    _ => "other"
+  }
+}
+
 ///| The confirmation `host` asks, the `mine`th time it is asked, built in `s`.
 fn dialog_up(s : view::View, host : DialogHost, mine : Int, layer : view::View) -> Unit {
   let title = host.title.v
   let message = host.message.v
   let icon = host.icon.v
   let actions = host.actions.v
-  let cancel_label = host.cancel_label.v
+  let cancel_label = host.cancel_label.v.unwrap_or(fn() { words_here(s).common.cancel })
+  let show_close = host.show_close.v
   // (what destroys in red; a lone other choice the accent's commit; others on the pill grey)
-  let answers : Array[DialogAnswer] = []
-  for a in actions {
-    let kind = if a.destructive {
-      ButtonKind::DestructiveFilled
-    } else if actions.length() == 1 {
-      ButtonKind::Primary
-    } else {
-      ButtonKind::Secondary
+  let answers = fn() {
+    let actions = actions()
+    let answers : Array[DialogAnswer] = []
+    for a in actions {
+      let kind = if a.destructive {
+        ButtonKind::DestructiveFilled
+      } else if actions.length() == 1 {
+        ButtonKind::Primary
+      } else {
+        ButtonKind::Secondary
+      }
+      answers.push(DialogAnswer::{ label: a.label, kind, run: a.on_press })
     }
-    answers.push(DialogAnswer::{ label: a.label, kind, run: a.on_press })
+    answers
   }
-  let said = if title != "" { title } else if message != "" { message } else { "Confirm" }
+  let said = said_or(title, said_or(message, fn() { words_here(s).common.confirm }))
   let close = dialog_present(s, host.going, fn() { host.open.set(false) }, fn() {
     if signals::untracked(fn() { host.asked.get() }) == mine {
       host.closing.v = None
       host.going.v = None
     }
-  }, view::Role::Dialog, said, true, true, fn() { () }, fn(col, answer, cancel) {
-    dialog_card(col, layer, icon, title, message, Some((cancel_label, cancel)), None, answers, answer)
+  }, view::Role::Dialog, said, true, fn() { true }, fn() { () }, fn(col, answer, cancel, closing) {
+    dialog_card(col, layer, icon, title, message, fn() { if show_close { Some(cancel_label()) } else { None } }, cancel, None, follow_until(answers, closing), answer)
   })
   host.closing.v = Some(close)
 }
 
 ///| The floating card rising in `s` over a scrim, modal from then till it starts down, said as `role` `said`;
-///| `card(col, answer, cancel)` builds what it holds, `answer(run)` sending it down and running `run`, `cancel` sending
-///| it down and running `cancel_run` where it `can_cancel` (else nothing). The system's Back and `Escape` cancel it, and
-///| a press on the scrim where `scrim_cancels` (else the scrim takes the press and does nothing). `going` carries the
-///| way of one on its way down to the one asked then; `closed` is told once it is out of sight, `let_go` as it is let
-///| go of. Gives what cancels it.
+///| `card(col, answer, cancel, closing)` builds what it holds, `closing` whether it is on its way down (followed),
+///| `answer(run)` sending it down and running `run`, `cancel` sending it down and running `cancel_run` where it
+///| `can_cancel` (else nothing). The system's Back and `Escape` cancel it, and a press on the scrim where
+///| `scrim_cancels` (else the scrim takes the press and does nothing). `going` carries the way of one on its way
+///| down to the one asked then; `closed` is told once it is out of sight, `let_go` as it is let go of. Gives what
+///| cancels it.
 fn dialog_present(
   s : view::View,
   going : signals::Ref[Option[DialogGoing]],
   closed : () -> Unit,
   let_go : () -> Unit,
   role : view::Role,
-  said : String,
+  said : () -> String,
   scrim_cancels : Bool,
-  can_cancel : Bool,
+  can_cancel : () -> Bool,
   cancel_run : () -> Unit,
-  card : (view::View, (() -> Unit) -> Unit, () -> Unit) -> Unit,
+  card : (view::View, (() -> Unit) -> Unit, () -> Unit, () -> Bool) -> OverlayFocus,
 ) -> () -> Unit {
   // (`shown`: `0` below the window's foot, `1` up. With motion reduced it says how opaque it is instead, a fade in
   // place. Asked on the way down of the one before, it goes on from that one's way: where it is drawn, as fast)
@@ -272,7 +292,7 @@ fn dialog_present(
     run()
   }
   let cancel = fn() {
-    if can_cancel {
+    if signals::untracked(can_cancel) {
       answer(cancel_run)
     }
   }
@@ -317,15 +337,11 @@ fn dialog_present(
     }
   }
   let _ = s.owns(let_go)
-  let _ = base_overlay_modal(
-    s
-    .over(view::Live::Is(true))
-    .lines_up(view::Live::Is(Some(view::Along::Middle)))
-    .lies_along(view::Live::Is(view::Lies::End))
-    .takes_back(cancel),
-    fn() { !closing.get() },
-    on_dismiss=cancel,
-  )
+  let _ = s
+  .over(view::Live::Is(true))
+  .lines_up(view::Live::Is(Some(view::Along::Middle)))
+  .lies_along(view::Live::Is(view::Lies::End))
+  .takes_back(cancel)
   if scrim_cancels {
     let _ = Scrim(s, on_dismiss=cancel, shown_at=fn(t : Double) { shown.value_at(t) }, moving_at=fn(t : Double) { shown.goes_at(t) })
   } else {
@@ -348,7 +364,7 @@ fn dialog_present(
       let (side, foot) = dialog_card_room(col, room_size().0)
       (side, 0.0, side, foot)
     }))
-    .says(view::Live::Is(Some(view::said(role, label=said))))
+    .says(view::Live::By(fn() { Some(view::said(role, label=said())) }))
     // (it rises from below the window's foot by its own height)
     let _ = mobile_tokens::moved_by_way(col, shown, fn(_w : Double, ch : Double, t : Double) -> (Double, Double) {
       if ch > 0.0 {
@@ -360,7 +376,7 @@ fn dialog_present(
       if faded { (0.0, 0.0) } else { (0.0, (1.0 - shown.value_at(t)) * ch + lift.value_at(t) + morph.off_at(t)) }
     }, until=fn() { Some(out_at()) }, also=[lift, morph.way()])
     // (cut to the card as it is drawn: its old height on its way to the new, its corners the card's)
-    let _ = col
+    let _ = motion_owns(col)
     .clips(view::Live::Is(true))
     .ground_drawn(view::Live::By(fn() {
       // (in from its sides and up from its foot as its padding is: one room for both)
@@ -368,7 +384,7 @@ fn dialog_present(
       morph.cut(col, side, foot, mobile_tokens::r_sheet)
     }))
     card_morph_ctx.provide_is(col, Some(morph))
-    card(col, answer, cancel)
+    let _ = base_overlay_modal(s, fn() { !closing.get() }, focus=card(col, answer, cancel, fn() { closing.get() }), on_dismiss=cancel)
   })
   cancel
 }
@@ -418,19 +434,22 @@ fn dialog_side_by_side(answers : Array[DialogAnswer], inside : Double) -> Bool {
 }
 
 ///| The floating card in `col`: `icon` over its words where given, `title` and `message` at its start, the × said
-///| `close.0` at its top end where given, `field` under the words where given, `answers` as capsules under all of it.
+///| `close` (followed) at its top end where given, telling `cancel`, `field` under the words where given, `answers` as
+///| capsules under all of it.
 fn dialog_card(
   col : view::View,
   layer : view::View,
   icon : Option[(String, Ink)],
-  title : String,
-  message : String,
-  close : Option[(String, () -> Unit)],
+  title : () -> String,
+  message : () -> String,
+  close : () -> Option[String],
+  cancel : () -> Unit,
   field : Option[AlertField],
-  answers : Array[DialogAnswer],
+  answers : () -> Array[DialogAnswer],
   answer : (() -> Unit) -> Unit,
-) -> Unit {
+) -> OverlayFocus {
   let pad = mobile_tokens::dialog_pad
+  let mut focus = OverlayFocus::First(col)
   let _ = dialog_surface(col, fn(card : view::View) -> Unit {
     let _ = card.shrink(view::Live::Is(0.0)).fills_across(view::Live::Is(true)).padding(view::Live::Is((pad, pad, pad, pad)))
     // (the head: the glyph and the words at the start, the × at the end on the first line's height)
@@ -444,71 +463,69 @@ fn dialog_card(
           }
           None => ()
         }
-        if title != "" {
-          let _ = Label(words, text=fn() { title }, style=mobile_tokens::TextStyle::Title3, weight=mobile_tokens::w_semibold, wrap=true)
-        }
-        if message != "" {
-          let _ = Label(words, text=fn() { message }, style=mobile_tokens::TextStyle::Subheadline, ink=Ink::Secondary, wrap=true).margin(view::Live::Is((
+        words.show(fn() { title() != "" }, at_once=true, contents=true, fn(words : view::View) -> Unit {
+          let _ = Label(words, text=title, style=mobile_tokens::TextStyle::Title3, weight=mobile_tokens::w_semibold, wrap=true)
+        })
+        words.show(fn() { message() != "" }, at_once=true, contents=true, fn(words : view::View) -> Unit {
+          let _ = Label(words, text=message, style=mobile_tokens::TextStyle::Subheadline, ink=Ink::Secondary, wrap=true).margin(view::Live::By(fn() { (
             0.0,
-            if title != "" { mobile_tokens::dialog_title_gap } else { 0.0 },
+            if title() != "" { mobile_tokens::dialog_title_gap } else { 0.0 },
             0.0,
             0.0,
-          )))
-        }
+          ) }))
+        })
       })
-      match close {
-        Some((label, cancel)) => {
-          let _ = head.box(fn(x : view::View) -> Unit {
-            let _ = x.shrink(view::Live::Is(0.0)).margin(view::Live::Is((mobile_tokens::dialog_close_gap, 0.0, 0.0, 0.0)))
-            let _ = IconButton(x, icon="close", label~, on_press=cancel, kind=IconButtonKind::Quiet, tier=RoundTier::Compact)
-          })
-        }
-        None => ()
-      }
+      head.show(fn() { close() is Some(_) }, at_once=true, contents=true, fn(slot : view::View) -> Unit {
+        let _ = slot.box(fn(x : view::View) -> Unit {
+          let _ = x.shrink(view::Live::Is(0.0)).margin(view::Live::Is((mobile_tokens::dialog_close_gap, 0.0, 0.0, 0.0)))
+          let _ = IconButton(x, icon="close", label=fn() { "" }, label_by=fn() { close().unwrap_or("") }, on_press=cancel, kind=IconButtonKind::Quiet, tier=RoundTier::Compact)
+        })
+      })
     })
     match field {
       Some(f) => {
         let _ = card.box(fn(fb : view::View) -> Unit {
           let _ = fb.shrink(view::Live::Is(0.0)).fills_across(view::Live::Is(true)).margin(view::Live::Is((0.0, mobile_tokens::dialog_block_gap - mobile_tokens::dialog_title_gap, 0.0, 0.0)))
-          let _ = TextField(fb, field=f.field, placeholder=f.placeholder, secure=f.secure, on_submit=fn() {
+          // (its field has the focus as it comes, so the keyboard rises with it)
+          focus = OverlayFocus::This(TextField(fb, field=f.field, placeholder=f.placeholder, secure=f.secure, on_submit=fn() {
             // (Return answers the commit, where one is)
-            for a in answers {
+            for a in signals::untracked(answers) {
               if a.kind == ButtonKind::Primary {
                 answer(a.run)
                 return
               }
             }
-          })
+          }))
         })
-        // (focused as it comes, so the keyboard rises with it)
-        ui::after_frame(fn() { f.field.focus() })
       }
       None => ()
     }
-    if answers.length() > 0 {
+    while_any(card, answers, fn(card : view::View) -> Unit {
       let inside = signals::untracked(fn() {
         let (_, _, ww, _) = base_overlay_room(layer)
         let w = if ww > 0.0 { ww - 2.0 * mobile_tokens::dialog_side } else { mobile_tokens::dialog_most_w }
         (if w > mobile_tokens::dialog_most_w { mobile_tokens::dialog_most_w } else { w }) - 2.0 * pad
       })
-      let across = signals::untracked(fn() { dialog_side_by_side(answers, inside) })
+      let across = card.memo(fn() { dialog_side_by_side(answers(), inside) })
       let _ = card.box(fn(foot : view::View) -> Unit {
         let _ = foot
-        .row(view::Live::Is(across))
+        .row(view::Live::By(across))
         .fills_across(view::Live::Is(true))
         .gap(view::Live::Is(mobile_tokens::dialog_answer_gap))
         .margin(view::Live::Is((0.0, mobile_tokens::dialog_block_gap, 0.0, 0.0)))
-        for a in answers {
-          let _ = foot.box(fn(slot : view::View) -> Unit {
-            if across {
-              let _ = gives_way(slot)
-            } else {
-              let _ = slot.fills_across(view::Live::Is(true))
-            }
-            let _ = Button(slot, label=fn() { a.label }, kind=a.kind, size=ButtonSize::L, fill=true, on_press=fn() { answer(a.run) })
+        follow(foot, answers, fn(i : Int, a : DialogAnswer) -> String { "\{i} \{a.kind_key()}" }, fn(made, item, _at) {
+          let _ = made.box(fn(slot : view::View) -> Unit {
+            // (side by side each gives way alike; one under another each fills the card)
+            let _ = slot
+            .grow(view::Live::By(fn() { if across() { 1.0 } else { 0.0 } }))
+            .basis(view::Live::By(fn() { if across() { Some(0.0) } else { None } }))
+            .min_width(view::Live::By(fn() { if across() { Some(0.0) } else { None } }))
+            .fills_across(view::Live::By(fn() { !across() }))
+            let _ = Button(slot, label=fn() { item().label }, kind=signals::untracked(item).kind, size=ButtonSize::L, fill=true, on_press=fn() { answer(signals::untracked(item).run) })
           })
-        }
+        })
       })
-    }
+    })
   })
+  focus
 }

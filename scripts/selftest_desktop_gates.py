@@ -53,6 +53,17 @@ def base_fixture():
             "pub let badge_pad : Double = sp_8\n"
         ),
         "packages/desktop_tokens/src/m_row.pion": "pub let row_gap : Double = sp_8\n",
+        # (its words followed, what nobody reads plain: green under `WORDS_FOLLOW`)
+        "packages/desktop_ui/src/worded.pion": (
+            "pub fn Worded(\n  parent : view::View,\n  label~ : () -> String = fn() { words_here(parent).common.close },\n  id~ : String,\n"
+            "  icon? : String,\n  chosen~ : () -> Array[String],\n  picked~ : signals::Signal[Array[Int]],\n  tones~ : Array[ChartTone],\n  on_pick~ : (String) -> Unit,\n) -> view::View { parent }\n"
+            "pub fn worded_key(label : String) -> String { \"\\{label} last\" }\n"
+            "fn worded_seen(v : view::View) -> Unit { let _ = v.memo(fn() { 1 }, loc=\"worded made here\") }\n"
+        ),
+        "packages/desktop_ui/src/words.pion": (
+            "pub fn WordedWords::en() -> WordedWords {\n  WordedWords::{ close: \"Close\" }\n}\n"
+            "pub fn WordedWords::zh() -> WordedWords {\n  WordedWords::{ close: \"关闭\" }\n}\n"
+        ),
         "packages/desktop_ui/pion.toml": (
             '[package]\nname = "desktop_ui"\n[dependencies]\ndesktop_tokens = { workspace = true }\n'
             '[dev-dependencies]\ndesktop_audit = { workspace = true }\n'
@@ -173,9 +184,31 @@ def test_layer_painting_and_comments():
             rc, out = run_layers(root)
             assert rc == 1 and os.path.basename(fname) in out, f"expected layer fail for {fname}:\n{out}"
 
+    # A type of an upper file, and what is said of it, are of that file's layer, as its functions are.
+    upper = "pub struct CardWords {\n  pub close : String\n}\n\npub fn CardWords::en() -> CardWords {\n  CardWords::{ close: \"Close\" }\n}\n"
+    for fname, body, code in [
+        ("packages/desktop_ui/src/a_bad.pion", "pub struct Table {\n  pub card : CardWords\n}\n", "LAYER_ATOM_UP"),
+        ("packages/desktop_ui/src/a_bad_method.pion", "pub fn bad() -> Int { let _ = CardWords::en()\n 0 }\n", "LAYER_ATOM_UP"),
+        ("packages/desktop_ui/src/m_bad.pion", "pub fn bad(w : CardWords) -> Int { 0 }\n", "LAYER_MOLECULE_UP"),
+        ("packages/desktop_ui/src/tray.pion", "pub fn Tray(w : CardWords) -> Int { 0 }\n", None),
+    ]:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            files = base_fixture()
+            files["packages/desktop_ui/src/card_words.pion"] = upper
+            files[fname] = body
+            write_tree(root, files)
+            rc, out = run_layers(root)
+            if code is None:
+                assert rc == 0, f"expected an organism on an organism's type to pass:\n{out}"
+            else:
+                assert rc == 1 and f"[{code}]" in out and "CardWords" in out, f"expected {code} for {fname}:\n{out}"
+
     # Painting in desktop_tokens (method or JSX) must fail zero-tolerance.
     for fname, body in [
         ("packages/desktop_tokens/src/bad_paint.pion", "pub fn P(v : Int) -> Int { v.ground(0) }\n"),
+        ("packages/desktop_tokens/src/bad_shadow.pion", "pub fn P(v : Int) -> Int { v.shadow(view::Live::Is(1)) }\n"),
+        ("packages/desktop_tokens/src/bad_shadow_fn.pion", "pub fn P(v : Int) -> Int { view::View::shadow(v, view::Live::Is(1)) }\n"),
         ("packages/desktop_tokens/src/bad_jsx.pion", "pub fn P(p : Int, c : Int) -> Int { <ui::Box in={p} bg={c} /> }\n"),
     ]:
         with tempfile.TemporaryDirectory() as td:
@@ -185,6 +218,19 @@ def test_layer_painting_and_comments():
             write_tree(root, files)
             rc, out = run_layers(root)
             assert rc == 1 and "[LAYER_TOKENS_PAINT]" in out, f"expected LAYER_TOKENS_PAINT for {fname}:\n{out}"
+
+    # A step of the shadow ladder read off the theme paints nothing.
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/desktop_tokens/src/shadow.pion"] = (
+            "pub fn Theme::shadow(self : Theme, step : ShadowStep) -> Shadow { self.shadows[step.index()] }\n"
+            "pub fn low(th : Theme) -> Shadow { th.shadow(ShadowStep::Xs) }\n"
+            "pub fn dot(th : Theme, s : ShadowStep) -> Shadow { th.shadow(.Xs).or(th.shadow(s)) }\n"
+        )
+        write_tree(root, files)
+        rc, out = run_layers(root)
+        assert rc == 0, f"expected a step read off the theme to pass:\n{out}"
 
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
@@ -332,6 +378,30 @@ def test_raw_measures_and_ladders():
         ("TOKEN_LITERAL_SPACING", "packages/desktop_tokens/src/m_card.pion", "pub let card_pad : Double = 12.0\n"),
         ("GLYPH_LADDER", "packages/desktop_tokens/src/m_card.pion", "pub let card_icon : Double = 16.0\n"),
         ("RADIUS_LADDER", "packages/desktop_tokens/src/m_card.pion", "pub let card_r : Double = 8.0\n"),
+        ("CONTROL_LADDER", "packages/desktop_ui/src/m_ctl.pion", "pub fn H() -> Double { desktop_tokens::ctl_m }\n"),
+        ("CONTROL_LADDER", "packages/desktop_tokens/src/m_card.pion", "pub let card_btn_h : Double = ctl_s\n"),
+        ("ROW_FIXED", "packages/desktop_ui/src/m_line.pion", "pub fn L(v : Int) -> Int { v.height(view::Live::Is(Some(desktop_tokens::row_m))) }\n"),
+        ("ROW_FIXED", "packages/desktop_ui/src/m_line.pion", "pub fn L(v : Int) -> Int { v.height(view::Live::Is(Some(row_now(v, h)))) }\n"),
+        ("CONTROL_LADDER", "packages/desktop_tokens/src/m_search.pion", "let search_large : ControlMetrics = ControlMetrics::{ h: mark_48, pad: sp_16 }\n"),
+        ("CONTROL_LADDER", "packages/desktop_ui/src/m_ctl.pion", "fn m() -> Int { desktop_tokens::ControlMetrics::{ h: 1, pad: 2 } }\n"),
+        ("CONTROL_LADDER", "packages/playground/src/desktop_page.pion", "fn head(v : Int) -> Int { v.height(view::Live::Is(Some(desktop_tokens::mark_36))) }\n"),
+        ("CONTROL_LADDER", "packages/playground/src/desktop_page.pion", "fn menu_face(t : Int) -> Int { t.fixed(desktop_tokens::mark_32, desktop_tokens::mark_32) }\n"),
+        ("SHADOW_LADDER", "packages/desktop_ui/src/a_lift.pion", "fn a() -> Int { desktop_tokens::Shadow::{ blur: 1, dy: 1, ink: 0 } }\n"),
+        ("SHADOW_LADDER", "packages/desktop_ui/src/a_lift.pion", "fn a() -> Int {\n  let s : desktop_tokens::Shadow = { blur: 1, dy: 1, ink: 0 }\n  s\n}\n"),
+        ("SHADOW_LADDER", "packages/desktop_tokens/src/m_card.pion", "pub let card_lift : Shadow = Shadow::{ blur: 1, dy: 1, ink: 0 }\n"),
+        ("SHADOW_LADDER", "packages/desktop_tokens/src/kbd.pion", "pub let kbd_other : Shadow = Shadow::{ blur: 1, dy: 1, ink: 0 }\n"),
+        ("SHADOW_LADDER", "packages/playground/src/desktop_page.pion", "fn a() -> Int { desktop_tokens::Shadow::{ blur: 1, dy: 1, ink: 0 } }\n"),
+        ("SHADOW_LADDER", "packages/desktop_ui/src/a_lift.pion", "fn a(v : Int) -> Int { cast(v, { blur: 8.0, dy: 4.0, ink: if v { 1 } else { 2 } }) }\n"),
+        ("SHADOW_LADDER", "packages/desktop_ui/src/a_lift.pion", "fn a(x : Int) -> Int { desktop_tokens::Shadow::{ ..x, blur: 12.0, dy: 6.0 } }\n"),
+        ("SHADOW_LADDER", "packages/desktop_ui/src/a_lift.pion", "fn a(x : Int) -> Int { cast({ ..x, dy: 6.0 }) }\n"),
+        ("SHADOW_LADDER", "packages/desktop_ui/src/a_lift.pion", "fn a(v : Int) -> Int { v.shadow(view::Live::Is((8.0, 4.0, 0))) }\n"),
+        ("SHADOW_LADDER", "packages/desktop_ui/src/base.pion", "fn other(v : Int) -> Int { v.shadow(view::Live::By(fn() { s })) }\n"),
+        ("SHADOW_LADDER", "packages/playground/src/desktop_page.pion", "fn a(v : Int) -> Int { v.shadow(view::Live::By(fn() { (24.0, 8.0, ink()) })) }\n"),
+        ("SHADOW_LADDER", "packages/playground/src/desktop_page.pion", "fn a(v : Int) -> Int { v.shadow(view::Live::Is((s.blur, 8.0, s.ink))) }\n"),
+        ("SHADOW_LADDER", "packages/playground/src/desktop_page.pion", "fn a(v : Int) -> Int { v.shadow(view::Live::Is((s.blur, -4.0, s.ink))) }\n"),
+        ("SHADOW_LADDER", "packages/playground/src/desktop_page.pion", "fn a(v : Int) -> Int { v.shadow(view::Live::Is((blur_of(th), 4.0, s.ink))) }\n"),
+        ("SHADOW_LADDER", "packages/desktop_ui/src/slider.pion", "fn slider_knob_shadow() -> Int { desktop_tokens::Shadow::{ blur: 1, dy: 1, ink: 0 } }\n"),
+        ("WORDS_SCALE", "packages/desktop_ui/src/m_words.pion", "pub fn W(v : Int) -> Double { desktop_tokens::word_w * desktop_tokens::type_scale() }\n"),
     ]
     for code, fname, body in cases_fail:
         with tempfile.TemporaryDirectory() as td:
@@ -341,6 +411,59 @@ def test_raw_measures_and_ladders():
             write_tree(root, files)
             rc, out = run_arch(root)
             assert rc == 1 and f"[{code}]" in out, f"expected [{code}] for {fname}:\n{out}"
+
+    # A component's own row token is a row too; read through the density, or by its control step, it passes.
+    for body, held in [
+        ("pub fn L(v : Int) -> Int { v.height(view::Live::Is(Some(desktop_tokens::list_line_h))) }\n", True),
+        ("pub fn L(v : Int) -> Int { v.height(view::Live::By(fn() { Some(row_now(v, desktop_tokens::list_line_h)) })) }\n", False),
+        ("pub fn L(v : Int) -> Int { v.height(view::Live::Is(Some(th.row_h(desktop_tokens::list_line_h)))) }\n", True),
+        ("pub fn L(v : Int) -> Int { v.height(view::Live::Is(Some(density.row_h()))) }\n", True),
+        ("pub fn L(v : Int) -> Int { v.height(row_h(v, density.row_h())) }\n", False),
+    ]:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            files = base_fixture()
+            files["packages/desktop_tokens/src/controls.pion"] = "let ctl_m : Double = 32.0\npub let row_m : Double = ctl_m\n"
+            files["packages/desktop_tokens/src/m_list.pion"] = "pub let list_line_h : Double = row_m\n"
+            files["packages/desktop_ui/src/m_line.pion"] = body
+            write_tree(root, files)
+            rc, out = run_arch(root)
+            assert ("[ROW_FIXED]" in out) == held and rc == (1 if held else 0), f"ROW_FIXED {held}:\n{body}{out}"
+
+    # A step's measures with a pad of their own, a mark on a surface of its own and both sizes of words read pass.
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/desktop_ui/src/m_ok.pion"] = (
+            "fn m(at : Int) -> Int { desktop_tokens::ControlMetrics::{ ..at, pad: 2 } }\n"
+            "fn s(v : Int) -> Int { look(desktop_tokens::type_scale_here(v), desktop_tokens::type_scale()) }\n"
+        )
+        files["packages/playground/src/desktop_page.pion"] = (
+            "fn well(p : Int) -> Int { desktop_ui::Surface(p, children=fn(b) { b.fixed(desktop_tokens::mark_36, desktop_tokens::mark_36) }) }\n"
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 0, f"expected a step's own pad, a mark's well and both scales to pass:\n{out}"
+
+    # The table itself, a named state's own shadow, one with its ink faded and the other library's pass.
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/desktop_tokens/src/shadow.pion"] = "fn step() -> Shadow { Shadow::{ blur: 1, dy: 1, ink: 0 } }\n"
+        files["packages/desktop_tokens/src/kbd.pion"] = "pub fn kbd_lip() -> Shadow { Shadow::{ blur: 1, dy: 1, ink: 0 } }\n"
+        files["packages/desktop_ui/src/a_ok.pion"] = (
+            "fn a(s : Int) -> Int {\n  let f : desktop_tokens::Shadow = { ..s, ink: 0 }\n  let _ = desktop_tokens::Shadow::none()\n"
+            "  paint::DropShadow::{ blur: 1 }\n  let _ = desktop_tokens::Shadow::{ ..s, ink: fade(0, 1) }\n"
+            "  pose({ dx: 1, dy: 2 })\n}\n"
+        )
+        files["packages/desktop_ui/src/base.pion"] = "pub fn lift(v : Int) -> Int { v.shadow(view::Live::By(fn() { (s.blur, s.dy, s.ink) })) }\n"
+        files["packages/playground/src/mobile_page.pion"] = (
+            "fn a() -> Int { mobile_tokens::Shadow::{ blur: 1, dy: 1, ink: 0 } }\n"
+            "fn b(v : Int) -> Int { v.shadow(view::Live::Is((sh.blur, sh.dy, sh.ink))) }\n"
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 0, f"expected the shadow table, a named state and a faded shadow to pass:\n{out}"
 
     # Zero spacing/radius and symbolic token steps must pass.
     with tempfile.TemporaryDirectory() as td:
@@ -407,6 +530,52 @@ def test_motion_and_curves():
         ("WAY_BYPASS", "packages/desktop_ui/src/a_way.pion", "pub fn W(w : Int, n : Int) -> Unit { w.go(n, 1.0, m_choose, velocity=2.0) }\n"),
         ("WAY_BYPASS", "packages/desktop_ui/src/a_way.pion", "pub fn W(w : Int, n : Int) -> Unit { w.put_at(n, 0.0, 1.0, m_choose, 3.0) }\n"),
         ("WAY_BYPASS", "packages/desktop_ui/src/a_way.pion", "pub fn W(w : Int, n : Int) -> Unit { w.go_from(n, 0.0, 1.0, m_choose) }\n"),
+        ("OVERLAY_FOCUS", "packages/desktop_ui/src/card.pion", "pub fn C(v : Int) -> Unit { headless::overlay(v)\n v.ask_focus(visible=true) }\n"),
+        ("OVERLAY_FOCUS", "packages/desktop_ui/src/card.pion", "pub fn C(v : Int) -> Bool { overlay_layer(v)\n v.tree.focused_now().1 }\n"),
+        ("OVERLAY_FOCUS", "packages/desktop_ui/src/card.pion", "pub fn C(v : Int, f : Int) -> Unit { base_overlay_modal(v)\n f.focus() }\n"),
+        ("WINDOW_KEYMAP", "packages/desktop_ui/src/tip.pion", "pub fn T(v : Int, m : Int) -> Int { v.keymap(m) }\n"),
+        ("WINDOW_KEYMAP", "packages/desktop_ui/src/tip.pion", "pub fn T(v : Int, m : Int) -> Int {\n  v\n  .keymap (m)\n}\n"),
+        ("POINTER_STILL", "packages/desktop_ui/src/rows.pion", "pub fn R(r : Int, s : Int) -> Unit { r.reacts(fn() { r.pointed() }, at_start=false, fn(now : Bool) { if now { s.set(1) } }) }\n"),
+        ("POINTER_STILL", "packages/desktop_ui/src/rows.pion", "pub fn R(r : Int, s : Int) -> Unit {\n  r\n  .reacts (fn() { pressable_hovered(r) }, fn(over) { if over && s.on() { show(s) } })\n}\n"),
+        ("ONE_DIRECTION", "packages/desktop_ui/src/text.pion", "pub fn C(v : Int, x : Double) -> Double { if v.dir_is_rtl() { -x } else { x } }\n"),
+        ("ONE_DIRECTION", "packages/desktop_ui/src/card.pion", "pub fn C(v : Int, x : Double) -> Double { if runs_rtl(v) { -x } else { x } }\n"),
+        ("ONE_DIRECTION", "packages/desktop_ui/src/card.pion", "pub fn C(v : Int, x : Double) -> Double { if direction_of(v) == TextDirection::Rtl { -x } else { x } }\n"),
+        ("ONE_DIRECTION", "packages/desktop_ui/src/card.pion", "pub fn C(v : Int, x : Double) -> Double { match v.dir_said() { Some(_) => -x; None => x } }\n"),
+        ("LOGICAL_SIDES", "packages/desktop_ui/src/card.pion", "pub fn C(v : Int, x : Double) -> Int { v.padding(view::Live::Is((x, 0.0, 0.0, 0.0))) }\n"),
+        ("LOGICAL_SIDES", "packages/desktop_ui/src/card.pion", "pub fn C(v : Int, x : Double) -> Int {\n  v\n  .margin (view::Live::By(fn() { let y = f(x)\n (0.0, y, g(x, y), y) }))\n}\n"),
+        ("LOGICAL_SIDES", "packages/desktop_ui/src/card.pion", "pub fn C(v : Int) -> Int { v.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), None, None)) }\n"),
+        ("FIELD_TYPE_SCALED", "packages/desktop_ui/src/entry.pion", "pub fn E(v : Int, s : Int) -> Int { ui::field(v, size_by=fn() { desktop_tokens::style_size_of(v, s) }, line_by=fn() { desktop_tokens::field_line_of(v, s) }) }\n"),
+        ("FIELD_TYPE_SCALED", "packages/desktop_ui/src/entry.pion", "pub fn E(v : Int, s : Int) -> Int { ui::field(v, size_by=fn() { desktop_tokens::field_size_of(v, s) }) }\n"),
+        ("FIELD_WEIGHT", "packages/desktop_ui/src/entry.pion", "pub fn E(v : Int, s : Int) -> Int { ui::field(v, size_by=fn() { desktop_tokens::field_size_of(v, s) }, line_by=fn() { desktop_tokens::field_line_of(v, s) }, weight=desktop_tokens::w_regular) }\n"),
+        ("FIELD_WEIGHT", "packages/desktop_ui/src/entry.pion", "pub fn E(v : Int, s : Int) -> Int { ui::field(v, size_by=fn() { desktop_tokens::field_size_of(v, s) }, line_by=fn() { desktop_tokens::field_line_of(v, s) }) }\n"),
+        ("WORDS_FOLLOW", "packages/desktop_ui/src/card.pion", 'pub fn Card(parent : view::View, label~ : String) -> view::View { parent }\n'),
+        ("WORDS_FOLLOW", "packages/desktop_ui/src/card.pion", 'pub fn Card(parent : view::View, hint? : String) -> view::View { parent }\n'),
+        ("WORDS_FOLLOW", "packages/desktop_ui/src/card.pion", 'pub fn Card(\n  parent : view::View,\n  on_go~ : (String) -> Unit,\n  title~ : String = "Card",\n) -> view::View { parent }\n'),
+        ("WORDS_FOLLOW", "packages/desktop_ui/src/card.pion", 'pub fn Card(parent : view::View, labels~ : (String, String) = ("Low", "High")) -> view::View { parent }\n'),
+        ("WORDS_FOLLOW", "packages/desktop_ui/src/card.pion", "pub fn CardHost::show(self : CardHost, message : String) -> Unit { () }\n"),
+        ("WORDS_NONE_ONCE", "packages/desktop_ui/src/card.pion", 'pub fn Card(parent : view::View, note~ : () -> String) -> view::View { if signals::untracked(note) != "" { row(parent) }\n parent }\n'),
+        ("WORDS_NONE_ONCE", "packages/desktop_ui/src/card.pion", 'fn card_note(row : view::View, note : () -> String) -> Unit { if untracked(note) == "" { return }\n () }\n'),
+        ("WORDS_TABLE", "packages/desktop_ui/src/card.pion", 'fn card_close(parent : view::View) -> Unit { let _ = Button(parent, label=fn() { "Close" }) }\n'),
+        ("WORDS_TABLE", "packages/desktop_ui/src/card.pion", 'fn card_count(n : Int) -> String { "\\{n} selected" }\n'),
+        ("WORDS_TABLE", "packages/desktop_ui/src/card.pion", 'fn card_state(name : String) -> String { "\\{name}, required" }\n'),
+        ("WORDS_TABLE", "packages/desktop_ui/src/date_picker.pion", 'fn date_picker_none() -> String { "No date" }\n'),
+        ("WORDS_TABLE", "packages/desktop_ui/src/calendar.pion", 'fn calendar_note() -> String { "Today" }\n'),
+        ("WORDS_TABLE", "packages/desktop_ui/src/card.pion", 'fn card_to(parent : view::View) -> Unit { let _ = Label(parent, text=fn() { "To" }) }\n'),
+        ("WORDS_TABLE", "packages/desktop_ui/src/card.pion", 'fn card_ok(parent : view::View) -> Unit { let _ = Button(parent, label=fn() { "OK" }) }\n'),
+        ("WORDS_TABLE", "packages/desktop_ui/src/card.pion", 'fn card_held(parent : view::View) -> Unit { let _ = Label(parent, text=memo(fn() { "Held" }, loc="card held")) }\n'),
+        ("WORDS_TABLE", "packages/desktop_ui/src/card.pion", 'fn card_send(parent : view::View) -> Unit { let _ = Shortcut(parent, key="Enter", label=fn() { "Send" }) }\n'),
+        ("WORDS_TABLE", "packages/desktop_ui/src/card.pion", 'fn card_rows(row : view::View) -> Unit { follow_eq(row, rows, fn(i : Int, _r : Row) -> String { "\\{i} bare" }, fn(slot, _r, _at) { let _ = Label(slot, text=fn() { "Empty" }) }) }\n'),
+        ("WORDS_TABLE", "packages/desktop_ui/src/card.pion", 'pub fn CardWords::en() -> CardWords {\n  CardWords::{ close: "Close" }\n}\n'),
+        ("WORDS_TABLE", "packages/desktop_ui/src/card.pion", 'pub fn CardWords::zh() -> CardWords {\n  CardWords::{ close: "关闭" }\n}\n'),
+        ("WORDS_NONE_ONCE", "packages/desktop_ui/src/card.pion", 'fn card_note(row : view::View, note : () -> String) -> Unit { let _ = Label(row, text=note).over(view::Live::By(fn() { note() == "" })) }\n'),
+        ("WORDS_TABLE", "packages/desktop_tokens/src/a_card.pion", 'pub let card_none_said : String = "No data"\n'),
+        ("WORDS_TABLE", "packages/desktop_tokens/src/a_card.pion", 'pub fn card_said(c : Int) -> String { "\\{c}% opacity" }\n'),
+        ("ARRAYS_FOLLOW", "packages/desktop_ui/src/card.pion", "pub fn Card(parent : view::View, rows~ : Array[CardRow]) -> view::View { parent }\n"),
+        # (what the mobile library may leave out is no leave for the desktop's)
+        ("ARRAYS_FOLLOW", "packages/desktop_ui/src/card.pion", "pub fn Card(parent : view::View, detents~ : Array[Detent]) -> view::View { parent }\n"),
+        ("WORDS_FOLLOW", "packages/desktop_ui/src/card.pion", "pub fn Card(parent : view::View, active_icon~ : String) -> view::View { parent }\n"),
+        # (a name the list keeps for one component is no other's)
+        ("WORDS_FOLLOW", "packages/desktop_ui/src/card.pion", "pub fn Card(parent : view::View, leading? : String) -> view::View { parent }\n"),
     ]
     for code, fname, body in cases_fail:
         with tempfile.TemporaryDirectory() as td:
@@ -416,6 +585,24 @@ def test_motion_and_curves():
             write_tree(root, files)
             rc, out = run_arch(root)
             assert rc == 1 and f"[{code}]" in out, f"expected [{code}] for {fname}:\n{out}"
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/desktop_ui/src/tip.pion"] = "// v.keymap(m)\npub fn T(v : Int, f : Int) -> Int { v.on_key_first(f) }\n"
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 0, f"expected a comment and on_key_first to pass:\n{out}"
+        files["packages/desktop_ui/src/rows.pion"] = (
+            "// r.reacts(fn() { r.pointed() }, fn(now) { s.set(1) })\n"
+            "pub fn R(r : Int, s : Int) -> Unit {\n"
+            "  r.on_pointer_moved(fn() { s.set(1) })\n"
+            "  r.reacts(fn() { r.pointed() }, fn(over : Bool) -> Unit { if !over { s.set(0) } })\n"
+            "  r.reacts(fn() { s.get() }, fn(now) { if r.pointed() { s.set(now) } })\n"
+            "}\n"
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 0, f"expected the pointer's own moving, a letting go and another reaction to pass:\n{out}"
 
 
 def test_press_hover_cursor():

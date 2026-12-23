@@ -1,17 +1,14 @@
 import "desktop_audit"
 import "desktop_tokens"
+import "motion"
 import "signals"
 import "ui"
 import "view"
 
-test "direction: names, flips and the arrows' step along the reading order" {
+test "direction: names and flips" {
   assert_eq(TextDirection::Ltr.flip(), TextDirection::Rtl)
   assert_eq(TextDirection::Rtl.to_string(), "rtl")
   assert_eq(direction_from_view(TextDirection::Rtl.to_view()), TextDirection::Rtl)
-  assert_eq(direction_step(TextDirection::Ltr, ui::key_code_right), 1)
-  assert_eq(direction_step(TextDirection::Rtl, ui::key_code_right), -1)
-  assert_eq(direction_step(TextDirection::Rtl, ui::key_code_left), 1)
-  assert_eq(direction_step(TextDirection::Ltr, ui::key_code_up), 0)
 }
 
 test "direction: a subtree runs right to left as said, read by what it holds; switched it lays out once, then rests" {
@@ -29,16 +26,96 @@ test "direction: a subtree runs right to left as said, read by what it holds; sw
     })
     let _ = p.box(fn(o : view::View) -> Unit { outside.v = Some(o) })
   })
-  assert_eq(direction_of(test_support_node(held)), TextDirection::Ltr)
+  let v = test_support_node(held)
+  assert_eq(direction_of(v), TextDirection::Ltr)
+  assert_eq((direction_step(v, ui::key_code_right), direction_step(v, ui::key_code_left), direction_step(v, ui::key_code_up)), (1, -1, 0))
+  assert_eq(corners_from_start(v, (1.0, 2.0, 3.0, 4.0)), (1.0, 2.0, 3.0, 4.0))
   let first = test_support_words(t, "First").x
   let second = test_support_words(t, "Second").x
   assert_true(first < second)
   let laid = test_support_laid(t, fn() { dir.set(TextDirection::Rtl) })
   assert_true(laid.length() > 0)
   assert_eq(test_support_idle(t), 0)
-  assert_eq(direction_of(test_support_node(held)), TextDirection::Rtl)
+  assert_eq(direction_of(v), TextDirection::Rtl)
+  assert_eq((direction_step(v, ui::key_code_right), direction_step(v, ui::key_code_left), direction_step(v, ui::key_code_up)), (-1, 1, 0))
+  assert_eq(corners_from_start(v, (1.0, 2.0, 3.0, 4.0)), (2.0, 1.0, 4.0, 3.0))
+  assert_eq((span_from_start(v, 10.0, 20.0, 100.0), span_from_start(v, 10.0, 0.0, 100.0)), (70.0, 90.0))
+  assert_eq((along_reading(v, 5.0), start_side(v)), (-5.0, 1.0))
+  assert_eq((along_reading(test_support_node(outside), 5.0), start_side(test_support_node(outside))), (5.0, 0.0))
   assert_eq(direction_of(test_support_node(outside)), TextDirection::Ltr)
   // (right to left: the first word stands at the row's right)
   assert_true(test_support_words(t, "First").x > test_support_words(t, "Second").x)
   desktop_audit::assert_desktop_native(t, label="rtl")
+}
+
+test "direction: what reads left to right does, in a window that says no direction and in one read right to left" {
+  for said in [false, true] {
+    let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let page = fn(d : view::View) -> Unit {
+        let _ = d.box(fn(v : view::View) -> Unit {
+          held.v = Some(v)
+          let _ = Kbd(reads_ltr(v), keys=["⌘", "K"])
+          let _ = CodeBlock(v, code=fn() { "let a = 1" })
+          let _ = ChatBubble(v, tail=BubbleTail::BottomEnd, children=fn(b) { let _ = Label(b, text=fn() { "On my way" }) })
+          let _ = FigureLabel(v, value=fn() { 12.5 })
+        })
+      }
+      if said { let _ = DirectionProvider(p, dir=fn() { TextDirection::Rtl }, children=page) } else { page(p) }
+    })
+    let v = test_support_node(held)
+    assert_true(!runs_rtl(v))
+    assert_eq(direction_of(v), TextDirection::Ltr)
+    t.dispose()
+  }
+}
+
+test "direction: a count with its sign before it (what a change adds and takes away, how many more there are) reads left to right in a page read right to left" {
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = DirectionProvider(p, dir=fn() { TextDirection::Rtl }, children=fn(d) {
+      let _ = InlineDiff(d, before=fn() { "let a = 1" }, after=fn() { "let a = 2\nlet b = 3" }, file=fn() { "config" })
+      let _ = DiffTimeline(d, revisions=fn() { [DiffRevision::new("r", title="Raise the budget", added=7, removed=4)] }, chosen=fn() { "r" }, on_choose=fn(_k) { () })
+      let _ = AvatarGroup(d, names=fn() { ["Ada Park", "Lin Wu", "Mia Chen", "Omar Reyes", "Noor Haddad", "Sam Lin", "Jo Kim", "Bo Li"] }, most=3)
+    })
+  })
+  guard ui::view_tree() is Some(tree) else { return }
+  for s in ["+2", "\u{2212}1", "+7", "\u{2212}4", "+6"] {
+    let d = test_support_words(t, s)
+    let ltr = match tree.view_of(d.id) {
+      Some(v) => !signals::untracked(fn() { v.dir_is_rtl() })
+      None => false
+    }
+    debug_assert(ltr, "\{s} reads right to left")
+  }
+  t.dispose()
+}
+
+test "direction: what `slid_along` is told is followed, along and down: changed at rest, it stands there on that frame, either way it reads" {
+  for dir in [TextDirection::Ltr, TextDirection::Rtl] {
+    let far = signals::signal(10.0)
+    let deep = signals::signal(0.0)
+    let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let _ = DirectionProvider(p, dir=fn() { dir }, children=fn(d) {
+        let _ = d.box(fn(room : view::View) -> Unit {
+          let _ = room.height(view::Live::Is(Some(100.0)))
+          let _ = room.box(fn(v : view::View) -> Unit {
+            held.v = Some(v)
+            let _ = v.over(view::Live::Is(true)).over_logical(view::Live::Is((Some(0.0), None, None, Some(0.0)))).fixed(20.0, 30.0)
+            let _ = slid_along(v, motion::NodeWay::new(0.0), fn(_w, _t) { far.get() }, down=fn(h, _t) { deep.get() * h })
+          })
+        })
+      })
+    })
+    let v = test_support_node(held)
+    let at = fn() -> (Double, Double) { let d = test_support_drawn(t, v); (d.x, d.y) }
+    let (x, y) = at()
+    far.set(60.0)
+    let _ = t.frame(ms=16.0)
+    debug_assert(test_support_near(at().0 - x, along_reading(v, 50.0), tol=0.01), "\{dir.to_string()}: along \{at().0 - x}")
+    deep.set(2.0)
+    let _ = t.frame(ms=16.0)
+    debug_assert(test_support_near(at().1 - y, 60.0, tol=0.01), "\{dir.to_string()}: down \{at().1 - y}")
+    t.dispose()
+  }
 }

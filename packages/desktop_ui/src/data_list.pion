@@ -49,13 +49,13 @@ fn data_list_reach(v : view::View, tall : () -> Double, style : desktop_tokens::
   }))
 }
 
-///| A value's words and the copy control after them in `cell` (`style` its words' type): pressed, `text` goes on the
+///| A value's words (`text`, followed) and the copy control after them in `cell` (`style` its words' type): pressed, `text` goes on the
 ///| clipboard (and `on_copy` is told), the control's glyph turning into a check and back after `data_list_copied_ms`;
 ///| reaching past its line no further than `above` and `below` allow (`data_list_reach`).
 fn data_list_copy(
   cell : view::View,
-  label : String,
-  text : String,
+  label : () -> String,
+  text : () -> String,
   style : desktop_tokens::TextStyle,
   on_copy : (String) -> Unit,
   above : () -> Double,
@@ -78,8 +78,9 @@ fn data_list_copy(
   .row(view::Live::Is(true))
   .lines_up(view::Live::Is(Some(view::Along::Middle)))
   .gap(view::Live::By(fn() { desktop_tokens::theme(cell).gap(desktop_tokens::data_list_copy_gap) }))
-  let _ = Label(cell, text=fn() { text }, style~, lines=Lines::One)
-  let _ = Pressable(cell, label=fn() { "Copy " + label }, on_press=fn() {
+  let _ = Label(cell, text~, style~, lines=Lines::One)
+  let _ = Pressable(cell, label=fn() { (words_here(cell).table.copy_named)(label()) }, on_press=fn() {
+    let text = signals::untracked(text)
     ui::clipboard_set(text)
     on_copy(text)
     call_off()
@@ -89,74 +90,85 @@ fn data_list_copy(
       copied.set(false)
     }))
   }, feel=PressFeel::None, haptic=Haptic::Tap, children=fn(b : view::View) -> Unit {
-    let _ = b.fixed(desktop_tokens::data_list_copy, desktop_tokens::data_list_copy).shrink(view::Live::Is(0.0)).center()
-    data_list_reach(b, fn() { desktop_tokens::data_list_copy }, style, above, below)
-    pressable_wash(b, by=b, feel=PressFeel::RowWash, radius=SurfaceRadius::R(desktop_tokens::data_list_copy_r))
-    let _ = copy_check_glyph(b, copied=fn() { copied.get() }, size=desktop_tokens::data_list_copy_glyph, ink=Ink::Secondary)
+    let _ = control_square(b, desktop_tokens::data_list_copy_step).center()
+    data_list_reach(b, fn() { control_at(b, desktop_tokens::data_list_copy_step).h }, style, above, below)
+    pressable_wash(b, by=b, feel=PressFeel::RowWash, radius=SurfaceRadius::FieldAt(desktop_tokens::data_list_copy_step))
+    let _ = copy_check_glyph(b, copied=fn() { copied.get() }, size=control_glyph(b, desktop_tokens::data_list_copy_step), ink=Ink::Secondary)
   })
 }
 
-///| `item`'s value in `cell`, in `style`.
+///| The value of what `now` says (followed) in `cell`, in `style`.
 fn data_list_value(
   cell : view::View,
-  item : DataItem,
+  now : () -> DataItem,
   style : desktop_tokens::TextStyle,
   on_copy : (String) -> Unit,
   above : () -> Double,
   below : () -> Double,
 ) -> Unit {
-  match item.value {
-    Words(s) => { let _ = Label(cell, text=fn() { s }, style~, lines=Lines::Wrap) }
-    Tag(s, ink) => {
+  let words = fn() { data_list_value_words(now().value) }
+  match signals::untracked(now).value {
+    Words(_) => { let _ = Label(cell, text=words, style~, lines=Lines::Wrap) }
+    Tag(_, first) => {
       let _ = cell.row(view::Live::Is(true))
-      let _ = Badge(cell, kind=fn() { BadgeKind::Text(s) }, tone=ink)
+      let ink = fn() { if now().value is Tag(_, ink) { ink } else { first } }
+      cell.pick(ink, at_once=true, contents=true, fn(at : view::View, tone : Ink) -> Unit {
+        let _ = Badge(at, kind=fn() { BadgeKind::Text(words()) }, tone~)
+      })
     }
-    Linked(s, run) => {
+    Linked(_, _) => {
       let _ = cell.row(view::Live::Is(true))
-      let l = Link(cell, text=fn() { s }, on_press=run, style~)
+      let l = Link(cell, text=words, on_press=fn() { if signals::untracked(now).value is Linked(_, run) { run() } }, style~)
       data_list_reach(l, fn() { hit_of(l) }, style, above, below)
     }
-    Copy(s) => data_list_copy(cell, item.label, s, style, on_copy, above, below)
+    Copy(_) => data_list_copy(cell, fn() { now().label }, words, style, on_copy, above, below)
   }
 }
 
-///| A data list of `items` (said `label`), side by side or one over the other as `orientation` says, at `size`;
+///| What `value` says.
+fn data_list_value_words(value : DataValue) -> String {
+  match value {
+    Words(s) => s
+    Tag(s, _) => s
+    Linked(s, _) => s
+    Copy(s) => s
+  }
+}
+
+///| What of `value` its cell is made by: its kind.
+fn data_list_value_shape(value : DataValue) -> String {
+  match value {
+    Words(_) => "w"
+    Tag(_, _) => "t"
+    Linked(_, _) => "l"
+    Copy(_) => "c"
+  }
+}
+
+///| A data list of `items` (followed; said `label`), side by side or one over the other as `orientation` says, at `size`;
 ///| `on_copy` told the words a copy control put on the clipboard.
 #render_thread
 pub fn DataList(
   parent : view::View,
-  items~ : Array[DataItem],
+  items~ : () -> Array[DataItem],
   orientation~ : desktop_tokens::DataListOrientation = desktop_tokens::DataListOrientation::Horizontal,
   size~ : desktop_tokens::SizeStep = desktop_tokens::SizeStep::S2,
-  label~ : String = "",
+  label~ : () -> String = fn() { "" },
   on_copy~ : (String) -> Unit = fn(_s) { () },
 ) -> view::View {
-  let n = items.length()
+  let items = follow_once(items)
   let style = desktop_tokens::data_list_style(size)
   let across = orientation == desktop_tokens::DataListOrientation::Horizontal
-  // (each label's own width as laid out, and the widest of them (never under the least): every label's column)
-  let widths : Array[Double] = Array::make(n, 0.0)
-  let widest = signals::signal(desktop_tokens::data_list_label_least_w)
-  let told = fn(i : Int) -> (Double) -> Unit {
-    fn(w : Double) {
-      widths[i] = w
-      let mut most = desktop_tokens::data_list_label_least_w
-      for x in widths {
-        if x > most {
-          most = x
-        }
-      }
-      if widest.untracked() != most {
-        widest.set(most)
-      }
-    }
-  }
-  parent.box(fn(list : view::View) -> Unit {
+  // (how wide each label's words are laid out: the column as wide as the widest, never under the least)
+  let labels = LabelColumn::new(desktop_tokens::data_list_label_least_w)
+  parent.by_room(fn(list : view::View, room : view::Room) -> Unit {
     let _ = list
     .fills_across(view::Live::Is(true))
     .gap(view::Live::By(fn() { desktop_tokens::theme(list).gap(desktop_tokens::data_list_row_gap(size)) }))
     said_group(list, label)
-    for i, item in items {
+    let all = list
+    follow(list, items, fn(i : Int, it : DataItem) -> String { "\{i} \{data_list_value_shape(it.value)}" }, fn(list, now, at) {
+      let i = signals::untracked(at)
       let _ = list.box(fn(row : view::View) -> Unit {
         let _ = row.fills_across(view::Live::Is(true))
         if across {
@@ -169,14 +181,21 @@ pub fn DataList(
         }
         let _ = row.box(fn(cell : view::View) -> Unit {
           let _ = cell.row(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+          // (one column for every label, no wider than a label may be; one over the other, the row's whole width)
+          let most = fn() { if across { label_most(room.width()) } else { room.width() } }
+          // (its own words never held in by the others' width, so in more room again they are told as long as they are)
           if across {
-            let _ = cell.min_width(view::Live::By(fn() { Some(widest.get()) }))
+            let _ = cell
+            .min_width(view::Live::By(fn() {
+              let w = labels.widest()
+              Some(if w < most() { w } else { most() })
+            }))
+            .max_width(view::Live::By(fn() { Some(most()) }))
           }
-          let l = Label(cell, text=fn() { item.label }, style~, ink=Ink::Secondary, lines=Lines::One)
+          let l = row_label(cell, text=fn() { now().label }, style~, most~)
           if across {
-            // (how wide its words are laid out, told the column: never grown by the widest, so it can grow less again)
-            let heard = l.on_layout(fn(_x, _y, w, _h) { told(i)(w) })
-            let _ = l.owns(heard)
+            // (never grown by the widest, so it can grow less again)
+            labels.hear(l, all, i)
           }
         })
         let _ = row.box(fn(cell : view::View) -> Unit {
@@ -190,10 +209,10 @@ pub fn DataList(
           } else {
             fn() { desktop_tokens::theme(cell).gap(desktop_tokens::data_list_stack_gap(size)) }
           }
-          let below = if i == n - 1 { fn() { 0.0 } } else { row_gap }
-          data_list_value(cell, item, style, on_copy, above, below)
+          let below = fn() { if i == items().length() - 1 { 0.0 } else { row_gap() } }
+          data_list_value(cell, now, style, on_copy, above, below)
         })
       })
-    }
+    })
   })
 }

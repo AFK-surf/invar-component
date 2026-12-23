@@ -28,7 +28,7 @@ LAYOUT = re.compile(
 
 
 def is_atom(name):
-    return name.startswith("a_") or name in ("base.pion", "text.pion")
+    return name.startswith("a_") or name in ("base.pion", "text.pion", "words.pion")
 
 
 _LEX_RE = re.compile(

@@ -17,6 +17,7 @@ fn composer_test_tree(
   keep~ : Bool = false,
   sent? : signals::Ref[Array[String]],
   removed? : signals::Ref[Array[String]],
+  images~ : Array[(String, Int, Int)] = [],
 ) -> ui::Tester {
   ui::Tester::tree(fn(root : view::View) {
     let _ = root.box(fn(p : view::View) -> Unit {
@@ -41,12 +42,12 @@ fn composer_test_tree(
         attachments.set(left)
       }
       if voice {
-        let _ = Composer(p, field=field, placeholder=placeholder, attachments=fn() { attachments.get() }, on_remove=on_remove, on_add=fn() { }, on_send=on_send, on_voice=fn() { })
+        let _ = Composer(p, field=field, placeholder=fn() { placeholder }, attachments=fn() { attachments.get() }, on_remove=on_remove, on_add=fn() { }, on_send=on_send, on_voice=fn() { })
       } else {
-        let _ = Composer(p, field=field, placeholder=placeholder, attachments=fn() { attachments.get() }, on_remove=on_remove, on_add=fn() { }, on_send=on_send)
+        let _ = Composer(p, field=field, placeholder=fn() { placeholder }, attachments=fn() { attachments.get() }, on_remove=on_remove, on_add=fn() { }, on_send=on_send)
       }
     })
-  }, w=w, h=852.0, platform=if android { 2 } else { 1 }, dark=dark)
+  }, w=w, h=852.0, platform=if android { 2 } else { 1 }, dark=dark, images~)
 }
 
 ///| `n` neutral attachments.
@@ -61,7 +62,7 @@ fn composer_test_files(n : Int) -> Array[Attachment] {
 
 ///|
 fn composer_test_settle(t : ui::Tester) -> Unit {
-  let _ = t.frames(60, ms=16.0)
+  mobile_audit::walk_on(t, 60)
 }
 
 ///|
@@ -106,7 +107,7 @@ fn composer_test_button(t : ui::Tester, label : String) -> (Double, Double, Doub
 
 ///| The accent disc `32pt` across drawn fullest (the voice or send disc).
 fn composer_test_disc(t : ui::Tester, dark~ : Bool = false) -> view::Drawn {
-  let accent = mobile_tokens::Theme::of(dark).accent
+  let accent = mobile_tokens::Theme::of(dark).accent_fill
   for d in t.drawn() {
     if d.ground == accent && (d.w - 32.0).abs() < 0.01 && d.alpha > 0.99 {
       return d
@@ -447,6 +448,91 @@ test "composer: attachments stand over the words, 72 r12 at 12 in, 8 apart; the 
   t.dispose()
 }
 
+///| The nodes drawn holding a picture, left to right: its source and what is drawn of it.
+fn composer_test_pictures(t : ui::Tester) -> Array[(String, view::Drawn)] {
+  let out : Array[(String, view::Drawn)] = []
+  for d in t.drawn() {
+    match d.image {
+      Some((src, _, _)) => out.push((src, d))
+      None => ()
+    }
+  }
+  out
+}
+
+test "composer: an attachment with a picture shows it covering its thumbnail, r12, grey till it is there and never its tint; one without keeps its tint" {
+  for dark in [false, true] {
+    let files = signals::signal([
+      Attachment::new("p", "Coastline", tint=0x8AA9C1FFL, source="photos/coast.jpg"),
+      Attachment::new("m", "Lost", tint=0x9CB89AFFL, source="photos/missing.jpg"),
+      Attachment::new("f", "Notes", tint=0xC9B79CFFL),
+    ])
+    let t = composer_test_tree(ui::Field::new(), dark~, attachments=files, images=[("photos/coast.jpg", 720, 480), ("photos/valley.jpg", 720, 480)])
+    composer_test_settle(t)
+    let c = composer_test_card(t, dark~)
+    composer_test_near(c.h, 12.0 + 72.0 + 8.0 + 48.0, "a picture takes the room a tint does")
+    let pictures = composer_test_pictures(t)
+    debug_assert(pictures.length() == 2, "two pictures asked for: \{pictures.length()}")
+    for i, p in pictures {
+      let d = p.1
+      composer_test_near(d.w, 72.0, "72 across")
+      composer_test_near(d.h, 72.0, "72 down")
+      composer_test_near(d.radius, 12.0, "r12 (24 less 12)")
+      composer_test_near(d.x - c.x, 12.0 + 80.0 * i.to_double(), "in its place")
+      composer_test_near(d.y - c.y, 12.0, "12 under the top")
+      debug_assert(d.clips && d.image_cover, "covering, cut to its corners")
+    }
+    debug_assert(pictures[0].0 == "photos/coast.jpg" && pictures[0].1.ground % 256L == 0L, "nothing under one that is there")
+    debug_assert(pictures[1].1.ground % 256L == 255L && pictures[1].1.ground != 0x9CB89AFFL, "a grey where it cannot be drawn")
+    // (the tint of the one without a picture alone)
+    let thumbs = composer_test_thumbs(t)
+    debug_assert(thumbs.length() == 1 && thumbs[0].ground == 0xC9B79CFFL, "one tint drawn: \{thumbs.length()}")
+    composer_test_near(thumbs[0].x - c.x, 12.0 + 160.0, "the third")
+    debug_assert(t.all(view::Role::Image, label="Coastline").length() == 1, "said once, by its name")
+    // (kept by its id, given another picture, then none)
+    files.set([Attachment::new("p", "Valley", tint=0x8AA9C1FFL, source="photos/valley.jpg")])
+    composer_test_settle(t)
+    let next = composer_test_pictures(t)
+    debug_assert(next.length() == 1 && next[0].0 == "photos/valley.jpg", "its new picture")
+    files.set([Attachment::new("p", "Valley", tint=0x8AA9C1FFL)])
+    composer_test_settle(t)
+    debug_assert(composer_test_pictures(t).length() == 0 && composer_test_thumbs(t).length() == 1, "its tint again")
+    mobile_audit::assert_idle_quiet(t, label="pictures at rest")
+    t.dispose()
+  }
+}
+
+test "composer: a picture let go fades and shrinks out as itself, laid out once, the next sliding into its place" {
+  let files = signals::signal([
+    Attachment::new("a", "Coastline", tint=0x8AA9C1FFL, source="photos/coast.jpg"),
+    Attachment::new("b", "Valley", tint=0xC9B79CFFL, source="photos/valley.jpg"),
+  ])
+  let t = composer_test_tree(ui::Field::new(), attachments=files, images=[("photos/coast.jpg", 720, 480), ("photos/valley.jpg", 720, 480)])
+  composer_test_settle(t)
+  let x0 = composer_test_pictures(t)[0].1.x
+  let changed : Array[Bool] = []
+  let mut smaller = 0
+  let (_, laid) = mobile_audit::motion_track(t, fn() { t.click(view::Role::Button, label="Remove Coastline") }, fn(tt : ui::Tester) -> Double {
+    for p in composer_test_pictures(tt) {
+      if p.0 == "photos/coast.jpg" && p.1.w < 71.0 && p.1.w > 30.0 {
+        smaller = smaller + 1
+      }
+    }
+    0.0
+  }, frames=50, changed~)
+  match mobile_audit::motion_fault(laid, exempt=1, changed~, opens=1) {
+    Some(f) => abort(f)
+    None => ()
+  }
+  debug_assert(smaller >= 3, "its picture drawn smaller on its way out: \{smaller} frame(s)")
+  composer_test_settle(t)
+  let left = composer_test_pictures(t)
+  debug_assert(left.length() == 1 && left[0].0 == "photos/valley.jpg", "the other left")
+  composer_test_near(left[0].1.x, x0, "where the first stood")
+  mobile_audit::assert_idle_quiet(t, label="after a picture let go")
+  t.dispose()
+}
+
 test "composer: many attachments scroll across inside the card, never up and down" {
   let field = ui::Field::new()
   let files = signals::signal(composer_test_files(7))
@@ -552,7 +638,8 @@ test "composer: a remove badge swells once the scroller lets the press show and 
   let files = signals::signal(composer_test_files(2))
   let removed : signals::Ref[Array[String]] = signals::ref_new([])
   let t = composer_test_tree(field, attachments=files, removed~, keep=true)
-  composer_test_settle(t)
+  // (every frame drawn: off the display's own beat, as a frame on the very moment the delay is over is not yet past it)
+  let _ = t.frames(60, ms=16.0)
   let (bx, by, bw, bh) = composer_test_button(t, "Remove Photo 1")
   let (cx, cy) = (bx + bw / 2.0, by + bh / 2.0)
   a_pressable_test_component(
@@ -578,13 +665,16 @@ test "composer: the first letter's swap and each letter after lay out only the f
   // (the first letter: voice and mic give way to send, the mic's room the words' at once)
   let first = mobile_audit::assert_motion_composited(t, during=fn() { t.type_text("H") }, frames=40, label="first letter")
   debug_assert(first.length() >= 6, "the swap drawn on the host's frames: \{first.length()}")
-  // (a letter on the same line: its own frame, nothing after)
+  // (a letter on the same line: its own frame, which typing draws itself and is counted there, the words' few nodes
+  // laid out; of the frames after, none)
   for c in ["e", "l", "l", "o"] {
-    let laid = mobile_audit::motion_laid(t, fn() { t.type_text(c) }, frames=20)
+    let (own, _) = mobile_audit::act_laid(fn() { t.type_text(c) })
+    let laid = mobile_audit::motion_laid(t, fn() { () }, frames=20)
     let mut after = 0
-    for i = 1; i < laid.length(); i = i + 1 {
-      after = after + laid[i]
+    for n in laid {
+      after = after + n
     }
+    debug_assert(own > 0 && own <= 8, "a letter's own frame laid out \{own} node(s)")
     debug_assert(laid.length() <= 2 && after == 0, "a letter laid out past its own frame: \{after} node(s) over \{laid.length()} frame(s)")
   }
   mobile_audit::assert_idle_quiet(t, most=2, label="focused at rest")
@@ -1026,7 +1116,7 @@ test "composer: mid-height tap hits page above drawn card and badge inside it; a
   let removed_before = removed.v.length()
   t.click(view::Role::Button, label="Remove Photo 1")
   debug_assert(removed.v.length() == removed_before + 1, "badge tapped mid-open")
-  let _ = t.frames(120, ms=16.0)
+  mobile_audit::walk_on(t, 120)
   mobile_audit::assert_idle_quiet(t, label="page scroll and pass-through")
   t.dispose()
 }

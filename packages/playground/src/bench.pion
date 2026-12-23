@@ -4,6 +4,7 @@
 
 import "film"
 import "mobile_audit"
+import "signals"
 import "ui"
 import "view"
 
@@ -56,26 +57,116 @@ fn bench_scroll(n : Int, dy : Double) -> String {
   let mut scroll_laid = 0
   let mut mount_frames = 0
   let mut mount_laid = 0
-  let mut host_only = 0
   for i in 0..<(2 * n) {
-    let changed : Array[Bool] = []
-    let l = mobile_audit::motion_laid(t, fn() { t.wheel(800.0, 500.0, if i < n { dy } else { -dy }) }, frames=1, changed~)
-    if l.length() == 0 {
-      host_only = host_only + 1
-    } else if changed[0] {
+    // (the wheel draws its own frame)
+    let (laid, made) = mobile_audit::act_laid(fn() { t.wheel(800.0, 500.0, if i < n { dy } else { -dy }) })
+    if made {
       mount_frames = mount_frames + 1
-      mount_laid = mount_laid + l[0]
+      mount_laid = mount_laid + laid
     } else {
       scroll_frames = scroll_frames + 1
-      scroll_laid = scroll_laid + l[0]
+      scroll_laid = scroll_laid + laid
     }
   }
   t.dispose()
-  "{\"notches\":\{2 * n},\"dy\":\{dy},\"host_only_frames\":\{host_only},\"app_scroll_frames\":\{scroll_frames},\"scroll_laid\":\{scroll_laid},\"row_mount_frames\":\{mount_frames},\"row_mount_laid\":\{mount_laid}}"
+  "{\"notches\":\{2 * n},\"dy\":\{dy},\"app_scroll_frames\":\{scroll_frames},\"scroll_laid\":\{scroll_laid},\"row_mount_frames\":\{mount_frames},\"row_mount_laid\":\{mount_laid}}"
 }
 
-///| Both, said.
+///| What a turn between light and dark costs on home: the press itself, then the frame it is drawn in, the most and the
+///| mean of `n` after the first two.
+fn bench_dark(w : Double, h : Double, n : Int) -> Array[String] {
+  let st = St::new()
+  let t = ui::Tester::tree(fn(root : view::View) {
+    face_ready()
+    let looks = HomeLooks::new()
+    looks.touched()
+    home_page(root, st, looks~)
+  }, w~, h~, platform=0, fanout_limit=0)
+  t.check_looks(false)
+  let _ = t.frames(100, ms=16.0)
+  let mut told = (0.0, 0.0)
+  let mut drawn = (0.0, 0.0)
+  let add = fn(at : (Double, Double), d : Double) -> (Double, Double) { (if d > at.0 { d } else { at.0 }, at.1 + d / n.to_double()) }
+  for i in 0..<(n + 2) {
+    let a = bench_ms()
+    st.set_dark(i % 2 == 0)
+    let b = bench_ms()
+    let _ = t.frames(1, ms=16.0)
+    if i >= 2 {
+      told = add(told, b - a)
+      drawn = add(drawn, bench_ms() - b)
+    }
+    let _ = t.frames(6, ms=16.0)
+  }
+  t.dispose()
+  ["{\"told_most_ms\":\{told.0},\"told_ms\":\{told.1},\"frame_most_ms\":\{drawn.0},\"frame_ms\":\{drawn.1}}"]
+}
+
+///| What home's wall costs to turn, frame by frame at 60 Hz: opening it, then each look in turn and the other library,
+///| the longest frame and all of them together (ms of the process's own CPU).
+fn bench_looks(w : Double, h : Double) -> Array[String] {
+  let out : Array[String] = []
+  let kept : Array[HomeLooks] = []
+  let t0 = bench_ms()
+  let t = ui::Tester::tree(fn(root : view::View) {
+    face_ready()
+    let looks = HomeLooks::new()
+    looks.touched()
+    kept.push(looks)
+    home_page(root, St::new(), looks~)
+  }, w~, h~, platform=0, fanout_limit=0)
+  t.check_looks(false)
+  let _ = t.frames(1, ms=16.0)
+  out.push("{\"open_ms\":\{bench_ms() - t0}}")
+  let _ = t.frames(60, ms=16.0)
+  let looks = kept[0]
+  let turn = fn(name : String, f : () -> Unit) {
+    let each : Array[String] = []
+    let mut most = 0.0
+    let mut sum = 0.0
+    for i in 0..<70 {
+      let a = bench_ms()
+      if i == 0 {
+        f()
+      }
+      let _ = t.frames(1, ms=16.0)
+      let d = bench_ms() - a
+      sum = sum + d
+      if d > most {
+        most = d
+      }
+      if d > 1.0 {
+        each.push("\{i}:\{(d * 10.0).to_int().to_double() / 10.0}")
+      }
+    }
+    out.push("{\"to\":\"\{name}\",\"most_ms\":\{most},\"all_ms\":\{sum},\"frames\":\"" + each.join(" ") + "\"}")
+  }
+  for _round in 0..<2 {
+    for mobile in [false, true] {
+      turn(if mobile { "Mobile" } else { "Desktop" }, fn() { looks.show(mobile) })
+      for i, l in signals::untracked(fn() { looks.set() }).looks {
+        turn(l.name, fn() { looks.choose(i) })
+      }
+    }
+  }
+  t.dispose()
+  out
+}
+
+///| All of them, said (`PG_BENCH=looks`: home's wall alone; `PG_BENCH=dark`: light and dark on home alone).
 pub fn pg_bench() -> Int {
+  for l in bench_dark(1440.0, 900.0, if ui::env("PG_BENCH") == "dark" { 400 } else { 20 }) {
+    film::say("PGBENCH dark " + l)
+  }
+  if ui::env("PG_BENCH") == "dark" {
+    return 0
+  }
+  for l in bench_looks(1728.0, 1080.0) {
+    film::say("PGBENCH looks " + l)
+  }
+  if ui::env("PG_BENCH") == "looks" {
+    return 0
+  }
   let cards = bench_cards()
   let parts : Array[String] = []
   for c in cards {

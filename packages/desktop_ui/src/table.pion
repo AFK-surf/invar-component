@@ -8,9 +8,12 @@
 ///| first row), none after the last: two lines never meet.
 ///| A body row washes softly as the pointer is over it (`a_table_row`), on the compositor alone (`laid == 0`), and draws
 ///| a quiet neutral step where it is said chosen. A body row given `on_press` is pressed whole: a click anywhere on it,
-///| or Enter or Space with the keyboard's focus on it (Tab reaches it, its focus ring round it), tells it, as a chosen
-///| row is picked in a list. Columns line up row to row by what each cell says of its
-///| width: a width in points, or a share of what is left (`grow`, alike by default).
+///| or Enter or Space with the keyboard's focus on it, tells it, as a chosen row is picked in a list. Such rows are one
+///| stop of Tab (the chosen one, or the one the keys were last on), ↑ ↓ Home End going between them, each ringed inside
+///| its own box. Columns line up row to row by what each cell says of its
+///| width: a width in points, or a share of what is left (`grow`, alike by default), never under `table_share_least`
+///| (grown with the size of words): where the table has not the room for all of its columns they keep it, and the table
+///| is panned across (`pan_across`), its caption alone staying as wide as what shows of it.
 ///|
 ///| `density` (`TableDensity`): `Compact` a data grid's or a variables panel's rows (`28pt`, a `24pt` head, Caption
 ///| words). `rules` (`TableRules`): `HeadInset` only the line under its head, in from its sides as far as its cells'
@@ -41,6 +44,9 @@ enum TableSection {
 
 ///| The table a part is made in (to make its rows by), none outside one.
 let table_ctx : ui_context::Context[Option[headless::Table]] = ui_context::Context::new(fn() { None })
+
+///| What moves the keys between the pressed rows of the table a row is made in.
+let table_rove_ctx : ui_context::Context[Option[headless::RovingFocus]] = ui_context::Context::new(fn() { None })
 
 ///| How dense the table a part is made in stands, and where it draws its rules.
 let table_look_ctx : ui_context::Context[(desktop_tokens::TableDensity, desktop_tokens::TableRules)] = ui_context::Context::new(fn() {
@@ -110,11 +116,12 @@ fn table_row_h_of(section : TableSection, density : desktop_tokens::TableDensity
 ///| makes in it: its sections, or rows straight in it (a body's). Its rows are separated by one rule each, or as `rules`
 ///| says; they stand as `density` says (by default its suite's, `FromSuite`, read as it is made, its head written as the
 ///| suite's metrics say: a media app's in spaced capitals, `TableHeadCase::Upper`). Its body rows wash and are drawn
-///| chosen as `row_style` says (`Flush`, across the row, by default; `Inset` a rounded bar in from its sides).
+///| chosen as `row_style` says (`Flush`, across the row, by default; `Inset` a rounded bar in from its sides). The node it
+///| is panned across in, as wide as what holds it gives it.
 #render_thread
 pub fn Table(
   parent : view::View,
-  label~ : String = "",
+  label~ : () -> String = fn() { "" },
   density~ : desktop_tokens::TableDensity = desktop_tokens::TableDensity::FromSuite,
   rules~ : desktop_tokens::TableRules = desktop_tokens::TableRules::Full,
   row_style~ : desktop_tokens::TableRowStyle = desktop_tokens::TableRowStyle::Flush,
@@ -128,6 +135,7 @@ pub fn Table(
   let made = fn(v : view::View, t : headless::Table) -> Unit {
     let _ = v.min_width(view::Live::Is(Some(0.0)))
     table_ctx.provide_is(v, Some(t))
+    table_rove_ctx.provide_is(v, Some(headless::RovingFocus::new(axis=headless::GroupAxis::Vertical, roving=true, wraps=false)))
     table_look_ctx.provide_is(v, (density, rules))
     if row_style != desktop_tokens::TableRowStyle::Flush {
       table_row_style_ctx.provide_is(v, row_style)
@@ -138,11 +146,11 @@ pub fn Table(
     SeparatedGroup::start(v)
     children(v)
   }
-  if label == "" {
-    headless::table(parent, made)
-  } else {
-    headless::table(parent, made, label=fn() { label })
-  }
+  parent.box(fn(clip : view::View) -> Unit {
+    let _ = pan_across(clip, fn(content : view::View) -> Unit {
+      let _ = headless::table(content, made, label=label)
+    }, fades=true)
+  })
 }
 
 ///| A section of the table holding the rows `children` makes, said `section`.
@@ -180,21 +188,34 @@ pub fn TableFooter(parent : view::View, children~ : (view::View) -> Unit) -> vie
 ///| A row of the table holding the cells `children` makes, called `label` where it is given one (none: read by its
 ///| cells). A body row washes as the pointer is over it, and is drawn chosen as `selected` says. `on_press`, where said
 ///| (a body row's): the row pressed whole, by a click anywhere on it or Enter or Space with the keyboard's focus on it.
+///| `one_of`: its rows are choices one of which is chosen, so the chosen one, which a press lets go of no more, washes no
+///| more either.
 #render_thread
 pub fn TableRow(
   parent : view::View,
-  label~ : String = "",
+  label~ : () -> String = fn() { "" },
   selected~ : () -> Bool = fn() { false },
   on_press? : () -> Unit,
+  one_of~ : Bool = false,
   children~ : (view::View) -> Unit,
 ) -> view::View {
   let section = table_section_ctx.untracked(parent)
   let body = fn(r : view::View) -> Unit {
     if section == TableSection::TableSectionBody {
-      let _ = table_row_ground(r, selected~, style=table_row_style_ctx.untracked(r))
+      let _ = table_row_ground(r, selected~, settled=fn() { one_of && selected() }, style=table_row_style_ctx.untracked(r))
       match on_press {
         // (pressed whole: its wash is the row's own, the press shown on it as the pointer's is)
-        Some(f) => { let _ = pressable(r, label=fn() { if label == "" { "Row" } else { label } }, on_press=f, feel=PressFeel::None, haptic=Haptic::Select, role=view::Role::Row, selected~) }
+        Some(f) => {
+          let _ = pressable(r, label=fn() { if label() == "" { words_here(r).nav.row } else { label() } }, on_press=f, feel=PressFeel::None, haptic=Haptic::Select, role=view::Role::Row, selected~)
+          table_row_ring(r)
+          match table_rove_ctx.untracked(r) {
+            Some(rove) => {
+              rove.add(r, preferred=selected)
+              let _ = r.on_focused_key(fn(k : view::Key) -> Bool { k.mods == 0 && rove.step(k.code) is Some(_) })
+            }
+            None => ()
+          }
+        }
         None => ()
       }
     }
@@ -206,7 +227,7 @@ pub fn TableRow(
     children(r)
   }
   match table_ctx.untracked(parent) {
-    Some(t) => if label == "" { t.row(parent, look) } else { t.row(parent, look, label=fn() { label }) }
+    Some(t) => t.row(parent, look, label=label)
     // (a row made outside any table: laid out as one, read out as its words)
     None =>
     parent.box(fn(r : view::View) -> Unit {
@@ -219,12 +240,13 @@ pub fn TableRow(
 
 ///| `r` laid out as a row of `section`: across, as tall as its section's rows, its cells on their middle, a rule over
 ///| its top unless it is the table's first row (`counted`: as its group counts it; else a rule over it whatever it is,
-///| a row of a window onto a body under its head, given one row's place after another as it is scrolled).
-fn table_row_frame(r : view::View, section : TableSection, counted~ : Bool = true) -> view::View {
+///| a row of a window onto a body under its head, given one row's place after another as it is scrolled). `rule_in`: how
+///| far in from the row's sides its rule stands.
+fn table_row_frame(r : view::View, section : TableSection, counted~ : Bool = true, rule_in~ : Double = 0.0) -> view::View {
   let (density, rules) = table_look_ctx.untracked(r)
   let _ = r
   .row(view::Live::Is(true))
-  .height(view::Live::Is(Some(table_row_h_of(section, density))))
+  .height(row_h(r, table_row_h_of(section, density)))
   .lines_up(view::Live::Is(Some(view::Along::Middle)))
   .shrink(view::Live::Is(0.0))
   // (a track list's rows stand apart by their room alone: its one line is its body's, `table_section`)
@@ -232,14 +254,14 @@ fn table_row_frame(r : view::View, section : TableSection, counted~ : Bool = tru
     if counted {
       separated_over(r, tone=SeparatorTone::Hair)
     } else {
-      separator_over(r, tone=SeparatorTone::Hair)
+      separator_over(r, inset=SeparatorInset::Leading(rule_in), end=rule_in, tone=SeparatorTone::Hair)
     }
   }
   r
 }
 
 ///| `c` laid out as a cell: `width` points wide where it says one, else `grow` shares of what is left (alike, `1`, by
-///| default), never narrower than nothing; its words `table_cell_side` in from its sides, standing as `align` says.
+///| default), never narrower than `table_share_least`; its words `table_cell_side` in from its sides, standing as `align` says.
 fn table_cell_frame(c : view::View, align : TableAlign, width : Option[Double], grow : Double) -> Unit {
   let _ = c
   .row(view::Live::Is(true))
@@ -256,10 +278,15 @@ fn table_cell_frame(c : view::View, align : TableAlign, width : Option[Double], 
     let x = desktop_tokens::theme(c).gap(desktop_tokens::table_cell_side)
     (x, 0.0, x, 0.0)
   }))
-  .min_width(view::Live::Is(Some(0.0)))
   match width {
-    Some(w) => { let _ = c.width(view::Live::Is(Some(w))).shrink(view::Live::Is(0.0)) }
-    None => { let _ = c.grow(view::Live::Is(grow)).shrink(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0))) }
+    Some(w) => { let _ = c.width(view::Live::By(fn() { Some(desktop_tokens::column_grown(c, w)) })).min_width(view::Live::Is(Some(0.0))).shrink(view::Live::Is(0.0)) }
+    None => {
+      let _ = c
+      .grow(view::Live::Is(grow))
+      .shrink(view::Live::Is(1.0))
+      .basis(view::Live::Is(Some(0.0)))
+      .min_width(view::Live::By(fn() { Some(desktop_tokens::column_grown(c, desktop_tokens::table_share_least)) }))
+    }
   }
 }
 
@@ -280,25 +307,36 @@ fn table_cell_words(c : view::View, section : TableSection, text : () -> String,
 #render_thread
 pub fn TableHead(
   parent : view::View,
-  text~ : String = "",
+  text~ : () -> String = fn() { "" },
   align~ : TableAlign = TableAlign::Start,
   width? : Double,
   grow~ : Double = 1.0,
   children? : (view::View) -> Unit,
 ) -> view::View {
+  table_head_by(parent, text, align, width, grow, children)
+}
+
+///| `TableHead` of words that change (`text`, followed).
+#render_thread
+fn table_head_by(
+  parent : view::View,
+  text : () -> String,
+  align : TableAlign,
+  width : Option[Double],
+  grow : Double,
+  children : Option[(view::View) -> Unit],
+) -> view::View {
   let section = table_section_ctx.untracked(parent)
   let look = fn(c : view::View) -> Unit {
     table_cell_frame(c, align, width, grow)
-    if text != "" {
-      let _ = table_cell_words(c, section, fn() { text })
-    }
+    let _ = stands_while_said(table_cell_words(c, section, text), text)
     match children {
       Some(f) => f(c)
       None => ()
     }
   }
   match table_row_ctx.untracked(parent) {
-    Some(row) => if text == "" { row.header(parent, look) } else { row.header(parent, look, label=fn() { text }) }
+    Some(row) => row.header(parent, look, label=text)
     None => parent.box(look)
   }
 }
@@ -319,7 +357,7 @@ pub fn TableCell(
   let look = fn(c : view::View) -> Unit {
     table_cell_frame(c, align, width, grow)
     match text {
-      Some(f) => { let _ = table_cell_words(c, section, f, ink?=ink) }
+      Some(f) => { let _ = stands_while_said(table_cell_words(c, section, f, ink?=ink), f) }
       None => ()
     }
     match children {
@@ -336,13 +374,14 @@ pub fn TableCell(
 ///| What the table is, under it: `text` in Footnote secondary words, `table_caption_gap` under the table's last row, its
 ///| words `table_cell_side` in from the table's sides, on the line its cells' words keep.
 #render_thread
-pub fn TableCaption(parent : view::View, text~ : String) -> view::View {
+pub fn TableCaption(parent : view::View, text~ : () -> String) -> view::View {
   parent.box(fn(c : view::View) -> Unit {
     let _ = c.margin(view::Live::By(fn() { (0.0, desktop_tokens::theme(c).gap(desktop_tokens::table_caption_gap), 0.0, 0.0) }))
     let _ = c.padding(view::Live::By(fn() {
       let x = desktop_tokens::theme(c).gap(desktop_tokens::table_cell_side)
       (x, 0.0, x, 0.0)
     }))
-    let _ = Label(c, text=fn() { text }, style=desktop_tokens::TextStyle::Footnote, ink=Ink::Secondary, lines=Lines::Wrap)
+    let _ = pan_held(c)
+    let _ = Label(c, text=text, style=desktop_tokens::TextStyle::Footnote, ink=Ink::Secondary, lines=Lines::Wrap)
   })
 }

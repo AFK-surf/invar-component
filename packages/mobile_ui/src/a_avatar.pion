@@ -5,7 +5,10 @@
 ///| the row holding it does.
 
 import "mobile_tokens"
+import "motion"
+import "signals"
 import "text"
+import "ui"
 import "view"
 
 ///| How large: `24pt` (a dense row, a mention), `40pt` (a list row's lead), `64pt` (an account's head).
@@ -16,7 +19,7 @@ pub enum AvatarSize {
   L
 }
 
-///| What the disc holds: initials (`"LP"`), a glyph of the icon set, or a picture by its source (what the host keeps
+///| What the disc holds: initials (`"LP"`; none, a person nobody has named: the person glyph), a glyph of the icon set, or a picture by its source (what the host keeps
 ///| pictures by: a path, a URL, or a key given to `ui::add_image`).
 #derive(Eq)
 pub enum AvatarContent {
@@ -54,15 +57,19 @@ pub fn avatar_tint_of(name : String) -> AvatarTint {
 ///| The disc's ground under `tint`.
 fn avatar_ground(th : mobile_tokens::Theme, tint : AvatarTint) -> Int64 {
   match tint {
-    Accent => th.accent
+    Accent => th.chosen
     Neutral => th.pill
     Hue(n) => mobile_tokens::avatar_hue(th, n)
   }
 }
 
-///| What is drawn on it: white, but the secondary grey on the pill grey.
-fn avatar_ink(tint : AvatarTint) -> Ink {
-  if tint == AvatarTint::Neutral { Ink::Secondary } else { Ink::OnAccent }
+///| What is drawn on it: what reads on its own ground (white on every hue), but the secondary grey on the pill grey.
+fn avatar_ink(v : view::View, tint : AvatarTint) -> Int64 {
+  match tint {
+    Accent => ink_on(v, Ink::OnChosen)
+    Neutral => ink_on(v, Ink::Secondary)
+    Hue(n) => mobile_tokens::solid_words(mobile_tokens::avatar_hue(mobile_tokens::theme(v), n))
+  }
 }
 
 ///| The initials an avatar of `size` shows: S (`24pt`) its first alone (two crowd it, and a badge would cover the
@@ -75,8 +82,47 @@ fn avatar_initials_at(s : String, size : AvatarSize) -> String {
   s.slice(0, text::next_grapheme_utf8(s, 0))
 }
 
+///| `c` as an avatar draws it: blank initials are a person without a name, drawn as the person glyph, never an empty disc.
+fn avatar_named(c : AvatarContent) -> AvatarContent {
+  match c {
+    Initials(s) if s.trim().length() == 0 => AvatarContent::Glyph(avatar_nobody)
+    _ => c
+  }
+}
+
+///| The glyph of a person without a name.
+let avatar_nobody : String = "user"
+
+///| What an avatar `d` across writes of `s`, and at what size (its style's own terms, Dynamic Type aside), in
+///| words `here` their size (`type_scale_here`): `s` at its style's size where that as drawn now stays on the disc
+///| (`avatar_words_share` of it); else (wide letters, an emoji beside another, or words grown by Dynamic Type while the
+///| disc is not) as large as it does, never drawn under `t_min`; and where even that does not, its first character alone.
+fn avatar_words_drawn(s : String, d : Double, here : Double) -> (String, Double) {
+  let own = mobile_tokens::scaled_font_size(mobile_tokens::avatar_initials_style(d), here)
+  let full = ui::sp_at(mobile_tokens::type_scale(), own)
+  let room = d * mobile_tokens::avatar_words_share
+  let wide = fn(s : String, size : Double) -> Double { ui::measure_text_width(s, size, weight=mobile_tokens::avatar_initials_weight) }
+  let fitted = fn(s : String) -> Double {
+    // (a face draws its letters wider for their size as they shrink: worked out again by what they come out as)
+    let mut size = full
+    for _i in 0..<3 {
+      let w = wide(s, size)
+      if w > room {
+        size = (size * room / w).max(mobile_tokens::t_min)
+      }
+    }
+    size
+  }
+  let size = fitted(s)
+  let first = avatar_initials_at(s, AvatarSize::S)
+  let (s, size) = if first == s || wide(s, size) <= room { (s, size) } else { (first, fitted(first)) }
+  (s, if size == full { own } else { ui::sp_from(mobile_tokens::type_scale(), size) })
+}
+
 ///| An avatar of `content` (followed), `size` across, on `tint`; `badge` (followed) sits on its round at the top-right,
 ///| ringed `2pt` in `ring_by` (what is under the avatar: the canvas unless said). Laid out as a disc that takes no press.
+///| `turn`, where given, draws a glyph that turns into its other state by its shape (`IconTurn`) in `content`'s place;
+///| `tint_by` (followed) says the tint where it changes, in place of `tint`: its ground and ink go there on `m_choose`.
 ///| `whole`: initials shown whole at every size, `S` too (a count standing for people: `AvatarStack`'s `+N`).
 #render_thread
 pub fn Avatar(
@@ -84,22 +130,58 @@ pub fn Avatar(
   content~ : () -> AvatarContent,
   size~ : AvatarSize = AvatarSize::M,
   tint~ : AvatarTint = AvatarTint::Accent,
-  badge~ : () -> BadgeKind = fn() { NoBadge },
+  badge? : () -> BadgeKind,
   ring_by? : () -> Int64,
   whole~ : Bool = false,
+  turn? : IconTurn,
+  tint_by? : () -> AvatarTint,
 ) -> view::View {
   let d = size.d()
   let cut = if whole { AvatarSize::M } else { size }
-  let ink = avatar_ink(tint)
+  let tint_now = match tint_by { Some(f) => f; None => fn() { tint } }
+  let content = fn() { avatar_named(content()) }
   parent.box(fn(a : view::View) -> Unit {
+    // (its ground and its ink, on their way from what they are drawn in as the tint changes)
+    let way = motion::NodeWay::new(1.0)
+    let from = signals::signal((0L, 0L))
+    let of = fn() -> (Int64, Int64) {
+      let th = mobile_tokens::theme(a)
+      let t = tint_now()
+      (avatar_ground(th, t), avatar_ink(a, t))
+    }
+    let shown = fn() -> (Int64, Int64) {
+      let (g, i) = of()
+      let k = way.shown(a)
+      if k >= 1.0 {
+        return (g, i)
+      }
+      let (g0, i0) = from.get()
+      (mobile_tokens::lerp_color(g0, g, k), mobile_tokens::lerp_color(i0, i, k))
+    }
+    let last = signals::ref_new(signals::untracked(tint_now))
+    if tint_by is Some(_) {
+      a.reacts(tint_now, fn(_t : AvatarTint) -> Unit {
+        let at = a.cause_at()
+        let th = signals::untracked(fn() { mobile_tokens::theme(a) })
+        let k = way.value_at(at)
+        let (g, i) = (avatar_ground(th, last.v), signals::untracked(fn() { avatar_ink(a, last.v) }))
+        let (g0, i0) = from.untracked()
+        from.set(if k >= 1.0 { (g, i) } else { (mobile_tokens::lerp_color(g0, g, k), mobile_tokens::lerp_color(i0, i, k)) })
+        last.v = tint_now()
+        mobile_tokens::put_way_at(way, a, 0.0, 1.0, mobile_tokens::m_choose, at)
+      }, at_start=false)
+      let _ = a.owns(fn() { way.stop() })
+    }
+    let ink_by = fn() { shown().1 }
     let _ = a.fixed(d, d).shrink(view::Live::Is(0.0)).points(view::Live::Is(false))
+    let words = fn() { avatar_words_drawn(match content() { Initials(s) => avatar_initials_at(s, cut); _ => "" }, d, mobile_tokens::type_scale_here(a)) }
     let _ = a.box(fn(disc : view::View) -> Unit {
       let _ = disc
       .fixed(d, d)
       .radius(view::Live::Is(d / 2.0))
       .clips(view::Live::Is(true))
       .center()
-      .ground(view::Live::By(fn() { avatar_ground(mobile_tokens::theme(disc), tint) }))
+      .ground(view::Live::By(fn() { shown().0 }))
       // (a picture fills the disc over its ground, which stands in until it is decoded; asked for at `3×`)
       .image(view::Live::By(fn() {
         match content() {
@@ -108,19 +190,30 @@ pub fn Avatar(
         }
       }))
       disc.show(fn() { content() is Initials(_) }, fn(i : view::View) -> Unit {
-        let _ = Label(i, text=fn() { match content() { Initials(s) => avatar_initials_at(s, cut); _ => "" } }, style=mobile_tokens::avatar_initials_style(d), weight=mobile_tokens::avatar_initials_weight, ink~)
+        let style = mobile_tokens::avatar_initials_style(d)
+        let _ = Label(i, text=fn() { words().0 }, style~, weight=mobile_tokens::avatar_initials_weight, ink_by~)
+        // (as large as it stays on the disc, said over the size its style gives)
+        .words_look(view::Live::By(fn() {
+          let scale = mobile_tokens::type_scale()
+          let size = words().1
+          view::WordsLook::of(size, weight=mobile_tokens::avatar_initials_weight, tabular=Some(false), line=mobile_tokens::type_told(style.line() * size / style.size() * scale, scale)).one_line()
+        }))
       }, at_once=true, contents=true)
       // (a glyph made again as its name changes: its outlines are the name's)
-      disc.pick(fn() { match content() { Glyph(n) => n; _ => "" } }, fn(g : view::View, name : String) -> Unit {
-        if name != "" {
-          let _ = Glyph(g, name~, size=mobile_tokens::avatar_glyph(d), ink~, optical=true)
-        }
+      if turn is Some(to) {
+        let _ = icon_turn_glyph(disc, to, mobile_tokens::avatar_glyph(d), ink_by, true)
+        return
+      }
+      disc.each(fn() { match content() { Glyph(n) if n != "" => [n]; _ => [] } }, fn(n : String) -> String { n }, fn(g : view::View, name : signals::Signal[String]) -> Unit {
+        let _ = Glyph(g, name=name.untracked(), size=mobile_tokens::avatar_glyph(d), ink_by~, optical=true)
       }, at_once=true, contents=true)
     })
     let ring = match ring_by {
       Some(f) => f
       None => fn() { mobile_tokens::theme(a).canvas }
     }
-    badge_corner(a, kind=badge, box=d, ring_by=ring, out=mobile_tokens::avatar_badge_out(d))
+    if badge is Some(kind) {
+      badge_corner(a, kind~, box=d, ring_by=ring, out=mobile_tokens::avatar_badge_out(d))
+    }
   })
 }

@@ -94,6 +94,9 @@ said over every spring in one place, as a way sets out (`feel_spec`, inside `go_
   way already going finishes as it set out.
 - It changes how a way travels and nothing else. `laid == 0`, `idle == 0`, interruption from where it is drawn,
   Reduce Motion, the entrance scales of §5 and the no-animation list of §2 are the same in every feel.
+- What makes way for another never passes its end, in any feel, and all of it goes in one feel, the card's that
+  changed shape (every reshape): two things side by side on two springs close on each other and part. The give is for
+  what goes alone: a knob, a card that pops up, a glyph.
 - Anything but a spring (a tween by the clock) stays as said under `Lively`; a spring tuned to its look (a glass
   menu's morph) keeps its own landing (`lands=false`).
 - Do not write a feel by hand: no spring of your own with a lower damping to make a control bounce. Say the feel in
@@ -247,11 +250,11 @@ pub fn DeploymentCard(parent : view::View, open~ : signals::Signal[Bool]) -> vie
       // (hidden: as tall as nothing, cut, unpressable, unread, its gap taken back; laid out all along)
       let _ = desktop_ui::reshape_hides(more, fn() { !open.get() }, gap=fn() { desktop_tokens::theme(more).gap(desktop_tokens::card_gap) })
       reshape.rides(more)
-      let _ = desktop_ui::DataList(more, label="Deployment", items=[
+      let _ = desktop_ui::DataList(more, label=fn() { "Deployment" }, items=fn() { [
         desktop_ui::DataItem::new("Commit", desktop_ui::DataValue::Copy("3f9c2ab")),
         desktop_ui::DataItem::new("Region", desktop_ui::DataValue::Words("eu-west")),
         desktop_ui::DataItem::new("Status", desktop_ui::DataValue::Tag("Healthy", desktop_ui::Ink::Positive)),
-      ])
+      ] })
     })
   })
 }
@@ -265,12 +268,36 @@ below then fails.
 `Accordion`, `Collapsible`, `TreeView`, `Sidebar`, `DataTable`'s column toggles, `ChatComposer` and `Dialog` already do
 this. Reach for `reshape_for` only for a card of your own.
 
+What changes for no press of its own (an answer come, a list one longer, a tag that takes a second line) goes by
+`reshape_turns(card, by)`: whatever turned `by`, everything round the card, and what it holds, goes to its place. Say it
+after what `by` turns is made, and cut a place that comes to hold more with `reshape_cuts(v)`, so the new words are
+never over what is still on its way. Where `by` turns often and seldom changes the height (words written), say `closes`:
+taller goes on `spec`, shorter on `closes`, and as tall as it was nothing goes. A row that wraps (chips) is said in
+`lines`: what stays on its line goes along it, what comes to another line fades in there once the rest have made way
+(its opacity is the reshape's: a chip that turns its own says it on what it holds). What such a row lets go of closes to
+nothing right after the one before it, on the spring the rest go on, its ground narrowed and its words cut in it: make it
+with `each(…, at_once=true, leave=reshape_leave_ms, pop_leave=true)`, never draw a second copy of what goes. What comes
+says `reshape_pops(v, pop)` on its box and what that holds: it opens from right after the one before it the same way, and
+`pop` grows as it comes and shrinks as it goes. So two side by side stay a gap apart, whatever is done to the row and
+however soon. `ContentSwap(by=, children=)` is
+both at once, for a place that holds this, then that: a skeleton and what it stood for, a chart lying down and standing
+up.
+
+The rows of a windowed list (`View::scrolls_window`) are that list's own to move: it alone knows where a row stood that
+comes into sight only with the change. Say `flips=true` of the list, `reshape_list(area)` of where it is and `motion_owns(slot)`
+of each row; a card in a row then says `reshape_turns` as anywhere, and what holds the list says it for what stands round
+it, going as the rows do (`spec=list_moves`: `CommentsPanel`).
+
 ### 8.2 `SlideMark`: a chosen mark that slides
 
 A tab's underline, a segmented knob, a navigation menu's panel: one node laid over the whole row once, drawn as a
 shape off its box. Where each choice stands is told as the row is laid out, never measured on a frame of motion. It
-goes straight from the place and size it is drawn at to the one it goes to, however many choices it passes, on
-`slide_tempo`. Use `Tabs`, `Segmented`, `TabNav`; do not move a highlight by animating a margin.
+is drawn at the choice it goes to, off it by what is left of its way there (`SlideMark::off`: points, `0` at rest), on
+`slide_tempo`: sent elsewhere on its way, or let go by a hand (`take`, `hold`), it goes straight on from where it is
+drawn, as fast as it goes, however many choices it passes. What one change turns (another chosen, choices come, gone or
+said otherwise) is worked out once, as that change is over, to where its choice stands laid out by it (`SlideMark::goes`);
+at rest it goes at once wherever its own choice does. Words are lit by as much as it covers of them. Use `Tabs`,
+`Segmented`, `TabNav`; do not move a highlight by animating a margin.
 
 ### 8.3 Steps that cross, never a gap
 
@@ -317,7 +344,8 @@ A spring is stopped when what it draws can no longer be told from its end, so it
 
 `go_way` works the threshold out for each way from how far it moves (`reach`, points a unit) and how much it turns a
 colour (`tint`: `turn_tint`, `fade_tint` of the theme's colours). Say them truthfully: a way with `reach` and `tint`
-left at their defaults lands as late as the widest change there is.
+left at their defaults lands as late as the widest change there is. What may never pass its end, whatever the
+feel (it stands on an edge there: a drawer's answers at the window's foot), says `gives=false`.
 
 A host may draw only the frames it is asked for. `moved_by_way(v, way, f)` subscribes to the way so a way said anew
 from rest moves `v` there too; every moving `NodeWay` goes through it. Something as big as the window (a sheet, a

@@ -1,6 +1,6 @@
 ---
 name: invar-desktop
-description: Build, review or debug desktop UI with the invar-component Desktop library (desktop_tokens + desktop_ui, 137 components on Invar, pure Pion). Use for any desktop window, sidebar, form, menu, dialog, sheet, table, chart or agent-chat screen written with these packages, when choosing a component, a token, a motion tempo or a SuitePreset, when a request names a UI style, a brand or a product type the look must follow (a warm editor, a dense trading terminal, a brand-led SaaS, brutalist, a soft consumer app), when a screen must match a named product's look (a black-shelled player, a grey-desk design tool, a chat with a brand-coloured sidebar, a brand's light fill under its own ink), and when changing the library itself. Not for phone UI (invar-mobile).
+description: Build, review or debug desktop UI with the invar-component Desktop library (desktop_tokens + desktop_ui, 143 components on Invar, pure Pion). Use for any desktop window, sidebar, form, menu, dialog, sheet, table, chart or agent-chat screen written with these packages, when choosing a component, a token, a motion tempo or a SuitePreset, when a request names a UI style, a brand or a product type the look must follow (a warm editor, a dense trading terminal, a brand-led SaaS, brutalist, a soft consumer app), when a screen must match a named product's look (a black-shelled player, a grey-desk design tool, a chat with a brand-coloured sidebar, a brand's light fill under its own ink), and when changing the library itself. Not for phone UI (invar-mobile).
 ---
 
 # invar-desktop
@@ -9,7 +9,7 @@ The Desktop component library of `invar-component`: native desktop behaviour (Ap
 Guidelines) on [Invar](https://github.com/AFK-surf/invar), in pure Pion, held to a 240 Hz frame budget, with a look
 that one preset turns. Its default look is calm, neutral and solid (Linear's density and restraint); a product that
 asks for another gets another (`STYLES.md`). Written against `invar-component`
-`9766f847ba5216add2c3d3b87c936d9bad2ffa02` (Invar `1b503741`, since moved to `e7ee456b`): every signature and number was read from that source,
+`780b254` (Invar `f07ad4c7`): every signature and number was read from that source,
 every code block compiled against it. At another pin, the source wins.
 
 ## 1 When to use, the hard line, and the two layers
@@ -31,8 +31,8 @@ Every rule in this skill belongs to one of two layers. Know which before you fol
 | May a product change it | Never. No style, brand or deadline buys an exception | Yes: through the preset and role parameters, never by a value |
 | Motion | 240 Hz: `laid == 0` on a frame of motion, `idle == 0` at rest, work that never grows with the data; every way taken up from where it is drawn; Reduce Motion arrives at once or fades; nothing animated for what a key calls up or a pointer sweeps | The motion's feel: `Restrained` (default), `Lively`, `Instant` |
 | Structure | Four layers pointing down, painting only in atoms, zero bare values, one ladder a measure, glass in one atom; Desktop and Mobile never mixed | |
-| Reading | Words read on what they stand on: the ink at least 4.5:1 on the canvas, the well and the pill; the quieter inks, a control's words on its ground and the accent on the canvas at least 3:1; words on a brand's own fill 4.5:1, or 3:1 where that fill is itself the look's accent (`ensure_contrast`, `control_words_least`, `brand_least`, `accent_fill_on_least`); no prose under 11pt (a chrome role's micro step alone, 9–10pt: `TextRole`); figures that line up are tabular; a light and a dark twin of every colour | Which greys, how warm, how bright the canvas and how its panels stand over it, how much contrast past the floor (`Contrast::High`: every ink AA or better), which accent or brand and whether a brand's own colour fills its buttons, which faces, how heavy the titles |
-| Pointer and keys | Targets at least 24pt; every press through `Pressable` (hover, press, focus ring, name, pointer shape); a focus ring always seen, at least 1.5pt and 3:1 on its canvas; the keyboard reaches everything; the right overlay for the job, Escape and focus return as the library does them | The ring's colour (it follows the accent) |
+| Reading | Words read on what they stand on: measured by APCA (`apca`, its `Lc`): the ink at least 75 on the canvas, the well and the pill, the secondary ink 55, a control's words on its ground 45, the accent on the canvas 55 in light and 45 in dark, words on a solid fill 60 (`ensure_lc`, `control_words_least`, `brand_least`, `accent_fill_on_least`); no prose under 11pt (a chrome role's micro step alone, 9–10pt: `TextRole`); figures that line up are tabular; a light and a dark twin of every colour | Which greys, how warm, how bright the canvas and how its panels stand over it, how much contrast past the floor (`Contrast::High`: secondary words at 75, hints at 60), which accent or brand and whether a brand's own colour fills its buttons, which faces, how heavy the titles |
+| Pointer and keys | Targets at least 24pt; every press through `Pressable` (hover, press, focus ring, name, pointer shape); a focus ring always seen, at least 1.5pt and Lc 30 on its canvas; the keyboard reaches everything; the right overlay for the job, Escape and focus return as the library does them | The ring's colour (it follows the accent) |
 | Geometry | A glyph's centring said once, by judgement, never by reflex (`optical=`: `Off` for a symmetric or already balanced glyph, `Auto` for a directional one alone in a disc, a square or a capsule's end, `Measured` off a reference; see the optical weight boundaries, §9); asymmetric glyph+words capsules balanced for visual centre of gravity (`capsule_sides`: glyph side trims grid clear room plus `capsule_glyph_bias` 25% for a 3:4 optical ratio, pure-words ends symmetric, a compact capsule's glyph as far in as its words); corners concentric (inner = outer − inset); a floating surface told from its page; a flat fill never its holder's colour; a field's line drawn inside its box, so no state of it moves what stands round it | How far `Auto` glyphs are moved (`OpticalStrength`: `Balanced` half way by default, `Off`, `Full`); where on the ladders a style puts each corner and gap, and corners said apart from density; hairlines, lines, bold frames or none; a field outlined or filled, its focus a deep grey line or the accent's frame; flat, key-cap, soft or hard lifts; a menu in its opener's look, the other one or glass |
 | Hierarchy | One main call to action a view; alerts only for decisions; words a person would write | Whether that action is drawn in ink (default) or in the brand |
 | Default | (there is none to choose) | **Nothing said about style: the default look** (§4, `SuitePreset::default()`), value for value. Do not invent a style |
@@ -49,7 +49,7 @@ change to the library (a token or a preset choice first), never an override in a
 
 | You need | Read |
 |---|---|
-| Which component, its arguments, when not to use it | `CATALOG.md` (137 components in 14 sections, constructors, hosts, enums) |
+| Which component, its arguments, when not to use it | `CATALOG.md` (143 components in 14 sections, constructors, hosts, enums) |
 | A number: a colour, a size, a gap, a corner, a shadow, a preset code | `TOKENS.md` |
 | A look someone asked for: a style, a brand, a product type, a named product to match; the seven axes, the protocol, nine compiled recipes | `STYLES.md` |
 | How something should move, or whether it should | `MOTION.md` |
@@ -81,9 +81,9 @@ the neutral's chroma, a brand's seed colour, where the call to action takes its 
 motion's feel and the contrast, and since this revision the canvas's tone, a brand's own ink on its fill, corners
 apart from density, every control a capsule, how menus stand and how their lit row is drawn, how heavy titles and
 figures are, and how fields stand and show the keys (`TOKENS.md` §10). `SuitePreset::default()` is `Vega`, `Neutral`,
-`Blue`, Inter, Lucide, solid, light; whispered greys, an ink call to action, hairlines, key caps, restrained motion,
-standard contrast; the standard canvas, the style's corners and controls, menus in their opener's look with a quiet
-lit row, semibold titles, outlined fields (code `d000tkb`). A part of a window takes its holder's preset on through
+`Blue`, Inter, Invar's own icons, solid, light; whispered greys, an ink call to action, hairlines, key caps, restrained
+motion, standard contrast; the standard canvas, the style's corners and controls, menus in their opener's look with a
+quiet lit row, semibold titles, outlined fields (code `d0s0tkr`). A part of a window takes its holder's preset on through
 `provide_look(v, fn(held) { held.inverted() })`; an app never writes a `Theme`. Dependencies and the entry point:
 `PATTERNS.md` §0.
 
@@ -95,12 +95,12 @@ the axis of `STYLES.md` §2).
 
 | Principle | In the default look | In every look (A) / turned by the preset (B) |
 |---|---|---|
-| Content first, chrome quiet | at least 95% neutral grey; one call to action in ink (`cta`: `#0D0D0D` light, `#F5F5F5` dark); one accent (`#0285FF` / `#3D9BFF`) only for what is chosen and what has the focus | A: one main action a view, a fill never its holder's colour, light and dark twins. B: the greys and the canvas's tone (axis 1), the accent or a brand's seed (its own colour kept wherever it is a fill, a readable twin of it wherever it is words), the action in ink or in the brand (axis 2) |
+| Content first, chrome quiet | at least 95% neutral grey; one call to action in ink (`cta`: `#0D0D0D` light, `#F5F5F5` dark); one accent (the palette's blue, `#0E87FF` / `#4EA1FF`) only for what is chosen and what has the focus | A: one main action a view, a fill never its holder's colour, light and dark twins. B: the greys and the canvas's tone (axis 1), the accent or a brand's seed (its own colour kept wherever it is a fill, a readable twin of it wherever it is words), the action in ink or in the brand (axis 2) |
 | Depth by layers, not decoration | solid surfaces, a 0.5pt hairline (`hair_w`) and a soft shadow in three lifts; in dark each floating step is lighter (18 → 28 → 38 → 41 → 44 → 50) since a shadow does not show on black | A: what floats is told from its page. B: the edge (axis 3), the finish and the material (axis 4); the levels themselves are the canvas tone's (a black shell, lifted greys, a grey desk under white panels: axis 1) |
 | Dense, legible type | Inter Variable 4.1 on eight steps, 11 to 24pt, and two micro steps (9, 10pt) a chrome role alone takes, body 13pt as a Mac's; each step its own tracking (+0.004 to −0.025 em); tabular figures where numbers line up | A: no prose under 11pt (Micro 9 / Micro 10 for a chrome role alone: a badge, a tag, a key cap, a ruler's tick), tabular figures. B: the faces and how heavy titles and a metric's figures are (axis 6); the sizes are the library's at this revision |
-| Consistent controls | one control ladder (24, 28, 32, 36, 40pt), one glyph ladder (12, 14, 16, 20, 24pt) at a constant 1.5pt stroke, a directional glyph alone in a control optically centred half way (`optical=.Auto`, `Balanced`) | A. B: the icon set and its optical strength |
+| Consistent controls | one control ladder (24, 28, 32, 36, 40pt), one glyph ladder (12, 14, 16, 20, 24pt) at one stroke (1.5pt at 16), a directional glyph alone in a control optically centred half way (`optical=.Auto`, `Balanced`) | A. B: the icon set and its optical strength |
 | The pointer | an arrow over controls, a hand only over a link; hover is a quieter press (60% of it); a press is a colour; targets at least 24pt | A (a press being a colour and not a scale is the library's at this revision) |
-| The keyboard reaches everything | a 2pt focus ring 2pt out, in the accent; one Tab stop per group with arrow keys inside; `⌘K` palette, `⌘B` sidebar, `⌘Return` submits a form; shortcuts written as the platform writes them | A: a ring never under 1.5pt or 3:1 on its canvas |
+| The keyboard reaches everything | a 2pt focus ring 2pt out, in the accent; one Tab stop per group with arrow keys inside; `⌘K` palette, `⌘B` sidebar, `⌘Return` submits a form; shortcuts written as the platform writes them | A: a ring never under 1.5pt or Lc 30 on its canvas |
 | Menus | groups set off by rules, shortcuts at the row's end, "…" on a row that asks for more, destructive rows marked (`destructive=true`); a solid menu opens with no animation | A. B: a menu in its opener's look, the other one or glass, its lit row a quiet wash or the accent's fill (axis 4) |
 | Alerts only for decisions | `AlertDialog` for what cannot be undone: focus starts on Cancel, the scrim does nothing; everything else is a `Dialog`, a `Sheet`, or a toast with Undo | A |
 | Sidebars navigate, sheets and popovers scope | `Sidebar` for places, `Tabs` for views, `Sheet` for a longer task beside the page, `Popover` for a little content beside its control | A. B: how the sidebar stands (`SidebarLook`: its own grey, the page's canvas, the other look, the brand's deep colour) |
@@ -133,7 +133,7 @@ adapted look side by side (`STYLES.md` §4).
 | Layer | Where | May |
 |---|---|---|
 | Tokens | `packages/desktop_tokens` | hold every value; build no `view` node |
-| Atoms | `desktop_ui/src/a_*.pion`, `text.pion`, `base.pion` | the only files that paint: a ground, an ink, a radius, an edge, a shadow |
+| Atoms | `desktop_ui/src/a_*.pion`, `text.pion`, `base.pion`, `direction.pion` | the only files that paint: a ground, an ink, a radius, an edge, a shadow |
 | Molecules | `desktop_ui/src/m_*.pion` | lay atoms out and drive their motion; never paint |
 | Organisms, pages | the rest of `desktop_ui/src`, an app's screens | compose; pages use public components only |
 
@@ -157,7 +157,8 @@ dress a component with; a new public parameter says a role.
 - Modals and stacks are a host plus a component: `let host = desktop_ui::DialogHost::new()`, put
   `desktop_ui::Dialog(win, host~)` once, call `host.show(…)` from anywhere.
 - Text input is Invar's `ui::Field`, made once and handed to the control.
-- Icons are semantic names (`"search"`, `"file-plus"`: `scripts/desktop_icon_map.txt`), drawn in the suite's set.
+- Icons are semantic names (`"search"`, `"file-plus"`: `scripts/desktop_icon_map.txt`), drawn in the suite's set. A name
+  past that map is one of Invar's own set alone (`docs/invar-icons-spec.md`).
 
 ## 7 The 240 Hz contract
 
@@ -214,6 +215,10 @@ the same mistakes in an app, in every look.
       and the keyboard's focus (`HOVER_WITHOUT_PRESS`).
 - [ ] No transparent click-through: a control a hover fades in takes no press while unseen (`HOVER_CLICK_THROUGH`). A
       hand pointer only on a link (`CURSOR_ON_STATIC`).
+- [ ] Every side that differs from the one across from it is said as a start or an end (`padding_logical`,
+      `margin_logical`, `over_logical`), and what is only read left to right says `reads_ltr` once at its own root (`LOGICAL_SIDES`).
+- [ ] Nothing asks which way it reads: what slides goes `slid_along` from its start, a hand's place through
+      `span_from_start` and its travel through `along_reading`, an arrow key through `direction_step`; a glyph is named as it is left to right (`ONE_DIRECTION`).
 - [ ] Every directional or asymmetric glyph in a disc or a square says its decision (`optical=.Auto`, `.Off` or
       `.Measured(...)`), by the boundaries below; never `Auto` with a hand nudge on top; no local `dx` / `dy`
       (`OPTICAL_DISC_MISSING`, `OPTICAL_AUTO_STACKED`, `OPTICAL_LITERAL_DX`; `assert_aligned` `optical-overcomp`). Every asymmetric glyph+words or words+glyph/close/chevron capsule, button, chip, tab,
@@ -253,6 +258,10 @@ Review (Layer A): not gated, and what a reviewer sends back in every look.
 - [ ] One main call to action per view (`Button(kind=Ink)`; the preset says whether it is drawn in ink or the brand).
 - [ ] A `Button` in a column is not stretched across the page (`lines_up(Start)`, or a row).
 - [ ] No card in a card, no doubled lines, no line on a surface's own edge; a gap before a `Separator`.
+- [ ] A row too narrow for its words and what ends them: the end goes on to a line of its own under the words, at their
+      start (`words_row` of one `row_words` and one `row_end`), a button's word never cut; the least telling words (a
+      breadcrumb, a description, a source's site) are cut first (`cut_first`). A label beside a value is a `row_label`.
+      Nothing in the window is a fixed width wider than a 390pt window.
 - [ ] Metadata is laid as parts (`Item(meta=…, status=…)`, `AgentMeta(parts=[…])`, a `DataList`), not one string
       glued with "·"; figures that change or line up are `tabular`.
 - [ ] Words a person would write: a button names its act ("Delete project", not "OK"); an error says what to do; a

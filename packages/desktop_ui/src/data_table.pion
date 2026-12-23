@@ -18,8 +18,10 @@
 ///|   out past both.
 ///| - A check box leads each row (and the head's, all the rows shown at once: mixed where some are); the foot says how
 ///|   many of how many are chosen. A row chosen is drawn as a quiet neutral step. A click anywhere on a row (past its
-///|   check box and its actions, which take their own) chooses it or lets it go as its check box does; the keyboard
-///|   reaches it by its check box (the row itself no stop of Tab's, so a row is one stop, not two).
+///|   check box and its actions, which take their own) chooses it or lets it go as its check box does. The body is one
+///|   stop of Tab, on the row the keys were last on: `↑` / `↓` a row, `Page Up` / `Page Down` a screenful, `Home` /
+///|   `End` the first and the last, brought into sight; Space or Enter chooses the row or lets it go (its check box is no
+///|   stop of its own), Tab going on to its actions.
 ///| - A row's actions come over its end as the pointer is over it (or the keyboard's focus is in it), on a ground of
 ///|   the row's own colour made solid (`table_row_cover`), so the words under them never show through; faded out, they
 ///|   take no press (`press_seen_least`): nothing is pressed through where it is not seen.
@@ -64,12 +66,12 @@ pub fn DataColumn::new(
 ///| What a row's action does: drawn as `glyph`, called `label`, `on_press` told the row's index.
 pub struct DataTableAction {
   glyph : String
-  label : String
+  label : () -> String
   on_press : (Int) -> Unit
 }
 
 ///| An action drawn as `glyph`, called `label`.
-pub fn DataTableAction::new(glyph : String, label : String, on_press~ : (Int) -> Unit) -> DataTableAction {
+pub fn DataTableAction::new(glyph : String, label : () -> String, on_press~ : (Int) -> Unit) -> DataTableAction {
   DataTableAction::{ glyph, label, on_press }
 }
 
@@ -176,20 +178,6 @@ fn data_table_sorted(columns : Array[DataColumn], rows : Array[Int], by : String
   rows
 }
 
-///| `n` with its thousands set apart (`12,480`).
-pub fn data_table_count_words(n : Int) -> String {
-  let s = (if n < 0 { -n } else { n }).to_string()
-  let mut out = ""
-  let len = s.length()
-  for i = 0; i < len; i = i + 1 {
-    if i > 0 && (len - i) % 3 == 0 {
-      out = out + ","
-    }
-    out = out + s.slice(i, i + 1)
-  }
-  if n < 0 { "-" + out } else { out }
-}
-
 ///| How many pages `n` rows take at `size` a page (`1` at least; one page where `size` says none). Worked from no sum
 ///| that could pass the largest `Int`: a page of `2147483647` rows is one page.
 pub fn data_table_pages(n : Int, size : Int) -> Int {
@@ -226,15 +214,106 @@ fn data_table_most_index(rows : Array[Int]) -> Int {
   most
 }
 
-///| A table of `count` rows called `label`, laid in `columns`, each row known by `row_id` (what `selected` holds and
+///| Which row of a body that is a window onto its rows the keys are on (`at`, its place among those shown), and whether
+///| they are to follow it to the node that shows it, made as it is brought into sight.
+struct DataTableKeys {
+  at : signals::Signal[Int]
+  follows : signals::Ref[Bool]
+}
+
+///| The stop held to the `n` rows there are; none, and the focus is on its way to no row (rows that come later never
+///| take it).
+fn DataTableKeys::kept(self : DataTableKeys, n : Int) -> Unit {
+  let at = self.at.untracked()
+  if n == 0 {
+    self.follows.v = false
+  }
+  let to = if at >= n { n - 1 } else { at }
+  self.at.set(if to > 0 { to } else { 0 })
+}
+
+///| `r`, the node showing the row at `at()` of `count()` in `body` (rows `rh()` tall, scrolled by `s`), a stop of Tab
+///| while it is the row the keys are on; the arrows, `Page Up`, `Page Down`, `Home` and `End` going to another. A node
+///| given another row as the body is scrolled takes the stop with it: there is always one in sight.
+fn data_table_row_keys(r : view::View, keys : DataTableKeys, at : () -> Int, count : () -> Int, body : view::View, s : view::Scroll, rh : () -> Double) -> Unit {
+  let was = signals::ref_new(signals::untracked(at))
+  r.reacts(at, fn(now : Int) -> Unit {
+    if keys.at.untracked() == was.v && !keys.follows.v {
+      keys.at.set(now)
+    }
+    was.v = now
+  }, at_start=false)
+  let here = fn() { at() == keys.at.get() }
+  // (a node let go of with the stop on it, its row out of what the body makes: the stop to the first row in sight)
+  let _ = r.owns(fn() {
+    if keys.at.untracked() == was.v && !keys.follows.v {
+      keys.at.set((s.at(body.tree) / signals::untracked(rh)).ceil().to_int())
+      keys.kept(signals::untracked(count))
+    }
+  })
+  let _ = r.focusable(view::Live::By(here))
+  // (told as it comes to another row too: a row's node given the very row the keys go to was the stop before and is
+  // after, its focus let go of as it was reused)
+  r.reacts(fn() { (at(), here()) }, fn(now : (Int, Bool)) -> Unit {
+    if now.1 && keys.follows.v {
+      keys.follows.v = false
+      let _ = r.ask_focus(visible=true)
+    }
+  })
+  let _ = r.on_focused_key(fn(k : view::Key) -> Bool {
+    let from = signals::untracked(at)
+    let last = signals::untracked(count) - 1
+    let (_, _, _, tall) = body.placed_window_now()
+    let tall_row = signals::untracked(rh)
+    let fit = (tall / tall_row).to_int() - 1
+    let page = if fit > 1 { fit } else { 1 }
+    let to = if k.code == ui::key_code_up {
+      from - 1
+    } else if k.code == ui::key_code_down {
+      from + 1
+    } else if k.code == ui::key_code_page_up {
+      from - page
+    } else if k.code == ui::key_code_page_down {
+      from + page
+    } else if k.code == ui::key_code_home {
+      0
+    } else if k.code == ui::key_code_end {
+      last
+    } else {
+      return false
+    }
+    if k.mods != 0 {
+      return false
+    }
+    let to = if to < 0 { 0 } else if to > last { last } else { to }
+    if to != from {
+      let top = to.to_double() * tall_row
+      let now = s.at(body.tree)
+      keys.follows.v = true
+      if top < now {
+        s.put(top)
+      } else if top + tall_row > now + tall {
+        s.put(top + tall_row - tall)
+      }
+      keys.at.set(to)
+    }
+    true
+  })
+}
+
+///| A table of `count` rows called `label`, laid in `columns` (followed, each known by its `id`), each row known by `row_id` (what `selected` holds and
 ///| `on_select` is told), the rows chosen as `selected` says. `actions`: what comes over a row's end as it is pointed
 ///| at. `page_size`: so many rows a page, the foot turning them (`0`: one page, the body scrolling through them all).
-///| `body_h`: how tall the body is drawn at most. `search`: the toolbar's field, said `placeholder`.
+///| `body_h`: how tall the body is drawn at most. `search`: the toolbar's field, said `placeholder`. `scroll`: the
+///| body's own, where an app reads how far it is scrolled or sends it somewhere (`FrameMeter` times its frames by it).
+///| `outdent`: for a table on a card or a page under words of its own (a title): its field, check boxes, words, rules and
+///| foot stand on the sides of what holds it, on those words' line, and a row's wash is a rounded bar that reaches out past
+///| them into its holder's padding (at least `data_table_edge_in`).
 #render_thread
 pub fn DataTable(
   parent : view::View,
-  label~ : String,
-  columns~ : Array[DataColumn],
+  label~ : () -> String,
+  columns~ : () -> Array[DataColumn],
   count~ : () -> Int,
   row_id~ : (Int) -> String,
   selected~ : () -> Array[String] = fn() { [] },
@@ -243,9 +322,12 @@ pub fn DataTable(
   page_size~ : Int = 0,
   body_h~ : Double = desktop_tokens::data_table_body_h,
   search~ : Bool = true,
-  placeholder~ : String = "Filter rows",
+  placeholder~ : () -> String = fn() { words_here(parent).table.filter_rows },
+  scroll? : view::Scroll,
+  outdent~ : Bool = false,
 ) -> view::View {
-  let rh = desktop_tokens::table_row_h
+  let columns = follow_once(columns)
+  let body_scroll = scroll.unwrap_or(view::Scroll::list())
   let query = signals::signal("")
   let sort_by = signals::signal("")
   let sort = signals::signal(DataSort::Unsorted)
@@ -259,8 +341,8 @@ pub fn DataTable(
   let first_drawn = signals::signal(false)
   // (the rows the query keeps, in their order: worked out again as the data, the query, the columns or a cell it asks
   // change, never as the order does; then the rows shown, those sorted, worked out again as either changes)
-  let kept = signals::computed(fn(_was : Option[Array[Int]]) -> Array[Int] { data_table_kept(columns, hidden.get(), count(), query.get()) })
-  let rows = signals::computed(fn(_was : Option[Array[Int]]) -> Array[Int] { data_table_sorted(columns, kept.get(), sort_by.get(), sort.get()) })
+  let kept = signals::computed(fn(_was : Option[Array[Int]]) -> Array[Int] { data_table_kept(columns(), hidden.get(), count(), query.get()) })
+  let rows = signals::computed(fn(_was : Option[Array[Int]]) -> Array[Int] { data_table_sorted(columns(), kept.get(), sort_by.get(), sort.get()) })
   let pages = fn() { data_table_pages(rows.get().length(), page_size) }
   // (the page shown: the one asked for, kept within the pages there are as the rows shrink under it (a column hidden
   // while a query stands, fewer rows told), never a page past the last)
@@ -287,16 +369,26 @@ pub fn DataTable(
   shown.set_broadcast(true)
   // (whether each column is hidden: one cell a column, so a column toggled tells each of its cells once)
   let hidden_of : Map[String, signals::Computed[Bool]] = Map::new()
-  for c in columns {
-    let id = c.id
-    hidden_of.set(id, signals::computed(fn(_was : Option[Bool]) -> Bool { hidden.get().contains(id) }))
-  }
   let is_hidden = fn(id : String) -> () -> Bool {
-    match hidden_of.get(id) {
-      Some(h) => fn() { h.get() }
-      None => fn() { false }
+    let h = match hidden_of.get(id) {
+      Some(h) => h
+      None => {
+        let h = signals::computed(fn(_was : Option[Bool]) -> Bool { hidden.get().contains(id) })
+        hidden_of.set(id, h)
+        h
+      }
     }
+    fn() { h.get() }
   }
+  // (what of the columns a row's cells are made by: their words alone change on the cells there)
+  let shape = signals::computed(fn(_was : Option[Array[(String, TableAlign, Option[Double], Double)]]) -> Array[(String, TableAlign, Option[Double], Double)] {
+    let out : Array[(String, TableAlign, Option[Double], Double)] = []
+    for c in columns() {
+      out.push((c.id, c.align, c.width, c.grow))
+    }
+    out
+  })
+  shape.set_broadcast(true)
   // (the rows chosen as a set, made once as the choice changes: a row asks it in one look-up, however many are
   // chosen)
   let chosen_set = signals::computed_ref(fn(_was : Option[Map[String, Bool]]) -> Map[String, Bool] {
@@ -432,14 +524,20 @@ pub fn DataTable(
       shown.dispose()
       rows.dispose()
       kept.dispose()
-      for c in columns {
-        match hidden_of.get(c.id) {
+      shape.dispose()
+      for id in hidden_of.keys() {
+        match hidden_of.get(id) {
           Some(h) => h.dispose()
           None => ()
         }
       }
     })
     let _ = v.gap(view::Live::By(fn() { desktop_tokens::theme(v).gap(desktop_tokens::data_table_bar_gap) })).min_width(view::Live::Is(Some(0.0)))
+    // (hung out by as much as its parts stand in: they come to stand on its holder's sides)
+    let edge_in = fn() { desktop_tokens::theme(v).gap(desktop_tokens::data_table_edge_in) }
+    if outdent {
+      let _ = v.margin(view::Live::By(fn() { (-edge_in(), 0.0, -edge_in(), 0.0) }))
+    }
     // (the toolbar: the field, then the columns' toggle at its end)
     let _ = v.box(fn(bar : view::View) -> Unit {
       let _ = data_table_edges(bar)
@@ -458,7 +556,7 @@ pub fn DataTable(
       } else {
         let _ = bar.box(fn(gap : view::View) -> Unit { let _ = gap.grow(view::Live::Is(1.0)) })
       }
-      let _ = Pressable(bar, label=fn() { "Columns" }, on_press=fn() {
+      let _ = Pressable(bar, label=fn() { words_here(bar).table.columns }, on_press=fn() {
         reshape.change(fn() {
           signals::batch(fn() {
             columns_made.set(true)
@@ -468,18 +566,13 @@ pub fn DataTable(
       }, feel=PressFeel::None, selected=fn() { columns_open.get() }, children=fn(c : view::View) -> Unit {
         // (a pill washed as the pointer is over it and pressed: its own ground, none drawn over it; a small button's
         // corner, as the field beside it has, never a capsule beside a box)
-        pressable_wash(c, by=c, feel=PressFeel::Wash(SurfaceKind::Pill), radius=SurfaceRadius::Control(desktop_tokens::btn_s_r))
-        let _ = c
+        pressable_wash(c, by=c, feel=PressFeel::Wash(SurfaceKind::Pill), radius=SurfaceRadius::ControlAt(desktop_tokens::data_table_action_step))
+        let _ = control_laid(c, desktop_tokens::data_table_action_step, sides=control_capsule(c, lead="columns"), gap=true)
         .row(view::Live::Is(true))
         .lines_up(view::Live::Is(Some(view::Along::Middle)))
-        .height(view::Live::Is(Some(desktop_tokens::ctl_s)))
-        .gap(view::Live::By(fn() { desktop_tokens::theme(c).gap(desktop_tokens::sp_6) }))
-        .padding(view::Live::By(fn() {
-          let lead = glyph_clear(c, "columns", desktop_tokens::g_14, .Medium).0
-          desktop_tokens::capsule_sides(desktop_tokens::theme(c).gap(desktop_tokens::sp_12), lead_clear=lead, lead_glyph=true)
-        }))
-        let _ = glyph_leads(Glyph(c, name="columns", size=desktop_tokens::g_14, ink=Ink::Secondary), "columns", desktop_tokens::g_14)
-        let _ = Label(c, text=fn() { "Columns" }, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium, lines=Lines::Clip)
+        let glyph = control_glyph(c, desktop_tokens::data_table_action_step)
+        let _ = glyph_leads(Glyph(c, name="columns", size_by=glyph, ink=Ink::Secondary), "columns", glyph)
+        let _ = Label(c, text=fn() { words_here(c).table.columns }, style_by=step_words(desktop_tokens::data_table_action_step), weight=desktop_tokens::w_medium, lines=Lines::Clip)
       })
     })
     // (the columns' toggles, under the toolbar while open: laid out once as it opens and closes, then drawn opening
@@ -494,10 +587,10 @@ pub fn DataTable(
       .row(view::Live::Is(true))
       .gap(view::Live::By(fn() { desktop_tokens::theme(toggles).gap(desktop_tokens::sp_16) }))
       toggles.show(fn() { columns_made.get() }, contents=true, fn(t : view::View) -> Unit {
-        for c in columns {
-          if c.hideable {
-            let col = c
-            let _ = Checkbox(t, label=fn() { col.title }, checked=fn() { !hidden.get().contains(col.id) }, on_change=fn(on) {
+        follow(t, columns, fn(_i : Int, c : DataColumn) -> String { "\{c.id}\n\{c.hideable}" }, fn(t, now, _at) {
+          let col = signals::untracked(now)
+          if col.hideable {
+            let _ = Checkbox(t, label=fn() { now().title }, checked=fn() { !hidden.get().contains(col.id) }, on_change=fn(on) {
               let now = hidden.untracked()
               let out : Array[String] = []
               for x in now {
@@ -514,21 +607,22 @@ pub fn DataTable(
               })
             })
           }
-        }
+        })
       })
     })
     let _ = Table(v, label~, children=fn(t : view::View) -> Unit {
       let _ = TableHeader(t, children=fn(h : view::View) -> Unit {
+        data_table_wheel_down(h, body_scroll)
         let _ = TableRow(h, children=fn(r : view::View) -> Unit {
           let _ = TableHead(r, width=desktop_tokens::data_table_check_col, children=fn(c : view::View) -> Unit {
             data_table_check_cell(c)
-            let _ = data_table_check(c, label="Select all rows", checked=fn() { all_state().0 }, mixed=fn() { all_state().1 }, on_change=choose_all)
+            let _ = data_table_check(c, label=fn() { words_here(c).table.select_all }, checked=fn() { all_state().0 }, mixed=fn() { all_state().1 }, on_change=choose_all)
           })
-          for c in columns {
-            let col = c
+          follow(r, columns, fn(_i : Int, c : DataColumn) -> String { "\{c.id}\n\{c.align == TableAlign::End} \{c.align == TableAlign::Start} \{c.width.unwrap_or(-1.0)} \{c.grow} \{c.sortable}" }, fn(r, now, _at) {
+            let col = signals::untracked(now)
             let cell = TableHead(r, align=col.align, width?=col.width, grow=col.grow, children=fn(cell : view::View) -> Unit {
               if col.sortable {
-                data_table_sort_title(cell, col, made=fn() { first_drawn.get() }, sort=fn() { if sort_by.get() == col.id { sort.get() } else { DataSort::Unsorted } }, on_press=fn() {
+                data_table_sort_title(cell, now, made=fn() { first_drawn.get() }, sort=fn() { if sort_by.get() == col.id { sort.get() } else { DataSort::Unsorted } }, on_press=fn() {
                   let now = if sort_by.untracked() == col.id { sort.untracked() } else { DataSort::Unsorted }
                   signals::batch(fn() {
                     sort_by.set(col.id)
@@ -537,21 +631,25 @@ pub fn DataTable(
                   })
                 })
               } else {
-                let _ = Label(cell, text=fn() { col.title }, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium, ink=Ink::Tertiary, lines=Lines::One)
+                let _ = Label(cell, text=fn() { now().title }, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium, ink=Ink::Tertiary, lines=Lines::One)
               }
             })
             let _ = cell.laid_nowhere(view::Live::By(is_hidden(col.id)))
-          }
+          })
         })
       })
       let _ = TableBody(t, children=fn(b : view::View) -> Unit {
         let tbl = table_ctx.untracked(b)
         let _ = b.box(fn(body : view::View) -> Unit {
+          let rh = fn() { row_now(body, desktop_tokens::table_row_h) }
           let _ = body.height(view::Live::By(fn() {
-            let n = shown.get().length().to_double() * rh
+            let n = shown.get().length().to_double() * rh()
             Some(if n < body_h { n } else { body_h })
           }))
-          let _ = body.list_uniform(fn() { shown.get().length() }, rh, overscan=desktop_tokens::data_table_overscan, fn(row : view::View, at : () -> Int) -> Unit {
+          let keys = DataTableKeys::{ at: signals::signal(0), follows: signals::ref_new(false) }
+          body.reacts(fn() { shown.get().length() }, fn(n : Int) -> Unit { keys.kept(n) }, at_start=false)
+          let hand : FollowHand[String] = follow_hand(body)
+          let _ = body.list_uniform(fn() { shown.get().length() }, desktop_tokens::table_row_h, row_height_by=rh, scroll=body_scroll, overscan=desktop_tokens::data_table_overscan, fn(row : view::View, at : () -> Int) -> Unit {
             // (the index of the row this node shows now, as it is given to another row, and whether it is chosen: worked
             // out once a row, so a new order or choice tells each row once, never each of its cells)
             let index_now = signals::computed(fn(_was : Option[Int]) -> Int {
@@ -568,48 +666,60 @@ pub fn DataTable(
               index_now.dispose()
             })
             let index = fn() { index_now.get() }
+            // (what its press does is its own row's, by its id: never the one's that came to its place under the hand)
+            let what = fn() -> Option[String] { if index() >= 0 { Some(row_id(index())) } else { None } }
+            hand.row(row, what)
+            let mine = fn() { hand.lets(row, what) }
             let look = fn(r : view::View) -> Unit {
-              let _ = table_row_frame(r, TableSection::TableSectionBody, counted=false)
-              // (the keyboard's focus shown on its check box or in its actions: lit as the pointer lights it, so its
-              // actions are there to be reached by Tab)
-              let keys_on_check = signals::signal(false)
+              let _ = table_row_frame(r, TableSection::TableSectionBody, counted=false, rule_in=if outdent { signals::untracked(edge_in) } else { 0.0 })
+              // (the keyboard's focus shown on it or in its actions: lit as the pointer lights it, so its actions are
+              // there to be reached by Tab)
               let keys_in_actions = signals::signal(false)
-              let row_look = table_row_ground(r, selected=fn() { chosen_now.get() }, also=fn() { keys_on_check.get() || keys_in_actions.get() })
+              let row_look = table_row_ground(r, selected=fn() { chosen_now.get() }, also=fn() { keys_in_actions.get() }, style=if outdent { desktop_tokens::TableRowStyle::Inset } else { desktop_tokens::TableRowStyle::Flush })
               // (pressed whole, as its check box is: the check box and the actions over it take their own presses)
-              let _ = pressable(r, label=fn() { "Select " + (if index() >= 0 { row_id(index()) } else { "" }) }, on_press=fn() {
+              let _ = pressable(r, label=fn() { (words_here(r).table.select_row)(if index() >= 0 { row_id(index()) } else { "" }) }, on_press=fn() {
                 let i = signals::untracked(index)
-                if i >= 0 {
+                if i >= 0 && mine() {
+                  keys.at.set(signals::untracked(at))
                   choose(i, !signals::untracked(fn() { chosen_now.get() }))
                 }
               }, feel=PressFeel::None, haptic=Haptic::Select, role=view::Role::Row, selected=fn() { chosen_now.get() })
-              let _ = r.focusable(view::Live::Is(true), tab=false)
+              table_row_ring(r)
+              data_table_row_keys(r, keys, at, fn() { shown.get().length() }, body, body_scroll, rh)
               let _ = TableCell(r, width=desktop_tokens::data_table_check_col, children=fn(c : view::View) -> Unit {
                 data_table_check_cell(c)
-                let check = data_table_check(c, label_by=fn() { "Select " + (if index() >= 0 { row_id(index()) } else { "" }) }, checked=fn() { chosen_now.get() }, mixed=fn() { false }, on_change=fn(on) {
+                let check = data_table_check(c, label_by=fn() { (words_here(c).table.select_row)(if index() >= 0 { row_id(index()) } else { "" }) }, checked=fn() { chosen_now.get() }, mixed=fn() { false }, on_change=fn(on) {
                   let i = signals::untracked(index)
-                  if i >= 0 {
+                  if i >= 0 && mine() {
+                    keys.at.set(signals::untracked(at))
                     choose(i, on)
                   }
                 })
-                check.reacts(fn() { check.focus_shown() }, at_start=false, fn(on : Bool) -> Unit { keys_on_check.set(on) })
+                let _ = check.focusable(view::Live::Is(true), keys=view::focus_space, tab=false)
               })
-              for c in columns {
-                let col = c
-                let cell = TableCell(r, text=fn() { if index() >= 0 { (col.cell)(index()) } else { "" } }, align=col.align, width?=col.width, grow=col.grow)
-                let _ = cell.laid_nowhere(view::Live::By(is_hidden(col.id)))
-              }
+              r.pick(fn() { shape.get() }, at_once=true, contents=true, fn(r : view::View, cols : Array[(String, TableAlign, Option[Double], Double)]) -> Unit {
+                for k, col in cols {
+                  let (id, align, width, grow) = col
+                  let cell = TableCell(r, text=fn() {
+                    let all = columns()
+                    let i = index()
+                    if i >= 0 && k < all.length() { (all[k].cell)(i) } else { "" }
+                  }, align~, width?=width, grow~)
+                  let _ = cell.laid_nowhere(view::Live::By(is_hidden(id)))
+                }
+              })
               // (its actions, unseen until the row is lit: made, their bar and its ground too, once the table's first
               // frame is drawn)
               if actions.length() > 0 {
                 r.show(fn() { first_drawn.get() }, contents=true, fn(at : view::View) -> Unit {
-                  let bar = data_table_actions(at, actions, row_look, index)
+                  let bar = data_table_actions(at, actions, row_look, index, mine, outdent)
                   bar.reacts(fn() { bar.focus_within() }, at_start=false, fn(on : Bool) -> Unit { keys_in_actions.set(on) })
                 })
               }
             }
             // (a row past the body's first screenful, made ahead of the scroll on the table's first frame, gets what it
             // shows only after that frame is drawn: the first frame makes only the rows it shows)
-            let in_sight = (body_h / rh).ceil().to_int()
+            let in_sight = (body_h / signals::untracked(rh)).ceil().to_int()
             let filled = fn(r : view::View) -> Unit {
               r.show(fn() { first_drawn.get() || at() < in_sight }, contents=true, fn(_c : view::View) -> Unit { look(r) })
             }
@@ -639,13 +749,13 @@ pub fn DataTable(
           // (of the rows the query keeps, how many are chosen: never more than there are)
           let n = chosen_in_rows()
           let all = rows.get().length()
-          data_table_count_words(n) + " of " + data_table_count_words(all) + (if all == 1 { " row" } else { " rows" }) + " selected"
+          (words_here(said).table.selected)(n, all)
         }, tabular=true, lines=Lines::One)
       })
       if page_size > 0 {
-        let _ = Footnote(foot, text=fn() { "Page " + (page_now() + 1).to_string() + " of " + pages().to_string() }, ink=Ink::Primary, tabular=true, lines=Lines::Clip)
-        data_table_page_button(foot, glyph="chevron-left", label="Previous page", disabled=fn() { page_now() <= 0 }, on_press=fn() { page.set(signals::untracked(page_now) - 1) })
-        data_table_page_button(foot, glyph="chevron-right", label="Next page", disabled=fn() { page_now() + 1 >= pages() }, on_press=fn() { page.set(signals::untracked(page_now) + 1) })
+        let _ = Footnote(foot, text=fn() { (words_here(foot).table.page_of)(page_now() + 1, pages()) }, ink=Ink::Primary, tabular=true, lines=Lines::Clip)
+        data_table_page_button(foot, glyph="chevron-left", label=fn() { words_here(foot).table.previous_page }, disabled=fn() { page_now() <= 0 }, on_press=fn() { page.set(signals::untracked(page_now) - 1) })
+        data_table_page_button(foot, glyph="chevron-right", label=fn() { words_here(foot).table.next_page }, disabled=fn() { page_now() + 1 >= pages() }, on_press=fn() { page.set(signals::untracked(page_now) + 1) })
       }
     })
   })
@@ -660,11 +770,26 @@ fn data_table_edges(v : view::View) -> view::View {
   }))
 }
 
+///| The wheel turned over the table's head, its rows' as long as they go that way: what holds the table is moved by it
+///| only once they are at their end, as it is over the rows.
+#render_thread
+fn data_table_wheel_down(head : view::View, scroll : view::Scroll) -> Unit {
+  let _ = head.on_wheel_moves(fn(w) {
+    guard w.dy.abs() >= w.dx.abs() && scroll.shown_by() is Some(rows) else { return false }
+    let at = scroll.drawn_now()
+    guard (w.dy > 0.0 && at < scroll.most()) || (w.dy < 0.0 && at > 0.0) else { return false }
+    // (given to the rows as if turned just under the head: eased, stopped and shown by their bar just the same)
+    let (_x, top, _w, _h) = rows.placed_window_now()
+    let _ = head.tree.wheel_at(w.wx, top + 1.0, w.dx, w.dy, w.mods, w.at)
+    true
+  })
+}
+
 ///| `c`, the check column's cell (the head's, a row's): its box at its start, `data_table_edge_in` in from the row's
 ///| start, on the line the toolbar, the toggles and the foot start on (never centred in the column, off that line).
 fn data_table_check_cell(c : view::View) -> Unit {
   let _ = c
-  .padding(view::Live::By(fn() { (desktop_tokens::theme(c).gap(desktop_tokens::data_table_edge_in), 0.0, 0.0, 0.0) }))
+  .padding_logical(view::Live::By(fn() { (0.0, 0.0, 0.0, desktop_tokens::theme(c).gap(desktop_tokens::data_table_edge_in)) }))
   .lies_along(view::Live::Is(view::Lies::Start))
 }
 
@@ -672,7 +797,7 @@ fn data_table_check_cell(c : view::View) -> Unit {
 ///| mixed as said, `on_change` told what a press turns it to.
 fn data_table_check(
   c : view::View,
-  label? : String,
+  label? : () -> String,
   label_by? : () -> String,
   checked~ : () -> Bool,
   mixed~ : () -> Bool,
@@ -680,10 +805,7 @@ fn data_table_check(
 ) -> view::View {
   let name = match label_by {
     Some(f) => f
-    None => {
-      let s = label.unwrap_or("")
-      fn() { s }
-    }
+    None => label.unwrap_or(fn() { "" })
   }
   let p = Pressable(c, label=name, on_press=fn() { on_change(signals::untracked(mixed) || !signals::untracked(checked)) }, feel=PressFeel::None, haptic=Haptic::Select, role=view::Role::Checkbox, selected=checked, children=fn(b : view::View) -> Unit {
     // (its box at the start of its target, not centred in it: on the line the cell's start says, the target running on
@@ -704,23 +826,28 @@ fn data_table_check(
 ///| take room only while the column sorts (laid out once as it starts or stops), so an unsorted column's title has all
 ///| its width and is not cut short for an arrow it does not show. A press (the pointer, or Space or Return with the
 ///| keyboard's focus on it) tells `on_press`.
-fn data_table_sort_title(cell : view::View, col : DataColumn, made~ : () -> Bool, sort~ : () -> DataSort, on_press~ : () -> Unit) -> Unit {
+fn data_table_sort_title(cell : view::View, now : () -> DataColumn, made~ : () -> Bool, sort~ : () -> DataSort, on_press~ : () -> Unit) -> Unit {
   let said = fn() {
     match sort() {
-      Ascending => col.title + ", sorted ascending"
-      Descending => col.title + ", sorted descending"
-      Unsorted => "Sort by " + col.title
+      Ascending => (words_here(cell).table.sorted_up)(now().title)
+      Descending => (words_here(cell).table.sorted_down)(now().title)
+      Unsorted => (words_here(cell).table.sort_by)(now().title)
     }
   }
+  let side = fn() { desktop_tokens::theme(cell).gap(desktop_tokens::table_cell_side) }
   let _ = Pressable(cell, label=said, on_press~, feel=PressFeel::RowWash, children=fn(b : view::View) -> Unit {
     let _ = b
     .row(view::Live::Is(true))
+    .height(control_h(b, desktop_tokens::ControlStep::Xs))
+    // (its wash and its ring as far out from its words as the cell's sides on both, the words where a column's are)
+    .margin(view::Live::By(fn() { (-side(), 0.0, -side(), 0.0) }))
+    .padding(view::Live::By(fn() { (side(), 0.0, side(), 0.0) }))
     .lines_up(view::Live::Is(Some(view::Along::Middle)))
     .gap(view::Live::By(fn() { if sort() != DataSort::Unsorted { desktop_tokens::theme(b).gap(desktop_tokens::data_table_sort_gap) } else { 0.0 } }))
     // (the arrow after the title, or before it where the column stands its words at its end, so the title lines up with
     // the column's figures)
-    let at_end = col.align == TableAlign::End
-    let title = fn() { let _ = Label(b, text=fn() { col.title }, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium, ink=Ink::Tertiary, lines=Lines::One) }
+    let at_end = signals::untracked(now).align == TableAlign::End
+    let title = fn() { let _ = Label(b, text=fn() { now().title }, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium, ink=Ink::Tertiary, lines=Lines::One) }
     if !at_end {
       title()
     }
@@ -735,12 +862,12 @@ fn data_table_sort_title(cell : view::View, col : DataColumn, made~ : () -> Bool
       .height(view::Live::Is(Some(desktop_tokens::data_table_sort_glyph)))
       .width(view::Live::By(fn() { Some(if sort() != DataSort::Unsorted { desktop_tokens::data_table_sort_glyph } else { 0.0 }) }))
       // (an arrow is half its box across: the clear room towards the title taken back, or it stands off as a column's own)
-      .margin(view::Live::By(fn() {
+      .margin_logical(view::Live::By(fn() {
         if sort() == DataSort::Unsorted {
           (0.0, 0.0, 0.0, 0.0)
         } else {
           let (before, after) = glyph_clear(a, "arrow-up", desktop_tokens::data_table_sort_glyph, .Medium)
-          if at_end { (0.0, 0.0, 0.0 - after, 0.0) } else { (0.0 - before, 0.0, 0.0, 0.0) }
+          if at_end { (0.0, 0.0 - after, 0.0, 0.0) } else { (0.0, 0.0, 0.0, 0.0 - before) }
         }
       }))
       a.show(made, contents=true, fn(g : view::View) -> Unit {
@@ -755,13 +882,16 @@ fn data_table_sort_title(cell : view::View, col : DataColumn, made~ : () -> Bool
 
 ///| The actions of a row (drawn as `look`) at its end, put in `r`: over the row's last cells, on a ground of the row's own
 ///| colour made solid, faded in as the row is lit (the pointer over it, the keyboard's focus in it); each a square
-///| `data_table_action_d` across that takes a press only while it is seen, a bare glyph washed clear under the pointer.
-fn data_table_actions(r : view::View, actions : Array[DataTableAction], look : TableRowLook, index : () -> Int) -> view::View {
+///| `data_table_action_step` across that takes a press only while it is seen, a bare glyph washed clear under the pointer.
+///| `barred`: the row washes as a rounded bar in from its sides, at whose end they stand.
+fn data_table_actions(r : view::View, actions : Array[DataTableAction], look : TableRowLook, index : () -> Int, mine : () -> Bool, barred : Bool) -> view::View {
   r.box(fn(bar : view::View) -> Unit {
-    let shown = fn() { look.lit() }
+    // (whole as soon as the row is lit: how much (pointed at, or held) says how strong its wash is, never how much of
+    // its actions is seen)
+    let shown = fn() { if look.lit() > 0.0 { 1.0 } else { 0.0 } }
     let _ = bar
     // (from under the row's top line: the line between it and the row above runs whole under the pointer)
-    .over(view::Live::Is(true), edges=(None, Some(desktop_tokens::table_rule_w), Some(0.0), Some(0.0)))
+    .over(view::Live::Is(true)).over_logical(view::Live::Is((Some(desktop_tokens::table_rule_w), Some(if barred { desktop_tokens::table_row_inset_x } else { 0.0 }), Some(0.0), None)))
     .row(view::Live::Is(true))
     .lines_up(view::Live::Is(Some(view::Along::Middle)))
     .gap(view::Live::By(fn() { desktop_tokens::theme(bar).gap(desktop_tokens::data_table_action_gap) }))
@@ -770,32 +900,31 @@ fn data_table_actions(r : view::View, actions : Array[DataTableAction], look : T
       (x, 0.0, x, 0.0)
     }))
     .group_alpha(view::Live::By(shown))
-    let _ = table_row_cover(bar, look~)
+    let _ = table_row_cover(bar, style=if barred { desktop_tokens::TableRowStyle::Inset } else { desktop_tokens::TableRowStyle::Flush })
     for a in actions {
       let act = a
-      let _ = Pressable(bar, label=fn() { act.label }, on_press=fn() {
+      let _ = Pressable(bar, label=act.label, on_press=fn() {
         let i = signals::untracked(index)
-        if i >= 0 {
+        if i >= 0 && mine() {
           (act.on_press)(i)
         }
-      }, feel=PressFeel::RowWash, hit=desktop_tokens::data_table_action_d, shown~, children=fn(b : view::View) -> Unit {
-        let _ = b.fixed(desktop_tokens::data_table_action_d, desktop_tokens::data_table_action_d).center()
+      }, feel=PressFeel::RowWash, shown~, children=fn(b : view::View) -> Unit {
+        let _ = control_square(b, desktop_tokens::data_table_action_step).center()
         // (a bare glyph over the row, washed clear and lifted to ink only as it is pointed at: no grey tile at rest)
         let lift = button_glyph_lift(b)
-        let _ = Glyph(b, name=act.glyph, size=desktop_tokens::data_table_action_glyph, ink_by=fn() { glyph_lifted_ink(b, lift()) }, optical=.Auto)
+        let _ = Glyph(b, name=act.glyph, size_by=control_glyph(b, desktop_tokens::data_table_action_step), ink_by=fn() { glyph_lifted_ink(b, lift()) }, optical=.Auto)
       })
     }
   })
 }
 
 ///| A square button of the foot turning the pages: `glyph`, called `label`, off as `disabled` says.
-fn data_table_page_button(foot : view::View, glyph~ : String, label~ : String, disabled~ : () -> Bool, on_press~ : () -> Unit) -> Unit {
-  let _ = Pressable(foot, label=fn() { label }, on_press~, feel=PressFeel::None, disabled~, children=fn(b : view::View) -> Unit {
-    pressable_wash(b, by=b, feel=PressFeel::Wash(SurfaceKind::Pill), radius=SurfaceRadius::Control(desktop_tokens::btn_s_r))
-    let _ = b
-    .fixed(desktop_tokens::data_table_action_d, desktop_tokens::data_table_action_d)
+fn data_table_page_button(foot : view::View, glyph~ : String, label~ : () -> String, disabled~ : () -> Bool, on_press~ : () -> Unit) -> Unit {
+  let _ = Pressable(foot, label=label, on_press~, feel=PressFeel::None, disabled~, children=fn(b : view::View) -> Unit {
+    pressable_wash(b, by=b, feel=PressFeel::Wash(SurfaceKind::Pill), radius=SurfaceRadius::ControlAt(desktop_tokens::data_table_action_step))
+    let _ = control_square(b, desktop_tokens::data_table_action_step)
     .center()
     .group_alpha(view::Live::By(fn() { if disabled() { desktop_tokens::press_off_alpha } else { 1.0 } }))
-    let _ = Glyph(b, name=glyph, size=desktop_tokens::data_table_action_glyph, ink=Ink::Primary, optical=.Auto)
+    let _ = Glyph(b, name=glyph, size_by=control_glyph(b, desktop_tokens::data_table_action_step), ink=Ink::Primary, optical=.Auto)
   })
 }

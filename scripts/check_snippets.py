@@ -31,9 +31,10 @@ SNIPPET_SOURCES = (
     "desktop_demos_data_ai.pion",
     "desktop_demos_radix.pion",
     "desktop_demos_mail_filter.pion",
+    "desktop_demos_shell.pion",
 )
 
-EXPECTED_MIN_SNIPPETS = 137
+EXPECTED_MIN_SNIPPETS = 143
 TMP_FILENAME = "__snippet_check_tmp.pion"
 
 

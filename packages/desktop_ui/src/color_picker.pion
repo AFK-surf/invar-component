@@ -20,6 +20,7 @@
 ///| a shape or a colour: nothing laid out.
 
 import "desktop_tokens"
+import "headless"
 import "motion"
 import "signals"
 import "ui"
@@ -40,16 +41,19 @@ pub fn ColorWell(
   parent : view::View,
   color~ : () -> Int64,
   on_press~ : () -> Unit,
-  label~ : String = "Color",
+  label~ : () -> String = fn() { words_here(parent).pickers.color },
   open~ : () -> Bool = fn() { false },
   disabled~ : () -> Bool = fn() { false },
 ) -> view::View {
-  Pressable(parent, label=fn() { label }, value=fn() { desktop_tokens::color_said(color()) }, on_press~, haptic=Haptic::Tap, disabled~, children=fn(b : view::View) -> Unit {
+  Pressable(parent, label=label, value=fn() { desktop_tokens::color_said(color(), words_here(parent).pickers.with_opacity) }, on_press~, haptic=Haptic::Tap, disabled~, children=fn(b : view::View) -> Unit {
     let _ = b.group_alpha(view::Live::By(fn() { if disabled() { desktop_tokens::press_off_alpha } else { 1.0 } }))
     let shut = desktop_tokens::way_on(b, open, spec=desktop_tokens::Motion::Small.enter(), back=desktop_tokens::Motion::Small.exit(), reach=desktop_tokens::color_well_d)
+    // (its colour kept true: the ring round it takes the press)
+    let washed = pressable_over(b, by=b)
     let _ = Swatch(
       b,
       color~,
+      ring_by=fn() { washed(color(), 1.0) },
       d=desktop_tokens::color_well_d,
       ring=desktop_tokens::color_well_ring,
       gap=desktop_tokens::color_well_gap,
@@ -58,101 +62,97 @@ pub fn ColorWell(
   })
 }
 
-///| A knob over `area` (a plane or a track) at `x`, `y` (followed, `0 … 1` of it), its colour `color`, grown as `held`
-///| shows: placed by a move alone, so a drag lays nothing out.
-fn color_picker_knob(area : view::View, x : motion::NodeWay, y : motion::NodeWay, held : motion::NodeWay, color : () -> Int64) -> Unit {
+///| A knob over `area` (a plane or a track) at `x`, `y` (followed, `0 … 1` of it, `y` down), its colour `color`, grown
+///| while `held` says a hand has it, ringed while the keys are on `area`: placed by a move alone, so a drag lays nothing
+///| out.
+fn color_picker_knob(area : view::View, x : (Double) -> Double, y : (Double) -> Double, ways : Array[motion::NodeWay], held : () -> Bool, color : () -> Int64) -> Unit {
   let d = desktop_tokens::color_knob_d
   // (a layer as big as the area, moved by as much of it as the knob stands in it: the knob at its top left corner
   // drawn there, as the area is laid out, never laid out again)
   let _ = area.box(fn(hold : view::View) -> Unit {
     let _ = hold.over(view::Live::Is(true)).points(view::Live::Is(false))
-    let _ = desktop_tokens::moved_by_way(hold, x, fn(w : Double, h : Double, t : Double) -> (Double, Double) {
-      (x.value_at(t) * w, y.value_at(t) * h)
-    }, also=[y])
+    let _ = desktop_tokens::moved_by_way(hold, ways[0], fn(w : Double, h : Double, t : Double) -> (Double, Double) {
+      (x(t) * w, y(t) * h)
+    }, also=ways)
     let _ = hold.box(fn(k : view::View) -> Unit {
-      let _ = k.over(view::Live::Is(true), edges=(Some(-d / 2.0), Some(-d / 2.0), None, None)).fixed(d, d)
-      let _ = SwatchKnob(k, color~, scale=fn() { 1.0 + (desktop_tokens::color_knob_held - 1.0) * held.shown(k) })
+      let _ = k.over(view::Live::Is(true)).over_logical(view::Live::Is((Some(-d / 2.0), None, None, Some(-d / 2.0)))).fixed(d, d)
+      let grown = desktop_tokens::way_on(k, held, spec=desktop_tokens::m_color_knob, back=desktop_tokens::m_color_knob, reach=d, tint=0.0)
+      let knob = SwatchKnob(k, color~, scale=fn() { 1.0 + (desktop_tokens::color_knob_held - 1.0) * grown.shown(k) })
+      let _ = focus_ring_on(knob, by=area)
     })
   })
-}
-
-///| A plane or track `v` a pointer drags its knob across: `put` told where (`0 … 1` across and down) as it is put down
-///| and as it moves, `held` going to `1` while it is held and back as it is let go, `dragging` said meanwhile.
-fn color_picker_drag(v : view::View, held : motion::NodeWay, dragging : signals::Signal[Bool], put : (Double, Double) -> Unit) -> Unit {
-  let _ = v.on_drag(fn(d : view::Drag) {
-    let at = fn() {
-      let x = if d.w > 0.0 { d.x / d.w } else { 0.0 }
-      let y = if d.h > 0.0 { d.y / d.h } else { 0.0 }
-      put(desktop_tokens::color_unit(x), desktop_tokens::color_unit(y))
-    }
-    match d.kind {
-      view::DragIs::Down => {
-        dragging.set(true)
-        desktop_tokens::go_way(held, v, 1.0, desktop_tokens::m_color_knob, reach=desktop_tokens::color_knob_d)
-        at()
-      }
-      view::DragIs::Moved => at()
-      _ => {
-        dragging.set(false)
-        desktop_tokens::go_way(held, v, 0.0, desktop_tokens::m_color_knob, reach=desktop_tokens::color_knob_d)
-      }
-    }
-  }, captures=true)
 }
 
 ///| The plane over the hue track.
 fn color_picker_sliders(
   p : view::View,
   hsba : signals::Signal[(Double, Double, Double, Double)],
-  set : ((Double, Double, Double, Double)) -> Unit,
-  dragging : signals::Signal[Bool],
+  set : ((Double, Double, Double, Double), Bool) -> Unit,
+  let_go : () -> Unit,
 ) -> Unit {
   let color = fn() {
     let (h, s, b, a) = hsba.get()
     desktop_tokens::color_of_hsba(h, s, b, a)
   }
-  let now = signals::untracked(fn() { hsba.get() })
-  // (the knobs' places, put as the colour changes: from anywhere, a drag or a hex, never laid out)
-  let sx = motion::NodeWay::new(now.1)
-  let by = motion::NodeWay::new(1.0 - now.2)
-  let hx = motion::NodeWay::new(now.0)
-  let plane_held = motion::NodeWay::new(0.0)
-  let hue_held = motion::NodeWay::new(0.0)
-  p.reacts(fn() { hsba.get() }, fn(c : (Double, Double, Double, Double)) -> Unit {
-    sx.put(c.1)
-    by.put(1.0 - c.2)
-    hx.put(c.0)
-  }, at_start=false)
+  let percent = fn(x : Double) { (x * 100.0).round().to_int() }
   let _ = p.gap(view::Live::Is(desktop_tokens::color_track_gap))
-  let _ = p.box(fn(area : view::View) -> Unit {
-    let _ = area.fills_across(view::Live::Is(true)).says(view::Live::Is(Some(view::said(view::Role::Slider, label="Saturation and brightness"))))
-    let _ = SwatchPlane(area, hue=fn() { hsba.get().0 })
-    color_picker_drag(area, plane_held, dragging, fn(x, y) {
-      let (h, _, _, a) = signals::untracked(fn() { hsba.get() })
-      set((h, x, 1.0 - y, a))
-    })
-    color_picker_knob(area, sx, by, plane_held, color)
-  })
-  let _ = p.box(fn(area : view::View) -> Unit {
+  let plane_held = signals::signal(false)
+  let let_go_of = fn(area : view::View, held : () -> Bool) { area.reacts(held, fn(on : Bool) -> Unit { if !on { let_go() } }, at_start=false) }
+  let plane = slide_plane(
+    p,
+    label=fn() { words_here(p).pickers.saturation_brightness },
+    value=fn() {
+      let (_, s, b, _) = hsba.get()
+      (s, b)
+    },
+    on_change=fn(to) {
+      let (h, _, _, a) = hsba.untracked()
+      set((h, to.0, to.1, a), plane_held.untracked())
+    },
+    said=fn(s, b) { (words_here(p).pickers.saturation_brightness_at)(percent(s), percent(b)) },
+    knob=desktop_tokens::color_knob_d,
+    held=plane_held,
+    look=fn(area, across, up) {
+      let held = fn() { plane_held.get() }
+      let _ = area.fills_across(view::Live::Is(true))
+      let _ = SwatchPlane(area, hue=fn() { hsba.get().0 })
+      color_picker_knob(area, fn(t) { across.value_at(t) }, fn(t) { 1.0 - up.value_at(t) }, [across, up], held, color)
+      let_go_of(area, held)
+    },
+  )
+  let _ = reads_ltr(plane)
+  let hue = motion::NodeWay::new(hsba.untracked().0)
+  let hand = SlideHand::new([hue], reach=desktop_tokens::color_knob_d / 2.0)
+  let turn = fn(x : Double) {
+    let (h, s, b, a) = hsba.untracked()
+    if x != h {
+      set((x, s, b, a), hand.held.untracked() >= 0)
+    }
+  }
+  let degrees = desktop_tokens::color_hue_degrees
+  let track : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let hue_track = headless::slider(p, fn() { words_here(p).pickers.hue }, fn() { hsba.get().0 * degrees }, min=0.0, max=degrees, step=1.0, fn(to) { turn(to / degrees) }, fn(area, _s) {
+    track.v = Some(area)
     // (a pointer's reach tall, the track in its middle: the knob, grown as it is held, stands inside it, never cut)
     let _ = area
     .fills_across(view::Live::Is(true))
     .min_height(view::Live::Is(Some(desktop_tokens::color_hue_reach)))
     .lies_along(view::Live::Is(view::Lies::Middle))
-    .says(view::Live::Is(Some(view::said(view::Role::Slider, label="Hue"))))
+    .cursor(view::Live::Is(Some(view::Cursor::Arrow)))
     let _ = SwatchTrack(area, stops=swatch_hue_stops, count=desktop_tokens::color_hue_stops)
-    color_picker_drag(area, hue_held, dragging, fn(x, _y) {
-      let (_, s, b, a) = signals::untracked(fn() { hsba.get() })
-      set((x, s, b, a))
-    })
+    let held = fn() { hand.held() >= 0 }
+    hand.settle(area, [fn() { hsba.get().0 }])
+    let_go_of(area, held)
+    let _ = area.owns(fn() { hue.stop() })
     // (the hue's knob on the track's middle)
-    let mid = motion::NodeWay::new(0.5)
-    color_picker_knob(area, hx, mid, hue_held, fn() { desktop_tokens::color_of_hsba(hsba.get().0, 1.0, 1.0, 1.0) })
+    color_picker_knob(area, fn(t) { hue.value_at(t) }, fn(_t) { 0.5 }, [hue], held, fn() { desktop_tokens::color_of_hsba(hsba.get().0, 1.0, 1.0, 1.0) })
+  }, value_text=fn(v) { "\{v.round().to_int()}°" }, drag=fn(d) {
+    if track.v is Some(area) && hand.at(area, d) is Some((_, x)) {
+      hue.put(x)
+      turn(x)
+    }
   })
-  let _ = p.owns(fn() {
-    plane_held.stop()
-    hue_held.stop()
-  })
+  let _ = reads_ltr(hue_track)
 }
 
 ///| The ring round a chosen swatch in `v` (followed): the ink, which reads round any colour on the card in either look
@@ -160,9 +160,6 @@ fn color_picker_sliders(
 fn color_picker_ring(v : view::View) -> Int64 {
   desktop_tokens::theme(v).ink
 }
-
-///| What the copy button is called, and what it is once it has copied.
-let color_picker_copy_words : CopyWords = CopyWords::{ copy: "Copy hex", copied: "Copied" }
 
 ///| The foot: the colour in hex (`color`: written as it is chosen, a drag's as its knob is let go) after a chip of it
 ///| (`live`: the colour as it is now, a drag's on every frame of it, a colour alone), the copy button after the field,
@@ -208,7 +205,7 @@ fn color_picker_foot(
       .row(view::Live::Is(true))
       .grow(view::Live::Is(1.0))
       .min_width(view::Live::Is(Some(desktop_tokens::color_hex_w)))
-      .min_height(view::Live::Is(Some(desktop_tokens::color_hex_h)))
+      .min_height(control_h(well, desktop_tokens::color_hex_step))
       .padding(view::Live::Is((pad, 0.0, pad, 0.0)))
       .gap(view::Live::Is(desktop_tokens::sp_2))
       .lines_up(view::Live::Is(Some(view::Along::Middle)))
@@ -218,8 +215,12 @@ fn color_picker_foot(
       let _ = well.box(fn(space : view::View) -> Unit {
         let _ = space.fixed(desktop_tokens::sp_4, 0.0).shrink(view::Live::Is(0.0))
       })
-      let _ = Label(well, text=fn() { "#" }, ink=Ink::Tertiary, lines=Lines::Clip)
-      let _ = entry_words(well, field, label_by=fn() { "Hex color" }, submitted=fn(_w) { give_up() })
+      // (the code itself, `#` first whichever way the page reads)
+      let _ = well.box(fn(code : view::View) -> Unit {
+        let _ = reads_ltr(gives_way(code)).row(view::Live::Is(true)).gap(view::Live::Is(desktop_tokens::sp_2)).lines_up(view::Live::Is(Some(view::Along::Middle)))
+        let _ = Label(code, text=fn() { "#" }, style_by=step_words(desktop_tokens::color_hex_step), ink=Ink::Tertiary, lines=Lines::Clip)
+        let _ = entry_words(code, field, style=control_words(well, desktop_tokens::color_hex_step), label_by=fn() { words_here(well).pickers.hex }, submitted=fn(_w) { give_up() })
+      })
       well.reacts(fn() { field.focused() }, fn(on : Bool) -> Unit { if !on { give_up() } }, at_start=false)
       // (the colour changed elsewhere: written here, unless it is being typed)
       well.reacts(color, fn(c : Int64) -> Unit {
@@ -234,21 +235,25 @@ fn color_picker_foot(
       let _ = well.owns(fn() { shake.stop() })
     })
     // (the hex on the clipboard, `#` and all; its pages turn into a tick once it is there)
-    let _ = CopyButton(line, text=fn() { "#" + desktop_tokens::color_hex(signals::untracked(color)) }, words=color_picker_copy_words, copy_text~, on_copied?=on_copied)
+    let _ = CopyButton(line, text=fn() { "#" + desktop_tokens::color_hex(signals::untracked(color)) }, words=fn() {
+      let w = words_here(line)
+      CopyWords::{ copy: w.pickers.copy_hex, copied: w.copy.copied }
+    }, copy_text~, on_copied?=on_copied)
   })
   let _ = foot.box(fn(row : view::View) -> Unit {
     let _ = row.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).lies_along(view::Live::Is(view::Lies::Between))
-    .says(view::Live::Is(Some(view::said(view::Role::Group, label="Presets"))))
+    .says(view::Live::By(fn() { Some(view::said(view::Role::Group, label=words_here(row).pickers.presets)) }))
     // (told only to the two presets that turn, never to every one of them)
     let chosen = row.selected(fn() -> Option[Int64] { Some(live() | 0xFFL) })
     for ink in presets {
       let on = fn() { chosen(ink | 0xFFL) }
-      let _ = Pressable(row, label=fn() { desktop_tokens::color_said(ink) }, on_press=fn() { choose(ink) }, feel=PressFeel::None, haptic=Haptic::Select, selected=on, children=fn(b : view::View) -> Unit {
+      let _ = Pressable(row, label=fn() { desktop_tokens::color_said(ink, words_here(row).pickers.with_opacity) }, on_press=fn() { choose(ink) }, feel=PressFeel::None, haptic=Haptic::Select, selected=on, children=fn(b : view::View) -> Unit {
         // (a pointer's reach wide; the one chosen ringed in the ink on the compositor)
         let _ = b.width(view::Live::Is(Some(desktop_tokens::color_preset_cell))).center()
-        let way = desktop_tokens::way_on(b, on, spec=desktop_tokens::Motion::Small.enter(), back=desktop_tokens::Motion::Small.exit(), reach=desktop_tokens::color_preset_d)
-        // (no veil over its whole box: a grey wash past its disc would lie over its ring; its ring says it)
-        let _ = Swatch(b, color=fn() { ink }, d=desktop_tokens::color_preset_d, ring_shown=fn() { way.shown(b) }, ring_by=fn() { color_picker_ring(b) })
+        // (no veil over its whole box: a grey wash past its disc would lie over its ring; its ring says it, a step of it
+        // under the pointer, whole as it is held)
+        let lift = pressable_lift(b, by=b, tint=fn() { desktop_tokens::fade_tint(surface_fill_here(b), color_picker_ring(b)) }, also=on)
+        let _ = Swatch(b, color=fn() { ink }, d=desktop_tokens::color_preset_d, ring_shown=lift, ring_by=fn() { color_picker_ring(b) })
       })
     }
   })
@@ -265,7 +270,7 @@ pub fn ColorPicker(
   on_change~ : (Int64) -> Unit,
   mode~ : ColorMode = ColorMode::Sliders,
   presets~ : Array[Int64] = desktop_tokens::color_presets,
-  label~ : String = "Color",
+  label~ : () -> String = fn() { words_here(parent).pickers.color },
   copy_text~ : (String, (Bool) -> Unit) -> Unit = ui::clipboard_set_then,
   on_copied? : (String) -> Unit,
 ) -> view::View {
@@ -274,8 +279,6 @@ pub fn ColorPicker(
   // hex, a preset: never turned by the round trip through hue, saturation and brightness)
   let hsba = signals::signal(desktop_tokens::color_hsba(signals::untracked(color)))
   let exact = signals::signal(signals::untracked(color))
-  // (a knob held: the hex written as it is let go, so a drag sets no words on its way)
-  let dragging = signals::signal(false)
   // (the colour its hex writes: the one chosen, held while a knob is dragged and written as it is let go)
   let written = signals::signal(signals::untracked(color))
   let take = fn(ink : Int64) {
@@ -286,11 +289,12 @@ pub fn ColorPicker(
     exact.set(ink)
     written.set(ink)
   }
-  let set = fn(c : (Double, Double, Double, Double)) {
+  // (`held` by a hand: the hex written as it is let go, so a drag sets no words on its way)
+  let set = fn(c : (Double, Double, Double, Double), held : Bool) {
     hsba.set(c)
     let ink = desktop_tokens::color_of_hsba(c.0, c.1, c.2, c.3)
     exact.set(ink)
-    if !dragging.untracked() {
+    if !held {
       written.set(ink)
     }
     on_change(ink)
@@ -314,10 +318,9 @@ pub fn ColorPicker(
         take(c)
       }
     }, at_start=false)
-    card.reacts(fn() { dragging.get() }, fn(d : Bool) -> Unit { if !d { written.set(exact.untracked()) } }, at_start=false)
     let _ = card.box(fn(body : view::View) -> Unit {
       let _ = body.fills_across(view::Live::Is(true))
-      color_picker_sliders(body, hsba, set, dragging)
+      color_picker_sliders(body, hsba, set, fn() { written.set(exact.untracked()) })
     })
     let _ = card.box(fn(foot : view::View) -> Unit { color_picker_foot(foot, fn() { written.get() }, ink_now, choose, presets, copy_text, on_copied) })
   })

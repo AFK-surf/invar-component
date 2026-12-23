@@ -1,0 +1,302 @@
+///| Every overlay is drawn as what opened it is, and stands in its window however that is resized.
+
+import "desktop_audit"
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| Whether `of` two nodes is the same.
+fn overlay_layer_same[T : Eq](of : (view::View) -> T) -> (view::View, view::View) -> Bool {
+  fn(a : view::View, b : view::View) -> Bool { of(a) == of(b) }
+}
+
+///| What a subtree says of how it looks, each read of two nodes: whether they say the same.
+fn overlay_layer_looks() -> Array[(String, (view::View, view::View) -> Bool)] {
+  [
+    ("theme", overlay_layer_same(desktop_tokens::theme)),
+    ("leading", overlay_layer_same(fn(v) { desktop_tokens::theme(v).preset.leading })),
+    ("icon style", overlay_layer_same(desktop_tokens::icon_style)),
+    ("optical strength", overlay_layer_same(desktop_tokens::optical_strength)),
+    ("material", overlay_layer_same(desktop_tokens::material)),
+    ("glass", overlay_layer_same(desktop_tokens::glass_drawn)),
+    ("frost", overlay_layer_same(desktop_tokens::frost_drawn)),
+    ("motion's feel", overlay_layer_same(desktop_tokens::motion_feel)),
+    ("scale of words", overlay_layer_same(desktop_tokens::type_scale_here)),
+    ("face of words", overlay_layer_same(fn(v) { v.words_face_now() })),
+    ("platform", overlay_layer_same(desktop_tokens::platform_now)),
+    ("reach", overlay_layer_same(desktop_tokens::reach_now)),
+    ("corners", overlay_layer_same(fn(v) { v.corners_circular() })),
+    ("direction", overlay_layer_same(direction_of)),
+    ("words", overlay_layer_same(fn(v) { words_here(v).common.close })),
+  ]
+}
+
+test "overlay_layer: all that says how a subtree looks is read in every overlay opened in it as it is there, and followed" {
+  let on = desktop_tokens::SuitePreset::{
+    ..desktop_tokens::SuitePreset::default().with_dark(true).with_leading(desktop_tokens::LineHeightScale::Relaxed),
+    icons: desktop_tokens::IconStyle::Phosphor,
+    feel: desktop_tokens::MotionFeel::Lively,
+    optical_strength: desktop_tokens::OpticalStrength::Full,
+    body: desktop_tokens::BodyFont::{ font: desktop_tokens::FontChoice::Mono },
+  }
+  let look = signals::signal(on)
+  let material = signals::signal(desktop_tokens::SurfaceMaterial::LiquidGlass)
+  let scale = signals::signal(1.25)
+  let dir = signals::signal(TextDirection::Rtl)
+  let own = signals::signal(false)
+  let open = signals::signal(false)
+  let host = DialogHost::new()
+  let page : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let opener : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let held : Array[(String, signals::Ref[Option[view::View]])] = []
+  for name in ["dialog", "dropdown", "layer", "float layer"] {
+    held.push((name, signals::ref_new(None)))
+  }
+  let floats = FloatLayer::new()
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    page.v = Some(p)
+    let _ = p.box(fn(s : view::View) -> Unit {
+      let _ = s.circular_corners(true)
+      desktop_tokens::provide_theme_by(s, fn() { look.get() })
+      desktop_tokens::provide_material(s, fn() { material.get() })
+      desktop_tokens::provide_type_scale(s, fn() { scale.get() })
+      desktop_tokens::provide_platform(s, desktop_tokens::DesktopPlatform::Windows)
+      desktop_tokens::provide_reach(s, desktop_tokens::Reach::Finger)
+      provide_words(s, fn() { if own.get() { { ..Words::en(), common: { ..CommonWords::en(), close: "Done" } } } else { Words::zh() } })
+      let _ = DirectionProvider(s, dir=fn() { dir.get() }, children=fn(d) {
+        let _ = d.box(fn(b : view::View) -> Unit {
+          opener.v = Some(b)
+          let _ = b.fixed(120.0, 32.0)
+          let _ = Dialog(b, host~)
+          let _ = dropdown(b, open=fn() { open.get() }, dismiss=fn() { open.set(false) }, label=fn() { "Folder" }, body=fn(c) { held[1].1.v = Some(c) })
+          overlay_layer(b, fn(layer) { held[2].1.v = Some(layer) })
+          float_host(b, Some(floats), fn(slot) { slot.box(fn(c) { held[3].1.v = Some(c) }) |> ignore })
+        })
+      })
+    })
+    let _ = FloatLayerHost(p, layer=floats)
+  })
+  open.set(true)
+  let _ = t.frames(8, ms=80.0)
+  open.set(false)
+  host.show(title=fn() { "Move file" }, actions=[], body=fn(b) { held[0].1.v = Some(b) })
+  let _ = t.frames(8, ms=80.0)
+  let wrong : Array[String] = []
+  let told = fn(step : String) {
+    signals::untracked(fn() {
+      for l in overlay_layer_looks() {
+        for h in held {
+          if !(l.1)(test_support_node(h.1), test_support_node(opener)) {
+            wrong.push("\{h.0}, \{step}: \{l.0}")
+          }
+        }
+      }
+    })
+  }
+  signals::untracked(fn() {
+    for l in overlay_layer_looks() {
+      if l.0 != "frost" {
+        debug_assert(!(l.1)(test_support_node(page), test_support_node(opener)), "\{l.0}: the page's own, telling nothing")
+      }
+    }
+  })
+  told("as opened")
+  look.set(desktop_tokens::SuitePreset::{ ..desktop_tokens::SuitePreset::default(), feel: desktop_tokens::MotionFeel::Instant, body: desktop_tokens::BodyFont::{ font: desktop_tokens::FontChoice::System } })
+  material.set(desktop_tokens::SurfaceMaterial::Frosted)
+  scale.set(0.875)
+  dir.set(TextDirection::Ltr)
+  own.set(true)
+  let _ = t.frames(8, ms=80.0)
+  debug_assert(signals::untracked(fn() { desktop_tokens::frost_drawn(test_support_node(opener)) }), "frosted")
+  told("turned")
+  debug_assert(wrong.length() == 0, "\n" + wrong.join("\n"))
+}
+
+///| The overlays of `overlay_focus_cases`, and those whose own way of standing is another: a long list, one laid over its
+///| trigger, a long menu, a submenu, a menu at the pointer, a hover card.
+fn overlay_layer_cases() -> Array[OverlayFocusCase] {
+  let out = overlay_focus_cases()
+  let options : Array[SelectOption] = []
+  let entries : Array[MenuEntry] = []
+  for i in 0..<40 {
+    options.push(SelectOption::new("o\{i}", "Option number \{i}"))
+    entries.push(MenuEntry::item("Entry number \{i}", on_press=fn() { () }))
+  }
+  for how in [("Select, over its trigger", SelectPosition::ItemAligned), ("Select, a long list", SelectPosition::Popper)] {
+    let (name, position) = how
+    out.push(overlay_focus_case(name, anchored=true, trigger=(view::Role::Button, "Status"), fn(p, by) {
+      let open = signals::signal(false)
+      by.v = overlay_focus_by(open)
+      let _ = Select(p, label=fn() { "Status" }, options=fn() { options }, value=fn() { Some("o20") }, on_change=fn(_v) { () }, open~, position~)
+    }))
+  }
+  out.push(overlay_focus_case("Combobox, a long list", anchored=true, trigger=(view::Role::Button, "City"), fn(p, by) {
+    let open = signals::signal(false)
+    by.v = overlay_focus_by(open)
+    let _ = Combobox(p, label=fn() { "City" }, options=fn() { options }, value=fn() { [] }, on_change=fn(_v) { () }, open~)
+  }))
+  out.push(overlay_focus_case("MenuButton, a long menu", anchored=true, trigger=(view::Role::Button, "Options"), fn(p, by) {
+    let card = MenuCard::new()
+    by.v = fn(on : Bool) { if on { card.show() } else { card.close() } }
+    let _ = MenuButton(p, label=fn() { "Options" }, entries=fn() { entries }, host=card)
+  }))
+  out.push(overlay_focus_case("HoverCard", trigger=(view::Role::Button, "Open"), fn(p, by) {
+    let open = signals::signal(false)
+    by.v = overlay_focus_by(open)
+    let _ = HoverCard(p, label=fn() { "Card" }, open~, trigger=fn(w) { float_test_button(w, "Open", fn() { () }) }, content=fn(c) { let _ = Label(c, text=fn() { "Words" }) })
+  }))
+  out
+}
+
+///| How far apart two lengths stand, `a` long `la` and `b` long `lb` (`0`: they meet).
+fn overlay_layer_apart(a : Double, la : Double, b : Double, lb : Double) -> Double {
+  let far = if a > b { a - b - lb } else { b - a - la }
+  if far > 0.0 { far } else { 0.0 }
+}
+
+///| The furthest an anchored card stands from its trigger: its gap, and what a menu's or a list's own edge adds.
+let overlay_layer_near : Double = 12.0
+
+///| What is drawn over `page` (each floating card: what casts a shadow) past its window `w` by `h`, `""` for nothing;
+///| `foot`: past its foot too; `by`: its trigger's box, where it hangs from one: never further from it than
+///| `overlay_layer_near`.
+fn overlay_layer_out(t : ui::Tester, page : view::View, w : Double, h : Double, foot~ : Bool, by~ : Option[(Double, Double, Double, Double)]) -> String {
+  let mut cards = 0
+  for d in t.drawn() {
+    if d.shadow.0 > 0.0 && d.alpha > 0.0 && d.w > 0.0 && d.h > 20.0 && !page.tree.holds(page.id(), d.id) {
+      cards = cards + 1
+      if d.x < -0.5 || d.y < -0.5 || d.x + d.w > w + 0.5 || (foot && d.y + d.h > h + 0.5) {
+        return "\{d.w.to_int()} by \{d.h.to_int()} at (\{d.x.to_int()}, \{d.y.to_int()})"
+      }
+      if by is Some((x, y, bw, bh)) {
+        let (dx, dy) = (overlay_layer_apart(x, bw, d.x, d.w), overlay_layer_apart(y, bh, d.y, d.h))
+        if dx > overlay_layer_near || dy > overlay_layer_near {
+          return "\{dx.to_int()} across and \{dy.to_int()} down from its trigger"
+        }
+      }
+    }
+  }
+  if cards == 0 { "none drawn" } else { "" }
+}
+
+test "overlay_layer: an open overlay stays inside its window and by its trigger as that is made small and large again, on every frame, the focus kept" {
+  let wrong : Array[String] = []
+  for case in overlay_layer_cases() {
+    for at_end in [false, true] {
+      let by : signals::Ref[(Bool) -> Unit] = signals::ref_new(fn(_on : Bool) { () })
+      let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+      let t = test_support_tester(test_support_preset(), fn(p) {
+        let _ = p.box(fn(b : view::View) -> Unit {
+          held.v = Some(b)
+          // (its trigger at the window's start, or by its far corner, going with it)
+          let _ = b.over(view::Live::Is(true)).padding(view::Live::By(fn() {
+            if at_end { (b.window_w() - 180.0, b.window_h() - 60.0, 0.0, 0.0) } else { (20.0, 20.0, 0.0, 0.0) }
+          }))
+          (case.make)(b, by)
+        })
+      })
+      let page = test_support_node(held)
+      // (where its trigger stands in each window, read while nothing is over it)
+      let stands = fn(w : Double, h : Double) {
+        t.resize(w, h)
+        let _ = t.frames(2, ms=16.0)
+        if case.anchored {
+          // (a time's button stands at the end of its field: its card hangs from the field)
+          let (x, y, tw, th) = t.get(case.trigger.0, label=case.trigger.1).rect
+          let from = if case.name != "TimePicker" { x } else if at_end { w - 180.0 } else { 20.0 }
+          Some((from, y, x + tw - from, th))
+        } else {
+          None
+        }
+      }
+      let small = stands(390.0, 480.0)
+      let large = stands(1100.0, 900.0)
+      if case.coded {
+        (by.v)(true)
+      } else {
+        let (x, y) = test_support_mid_of(t, case.trigger.0, case.trigger.1)
+        t.tap(x, y)
+      }
+      let _ = t.frames(8, ms=80.0)
+      let had = page.tree.focused_now().0
+      for size in [(1100.0, 900.0), (390.0, 480.0), (1100.0, 900.0)] {
+        t.resize(size.0, size.1)
+        for k in 0..<10 {
+          // (a drawer rests part of the way up, its foot past the window's by design)
+          let out = overlay_layer_out(t, page, size.0, size.1, foot=case.name != "Drawer", by=if size.0 < 1000.0 { small } else { large })
+          let lost = if page.tree.focused_now().0 == had { "" } else { "the focus lost" }
+          if out != "" || lost != "" {
+            wrong.push("\{case.name}, at the end \{at_end}, \{size.0.to_int()} wide, frame \{k}: \{out} \{lost}")
+            break
+          }
+          let _ = t.frames(1, ms=if k < 4 { 16.0 } else { 80.0 })
+        }
+      }
+      t.dispose()
+    }
+  }
+  debug_assert(wrong.length() == 0, "\n" + wrong.join("\n"))
+}
+
+test "overlay_layer: a menu with more rows than its window has room for scrolls, the row the keys come to in sight, nothing laid out as it does" {
+  let entries : Array[MenuEntry] = []
+  for i in 0..<40 {
+    entries.push(MenuEntry::item("Entry number \{i}", on_press=fn() { () }))
+  }
+  let t = test_support_tester(test_support_preset(), w=800.0, fn(p) { let _ = MenuButton(p, label=fn() { "Options" }, entries=fn() { entries }) })
+  t.resize(800.0, 480.0)
+  let _ = t.frames(2, ms=16.0)
+  let seen = fn(label : String) {
+    let (_, y) = test_support_mid_of(t, view::Role::MenuItem, label)
+    debug_assert(y > 8.0 && y < 472.0, "\{label} at \{y}, out of sight")
+    debug_assert(test_support_focus(t).contains(label), "the keys on \{test_support_focus(t)}, not \{label}")
+  }
+  test_support_tab_to(t, "Options")
+  t.key(ui::key_code_enter)
+  let _ = t.frames(8, ms=80.0)
+  seen("Entry number 0")
+  let laid = test_support_laid(t, fn() { t.key(ui::key_code_end) })
+  debug_assert(test_support_most(laid) == 0, "laid \{test_support_say(laid)}")
+  seen("Entry number 39")
+  t.key(ui::key_code_home)
+  let _ = t.frames(8, ms=80.0)
+  seen("Entry number 0")
+  // (its bar held a while, then faded out)
+  desktop_audit::walk_on(t, 200)
+  let idle = test_support_idle(t)
+  debug_assert(idle == 0, "at rest: \{idle}")
+}
+
+test "overlay_layer: a select laid over its trigger, its options gone to fewer, to others and to none while it is open, is placed by those it has as its window is resized" {
+  let many : Array[SelectOption] = []
+  for i in 0..<40 {
+    many.push(SelectOption::new("o\{i}", "Option number \{i}"))
+  }
+  let open = signals::signal(false)
+  let options = signals::signal(many)
+  let t = test_support_tester(test_support_preset(), w=1100.0, fn(p) {
+    let _ = p.padding(view::Live::Is((20.0, 200.0, 20.0, 0.0)))
+    let _ = Select(p, label=fn() { "Status" }, options=fn() { options.get() }, value=fn() { Some("o30") }, on_change=fn(_v) { () }, open~, position=SelectPosition::ItemAligned)
+  })
+  let (_, trigger) = test_support_mid_of(t, view::Role::Button, "Status")
+  open.set(true)
+  let _ = t.frames(8, ms=80.0)
+  for left in [[many[0]], [many[3], many[30], many[5]], [], many] {
+    options.set(left)
+    for size in [(390.0, 480.0), (1100.0, 800.0)] {
+      t.resize(size.0, size.1)
+      let _ = t.frames(2, ms=16.0)
+      debug_assert(open.untracked(), "\{left.length()} left: closed")
+      for d in t.drawn() {
+        if d.shadow.0 > 0.0 && d.h > 20.0 {
+          debug_assert(d.x >= 0.0 && d.y >= 0.0 && d.x + d.w <= size.0 && d.y + d.h <= size.1, "\{left.length()} left, \{size.0.to_int()} wide: past the window")
+        }
+      }
+      if left.length() == 3 {
+        let (_, y) = test_support_mid_of(t, view::Role::Option, "Option number 30")
+        debug_assert((y - trigger).abs() < 1.0, "the chosen option at \{y}, its trigger at \{trigger}")
+      }
+    }
+  }
+}

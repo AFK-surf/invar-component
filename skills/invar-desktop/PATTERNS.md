@@ -2,7 +2,7 @@
 
 Whole recipes for the screens a desktop app is made of. Every block below is a complete source file that was
 type-checked (`pionc check`), formatted (`pionc fmt --check`) and, where a test or a picture is shown, run, against
-the library's pinned revision (`9766f847`) with the compiler its CI pins. Copy a file, rename its pieces, keep its
+the library's pinned revision (`780b254`) with the compiler its CI pins. Copy a file, rename its pieces, keep its
 structure.
 
 Contents: [0 Project setup](#0-project-setup) · [1 The window](#1-the-window-sidebar-page-palette-toasts) ·
@@ -36,11 +36,11 @@ version = "0.1.0"
 [dependencies]
 desktop_tokens = { git = "https://github.com/AFK-surf/invar-component.git", rev = "<sha>", subdir = "packages/desktop_tokens" }
 desktop_ui = { git = "https://github.com/AFK-surf/invar-component.git", rev = "<sha>", subdir = "packages/desktop_ui" }
-signals = { git = "https://github.com/AFK-surf/invar.git", rev = "e7ee456b054c8af9b9f31346f9b8892c9581ceb4", subdir = "packages/signals" }
-view = { git = "https://github.com/AFK-surf/invar.git", rev = "e7ee456b054c8af9b9f31346f9b8892c9581ceb4", subdir = "packages/view" }
-ui = { git = "https://github.com/AFK-surf/invar.git", rev = "e7ee456b054c8af9b9f31346f9b8892c9581ceb4", subdir = "packages/ui" }
-host = { git = "https://github.com/AFK-surf/invar.git", rev = "e7ee456b054c8af9b9f31346f9b8892c9581ceb4", subdir = "packages/host" }
-film = { git = "https://github.com/AFK-surf/invar.git", rev = "e7ee456b054c8af9b9f31346f9b8892c9581ceb4", subdir = "packages/film" }
+signals = { git = "https://github.com/AFK-surf/invar.git", rev = "8b8c4f58512f46cf50e11ac19e31d0a9265e116d", subdir = "packages/signals" }
+view = { git = "https://github.com/AFK-surf/invar.git", rev = "8b8c4f58512f46cf50e11ac19e31d0a9265e116d", subdir = "packages/view" }
+ui = { git = "https://github.com/AFK-surf/invar.git", rev = "8b8c4f58512f46cf50e11ac19e31d0a9265e116d", subdir = "packages/ui" }
+host = { git = "https://github.com/AFK-surf/invar.git", rev = "8b8c4f58512f46cf50e11ac19e31d0a9265e116d", subdir = "packages/host" }
+film = { git = "https://github.com/AFK-surf/invar.git", rev = "8b8c4f58512f46cf50e11ac19e31d0a9265e116d", subdir = "packages/film" }
 
 [dev-dependencies]
 desktop_audit = { git = "https://github.com/AFK-surf/invar-component.git", rev = "<sha>", subdir = "packages/desktop_audit" }
@@ -127,7 +127,7 @@ pub fn AppShell(root : view::View, preset~ : signals::Signal[desktop_tokens::Sui
     // (before `win` holds anything: every surface, glyph and word under it reads this one preset)
     desktop_tokens::provide_suite(win, fn() { preset.get() })
     let _ = win.fill().row(view::Live::Is(true)).ground(view::Live::By(fn() { desktop_tokens::theme(win).canvas }))
-    let _ = desktop_ui::Sidebar(win, groups=shell_groups(), selected=fn() { place.get() }, on_select=fn(id) { place.set(id) }, rail~)
+    let _ = desktop_ui::Sidebar(win, groups=fn() { shell_groups() }, selected=fn() { place.get() }, on_select=fn(id) { place.set(id) }, rail~)
     let _ = win.box(fn(page : view::View) -> Unit {
       let _ = page
       .grow(view::Live::Is(1.0))
@@ -141,7 +141,7 @@ pub fn AppShell(root : view::View, preset~ : signals::Signal[desktop_tokens::Sui
       .lines_up(view::Live::Is(Some(view::Along::Start)))
       let _ = desktop_ui::Title(page, text=fn() { if place.get() == "inbox" { "Inbox" } else { "Drafts" } }, level=3)
       let _ = desktop_ui::Button(page, label=fn() { "Save draft" }, on_press=fn() {
-        let _ = toasts.show("Draft saved", kind=desktop_ui::ToastKind::Success)
+        let _ = toasts.show(fn() { "Draft saved" }, kind=desktop_ui::ToastKind::Success)
       })
     })
     // (window layers last: each draws in the window's root layer, wherever it is put)
@@ -171,6 +171,10 @@ What makes this right:
 - Window layers go last and once: one `CommandDialog`, one `Sonner`. `CommandDialog` listens for `⌘K` (`Ctrl` `K` off
   a Mac) itself (`shortcut=true`); it opens and closes with no animation. `SonnerHost::show` can be called from any
   handler and returns the toast's id (`id=` replaces a toast in place: "Uploading…" turning into "Uploaded").
+- The sidebar's `groups` is followed: read your own signals in it (`fn() { chats.get() }`) and a count, a row come or gone
+  or another order is drawn at once, what is folded, the keys' place and how far it is scrolled kept by each row's `id`.
+  It scrolls where its rows are taller than the window, and only the rows in sight are nodes: ten thousand cost what
+  thirty do. Never make the sidebar again because its data changed.
 - A resizable sidebar: put `Sidebar` in `desktop_ui::SplitView(win, sidebar=fn(s) { … }, detail=fn(d) { … })`.
 - One `Ink` button per view: the main call to action (the default kind; drawn in ink by default, in the brand where
   the preset says `CtaSource::Accent`). Everything beside it is `Outline`, `Secondary` or `Ghost`, or a look by role
@@ -224,23 +228,23 @@ pub fn MemberForm(parent : view::View, on_save~ : (String, String, String) -> Un
       on_save(name.text(), mail.text(), role.get().unwrap_or("viewer"))
     }
   }
-  desktop_ui::Form(parent, label="Member", layout=desktop_ui::FormLayout::Horizontal, on_submit=submit, footer=fn(foot) {
+  desktop_ui::Form(parent, label=fn() { "Member" }, layout=desktop_ui::FormLayout::Horizontal, on_submit=submit, footer=fn(foot) {
     let _ = desktop_ui::Button(foot, label=fn() { "Cancel" }, on_press=fn() { () }, kind=desktop_ui::ButtonKind::Outline)
     let _ = desktop_ui::Button(foot, label=fn() { "Save member" }, on_press=submit)
   }, children=fn(body) {
-    let _ = desktop_ui::FieldGroup(body, title="Identity", description="Shown to the rest of the workspace.", children=fn(g) {
-      let _ = desktop_ui::Field(g, label="Name", required=true, field=name, error=name_error, children=fn(slot) {
-        let _ = desktop_ui::Input(slot, field=name, label="Name", placeholder="Lin Wu", on_change=fn(s) { name_now.set(s) })
+    let _ = desktop_ui::FieldGroup(body, title=fn() { "Identity" }, description=fn() { "Shown to the rest of the workspace." }, children=fn(g) {
+      let _ = desktop_ui::Field(g, label=fn() { "Name" }, required=true, field=name, error=name_error, children=fn(slot) {
+        let _ = desktop_ui::Input(slot, field=name, label=fn() { "Name" }, placeholder=fn() { "Lin Wu" }, on_change=fn(s) { name_now.set(s) })
       })
-      let _ = desktop_ui::Field(g, label="Email", required=true, description="Invitations go here.", field=mail, error=mail_error, children=fn(slot) {
-        let _ = desktop_ui::Input(slot, field=mail, label="Email", placeholder="lin@example.com", leading="mail", clear=true, on_change=fn(s) { mail_now.set(s) })
+      let _ = desktop_ui::Field(g, label=fn() { "Email" }, required=true, description=fn() { "Invitations go here." }, field=mail, error=mail_error, children=fn(slot) {
+        let _ = desktop_ui::Input(slot, field=mail, label=fn() { "Email" }, placeholder=fn() { "lin@example.com" }, leading="mail", clear=true, on_change=fn(s) { mail_now.set(s) })
       })
     })
-    let _ = desktop_ui::FieldGroup(body, title="Access", children=fn(g) {
-      let _ = desktop_ui::Field(g, label="Role", children=fn(slot) {
-        let _ = desktop_ui::Select(slot, label="Role", options=form_roles, value=fn() { role.get() }, on_change=fn(v) { role.set(Some(v)) })
+    let _ = desktop_ui::FieldGroup(body, title=fn() { "Access" }, children=fn(g) {
+      let _ = desktop_ui::Field(g, label=fn() { "Role" }, children=fn(slot) {
+        let _ = desktop_ui::Select(slot, label=fn() { "Role" }, options=form_roles, value=fn() { role.get() }, on_change=fn(v) { role.set(Some(v)) })
       })
-      let _ = desktop_ui::Field(g, label="Notifications", children=fn(slot) {
+      let _ = desktop_ui::Field(g, label=fn() { "Notifications" }, children=fn(slot) {
         let _ = desktop_ui::Switch(slot, label=fn() { "Email me about mentions" }, on=fn() { notify.get() }, on_change=fn(v) { notify.set(v) })
       })
     })
@@ -300,17 +304,17 @@ pub fn ProjectActions(parent : view::View, on_delete~ : () -> Unit) -> view::Vie
     [
       desktop_ui::MenuEntry::header("Project"),
       desktop_ui::MenuEntry::item("Rename…", icon="pencil", mods=[desktop_tokens::KeyMod::Command], key="R", on_press=fn() {
-        rename.show(title="Rename project", message="Links to it keep working.", actions=[
-          desktop_ui::DialogAction::new("Cancel", on_press=fn() { () }),
-          desktop_ui::DialogAction::new("Rename", on_press=fn() { () }, kind=desktop_ui::DialogActionKind::Primary),
+        rename.show(title=fn() { "Rename project" }, message=fn() { "Links to it keep working." }, actions=[
+          desktop_ui::DialogAction::new(fn() { "Cancel" }, on_press=fn() { () }),
+          desktop_ui::DialogAction::new(fn() { "Rename" }, on_press=fn() { () }, kind=desktop_ui::DialogActionKind::Primary),
         ], body=fn(v) {
-          let _ = desktop_ui::Input(v, field=name, label="Project name", size=desktop_tokens::FieldSize::S)
+          let _ = desktop_ui::Input(v, field=name, label=fn() { "Project name" }, size=desktop_tokens::FieldSize::S)
         })
       }),
       desktop_ui::MenuEntry::check("Show completed", checked=fn() { done.get() }, on_toggle=fn(v) { done.set(v) }),
       desktop_ui::MenuEntry::rule(),
       desktop_ui::MenuEntry::item("Delete…", icon="trash", destructive=true, on_press=fn() {
-        confirm.show(title="Delete “Launch plan”?", message="Its 24 files go for good. This can’t be undone.", confirm_label="Delete project", on_confirm=on_delete)
+        confirm.show(title=fn() { "Delete “Launch plan”?" }, message=fn() { "Its 24 files go for good. This can’t be undone." }, confirm_label=fn() { "Delete project" }, on_confirm=on_delete)
       }),
     ]
   }
@@ -320,25 +324,25 @@ pub fn ProjectActions(parent : view::View, on_delete~ : () -> Unit) -> view::Vie
     .lines_up(view::Live::Is(Some(view::Along::Middle)))
     .gap(view::Live::By(fn() { desktop_tokens::theme(row).gap(desktop_tokens::sp_8) }))
     // (a tip per control of one group: the next one's shows at once as the pointer goes along the row)
-    let _ = desktop_ui::Tooltip(row, text="Filters", group=tips, children=fn(w) {
+    let _ = desktop_ui::Tooltip(row, text=fn() { "Filters" }, group=tips, children=fn(w) {
       let _ = desktop_ui::IconButton(w, icon="filter", label=fn() { "Filters" }, on_press=fn() { filters.open() })
     })
-    let _ = desktop_ui::Popover(row, open=view_open, label="View options", trigger=fn(t) {
+    let _ = desktop_ui::Popover(row, open=view_open, label=fn() { "View options" }, trigger=fn(t) {
       let _ = desktop_ui::Button(t, label=fn() { "View" }, on_press=fn() { view_open.set(!view_open.get()) }, kind=desktop_ui::ButtonKind::Outline, icon="sliders")
     }, content=fn(card) {
       let _ = desktop_ui::Switch(card, label=fn() { "Show completed" }, on=fn() { done.get() }, on_change=fn(v) { done.set(v) })
     })
     let _ = desktop_ui::DropdownMenu(row, label=fn() { "More actions" }, entries~, feel=desktop_ui::PressFeel::RowWash, along=view::Along::End, trigger=fn(t) {
-      let _ = t.fixed(desktop_tokens::ctl_s, desktop_tokens::ctl_s).center()
+      let _ = t.fixed(desktop_tokens::mark_28, desktop_tokens::mark_28).center()
       let _ = desktop_ui::Glyph(t, name="more-horizontal", ink=desktop_ui::Ink::Secondary)
     })
     // (the modal layers: one of each for the page, opened from anywhere through its host)
     let _ = desktop_ui::Sheet(row, host=filters, title=fn() { "Filters" }, description=fn() { "Narrow the board down." }, actions=[
-      desktop_ui::DialogAction::new("Reset", on_press=fn() { owner.set(None) }),
-      desktop_ui::DialogAction::new("Apply", on_press=fn() { filters.close() }, kind=desktop_ui::DialogActionKind::Primary),
+      desktop_ui::DialogAction::new(fn() { "Reset" }, on_press=fn() { owner.set(None) }),
+      desktop_ui::DialogAction::new(fn() { "Apply" }, on_press=fn() { filters.close() }, kind=desktop_ui::DialogActionKind::Primary),
     ], children=fn(v) {
       // (a select inside a sheet: its card floats over the sheet, Escape closes the card first, then the sheet)
-      let _ = desktop_ui::Select(v, label="Owner", placeholder="Anyone", options=fn() {
+      let _ = desktop_ui::Select(v, label=fn() { "Owner" }, placeholder=fn() { "Anyone" }, options=fn() {
         [desktop_ui::SelectOption::new("ada", "Ada Park"), desktop_ui::SelectOption::new("lin", "Lin Wu")]
       }, value=fn() { owner.get() }, on_change=fn(id) { owner.set(Some(id)) })
     })
@@ -367,6 +371,9 @@ What the library does for you, and what you must not undo:
 - Hosts. A `Dialog`, `AlertDialog`, `Sheet`, `Drawer`, `MorphTray` or `ShareDialog` is put once and opened through its
   host from any handler, a menu's row included. It draws in a layer of the window's root, so where you put it does
   not matter and nothing that clips its parent cuts it.
+- A short window. What a panel holds between its title and its answers scrolls where the window is too short for it; the
+  title and the answers stay where they are, and a control the keys reach comes into sight. Put no scroll of your own
+  round a panel's body.
 - Stacking. A menu, a dropdown and the modal layers draw over the whole window. Floating cards (`Popover`,
   `HoverCard`, `Tooltip`, a reaction picker) are drawn in the order they are made; where a hover card must stay under
   a menu, give each kind a `FloatLayer` (`FloatLayerHost(page, layer~)`, the lower first) and pass it as `layer=`.
@@ -374,7 +381,10 @@ What the library does for you, and what you must not undo:
   keys are back on the select; Escape again closes the sheet and the keys are back on the button that opened it
   (held by the test in §7).
 - Focus goes into a modal as it opens (its first control: a sheet's ×; an alert's Cancel) and is kept in it; nothing
-  under it takes a press, a key or the focus. As it closes the keys go back to what had them.
+  under it takes a press, a key or the focus. A popover, a palette and a menu take it as they open too (a hover card, a
+  tip and a navigation menu do not: ↓ goes into its panel). On the first frame any of them closes the focus is back on
+  what opened it, or on what had it before where code did; its ring shows only where the keys were used last. Never call
+  `ask_focus` for it, nor remember who had it.
 - From the first frame of its way out an overlay takes no press: a press on what is under the fading card reaches it.
 - `AlertDialog` starts on Cancel, so Return or Space cancels, never destroys. Name the act in the button ("Delete
   project"), never "OK" or "Yes". Prefer doing a reversible act at once and offering Undo in a toast.
@@ -436,23 +446,23 @@ pub fn InvoicesPage(parent : view::View, rows~ : Array[Invoice], weekly~ : () ->
     let _ = page.gap(gap(desktop_tokens::sp_16))
     let _ = page.box(fn(cards : view::View) -> Unit {
       let _ = cards.row(view::Live::Is(true)).gap(gap(desktop_tokens::sp_12))
-      let _ = desktop_ui::MetricCard(cards, label="Billed", value=total, trend=weekly, format=money, change=fn() { 0.124 }, caption="vs last week")
-      let _ = desktop_ui::StatCard(cards, label="Open invoices", value=fn() { rows.length().to_double() }, glyph="file-text")
+      let _ = desktop_ui::MetricCard(cards, label=fn() { "Billed" }, value=total, trend=weekly, format=money, change=fn() { 0.124 }, caption=fn() { "vs last week" })
+      let _ = desktop_ui::StatCard(cards, label=fn() { "Open invoices" }, value=fn() { rows.length().to_double() }, glyph="file-text")
     })
-    let _ = desktop_ui::ChartContainer(page, title="Billed by week", description="Last eight weeks", children=fn(body) {
-      let _ = desktop_ui::BarChart(body, data=fn() { [desktop_ui::chart_data("billed", weekly(), label="Billed")] }, categories=["W1", "W2", "W3", "W4", "W5", "W6", "W7", "W8"], format=money)
+    let _ = desktop_ui::ChartContainer(page, title=fn() { "Billed by week" }, description=fn() { "Last eight weeks" }, children=fn(body) {
+      let _ = desktop_ui::BarChart(body, data=fn() { [desktop_ui::chart_data("billed", weekly(), label="Billed")] }, categories=fn() { ["W1", "W2", "W3", "W4", "W5", "W6", "W7", "W8"] }, format=money)
     })
     let _ = desktop_ui::DataTable(
       page,
-      label="Invoices",
-      columns~,
+      label=fn() { "Invoices" },
+      columns=fn() { columns },
       count=fn() { rows.length() },
       row_id=fn(i) { rows[i].id },
       selected=fn() { chosen.get() },
       on_select=fn(ids) { chosen.set(ids) },
-      actions=[desktop_ui::DataTableAction::new("download", "Download", on_press=fn(_i) { () })],
+      actions=[desktop_ui::DataTableAction::new("download", fn() { "Download" }, on_press=fn(_i) { () })],
       page_size=20,
-      placeholder="Filter invoices",
+      placeholder=fn() { "Filter invoices" },
     )
   })
 }
@@ -563,12 +573,12 @@ pub fn AgentChat(
         on_send(words)
         scroller.to_end()
       },
-      modes~,
+      modes=fn() { modes },
       mode=fn() { mode.get() },
       on_mode=fn(i) { mode.set(i) },
       running~,
       on_stop~,
-      placeholder="Ask the agent",
+      placeholder=fn() { "Ask the agent" },
     )
   })
 }
@@ -613,8 +623,8 @@ pub fn RenameCard(parent : view::View, on_rename~ : (String) -> Unit) -> view::V
   let error = fn() -> Option[String] { if now.get() == "" { Some("Enter a name.") } else { None } }
   <desktop_ui::Card in={parent} style={.CardRaised}>
     <desktop_ui::CardHeader title=>{ "Rename project" } description=>{ "Links to it keep working." } />
-    <desktop_ui::Field label="Name" required field={name} error={error}>
-      <desktop_ui::Input field={name} label="Name" size={desktop_tokens::FieldSize::S} on_change={fn(s : String) { now.set(s) }} invalid=>{ error() is Some(_) } />
+    <desktop_ui::Field label=>{ "Name" } required field={name} error={error}>
+      <desktop_ui::Input field={name} label=>{ "Name" } size={desktop_tokens::FieldSize::S} on_change={fn(s : String) { now.set(s) }} invalid=>{ error() is Some(_) } />
     </desktop_ui::Field>
     <desktop_ui::CardFooter>
       <desktop_ui::Button label=>{ "Cancel" } on_press=>{ () } kind={.Outline} />
@@ -630,7 +640,7 @@ pub fn RenameCard(parent : view::View, on_rename~ : (String) -> Unit) -> view::V
 | `label=fn() { "Save" }` (a closure the component follows) | `label=>{ "Save" }` |
 | `on_press=fn() { … }` | `on_press=>{ … }` |
 | `on_change=fn(s) { … }` (a closure with arguments), a closure held in a name | `on_change={fn(s : String) { … }}`, `error={error}` |
-| `title="Name"`, `required=true` | `label="Name"`, a bare `required` |
+| `icon="save"`, `required=true` | `icon="save"`, a bare `required` |
 | `kind=desktop_ui::ButtonKind::Outline` | `kind={.Outline}` |
 | `children=fn(c) { … }` | nested tags |
 
@@ -720,7 +730,7 @@ test "overlays: Escape closes the innermost first and the keys go back to what o
 | `assert_desktop_native(t)` | a vertical scroll inside another, glass nobody asked for, a pointer target under 24pt, words under 11pt, words crowding a corner, a cut shadow, a transparent control that still takes the click |
 | `assert_aligned(t)` | a double indent, a corner that is not concentric with its holder's, content off its control's middle, a glyph not where its `optical=` decision puts it in its disc (an `Auto` one short of or past its strength's share, any perceptual centre pushed past the middle: `optical-overcomp`), an asymmetric glyph+words capsule whose glyph side was left equal to its words side instead of tightened to `capsule_glyph_ink` (`optical weight`), a rounded ground sliced by a flatter clip, a rule off its row's words. Insets and corners are measured in the look's own style (`Theme::gap`, `Theme::corner`), and a flat or hard-lifted menu still counts as floating |
 | `assert_hover_hygiene(t)` | a faded-out control that still catches clicks, a hand pointer on what takes no press, a hover over a static region that lays anything out |
-| `assert_focus_ring(t)`, `assert_tab_focus_ring(t)` | a control with the keyboard's focus and no visible concentric ring (at least `focus_w_least` 1.5pt, half opaque, 3:1 on its look's canvas), or a stray ring after a pointer press |
+| `assert_focus_ring(t)`, `assert_tab_focus_ring(t)` | a control with the keyboard's focus and no visible concentric ring (at least `focus_w_least` 1.5pt, half opaque, Lc 30 on its look's canvas), a ring cut by what clips round it, or a stray ring after a pointer press |
 | `assert_idle_quiet(t)` | anything drawn at rest over 2 s (but the system's text caret blinking where the keys are in a field: `caret_blink_frames`) |
 | `assert_240hz_budget(t, during=…)`, `assert_motion_composited` | a motion frame that lays anything out, or no motion at all (`MOTION.md` §13) |
 

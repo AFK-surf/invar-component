@@ -48,11 +48,10 @@ pub struct AttachHost {
   front : signals::Signal[Bool]
   // (the card as drawn in the window, for tests and what moves with it)
   seen : signals::Ref[(Double, Double, Double, Double)]
-  // (the photographs' tiles as they are made, their thumbnails in the composer's head where laid out, the thumbnail
-  // strip's visible viewport rect, and the photographs flying from the one to the other)
+  // (the photographs' tiles as they are made, where their thumbnails stand in the composer's head, and the photographs
+  // flying from the one to the other)
   tiles : signals::Ref[Array[(String, view::View)]]
-  slots : signals::Ref[Array[(String, (Double, Double, Double, Double))]]
-  strip : signals::Ref[Option[(Double, Double, Double, Double)]]
+  seats : signals::Signal[Option[AttachSeats]]
   flights : signals::Ref[Array[AttachFlight]]
   flight_keys : signals::Signal[Array[String]]
   // (the photographs on their way, each told to the one tile and the one thumbnail that ask after it alone)
@@ -88,8 +87,7 @@ pub fn AttachHost::new() -> AttachHost {
     front: signals::signal(false),
     seen: ui::ref_new((0.0, 0.0, 0.0, 0.0)),
     tiles: ui::ref_new([]),
-    slots: ui::ref_new([]),
-    strip: ui::ref_new(None),
+    seats: signals::signal_by(None, same=fn(_a, _b) { false }),
     flights: ui::ref_new([]),
     flight_keys: signals::signal([]),
     flying_ids: signals::keyed(),
@@ -141,24 +139,17 @@ pub fn AttachHost::flight_of(self : AttachHost, id : String) -> Option[((Double,
   None
 }
 
-///| The thumbnail of `id` laid out at `r` in the window (`None`: gone; cancels any active flight for `id`).
-pub fn AttachHost::place_slot(self : AttachHost, id : String, r : Option[(Double, Double, Double, Double)]) -> Unit {
-  let next : Array[(String, (Double, Double, Double, Double))] = []
-  for kv in self.slots.v {
-    if kv.0 != id {
-      next.push(kv)
-    }
-  }
-  match r {
-    Some(x) => next.push((id, x))
-    None => self.cancel(id)
-  }
-  self.slots.v = next
+///| Where the photographs attached stand, as their strip says (`AttachedThumbs(seats=)`; `None`: it is gone).
+pub fn AttachHost::seated_in(self : AttachHost, seats : Option[AttachSeats]) -> Unit {
+  self.seats.set(seats)
 }
 
-///| The horizontal thumbnail strip's visible viewport rect in the window (`None`: unmounted).
-pub fn AttachHost::place_strip(self : AttachHost, r : Option[(Double, Double, Double, Double)]) -> Unit {
-  self.strip.v = r
+///| The part of the window their strip shows them in.
+fn AttachHost::strip(self : AttachHost) -> Option[(Double, Double, Double, Double)] {
+  match self.seats.untracked() {
+    Some(s) => s.shown_in()
+    None => None
+  }
 }
 
 ///| Cancel any active flight for photograph `id` so `flying(id)` never remains stuck when removed mid-flight.
@@ -185,14 +176,12 @@ pub fn AttachHost::cancel_all(self : AttachHost) -> Unit {
   })
 }
 
-///| Where the thumbnail of `id` is laid out in the window.
+///| Where the thumbnail of `id` stands in the window now, in sight or not (`None`: not attached).
 pub fn AttachHost::slot_of(self : AttachHost, id : String) -> Option[(Double, Double, Double, Double)] {
-  for kv in self.slots.v {
-    if kv.0 == id {
-      return Some(kv.1)
-    }
+  match self.seats.untracked() {
+    Some(s) => s.seat_of(id)
+    None => None
   }
-  None
 }
 
 ///| The tile of `id` made as `v` (the one made last kept).
@@ -226,6 +215,11 @@ pub fn AttachHost::open(self : AttachHost) -> Unit {
   self.chosen.set([])
   self.up.set(true)
   self.on.set(Some(AttachMenu))
+}
+
+///| Open the menu, or close it into the `+` where it is up already: what the `+` does.
+pub fn AttachHost::toggle(self : AttachHost) -> Unit {
+  if self.on.untracked() is Some(_) { self.close(attached=false) } else { self.open() }
 }
 
 ///| Go on to `step`.
@@ -282,28 +276,14 @@ pub fn AttachHost::drawn(self : AttachHost) -> (Double, Double, Double, Double) 
   self.seen.v
 }
 
-///| What the flow's menu says, in one language.
-pub struct AttachWords {
-  camera : String
-  photos : String
-  files : String
-  plugins : String
-  said : String
-}
-
-///|
-pub fn AttachWords::en() -> AttachWords {
-  AttachWords::{ camera: "Camera", photos: "Photos", files: "Files", plugins: "Plugins", said: "Attach" }
-}
-
-///|
-pub fn AttachWords::zh() -> AttachWords {
-  AttachWords::{ camera: "相机", photos: "照片", files: "文件", plugins: "插件", said: "添加" }
+///| How tall a row of the menu is: `attach_row_h`, more where words made larger do not fit in it.
+fn composer_attach_flow_row_h() -> Double {
+  mobile_tokens::attach_row_h.max(mobile_tokens::TextStyle::Body.line() * mobile_tokens::type_scale() + 2.0 * mobile_tokens::menu_row_pad)
 }
 
 ///| How tall the menu is: its rows and its padding.
 fn composer_attach_flow_menu_h() -> Double {
-  4.0 * mobile_tokens::attach_row_h + 2.0 * mobile_tokens::attach_menu_pad
+  4.0 * composer_attach_flow_row_h() + 2.0 * mobile_tokens::attach_menu_pad
 }
 
 ///| The flow of `host` over all of `parent`, growing out of and landing in what `anchors` says. `photos` are the
@@ -315,25 +295,19 @@ pub fn ComposerAttachFlow(
   parent : view::View,
   host~ : AttachHost,
   anchors~ : ComposerAnchors,
-  photos~ : Array[AttachPhoto],
+  photos~ : () -> Array[AttachPhoto],
   on_attach~ : (Array[AttachPhoto]) -> Unit,
   on_take~ : () -> AttachPhoto,
   on_files~ : () -> Unit,
   on_plugins~ : () -> Unit,
   on_all~ : () -> Unit,
-  words~ : AttachWords = AttachWords::en(),
-  grid_words~ : PhotoGridWords = PhotoGridWords::en(),
+  words~ : () -> AttachWords = fn() { words_here(parent).attach },
+  grid_words~ : () -> PhotoGridWords = fn() { words_here(parent).photo_grid },
   viewfinder? : (view::View) -> Unit,
 ) -> view::View {
   parent.box(fn(layer : view::View) -> Unit {
     let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
-    let laid : signals::Signal[(Double, Double, Double, Double)] = signals::signal(base_overlay_room(layer))
-    let stop = layer.on_layout(fn(x : Double, y : Double, w : Double, h : Double) {
-      if w > 0.0 && h > 0.0 && laid.untracked() != (x, y, w, h) {
-        laid.set((x, y, w, h))
-      }
-    })
-    let _ = layer.owns(stop)
+    let laid = base_overlay_laid(layer)
     let attach = fn(got : Array[AttachPhoto]) {
       if got.length() > 0 {
         on_attach(got)
@@ -359,6 +333,21 @@ pub fn ComposerAttachFlow(
         }
       })
     })
+    // (one attached no more, however it was taken away: what flies to it let go of)
+    let had : signals::Ref[Array[String]] = ui::ref_new([])
+    layer.reacts(fn() {
+      match host.seats.get() {
+        Some(s) => s.order.get().keys()
+        None => []
+      }
+    }, fn(now : Array[String]) {
+      for f in host.flights.v {
+        if had.v.contains(f.photo.id) && !now.contains(f.photo.id) {
+          host.cancel(f.photo.id)
+        }
+      }
+      had.v = now
+    })
     let _ = layer.owns(fn() { host.cancel_all() })
   })
 }
@@ -369,7 +358,7 @@ fn composer_attach_flow_fly(
   layer : view::View,
   host : AttachHost,
   anchors : ComposerAnchors,
-  laid : signals::Signal[(Double, Double, Double, Double)],
+  laid : () -> (Double, Double, Double, Double),
   got : Array[AttachPhoto],
 ) -> Unit {
   signals::batch(fn() { composer_attach_flow_fly_in(layer, host, anchors, laid, got) })
@@ -380,7 +369,7 @@ fn composer_attach_flow_fly_in(
   layer : view::View,
   host : AttachHost,
   anchors : ComposerAnchors,
-  laid : signals::Signal[(Double, Double, Double, Double)],
+  laid : () -> (Double, Double, Double, Double),
   got : Array[AttachPhoto],
 ) -> Unit {
   // Cancel any stale active flight for an id being re-added.
@@ -398,8 +387,8 @@ fn composer_attach_flow_fly_in(
     let (cx, cy, cw, ch) = if seen_w > 0.0 && seen_h > 0.0 {
       (seen_x, seen_y, seen_w, seen_h)
     } else {
-      let (lx, ly, lw, lh) = signals::untracked(fn() { laid.get() })
-      let (el, et, er, eb, _) = attach_flow_edges(Some(AttachPhotos), false, lw, lh, (0.0, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0), mobile_tokens::safe_top(layer), mobile_tokens::safe_bottom(layer))
+      let (lx, ly, lw, lh) = signals::untracked(laid)
+      let (el, et, er, eb, _) = attach_flow_edges(Some(AttachPhotos), false, lw, lh, (0.0, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0), mobile_tokens::safe_top(layer), mobile_tokens::safe_bottom(layer), composer_attach_flow_menu_h())
       (lx + el, ly + et, lw - el - er, lh - et - eb)
     }
     let d = mobile_tokens::attached_thumb
@@ -409,7 +398,10 @@ fn composer_attach_flow_fly_in(
     let min_x = cx + inset
     let max_x = if cx + cw - inset - edge_s > min_x { cx + cw - inset - edge_s } else { min_x }
     let clamp_x = fn(v : Double) { if v < min_x { min_x } else if v > max_x { max_x } else { v } }
-    let prev = host.slots.v.length()
+    let prev = match host.seats.untracked() {
+      Some(s) => s.count()
+      None => 0
+    }
     let mut new_count = 0
     for p in got {
       if host.slot_of(p.id) is None {
@@ -439,7 +431,7 @@ fn composer_attach_flow_fly_in(
         None => ((cx + (cw - edge_s) / 2.0, cy + ch - inset - edge_s, edge_s, edge_s), true)
       }
       // Estimate frame-0 landing point so the photograph starts moving toward the composer immediately with zero pause.
-      let est = match host.strip.v {
+      let est = match host.strip() {
         Some((sx, sy, sw, _)) if sw > 0.0 => {
           let scroll_x = if prev > 0 && total_w > sw { total_w - sw } else { 0.0 }
           (sx + (prev + new_idx).to_double() * (d + gap) - scroll_x, sy)
@@ -500,7 +492,7 @@ fn composer_attach_flow_fly_in(
 
 ///| Horizontal visible bounds `(left, right)` of the composer's thumbnail strip in the window.
 fn composer_attach_flow_strip_bounds(host : AttachHost, anchors : ComposerAnchors) -> Option[(Double, Double)] {
-  match host.strip.v {
+  match host.strip() {
     Some((sx, _, sw, _)) if sw > 0.0 => Some((sx, sx + sw))
     _ => {
       let (cx, _, cw, _) = signals::untracked(fn() { anchors.card_at.get() })
@@ -543,7 +535,7 @@ fn composer_attach_flow_dest(host : AttachHost, anchors : ComposerAnchors, f : A
       Some((x, y)) => clamp_strip(x, y)
       None => {
         let inset = mobile_tokens::addon_inset
-        match host.strip.v {
+        match host.strip() {
           Some((sx, _sy, sw, _sh)) if sw > 0.0 => {
             let max_x = if sx + sw - d > sx { sx + sw - d } else { sx }
             let tx = if f.est.0 < sx { sx } else if f.est.0 > max_x { max_x } else { f.est.0 }
@@ -575,7 +567,7 @@ fn composer_attach_flow_flyer(
   n : view::View,
   host : AttachHost,
   anchors : ComposerAnchors,
-  laid : signals::Signal[(Double, Double, Double, Double)],
+  laid : () -> (Double, Double, Double, Double),
   f : AttachFlight,
 ) -> Unit {
   let d = mobile_tokens::attached_thumb
@@ -586,7 +578,7 @@ fn composer_attach_flow_flyer(
   let clamp01 = fn(v : Double) { if v < 0.0 { 0.0 } else if v > 1.0 { 1.0 } else { v } }
   let fade = mobile_tokens::attach_fly_fade_share
   let alpha_now = fn(kc : Double, to_edge : Bool) -> Double {
-    if to_edge && host.strip.v is Some(_) {
+    if to_edge && host.strip() is Some(_) {
       if f.from_edge {
         return 0.0
       }
@@ -670,7 +662,7 @@ fn composer_attach_flow_flyer(
     let k = f.way.value_at(t)
     let kc = clamp01(k)
     let (tx, ty_base, _) = composer_attach_flow_dest(host, anchors, f)
-    let (lx, ly, _, _) = signals::untracked(fn() { laid.get() })
+    let (lx, ly, _, _) = signals::untracked(laid)
     let x = sx + (tx - sx) * k
     let y = sy + (ty_base - sy) * k + anchors.head_off_at(t) * kc * kc * kc
     let sc = scale_of(k)
@@ -699,7 +691,8 @@ fn composer_attach_flow_land(n : view::View, host : AttachHost, f : AttachFlight
 }
 
 ///| Where `step` puts the card in a room `w` by `h` (its edges in from the room's left, top, right and foot, and its
-///| corners), the `+` at `add` and the composer's card at `card` (in the room), the room's safe top and foot.
+///| corners), the `+` at `add` and the composer's card at `card` (in the room), the room's safe top and foot,
+///| the menu `mh` tall.
 pub fn attach_flow_edges(
   step : Option[AttachStep],
   landing : Bool,
@@ -709,6 +702,7 @@ pub fn attach_flow_edges(
   card : (Double, Double, Double, Double),
   safe_top : Double,
   safe_foot : Double,
+  mh : Double,
 ) -> (Double, Double, Double, Double, Double) {
   let at = fn(r : (Double, Double, Double, Double), c : Double) {
     let (x, y, rw, rh) = r
@@ -718,7 +712,6 @@ pub fn attach_flow_edges(
     None => if landing { at(card, mobile_tokens::r_l) } else { at(add, add.2 / 2.0) }
     Some(AttachMenu) => {
       let (ax, ay, _, ah) = add
-      let mh = composer_attach_flow_menu_h()
       // (its own width, from the `+` on, kept inside the room: a wide window's `+` far in never narrows it)
       let inset = mobile_tokens::sheet_inset
       let most_w = w - 2.0 * inset
@@ -745,21 +738,21 @@ fn composer_attach_flow_up(
   s : view::View,
   host : AttachHost,
   anchors : ComposerAnchors,
-  laid : signals::Signal[(Double, Double, Double, Double)],
-  photos : Array[AttachPhoto],
+  laid : () -> (Double, Double, Double, Double),
+  photos : () -> Array[AttachPhoto],
   attach : (Array[AttachPhoto]) -> Unit,
   add : (Array[AttachPhoto]) -> Unit,
   on_take : () -> AttachPhoto,
   on_files : () -> Unit,
   on_plugins : () -> Unit,
   on_all : () -> Unit,
-  words : AttachWords,
-  grid_words : PhotoGridWords,
+  words : () -> AttachWords,
+  grid_words : () -> PhotoGridWords,
   viewfinder : Option[(view::View) -> Unit],
 ) -> Unit {
   let faded = signals::untracked(ui::reduced_motion)
   let room = fn() -> (Double, Double, Double, Double) {
-    let r = laid.get()
+    let r = laid()
     if r.2 > 0.0 && r.3 > 0.0 { r } else { base_overlay_room_live(s) }
   }
   // (the `+` and the composer's card in the room, as they are now)
@@ -774,7 +767,7 @@ fn composer_attach_flow_up(
   // (the card's edges and corners, each a way in points; made where the `+` is)
   let start = signals::untracked(fn() {
     let (_, _, w, h) = room()
-    attach_flow_edges(None, false, w, h, in_room(anchors.add_rect()), (0.0, 0.0, 0.0, 0.0), 0.0, 0.0)
+    attach_flow_edges(None, false, w, h, in_room(anchors.add_rect()), (0.0, 0.0, 0.0, 0.0), 0.0, 0.0, 0.0)
   })
   let el = motion::NodeWay::new(start.0)
   let et = motion::NodeWay::new(start.1)
@@ -802,7 +795,7 @@ fn composer_attach_flow_up(
     }
     let add = in_room(anchors.add_rect())
     let card = in_room(Some(anchors.card_at.get()))
-    attach_flow_edges(step, host.landing.v, w, h, add, card, mobile_tokens::safe_top(s), mobile_tokens::safe_bottom(s))
+    attach_flow_edges(step, host.landing.v, w, h, add, card, mobile_tokens::safe_top(s), mobile_tokens::safe_bottom(s), composer_attach_flow_menu_h())
   }
   let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
   let cancel = fn() {
@@ -899,7 +892,11 @@ fn composer_attach_flow_up(
     }
   })
   let active = fn() { host.on.get() is Some(_) }
-  let _ = base_overlay_modal(s.over(view::Live::Is(true)).takes_back(fn() { host.back() }), active, on_dismiss=fn() { host.back() })
+  // (whichever card has the focus as it closes, back to the `+`)
+  if anchors.add.v is Some(plus) {
+    let _ = s.opened_by(view::Opener::ByNode(pressable_target(plus).id()))
+  }
+  let _ = base_overlay_modal(s.over(view::Live::Is(true)).takes_back(fn() { host.back() }), active, focus=OverlayFocus::Keeps, on_dismiss=fn() { host.back() })
   let _ = Scrim(s, on_dismiss=fn() { host.close(attached=false) }, shown_at=fn(t : Double) { shown.value_at(t) }, moving_at=fn(t : Double) { shown.goes_at(t) })
   let shape = fn(v : view::View) -> view::GroundShape {
     let l = el.shown(v)
@@ -929,7 +926,7 @@ fn composer_attach_flow_up(
   })
   // (what each step holds, cut to the card)
   let _ = s.box(fn(card : view::View) -> Unit {
-    let _ = card
+    let _ = motion_owns(card)
     .over(view::Live::Is(true))
     .points(view::Live::Is(false))
     .clips(view::Live::Is(true))
@@ -1008,7 +1005,7 @@ fn composer_attach_flow_up(
       let size = fn() -> (Double, Double) {
         let (_, _, rw, rh) = room()
         let step = if k == "menu" { AttachMenu } else if k == "camera" { AttachCamera } else { AttachPhotos }
-        let (l, t, r, b, _) = attach_flow_edges(Some(step), false, rw, rh, in_room(anchors.add_rect()), (0.0, 0.0, 0.0, 0.0), mobile_tokens::safe_top(pane), mobile_tokens::safe_bottom(pane))
+        let (l, t, r, b, _) = attach_flow_edges(Some(step), false, rw, rh, in_room(anchors.add_rect()), (0.0, 0.0, 0.0, 0.0), mobile_tokens::safe_top(pane), mobile_tokens::safe_bottom(pane), composer_attach_flow_menu_h())
         (rw - l - r, rh - t - b)
       }
       let _ = pane
@@ -1021,10 +1018,12 @@ fn composer_attach_flow_up(
       let _ = mobile_tokens::moved_by_way(pane, el, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
         (el.value_at(t), et.value_at(t))
       }, also=[et])
+      // (the focus along with the card, and back to the menu as it goes)
+      base_overlay_focus(pane, if k == "menu" { OverlayFocus::This(pane) } else { OverlayFocus::First(pane) }, live)
       match k {
-        "menu" => composer_attach_flow_menu(pane, host, on_files, on_plugins, words)
+        "menu" => composer_attach_flow_menu(pane, host, live, on_files, on_plugins, words)
         "camera" => {
-          let _ = InlineCameraCard(pane, on_back=fn() { host.back() }, on_take=fn() { attach([on_take()]) }, flash=host.flash, front=host.front, label=words.camera, viewfinder?=viewfinder)
+          let _ = InlineCameraCard(pane, on_back=fn() { host.back() }, on_take=fn() { attach([on_take()]) }, flash=host.flash, front=host.front, label=fn() { words().camera }, viewfinder?=viewfinder)
         }
         _ => {
           let _ = InlinePhotoGrid(pane, photos~, chosen=host.chosen, on_back=fn() { host.back() }, on_add=add, on_all~, words=grid_words, away=fn(id) { host.flying(id) }, tiles=fn(id, v) { host.tile_made(id, v) })
@@ -1034,14 +1033,17 @@ fn composer_attach_flow_up(
   })
 }
 
-///| The menu: a row each for the camera, the photographs, files and plugins.
-fn composer_attach_flow_menu(pane : view::View, host : AttachHost, on_files : () -> Unit, on_plugins : () -> Unit, words : AttachWords) -> Unit {
-  let _ = pane.padding(view::Live::Is((0.0, mobile_tokens::attach_menu_pad, 0.0, mobile_tokens::attach_menu_pad))).says(view::Live::Is(Some(view::said(view::Role::Menu, label=words.said))))
-  let row = fn(icon : String, label : String, go : () -> Unit) {
-    let _ = Pressable(pane, label=fn() { label }, on_press=go, role=view::Role::MenuItem, feel=PressFeel::RowWash, children=fn(b : view::View) -> Unit {
+///| The menu: a row each for the camera, the photographs, files and plugins. Its rows look their own way (edge to edge,
+///| their glyph in a grey disc, taller than any other menu's); their keys, focus and what is read out are any menu's.
+fn composer_attach_flow_menu(pane : view::View, host : AttachHost, live : () -> Bool, on_files : () -> Unit, on_plugins : () -> Unit, words : () -> AttachWords) -> Unit {
+  let _ = pane.padding(view::Live::Is((0.0, mobile_tokens::attach_menu_pad, 0.0, mobile_tokens::attach_menu_pad)))
+  let _ = menu_keys(pane, label=fn() { words().said }, off=fn() { !live() })
+  let row = fn(icon : String, label : () -> String, go : () -> Unit) {
+    let _ = Pressable(pane, label~, on_press=go, role=view::Role::MenuItem, feel=PressFeel::RowWash, children=fn(b : view::View) -> Unit {
+      menu_item(b, label, go)
       let _ = b
       .row(view::Live::Is(true))
-      .height(view::Live::Is(Some(mobile_tokens::attach_row_h)))
+      .height(view::Live::By(fn() { Some(composer_attach_flow_row_h()) }))
       .lines_up(view::Live::Is(Some(view::Along::Middle)))
       .gap(view::Live::Is(mobile_tokens::sp_12))
       .padding(view::Live::Is((mobile_tokens::sp_12, 0.0, mobile_tokens::sp_12, 0.0)))
@@ -1049,16 +1051,16 @@ fn composer_attach_flow_menu(pane : view::View, host : AttachHost, on_files : ()
         let _ = d.fixed(mobile_tokens::attach_icon_d, mobile_tokens::attach_icon_d).center()
         let _ = Glyph(d, name=icon, size=mobile_tokens::attach_icon_glyph, optical=true)
       })
-      let _ = Label(b, text=fn() { label }, lines=Lines::One)
+      let _ = Label(b, text=label, lines=Lines::One)
     })
   }
-  row("camera", words.camera, fn() { host.go(AttachCamera) })
-  row("image", words.photos, fn() { host.go(AttachPhotos) })
-  row("paperclip", words.files, fn() {
+  row("camera", fn() { words().camera }, fn() { host.go(AttachCamera) })
+  row("image", fn() { words().photos }, fn() { host.go(AttachPhotos) })
+  row("paperclip", fn() { words().files }, fn() {
     host.close(attached=false)
     on_files()
   })
-  row("at-sign", words.plugins, fn() {
+  row("at-sign", fn() { words().plugins }, fn() {
     host.close(attached=false)
     on_plugins()
   })

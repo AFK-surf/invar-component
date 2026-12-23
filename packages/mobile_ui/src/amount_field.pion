@@ -60,19 +60,6 @@ fn amount_fit(
   (steps[steps.length() - 1], false)
 }
 
-///| The style of `amount_steps` the number `words` is drawn in, `width` wide, words `scale` times their size: the
-///| largest its whole width fits in (`amount_slack` kept for the caret), else the last. `measure`: how wide words are at
-///| a size (the host's own shaping).
-pub fn amount_style_for(words : String, width : Double, scale : Double, measure~ : (String, Double) -> Double = amount_field_measure) -> mobile_tokens::TextStyle {
-  let steps = mobile_tokens::amount_steps
-  for s in steps {
-    if measure(words, s.size() * scale) + mobile_tokens::amount_slack <= width {
-      return s
-    }
-  }
-  steps[steps.length() - 1]
-}
-
 ///| How wide `words` are at `size` (the host's shaping, the field's weight).
 fn amount_field_measure(words : String, size : Double) -> Double {
   ui::measure_text_width(words, size)
@@ -82,29 +69,32 @@ fn amount_field_measure(words : String, size : Double) -> Double {
 ///| pressed (a secondary button's feel); pressed, `menu` opens out of it with every unit, the one now ticked.
 fn amount_field_unit(
   row : view::View,
-  units : Array[AmountUnit],
+  units : () -> Array[AmountUnit],
   unit : () -> Int,
   on_unit : (Int) -> Unit,
   menu : MenuHost,
-  label : String,
+  label : () -> String,
   disabled : () -> Bool,
 ) -> Unit {
   let now = fn() {
     let i = unit()
+    let units = units()
     if i >= 0 && i < units.length() { units[i] } else { AmountUnit::new("", name="") }
   }
   let cap_ref : signals::Ref[Option[view::View]] = signals::ref_new(None)
   let _ = Pressable(
     row,
-    label=fn() { label },
+    label=label,
     value=fn() { now().name },
     disabled~,
     on_press=fn() {
-      let i = signals::untracked(unit)
-      let items = []
-      for k in 0..<units.length() {
-        let u = units[k]
-        items.push(MenuItem::new(u.name, on_press=fn() { if k != i { on_unit(k) } }, checked=k == i))
+      let items = fn() {
+        let i = unit()
+        let items = []
+        for k, u in units() {
+          items.push(MenuItem::new(u.name, on_press=fn() { if k != signals::untracked(unit) { on_unit(k) } }, checked=k == i))
+        }
+        items
       }
       match cap_ref.v {
         Some(c) => menu.show(c, items)
@@ -155,14 +145,14 @@ pub fn AmountField(
   parent : view::View,
   field~ : ui::Field,
   title~ : () -> String,
-  units~ : Array[AmountUnit],
+  units~ : () -> Array[AmountUnit],
   unit~ : () -> Int,
   on_unit~ : (Int) -> Unit,
   menu~ : MenuHost,
-  unit_label~ : String = "Unit",
+  unit_label~ : () -> String = fn() { words_here(parent).form.unit },
   rules~ : AmountRules = AmountRules::new(),
   separator~ : String = ".",
-  placeholder~ : String = "0",
+  placeholder~ : () -> String = fn() { "0" },
   note? : () -> String,
   disabled~ : () -> Bool = fn() { false },
   on_change? : (String) -> Unit,
@@ -197,14 +187,14 @@ fn amount_field_in(
   parent : view::View,
   field~ : ui::Field,
   title~ : () -> String,
-  units~ : Array[AmountUnit],
+  units~ : () -> Array[AmountUnit],
   unit~ : () -> Int,
   on_unit~ : (Int) -> Unit,
   menu~ : MenuHost,
-  unit_label~ : String = "Unit",
+  unit_label~ : () -> String = fn() { words_here(parent).form.unit },
   rules~ : AmountRules = AmountRules::new(),
   separator~ : String = ".",
-  placeholder~ : String = "0",
+  placeholder~ : () -> String = fn() { "0" },
   note? : () -> String,
   disabled~ : () -> Bool = fn() { false },
   on_change? : (String) -> Unit,
@@ -214,9 +204,11 @@ fn amount_field_in(
   measure~ : (String, Double) -> Double = amount_field_measure,
 ) -> view::View {
   let able = fn() { !disabled() }
+  let units = follow_once(units)
   // (the rules of the unit it is in: its own places where it says them)
   let rules_now = fn() {
     let i = signals::untracked(unit)
+    let units = signals::untracked(units)
     if i >= 0 && i < units.length() && units[i].places >= 0 {
       AmountRules::new(whole=rules.whole, places=units[i].places)
     } else {
@@ -230,6 +222,7 @@ fn amount_field_in(
   let origin : signals::Ref[Option[(Int, String, Int, String)]] = signals::ref_new(None)
   let choose = fn(k : Int) {
     let i = signals::untracked(unit)
+    let units = signals::untracked(units)
     if !converts || i < 0 || i >= units.length() || k < 0 || k >= units.length() || k == i {
       on_unit(k)
       return
@@ -265,7 +258,7 @@ fn amount_field_in(
     let _ = col.gap(view::Live::Is(mobile_tokens::amount_line_gap)).group_alpha(view::Live::By(fn() {
       if disabled() { mobile_tokens::press_off_alpha } else { 1.0 }
     }))
-    said_group(col, signals::untracked(title))
+    said_group(col, title)
     let _ = Label(col, text=title, style=mobile_tokens::TextStyle::Subheadline, ink=Ink::Secondary, lines=Lines::Max(2))
     let _ = col.box(fn(row : view::View) -> Unit {
       let _ = row.row(view::Live::Is(true)).gap(view::Live::Is(mobile_tokens::amount_gap)).lines_up(view::Live::Is(Some(view::Along::Middle)))
@@ -273,9 +266,11 @@ fn amount_field_in(
         // (the style its words fit whole in at the room's width, and whether on one line, as they and the room and
         // the size of words change: worked out once for each of those, every read of it after that the one kept)
         let kept : signals::Ref[Option[(String, Double, Double, mobile_tokens::TextStyle, Bool)]] = signals::ref_new(None)
+        // (asked of on every read of the look: worked out once a change)
+        let placeholder = held.memo(placeholder)
         let look = fn() {
           let typed = field.text()
-          let w = if typed == "" { placeholder } else { typed }
+          let w = if typed == "" { placeholder() } else { typed }
           let width = room.width()
           let scale = mobile_tokens::type_scale()
           match kept.v {
@@ -290,7 +285,7 @@ fn amount_field_in(
         let f = ui::field(
           held,
           field,
-          placeholder~,
+          placeholder_by=placeholder,
           min_lines=1,
           max_lines=mobile_tokens::amount_lines_most,
           max_lines_by=fn() { if look().1 { 1 } else { mobile_tokens::amount_lines_most } },
@@ -335,7 +330,7 @@ fn amount_field_in(
       amount_field_unit(row, units, unit, choose, menu, unit_label, disabled)
     })
     match note {
-      Some(n) => { let _ = Footnote(col, text=n) }
+      Some(n) => { let _ = stands_while_said(Footnote(col, text=n), n) }
       None => ()
     }
     // (disabled while it has the keyboard: the keyboard goes)

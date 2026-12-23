@@ -121,7 +121,8 @@ fn ai_answer_run(v : view::View) -> Unit {
   .fills_across(view::Live::Is(true))
   .shrink(view::Live::Is(0.0))
   .wraps(view::Live::By(fn() { Some(desktop_tokens::theme(v).gap(desktop_tokens::answer_line_gap)) }))
-  .gap(view::Live::By(fn() { desktop_tokens::theme(v).gap(desktop_tokens::answer_word_gap) }))
+  // (the room between two words is the face's, not the layout's: no style's density spreads or tightens it)
+  .gap(view::Live::Is(desktop_tokens::answer_word_gap))
   .lines_up(view::Live::Is(Some(view::Along::Middle)))
 }
 
@@ -130,15 +131,59 @@ fn ai_answer_word(parent : view::View, word : () -> String) -> view::View {
   Label(parent, text=word, style=desktop_tokens::answer_style, lines=Lines::Clip)
 }
 
+///| The caret after an answer's last word while more comes: it goes along the line as each word pushes it on, on
+///| `m_answer_caret` from where it is drawn, and fades in at the start of a line begun, never swept back across the words.
+///| Drawn only: nothing laid out for it.
+fn ai_answer_caret(c : view::View) -> Unit {
+  let d = desktop_tokens::answer_caret_d
+  // (as tall as a line, so it stands where it will before a word has come)
+  let _ = c
+  .height(view::Live::By(fn() { Some(desktop_tokens::style_line_of(c, desktop_tokens::answer_style)) }))
+  .lies_along(view::Live::Is(view::Lies::Middle))
+  .shrink(view::Live::Is(0.0))
+  let _ = c.box(fn(dot : view::View) -> Unit {
+    let back = motion::NodeWay::new(0.0)
+    let shows = motion::NodeWay::new(1.0)
+    let _ = dot.group_alpha(view::Live::By(fn() { shows.shown(dot) }))
+    let _ = desktop_tokens::moved_by_way(dot, back, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) { (back.value_at(t), 0.0) })
+    // (and which way the words read: turned round it is there at once, never drawn across them)
+    let was : signals::Ref[Option[(Double, Double, Double)]] = ui::ref_new(None)
+    let _ = c.on_layout(fn(x, y, _w, _h) {
+      let way = signals::untracked(fn() { start_side(c) })
+      match was.v {
+        Some((_, _, way0)) if way != way0 => back.put(0.0)
+        Some((x0, y0, _)) if x != x0 || y != y0 => {
+          let t = dot.cause_at()
+          if y != y0 {
+            back.put(0.0)
+            desktop_tokens::put_way_at(shows, dot, 0.0, 1.0, desktop_tokens::m_answer_word_in, t)
+          } else if !signals::untracked(ui::reduced_motion) {
+            desktop_tokens::put_way_at(back, dot, back.value_at(t) + x0 - x, 0.0, desktop_tokens::m_answer_caret, t, reach=1.0, tint=0.0)
+          }
+        }
+        _ => ()
+      }
+      was.v = Some((x, y, way))
+    })
+    let _ = dot.fixed(d, d)
+    let _ = skeleton_mark(dot, radius=desktop_tokens::r_capsule_any, breathe=!signals::untracked(ui::reduced_motion))
+    let _ = dot.owns(fn() {
+      back.stop()
+      shows.stop()
+    })
+  })
+}
+
 ///| An answer's words as they stream in (`text`, followed; growing as each piece comes): each word laid out in a row
 ///| that wraps, a word come after the first drawing fading in where it is laid out on `m_answer_word_in`; while
-///| `streaming` (followed) a caret breathes after the last. At rest (all of it come) nothing is drawn.
+///| `streaming` (followed) a caret breathes after the last, standing a line tall before the first has come, so that one
+///| moves nothing. At rest (all of it come) nothing is drawn.
 #render_thread
-pub fn ResponseStream(parent : view::View, text~ : () -> String, streaming~ : () -> Bool = fn() { false }, label~ : String = "Answer") -> view::View {
+pub fn ResponseStream(parent : view::View, text~ : () -> String, streaming~ : () -> Bool = fn() { false }, label~ : () -> String = fn() { words_here(parent).chat.answer }) -> view::View {
   let first = answer_words(signals::untracked(text)).length()
   parent.box(fn(run : view::View) -> Unit {
     ai_answer_run(run)
-    let _ = run.says(view::Live::By(fn() { Some(view::said(view::Role::Text, label="\{label}: \{text()}")) }))
+    let _ = run.says(view::Live::By(fn() { Some(view::said(view::Role::Text, label="\{label()}: \{text()}")) }))
     // (each word by its place: the last one grows as its piece comes, those before it stay)
     let words = fn() {
       let out : Array[(Int, String)] = []
@@ -158,21 +203,15 @@ pub fn ResponseStream(parent : view::View, text~ : () -> String, streaming~ : ()
         let _ = cell.owns(fn() { way.stop() })
       }
     })
-    run.show(streaming, at_once=true, fn(c : view::View) -> Unit {
-      let d = desktop_tokens::answer_caret_d
-      let _ = c.box(fn(dot : view::View) -> Unit {
-        let _ = dot.fixed(d, d)
-        let _ = skeleton_mark(dot, radius=desktop_tokens::r_capsule_any, breathe=!signals::untracked(ui::reduced_motion))
-      })
-    })
+    run.show(streaming, at_once=true, fn(c : view::View) -> Unit { ai_answer_caret(c) })
   })
 }
 
 ///| A citation's small capsule (`cite_h` tall, at least `cite_w` wide): its number `n` in the second ink on the pill grey (the accent's tint
 ///| and ink while `lit`, followed), said as the source it cites; under the pointer or the keyboard's focus `on_lit` told it (`None` as it is left), pressed `on_press`.
-fn ai_answer_cite(parent : view::View, n : Int, said : String, lit : () -> Bool, on_lit : (Option[Int]) -> Unit, on_press : () -> Unit) -> view::View {
+fn ai_answer_cite(parent : view::View, n : Int, said : () -> String, lit : () -> Bool, on_lit : (Option[Int]) -> Unit, on_press : () -> Unit) -> view::View {
   let h = desktop_tokens::cite_h
-  let b = Pressable(parent, label=fn() { said }, on_press~, feel=PressFeel::None, haptic=Haptic::Tap, hit=h, children=fn(hit : view::View) -> Unit {
+  let b = Pressable(parent, label=said, on_press~, feel=PressFeel::None, haptic=Haptic::Tap, hit=h, children=fn(hit : view::View) -> Unit {
     // (laid out as its square alone, the finger's reach past it pushing nothing: a word's line keeps its height and
     // the citation stands on its word; a number of one figure a square, of more a wider one reaching past above and
     // below)
@@ -213,23 +252,23 @@ fn ai_answer_cite(parent : view::View, n : Int, said : String, lit : () -> Bool,
 ///| its title and its site; the accent's ring faded in while `lit` (followed: it, or one of its citations, under the
 ///| pointer or the keys); under the pointer or the keyboard's focus `on_lit` told it (`None` as it is left), so its
 ///| citations light with it; pressed, `on_press`.
-fn ai_answer_source(parent : view::View, n : Int, src : AnswerSource, lit : () -> Bool, on_lit : (Option[Int]) -> Unit, on_press : () -> Unit) -> view::View {
-  let b = Pressable(parent, label=fn() { "Source \{n}, \{src.title}, \{src.site}" }, on_press~, feel=PressFeel::Face, haptic=Haptic::Tap, children=fn(hit : view::View) -> Unit {
+fn ai_answer_source(parent : view::View, n : Int, src : () -> AnswerSource, lit : () -> Bool, on_lit : (Option[Int]) -> Unit, on_press : () -> Unit) -> view::View {
+  let b = Pressable(parent, label=fn() { (words_here(parent).chat.source)(n, "\{src().title}, \{src().site}") }, on_press~, feel=PressFeel::Face, haptic=Haptic::Tap, children=fn(hit : view::View) -> Unit {
     let _ = hit.shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
     let _ = hit.box(fn(card : view::View) -> Unit {
       let _ = surface(card, SurfaceKind::Well, radius=SurfaceRadius::R(desktop_tokens::source_r))
       pressable_wash(card, by=hit, feel=PressFeel::Wash(SurfaceKind::Well))
       let _ = card
       .row(view::Live::Is(true))
-      .height(view::Live::Is(Some(desktop_tokens::source_h)))
-      .max_width(view::Live::Is(Some(desktop_tokens::source_w)))
+      .height(row_h(card, desktop_tokens::source_h))
+      .max_width(view::Live::By(fn() { Some(desktop_tokens::column_grown(card, desktop_tokens::source_w)) }))
       .shrink(view::Live::Is(1.0))
       .min_width(view::Live::Is(Some(0.0)))
       .lines_up(view::Live::Is(Some(view::Along::Middle)))
       .gap(view::Live::By(fn() { desktop_tokens::theme(card).gap(desktop_tokens::think_gap) }))
-      .padding(view::Live::By(fn() {
+      .padding_logical(view::Live::By(fn() {
         let th = desktop_tokens::theme(card)
-        (th.gap(desktop_tokens::cite_pad), 0.0, th.gap(desktop_tokens::source_pad), 0.0)
+        (0.0, th.gap(desktop_tokens::source_pad), 0.0, th.gap(desktop_tokens::cite_pad))
       }))
       let ring = desktop_tokens::way_on(card, lit, spec=desktop_tokens::m_cite_in, back=desktop_tokens::m_cite_out, tint_by=fn() {
         desktop_tokens::fade_tint(surface_fill_here(card), desktop_tokens::theme(card).accent)
@@ -252,15 +291,15 @@ fn ai_answer_source(parent : view::View, n : Int, src : AnswerSource, lit : () -
           view::Live::Is(true),
         )
       })
-      let _ = Label(card, text=fn() { src.title }, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium, lines=Lines::One)
-      let _ = Label(card, text=fn() { src.site }, style=desktop_tokens::TextStyle::Caption, ink=Ink::Tertiary, lines=Lines::One)
+      let _ = Label(card, text=fn() { src().title }, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium, lines=Lines::One)
+      let _ = Label(card, text=fn() { src().site }, style=desktop_tokens::TextStyle::Caption, ink=Ink::Tertiary, lines=Lines::One).shrink(view::Live::Is(desktop_tokens::cut_first))
     })
   })
   b.reacts(fn() { pressable_hovered(b) || b.focused() }, at_start=false, fn(on : Bool) { on_lit(if on { Some(n) } else { None }) })
   b
 }
 
-///| An answer whose words cite its `sources`: `parts` (followed) its words and citations in their order, each citation
+///| An answer whose words cite its `sources` (followed): `parts` (followed) its words and citations in their order, each citation
 ///| a small numbered capsule hugging the word before it (a stop after it hugging it in turn), under them a compact card
 ///| for each source. A citation or a card under the pointer or the keyboard's focus lights both (`Motion::Micro`, on the
 ///| compositor); pressed, either, `on_source` is told its number.
@@ -268,14 +307,15 @@ fn ai_answer_source(parent : view::View, n : Int, src : AnswerSource, lit : () -
 pub fn CitedAnswer(
   parent : view::View,
   parts~ : () -> Array[AnswerPart],
-  sources~ : Array[AnswerSource],
+  sources~ : () -> Array[AnswerSource],
   on_source~ : (Int) -> Unit = fn(_n) { () },
-  label~ : String = "Answer",
+  label~ : () -> String = fn() { words_here(parent).chat.answer },
 ) -> view::View {
   let lit : signals::Signal[Option[Int]] = signals::signal(None)
+  let all = follow_once(sources)
   let source_of = fn(n : Int) -> AnswerSource {
-    if n >= 1 && n <= sources.length() {
-      sources[n - 1]
+    if n >= 1 && n <= all().length() {
+      all()[n - 1]
     } else {
       AnswerSource::new("", "")
     }
@@ -304,12 +344,11 @@ pub fn CitedAnswer(
             // (a citation `cite_lead` from the word it stands on; what stands on a citation (a stop) hugs it)
             let lead = if i > 0 && p is Cite(_) { desktop_tokens::cite_lead } else { 0.0 }
             let _ = c.box(fn(piece : view::View) -> Unit {
-              let _ = piece.shrink(view::Live::Is(0.0)).margin(view::Live::Is((lead, 0.0, 0.0, 0.0)))
+              let _ = piece.shrink(view::Live::Is(0.0)).margin_logical(view::Live::Is((0.0, 0.0, 0.0, lead)))
               match p {
                 Words(w) => { let _ = ai_answer_word(piece, fn() { w }) }
                 Cite(n) => {
-                  let src = source_of(n)
-                  let _ = ai_answer_cite(piece, n, "Source \{n}, \{src.title}", fn() { lit.get() == Some(n) }, fn(o) {
+                  let _ = ai_answer_cite(piece, n, fn() { (words_here(piece).chat.source)(n, source_of(n).title) }, fn() { lit.get() == Some(n) }, fn(o) {
                     match o {
                       Some(_) => lit.set(o)
                       None => if lit.untracked() == Some(n) { lit.set(None) }
@@ -322,26 +361,24 @@ pub fn CitedAnswer(
         }, at_once=true)
       })
     })
-    if sources.length() > 0 {
-      let _ = col.box(fn(row : view::View) -> Unit {
-        let gap = fn() { desktop_tokens::theme(row).gap(desktop_tokens::source_gap) }
-        let _ = row
-        .row(view::Live::Is(true))
-        .fills_across(view::Live::Is(true))
-        .wraps(view::Live::By(fn() { Some(gap()) }))
-        .gap(view::Live::By(gap))
-        said_group(row, "Sources")
-        for i, src in sources {
-          let n = i + 1
-          let _ = ai_answer_source(row, n, src, fn() { lit.get() == Some(n) }, fn(o) {
-            match o {
-              Some(_) => lit.set(o)
-              None => if lit.untracked() == Some(n) { lit.set(None) }
-            }
-          }, fn() { on_source(n) })
-        }
+    col.show(fn() { all().length() > 0 }, at_once=true, fn(row : view::View) -> Unit {
+      let gap = fn() { desktop_tokens::theme(row).gap(desktop_tokens::source_gap) }
+      let _ = row
+      .row(view::Live::Is(true))
+      .fills_across(view::Live::Is(true))
+      .wraps(view::Live::By(fn() { Some(gap()) }))
+      .gap(view::Live::By(gap))
+      said_group(row, fn() { words_here(row).chat.sources })
+      follow_eq(row, all, fn(i : Int, _s : AnswerSource) -> String { i.to_string() }, fn(slot, src, at) {
+        let n = signals::untracked(at) + 1
+        let _ = ai_answer_source(slot, n, src, fn() { lit.get() == Some(n) }, fn(o) {
+          match o {
+            Some(_) => lit.set(o)
+            None => if lit.untracked() == Some(n) { lit.set(None) }
+          }
+        }, fn() { on_source(n) })
       })
-    }
+    })
   })
 }
 
@@ -349,20 +386,20 @@ pub fn CitedAnswer(
 ///| third ink) breathing softly every `think_breathe_period` down to `think_breathe_low` and back, on the compositor;
 ///| with motion reduced both stand still. It draws while it shows: put it away once the thought is done.
 #render_thread
-pub fn ThinkingLoader(parent : view::View, label~ : String = "Thinking") -> view::View {
+pub fn ThinkingLoader(parent : view::View, label~ : () -> String = fn() { words_here(parent).chat.thinking }) -> view::View {
   parent.box(fn(row : view::View) -> Unit {
     let _ = row
     .row(view::Live::Is(true))
     .shrink(view::Live::Is(0.0))
     .lines_up(view::Live::Is(Some(view::Along::Middle)))
     .gap(view::Live::Is(desktop_tokens::think_gap))
-    .says(view::Live::Is(Some(view::said(view::Role::Text, label~))))
+    .says(view::Live::By(fn() { Some(view::said(view::Role::Text, label=label())) }))
     let still = signals::untracked(ui::reduced_motion)
     let ring = row.box(fn(ring : view::View) -> Unit {
       let _ = spinner(ring, size=desktop_tokens::think_loader_d, ink=Ink::Tertiary)
     })
     let _ = glyph_leads(ring, "circle", desktop_tokens::think_loader_d)
-    let words = Label(row, text=fn() { label }, style=desktop_tokens::think_style, ink=Ink::Tertiary, lines=Lines::One)
+    let words = Label(row, text=label, style=desktop_tokens::think_style, ink=Ink::Tertiary, lines=Lines::One)
     if !still {
       motion::breathe_look(words, period_ms=desktop_tokens::think_breathe_period, low=desktop_tokens::think_breathe_low)
     }
@@ -371,15 +408,15 @@ pub fn ThinkingLoader(parent : view::View, label~ : String = "Thinking") -> view
 
 ///| How an answer's thinking stands: while `thinking` (followed) a spinner and `thinking_label` in the second ink; once
 ///| done a quiet tick and `done_label` given how many seconds it thought (`seconds`, followed, figures of one width) in
-///| the third ink. The two marks turn into each other where they
-///| stand on `Motion::Small` (the compositor), the words set again once.
+///| the third ink. The ring runs out and the tick is written where it stood (`WorkMark`), the words set again once and their
+///| ink turned on `Motion::Small`, all of it on the compositor.
 #render_thread
 pub fn ThinkingState(
   parent : view::View,
   thinking~ : () -> Bool,
   seconds~ : () -> Int = fn() { 0 },
-  thinking_label~ : String = "Thinking",
-  done_label~ : (Int) -> String = fn(s) { "Thought for \{s}s" },
+  thinking_label~ : () -> String = fn() { words_here(parent).chat.thinking },
+  done_label~ : (Int) -> String = fn(s) { (words_here(parent).chat.thought_for)(s) },
 ) -> view::View {
   parent.box(fn(row : view::View) -> Unit {
     let _ = row
@@ -394,7 +431,7 @@ pub fn ThinkingState(
     let mark = WorkMark(row, glyph=fn() { if thinking() { "loader" } else { "check" } }, size=g, ink_by=fn() { if thinking() { ink_on(row, Ink::Secondary) } else { glyph_ink_on(row, Ink::Tertiary) } })
     // (one ring's room for the two of them, so the words stay where they are as the thought is done)
     let _ = glyph_leads(mark, "circle", g)
-    let _ = Label(row, text=fn() { if thinking() { thinking_label } else { done_label(seconds()) } }, style=desktop_tokens::think_style, tabular=true, lines=Lines::One, ink_by=fn() {
+    let _ = Label(row, text=fn() { if thinking() { thinking_label() } else { done_label(seconds()) } }, style=desktop_tokens::think_style, tabular=true, lines=Lines::One, ink_by=fn() {
       desktop_tokens::lerp_color(ink_on(row, Ink::Tertiary), ink_on(row, Ink::Secondary), on.shown(row))
     })
   })
@@ -421,15 +458,10 @@ pub fn ReasoningSummary(
   parent.box(fn(col : view::View) -> Unit {
     let _ = col.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
     // (its steps' cut, its line and everything round it up to the window go for the same cause, each once)
-    reshape_follows(col, open, ai_answer_reason_spec, inside=fn() { col.kids() })
+    reshape_follows(col, base_once_made(col, open), ai_answer_reason_spec, inside=fn() { col.kids() })
     let way = desktop_tokens::way_on(col, open, spec=desktop_tokens::m_reason_open, back=desktop_tokens::m_reason_fold, tint=1.0, reach=desktop_tokens::g_14)
     let _ = col.owns(fn() { way.stop() })
     let head = Pressable(col, label=title, on_press=fn() {
-      // (pressed again on its way: it turns back from where it is drawn)
-      let at = col.cause_at()
-      if way.goes_at(at) {
-        col.note_way_reversed(at)
-      }
       ai_answer_change(on_toggle)
     }, feel=PressFeel::None, haptic=Haptic::Tap, role=view::Role::Button, selected=open, children=fn(hit : view::View) -> Unit {
       pressable_wash(hit, by=hit, feel=PressFeel::RowWash)
@@ -442,13 +474,13 @@ pub fn ReasoningSummary(
         (x, 0.0, x, 0.0)
       }))
       // (its words where the column starts: the wash reaching out past them)
-      .margin(view::Live::By(fn() { (-desktop_tokens::theme(hit).gap(desktop_tokens::reason_head_pad), 0.0, 0.0, 0.0) }))
-      .height(view::Live::Is(Some(desktop_tokens::reason_head_h)))
+      .margin_logical(view::Live::By(fn() { (0.0, 0.0, 0.0, -desktop_tokens::theme(hit).gap(desktop_tokens::reason_head_pad)) }))
+      .height(row_h(hit, desktop_tokens::reason_head_h))
       hit.show(thinking, at_once=true, fn(r : view::View) -> Unit {
         let _ = r.box(fn(ring : view::View) -> Unit {
           let d = desktop_tokens::think_loader_d
-          let _ = spinner(ring, size=d, ink=Ink::Tertiary).margin(view::Live::By(fn() {
-            (0.0, 0.0, desktop_tokens::think_gap - desktop_tokens::reason_chevron_gap - glyph_clear(ring, "circle", d, .Medium).1, 0.0)
+          let _ = spinner(ring, size=d, ink=Ink::Tertiary).margin_logical(view::Live::By(fn() {
+            (0.0, desktop_tokens::think_gap - desktop_tokens::reason_chevron_gap - glyph_clear(ring, "circle", d, .Medium).1, 0.0, 0.0)
           }))
         })
       })
@@ -460,29 +492,31 @@ pub fn ReasoningSummary(
       )
     })
     let _ = head.shrink(view::Live::Is(0.0))
-    // (its steps' cut: as tall as none while folded, its top under the line never moving; what it holds laid out all
-    // along, so opening lays out nothing but the cut's height)
+    // (its steps' cut: as tall as none while folded, its top under the line never moving; what it holds made as it first
+    // opens and laid out from then on, so opened again it lays out nothing but the cut's height)
     let _ = col.box(fn(cut : view::View) -> Unit {
       let _ = reshape_hides(cut, fn() { !open() })
       .fills_across(view::Live::Is(true))
       .in_use(view::Live::By(open))
       .group_alpha(view::Live::By(fn() { way.shown(cut) }))
-      let _ = cut.box(fn(body : view::View) -> Unit {
-        let _ = body
-        .row(view::Live::Is(true))
-        .fills_across(view::Live::Is(true))
-        .shrink(view::Live::Is(0.0))
-        .padding(view::Live::Is((0.0, desktop_tokens::reason_top, 0.0, 0.0)))
-        let _ = body.box(fn(rule : view::View) -> Unit {
-          let _ = surface(rule, SurfaceKind::Well, radius=SurfaceRadius::R(0.0), fill_by=fn() { desktop_tokens::theme(rule).rule })
-          let _ = rule.width(view::Live::Is(Some(desktop_tokens::rule_w))).shrink(view::Live::Is(0.0))
-        })
-        let _ = body.box(fn(list : view::View) -> Unit {
-          let _ = gives_way(list)
-          .padding(view::Live::Is((desktop_tokens::reason_pad, 0.0, 0.0, 0.0)))
-          .gap(view::Live::Is(desktop_tokens::reason_step_gap))
-          list.each(steps, fn(s : String) -> String { s }, at_once=true, fn(r : view::View, s : signals::Signal[String]) -> Unit {
-            let _ = Label(r, text=fn() { s.get() }, style=desktop_tokens::reason_step_style, ink=Ink::Secondary, lines=Lines::Wrap)
+      base_made_once(cut, open, fn(cut : view::View) -> Unit {
+        let _ = cut.box(fn(body : view::View) -> Unit {
+          let _ = body
+          .row(view::Live::Is(true))
+          .fills_across(view::Live::Is(true))
+          .shrink(view::Live::Is(0.0))
+          .padding(view::Live::Is((0.0, desktop_tokens::reason_top, 0.0, 0.0)))
+          let _ = body.box(fn(rule : view::View) -> Unit {
+            let _ = surface(rule, SurfaceKind::Well, radius=SurfaceRadius::R(0.0), fill_by=fn() { desktop_tokens::theme(rule).rule })
+            let _ = rule.width(view::Live::Is(Some(desktop_tokens::rule_w))).shrink(view::Live::Is(0.0))
+          })
+          let _ = body.box(fn(list : view::View) -> Unit {
+            let _ = gives_way(list)
+            .padding_logical(view::Live::Is((0.0, 0.0, 0.0, desktop_tokens::reason_pad)))
+            .gap(view::Live::Is(desktop_tokens::reason_step_gap))
+            list.each(steps, fn(s : String) -> String { s }, at_once=true, fn(r : view::View, s : signals::Signal[String]) -> Unit {
+              let _ = Label(r, text=fn() { s.get() }, style=desktop_tokens::reason_step_style, ink=Ink::Secondary, lines=Lines::Wrap)
+            })
           })
         })
       })
@@ -532,7 +566,7 @@ pub fn AiAnswer(
       let _ = head.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
       let reasons = fn() { reasoning().length() > 0 }
       head.show(reasons, at_once=true, fn(r : view::View) -> Unit {
-        let _ = ReasoningSummary(r, title=fn() { if thinking() { "Thinking" } else { "Thought for \{seconds()}s" } }, steps=reasoning, open=fn() { open.get() }, on_toggle=fn() {
+        let _ = ReasoningSummary(r, title=fn() { if thinking() { words_here(r).chat.thinking } else { (words_here(r).chat.thought_for)(seconds()) } }, steps=reasoning, open=fn() { open.get() }, on_toggle=fn() {
           open.set(!open.untracked())
         }, thinking~)
       })

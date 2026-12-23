@@ -75,6 +75,37 @@ fn align_is_ground(d : view::Drawn) -> Bool {
   d.w > 0.5 && d.h > 0.5 && d.words.length() == 0 && d.image is None && (align_ground_alpha(d) > 0.01 || (d.glass is Some(_) && d.alpha > 0.01))
 }
 
+///| Whether `d` cuts away all it holds: laid out as tall (or as wide) as nothing, and cutting that way (`clips_way`: `0`
+///| all round, `2` across alone, else down alone). One that cuts the other way alone draws what runs on past it.
+fn align_folded(d : view::Drawn) -> Bool {
+  let across = d.clips_way == 0 || d.clips_way == 2
+  let down = d.clips_way != 2
+  d.clips && ((down && d.h <= 0.5) || (across && d.w <= 0.5))
+}
+
+///| `drawn` less what a holder folded to nothing cuts away whole (a view not chosen, laid out as tall as nothing).
+fn align_unfolded(tree : view::Tree, drawn : Array[view::Drawn]) -> Array[view::Drawn] {
+  let folded : Array[view::Drawn] = []
+  let out : Array[view::Drawn] = []
+  // (in drawing order: a holder before what it holds)
+  for d in drawn {
+    let mut cut = false
+    for f in folded {
+      if tree.holds(f.id, d.id) {
+        cut = true
+        break
+      }
+    }
+    if !cut {
+      out.push(d)
+      if align_folded(d) {
+        folded.push(d)
+      }
+    }
+  }
+  out
+}
+
 ///| Whether `d` is a line drawn between things: a ground of a seen fill (not a glass) a pixel or so thin.
 fn align_is_rule(d : view::Drawn) -> Bool {
   align_is_ground(d) && align_ground_alpha(d) > 0.01 && ((d.h <= 1.01 && d.w >= 8.0) || (d.w <= 1.01 && d.h >= 8.0))
@@ -190,7 +221,7 @@ pub fn alignment_faults(t : ui::Tester) -> Array[String] {
     None => return out
   }
   let (sw, sh) = t.size()
-  let drawn = t.drawn()
+  let drawn = align_unfolded(tree, t.drawn())
   let scrollers = align_scrollers(tree, drawn)
   let grounds : Array[view::Drawn] = []
   for d in drawn {
@@ -263,16 +294,34 @@ let align_tag_pad_most : Double = desktop_tokens::sp_12
 ///| How far words may stand past a ground's side and still be inside it: a quarter point.
 let align_ink_room : Double = 0.25
 
+///| Whether `g` is one of a run of grounds side by side that read as one band (the days between a span's two ends): one of
+///| `grounds` of its colour, on its line and as tall, meets it at a side. No words are cut by where two of them meet, and
+///| none of them is a tag.
+fn align_in_band(g : view::Drawn, grounds : Array[view::Drawn]) -> Bool {
+  for o in grounds {
+    if o.id != g.id && o.ground == g.ground && (o.y - g.y).abs() <= align_slack && (o.h - g.h).abs() <= align_slack && o.x <= g.x + g.w + align_slack && o.x + o.w >= g.x - align_slack && (o.x - g.x).abs() > align_slack {
+      return true
+    }
+  }
+  false
+}
+
+///| Whether `d` is a disc standing in the capsule `g` (an avatar in a person's chip): round, less tall than it, wide
+///| enough to be no mark.
+fn align_disc_in(d : view::Drawn, g : view::Drawn) -> Bool {
+  align_is_ground(d) && d.w > 16.0 && (d.w - d.h).abs() <= align_slack && d.h < g.h - align_slack && d.radius >= d.h * 0.5 - align_slack && align_within(d, g, align_slack)
+}
+
 ///| Every run of words standing on a compact coloured ground (`align_compact_w` × `align_compact_h` at most), each
 ///| with that ground: the last ground drawn under its middle before it (whatever holds it: an ancestor, or a sibling
 ///| laid under it), where that one is compact (words on a menu that opens over a field stand on the menu, not on the
-///| field under it).
+///| field under it). Words on one of a band's pieces (`align_in_band`) stand on no ground of their own.
 fn align_words_on_grounds(drawn : Array[view::Drawn]) -> Array[(view::Drawn, view::Drawn)] {
   let out : Array[(view::Drawn, view::Drawn)] = []
   let under : Array[view::Drawn] = []
   for d in drawn {
     if d.words.length() == 0 {
-      if align_is_ground(d) && !align_is_rule(d) && align_ground_alpha(d) > 0.01 {
+      if align_is_ground(d) && !align_is_rule(d) {
         under.push(d)
       }
       continue
@@ -286,7 +335,7 @@ fn align_words_on_grounds(drawn : Array[view::Drawn]) -> Array[(view::Drawn, vie
     while i >= 0 {
       let g = under[i]
       if cx >= g.x && cx <= g.x + g.w && cy >= g.y && cy <= g.y + g.h {
-        if g.w <= align_compact_w && g.h <= align_compact_h && seen_alpha(d) > 0.01 && seen_alpha(g) > 0.01 {
+        if g.w <= align_compact_w && g.h <= align_compact_h && seen_alpha(d) > 0.01 && seen_alpha(g) > 0.01 && !align_in_band(g, under) {
           out.push((d, g))
         }
         break
@@ -509,7 +558,9 @@ fn concentric_faults(
   out
 }
 
-///| Controls whose content stands off their middle: a capsule or a disc up and down, and across where it holds words.
+///| Controls whose content stands off their middle: a capsule or a disc up and down, and across where it holds words. A
+///| capsule with a disc at an end (an avatar in a person's chip) has it concentric there, as far in as from its top; what
+///| is balanced against that is the disc's side, not its words'.
 fn middle_faults(tree : view::Tree, drawn : Array[view::Drawn], grounds : Array[view::Drawn], sw : Double) -> Array[String] {
   let out : Array[String] = []
   let owner = fn(d : view::Drawn) -> Option[view::Drawn] {
@@ -629,6 +680,20 @@ fn middle_faults(tree : view::Tree, drawn : Array[view::Drawn], grounds : Array[
     if n == 0 || many_lines || cut {
       continue
     }
+    // (a disc at one of its ends: concentric in it)
+    let mut disc = false
+    for d in drawn {
+      if d.id != g.id && seen_alpha(d) > 0.01 && tree.holds(g.id, d.id) && align_disc_in(d, g) && (d.x + d.w <= x0 + align_slack || d.x >= x1 - align_slack) {
+        disc = true
+        let top = d.y - g.y
+        let side = if d.x + d.w <= x0 + align_slack { d.x - g.x } else { g.x + g.w - d.x - d.w }
+        if (side - top).abs() > align_mid_slack * 2.0 {
+          out.push(
+            "middle: a disc in \{tree.drawn_name(g.id)}, a capsule at (\{align_tenth(g.x)}, \{align_tenth(g.y)}) \{align_tenth(g.w)}×\{align_tenth(g.h)}, stands \{align_tenth(side)} in from its end and \{align_tenth(top)} from its top: concentric, the same",
+          )
+        }
+      }
+    }
     let up = y0 - g.y
     let down = g.y + g.h - y1
     if (up - down).abs() > align_mid_slack * 2.0 {
@@ -636,7 +701,7 @@ fn middle_faults(tree : view::Tree, drawn : Array[view::Drawn], grounds : Array[
         "middle: what \{tree.drawn_name(g.id)}, a capsule at (\{align_tenth(g.x)}, \{align_tenth(g.y)}) \{align_tenth(g.w)}×\{align_tenth(g.h)}, shows stands \{align_tenth(up)} under its top and \{align_tenth(down)} over its foot",
       )
     }
-    if words && g.w <= sw * 0.5 {
+    if words && !disc && g.w <= sw * 0.5 {
       let l = x0 - g.x
       let r = g.x + g.w - x1
       let glyph_end = (r < l && last_glyph) || (l < r && first_glyph)
@@ -801,7 +866,7 @@ fn rule_faults(
             "rule: the line at (\{align_tenth(d.x)}, \{align_tenth(d.y)}) \{align_tenth(d.w)} long stops \{align_tenth(f.x + f.w - (d.x + d.w))} short of the end of the group at (\{align_tenth(f.x)}, \{align_tenth(f.y)}) \{align_tenth(f.w)} wide it is drawn in",
           )
         } else if !align_floats_in(f, th) && d.x > f.x + align_slack {
-          let mut top = d.y - 2.0 * (desktop_tokens::ctl_xl + desktop_tokens::sp_8)
+          let mut top = d.y - 2.0 * (desktop_tokens::ControlStep::Xl.metrics().h + desktop_tokens::sp_8)
           for o in grounds {
             if o.id != d.id && align_is_rule(o) && o.h <= 1.01 && o.y < d.y - align_slack && o.y > top && o.x < d.x + d.w && o.x + o.w > d.x {
               top = o.y
@@ -1045,7 +1110,7 @@ fn align_shapes_perceptual_center(d : view::Drawn) -> Option[(Double, Double, Do
 }
 
 ///| The largest disc or square a glyph alone is held optically centred in: past a media app's `56pt` play button
-///| (`ctl_3xl`), whose triangle is the one most seen off its middle.
+///| (`mark_56`), whose triangle is the one most seen off its middle.
 let align_optical_most : Double = 64.0
 
 ///| How far past its holder's middle a glyph's perceptual centre may be pushed, in the way its correction goes, before
@@ -1213,25 +1278,33 @@ fn optical_faults(tree : view::Tree, drawn : Array[view::Drawn], grounds : Array
 ///| lines instead of aligned to the middle of the first line (`lines_up_first_line(true)`).
 fn first_line_faults(tree : view::Tree, drawn : Array[view::Drawn]) -> Array[String] {
   let out : Array[String] = []
-  let marks : Array[view::Drawn] = []
-  let multiline : Array[view::Drawn] = []
+  let marks : Array[(Int, view::Drawn)] = []
+  let multiline : Array[(Int, view::Drawn)] = []
+  let floating : Array[view::Drawn] = []
+  let mut idx = 0
   for d in drawn {
+    let i = idx
+    idx = idx + 1
     if d.w <= 0.5 || d.h <= 0.5 || seen_alpha(d) <= 0.01 {
       continue
     }
+    if align_is_ground(d) && !align_is_rule(d) && align_floats_in(d, align_theme_of(tree, d.id)) {
+      floating.push(d)
+    }
     if d.words.length() > 0 {
       if d.h > d.words_look.size * 1.9 {
-        multiline.push(d)
+        multiline.push((i, d))
       }
     } else {
       let is_glyph = d.shapes.length() > 0 || d.lines.length() > 0 || d.picture is Some(_)
       let is_small_box = align_is_ground(d) && !align_is_rule(d) && d.w >= 10.0 && d.w <= 22.0 && d.h >= 10.0 && d.h <= 22.0 && (d.w - d.h).abs() <= 2.0
       if (is_glyph && d.w <= 24.0 && d.h <= 24.0) || is_small_box {
-        marks.push(d)
+        marks.push((i, d))
       }
     }
   }
-  for w in multiline {
+  for wp in multiline {
+    let (i_w, w) = wp
     let line_h = if w.words_look.line > 0.0 { w.words_look.line } else { w.words_look.size * 1.35 }
     let first_mid = w.y + line_h * 0.5
     let block_mid = w.y + w.h * 0.5
@@ -1252,7 +1325,8 @@ fn first_line_faults(tree : view::Tree, drawn : Array[view::Drawn]) -> Array[Str
     if has_above_text {
       continue
     }
-    for m in marks {
+    for mp in marks {
+      let (i_m, m) = mp
       if m.id == w.id || tree.holds(m.id, w.id) || tree.holds(w.id, m.id) {
         continue
       }
@@ -1266,11 +1340,50 @@ fn first_line_faults(tree : view::Tree, drawn : Array[view::Drawn]) -> Array[Str
       let mark_mid = m.y + m.h * 0.5
       let err_first = (mark_mid - first_mid).abs()
       let err_block = (mark_mid - block_mid).abs()
-      if err_first > 4.0 && err_block + 1.0 < err_first {
-        out.push(
-          "first_line: \{tree.drawn_name(m.id)} at (\{align_tenth(m.x)}, \{align_tenth(m.y)}) beside multi-line words at (\{align_tenth(w.x)}, \{align_tenth(w.y)}) \{align_tenth(w.w)}×\{align_tenth(w.h)} sits at y=\{align_tenth(mark_mid)} (near block middle \{align_tenth(block_mid)}) instead of first line \{align_tenth(first_mid)}: use `lines_up_first_line(true)`",
-        )
+      if !(err_first > 4.0 && err_block + 1.0 < err_first) {
+        continue
       }
+      // (skip pairs separated by a floating surface boundary)
+      let mut cross_layer = false
+      for f in floating {
+        if tree.holds(f.id, m.id) != tree.holds(f.id, w.id) {
+          cross_layer = true
+          break
+        }
+      }
+      if cross_layer {
+        continue
+      }
+      // (skip pairs separated by an intervening ground or scrim covering the earlier element's centre)
+      if i_m < i_w {
+        let m_cx = m.x + m.w * 0.5
+        let mut i_g = i_m + 1
+        while i_g < i_w {
+          let g = drawn[i_g]
+          if align_is_ground(g) && !align_is_rule(g) && g.id != m.id && !tree.holds(m.id, g.id) && m_cx >= g.x && m_cx <= g.x + g.w && mark_mid >= g.y && mark_mid <= g.y + g.h && seen_alpha(g) > 0.01 {
+            cross_layer = true
+            break
+          }
+          i_g = i_g + 1
+        }
+      } else if i_w < i_m {
+        let w_cx = w.x + w.w * 0.5
+        let mut i_g = i_w + 1
+        while i_g < i_m {
+          let g = drawn[i_g]
+          if align_is_ground(g) && !align_is_rule(g) && g.id != w.id && !tree.holds(w.id, g.id) && w_cx >= g.x && w_cx <= g.x + g.w && block_mid >= g.y && block_mid <= g.y + g.h && seen_alpha(g) > 0.01 {
+            cross_layer = true
+            break
+          }
+          i_g = i_g + 1
+        }
+      }
+      if cross_layer {
+        continue
+      }
+      out.push(
+        "first_line: \{tree.drawn_name(m.id)} at (\{align_tenth(m.x)}, \{align_tenth(m.y)}) beside multi-line words at (\{align_tenth(w.x)}, \{align_tenth(w.y)}) \{align_tenth(w.w)}×\{align_tenth(w.h)} sits at y=\{align_tenth(mark_mid)} (near block middle \{align_tenth(block_mid)}) instead of first line \{align_tenth(first_mid)}: use `lines_up_first_line(true)`",
+      )
     }
   }
   out

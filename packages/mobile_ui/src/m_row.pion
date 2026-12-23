@@ -142,29 +142,46 @@ fn m_row_stacked(v : view::View) -> Bool {
   }
 }
 
+///| What `of` makes of whether a row has two lines: said once where nothing can turn it (`two` is `None`: no subtitle was
+///| given), else followed, the row on two lines while its subtitle says something.
+fn m_row_two_live[T](two : Option[() -> Bool], of : (Bool) -> T) -> view::Live[T] {
+  match two {
+    None => view::Live::Is(of(false))
+    Some(f) => view::Live::By(fn() { of(f()) })
+  }
+}
+
+///| Whether the row stands on two lines now (followed).
+fn m_row_two_now(two : Option[() -> Bool]) -> Bool {
+  match two {
+    None => false
+    Some(f) => f()
+  }
+}
+
 ///| `v` (`size` tall) in a row, `before` after what precedes it and `after` before what follows: on a two-line row
 ///| (`two`) dropped onto its first line's middle, or (`whole`) onto the middle of both lines; on one line the row
 ///| centres it, unless its words have gone to two lines (`m_row_stacked`): then on its first line's middle, as a
 ///| two-line row's glyph stands.
-fn m_row_place(v : view::View, before : Double, after : Double, two : Bool, whole : Bool, size : Double) -> Unit {
-  if two {
-    if whole {
-      mobile_tokens::provide_two_line_centered_mark(v)
-    }
-    let _ = v.margin(view::Live::By(fn() { (before, (m_row_lines(v, whole) - size) / 2.0, after, 0.0) }))
-  } else if m_row_stack_ctx.untracked(v) is Some(_) {
-    let _ = v.margin(view::Live::By(fn() {
-      if m_row_stacked(v) {
-        // (the words' column stands `row2_h`'s room in from the row's top, its first line's middle on the glyph's)
-        let pad = (mobile_tokens::row2_h - m_row_lines_at_rest(v)) / 2.0
-        (before, pad + (m_row_lines(v, false) - size) / 2.0, after, 0.0)
-      } else {
-        (before, 0.0, after, 0.0)
-      }
-    }))
-  } else {
-    let _ = v.margin(view::Live::Is((before, 0.0, after, 0.0)))
+fn m_row_place(v : view::View, before : () -> Double, after : Double, two : Option[() -> Bool], whole : Bool, size : Double) -> Unit {
+  if two is Some(_) && whole {
+    mobile_tokens::provide_two_line_centered_mark(v)
   }
+  if two is None && m_row_stack_ctx.untracked(v) is None {
+    let _ = v.margin(view::Live::Is((signals::untracked(before), 0.0, after, 0.0)))
+    return
+  }
+  let _ = v.margin(view::Live::By(fn() {
+    let above = if m_row_two_now(two) {
+      (m_row_lines(v, whole) - size) / 2.0
+    } else if m_row_stacked(v) {
+      // (the words' column stands `row2_h`'s room in from the row's top, its first line's middle on the glyph's)
+      (mobile_tokens::row2_h - m_row_lines_at_rest(v)) / 2.0 + (m_row_lines(v, false) - size) / 2.0
+    } else {
+      0.0
+    }
+    (before(), above, after, 0.0)
+  }))
 }
 
 ///| How far a `density` row's words stand from its start, before its lead.
@@ -220,18 +237,28 @@ fn m_row_dim(v : view::View, disabled : () -> Bool, active : Bool) -> Unit {
 }
 
 ///| `leading` drawn in row `r`: centred in the lead column (or as wide as it is, if wider), the words' room after it.
-fn m_row_lead(r : view::View, leading : Leading, density : RowDensity, two : Bool, sink : Option[PressSink], disabled : () -> Bool, dim : Bool) -> Unit {
-  let w = m_row_lead_w(leading, density, two)
+fn m_row_lead(r : view::View, leading : Leading, density : RowDensity, two : Option[() -> Bool], sink : Option[PressSink], disabled : () -> Bool, dim : Bool) -> Unit {
+  match (leading, two) {
+    // (a face is a size up beside two lines: another drawing, made as the second line comes or goes)
+    (Avatar(_), Some(f)) =>
+    r.switch_by(f, contents=true, fn(at : view::View, now : Bool) -> Unit { m_row_lead_at(at, r, leading, density, two, now, sink, disabled, dim) })
+    _ => m_row_lead_at(r, r, leading, density, two, false, sink, disabled, dim)
+  }
+}
+
+///| `m_row_lead` in `at`, a place in row `r`, a face as it stands beside one line or (`large`) two.
+fn m_row_lead_at(at : view::View, r : view::View, leading : Leading, density : RowDensity, two : Option[() -> Bool], large : Bool, sink : Option[PressSink], disabled : () -> Bool, dim : Bool) -> Unit {
+  let w = m_row_lead_w(leading, density, large)
   let (slot, gap) = m_row_slot(density)
   let side = if w < slot { (slot - w) / 2.0 } else { 0.0 }
   let mark = match leading {
     NoLead => return
-    Glyph(name, ink) => Glyph(r, name~, size=w, ink~, dy=glyph_line_offset(name, w))
-    Avatar(content) => Avatar(r, content~, size=m_row_avatar_size(density, two))
-    Status(status) => StatusIcon(r, status~, size=w)
-    Selection(selected, style) => SelectionIndicator(r, selected~, style~)
+    Glyph(name, ink) => Glyph(at, name~, size=w, ink~, dy=glyph_line_offset(name, w))
+    Avatar(content) => Avatar(at, content~, size=m_row_avatar_size(density, large))
+    Status(status) => StatusIcon(at, status~, size=w)
+    Selection(selected, style) => SelectionIndicator(at, selected~, style~)
   }
-  m_row_place(mark, side, side + gap, two, leading is Avatar(_) || leading is Glyph(_, _), w)
+  m_row_place(mark, fn() { side }, side + gap, two, leading is Avatar(_) || leading is Glyph(_, _), w)
   m_row_sink_child(sink, r, mark)
   m_row_dim(mark, disabled, dim)
 }
@@ -239,15 +266,15 @@ fn m_row_lead(r : view::View, leading : Leading, density : RowDensity, two : Boo
 ///| A lead `custom` draws itself (`ListRow`'s and `WellRow`'s own), `gap` before the words. On a two-line row its box
 ///| is as tall as the first line and what is in it stands on that line's middle (a glyph), or (`whole`) as tall as both
 ///| lines and on their middle (a face, as a `Leading::Avatar` stands); on one line the row centres it.
-fn m_row_lead_custom(r : view::View, two : Bool, gap : Double, custom : (view::View) -> Unit, sink : Option[PressSink], disabled : () -> Bool, dim : Bool, whole~ : Bool = false) -> Unit {
+fn m_row_lead_custom(r : view::View, two : Option[() -> Bool], gap : Double, custom : (view::View) -> Unit, sink : Option[PressSink], disabled : () -> Bool, dim : Bool, whole~ : Bool = false) -> Unit {
   let l = r.box(fn(l : view::View) -> Unit {
     let _ = l.shrink(view::Live::Is(0.0)).margin(view::Live::Is((0.0, 0.0, gap, 0.0)))
-    if two {
-      let _ = l.height(view::Live::By(fn() { Some(m_row_lines(l, whole)) })).center()
+    if two is Some(_) {
+      let _ = l.height(m_row_two_live(two, fn(now) { if now { Some(m_row_lines(l, whole)) } else { None } })).center()
       // (on both lines' middle, the lead column is a face's (`AvatarSize::M`) whatever it holds: a list mixing faces
       // with a status or a glyph keeps its words on one line)
       if whole {
-        let _ = l.min_width(view::Live::Is(Some(AvatarSize::M.d())))
+        let _ = l.min_width(m_row_two_live(two, fn(now) { if now { Some(AvatarSize::M.d()) } else { None } }))
       }
     }
     custom(l)
@@ -285,7 +312,7 @@ fn m_row_words(
       None => { let _ = Label(col, text=title, style=mobile_tokens::row_title_style, ink~, lines=Lines::One) }
     }
     match subtitle {
-      Some(s) => { let _ = Footnote(col, text=s, lines=Lines::One) }
+      Some(s) => { let _ = stands_while_said(Footnote(col, text=s, lines=Lines::One), s) }
       None => ()
     }
   })
@@ -297,14 +324,15 @@ fn m_row_words(
 ///| while title and value fit side by side they stand so (the title never cut for the value); where they do not, the
 ///| row goes to two lines as iOS Settings does at large type, the title whole (wrapping if it must) and the value
 ///| under it in Footnote grey, cut short only there. Beside a second line (`on_first`), the value stands on the title's
-///| line, else on the middle of the words.
+///| line, else on the middle of the words. A value that says nothing (`""`, followed) is none: the title on one line, cut
+///| short, as `m_row_words` has it.
 fn m_row_words_valued(
   r : view::View,
   title : () -> String,
   subtitle : Option[() -> String],
   value : () -> String,
   ink : Ink,
-  on_first : Bool,
+  on_first : () -> Bool,
   sink : Option[PressSink],
   title_mark : Option[(view::View) -> Unit],
 ) -> Unit {
@@ -312,11 +340,14 @@ fn m_row_words_valued(
     Some(_) => Some(signals::signal(0.0))
     None => None
   }
+  let there = fn() { value() != "" }
   let room = r.by_room(fn(inner : view::View, room : view::Room) -> Unit {
-    let along = if on_first { view::Along::Start } else { view::Along::Middle }
-    let _ = inner.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(along)))
+    let _ = inner.row(view::Live::Is(true)).lines_up(view::Live::By(fn() { Some(if on_first() { view::Along::Start } else { view::Along::Middle }) }))
     // (whether the title and the value, both whole, have not the room side by side)
     let stacked = fn() -> Bool {
+      if !there() {
+        return false
+      }
       let style = mobile_tokens::row_title_style
       let size = mobile_tokens::style_size_of(inner, style)
       let tw = ui::measure_text_width(title(), size, weight=style.weight()).ceil()
@@ -349,22 +380,22 @@ fn m_row_words_valued(
       match title_mark {
         Some(mark) => {
           let _ = col.box(fn(line : view::View) -> Unit {
-            let _ = line.row(view::Live::Is(true)).gap(view::Live::Is(mobile_tokens::sp_6)).lines_up(view::Live::Is(Some(view::Along::Start)))
+            let _ = line.row(view::Live::Is(true)).gap(view::Live::Is(mobile_tokens::sp_6)).lines_up(view::Live::By(fn() { Some(if there() { view::Along::Start } else { view::Along::Middle }) }))
             let _ = line.box(fn(m : view::View) -> Unit {
-              let _ = m.shrink(view::Live::Is(0.0)).height(view::Live::By(fn() { Some(m_row_lines(m, false)) })).center()
+              let _ = m.shrink(view::Live::Is(0.0)).height(view::Live::By(fn() { if there() { Some(m_row_lines(m, false)) } else { None } })).center()
               match mark_w {
                 Some(s) => { let _ = m.on_layout(fn(_x, _y, w, _h) { if w != s.untracked() { s.set(w) } }) }
                 None => ()
               }
               mark(m)
             })
-            let _ = Label(line, text=title, style=mobile_tokens::row_title_style, ink~, shrinks=true, wrap=true)
+            let _ = Label(line, text=title, style=mobile_tokens::row_title_style, ink~, shrinks=true, wrap=true, wrap_by=there)
           })
         }
-        None => { let _ = Label(col, text=title, style=mobile_tokens::row_title_style, ink~, shrinks=true, wrap=true) }
+        None => { let _ = Label(col, text=title, style=mobile_tokens::row_title_style, ink~, shrinks=true, wrap=true, wrap_by=there) }
       }
       match subtitle {
-        Some(s) => { let _ = Footnote(col, text=s, lines=Lines::One) }
+        Some(s) => { let _ = stands_while_said(Footnote(col, text=s, lines=Lines::One), s) }
         None => ()
       }
       let under = Footnote(col, text=value, lines=Lines::One)
@@ -374,7 +405,7 @@ fn m_row_words_valued(
     let _ = beside
     .shrink(view::Live::Is(0.0))
     .margin(view::Live::Is((mobile_tokens::row_end_gap, 0.0, 0.0, 0.0)))
-    .laid_nowhere(view::Live::By(stacked))
+    .laid_nowhere(view::Live::By(fn() { !there() || stacked() }))
   })
   let _ = gives_way(room)
   m_row_sink_child(sink, r, room)
@@ -400,11 +431,11 @@ fn m_row_value_of(trailing : Trailing) -> Option[() -> String] {
 ///| The caller's slot `f` draws in at the end of row `r` where `PushValue`'s value stands (`PushCustom`, `CheckCustom`):
 ///| `gap` after the words, side by side, before the mark after it; on a two-line row on the first line's middle, or on a
 ///| setting row (`whole`) both lines', as the mark after it.
-fn m_row_custom_slot(r : view::View, f : (view::View) -> Unit, gap : Double, two : Bool, whole : Bool, sink : Option[PressSink]) -> Unit {
+fn m_row_custom_slot(r : view::View, f : (view::View) -> Unit, gap : Double, two : Option[() -> Bool], whole : Bool, sink : Option[PressSink]) -> Unit {
   let e = r.box(fn(e : view::View) -> Unit {
     let _ = e.shrink(view::Live::Is(0.0)).margin(view::Live::Is((gap, 0.0, 0.0, 0.0))).row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle)))
-    if two {
-      let _ = e.height(view::Live::By(fn() { Some(m_row_lines(e, whole)) }))
+    if two is Some(_) {
+      let _ = e.height(m_row_two_live(two, fn(now) { if now { Some(m_row_lines(e, whole)) } else { None } }))
     }
     f(e)
   })
@@ -417,14 +448,16 @@ fn m_row_end(
   trailing : Trailing,
   title : () -> String,
   density : RowDensity,
-  two : Bool,
+  two : Option[() -> Bool],
   sink : Option[PressSink],
   disabled : () -> Bool,
   end_mark~ : Option[signals::Ref[Option[view::View]]] = None,
 ) -> Unit {
   let whole = density == Setting
   let gap = mobile_tokens::row_end_gap
-  let mark = fn(kind : AccessoryKind, before : Double) {
+  let after_words = fn() { gap }
+  let after_value = fn() { mobile_tokens::row_value_gap }
+  let mark = fn(kind : AccessoryKind, before : () -> Double) {
     let a = Accessory(r, kind~)
     match end_mark {
       Some(m) => m.v = Some(a)
@@ -435,38 +468,39 @@ fn m_row_end(
   }
   match trailing {
     NoTrail | Value(_) => ()
-    Push => mark(AccessoryKind::Chevron, gap)
-    PushValue(_) => mark(AccessoryKind::Chevron, mobile_tokens::row_value_gap)
+    Push => mark(AccessoryKind::Chevron, after_words)
+    // (with no value to say, as a row given none: `Push`)
+    PushValue(v) => mark(AccessoryKind::Chevron, fn() { if v() == "" { gap } else { mobile_tokens::row_value_gap } })
     PushCustom(f) => {
       m_row_custom_slot(r, f, gap, two, whole, sink)
-      mark(AccessoryKind::Chevron, mobile_tokens::row_value_gap)
+      mark(AccessoryKind::Chevron, after_value)
     }
-    Menu(_) => mark(AccessoryKind::UpDown, mobile_tokens::row_value_gap)
-    External => mark(AccessoryKind::External, gap)
-    Danger(glyph) => mark(AccessoryKind::Danger(glyph), gap)
+    Menu(_) => mark(AccessoryKind::UpDown, after_value)
+    External => mark(AccessoryKind::External, after_words)
+    Danger(glyph) => mark(AccessoryKind::Danger(glyph), after_words)
     Check(selected) => {
       let tick = SelectionIndicator(r, selected~, style=SelectionStyle::Check)
-      m_row_place(tick, gap, 0.0, two, whole, mobile_tokens::select_circle)
+      m_row_place(tick, after_words, 0.0, two, whole, mobile_tokens::select_circle)
       m_row_sink_child(sink, r, tick)
     }
     CheckCustom(f, selected) => {
       // (the caller's slot, then the tick `row_value_gap` after it, as `PushCustom`'s slot and its `›`)
       m_row_custom_slot(r, f, gap, two, whole, sink)
       let tick = SelectionIndicator(r, selected~, style=SelectionStyle::Check)
-      m_row_place(tick, mobile_tokens::row_value_gap, 0.0, two, whole, mobile_tokens::select_circle)
+      m_row_place(tick, after_value, 0.0, two, whole, mobile_tokens::select_circle)
       m_row_sink_child(sink, r, tick)
     }
     Toggle(on, on_change) => {
       let switch = Toggle(r, label=title, on~, on_change~, disabled~)
-      m_row_place(switch, gap, 0.0, two, true, hit_of(r))
+      m_row_place(switch, after_words, 0.0, two, true, hit_of(r))
     }
     Badge(kind) => {
       let b = Badge(r, kind~)
-      if two && whole {
+      if two is Some(_) && whole {
         mobile_tokens::provide_two_line_centered_mark(b)
       }
       // (no room kept for a badge that is not there)
-      let drop = fn() { if two { (m_row_lines(b, whole) - mobile_tokens::badge_count_h) / 2.0 } else { 0.0 } }
+      let drop = fn() { if m_row_two_now(two) { (m_row_lines(b, whole) - mobile_tokens::badge_count_h) / 2.0 } else { 0.0 } }
       let _ = b.margin(view::Live::By(fn() { (if kind() == NoBadge { 0.0 } else { gap }, drop(), 0.0, 0.0) }))
       m_row_sink_child(sink, r, b)
     }
@@ -476,7 +510,7 @@ fn m_row_end(
         // (made only while there is a count: a reordered list's rows hold nothing for one not there)
         Some(kind) =>
         r.show(fn() { kind() != NoBadge }, at_once=true, contents=true, fn(holder : view::View) -> Unit {
-          m_row_place(Badge(holder, kind~), gap, 0.0, two, whole, mobile_tokens::badge_count_h)
+          m_row_place(Badge(holder, kind~), after_words, 0.0, two, whole, mobile_tokens::badge_count_h)
         })
         None => ()
       }
@@ -485,9 +519,9 @@ fn m_row_end(
     Custom(f) => {
       let e = r.box(fn(e : view::View) -> Unit {
         let _ = e.shrink(view::Live::Is(0.0)).margin(view::Live::Is((gap, 0.0, 0.0, 0.0))).lines_up(view::Live::Is(Some(view::Along::Middle)))
-        if two && whole {
+        if two is Some(_) && whole {
           // (centred on the row's two lines, not on the first)
-          let _ = e.height(view::Live::By(fn() { Some(m_row_lines_at_rest(e)) })).center()
+          let _ = e.height(m_row_two_live(two, fn(now) { if now { Some(m_row_lines_at_rest(e)) } else { None } })).center()
         }
         f(e)
       })
@@ -499,11 +533,11 @@ fn m_row_end(
 ///| The `≡` grip at the end of row `r`, `gap` after what precedes it: its target a finger's reach round the bars, where
 ///| a drag will start; with `grip`, said and taking that drag. While `disabled` it starts no new drag and says so; a
 ///| drag it already started still gets its `Up` / `Off` (its moves stop), so whoever follows it is never left holding.
-fn m_row_grip(r : view::View, gap : Double, two : Bool, whole : Bool, grip : Option[RowGrip], disabled : () -> Bool) -> Unit {
+fn m_row_grip(r : view::View, gap : Double, two : Option[() -> Bool], whole : Bool, grip : Option[RowGrip], disabled : () -> Bool) -> Unit {
   let hit = hit_of(r)
   let _ = r.box(fn(g : view::View) -> Unit {
     let _ = g.fixed(hit, hit).shrink(view::Live::Is(0.0)).center()
-    m_row_place(g, gap - (hit - mobile_tokens::acc_handle_w) / 2.0, 0.0, two, whole, hit)
+    m_row_place(g, fn() { gap - (hit - mobile_tokens::acc_handle_w) / 2.0 }, 0.0, two, whole, hit)
     match grip {
       Some(it) => {
         let able = fn() { !disabled() }
@@ -541,7 +575,10 @@ fn m_row_grip(r : view::View, gap : Double, two : Bool, whole : Bool, grip : Opt
       }
       None => ()
     }
-    let _ = Accessory(g, kind=AccessoryKind::Handle)
+    let bars = Accessory(g, kind=AccessoryKind::Handle)
+    if grip is Some(_) {
+      focus_ring_on(bars, by=g)
+    }
   })
 }
 
@@ -557,23 +594,21 @@ fn m_row_end_pad(side : Double, trailing : Trailing, hit : Double) -> Double {
 ///| Row `r`'s frame: a row of its slots at least `48pt` (`52pt` in a grey group, `64pt` with a second line) tall,
 ///| `sides` (its start and its end) in from its start and its end; a two-line row's lines centred in it, its slots from
 ///| the top.
-fn m_row_frame(r : view::View, density : RowDensity, two : Bool, sides : view::Live[(Double, Double)]) -> Unit {
-  let h = if two {
-    mobile_tokens::row2_h
-  } else if density == Well {
+fn m_row_frame(r : view::View, density : RowDensity, two : Option[() -> Bool], sides : view::Live[(Double, Double)]) -> Unit {
+  let one = if density == Well {
     mobile_tokens::well_row_h
   } else {
     mobile_tokens::row_h
   }
   // (a two-line row's lines centred in it as tall as they stand in its subtree, read as that changes)
-  let pad_y = fn() { if two { (mobile_tokens::row2_h - m_row_lines_at_rest(r)) / 2.0 } else { 0.0 } }
+  let pad_y = fn() { if m_row_two_now(two) { (mobile_tokens::row2_h - m_row_lines_at_rest(r)) / 2.0 } else { 0.0 } }
   let _ = r
   .row(view::Live::Is(true))
   .shrink(view::Live::Is(0.0))
-  .min_height(view::Live::Is(Some(h)))
+  .min_height(m_row_two_live(two, fn(now) { Some(if now { mobile_tokens::row2_h } else { one }) }))
   .padding(
     match sides {
-      view::Live::Is((start, end)) if !two => view::Live::Is((start, 0.0, end, 0.0))
+      view::Live::Is((start, end)) if two is None => view::Live::Is((start, 0.0, end, 0.0))
       view::Live::Is((start, end)) => view::Live::By(fn() { (start, pad_y(), end, pad_y()) })
       view::Live::By(f) =>
       view::Live::By(fn() {
@@ -583,10 +618,8 @@ fn m_row_frame(r : view::View, density : RowDensity, two : Bool, sides : view::L
     },
   )
   .lines_up(
-    if two {
-      view::Live::Is(Some(view::Along::Start))
-    } else if m_row_stack_ctx.untracked(r) is Some(_) {
-      view::Live::By(fn() { Some(if m_row_stacked(r) { view::Along::Start } else { view::Along::Middle }) })
+    if two is Some(_) || m_row_stack_ctx.untracked(r) is Some(_) {
+      view::Live::By(fn() { Some(if m_row_two_now(two) || m_row_stacked(r) { view::Along::Start } else { view::Along::Middle }) })
     } else {
       view::Live::Is(Some(view::Along::Middle))
     },
@@ -629,27 +662,35 @@ fn m_row_make(
   end_mark~ : Option[signals::Ref[Option[view::View]]] = None,
   title_mark~ : Option[(view::View) -> Unit] = None,
 ) -> view::View {
+  // (a row whose end and press do not go together was written so by mistake: a stop in a debug build; in a release, a
+  // switch or a grip stays the only target, and a row with no press takes none)
   let pressed = on_press is Some(_)
   for fault in [m_row_press_fault(trailing, pressed), m_row_lead_fault(leading, pressed)] {
-    if fault != "" {
-      abort("Row \"\{signals::untracked(title)}\": \{fault}")
-    }
+    debug_assert(fault == "", "Row \"\{signals::untracked(title)}\": \{fault}")
   }
+  let on_press = if trailing is Toggle(_, _) || trailing is Grip(_) { None } else { on_press }
+  let pressed = on_press is Some(_)
   // (a row standing in a grey group is a grey group's row, whatever kind it is (a `NavRow`, a `MenuRow`, a `ToggleRow`):
   // its words, its lead and its height on the group's own lines, as a `WellRow`'s beside it, never a page's)
   let density = if density != Well && surface_on_ctx.untracked(parent) == Some(SurfaceKind::Well) { Well } else { density }
-  let two = subtitle is Some(_)
+  // (two lines while there is a subtitle and it says something)
+  let two : Option[() -> Bool] = match subtitle {
+    Some(s) => Some(fn() { s() != "" })
+    None => None
+  }
   let value = m_row_value_of(trailing)
-  let lead_w = match lead_by {
-    Some(_) => m_row_slot(density).0
-    None => m_row_lead_w(leading, density, two)
+  let lead_w = fn(large : Bool) -> Double {
+    match lead_by {
+      Some(_) => m_row_slot(density).0
+      None => m_row_lead_w(leading, density, large)
+    }
   }
   let has_toggle = trailing is Toggle(_, _)
   // (a row straight on a side line of its own (a sheet's body): what it holds on that line, its box reaching out past it)
   let lane = if in_place || row_side_ctx.untracked(parent) is Some(_) { None } else { row_lane_ctx.untracked(parent) }
   let look = fn(r : view::View) -> Unit {
     // (a one-line row with a value may go to two lines: what stands beside its words is told)
-    if value is Some(_) && !two {
+    if value is Some(_) {
       m_row_stack_ctx.provide_is(r, Some(signals::signal(false)))
     }
     match (row_side_ctx.untracked(r), lane) {
@@ -657,7 +698,7 @@ fn m_row_make(
         // (on a side line of its own: what it holds on the line, its box (`on_lane`) reaching out past it; followed as
         // the window's width changes the line)
         let side = fn() { lane_pad(parent, line) }
-        text_column_ctx.provide_by(r, fn() { m_row_column(side(), density, lead_w) })
+        text_column_ctx.provide_by(r, fn() { m_row_column(side(), density, lead_w(m_row_two_now(two))) })
         m_row_frame(r, density, two, view::Live::By(fn() {
           let x = side()
           (x, m_row_end_pad(x, trailing, hit_of(r)))
@@ -665,7 +706,10 @@ fn m_row_make(
       }
       (held, _) => {
         let side = held.unwrap_or(m_row_start(density))
-        text_column_ctx.provide_is(r, m_row_column(side, density, lead_w))
+        match (leading, two) {
+          (Avatar(_), Some(_)) => text_column_ctx.provide_by(r, fn() { m_row_column(side, density, lead_w(m_row_two_now(two))) })
+          _ => text_column_ctx.provide_is(r, m_row_column(side, density, lead_w(false)))
+        }
         m_row_frame(r, density, two, view::Live::Is((side, m_row_end_pad(side, trailing, hit_of(r)))))
       }
     }
@@ -685,7 +729,7 @@ fn m_row_make(
       None => m_row_lead(r, leading, density, two, sink, disabled, has_toggle)
     }
     match value {
-      Some(v) => m_row_words_valued(r, title, subtitle, v, ink, two && density != Setting, sink, title_mark)
+      Some(v) => m_row_words_valued(r, title, subtitle, v, ink, fn() { density != Setting && m_row_two_now(two) }, sink, title_mark)
       None => m_row_words(r, title, subtitle, ink, sink, disabled, has_toggle, title_mark)
     }
     m_row_end(r, trailing, title, density, two, sink, disabled, end_mark~)

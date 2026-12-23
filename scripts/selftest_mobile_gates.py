@@ -8,6 +8,7 @@ usage: python3 scripts/selftest_gates.py
 import contextlib
 import io
 import os
+import platform
 import re
 import subprocess
 import sys
@@ -528,6 +529,44 @@ def test_window_size_whitelist_gate():
         assert rc == 0, f"expected whitelisted base.pion + comments/strings to pass:\n{out}"
 
 
+def test_window_key_gate():
+    def arch(name, body):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            files = base_fixture()
+            files[f"packages/mobile_ui/src/{name}"] = 'import "view"\n' + body
+            write_tree(root, files)
+            return run_arch(root)
+
+    own = "pub fn SwipeRow(r : view::View) -> view::View { r.on_key(fn(_k) { true }) }\n"
+    rc, out = arch("swipe_row.pion", own)
+    assert rc == 1 and "WINDOW_KEY" in out and "swipe_row.pion:2" in out, f"expected a component's own on_key to fail:\n{out}"
+    rc, out = arch("swipe_row.pion", own.replace("on_key", "on_key_first"))
+    assert rc == 1 and "WINDOW_KEY" in out, f"expected on_key_first to fail:\n{out}"
+    rc, out = arch("swipe_row.pion", "// r.on_key(f)\n" + own.replace("on_key", "on_focused_key"))
+    assert rc == 0, f"expected on_focused_key and a comment to pass:\n{out}"
+    rc, out = arch("number_pad.pion", "pub fn NumberPad(v : view::View, on_key : (Int) -> Unit) -> view::View { on_key(1)\n v }\n")
+    assert rc == 0, f"expected a callback called on_key to pass:\n{out}"
+    rc, out = arch("fab.pion", own.replace("SwipeRow", "Fab"))
+    assert rc == 0, f"expected a whole-window file to pass:\n{out}"
+    rc, out = arch("tooltip.pion", "pub fn Tooltip(r : view::View, m : view::Keymap) -> view::View { r.keymap(m) }\n")
+    assert rc == 1 and "[WINDOW_KEYMAP]" in out and "tooltip.pion:2" in out, f"expected the window's keymap to fail in any file:\n{out}"
+    rc, out = arch("tooltip.pion", "// r.keymap(m)\npub fn keymap(v : view::View) -> view::View { v }\npub fn Tooltip(r : view::View) -> view::View { keymap(r) }\n")
+    assert rc == 0, f"expected a comment and a function of that name to pass:\n{out}"
+    rc, out = arch("../../mobile_pages/src/screen.pion", "pub fn Screen(r : view::View, m : view::Keymap) -> view::View { r.keymap(m) }\n")
+    assert rc == 1 and "[WINDOW_KEYMAP]" in out, f"expected a page's keymap to fail:\n{out}"
+    rc, out = arch("rows.pion", "pub fn R(r : view::View, s : view::View) -> Unit { r.reacts(fn() { r.pointed() }, fn(now) { if now { s.focus() } }) }\n")
+    assert rc == 1 and "[POINTER_STILL]" in out, f"expected a choice by `pointed()` to fail:\n{out}"
+    rc, out = arch("rows.pion", "pub fn R(r : view::View, s : view::View) -> Unit { r.on_pointer_moved(fn() { s.focus() }) }\n")
+    assert rc == 0, f"expected the pointer's own moving to pass:\n{out}"
+
+    modal = "pub fn Panel(r : view::View) -> view::View { r.modal(view::Live::Is(true)) }\n"
+    rc, out = arch("panel.pion", modal)
+    assert rc == 1 and "MODAL_FOCUS" in out and "panel.pion:2" in out, f"expected a modal saying no focus to fail:\n{out}"
+    rc, out = arch("panel.pion", modal.replace("{ r.modal", "{ base_overlay_focus(r, OverlayFocus::Keeps, fn() { true })\n r.modal"))
+    assert rc == 0, f"expected a modal saying its focus to pass:\n{out}"
+
+
 def test_design_ladder_gates():
     red = {
         "TOKEN_LITERAL_SPACING": ("packages/mobile_tokens/src/widget.pion", "pub let widget_gap : Double = 10.0\n"),
@@ -652,7 +691,7 @@ def test_gates_arguments():
         fake.write_text(
             "#!/usr/bin/env bash\n"
             f'echo "$*" >> "{log}"\n'
-            "echo '{\"ok\": true, \"total\": 0, \"passed\": 0, \"failed\": 0, \"deps_skipped\": 0}'\n",
+            "echo '{\"ok\": true, \"total\": 1, \"passed\": 1, \"failed\": 0, \"deps_skipped\": 0}'\n",
             encoding="utf-8",
         )
         fake.chmod(0o755)
@@ -665,6 +704,8 @@ def test_gates_arguments():
             r = subprocess.run(["bash", gates, *args], capture_output=True, text=True, env=env)
             return r, (log.read_text(encoding="utf-8").splitlines() if log.exists() else [])
 
+        # (the playground's own tests, on macOS alone: selftest_gates.py says both)
+        own = {"test --json --timings --only-pkg packages/playground"} if platform.system() == "Darwin" else set()
         r, calls = run("--native-only", "--scope", "mobile")
         assert r.returncode == 0, f"--native-only --scope mobile: rc={r.returncode} {r.stdout}{r.stderr}"
         native = {
@@ -672,16 +713,16 @@ def test_gates_arguments():
             "check --json packages/mobile_shots",
             "check --json packages/mobile_bench",
             "check --json packages/mobile_films",
-            "test --json -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages",
         }
         if os.path.isdir(os.path.join(check_layers.ROOT, "packages", "playground")):
             native.add("check --json packages/playground")
+            native |= own
         assert set(calls) == native, f"--native-only --scope mobile ran {calls}"
 
         if os.path.isdir(os.path.join(check_layers.ROOT, "packages", "playground")):
             r_pg, calls_pg = run("--native-only", "--scope", "playground")
             assert r_pg.returncode == 0, f"--native-only --scope playground: rc={r_pg.returncode} {r_pg.stdout}{r_pg.stderr}"
-            assert set(calls_pg) == {"check --json packages/playground"}, f"--native-only --scope playground ran {calls_pg}"
+            assert set(calls_pg) == {"check --json packages/playground"} | own, f"--native-only --scope playground ran {calls_pg}"
 
         for args in (["--bogus"], ["--native-only", "--list"], ["--commits"], ["--native-only", "--commits", "HEAD"]):
             r, calls = run(*args)
@@ -707,6 +748,14 @@ def test_smooth_arcs_and_press_gate():
         ("VISUAL_PRESSED", "pub fn A(v : view::View) -> Unit {\n  let _ = v.alpha(view::Live::By(fn() {\n    if v.pressed() { 0.5 } else { 1.0 }\n  }))\n}\n"),
         ("HOVER_WITHOUT_PRESS", "pub fn A(v : view::View) -> Unit { let _ = v.ground(view::Live::By(fn() { if v.hovered() { 1L } else { 0L } })) }\n"),
         ("HELD_GATES_PRESS_SHOWN", "pub fn A(v : view::View) -> Unit { let _ = mobile_tokens::way_on(v, fn() { v.window_held() && v.press_shown() }) }\n"),
+        ("WORDS_FOLLOW", "pub fn A(parent : view::View, label~ : String) -> view::View { parent }\n"),
+        ("WORDS_FOLLOW", "pub fn A(parent : view::View, chevron~ : String) -> view::View { parent }\n"),
+        ("ARRAYS_FOLLOW", "pub fn A(parent : view::View, rows~ : Array[ARow]) -> view::View { parent }\n"),
+        ("ARRAYS_FOLLOW", "pub fn A(parent : view::View, tones~ : Array[ATone]) -> view::View { parent }\n"),
+        ("WORDS_NONE_ONCE", 'fn a_note(row : view::View, word : () -> String) -> Unit { let _ = Label(row, text=word).over(view::Live::By(fn() { word() == "" })) }\n'),
+        ("WORDS_NONE_ONCE", 'fn a_note(row : view::View, note : () -> String) -> Unit { if untracked(note) == "" { return }\n () }\n'),
+        ("WORDS_TABLE", 'fn a_close(v : view::View) -> Unit { Label(v, text=fn() { "Close" }) }\n'),
+        ("WORDS_TABLE", "pub fn AWords::zh() -> AWords {\n  AWords::{ close: \"关闭\" }\n}\n"),
     ]
     for code, body in bad_cases:
         with tempfile.TemporaryDirectory() as td:
@@ -747,6 +796,9 @@ def test_smooth_arcs_and_press_gate():
             "}\n"
             "fn a_dashes(n : Int) -> Array[paint::Line] {\n  let out = []\n  for i in 0..<n {\n    out.push(paint::arc_line(0.0, 0.0, 4.0, from=i.to_double(), sweep=0.2, width=1.0, color=0L))\n  }\n  out\n}\n"
             "fn a_take(tol~ : Double) -> Double { tol }\n"
+            "fn a_row_fault(on : Bool) -> String { if on { \"\" } else { \"this row needs on_press\" } }\n"
+            "pub fn AItem::make_key(self : AItem) -> String { \"leaf \\{self.icon} last\" }\n"
+            "pub fn AWorded(parent : view::View, label~ : () -> String = fn() { words_here(parent).common.close }, id~ : String, rows~ : () -> Array[ARow], detents~ : Array[Detent]) -> view::View { parent }\n"
         )
         files[ui + "a_widget_test.pion"] = (
             'test "ok" { let _ = paint::arc(1.0, 1.0, 5.0, from=0.0, sweep=3.0)\n  for i in 0..=4 { let _ = i.to_double().cos() } }\n'
@@ -949,10 +1001,11 @@ def main():
         ("playground strict registry.py (generic ctor, stale, no --partial, skip)", test_playground_strict_gate),
         ("gates.sh compiler non-zero exit with ok=true JSON RED, exit 0 GREEN", test_compiler_nonzero_exit_fails_gate),
         ("window_w()/window_h() overlay whitelist gate RED/GREEN", test_window_size_whitelist_gate),
+        ("keys: a component's own on_key RED; on_focused_key, a callback of that name, a whole-window file GREEN", test_window_key_gate),
         ("design ladders: spacing/glyph/radius literal, ui local measure, round tier, weight literal RED/GREEN", test_design_ladder_gates),
         ("step fade gap: a tray_out_ms delay in mobile_ui RED, way out/comment/string/test GREEN", test_step_fade_gap_gate),
         ("showcase: unreached/self-call/test/comment RED, showcase or component call GREEN, rule = one pass", test_showcase_gate),
-        ("gates.sh --native-only runs the native checks and tests alone; unknown or misplaced arguments exit 2", test_gates_arguments),
+        ("gates.sh --native-only runs the native checks and the playground's own tests alone; unknown or misplaced arguments exit 2", test_gates_arguments),
         ("curves and presses: polyline arc / default or literal tol / Pen / fixed-step loop / optical ink / visual pressed / hover alone / held-gated press RED; arc_line / curve_tol / rect / press_shown / reacts / a_curve GREEN", test_smooth_arcs_and_press_gate),
         ("icon pack: open stub before HEAD GREEN; central / Iconists anywhere, open at HEAD, in a change or staged RED", test_hygiene_icon_pack_gate),
         ("optical governance: local optical_dx / literal Glyph dx / dark_disc without optical=true RED; optical=true GREEN", test_optical_governance_gate),

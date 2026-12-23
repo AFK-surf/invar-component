@@ -1,3 +1,5 @@
+import "hostapi"
+import "desktop_audit"
 import "signals"
 import "ui"
 import "view"
@@ -242,7 +244,7 @@ test "a_waterfall_bar: a mid blue bar takes crisp white words, a light one black
   let (light_ink, light_reads) = waterfall_name_ink(0xBFDBFEFFL)
   debug_assert(light_ink != 0xFFFFFFFFL && light_reads >= desktop_tokens::graph_wf_words_contrast, "a light bar takes dark words")
   for pw in [160.0, 200.0, 240.0, 320.0, 600.0] {
-    let ticks = waterfall_grid_ticks(0.0, 1240.0, pw)
+    let ticks = waterfall_grid_ticks(0.0, 1240.0, pw, apart=waterfall_ticks_apart([]))
     debug_assert(ticks.length() >= 2, "\{pw}pt: at least two lines")
     let step_px = (ticks[1] - ticks[0]) / 1240.0 * pw
     debug_assert(step_px >= desktop_tokens::graph_wf_tick_least_px, "\{pw}pt: lines \{step_px}pt apart")
@@ -320,5 +322,192 @@ test "a_waterfall_bar: lanes far apart (`0`, `1_000_000`, the largest `Int`) mak
       let miss = waterfall_hit_test(idx, spec, vp, 200.0, 40.0, 100.0, ly - 12.0 + 5.0)
       assert_eq(miss.span_index, -1)
     }
+  }
+}
+
+test "a_waterfall_bar: a trace's names share one pool: each name some words, a span in sight keeps those it has, one more than there are goes unnamed" {
+  let pool = waterfall_names()
+  let spans : Array[WaterfallSpan] = []
+  for i in 0..<30 {
+    spans.push(waterfall_span("\{i}", 0, i.to_double(), i.to_double() + 0.5, label=if i % 3 == 0 { "read" } else { "write" }))
+  }
+  pool.hold(spans, 6)
+  assert_eq(pool.names, ["read", "write"])
+  assert_eq(pool.counts, [3, 3])
+  let word = fn(i : Int) -> (String, WaterfallWord) { ("\{i}", WaterfallWord::{ ..waterfall_word_none(), shown: true, name: spans[i].label }) }
+  let keys = fn(xs : Array[(String, WaterfallWord)]) -> Array[String] {
+    let out : Array[String] = []
+    for x in xs {
+      out.push(x.0)
+    }
+    out
+  }
+  assert_eq(keys(pool.deal([word(0), word(1), word(2)])), ["0:0", "1:0", "1:1"])
+  // (span 1 out of sight, 2 keeps its words though it is now the first of them; 4 takes the ones let go of)
+  assert_eq(keys(pool.deal([word(2), word(3), word(4), word(5)])), ["1:1", "0:0", "1:0", "1:2"])
+  assert_eq(keys(pool.deal([word(1), word(2), word(4), word(5), word(7)])), ["1:1", "1:0", "1:2"])
+  // (few enough: as many words as there are spans, more as more come, none let go of)
+  pool.hold(spans, 100)
+  assert_eq(pool.counts, [10, 20])
+  pool.hold([spans[0]], 100)
+  assert_eq(pool.counts, [10, 20])
+}
+
+test "a_waterfall_bar: far into a trace of thousands its spans are still named, and panning lays nothing out" {
+  let names = ["alpha", "bravo", "carol", "delta"]
+  let spans : Array[WaterfallSpan] = []
+  for i in 0..<2400 {
+    spans.push(waterfall_span("\{i}", 0, i.to_double(), i.to_double() + 0.9, label=names[i % 4]))
+  }
+  let at = signals::signal(waterfall_viewport(2000.0, 4.0))
+  let spec = waterfall_spec(spans)
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      let _ = p.fixed(600.0, 120.0)
+      let _ = WaterfallBar(p, spec=fn() { spec }, viewport=fn() { at.get() }, on_viewport_change=fn(v) { at.set(v) })
+    })
+  }, w=600.0, h=120.0)
+  let _ = t.frames(4, ms=16.0)
+  for n in names {
+    debug_assert(t.find(n) is Some(_), "\{n} unnamed")
+  }
+  let laid = signals::ref_new(0)
+  t.each_frame(Some(fn() {
+    let p = t.frame_perf()
+    laid.v = laid.v + (if p.tree_laid > p.laid { p.tree_laid } else { p.laid })
+  }))
+  t.drag(500.0, 30.0, 60.0, 30.0, steps=30)
+  t.each_frame(None)
+  debug_assert(laid.v == 0, "laid \{laid.v}")
+  debug_assert(at.untracked().t_start > 2002.0, "panned to \{at.untracked().t_start}")
+  t.dispose()
+}
+
+test "a_waterfall_bar: a wheel that moves nothing of it scrolls the page it is on; one that pans it does not" {
+  let spans = wf_test_make_spans(12, 20)
+  let scroll = view::Scroll::list()
+  let seen = signals::ref_new(waterfall_viewport(0.0, 0.0))
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = ui::scroll_box(root, scroll~, fn(page : view::View) {
+      let _ = page.box(fn(p : view::View) -> Unit {
+        let _ = p.fixed(600.0, 400.0)
+        let _ = WaterfallBar(p, spec=fn() { waterfall_spec(spans) }, zoom_wheel=false, on_viewport_change=fn(v) { seen.v = v })
+      })
+      let _ = page.box(fn(p : view::View) -> Unit { let _ = p.fixed(600.0, 900.0) })
+    })
+  }, w=600.0, h=400.0)
+  let _ = t.frames(4, ms=16.0)
+  // (every lane in sight: up and down moves none of it)
+  t.wheel(300.0, 200.0, 60.0)
+  desktop_audit::walk_on(t, 60)
+  debug_assert(scroll.drawn_now() > 30.0, "the page stayed at \{scroll.drawn_now()}")
+  debug_assert(seen.v.t_span == 0.0, "the trace moved")
+  t.dispose()
+}
+
+test "a_waterfall_bar: a name its bar cannot hold is cut between two letters" {
+  let spans = [waterfall_span("a", 0, 0.0, 100.0, status=.Ok, label="a_rather_long_name")]
+  let spec = waterfall_spec(spans, mode=WaterfallMode::FlameGraph, padding_left=0.0, padding_right=0.0, padding_top=0.0, padding_bottom=0.0, show_grid=false)
+  let name = fn(s : String) -> Double { s.length().to_double() * 7.0 }
+  let b = waterfall_build_batch(waterfall_build_index(spans), spec, waterfall_viewport(0.0, 100.0), 100.0, 40.0, 3.0, -1, None, waterfall_palette_default(), words=waterfall_words(name~))
+  let room = 100.0 - 2.0 * desktop_tokens::graph_wf_words_pad
+  debug_assert(b.span_words[0].1.cut == Some((0.0, (room / 7.0).floor() * 7.0)), "cut to the letters that stand whole")
+}
+
+test "a_waterfall_bar: letters a face sets closer are cut between, the next one's start and all" {
+  // (each letter 7 wide, two of them side by side 2 closer)
+  let name = fn(s : String) -> Double { s.length().to_double() * 5.0 + 2.0 }
+  assert_true(test_support_near(canvas_width_within("abcdef", name, 24.0), 15.0 + 5.0, tol=0.001))
+  assert_eq(canvas_width_within("abc", name, 40.0), 17.0)
+  assert_eq(canvas_width_within("abc", name, 3.0), 0.0)
+}
+
+test "a_waterfall_bar: a bar cut to a sliver by the far edge stands within it" {
+  let spans = [waterfall_span("a", 0, 0.0, 50.0, status=.Ok), waterfall_span("b", 0, 99.99, 160.0, status=.Ok)]
+  let spec = waterfall_spec(spans, mode=WaterfallMode::FlameGraph, padding_left=0.0, padding_right=0.0, padding_top=0.0, padding_bottom=0.0, show_grid=false)
+  let b = waterfall_build_batch(waterfall_build_index(spans), spec, waterfall_viewport(0.0, 100.0), 100.0, 40.0, 3.0, -1, None, waterfall_palette_default())
+  for r in b.rects {
+    debug_assert(r.x + r.w <= 100.0 + 0.001, "\{r.x} \{r.w}")
+  }
+}
+
+test "a_waterfall_bar: a milestone's line lies under the bars it crosses, its dot over the first lane" {
+  let spans = [waterfall_span("a", 0, 0.0, 100.0)]
+  let spec = waterfall_spec(spans, markers=[waterfall_marker(50.0, color=0x112233FFL)], show_grid=false)
+  let b = waterfall_build_batch(waterfall_build_index(spans), spec, waterfall_viewport(0.0, 100.0), 400.0, 80.0, 2.0, -1, None, waterfall_palette_default())
+  let mut line = -1
+  let mut bar = -1
+  for i, r in b.rects {
+    if r.color == 0x112233FFL { line = i } else if r.w > 200.0 && r.h > 4.0 && r.h < 40.0 { bar = i }
+  }
+  debug_assert(line >= 0 && line < bar, "the line \{line}, the bar \{bar}")
+  let (_, top, _, foot) = a_waterfall_bar_test_dot(50.0, desktop_tokens::graph_wf_pad)
+  debug_assert(top >= 0.0 && foot <= desktop_tokens::graph_wf_pad, "the dot from \{top} to \{foot}, the first lane from \{desktop_tokens::graph_wf_pad}")
+}
+
+///| Where the dot of a milestone at `time` of a hundred is drawn in a canvas `400` wide, `top` over its lanes: its
+///| left, top, right and foot.
+fn a_waterfall_bar_test_dot(time : Double, top : Double) -> (Double, Double, Double, Double) {
+  let spans = [waterfall_span("a", 0, 0.0, 100.0)]
+  let spec = waterfall_spec(spans, markers=[waterfall_marker(time, color=0x112233FFL)], show_grid=false, padding_top=top)
+  let b = waterfall_build_batch(waterfall_build_index(spans), spec, waterfall_viewport(0.0, 100.0), 400.0, 80.0, 2.0, -1, None, waterfall_palette_default())
+  for s in b.shapes {
+    if s.fill == 0x112233FFL {
+      let ps = s.outlines[0].0
+      let mut out = (ps[0], ps[1], ps[0], ps[1])
+      for i = 0; i + 1 < ps.length(); i = i + 2 {
+        let (x, y) = (ps[i], ps[i + 1])
+        out = (if x < out.0 { x } else { out.0 }, if y < out.1 { y } else { out.1 }, if x > out.2 { x } else { out.2 }, if y > out.3 { y } else { out.3 })
+      }
+      return out
+    }
+  }
+  abort("no dot at \{time}")
+}
+
+test "a_waterfall_bar: a milestone's dot is whole inside the canvas at either end and with no room over the lanes" {
+  for time in [0.0, 50.0, 100.0] {
+    for top in [0.0, desktop_tokens::graph_wf_pad] {
+      let (l, t, r, f) = a_waterfall_bar_test_dot(time, top)
+      debug_assert(l >= -0.01 && t >= -0.01 && r <= 400.01 && f <= 80.01, "at \{time}, \{top} over: \{l} \{t} \{r} \{f}")
+    }
+  }
+}
+
+test "a_waterfall_bar: an axis' figures of any width are drawn whole and none over another, zoomed out and in, larger words too" {
+  let spans = [waterfall_span("a", 0, 0.0, 1240.0, label="call")]
+  // (about a hundred points wide)
+  let long = fn(ms : Double) -> String { "Wed 10:24:0\{(ms / 1000.0).to_int()}.\{(ms % 1000.0).to_int() + 1000} ms" }
+  for w in [260.0, 900.0] {
+    let vp = signals::signal(waterfall_viewport(0.0, 1240.0))
+    let t = ui::Tester::tree(fn(root : view::View) {
+      let _ = root.box(fn(p : view::View) -> Unit {
+        let _ = p.fixed(w, 280.0)
+        let _ = WaterfallBar(p, spec=fn() { waterfall_spec(spans, axis_height=24.0) }, viewport=fn() { vp.get() }, tick_text=long)
+      })
+    }, w~, h=280.0)
+    for scale in [1.0, 1.3] {
+      t.set_font_scale(scale)
+      for span in [1240.0, 700.0, 330.0] {
+        vp.set(waterfall_viewport(0.0, span))
+        let _ = t.frames(60, ms=16.0)
+        let at : Array[(Double, Double)] = []
+        for d in t.drawn() {
+          if d.words.starts_with("Wed 10:24") && d.alpha > 0.0 {
+            let wide = ui::measure_text_width(d.words, d.words_look.size * scale, weight=d.words_look.weight, style_bits=hostapi::style_tabular)
+            debug_assert(wide > 90.0 && d.w >= wide - 0.5, "\{d.words}: \{wide} wide in \{d.w}")
+            at.push((d.x, d.x + wide))
+          }
+        }
+        debug_assert(at.length() >= (if w > 300.0 { 2 } else { 1 }), "\{w} wide, \{scale}, \{span} ms: \{at.length()} figures drawn")
+        for i, a in at {
+          for j in (i + 1)..<at.length() {
+            let b = at[j]
+            debug_assert(a.1 <= b.0 || b.1 <= a.0, "\{w} wide, \{scale}, \{span} ms: a figure from \{a.0} to \{a.1} over one from \{b.0} to \{b.1}")
+          }
+        }
+      }
+    }
+    t.dispose()
   }
 }

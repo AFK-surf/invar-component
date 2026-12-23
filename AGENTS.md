@@ -28,9 +28,13 @@ It houses two strictly isolated UI paradigms and a shared interactive playground
 
 - `bash scripts/gates.sh` passes: format, native and `wasm32` checks, single Invar rev, cross-paradigm isolation,
   four-layer direction and atom-only painting (`scripts/check_layers.py`), architecture and design-language gates
-  (`scripts/check_arch.py`), showcase reach (`scripts/check_showcase.py`), hygiene (`scripts/check_hygiene.py`),
-  red/green gate selftests (`scripts/selftest_gates.py`), every workspace test, and Playground checks/snippets
-  (Playground native tests run in `packages/playground/verify.sh`).
+  (`scripts/check_arch.py`), one OKLCH palette (`scripts/check_color.py`), every colour and `Lc` the docs quote worked out from
+  the code (`scripts/check_doc_colors.py`; after a colour changes, `--write` puts the new figures in), no control drawn by
+  hand in the playground (`scripts/check_real_components.py`, whose list `scripts/playground_hand_drawn.txt` only shrinks),
+  no playground test that waits by drawing every frame (`scripts/check_playground_waits.py`),
+  showcase reach (`scripts/check_showcase.py`), hygiene (`scripts/check_hygiene.py`),
+  red/green gate selftests (`scripts/selftest_gates.py`), every workspace test, Playground checks/snippets and,
+  on macOS, whatever the scope, the Playground's own tests.
 - During iteration you may scope gates with `--scope desktop|mobile|playground` (or `--changed-from origin/main`);
   run full `bash scripts/gates.sh --commits origin/main` before pushing.
 - One component per file, its tests beside it in `<file>_test.pion`, in the same commit as the component.
@@ -41,6 +45,12 @@ It houses two strictly isolated UI paradigms and a shared interactive playground
 
 - Pion-JSX components: first parameter `parent : view::View`, return `view::View`, `#render_thread`, `///|` doc comments.
 - Read signals while building only through `untracked`; reactive reads live in `view::Live::By(...)` or `v.reacts(...)`.
+- In those, never `laid_size()`, `rect()` or another reading of how a thing is laid out now: nobody is told as it changes
+  (`scripts/check_followed_size.py`: `SIZE_NOT_FOLLOWED`). What the layout can work out is said to it (`grow`,
+  `min_height_share`), what is made by its room is made in it (`by_room`), what is left reads `laid_size_told()`. The gate
+  sees what is written straight in the followed function, not in a closure it calls: that one is yours to mind.
+- In `on_layout`, never `laid_size()` or another that lays the tree out again to answer (`SIZE_LAID_AGAIN`): a page of
+  a hundred that ask so is laid out a hundred times. Follow `laid_size_told()`, or ask the desktop's `size_laid(v)`.
 - Anything pressable has a name (`headless::button`, or `.says(...)`).
 - Non-public top-level names carry their file's prefix, so files in one package never clash.
 
@@ -54,6 +64,14 @@ path data; they reach local builds only via `INVAR_DESKTOP_ICONS=central bash sc
 
 ## CI
 
-One Linux job (`Linux x86_64`) runs the full `scripts/gates.sh` and one macOS job (`macOS arm64`) runs `--native-only`,
-each with `timeout-minutes: 3`, a warning past 60 seconds, caches saved on `main` only, enforced by the org CI policy
-gate. Never raise the timeout and never split the job: keep the whole run fast.
+Each test runs once. One Linux job (`Linux x86_64`) runs the full `scripts/gates.sh`: every static gate and every
+`desktop_*` and `mobile_*` test. One macOS job (`macOS arm64`) runs `--native-only`: the native checks and the
+Playground's own tests, on every pull request and on `main` (its app links the system's windows, so Linux skips them and
+says so). A component's test goes beside it in its package, never in the Playground; a test of what the Playground
+itself shows, or of components of both paradigms side by side, goes in `packages/playground`; a package's test asks the
+system for nothing (a Tester plays its host), so it is the same on both. Both jobs have `timeout-minutes: 3`, a warning
+past 60 seconds, caches saved on `main` only, enforced by the org CI policy gate. Never raise the timeout and never
+split the job: keep the whole run fast. `scripts/gates.sh` prints where the tests' time goes (each package's, and the
+twenty slowest tests). A test waits for something to be over with `walk_on(t, n)` (`desktop_audit` / `mobile_audit`),
+which draws only the frames a host would, not `Tester::frames`, which draws every one; many cases of one component share
+one scene.

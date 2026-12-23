@@ -1,0 +1,195 @@
+///| What a component shows, followed: its items as its source says them now (`follow`), each on a node that stays its own
+///| for as long as the item is there. An item is known by its `id` where it has one, else by its place, so one taken from
+///| the middle leaves the chosen, the focused and the open ones after it as they were. The items are read once a change,
+///| however many there are, and each node is told its own alone: words that change lay out those words and nothing else.
+///| What belongs to the design (a glyph's name, a tone, a size) is read once, as the node is made. A molecule: it lays
+///| nothing, paints nothing.
+
+import "signals"
+import "view"
+
+///| One item, where it stands, and what it is known by.
+struct Followed[T] {
+  key : String
+  at : Int
+  item : T
+  same : (T, T) -> Bool
+}
+
+///|
+impl[T] Eq for Followed[T] {
+  fn equal(a : Followed[T], b : Followed[T]) -> Bool {
+    a.key == b.key && a.at == b.at && (a.same)(a.item, b.item)
+  }
+}
+
+///| `items`, each with its key: `key` of it, a key said again told apart by how often it was said before.
+fn follow_keyed[T](items : Array[T], key : (Int, T) -> String, same : (T, T) -> Bool) -> Array[Followed[T]] {
+  let said : Map[String, Int] = Map::new()
+  let out : Array[Followed[T]] = []
+  for i, item in items {
+    let k = key(i, item)
+    let n = said.get(k).unwrap_or(0)
+    said.set(k, n + 1)
+    out.push(Followed::{ key: if n == 0 { k } else { "\{k}\u{0}\{n}" }, at: i, item, same })
+  }
+  out
+}
+
+///| A node in `v`, in `v`'s own line, for each of `items` (followed), made by `row`: given the slot to make it in, the
+///| item and its place, both followed. `key`: what an item is known by from its place and itself. `same`: whether two are
+///| shown alike (none said: the very same one).
+pub fn follow[T](
+  v : view::View,
+  items : () -> Array[T],
+  key : (Int, T) -> String,
+  row : (view::View, () -> T, () -> Int) -> Unit,
+  same~ : (T, T) -> Bool = fn(a : T, b : T) -> Bool { physical_equal(a, b) },
+) -> Unit {
+  v.each(fn() { follow_keyed(items(), key, same) }, fn(e : Followed[T]) -> String { e.key }, at_once=true, contents=true, fn(slot : view::View, e : signals::Signal[Followed[T]]) -> Unit {
+    row(slot, fn() { e.get().item }, fn() { e.get().at })
+  })
+}
+
+///| `follow` for items told apart by what they hold: made anew or not, those that say the same are the same.
+pub fn follow_eq[T : Eq](v : view::View, items : () -> Array[T], key : (Int, T) -> String, row : (view::View, () -> T, () -> Int) -> Unit) -> Unit {
+  follow(v, items, key, row, same=fn(a : T, b : T) -> Bool { a == b })
+}
+
+///| `items` read once a change, however many ask what they are.
+pub fn follow_once[T](items : () -> Array[T]) -> () -> Array[T] {
+  let all = signals::computed_ref(fn(_was : Option[Array[T]]) -> Array[T] { items() })
+  fn() { all.get() }
+}
+
+///| Which of a list's rows the hand went down on, by what the row showed then: for a list whose rows are known by their
+///| place, what each shows asked as it is made (`View::list_uniform`), so that a press let go over the one that came to
+///| the same place meanwhile is nobody's. Asked of the one row under the hand, as it goes down, and of no other.
+struct FollowHand[K] {
+  rows : Array[(view::View, () -> Option[K])]
+  held : signals::Ref[Option[K]]
+}
+
+///| Whether `(x, y)` in the window is over `v` as it was last placed.
+fn follow_under(v : view::View, x : Double, y : Double) -> Bool {
+  let (left, top, w, h) = v.placed_window_now()
+  x >= left && x < left + w && y >= top && y < top + h
+}
+
+///| The hand over the rows of `list` (`FollowHand::row` each).
+fn follow_hand[K](list : view::View) -> FollowHand[K] {
+  let rows : Array[(view::View, () -> Option[K])] = []
+  let held : signals::Ref[Option[K]] = signals::ref_new(None)
+  list.reacts(fn() { list.window_downs() }, at_start=false, fn(_n : Int) -> Unit {
+    held.v = None
+    signals::untracked(fn() {
+      let (x, y) = list.window_down_point()
+      // (over the list first: a row made ready past its edge is not under a hand there)
+      if follow_under(list, x, y) {
+        for r in rows {
+          if follow_under(r.0, x, y) {
+            held.v = (r.1)()
+            break
+          }
+        }
+      }
+    })
+  })
+  FollowHand::{ rows, held }
+}
+
+///| `v` one of its rows, showing `what` (asked untracked; none: nothing), while the list shows it: one put by for another
+///| to be made of keeps the place it had, over a row that is there now, so it is none of them till it is taken again.
+fn FollowHand::row[K](self : FollowHand[K], v : view::View, what : () -> Option[K]) -> Unit {
+  let _ = v.when_active(while_covered=true, fn() {
+    self.rows.push((v, what))
+    fn() {
+      for i in 0..<self.rows.length() {
+        if self.rows[i].0.id() == v.id() {
+          let _ = self.rows.remove(i)
+          break
+        }
+      }
+    }
+  })
+}
+
+///| Whether a press on row `v`, showing `now`, is its own (asked as it is pressed): not one the hand began on another.
+fn FollowHand::lets[K : Eq](self : FollowHand[K], v : view::View, now : () -> Option[K]) -> Bool {
+  if v.tree.press_by_now() == Some(view::MenuBy::Pointer) && self.held.v is Some(was) {
+    signals::untracked(now) == Some(was)
+  } else {
+    true
+  }
+}
+
+///| `follow` for words, known by their place.
+pub fn follow_words(v : view::View, words : () -> Array[String], row : (view::View, () -> String, Int) -> Unit) -> Unit {
+  follow_eq(v, words, fn(i : Int, _s : String) -> String { i.to_string() }, fn(slot, word, at) { row(slot, word, signals::untracked(at)) })
+}
+
+///| What `build` lays out in `v`, in `v`'s own line, while there are any `items` (followed): a group of none is no group.
+fn while_any[T](v : view::View, items : () -> Array[T], build : (view::View) -> Unit) -> Unit {
+  v.show(fn() { items().length() > 0 }, at_once=true, contents=true, build)
+}
+
+///| `items`, and from the moment `closed` says so (followed) as they stood then: what goes out goes out as it was drawn,
+///| whatever choosing from it changed.
+fn follow_until[T](items : () -> Array[T], closed : () -> Bool) -> () -> Array[T] {
+  let all = signals::computed_ref(fn(was : Option[Array[T]]) -> Array[T] {
+    match was {
+      Some(w) if closed() => w
+      _ => items()
+    }
+  })
+  fn() { all.get() }
+}
+
+///| The `i`th of `sizes`, none where there is no such one: an item just taken away asks once more before it is let go of.
+fn follow_size(sizes : Array[Double], i : Int) -> Double {
+  if i >= 0 && i < sizes.length() { sizes[i] } else { 0.0 }
+}
+
+///| `items` in rows of `n`, the last one the rest.
+fn follow_in_rows[T](items : Array[T], n : Int) -> Array[Array[T]] {
+  let rows : Array[Array[T]] = []
+  for i, item in items {
+    if i % n == 0 {
+      rows.push([])
+    }
+    rows[rows.length() - 1].push(item)
+  }
+  rows
+}
+
+///| `word`, or what `other` says while it says nothing (followed).
+fn said_or(word : () -> String, other : () -> String) -> () -> String {
+  fn() {
+    let w = word()
+    if w != "" { w } else { other() }
+  }
+}
+
+///| Whether `word` is given and says something (followed): a word that says nothing is as one never given.
+fn says_word(word : Option[() -> String]) -> Bool {
+  match word {
+    Some(w) => w() != ""
+    None => false
+  }
+}
+
+///| What `build` makes in `v` there while `word` says something (followed): no node, no room and no gap while it is `""`.
+fn while_said(v : view::View, word : () -> String, build : (view::View) -> Unit) -> Unit {
+  v.show(fn() { word() != "" }, at_once=true, contents=true, build)
+}
+
+///| `v` (a `Label` of `word`, a line beside it) out of its holder's line and gaps while `word` says `""` (followed):
+///| `while_said` for one node, with none of its own.
+fn stands_while_said(v : view::View, word : () -> String) -> view::View {
+  v.laid_nowhere(view::Live::By(fn() { word() == "" }))
+}
+
+///| What `build` makes in `v` of `word`, made anew as the word changes: for what takes it once as it is made.
+fn follow_words_anew(v : view::View, word : () -> String, build : (view::View, () -> String) -> Unit) -> Unit {
+  follow_eq(v, fn() { [word()] }, fn(_i : Int, w : String) -> String { w }, fn(slot, w, _at) { build(slot, w) })
+}

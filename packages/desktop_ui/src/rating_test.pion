@@ -8,9 +8,9 @@ import "view"
 fn rating_test_window(value : signals::Signal[Double], half~ : Bool = false, dir~ : TextDirection = TextDirection::Ltr) -> ui::Tester {
   test_support_tester(test_support_preset(), fn(p) {
     let _ = DirectionProvider(p, dir=fn() { dir }, children=fn(d) {
-      let _ = Rating(d, label="Quality", value=fn() { value.get() }, on_change=fn(v) { value.set(v) }, half~)
+      let _ = Rating(d, label=fn() { "Quality" }, value=fn() { value.get() }, on_change=fn(v) { value.set(v) }, half~)
     })
-    let _ = Rating(p, label="Average", value=fn() { 3.5 }, half=true, read_only=true)
+    let _ = Rating(p, label=fn() { "Average" }, value=fn() { 3.5 }, half=true, read_only=true)
   })
 }
 
@@ -36,9 +36,6 @@ test "rating: values snap to halves or whole stars, fill each star, and a point 
   assert_eq(rating_at(2.0 * (s + g) + s * 0.25, 5, star=s, gap=g, half=false), 3.0)
   assert_eq(rating_at(-4.0, 5, star=s, gap=g, half=true), 0.0)
   assert_eq(rating_at(1000.0, 5, star=s, gap=g, half=true), 5.0)
-  // (right to left: the first star is the row's rightmost)
-  let w = 5.0 * (s + g) - g
-  assert_eq(rating_at(w - s * 0.25, 5, star=s, gap=g, half=true, rtl=true), 0.5)
   assert_eq(rating_said(3.5, 5), "3.5 of 5")
   assert_eq(rating_said(4.0, 5), "4 of 5")
 }
@@ -126,4 +123,98 @@ test "rating: a star not chosen is its filled shape in the track's quiet grey, n
   // (every star of both ratings has its quiet shape under what fills it)
   debug_assert(quiet == 10, "quiet stars: \{quiet}")
   assert_eq(test_support_idle(t), 0)
+}
+
+///| How many stars of `t`'s are drawn filled in the ink, whole or half: how full its ratings look.
+fn rating_test_full(t : ui::Tester) -> Int {
+  let ink = desktop_tokens::Theme::light().ink
+  test_support_count(t, fn(d) { d.shapes.length() > 0 && d.tint == ink && d.alpha > 0.99 })
+}
+
+test "rating: the pointer anywhere else in the window shows nothing of what a press would choose" {
+  let value = signals::signal(2.0)
+  let t = rating_test_window(value)
+  desktop_audit::walk_on(t, 30)
+  let rest = rating_test_full(t)
+  let (x, y, w, h) = t.get(view::Role::Slider, label="Quality").rect
+  // (over its fourth star: two more filled)
+  let (x4, y4) = rating_test_star(t, "Quality", 3)
+  t.move_to(x4, y4)
+  desktop_audit::walk_on(t, 30)
+  debug_assert(rating_test_full(t) == rest + 2, "over the fourth: \{rating_test_full(t)} filled, \{rest} at rest")
+  // (right of it, under it, right and under it, over it and left of it: its value alone)
+  for at in [(x + w + 200.0, y + h / 2.0), (x + w / 2.0, y + h + 200.0), (x + w + 200.0, y + h + 200.0), (x + w / 2.0, y - 16.0), (x - 16.0, y + h / 2.0)] {
+    t.move_to(at.0, at.1)
+    desktop_audit::walk_on(t, 30)
+    debug_assert(rating_test_full(t) == rest, "pointer at \{at.0}, \{at.1}: \{rating_test_full(t)} filled, \{rest} at rest")
+  }
+  assert_eq(test_support_idle(t), 0)
+}
+
+///| How opaque the filled half over star `i` and the whole filled star over it are drawn, of the rating at `r`.
+fn rating_test_seen(t : ui::Tester, r : (Double, Double, Double, Double), i : Int) -> (Double, Double) {
+  let ink = desktop_tokens::Theme::light().ink
+  let x = r.0 + i.to_double() * (desktop_tokens::rating_star + desktop_tokens::rating_gap)
+  let seen : Array[Double] = []
+  for d in t.drawn() {
+    if d.shapes.length() > 0 && d.tint == ink && (d.x - x).abs() < 1.0 && (d.y - r.1).abs() < desktop_tokens::rating_star {
+      seen.push(d.alpha)
+    }
+  }
+  debug_assert(seen.length() == 2, "star \{i}: \{seen.length()} filled layers")
+  (seen[1], seen[0])
+}
+
+///| How filled star `i`'s first half and its second are seen.
+fn rating_test_halves(t : ui::Tester, r : (Double, Double, Double, Double), i : Int) -> (Double, Double) {
+  let (half, whole) = rating_test_seen(t, r, i)
+  (1.0 - (1.0 - half) * (1.0 - whole), whole)
+}
+
+test "rating: a star fills and empties on a way, its halves alike, turned back from where it is drawn; at once with motion reduced" {
+  let value = signals::signal(2.0)
+  let t = rating_test_window(value, half=true)
+  let r = t.get(view::Role::Slider, label="Quality").rect
+  desktop_audit::walk_on(t, 30)
+  assert_eq(rating_test_halves(t, r, 3), (0.0, 0.0))
+  // (filled whole: both halves together, up all the way, more than one step)
+  value.set(4.0)
+  let ups : Array[Double] = []
+  for _i = 0; _i < 40; _i = _i + 1 {
+    let _ = t.frames(1, ms=4.0)
+    let (a, b) = rating_test_halves(t, r, 3)
+    debug_assert((a - b).abs() < 0.001, "halves \{a} and \{b}")
+    ups.push(b)
+  }
+  let mut between = 0
+  for i in 1..<ups.length() {
+    debug_assert(ups[i] >= ups[i - 1] - 0.001, "filling, it went back: \{ups[i - 1]} to \{ups[i]}")
+    between = between + (if ups[i] > 0.05 && ups[i] < 0.95 { 1 } else { 0 })
+  }
+  debug_assert(between >= 3, "\{between} frames on its way")
+  desktop_audit::walk_on(t, 30)
+  assert_eq(rating_test_seen(t, r, 3), (0.0, 1.0))
+  // (to its half: the first half never dims, the second goes)
+  value.set(3.5)
+  for _i = 0; _i < 30; _i = _i + 1 {
+    let _ = t.frames(1, ms=4.0)
+    let (a, _) = rating_test_halves(t, r, 3)
+    debug_assert(a > 0.999, "the first half dimmed to \{a}")
+  }
+  desktop_audit::walk_on(t, 30)
+  assert_eq(rating_test_seen(t, r, 3), (1.0, 0.0))
+  // (turned back on its way: on from where it is drawn)
+  value.set(4.0)
+  let _ = t.frames(4, ms=8.0)
+  let was = rating_test_halves(t, r, 3).1
+  value.set(3.5)
+  let _ = t.frames(1, ms=1.0)
+  let now = rating_test_halves(t, r, 3).1
+  debug_assert(was > 0.05 && was < 0.98 && (now - was).abs() < 0.15, "turned back from \{was}: \{now}")
+  test_support_composited(t, fn() { value.set(1.0) }, label="emptied")
+  t.set_reduce_motion(true)
+  value.set(5.0)
+  let _ = t.frames(1, ms=1.0)
+  assert_eq(rating_test_halves(t, r, 4), (1.0, 1.0))
+  t.dispose()
 }

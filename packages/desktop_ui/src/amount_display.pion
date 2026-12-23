@@ -1,5 +1,5 @@
-///| A hero amount (a payment's total, what is typed into an `AmountField`): its figures in the numeral face (Barlow, bold,
-///| tabular, `desktop_tokens::amount_hero_size`, set tight by `amount_tracking_em`), its `prefix` before them,
+///| A hero amount (a payment's total, what is typed into an `AmountField`): its figures in the numeral face (Inter, bold,
+///| proportional, `desktop_tokens::amount_hero_size`, set tight by `amount_tracking_em`), its `prefix` before them,
 ///| `placeholder` (a grey `0`) while nothing is typed, centred across and down in the room it is given, one line ever:
 ///| past `shrink_after` figures it is drawn smaller (`shrink_after / n`, never under `amount_shrink_least`), and smaller
 ///| still to fit its room, continuously on one spring from the size it is drawn at, never cut, never wrapped.
@@ -8,8 +8,8 @@
 ///| after), as a system's numeric text turns over (SwiftUI's `.numericText()`): a figure put on comes up into its place
 ///| from close under it (`amount_pop_rise_em`), barely smaller (`amount_pop_from`), in ink at once and blurred only on
 ///| the first part of its way (`m_amount_in`; the blur on that figure alone, none from `amount_blur_done` of its way
-///| on); a figure that changes in its place turns over there, the new one in and the old one out the other way (up for
-///| a larger figure, down for a smaller); one taken back sinks a little and fades where it stood, quicker than one comes
+///| on); a figure that changes in its place turns over there, the old one out and, seen as that is all but gone
+///| (`amount_turn_least`), the new one in the other way (up for a larger figure, down for a smaller); one taken back sinks a little and fades where it stood, quicker than one comes
 ///| (`m_amount_out`); and those already there close in to where the figure centres them while the whole is drawn
 ///| smaller or larger, both on one spring (`m_amount_move`, from where they are drawn). A key that changes nothing
 ///| (`refused` counting up) shakes it across (`m_amount_shake`) with the system's refusal haptic. Pressed again on the
@@ -47,25 +47,176 @@ fn amount_display_figures(s : String) -> Int {
   n
 }
 
-///| Whether `s` begins with `head`.
-fn amount_display_starts(s : String, head : String) -> Bool {
-  if head.length() > s.length() {
-    return false
-  }
-  for i in 0..<head.length() {
-    if s.code_unit_at(i) != head.code_unit_at(i) {
-      return false
-    }
-  }
-  true
+///| One character of an amount: the `key` it stays itself by, the character, whether it is the last.
+#derive(Eq)
+struct AmountChar {
+  key : String
+  char : String
+  last : Bool
 }
 
-///| `s` from its byte `k` on (`k` the end of a prefix of `s`, so on a character's start), whole characters kept.
-fn amount_display_from(s : String, k : Int) -> String {
-  if k >= s.length() {
-    return ""
+///| `s`, a `prefix` and an amount after it, character by character, each known by its place in the figure: a whole digit
+///| by how many whole digits stand before it, a digit past the point by how many past it do, a separator by the digit it
+///| stands before. So `999` and `9,990` share their first three digits and `1,234` and `12,345` their first four, and
+///| the one figure a separator goes from and the next comes to are two separators.
+fn amount_display_keyed(s : String, prefix : String) -> Array[AmountChar] {
+  let out : Array[AmountChar] = []
+  let mut bytes = 0
+  let mut part = "prefix"
+  let mut digits = 0
+  let mut marks = 0
+  let chars = amount_display_chars(s)
+  for i, c in chars {
+    if part == "prefix" && bytes >= prefix.length() {
+      part = "whole"
+      marks = 0
+    }
+    bytes = bytes + c.length()
+    let is_digit = part != "prefix" && amount_display_figures(c) == 1
+    if part == "whole" && c == "." {
+      part = "past"
+      digits = 0
+      marks = 0
+    }
+    out.push(AmountChar::{ key: if is_digit { "\{part} \{digits}" } else { "\{part} \{digits} mark \{marks}" }, char: c, last: i == chars.length() - 1 })
+    if is_digit {
+      digits = digits + 1
+      marks = 0
+    } else {
+      marks = marks + 1
+    }
   }
-  s.slice(if k < 0 { 0 } else { k }, s.length())
+  out
+}
+
+///| A character in the amount, as it is drawn: `slide` how far across from its place, `pop` its way in (`0` not in yet,
+///| `1` in its place) from `drop` of a figure's size lower. `grey`: the placeholder's. Another character in its place is
+///| another of these (`id`). `node`: what it is drawn as, once it is.
+struct AmountFigure {
+  id : Int
+  node : signals::Ref[Option[view::View]]
+  key : String
+  char : String
+  last : Bool
+  grey : Bool
+  slide : motion::NodeWay
+  pop : motion::NodeWay
+  drop : Double
+}
+
+///|
+impl Eq for AmountFigure {
+  fn equal(a : AmountFigure, b : AmountFigure) -> Bool { a.id == b.id && a.last == b.last && a.grey == b.grey }
+}
+
+///| A character taken out, on its way: where it stood in the row, `w` wide, its way (`0` gone) from as far in as it was
+///| (`from`) and as opaque (`ink`), `drop` of a figure's size lower at its end.
+struct AmountGone {
+  id : Int
+  char : String
+  grey : Bool
+  x : Double
+  w : Double
+  way : motion::NodeWay
+  from : Double
+  ink : Double
+  drop : Double
+}
+
+///|
+impl Eq for AmountGone {
+  fn equal(a : AmountGone, b : AmountGone) -> Bool { a.id == b.id && a.from == b.from && a.ink == b.ink }
+}
+
+///| Where a character is drawn in the row: from `x`, `w` wide; who it is, and how opaque it
+///| is by itself (`ink`, whatever is over it). `order`: its turn to be seen among those over each other, the least first.
+struct AmountPlace {
+  id : Int
+  order : Int
+  x : Double
+  w : Double
+  ink : Double
+}
+
+///| How opaque a character may be drawn, `1` where it has its place to itself.
+#derive(Eq)
+struct AmountOpen {
+  id : Int
+  open : Double
+}
+
+///| The one of `figures` known by `key`.
+fn amount_display_of(figures : Array[AmountFigure], key : String) -> Option[AmountFigure] {
+  for f in figures {
+    if f.key == key {
+      return Some(f)
+    }
+  }
+  None
+}
+
+///| The turns to be seen, first to last, once the amount changed: `was` as they were; `left` those taken out just now, as
+///| what they were known by and what they are on their way out; `here` whatever of the others is drawn still, and whether
+///| on its way out; `came` those put on, last (they wait for what is on its way out of their place). One order for all of
+///| them, so of any number over each other one is always seen; and none already over another changes turns with it, but
+///| one taken out lets by those that stay, which close up over it.
+fn amount_display_order(was : Array[Int], left : Map[Int, Int], here : Map[Int, Bool], came : Array[Int]) -> Array[Int] {
+  let out : Array[Int] = []
+  let held : Array[Int] = []
+  for id in was {
+    match (left.get(id), here.get(id)) {
+      (Some(now), _) => held.push(now)
+      (None, Some(leaving)) => {
+        if leaving {
+          for h in held {
+            out.push(h)
+          }
+          held.clear()
+        }
+        out.push(id)
+      }
+      _ => ()
+    }
+  }
+  for h in held {
+    out.push(h)
+  }
+  for id in came {
+    out.push(id)
+  }
+  out
+}
+
+///| How much of its place each of `places` has to itself, as they are drawn now: whole till something it gives way to lies
+///| over its clear sides (`amount_turn_slack` more than two characters side by side do, `side`), none from as much again;
+///| and whatever lies over it, as much as that one is short of `amount_turn_least` opaque.
+fn amount_display_opens(places : Array[AmountPlace], side : Double) -> Array[AmountOpen] {
+  let out : Array[AmountOpen] = []
+  for a in places {
+    let mut open = 1.0
+    for b in places {
+      if a.order > b.order {
+        let start = if a.x > b.x { a.x } else { b.x }
+        let end = if a.x + a.w < b.x + b.w { a.x + a.w } else { b.x + b.w }
+        let apart = 2.0 - (end - start - side) / desktop_tokens::amount_turn_slack
+        let faint = 1.0 - b.ink / desktop_tokens::amount_turn_least
+        let left = if apart > faint { apart } else { faint }
+        open = if left < open { left } else { open }
+      }
+    }
+    out.push(AmountOpen::{ id: a.id, open: if open < 0.0 { 0.0 } else { open } })
+  }
+  out
+}
+
+///| How open `id`'s place is among `opens`.
+fn amount_display_open(opens : Array[AmountOpen], id : Int) -> Double {
+  for o in opens {
+    if o.id == id {
+      return o.open
+    }
+  }
+  1.0
 }
 
 ///| How much smaller an amount of `n` figures is drawn past `after` of them (`1` up to them; never under
@@ -90,38 +241,56 @@ fn amount_display_way(was : String, now : String, now_grey : Bool) -> Double {
   if a >= 48 && a <= 57 && b >= 48 && b <= 57 && b < a { -1.0 } else { 1.0 }
 }
 
-///| `v` drawn as a figure on its way in (`of` the way's value: `0` gone, `1` in its place) or out (`leaving`): `drop`
-///| lower (above, if less than none) and smaller (`from` at its start, about its middle) by what is left of its way,
-///| all on the compositor. Coming in, it is whole in ink by `amount_ink_by` of its way; leaving, it fades quicker than
-///| it moves. With motion reduced it only fades. How far along its way it is drawn.
+///| `v` drawn `way` of its way in (`0` gone, `1` in its place), coming or leaving: `drop` lower (above, if less than none)
+///| and smaller by what is left of it, about its middle, `ink` of it opaque, all on the compositor. With motion reduced
+///| it only fades.
 fn amount_display_turning(
   v : view::View,
   way : motion::NodeWay,
-  of : (Double) -> Double,
   drop : () -> Double,
-  from~ : Double = desktop_tokens::amount_pop_from,
-  leaving~ : Bool = false,
-) -> () -> Double {
-  let k = fn() { of(way.shown(v)) }
-  let _ = desktop_tokens::moved_by_way(v, way, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
-    if ui::reduced_motion() { (0.0, 0.0) } else { (0.0, (1.0 - of(way.value_at(t))) * signals::untracked(drop)) }
-  })
-  let _ = v.scale(view::Live::By(fn() { if ui::reduced_motion() { 1.0 } else { from + (1.0 - from) * k() } }), about=view::Pivot::At(0.5, 0.5), moves_besides=false)
-  let _ = v.group_alpha(view::Live::By(fn() {
-    let now = k()
-    if ui::reduced_motion() {
-      now
-    } else if leaving {
-      now * now
-    } else if now >= desktop_tokens::amount_ink_by {
-      1.0
-    } else if now <= 0.0 {
-      0.0
-    } else {
-      now / desktop_tokens::amount_ink_by
+  ink : (Double) -> Double,
+  slide? : motion::NodeWay,
+) -> Unit {
+  let across = fn(t : Double) -> Double {
+    match slide {
+      Some(s) => s.value_at(t)
+      None => 0.0
     }
-  }))
-  k
+  }
+  let _ = desktop_tokens::moved_by_way(v, way, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+    if ui::reduced_motion() { (0.0, 0.0) } else { (across(t), (1.0 - way.value_at(t)) * signals::untracked(drop)) }
+  }, also=match slide {
+    Some(s) => [s]
+    None => []
+  })
+  let small = desktop_tokens::amount_pop_from
+  let _ = v.scale(view::Live::By(fn() { if ui::reduced_motion() { 1.0 } else { small + (1.0 - small) * way.shown(v) } }), about=view::Pivot::At(0.5, 0.5), moves_besides=false)
+  let _ = v.group_alpha(view::Live::By(fn() { ink(way.shown(v)) }))
+}
+
+///| How opaque a character `k` of its way in is by itself: whole by `amount_ink_by` of it.
+fn amount_display_ink_in(k : Double) -> Double {
+  if ui::reduced_motion() {
+    k
+  } else if k >= desktop_tokens::amount_ink_by {
+    1.0
+  } else if k <= 0.0 {
+    0.0
+  } else {
+    k / desktop_tokens::amount_ink_by
+  }
+}
+
+///| How opaque a character taken out is by itself with `k` of its way left: from as opaque as it was, quicker gone than
+///| it moves.
+fn amount_display_ink_out(g : AmountGone, k : Double) -> Double {
+  let left = if g.from > 0.0 { k / g.from } else { 0.0 }
+  g.ink * (if ui::reduced_motion() { left } else { left * left })
+}
+
+///| How opaque it is drawn: as it is by itself, never more than its place is open.
+fn amount_display_seen(ink : Double, open : Double) -> Double {
+  if ink < open { ink } else { open }
 }
 
 ///| A figure's blur `k` of its way along: none from `amount_blur_done` of it on, nor with motion reduced.
@@ -130,40 +299,32 @@ fn amount_display_blur(k : Double) -> Double {
   if ui::reduced_motion() || k >= done || k <= 0.0 { 0.0 } else { (done - k) / done * desktop_tokens::amount_pop_blur }
 }
 
-///| The more of two ways' blur.
-fn amount_display_blur_of(k : () -> Double, m : () -> Double) -> Double {
-  let a = amount_display_blur(k())
-  let b = amount_display_blur(m())
-  if a > b { a } else { b }
-}
-
 ///| The amount `text` (followed) with `prefix` before it, `placeholder` while it is empty, `refused` (followed)
 ///| counting the keys that changed nothing. `fill`: it takes what is left of its column's height, the figure in its
-///| middle.
+///| middle. `group`: its whole digits by three (`1280.5`: `1,280.5`), as every figure is; `false`: as `text` says it.
 #render_thread
 pub fn AmountDisplay(
   parent : view::View,
   text~ : () -> String,
-  prefix~ : String = "",
-  placeholder~ : String = "0",
+  prefix~ : () -> String = fn() { "" },
+  placeholder~ : () -> String = fn() { "0" },
   refused~ : () -> Int = fn() { 0 },
-  label~ : String = "Amount",
+  label~ : () -> String = fn() { words_here(parent).form.amount },
   fill~ : Bool = false,
   shrink_after~ : Int = desktop_tokens::amount_shrink_after,
+  group~ : Bool = true,
 ) -> view::View {
-  let tight = fn() { figure_size() * desktop_tokens::amount_tracking_em }
-  let rise = fn() { figure_size() * desktop_tokens::amount_pop_rise_em }
-  let width_of = fn(s : String) { figure_width(s, size=figure_size(), tight=tight()) }
-  let shown = fn() { prefix + (if text() == "" { placeholder } else { text() }) }
-  // (the prefix's characters, not its bytes: a `€` is one figure's slot)
-  let prefix_chars = amount_display_chars(prefix).length()
+  let tight = fn() { figure_size(parent) * desktop_tokens::amount_tracking_em }
+  let rise = fn() { figure_size(parent) * desktop_tokens::amount_pop_rise_em }
+  let width_of = fn(s : String) { figure_width(s, face=desktop_tokens::theme(parent).figure_face(), size=figure_size(parent), tight=tight()) }
+  let shown = fn() { prefix() + (if text() == "" { placeholder() } else if group { digits_grouped(text()) } else { text() }) }
   let room = parent.by_room(fn(inner : view::View, room : view::Room) -> Unit {
     let _ = inner
     .fills_across(view::Live::Is(true))
     .grow(view::Live::Is(if fill { 1.0 } else { 0.0 }))
-    .min_height(view::Live::By(fn() { Some(desktop_tokens::amount_hero_line * desktop_tokens::type_scale()) }))
+    .min_height(view::Live::By(fn() { Some(desktop_tokens::amount_hero_line * desktop_tokens::type_scale_of(inner)) }))
     .center()
-    .says(view::Live::By(fn() { Some(view::said(view::Role::Text, label="\{label}, \{shown()}")) }))
+    .says(view::Live::By(fn() { Some(view::said(view::Role::Text, label="\{label()}, \{shown()}")) }))
     // (what fits: past `shrink_after` figures smaller by how many, and smaller still past its room)
     let fit_of = fn(s : String) -> Double {
       let by_count = amount_display_shrink(amount_display_figures(s), after=shrink_after)
@@ -175,13 +336,58 @@ pub fn AmountDisplay(
     let fit = motion::NodeWay::new(signals::untracked(fn() { fit_of(shown()) }))
     let shift = motion::NodeWay::new(0.0)
     let shake = motion::NodeWay::new(0.0)
-    let ready = signals::ref_new(false)
-    let ghost = signals::signal("")
-    let ghost_way = motion::NodeWay::new(0.0)
-    let chars = signals::signal(signals::untracked(fn() { amount_display_chars(shown()) }))
+    let ids = signals::ref_new(0)
+    let new_id = fn() -> Int {
+      ids.v = ids.v + 1
+      ids.v
+    }
+    // (the amount's characters, and those taken out, each drawn on its way till it is gone)
+    let figures = signals::signal(signals::untracked(fn() {
+      let grey = text() == ""
+      let out : Array[AmountFigure] = []
+      for c in amount_display_keyed(shown(), prefix()) {
+        out.push(AmountFigure::{ id: new_id(), node: signals::ref_new(None), key: c.key, char: c.char, last: c.last, grey: grey && !c.key.starts_with("prefix"), slide: motion::NodeWay::new(0.0), pop: motion::NodeWay::new(1.0), drop: 0.0 })
+      }
+      out
+    }))
+    let gone : signals::Signal[Array[AmountGone]] = signals::signal([])
+    // (how wide each is, measured as they change, never as they move)
+    let widths = signals::computed(fn(_was : Option[Array[Double]]) -> Array[Double] {
+      let out : Array[Double] = []
+      for f in figures.get() {
+        out.push(width_of(f.char))
+      }
+      out
+    })
+    // (where each is drawn as its ways are read by `at`, the amount's own then those on their way out; and what that
+    // leaves each of its place, worked out once a frame: no two are ever seen over each other, however fast they come)
+    let turns : signals::Ref[Array[Int]] = signals::ref_new([])
+    for f in figures.untracked() {
+      turns.v.push(f.id)
+    }
+    let places = fn(at : (motion::NodeWay) -> Double) -> Array[AmountPlace] {
+      let order : Map[Int, Int] = Map::new()
+      for i, id in turns.v {
+        order.set(id, i)
+      }
+      let out : Array[AmountPlace] = []
+      let mut x = 0.0
+      let wide = widths.get()
+      for i, f in figures.get() {
+        let w = wide[i]
+        out.push(AmountPlace::{ id: f.id, order: order.get(f.id).unwrap_or(0), x: x + at(f.slide), w, ink: amount_display_ink_in(at(f.pop)) })
+        x = x + w + tight()
+      }
+      for g in gone.get() {
+        out.push(AmountPlace::{ id: g.id, order: order.get(g.id).unwrap_or(0), x: g.x, w: g.w, ink: amount_display_ink_out(g, at(g.way)) })
+      }
+      out
+    }
+    let opens = signals::computed(fn(_was : Option[Array[AmountOpen]]) -> Array[AmountOpen] { amount_display_opens(places(fn(way) { way.shown(inner) }), -tight()) })
     let row = inner.box(fn(row : view::View) -> Unit {
       // (laid out as wide as its figures are, whatever room it has: drawn smaller to fit, never squeezed)
-      let _ = row
+      // (a figure reads left to right in a page set either way)
+      let _ = reads_ltr(row)
       .row(view::Live::Is(true))
       .shrink(view::Live::Is(0.0))
       .lines_up(view::Live::Is(Some(view::Along::End)))
@@ -193,78 +399,34 @@ pub fn AmountDisplay(
         let m = if over > 0.0 { -over / 2.0 } else { 0.0 }
         (m, 0.0, m, 0.0)
       }))
-      row.each(fn() {
-        let out : Array[(Int, String)] = []
-        for i, c in chars.get() {
-          out.push((i, c))
-        }
-        out
-      }, fn(e : (Int, String)) -> Int { e.0 }, at_once=true, fn(slot : view::View, e : signals::Signal[(Int, String)]) -> Unit {
+      let ink_of = fn(v : view::View, grey : Bool) {
+        let th = desktop_tokens::theme(v)
+        if grey { th.ink3 } else { th.ink }
+      }
+      row.each(fn() { figures.get() }, fn(e : AmountFigure) -> Int { e.id }, at_once=true, fn(slot : view::View, e : signals::Signal[AmountFigure]) -> Unit {
         // (nearer the next by `tight`: the last none, so the figure's ends are its own)
-        let _ = slot.shrink(view::Live::Is(0.0)).margin(view::Live::By(fn() { (0.0, 0.0, if e.get().0 < chars.get().length() - 1 { tight() } else { 0.0 }, 0.0) }))
-        let placeholder_now = fn() { text() == "" && e.get().0 >= prefix_chars }
-        let ink_of_grey = fn(grey : Bool) {
-          let th = desktop_tokens::theme(slot)
-          if grey { th.ink3 } else { th.ink }
-        }
-        // (one figure turning over in its place: the new one in, the old one out the other way)
-        let rolled = motion::NodeWay::new(1.0)
-        let went = signals::ref_new(1.0)
-        let old = signals::signal("")
-        let old_grey = signals::signal(false)
-        // (a figure put on after the first frame turns over into its place)
-        let pop = motion::NodeWay::new(if ready.v { 0.0 } else { 1.0 })
-        let popped = amount_display_turning(slot, pop, fn(r : Double) { r }, rise)
-        let _ = slot.box(fn(glyph : view::View) -> Unit {
-          let _ = glyph.shrink(view::Live::Is(0.0))
-          let turned = amount_display_turning(glyph, rolled, fn(r : Double) { r }, fn() { went.v * rise() })
-          let _ = FigureInk(glyph, text=fn() { e.get().1 }, ink_by=fn() { ink_of_grey(placeholder_now()) }, blur=fn() {
-            amount_display_blur_of(popped, turned)
-          })
-        })
-        let _ = slot.box(fn(g : view::View) -> Unit {
-          let wide = signals::untracked(fn() { width_of("0") })
-          let _ = g
-          .over(view::Live::Is(true), edges=(Some(-wide), Some(0.0), Some(-wide), Some(0.0)))
-          .points(view::Live::Is(false))
-          .center()
-          let _ = g.box(fn(fig : view::View) -> Unit {
-            let _ = fig.shrink(view::Live::Is(0.0))
-            let out = amount_display_turning(fig, rolled, fn(r : Double) { 1.0 - r }, fn() { -went.v * rise() }, from=desktop_tokens::amount_drop_to, leaving=true)
-            let _ = FigureInk(fig, text=fn() { old.get() }, ink_by=fn() { ink_of_grey(old_grey.get()) }, blur=fn() { amount_display_blur(out()) })
-          })
-        })
-        let was_shown = signals::ref_new(signals::untracked(fn() { (e.get().1, placeholder_now()) }))
-        slot.reacts(fn() { (e.get().1, placeholder_now()) }, fn(now : (String, Bool)) -> Unit {
-          let (was, was_grey) = was_shown.v
-          was_shown.v = now
-          if now.0 != was {
-            old.set(was)
-            old_grey.set(was_grey)
-            went.v = amount_display_way(was, now.0, now.1)
-            desktop_tokens::go_way_from(rolled, slot, 0.0, 1.0, desktop_tokens::m_amount_in, lands=false)
-          }
-        }, at_start=false)
-        if ready.v {
-          desktop_tokens::go_way(pop, slot, 1.0, desktop_tokens::m_amount_in, reach=signals::untracked(rise))
-        }
+        let _ = slot.shrink(view::Live::Is(0.0)).margin_logical(view::Live::By(fn() { (0.0, if e.get().last { 0.0 } else { tight() }, 0.0, 0.0) }))
+        let f = e.untracked()
+        f.node.v = Some(slot)
+        amount_display_turning(slot, f.pop, fn() { f.drop * figure_size(parent) }, fn(k : Double) { amount_display_seen(amount_display_ink_in(k), amount_display_open(opens.get(), f.id)) }, slide=f.slide)
+        let _ = FigureInk(slot, text=fn() { f.char }, ink_by=fn() { ink_of(slot, e.get().grey) }, blur=fn() { amount_display_blur(f.pop.shown(slot)) })
         let _ = slot.owns(fn() {
-          pop.stop()
-          rolled.stop()
+          f.pop.stop()
+          f.slide.stop()
         })
       })
-      // (the figure taken back: drawn from the end where it stood, shrinking as it fades)
-      let _ = row.box(fn(g : view::View) -> Unit {
-        let _ = g
-        .over(view::Live::Is(true), edges=(None, Some(0.0), Some(-signals::untracked(fn() { width_of("0") })), Some(0.0)))
+      // (those taken out: each drawn from where it stood, shrinking as it fades)
+      row.each(fn() { gone.get() }, fn(g : AmountGone) -> Int { g.id }, at_once=true, fn(slot : view::View, e : signals::Signal[AmountGone]) -> Unit {
+        let g = e.untracked()
+        let _ = slot
+        .over(view::Live::Is(true)).over_logical(view::Live::Is((Some(0.0), None, Some(0.0), Some(g.x))))
         .points(view::Live::Is(false))
-        .width(view::Live::By(fn() { Some(width_of("0")) }))
-        .lines_up(view::Live::Is(Some(view::Along::Start)))
-        let _ = g.box(fn(fig : view::View) -> Unit {
-          let _ = fig.shrink(view::Live::Is(0.0)).margin(view::Live::By(fn() { (tight(), 0.0, 0.0, 0.0) }))
-          let out = amount_display_turning(fig, ghost_way, fn(r : Double) { r }, fn() { figure_size() * desktop_tokens::amount_sink_em }, from=desktop_tokens::amount_drop_to, leaving=true)
-          let _ = FigureInk(fig, text=fn() { ghost.get() }, ink_by=fn() { desktop_tokens::theme(fig).ink }, blur=fn() { amount_display_blur(out()) })
+        let _ = slot.box(fn(fig : view::View) -> Unit {
+          let _ = fig.shrink(view::Live::Is(0.0))
+          amount_display_turning(fig, g.way, fn() { g.drop * figure_size(parent) }, fn(k : Double) { amount_display_seen(amount_display_ink_out(e.get(), k), amount_display_open(opens.get(), g.id)) })
+          let _ = FigureInk(fig, text=fn() { g.char }, ink_by=fn() { ink_of(fig, g.grey) }, blur=fn() { amount_display_blur(g.way.shown(fig)) })
         })
+        let _ = slot.owns(fn() { g.way.stop() })
       })
     })
     let _ = desktop_tokens::moved_by_way(row, shift, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
@@ -280,17 +442,98 @@ pub fn AmountDisplay(
       let k = fit_of(now)
       if !signals::untracked(ui::reduced_motion) {
         // (half what the row grew, at the size it is drawn now (not the size it goes to), so nothing jumps as it is
-        // drawn smaller or larger on its way)
+        // drawn smaller or larger on its way, on as fast as it went)
         let from = shift.value_at(at) + (width_of(now) - width_of(was)) / 2.0 * fit.value_at(at)
-        desktop_tokens::go_way_from(shift, row, from, 0.0, desktop_tokens::m_amount_move, reach=1.0, lands=false)
+        card_morph_turns(row, desktop_tokens::m_amount_move, from, shift.speed_at(at), at)
+        desktop_tokens::put_way_at(shift, row, from, 0.0, desktop_tokens::m_amount_move, at, reach=1.0, lands=false)
       }
       desktop_tokens::go_way(fit, row, k, desktop_tokens::m_amount_move, reach=signals::untracked(fn() { width_of(now) }))
-      // (one taken back off the end: its ghost)
-      if now.length() < was.length() && amount_display_starts(was, now) {
-        ghost.set(amount_display_from(was, now.length()))
-        desktop_tokens::go_way_from(ghost_way, row, 1.0, 0.0, desktop_tokens::m_amount_out, lands=false)
+      let still = signals::untracked(ui::reduced_motion)
+      let grey_now = signals::untracked(fn() { text() == "" })
+      let old = figures.untracked()
+      let next = amount_display_keyed(now, prefix())
+      let stood = signals::untracked(fn() { places(fn(way) { way.value_at(at) }) })
+      let open = signals::untracked(fn() { amount_display_opens(stood, -tight()) })
+      // (each still there glides from where it was drawn, one put on with the one before it; from the moment the row does
+      // and on its spring, so the two together take each to its place one way, never there and back)
+      let acrosses : Array[Double] = []
+      let mut across = 0.0
+      let mut x = 0.0
+      for c in next {
+        for i, f in old {
+          if f.key == c.key {
+            across = if still { 0.0 } else { stood[i].x - x }
+          }
+        }
+        acrosses.push(across)
+        x = x + signals::untracked(fn() { width_of(c.char) + tight() })
       }
-      chars.set(amount_display_chars(now))
+      let kept : Map[Int, Bool] = Map::new()
+      let came : Array[Int] = []
+      let ways : Map[String, Double] = Map::new()
+      let figures_now : Array[AmountFigure] = []
+      for i, c in next {
+        let grey = grey_now && !c.key.starts_with("prefix")
+        let was = amount_display_of(old, c.key)
+        let from = acrosses[i]
+        if was is Some(f) && f.char == c.char {
+          kept.set(f.id, false)
+          // (a way it is on already is not said again)
+          if (from - f.slide.value_at(at)).abs() > 0.01 {
+            if f.node.v is Some(node) {
+              card_morph_turns(node, desktop_tokens::m_amount_move, from, f.slide.speed_at(at), at)
+            }
+            desktop_tokens::put_way_at(f.slide, row, from, 0.0, desktop_tokens::m_amount_move, at, reach=1.0, lands=false)
+          }
+          figures_now.push(AmountFigure::{ ..f, last: c.last, grey })
+          continue
+        }
+        // (one turning over the one in its place comes the way that one goes, any other from under)
+        let way = if was is Some(f) { amount_display_way(f.char, c.char, grey) } else { 1.0 }
+        if was is Some(_) {
+          ways.set(c.key, way)
+        }
+        let f = AmountFigure::{ id: new_id(), node: signals::ref_new(None), key: c.key, char: c.char, last: c.last, grey, slide: motion::NodeWay::new(from), pop: motion::NodeWay::new(0.0), drop: way * desktop_tokens::amount_pop_rise_em }
+        desktop_tokens::go_way(f.pop, row, 1.0, desktop_tokens::m_amount_in, reach=signals::untracked(rise))
+        desktop_tokens::put_way_at(f.slide, row, from, 0.0, desktop_tokens::m_amount_move, at, reach=1.0, lands=false)
+        came.push(f.id)
+        figures_now.push(f)
+      }
+      // (those taken out go on from as far in and as opaque as they were drawn, one not seen yet never drawn at all)
+      let left : Array[AmountGone] = []
+      for i, g in gone.untracked() {
+        let k = g.way.value_at(at)
+        let ink = signals::untracked(fn() { amount_display_seen(amount_display_ink_out(g, k), open[old.length() + i].open) })
+        // (never seen again as what was drawn over it goes)
+        if g.way.goes_at(at) && ink > desktop_tokens::amount_ink_least {
+          kept.set(g.id, true)
+          left.push(AmountGone::{ ..g, ink, from: k })
+        }
+      }
+      let out : Map[Int, Int] = Map::new()
+      for i, f in old {
+        let k = f.pop.value_at(at)
+        let ink = signals::untracked(fn() { amount_display_seen(amount_display_ink_in(k), open[i].open) })
+        if !kept.contains(f.id) && ink > desktop_tokens::amount_ink_least {
+          // (one not in its place yet goes back the way it came)
+          let drop = if k < desktop_tokens::amount_in_place {
+            f.drop
+          } else {
+            match ways.get(f.key) {
+              Some(way) => -way * desktop_tokens::amount_pop_rise_em
+              None => desktop_tokens::amount_sink_em
+            }
+          }
+          let way = motion::NodeWay::new(k)
+          desktop_tokens::go_way_from(way, row, k, 0.0, desktop_tokens::m_amount_out, lands=false)
+          let id = new_id()
+          out.set(f.id, id)
+          left.push(AmountGone::{ id, char: f.char, grey: f.grey, x: stood[i].x, w: stood[i].w, way, from: k, ink, drop })
+        }
+      }
+      turns.v = amount_display_order(turns.v, out, kept, came)
+      gone.set(left)
+      figures.set(figures_now)
     }, at_start=false)
     inner.reacts(refused, fn(_n : Int) -> Unit {
       desktop_tokens::haptic_reject()
@@ -302,10 +545,8 @@ pub fn AmountDisplay(
     let _ = row.owns(fn() {
       shift.stop()
       shake.stop()
-      ghost_way.stop()
       fit.stop()
     })
-    signals::after_flush(fn() { ready.v = true })
   })
   let _ = room.fills_across(view::Live::Is(true)).grow(view::Live::Is(if fill { 1.0 } else { 0.0 }))
   room

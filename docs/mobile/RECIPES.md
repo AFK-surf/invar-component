@@ -83,7 +83,7 @@ pub fn MyIssues(parent : view::View) -> view::View {
         })
       })
       let _ = mobile_ui::NavBar(v, title=fn() { "Sync streaks across devices" }, subtitle=fn() { id }, mode=mobile_ui::TitleMode::Large, scrolled=fn() { sc.drawn_now() }, scroll=fn() { Some(sc) }, room~, leading=fn(l) {
-        let _ = mobile_ui::IconButton(l, icon="chevron-left", label="Back", on_press=fn() { let _ = stack.pop() })
+        let _ = mobile_ui::IconButton(l, icon="chevron-left", label=fn() { "Back" }, on_press=fn() { let _ = stack.pop() })
       })
     })
   })
@@ -103,10 +103,10 @@ card, so nothing adds a margin of its own. `SheetPresence` sinks a `MobileShell`
 fn my_customize(root : view::View, sheet : mobile_ui::SheetHost, presence : mobile_ui::SheetPresence) -> Unit {
   let sub_issues = signals::signal(true)
   let _ = mobile_ui::Sheet(root, host=sheet, presence~, head=fn(hd : view::View) -> Unit {
-    let _ = mobile_ui::SheetHead(hd, title=fn() { "Customize" }, on_close=fn() { sheet.close() }, confirm=("Done", fn() { sheet.close() }))
+    let _ = mobile_ui::SheetHead(hd, title=fn() { "Customize" }, on_close=fn() { sheet.close() }, confirm=(fn() { "Done" }, fn() { sheet.close() }))
   }, content=fn(c : view::View) -> Unit {
     let _ = mobile_ui::SheetGroups(c, children=fn(w : view::View) -> Unit {
-      let _ = mobile_ui::WellGroup(w, label="Display", children=fn(g : view::View) -> Unit {
+      let _ = mobile_ui::WellGroup(w, label=fn() { "Display" }, children=fn(g : view::View) -> Unit {
         let _ = mobile_ui::WellRow(g, title=fn() { "Show sub-issues" }, icon="git-branch", trailing=fn(e : view::View) -> Unit {
           let _ = mobile_ui::Toggle(e, label=fn() { "Show sub-issues" }, on=fn() { sub_issues.get() }, on_change=fn(v) { sub_issues.set(v) })
         })
@@ -134,16 +134,16 @@ fn my_thread(root : view::View, col : view::View) -> Unit {
   let start = signals::signal(0)
   let starts = ["My issues", "Inbox"]
   let _ = mobile_ui::MenuRow(col, title=fn() { "Start page" }, value=fn() { starts[start.get()] }, on_open=fn(row : view::View) {
-    menu.show(row, [
-      mobile_ui::MenuItem::new("My issues", on_press=fn() { start.set(0) }, checked=signals::untracked(fn() { start.get() }) == 0),
-      mobile_ui::MenuItem::new("Inbox", on_press=fn() { start.set(1) }, checked=signals::untracked(fn() { start.get() }) == 1),
-    ])
+    menu.show(row, fn() { [
+      mobile_ui::MenuItem::new("My issues", on_press=fn() { start.set(0) }, checked=start.get() == 0),
+      mobile_ui::MenuItem::new("Inbox", on_press=fn() { start.set(1) }, checked=start.get() == 1),
+    ] })
   })
   let _ = mobile_ui::MessageBubble(col, text=fn() { "Plan a day in Lisbon" }, on_long_press=fn(v : view::View) {
-    menu.show(v, [
+    menu.show(v, fn() { [
       mobile_ui::MenuItem::new("Copy", on_press=fn() { () }, icon="copy"),
       mobile_ui::MenuItem::new("Delete", on_press=fn() { () }, icon="trash", destructive=true, section=true),
-    ], long_press=true)
+    ] }, long_press=true)
   })
   let _ = mobile_ui::ContextMenu(root, host=menu)
 }
@@ -168,7 +168,7 @@ fn my_sidebar(w : view::View, order : signals::Signal[Array[String]]) -> Unit {
     icon=fn(name) { if name == "Inbox" { "inbox" } else { "star" } },
     badge=fn(name) { if name == "Inbox" { "3" } else { "" } },
     on_move=fn(from, to) { order.set(mobile_ui::reorder_moved(order.untracked(), from, to)) },
-    label="Sidebar",
+    label=fn() { "Sidebar" },
   )
 }
 ```
@@ -198,7 +198,7 @@ pub fn MyChat(parent : view::View) -> view::View {
     })
     let _ = mobile_ui::NavBar(root, title=fn() { "Assistant" }, subtitle=fn() { "Quick answers" }, scrolled=fn() { sc.drawn_now() })
     let _ = mobile_ui::EasingEdge(root, top=false, height=0.0, reach=tail, past=fn() { mobile_ui::scroll_past_foot(sc) })
-    let _ = mobile_ui::Composer(root, field~, placeholder="Ask anything", on_add=fn() { () }, on_send=fn(s : String) {
+    let _ = mobile_ui::Composer(root, field~, placeholder=fn() { "Ask anything" }, on_add=fn() { () }, on_send=fn(s : String) {
       let all = said.untracked().copy()
       all.push(s)
       said.set(all)

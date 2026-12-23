@@ -1,0 +1,218 @@
+import "mobile_audit"
+import "signals"
+import "ui"
+import "view"
+
+///| What has the keyboard's focus, by its words.
+fn m_menu_row_test_at(t : ui::Tester) -> String {
+  match t.focused() {
+    Some(s) => s.label
+    None => ""
+  }
+}
+
+///| `code` pressed, and the frames after it.
+fn m_menu_row_test_key(t : ui::Tester, code : Int) -> String {
+  t.key(code)
+  let _ = t.frames(4, ms=16.0)
+  m_menu_row_test_at(t)
+}
+
+///| A screen with a control "More" that runs `open` with itself, `layer` over it.
+fn m_menu_row_test_screen(open : (view::View) -> Unit, layer : (view::View) -> Unit) -> ui::Tester {
+  let t = ui::Tester::tree(fn(p) {
+    let _ = p.fill().padding(view::Live::Is((16.0, 300.0, 16.0, 0.0)))
+    let from : signals::Ref[Option[view::View]] = ui::ref_new(None)
+    from.v = Some(Button(p, label=fn() { "More" }, on_press=fn() {
+      match from.v {
+        Some(f) => open(f)
+        None => ()
+      }
+    }))
+    layer(p)
+  }, w=390.0, h=700.0, platform=1)
+  let _ = t.frames(2, ms=16.0)
+  t.click(view::Role::Button, label="More")
+  mobile_audit::walk_on(t, 60)
+  t
+}
+
+test "menu row: a menu is gone through by the arrows round its ends, Home, End and a letter; Return runs the row and closes it" {
+  let host = MenuHost::new()
+  let ran = signals::signal("")
+  let item = fn(s : String, icon : String) { MenuItem::new(s, icon~, on_press=fn() { ran.set(s) }) }
+  let t = m_menu_row_test_screen(fn(f) { host.show(f, fn() { [item("Copy", "copy"), item("Share", ""), item("Delete", "")] }) }, fn(p) { let _ = ContextMenu(p, host~) })
+  let went : Array[String] = []
+  for code in [ui::key_code_down, ui::key_code_down, ui::key_code_end, ui::key_code_down, ui::key_code_up, ui::key_code_home] {
+    went.push(m_menu_row_test_key(t, code))
+  }
+  debug_assert(went == ["Copy", "Share", "Delete", "Copy", "Delete", "Copy"], went.join(" "))
+  debug_assert(m_menu_row_test_key(t, 1000 + 100) == "Delete", "a letter goes to the row it begins: \{m_menu_row_test_at(t)}")
+  // (every row keeps the icon's column: its words start where the others' do)
+  let mut xs = ""
+  for d in t.drawn() {
+    if d.words == "Copy" || d.words == "Share" { xs = "\{xs} \{d.x}" }
+  }
+  let at = xs.trim().split(" ")
+  debug_assert(at.length() == 2 && at[0] == at[1], "words lined up past the icon: \{xs}")
+  t.key(ui::key_code_enter)
+  mobile_audit::walk_on(t, 60)
+  debug_assert(ran.untracked() == "Delete" && !signals::untracked(fn() { host.is_open() }), "run and closed: \{ran.untracked()}")
+  t.dispose()
+}
+
+test "menu row: an edit menu's actions are gone along by the left and right arrows" {
+  let host = EditMenuHost::new()
+  let item = fn(s : String) { EditAction::new(s, on_press=fn() { () }) }
+  let t = m_menu_row_test_screen(fn(f) { host.show(from=f, actions=fn() { [item("Cut"), item("Copy"), item("Paste")] }) }, fn(p) { let _ = EditMenu(p, host~) })
+  let went : Array[String] = []
+  for code in [ui::key_code_right, ui::key_code_right, ui::key_code_end, ui::key_code_right, ui::key_code_left] {
+    went.push(m_menu_row_test_key(t, code))
+  }
+  debug_assert(went == ["Cut", "Copy", "Paste", "Cut", "Paste"], went.join(" "))
+  t.dispose()
+}
+
+test "menu row: a branch opened by Return takes the focus along, the arrow back gives it to the row it came from" {
+  let host = StackedMenuHost::new()
+  let leaf = fn(s : String) { StackedMenuItem::leaf(s, on_press=fn() { () }) }
+  let t = m_menu_row_test_screen(fn(f) { host.open(f, fn() { [leaf("Rename"), StackedMenuItem::branch("Move", children=[leaf("Inbox"), leaf("Archive")])] }) }, fn(p) { let _ = StackedMenu(p, host~) })
+  let _ = m_menu_row_test_key(t, ui::key_code_end)
+  t.key(ui::key_code_enter)
+  mobile_audit::walk_on(t, 60)
+  debug_assert(m_menu_row_test_at(t) == "Move" && signals::untracked(fn() { host.depth() }) == 1, "the branch's head: \{m_menu_row_test_at(t)}")
+  debug_assert(m_menu_row_test_key(t, ui::key_code_down) == "Inbox", "its first row: \{m_menu_row_test_at(t)}")
+  t.key(ui::key_code_left)
+  mobile_audit::walk_on(t, 60)
+  debug_assert(m_menu_row_test_at(t) == "Move" && signals::untracked(fn() { host.depth() }) == 0, "back on its row: \{m_menu_row_test_at(t)}")
+  t.dispose()
+}
+
+test "menu row: a menu opened has the focus, no row of it lit; Escape gives it back to what opened it" {
+  let host = MenuHost::new()
+  let edit = EditMenuHost::new()
+  let stacked = StackedMenuHost::new()
+  let none = fn() { () }
+  let layers : Array[(String, (view::View) -> Unit, (view::View) -> Unit)] = [
+    ("Menu", fn(f) { host.show(f, fn() { [MenuItem::new("Copy", on_press=none)] }) }, fn(p) { let _ = ContextMenu(p, host~) }),
+    ("Edit Menu", fn(f) { edit.show(from=f, actions=fn() { [EditAction::new("Copy", on_press=none)] }) }, fn(p) { let _ = EditMenu(p, host=edit) }),
+    ("Menu", fn(f) { stacked.open(f, fn() { [StackedMenuItem::leaf("Copy", on_press=none)] }) }, fn(p) { let _ = StackedMenu(p, host=stacked) }),
+  ]
+  for l in layers {
+    let t = m_menu_row_test_screen(l.1, l.2)
+    debug_assert(m_menu_row_test_at(t) == l.0, "\{l.0}: opened, the focus: \{m_menu_row_test_at(t)}")
+    t.press("Escape")
+    mobile_audit::walk_on(t, 60)
+    // (opened by a finger, which leaves the focus where it was: opened by the keys, on what opened it)
+    t.tab()
+    debug_assert(m_menu_row_test_at(t) == "More", "\{l.0}: on its control: \{m_menu_row_test_at(t)}")
+    t.key(ui::key_code_enter)
+    mobile_audit::walk_on(t, 60)
+    debug_assert(m_menu_row_test_at(t) == l.0, "\{l.0}: opened by Return, the focus: \{m_menu_row_test_at(t)}")
+    t.press("Escape")
+    mobile_audit::walk_on(t, 60)
+    debug_assert(m_menu_row_test_at(t) == "More", "\{l.0}: closed, back: \{m_menu_row_test_at(t)}")
+    t.dispose()
+  }
+}
+
+test "menu row: an edit menu's next page has the focus as the first had" {
+  let host = EditMenuHost::new()
+  let actions : Array[EditAction] = []
+  for s in ["Cut", "Copy", "Paste", "Select All", "Look Up", "Translate", "Share", "Delete"] {
+    actions.push(EditAction::new(s, on_press=fn() { () }))
+  }
+  let t = m_menu_row_test_screen(fn(f) { host.show(from=f, actions=fn() { actions }) }, fn(p) { let _ = EditMenu(p, host~) })
+  let _ = m_menu_row_test_key(t, ui::key_code_end)
+  debug_assert(m_menu_row_test_at(t) == "More", "the turner: \{m_menu_row_test_at(t)}")
+  t.key(ui::key_code_enter)
+  // (every frame drawn: the page is turned in the key's own frame and takes the focus after it, which is said of the next
+  // frame drawn, and nothing asks for one)
+  let _ = t.frames(60, ms=16.0)
+  debug_assert(m_menu_row_test_at(t) == "Edit Menu", "the next page: \{m_menu_row_test_at(t)}")
+  debug_assert(m_menu_row_test_key(t, ui::key_code_right) == "Previous", "gone along: \{m_menu_row_test_at(t)}")
+  t.dispose()
+}
+
+test "menu row: right on a row that opens a menu of its own opens it, on any other nothing" {
+  let host = StackedMenuHost::new()
+  let ran = signals::signal(0)
+  let leaf = fn(s : String) { StackedMenuItem::leaf(s, on_press=fn() { ran.set(ran.untracked() + 1) }) }
+  let t = m_menu_row_test_screen(fn(f) { host.open(f, fn() { [leaf("Rename"), StackedMenuItem::branch("Move", children=[leaf("Inbox")])] }) }, fn(p) { let _ = StackedMenu(p, host~) })
+  let _ = m_menu_row_test_key(t, ui::key_code_down)
+  let _ = m_menu_row_test_key(t, ui::key_code_right)
+  debug_assert(m_menu_row_test_at(t) == "Rename" && ran.untracked() == 0 && signals::untracked(fn() { host.depth() }) == 0, "a choice: nothing")
+  let _ = m_menu_row_test_key(t, ui::key_code_down)
+  let _ = m_menu_row_test_key(t, ui::key_code_right)
+  mobile_audit::walk_on(t, 60)
+  debug_assert(signals::untracked(fn() { host.depth() }) == 1 && m_menu_row_test_at(t) == "Move", "opened: \{m_menu_row_test_at(t)}")
+  t.dispose()
+}
+
+test "menu row: a branch opened by a finger has the focus, taken back its menu; the whole closed gives it to what opened it" {
+  let host = StackedMenuHost::new()
+  let leaf = fn(s : String) { StackedMenuItem::leaf(s, on_press=fn() { () }) }
+  let t = m_menu_row_test_screen(fn(f) { host.open(f, fn() { [leaf("Rename"), StackedMenuItem::branch("Move", children=[leaf("Inbox")])] }) }, fn(p) { let _ = StackedMenu(p, host~) })
+  let into = fn() {
+    t.click(view::Role::MenuItem, label="Move")
+    mobile_audit::walk_on(t, 60)
+    debug_assert(m_menu_row_test_at(t) == "Move" && signals::untracked(fn() { host.depth() }) == 1, "in the branch: \{m_menu_row_test_at(t)}")
+  }
+  into()
+  t.back()
+  mobile_audit::walk_on(t, 60)
+  debug_assert(m_menu_row_test_at(t) == "Menu", "taken back: \{m_menu_row_test_at(t)}")
+  into()
+  host.close()
+  let _ = t.frames(1, ms=16.0)
+  let one = m_menu_row_test_at(t)
+  mobile_audit::walk_on(t, 60)
+  debug_assert(one == "More", "closed, at once: \{one} then \{m_menu_row_test_at(t)}")
+  t.dispose()
+}
+
+test "menu row: a popover or a menu closing gives the focus back on the frame it sets out to go, and opened again on its way out has it again" {
+  let none = fn() { () }
+  let kinds = ["popover", "menu", "edit menu", "stacked menu"]
+  for kind in kinds {
+    let host = MenuHost::new()
+    let edit = EditMenuHost::new()
+    let stacked = StackedMenuHost::new()
+    let pop = PopoverHost::new()
+    let control : signals::Ref[Option[view::View]] = ui::ref_new(None)
+    let open = fn(f : view::View) {
+      control.v = Some(f)
+      match kind {
+        "popover" => pop.show(from=f, label=fn() { "Card" }, content=fn(v) { let _ = Button(v, label=fn() { "Copy" }, on_press=none) })
+        "menu" => host.show(f, fn() { [MenuItem::new("Copy", on_press=none)] })
+        "edit menu" => edit.show(from=f, actions=fn() { [EditAction::new("Copy", on_press=none)] })
+        _ => stacked.open(f, fn() { [StackedMenuItem::leaf("Copy", on_press=none)] })
+      }
+    }
+    let t = m_menu_row_test_screen(open, fn(p) {
+      let _ = Popover(p, host=pop)
+      let _ = ContextMenu(p, host~)
+      let _ = EditMenu(p, host=edit)
+      let _ = StackedMenu(p, host=stacked)
+    })
+    t.press("Escape")
+    mobile_audit::walk_on(t, 60)
+    t.tab()
+    t.press("Enter")
+    mobile_audit::walk_on(t, 60)
+    let inside = m_menu_row_test_at(t)
+    debug_assert(inside != "More", "\{kind}: open, in it: \{inside}")
+    t.press("Escape")
+    t.frames(1, ms=16.0)
+    debug_assert(m_menu_row_test_at(t) == "More", "\{kind}: setting out to go, back: \{m_menu_row_test_at(t)}")
+    t.frames(3, ms=16.0)
+    guard control.v is Some(f) else { panic("its control") }
+    open(f)
+    mobile_audit::walk_on(t, 60)
+    debug_assert(m_menu_row_test_at(t) == inside, "\{kind}: opened again on its way out, in it: \{m_menu_row_test_at(t)}")
+    t.press("Escape")
+    mobile_audit::walk_on(t, 60)
+    debug_assert(m_menu_row_test_at(t) == "More", "\{kind}: closed, back: \{m_menu_row_test_at(t)}")
+    t.dispose()
+  }
+}

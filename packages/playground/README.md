@@ -9,10 +9,25 @@ Live: <https://afk-surf.github.io/invar-component/>
 
 ## Pins
 
-- `AFK-surf/invar` `e7ee456b054c8af9b9f31346f9b8892c9581ceb4`, in every `invar.git` line of `pion.toml`.
+- `AFK-surf/invar` `8b8c4f58512f46cf50e11ac19e31d0a9265e116d`, in every `invar.git` line of `pion.toml`.
 - `mobile_tokens`, `mobile_icon_pack`, `mobile_ui`, `mobile_audit` and `desktop_*` are local path
   dependencies within this repository.
 - Pion `PION_SHA` in `pion-env.sh`: the compiler the pinned Invar revision's CI builds with.
+
+## Home
+
+- `src/home_page.pion`: `#/`, over the whole window: what the library is, its index by section, a few of the phone's
+  components, how to add it, questions. Its words stand on one type scale (`HomeType`), its title in Inter Variable's
+  display end (`fonts/InterVariableDisplay.ttf`, `scripts/subset_inter_variable.py --display`).
+- `src/home_wall.pion`: the live cards beside the title, turned by the look chosen (`home_looks`).
+- `#/components` is the Mobile library, `#/desktop` the Desktop one.
+
+## Colors
+
+- `src/colors_page.pion`: `#/colors`, the palette whole: seventeen hues of twelve steps, opaque or translucent, the
+  chosen colour's values to copy, and a few components drawn in its hue.
+- `src/colors_words.pion`: what is said of a colour, drawn from strips of glyphs laid out once, so another colour lays
+  nothing out.
 
 ## Commands (from the repository root)
 
@@ -21,11 +36,11 @@ bash packages/playground/tool.sh check | checkw | test [filter] | fmt | fmtcheck
 bash packages/playground/verify.sh [out_dir]   # macOS arm64: every gate below, the site left in <out_dir>/site
 ```
 
-`verify.sh` runs the format check, native and `wasm32` checks, every unit test, `storage_test.cjs`,
-`test_deploy.cjs`, `test_deploy_webgpu.py`, the WebGPU build (`web.sh`), a release by `deploy.py`, then real Chrome on
-WebGPU against it: `webgpu_smoke.mjs` (WebGPU backend, no console error, a picture that is not blank) and
-`r17_verify.mjs` (a reload's first paint against the GPU's first frame, at most 1 of 255 apart). Node and Chrome for
-Testing are fetched into `~/.cache/invar-component-tools` when the machine has none.
+`verify.sh` runs the format check, native and `wasm32` checks, every test of the playground's own (CI's macOS job runs
+these too), `storage_test.cjs`, `test_deploy.cjs`, `test_deploy_webgpu.py`, the WebGPU build (`web.sh`), a release by
+`deploy.py`, then real Chrome on WebGPU against it: `webgpu_smoke.mjs` (WebGPU backend, no console error, a picture that
+is not blank) and `r17_verify.mjs` (a reload's first paint against the GPU's first frame, at most 1 of 255 apart). Node
+and Chrome for Testing are fetched into `~/.cache/invar-component-tools` when the machine has none.
 
 ## Publishing
 

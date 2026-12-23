@@ -24,7 +24,7 @@ fn data_list_test_tree(
   preset~ : signals::Signal[desktop_tokens::SuitePreset] = test_support_preset(),
 ) -> ui::Tester {
   test_support_tester(preset, fn(p) {
-    let _ = DataList(p, items=data_list_test_items(opened), orientation~, size~, label="Order", on_copy=fn(s) { copied.set(s) })
+    let _ = DataList(p, items=fn() { data_list_test_items(opened) }, orientation~, size~, label=fn() { "Order" }, on_copy=fn(s) { copied.set(s) })
   })
 }
 
@@ -82,17 +82,16 @@ test "data list: copying puts the words on the clipboard, its pages turning into
     }
     abort("no copy glyph drawn")
   }
-  let pages = copy_check_shapes(0.0, desktop_tokens::data_list_copy_glyph, icons::IconWeight::Medium)
-  let tick = copy_check_shapes(1.0, desktop_tokens::data_list_copy_glyph, icons::IconWeight::Medium)
+  let pages = copy_check_shapes(0.0, desktop_tokens::data_list_copy_step.metrics().glyph, icons::IconWeight::Medium)
+  let tick = copy_check_shapes(1.0, desktop_tokens::data_list_copy_step.metrics().glyph, icons::IconWeight::Medium)
   debug_assert(glyph().shapes == pages, "its pages at rest")
   let start = t.time()
   let laid = test_support_laid(t, fn() { t.click(view::Role::Button, label="Copy Order") }, frames=40)
   debug_assert(test_support_most(laid) == 0, "turned on the compositor: \{test_support_say(laid)}")
   debug_assert(copied.get() == "A-10294", "copied")
   debug_assert(glyph().shapes == tick, "a check")
-  // (held, then back by its shape, nothing laid out)
-  let held = test_support_laid(t, fn() { () }, frames=20)
-  debug_assert(test_support_most(held) == 0 && glyph().shapes == tick, "held a while")
+  // (held with nothing drawn, then back by its shape, nothing laid out)
+  debug_assert(test_support_idle(t, ms=300.0) == 0 && glyph().shapes == tick, "held a while")
   let back = test_support_laid(t, fn() { () }, frames=120)
   debug_assert(test_support_most(back) == 0, "turned back on the compositor: \{test_support_say(back)}")
   debug_assert(glyph().shapes == pages, "turned back")
@@ -106,7 +105,7 @@ test "data list: its link is pressed; a look, an accent and a style switched lay
   let t = data_list_test_tree(opened~, preset~)
   t.click(view::Role::Link, label="track.example.com")
   debug_assert(opened.get() == 1, "opened")
-  let _ = t.frames(30, ms=16.0)
+  desktop_audit::walk_on(t, 30)
   test_support_composited(t, fn() { preset.set(preset.get().with_dark(true)) }, label="look")
   test_support_composited(t, fn() { preset.set(desktop_tokens::SuitePreset::{ ..preset.get(), accent: desktop_tokens::AccentColor::Teal }) }, label="accent")
   test_support_composited(t, fn() { preset.set(desktop_tokens::SuitePreset::{ ..preset.get(), style: desktop_tokens::DesktopStyle::Lyra }) }, label="square")
@@ -142,18 +141,18 @@ test "data list: no two targets, nor a target and a label, overlap at any size, 
       for size in desktop_tokens::size_steps {
         let preset = signals::signal(desktop_tokens::SuitePreset::{ ..desktop_tokens::SuitePreset::default(), style, })
         let t = test_support_tester(preset, fn(p) {
-          let _ = DataList(p, items=[
+          let _ = DataList(p, items=fn() { [
             DataItem::new("Status", DataValue::Copy("S-1")),
             DataItem::new("Order", DataValue::Copy("A-10294")),
             DataItem::new("Customer", DataValue::Linked("lin@example.com", fn() { () })),
             DataItem::new("Tracking page", DataValue::Copy("track")),
-          ], orientation~, size~, label="Order")
+          ] }, orientation~, size~, label=fn() { "Order" })
         })
         let (targets, labels) = data_list_test_boxes(t)
         let what = "\{style.name()} \{size.name()} \{orientation == desktop_tokens::DataListOrientation::Vertical}"
         debug_assert(targets.length() == 4, "\{what}: four targets")
         for i, a in targets {
-          debug_assert(a.3 >= desktop_tokens::ctl_xs - 0.01, "\{what}: a target at least a finger's reach")
+          debug_assert(a.3 >= desktop_tokens::ControlStep::Xs.metrics().h - 0.01, "\{what}: a target at least a finger's reach")
           for j, b in targets {
             if i < j {
               debug_assert(!data_list_test_meet(a, b), "\{what}: targets \{i} and \{j} overlap")
@@ -165,5 +164,47 @@ test "data list: no two targets, nor a target and a label, overlap at any size, 
         }
       }
     }
+  }
+}
+
+test "data list: a label takes at most its share of the row, cut short past it; its value has the rest" {
+  let wide = signals::signal(320.0)
+  let label = "The address the order was first sent to before it was changed"
+  let (t, b) = test_support_wide(wide, fn(b) {
+    let _ = DataList(b, items=fn() { [DataItem::new(label, DataValue::Words("12 Harbour Lane")), DataItem::new("Status", DataValue::Words("Shipped"))] }, label=fn() { "Order" })
+  })
+  for w in [320.0, 240.0] {
+    wide.set(w)
+    let _ = t.frames(4, ms=16.0)
+    let l = test_support_words(t, label)
+    let v = test_support_words(t, "12 Harbour Lane")
+    let box = test_support_drawn(t, b)
+    debug_assert(l.w <= label_most(w) + 0.5 && test_support_is_cut(t, label), "\{w}: the label \{l.w} wide")
+    debug_assert(v.x >= l.x + l.w && v.x + v.w <= box.x + box.w + 0.5, "\{w}: the value beside it, in the row")
+    debug_assert(!test_support_is_cut(t, "Status") && !test_support_is_cut(t, "Shipped"), "\{w}: what fits is whole")
+  }
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "data list: its labels cut in a narrow row are whole again in a wide one, their column where it was however often it goes between them" {
+  let wide = signals::signal(600.0)
+  let label = "Where the order was sent first"
+  let (t, _) = test_support_wide(wide, fn(b) {
+    let _ = DataList(b, items=fn() { [DataItem::new(label, DataValue::Words("12 Harbour Lane")), DataItem::new("Status", DataValue::Words("Shipped"))] }, label=fn() { "Order" })
+  })
+  let at = fn(w : Double) -> (Double, Double) {
+    wide.set(w)
+    let _ = t.frames(6, ms=16.0)
+    (test_support_words(t, label).w, test_support_words(t, "Shipped").x)
+  }
+  let whole = at(600.0)
+  debug_assert(!test_support_is_cut(t, label), "whole where there is the room")
+  let cut = at(200.0)
+  debug_assert(test_support_is_cut(t, label), "cut in a narrow row: \{cut.0} wide")
+  for _i in 0..<2 {
+    let back = at(600.0)
+    debug_assert(back == whole && !test_support_is_cut(t, label), "wide again: \{back.0} wide, its value at \{back.1}, for \{whole.0} and \{whole.1}")
+    let again = at(200.0)
+    debug_assert(again == cut, "narrow again: \{again.0} wide, its value at \{again.1}, for \{cut.0} and \{cut.1}")
   }
 }

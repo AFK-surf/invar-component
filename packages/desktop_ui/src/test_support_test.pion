@@ -1,8 +1,10 @@
+import "desktop_audit"
 ///| What every atom's tests stand on: a desktop window in a suite preset (a signal, so a test switches it while the
 ///| window is up), the node a ref holds and what is drawn of it, and the two motion budgets every atom keeps: nothing
 ///| laid out on a frame of its motion (`laid == 0`) and nothing drawn at rest (`idle == 0`).
 
 import "desktop_tokens"
+import "hostapi"
 import "signals"
 import "ui"
 import "view"
@@ -29,16 +31,39 @@ fn test_support_window(
 }
 
 ///| A Tester of `test_support_window`, a laptop's window (`1280 × 800`, 2x), in the look `preset` says.
-fn test_support_tester(preset : signals::Signal[desktop_tokens::SuitePreset], body : (view::View) -> Unit) -> ui::Tester {
+fn test_support_tester(preset : signals::Signal[desktop_tokens::SuitePreset], body : (view::View) -> Unit, w~ : Double = 1280.0) -> ui::Tester {
   let t = ui::Tester::tree(
     test_support_window(preset, body),
-    w=1280.0,
+    w~,
     h=800.0,
     dark=signals::untracked(fn() { preset.get().dark }),
     platform=0,
   )
-  let _ = t.frames(30, ms=16.0)
+  desktop_audit::walk_on(t, 30)
   t
+}
+
+///| `body` in a box `wide` points wide (followed) at the window's start, and that box as drawn's node.
+fn test_support_wide(wide : signals::Signal[Double], body : (view::View) -> Unit) -> (ui::Tester, view::View) {
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = p.lines_up(view::Live::Is(Some(view::Along::Start)))
+    let _ = p.box(fn(b : view::View) -> Unit {
+      held.v = Some(b)
+      let _ = b.width(view::Live::By(fn() { Some(wide.get()) }))
+      body(b)
+    })
+  })
+  (t, test_support_node(held))
+}
+
+///| Whether the words `s` are drawn cut short.
+fn test_support_is_cut(t : ui::Tester, s : String) -> Bool {
+  let id = test_support_words(t, s).id
+  match ui::view_tree() {
+    Some(tree) => tree.view_of(id) is Some(v) && v.words_cut_now()
+    None => abort("no tree")
+  }
 }
 
 ///| The default preset, light or dark, as a signal.
@@ -135,16 +160,51 @@ fn test_support_ink_end(t : ui::Tester, r : (Double, Double, Double, Double)) ->
   test_support_ink_span(t, r).1
 }
 
+///| `d` as wide as its words are, where they stand: a line of words that change is as wide as its room (`steady_line`),
+///| its words at its start or in its middle.
+fn test_support_set(d : view::Drawn) -> view::Drawn {
+  let look = d.words_look
+  let size = look.size * desktop_tokens::type_scale()
+  let ems = match look.tracking {
+    view::Spacing::Ems(e) => e
+    _ => 0.0
+  }
+  let w = ui::measure_text_width(d.words, size, weight=look.weight, style_bits=hostapi::style_tabular, tracking=ems * size)
+  // (cut to its room where that is less)
+  let w = if w > d.w && d.w > 0.0 { d.w } else { w }
+  view::Drawn::{ ..d, x: if d.words_center { d.x + (d.w - w) / 2.0 } else { d.x }, w }
+}
+
 ///| `a` within `tol` of `b`.
 fn test_support_near(a : Double, b : Double, tol~ : Double = 0.01) -> Bool {
   (a - b).abs() <= tol
 }
 
-///| What each display frame lays out as a host draws them, `frames` of them after `during` sets something going: only
-///| the frames the app draws, oldest first.
+///| What each display frame lays out as a host draws them, oldest first: the frames `during` draws by itself (an input's
+///| own: a press, a key, a pointer moved) said together as the first, then those the app draws in the `frames` after it.
+///| Nothing drawn at all is nothing measured, and stops the test: a change that is to draw nothing says so
+///| (`test_support_undrawn`).
 fn test_support_laid(t : ui::Tester, during : () -> Unit, frames~ : Int = 60) -> Array[Int] {
+  let laid = test_support_laid_any(t, during, frames)
+  if laid.length() == 0 {
+    abort("nothing measured: no frame was drawn")
+  }
+  laid
+}
+
+///| `test_support_laid`, none where no frame was drawn.
+fn test_support_laid_any(t : ui::Tester, during : () -> Unit, frames : Int) -> Array[Int] {
+  let work = fn() -> Int {
+    match ui::view_tree() {
+      Some(tree) => tree.work_count(view::TreeCount::Laid)
+      None => 0
+    }
+  }
+  let was = work()
+  t.record_host()
   during()
-  let laid : Array[Int] = []
+  let own = work() - was
+  let laid : Array[Int] = if t.host_frames().length() > 0 || own > 0 { [own] } else { [] }
   for _i = 0; _i < frames; _i = _i + 1 {
     if t.frame_as_host() {
       let p = t.frame_perf()
@@ -152,6 +212,36 @@ fn test_support_laid(t : ui::Tester, during : () -> Unit, frames~ : Int = 60) ->
     }
   }
   laid
+}
+
+///| `during` changes nothing that shows here (a material switched where nothing floats, a choice in force already): no
+///| frame is drawn for it.
+fn test_support_undrawn(t : ui::Tester, during : () -> Unit, label~ : String) -> Unit {
+  let laid = test_support_laid_any(t, during, 60)
+  if laid.length() > 0 {
+    abort("\{label}: \{laid.length()} frame(s) drawn for nothing: \{test_support_say(laid)}")
+  }
+}
+
+///| The suite turned by `f`: drawn with nothing laid out on any frame, then rest; what it says already is not drawn.
+fn test_support_turned(t : ui::Tester, preset : signals::Signal[desktop_tokens::SuitePreset], f : (desktop_tokens::SuitePreset) -> desktop_tokens::SuitePreset, label~ : String) -> Unit {
+  let next = f(preset.get())
+  if next == preset.get() {
+    test_support_undrawn(t, fn() { preset.set(next) }, label~)
+  } else {
+    test_support_composited(t, fn() { preset.set(next) }, label~)
+  }
+}
+
+///| `laid` past its first frame, the one that makes what a press or a key opens.
+fn test_support_after(laid : Array[Int]) -> Array[Int] {
+  let out : Array[Int] = []
+  for i, n in laid {
+    if i > 0 {
+      out.push(n)
+    }
+  }
+  out
 }
 
 ///| The most any of `laid` lays out.
@@ -165,7 +255,6 @@ fn test_support_most(laid : Array[Int]) -> Int {
 
 ///| How many frames a host draws over `ms` of display frames with nothing set going: `0` at rest.
 fn test_support_idle(t : ui::Tester, ms~ : Double = 2000.0) -> Int {
-  t.record_host()
   let mut drew = 0
   let end = t.time() + ms
   while t.time() < end {
@@ -173,18 +262,19 @@ fn test_support_idle(t : ui::Tester, ms~ : Double = 2000.0) -> Int {
       drew = drew + 1
     }
   }
-  let _ = t.host_frames()
   drew
 }
 
 ///| What an icon plays as it is pressed or chosen, to its end. It goes on past the motion of what holds it.
 fn test_support_acted(t : ui::Tester) -> Unit {
-  let _ = t.frames(50, ms=16.0)
+  desktop_audit::walk_on(t, 50)
 }
 
-///| `during` sets a motion going: at least one frame drawn, none of them laying anything out, then rest.
-fn test_support_composited(t : ui::Tester, during : () -> Unit, label~ : String) -> Unit {
-  let laid = test_support_laid(t, during)
+///| `during` sets a motion going: at least one frame drawn, none of them laying anything out, then rest. `makes`: the
+///| first of them may (new words set, an axis' names; a card opened for the first time, what it holds made).
+fn test_support_composited(t : ui::Tester, during : () -> Unit, label~ : String, makes~ : Bool = false) -> Unit {
+  let laid = test_support_laid_any(t, during, 60)
+  let laid = if makes { test_support_after(laid) } else { laid }
   if laid.length() == 0 {
     abort("\{label}: no frame drawn")
   }
@@ -197,11 +287,23 @@ fn test_support_composited(t : ui::Tester, during : () -> Unit, label~ : String)
   }
 }
 
+///| `during` opens a card for the first time where it moves no way (motion reduced): made, placed and given the keys on
+///| the one frame that draws it, nothing drawn after.
+fn test_support_made_at_once(t : ui::Tester, during : () -> Unit, label~ : String) -> Unit {
+  let laid = test_support_laid_any(t, during, 60)
+  debug_assert(laid.length() == 1, "\{label}: \{laid.length()} frame(s), not the one that makes it: \{test_support_say(laid)}")
+  let idle = test_support_idle(t)
+  debug_assert(idle == 0, "\{label}: \{idle} frame(s) drawn at rest")
+}
+
 ///| `during` changes what is drawn at once (a highlight the keys or the pointer move, no way of its own): on the frame
 ///| that draws it (the input's own, or the one frame the host is asked for), then no frame more, none laying anything
 ///| out, nothing drawn at rest.
 fn test_support_at_once(t : ui::Tester, during : () -> Unit, label~ : String) -> Unit {
-  let laid = test_support_laid(t, during)
+  let laid = test_support_laid_any(t, during, 60)
+  if laid.length() == 0 {
+    abort("\{label}: no frame drawn")
+  }
   if laid.length() > 1 {
     abort("\{label}: \{laid.length()} frames drawn for a change at once")
   }
@@ -224,6 +326,12 @@ fn assert_true(c : Bool) -> Unit {
   debug_assert(c, "expected true")
 }
 
+///| `ink` is a pointer's step of the way from `rest` to `lit` (`hover_share`): past the one, short of the other.
+fn test_support_hovered(ink : Int64, rest : Int64, lit : Int64) -> Unit {
+  let want = desktop_tokens::lerp_color(rest, lit, desktop_tokens::hover_share)
+  debug_assert(ink == want && ink != rest && ink != lit, "a step from \{rest} to \{lit}: \{ink}, not \{want}")
+}
+
 ///| How many of what is drawn now `pick` takes.
 fn test_support_count(t : ui::Tester, pick : (view::Drawn) -> Bool) -> Int {
   let mut n = 0
@@ -233,6 +341,30 @@ fn test_support_count(t : ui::Tester, pick : (view::Drawn) -> Bool) -> Int {
     }
   }
   n
+}
+
+///| `t` drawn at 240 frames a second from now, how what moves goes judged on every frame (Invar's steady rules, for what
+///| is drawn: nothing steps in size or in place in one frame, stops dead or turns back again and again; a fault stops
+///| the test).
+fn test_support_judged(t : ui::Tester) -> Unit {
+  t.set_frame_period(test_support_240)
+  t.motion_unjudged(false)
+}
+
+///| A frame of 240 a second (ms).
+let test_support_240 : Double = 1000.0 / 240.0
+
+///| `n` such frames; what the frames after the first lay out, all told.
+fn test_support_goes(t : ui::Tester, n : Int) -> Int {
+  let mut laid = 0
+  for i = 0; i < n; i = i + 1 {
+    let _ = t.frame(ms=test_support_240)
+    if i > 0 {
+      let p = t.frame_perf()
+      laid = laid + (if p.tree_laid > p.laid { p.tree_laid } else { p.laid })
+    }
+  }
+  laid
 }
 
 ///| Counts said.
@@ -257,10 +389,10 @@ fn test_support_off_while_open(t : ui::Tester, off : signals::Signal[Bool], at :
   off.set(true)
   t.tap(at.0, at.1)
   t.key(ui::key_code_enter)
-  let _ = t.frames(40, ms=16.0)
+  desktop_audit::walk_on(t, 40)
   t.tap(at.0, at.1)
   t.key(ui::key_code_enter)
-  let _ = t.frames(40, ms=16.0)
+  desktop_audit::walk_on(t, 40)
   debug_assert(told.v == 0, "\{label}: chosen \{told.v} time(s) once off")
   debug_assert(!up(), "\{label}: still open once off")
   assert_eq(test_support_idle(t), 0)
@@ -274,14 +406,106 @@ fn test_support_focus(t : ui::Tester) -> String {
   }
 }
 
-///| `Tab` pressed till the keys are on what is read out holding `words` (at most `most` times).
-fn test_support_tab_to(t : ui::Tester, words : String, most~ : Int = 8) -> Unit {
+///| `Tab` (or the key `code`) pressed till the keys are on what is read out holding `words` (at most `most` times).
+fn test_support_tab_to(t : ui::Tester, words : String, most~ : Int = 8, code~ : Int = ui::key_tab) -> Unit {
   for _i = 0; _i < most; _i = _i + 1 {
     if test_support_focus(t).contains(words) {
       return
     }
-    t.tab()
+    if code == ui::key_tab { t.tab() } else { t.key(code) }
     let _ = t.frames(4, ms=16.0)
   }
   debug_assert(test_support_focus(t).contains(words), "the keys never reached \"\{words}\": on \{test_support_focus(t)}")
+}
+
+///| Every run of words drawn in `t` now that its box cuts short.
+fn test_support_cut(t : ui::Tester) -> Array[String] {
+  guard ui::view_tree() is Some(tree) else { abort("no tree") }
+  let out : Array[String] = []
+  for d in t.drawn() {
+    if d.words != "" && d.alpha > 0.01 && tree.view_of(d.id) is Some(v) && v.words_cut_now() {
+      out.push(d.words)
+    }
+  }
+  out
+}
+
+///| A node already let go of (what held it no longer shown), as one kept past its time is: what `make` makes in it.
+fn test_support_let_go(make : (view::View) -> Unit) -> Unit {
+  let on = signals::signal(true)
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    p.show(fn() { on.get() }, fn(v : view::View) -> Unit { held.v = Some(v) }, at_once=true)
+  })
+  let _ = t.frames(2, ms=16.0)
+  on.set(false)
+  let _ = t.frames(2, ms=16.0)
+  let v = test_support_node(held)
+  assert_true(!v.alive())
+  make(v)
+  let _ = t.frames(2, ms=16.0)
+}
+
+///| A window reading `dir`: a button `Before`, what `body` puts in a column, a button `After`.
+fn test_support_scene(dir : TextDirection, body : (view::View) -> Unit) -> ui::Tester {
+  test_support_tester(test_support_preset(), fn(p) {
+    let _ = DirectionProvider(p, dir=fn() { dir }, children=fn(d) {
+      let _ = d.fill().gap(view::Live::Is(12.0))
+      // (what stands on its foot, as a question card does, has room over it)
+      let _ = d.box(fn(room : view::View) -> Unit { let _ = room.grow(view::Live::Is(1.0)) })
+      let _ = Button(d, label=fn() { "Before" }, on_press=fn() { () })
+      let _ = d.box(fn(col : view::View) -> Unit {
+        let _ = col.width(view::Live::Is(Some(480.0))).shrink(view::Live::Is(0.0))
+        body(col)
+      })
+      let _ = Button(d, label=fn() { "After" }, on_press=fn() { () })
+    })
+  })
+}
+
+///| `one` run either way it reads, what each finds wrong told at once.
+fn test_support_both_ways(one : (TextDirection, (Bool, String) -> Unit) -> Unit) -> Unit {
+  let wrong : Array[String] = []
+  for dir in [TextDirection::Ltr, TextDirection::Rtl] {
+    one(dir, fn(held, said) {
+      if !held {
+        wrong.push("\{dir.to_string()}: \{said}")
+      }
+    })
+  }
+  debug_assert(wrong.length() == 0, wrong.join("\n"))
+}
+
+///| `rows`, the keys on none yet, held to be one stop of Tab in `t`: ↑ ↓ Home End along them and no further, Tab on to
+///| what is called `After…`, Shift+Tab back to the one left.
+fn test_support_one_stop(t : ui::Tester, rows : Array[String], hold : (Bool, String) -> Unit, said : String) -> Unit {
+  let on = fn(name : String, by : String) { hold(test_support_focus(t).contains("\"\{name}\""), "\{said}: \{by} leaves the keys on \{test_support_focus(t)}, not \{name}") }
+  let last = rows[rows.length() - 1]
+  test_support_tab_to(t, rows[0])
+  t.key(ui::key_code_down)
+  on(rows[1], "↓")
+  t.key(ui::key_code_end)
+  on(last, "End")
+  t.key(ui::key_code_down)
+  on(last, "↓ at the end")
+  t.key(ui::key_code_home)
+  on(rows[0], "Home")
+  t.key(ui::key_code_down)
+  t.key(ui::key_code_up)
+  on(rows[0], "↑")
+  t.key(ui::key_code_down)
+  t.tab()
+  hold(test_support_focus(t).contains("\"After"), "\{said}: Tab goes to \{test_support_focus(t)}")
+  t.tab(back=true)
+  on(rows[1], "Shift+Tab")
+}
+
+///| Whether words holding `words` are drawn in `t` now.
+fn test_support_draws(t : ui::Tester, words : String) -> Bool {
+  for d in t.drawn() {
+    if d.words.contains(words) && d.alpha > 0.0 {
+      return true
+    }
+  }
+  false
 }

@@ -18,6 +18,15 @@ Enforces zero-tolerance rules (no baseline waiver file):
      capsules stay as they are.
   6. Motion: one step of a card never fades in only once the one it leaves is gone (`STEP_FADE_GAP`: a delay of
      `tray_out_ms` in `mobile_ui`); the two cross over one another (`step_crossfade`).
+  8. Keys: a component's own keys are `View::on_focused_key`; `View::on_key`, the whole window's, only in the files of
+     `WINDOW_KEY_WHITELIST` (`WINDOW_KEY`). The window's keymap is the app's: no component calls `View::keymap`, which
+     replaces the whole of it (`WINDOW_KEYMAP`). What a pointer chooses is `on_pointer_moved`, never a reaction to
+     `pointed()`, true too for what is scrolled under a pointer that stays still (`POINTER_STILL`).
+  9. Focus: what is modal says where the focus goes as it opens: `base_overlay_modal`, or a `.modal(` of its own with a
+     `base_overlay_focus` in the same file for each (`MODAL_FOCUS`).
+  10. Words: what is shown or said is given `() -> String`, data `() -> Array[T]`, and what a component says of its own is
+     in `words.pion` in every language (`check_words.py`, held on the desktop alike, each library with its own list of
+     what follows nothing: `WORDS_FOLLOW`, `ARRAYS_FOLLOW`, `WORDS_NONE_ONCE`, `WORDS_TABLE`).
   4. Production/test isolation: zero module-level mutable `Ref`/`Signal` state (including multiline bindings) or
      undocumented test-only hooks in non-test `.pion` files.
 
@@ -33,6 +42,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 import check_mobile_layers as cl
+import check_words
 
 TOOL_PACKAGES = {
     "mobile_playground",
@@ -117,13 +127,32 @@ WINDOW_SIZE_WHITELIST = {
     "list_reorder.pion",
     "m_section.pion",
     "m_media_strip.pion",
+    # (a strip scrolled across makes a window's width each side of what shows, as m_media_strip's)
+    "a_row_slide.pion",
     "media_picker_field.pion",
     "composer.pion",
     "swipe_tabs.pion",
     # (insets that follow the window's width, as page_inset's: what a PageInset laid in, a grey group's group_x)
     "a_surface.pion",
     "mood_pad.pion",
+    # (whether a focus ring would run past the window's edge)
+    "a_focus_ring.pion",
 }
+
+# A component's own keys are `View::on_focused_key`, its keys only while the focus is in it; `View::on_key` hears every
+# key of the window: an overlay's Escape, a docked window's, an open action button's and a showing tip's, no other.
+WINDOW_KEY_RE = re.compile(r"\.on_key(?:_first)?\s*\(")
+WINDOW_KEY_WHITELIST = {"base.pion", "dock_window.pion", "fab.pion", "tooltip.pion"}
+
+# A window has one keymap and `View::keymap` replaces the whole of it: it is the app's to say, in no file of ours.
+WINDOW_KEYMAP_RE = re.compile(r"\.keymap\s*\(")
+
+# `pointed()` turns true too as a row is scrolled under a pointer that stays still: nothing is chosen by it.
+POINTER_STILL_RE = re.compile(r"\breacts\s*\(\s*fn\s*\(\s*\)\s*\{[^{}]*\bpointed\s*\(\s*\)")
+# What is modal says where the keyboard's focus goes as it opens: `base_overlay_modal` asks for it; one modal on its own
+# says it by `base_overlay_focus`.
+MODAL_RE = re.compile(r"\.modal\s*\(")
+MODAL_FOCUS_RE = re.compile(r"\bbase_overlay_focus\s*\(")
 
 
 def parse_manifest_deps(toml_path):
@@ -321,18 +350,31 @@ def check_test_isolation(root):
     return faults
 
 
-def check_window_size_usage(root):
+def check_window_usage(root):
+    """What reads the whole window, its size or its keys, outside the few files that may."""
+    rules = [
+        (WINDOW_SIZE_RE, WINDOW_SIZE_WHITELIST, "OVERLAY_WINDOW_SIZE", "outside WINDOW_SIZE_WHITELIST (use `base_overlay_room` / `base_overlay_size`)"),
+        (WINDOW_KEY_RE, WINDOW_KEY_WHITELIST, "WINDOW_KEY", "outside WINDOW_KEY_WHITELIST: a component's own keys are `on_focused_key`"),
+        (POINTER_STILL_RE, frozenset(), "POINTER_STILL", "runs as the layout moves a thing under a still pointer: what the pointer chooses is `on_pointer_moved`"),
+        (WINDOW_KEYMAP_RE, frozenset(), "WINDOW_KEYMAP", "replaces the app's own keys: `on_focused_key`, or an overlay's `on_key_first` on its own node"),
+    ]
     faults = []
-    for name, rel, path in cl.sources("packages/mobile_ui/src", root=root):
-        if name in WINDOW_SIZE_WHITELIST:
-            continue
+    sources = [(rules, s) for s in cl.sources("packages/mobile_ui/src", root=root)]
+    # (a page may read its window; the app's keys are no more its to replace than a component's)
+    sources += [(rules[-1:], s) for s in cl.sources("packages/mobile_pages/src", root=root)]
+    for held, (name, rel, path) in sources:
         with open(path, encoding="utf-8") as f:
             stripped = cl.strip_pion_source(f.read())
-        for m in WINDOW_SIZE_RE.finditer(stripped):
-            lineno = stripped[: m.start()].count("\n") + 1
-            faults.append(
-                f"[OVERLAY_WINDOW_SIZE] {rel}:{lineno}: direct `{m.group(0).strip()}` call outside WINDOW_SIZE_WHITELIST (use `base_overlay_room` / `base_overlay_size`)"
-            )
+        for pattern, allowed, code, why in held:
+            if name in allowed:
+                continue
+            for m in pattern.finditer(stripped):
+                lineno = stripped[: m.start()].count("\n") + 1
+                faults.append(f"[{code}] {rel}:{lineno}: direct `{m.group(0).strip()}` call {why}")
+        modals = list(MODAL_RE.finditer(stripped))
+        if len(modals) > len(MODAL_FOCUS_RE.findall(stripped)):
+            lineno = stripped[: modals[0].start()].count("\n") + 1
+            faults.append(f"[MODAL_FOCUS] {rel}:{lineno}: `.modal(` says nowhere for the focus to go as it opens (use `base_overlay_modal`, or `base_overlay_focus` beside it)")
     return faults
 
 
@@ -757,7 +799,7 @@ def check_arch(root=cl.ROOT):
     faults.extend(check_foundation_tokens(root))
     faults.extend(check_atom_ui_calls(root))
     faults.extend(check_test_isolation(root))
-    faults.extend(check_window_size_usage(root))
+    faults.extend(check_window_usage(root))
     faults.extend(check_token_ladders(root))
     faults.extend(check_ui_local_values(root))
     faults.extend(check_round_tiers(root))
@@ -766,6 +808,7 @@ def check_arch(root=cl.ROOT):
     faults.extend(check_smooth_arcs_and_press(root))
     faults.extend(check_optical_governance(root))
     faults.extend(check_radius_static(root))
+    faults.extend(check_words.words_faults(root, "mobile"))
     for f in faults:
         print("check_arch: " + f)
     if faults:

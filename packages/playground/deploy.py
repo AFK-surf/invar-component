@@ -29,9 +29,13 @@ EXPECTED = {
 # The library's face (packages/desktop_tokens/fonts: Inter Variable 4.1, SIL OFL 1.1, the subset the wasm carries) as
 # WOFF2, served beside the boot page so its words are set in the face the app's then are, at the app's tracking.
 FACE_WOFF2 = Path(__file__).resolve().parent.parent / 'desktop_tokens' / 'fonts' / 'InterVariable.woff2'
-GRADIENTS_DIR = Path(__file__).resolve().parent / 'assets' / 'gradients'
+PHOTOS_DIR = Path(__file__).resolve().parent / 'assets' / 'photos'
+# The faces the home page sets its looks in (WOFF2, each asked for as its look is likely next).
+FACES_DIR = Path(__file__).resolve().parent / 'assets' / 'faces'
 # The #/create Liquid Glass wallpaper (fixed filename matching web.sh; already JPEG-compressed, no .gz/.br twins).
 AQUA_WALLPAPER_JPG = Path(__file__).resolve().parent / 'assets' / 'os-x-panther-aqua.jpg'
+# The site's own icon and the picture a link to it is shown by.
+SITE_DIR = Path(__file__).resolve().parent / 'assets' / 'site'
 BRANDS_DIR = Path(__file__).resolve().parent / 'assets' / 'brands'
 # The boot page's letter spacing by size, in em: desktop_tokens' TextStyle::tracking (type.pion), the size's nearest
 # style at or under it (tracking_at).
@@ -78,7 +82,7 @@ def precompress_files(files: list[Path], skip_existing_gz: bool = True) -> None:
         gz = p.with_name(p.name + '.gz')
         if skip_existing_gz and gz.is_file() and gz.stat().st_mtime >= p.stat().st_mtime:
             continue
-        gz.write_bytes(gzip.compress(p.read_bytes(), compresslevel=9))
+        gz.write_bytes(gzip.compress(p.read_bytes(), compresslevel=9, mtime=0))
     node = shutil.which('node')
     br_targets = [
         p for p in targets
@@ -176,7 +180,7 @@ def generate_wasm_deltas(root: Path, release_dir: Path, wasm_path: Path, new_sha
                 print(f'warn: delta make wrote nothing for {old12}->{new12}', file=sys.stderr)
                 continue
         raw_delta = cached_delta.read_bytes()
-        gz_delta = gzip.compress(raw_delta, compresslevel=9)
+        gz_delta = gzip.compress(raw_delta, compresslevel=9, mtime=0)
         if len(gz_delta) >= DELTA_KEEP_RATIO * new_gz_len:
             continue
         out_deltas_dir.mkdir(parents=True, exist_ok=True)
@@ -231,13 +235,13 @@ def build_boot_html(manifest: dict, root: Path, keep_font_preload: bool = False)
         '@font-face{font-family:"Inter Variable";font-style:normal;font-weight:100 900;font-display:swap;'
         f'src:url({face["u"]}) format("woff2")}}' if face else ''
     )
-    preloads = (
-        f'{face_preload}'
+    # (with home's pictures the boot script asks for the program's scripts itself, once those are in: `clear`)
+    script_preloads = '' if manifest.get('shell') else (
         f'<link rel="preload" href="{manifest["host"]["u"]}" as="script">'
         f'<link rel="modulepreload" href="{manifest["rt"]["u"]}">'
         f'<link rel="modulepreload" href="{manifest["bridge"]["u"]}">'
-        f'{font_preload}'
     )
+    preloads = f'{face_preload}{script_preloads}{font_preload}'
 
     boot_js_raw = f"""(()=>{{
 const M={manifest_json};
@@ -285,13 +289,34 @@ de.className=isDark?"d":"l";
 if(de.style)de.style.colorScheme=isDark?"dark":"light";
 try{{D.querySelector?.('meta[name="theme-color"]')?.setAttribute("content",isDark?"#0F0F0F":"#F2F2F2")}}catch{{}}
 const hs=K.hash||"";
-const route=(!hs||hs==="#"||hs==="#/"||hs==="#/design-system"||hs==="#/device"||hs==="#/desktop-preview"||hs==="#/desktop-preview/"||hs==="#/cases"||hs.startsWith("#/cases/"))?"lib":(hs==="#/desktop"||hs.startsWith("#/desktop/"))?"desktop":(hs==="#/styles"||hs.startsWith("#/styles/"))?"styles":hs==="#/saved"?"saved":(hs==="#/create"||hs.startsWith("#/create/"))?"create":"detail";
+const route=(!hs||hs==="#"||hs==="#/")?"home":(hs==="#/components"||hs==="#/design-system"||hs==="#/device"||hs==="#/desktop-preview"||hs==="#/desktop-preview/"||hs==="#/cases"||hs.startsWith("#/cases/"))?"lib":(hs==="#/desktop"||hs.startsWith("#/desktop/"))?"desktop":(hs==="#/styles"||hs.startsWith("#/styles/"))?"styles":(hs==="#/colors"||hs==="#/colors/")?"colors":hs==="#/saved"?"saved":(hs==="#/create"||hs.startsWith("#/create/"))?"create":"detail";
 if(de.dataset){{
   de.dataset.side=sideOpen?"1":"0";
   de.dataset.lang=lang;
   de.dataset.glass=glass?"1":"0";
   de.dataset.route=route;
   de.dataset.page=route==="lib"?"lib":"other";
+}}
+
+// Home's first screen as pictures of the page itself (shell_shots.mjs), up as soon as they are here: the words in this
+// language and the wall, each the nearest width taken to this window's. The wall is scaled to the room it has here; the
+// words are never scaled, the top line's end keeps to the window's right edge.
+let shellUp=false;
+const shots=[];
+if(route==="home"&&M.shell&&Y.innerWidth>0&&Y.Image){{
+  const S=M.shell,w=Y.innerWidth,th=isDark?"dark":"light",second=w=>w<960?w:w<1180?440:Math.min(820,Math.max(524,w*.29));
+  const near=(t,ok)=>{{let b=0;for(const k in t||{{}})if(ok(+k)&&(!b||Math.abs(k-w)<Math.abs(b-w)))b=+k;return b}};
+  const show=(name,u,vs)=>{{
+    const i=new Y.Image();i.fetchPriority="high";
+    shots.push(new Promise(a=>{{i.addEventListener("load",a);i.addEventListener("error",a)}}));
+    i.src=u;
+    const up=()=>{{de.style.setProperty(name,`url(${{u}})`);for(const k in vs)de.style.setProperty(k,vs[k]+"px");shellUp=true;p.shellMs=F(N())}};
+    (i.decode?i.decode():new Promise((a,b)=>{{i.onload=a;i.onerror=b}})).then(up,()=>{{}});
+  }};
+  const wt=S.words?.[lang]?.[th],wp=w>860&&w<960?0:near(wt,k=>(k>=960)===(w>=960)&&(k>=1180)===(w>=1180));
+  if(wp)show("--sw",`./shell/words-${{lang}}-${{th}}-${{wp}}.${{wt[wp]}}.webp`,{{"--sww":wp}});
+  const at=S.wall?.[th],ap=w<960?0:near(at,k=>(k>=1180)===(w>=1180));
+  if(ap){{const x=second(ap),z=(w-second(w))/(ap-x);show("--sa",`./shell/wall-${{th}}-${{ap}}.${{at[ap]}}.webp`,{{"--saw":ap*z,"--sax":-x*z,"--say":-S.bar*z}})}}
 }}
 
 const customWasm=cw&&/^\\.\\/(?!.*\\.\\.)[A-Za-z0-9._-]+\\.wasm$/.test(cw)?cw:null;
@@ -493,8 +518,9 @@ async function loadWasm(){{
     }}
   }}
 
-  // 3. Cold load: direct compileStreaming(fetch(M.wasm.u)) at t=0 (native gzip/br + V8 WASM code cache)
-  const res=await fetch(M.wasm.u);
+  // 3. Cold load: direct compileStreaming(fetch(M.wasm.u)) at t=0 (native gzip/br + V8 WASM code cache), behind home's
+  // pictures on the line: a tenth of its size, and what is seen first
+  const res=await fetch(M.wasm.u,route==="home"&&M.shell?{{priority:"low"}}:undefined);
   if(!res.ok)throw Error("HTTP "+res.status);
   p.wasmSource="http";
   p.wireBytes+=M.wasm.gzB||M.wasm.b;
@@ -516,12 +542,19 @@ async function loadWasm(){{
 }}
 
 // Start ALL resources in parallel at t=0 with zero caches.open blocking
-const bootPromise=Promise.all([
-  loadHostAndWgpu(),
-  import(M.rt.u),
-  import(M.bridge.u),
-  loadWasm(),
-]);
+// (but the scripts, on home, behind its pictures: on a slow line they are here long before the wasm all the same)
+const clear=shots.length?Promise.race([Promise.all(shots),new Promise(a=>setTimeout(a,900))]):null;
+const scripts=()=>{{
+  if(M.shell)for(const [rel,u] of [["preload",M.host.u],["modulepreload",M.rt.u],["modulepreload",M.bridge.u]]){{
+    const l=D.createElement("link");
+    l.rel=rel;
+    if(rel==="preload")l.as="script";
+    l.href=u;
+    (D.head||D.documentElement).appendChild(l);
+  }}
+  return Promise.all([loadHostAndWgpu(),import(M.rt.u),import(M.bridge.u)]);
+}};
+const bootPromise=Promise.all([clear?clear.then(scripts):scripts(),loadWasm()]).then(([a,w])=>[...a,w]);
 
 const HERO={{
   en:"Native-feeling GPU components for Pion and Invar.",
@@ -551,7 +584,7 @@ const HERO_DESK={{en:"Desktop Components",zh:"桌面组件库",ko:"데스크톱 
 const startApp=async()=>{{
   const heroEl=D.getElementById("pg-hero");
   if(heroEl){{const hm=route==="desktop"?HERO_DESK:HERO;if(hm[lang])heroEl.textContent=hm[lang];}}
-  const on=(t,f)=>Y.addEventListener(t,f),off=(t,f)=>Y.removeEventListener(t,f);
+  const on=(t,f,c)=>Y.addEventListener(t,f,c),off=(t,f,c)=>Y.removeEventListener(t,f,c);
   const C=Object.assign({{errorTitle:"Failed to load",stoppedTitle:"This page stopped after an error."}},Y.__invarBootConfig||{{}});
   const se=e=>{{if(Y.__invarReady)return;const m=""+(e?.message||e);Y.__bootError=""+(e?.stack||e);em({{phase:"error",message:m,error:e}});showErr(C.errorTitle,m)}};
   const stp=e=>{{showErr(C.stoppedTitle,""+(e?.message||e))}};
@@ -569,12 +602,36 @@ const startApp=async()=>{{
     const R=rtMod.createPionRuntime,B=bridgeMod.attachHostBridge;
     const rt=Y.__pionRt=R({{print:console.log,println:console.log,eprintln:console.error}});
     const mb=()=>F(rt.getMemory()?.buffer.byteLength/(1<<20)||0);
+    // (the photographs the app has asked for and not been given, and glass still compiling, drawn plain till it is: the
+    // shell's picture stays over them till they are in)
+    const mh=Y.__mbhost,asked=[],load=mh.imageLoad,info=[0,0,0,0];
+    if(load)mh.imageLoad=(...a)=>{{const id=load.apply(mh,a);asked.push(id);return id}};
+    const waits=Y.__shellWaits=()=>asked.some(id=>mh.imageInfo(id,info)===0)||!!mh.isShaderWaiting?.();
+    const dropShell=()=>{{
+      const el=D.getElementById("pg-shell");
+      if(!el)return;
+      if(!shellUp){{el.remove();return}}
+      const t=N(),evs=["pointerdown","wheel","keydown","touchstart"];
+      let gone=false,quiet=0;
+      const go=fade=>{{
+        if(gone)return;
+        gone=true;
+        for(const e of evs)off(e,now,true);
+        if(!fade){{el.remove();return}}
+        el.style.transition="opacity .16s linear";el.style.opacity="0";
+        setTimeout(()=>el.remove(),180);
+      }},now=()=>go(false);
+      for(const e of evs)on(e,now,true);
+      // (two frames past the last photograph; never as long as the first look is worn, `home_look_ms`)
+      const look=()=>{{if(gone)return;quiet=waits()?0:quiet+1;if(quiet>2||N()-t>2400)go(true);else requestAnimationFrame(look)}};
+      look();
+    }};
     const hb=Y.__hostBridge=B(rt,{{
       onFirstFrame(d){{
         p.firstFrameMs=d;p.navToFirstFrameMs=F(N());p.memoryMB=mb();
         Y.__invarReady=!0;delete Y.__bootError;
         off("error",oe);off("unhandledrejection",or);
-        D.getElementById("pg-shell")?.remove();
+        dropShell();
         em({{phase:"ready",firstFrameMs:d,navToFirstFrameMs:p.navToFirstFrameMs}});
         if(pendingCacheSave){{
           const fn=pendingCacheSave;pendingCacheSave=null;
@@ -609,18 +666,25 @@ else startApp();
         '<html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
         '<meta name="theme-color" content="#F2F2F2">'
-        '<link rel="icon" href="data:,"><title>Invar Components</title>'
+        '<link rel="icon" href="./favicon.svg" type="image/svg+xml"><link rel="icon" href="./favicon.png" type="image/png" sizes="96x96">'
+        '<link rel="apple-touch-icon" href="./apple-touch-icon.png"><title>Invar Components</title>'
         '<meta name="description" content="Invar Components: native-feeling GPU components for Pion and Invar, Mobile and Desktop.">'
         '<meta property="og:title" content="Invar Components">'
+        '<meta property="og:type" content="website">'
+        '<meta property="og:description" content="Interfaces, redrawn. Desktop and mobile components for apps built with Invar, drawn on the GPU.">'
+        '<meta property="og:image" content="https://afk-surf.github.io/invar-component/og.png">'
+        '<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">'
+        '<meta property="og:image:alt" content="Invar: interfaces, redrawn">'
+        '<meta name="twitter:card" content="summary_large_image">'
         '<meta property="og:url" content="https://afk-surf.github.io/invar-component/">'
         '<link rel="canonical" href="https://afk-surf.github.io/invar-component/">'
         f'{preloads}'
         f'<script>{boot_js}</script>'
         '<style>'
         # (the panel's palette, AffectUI's, as affect_theme.pion's pal_of reads mobile_tokens' theme.pion: one byte for one)
-        ':root,:root.l{--bg:#F2F2F2;--pn:#FFFFFF;--ed:#E8E8E8;--cd:#FFFFFF;--ce:rgba(13,13,13,.055);--pv:#F9F9F9;--hv:#E7E7E7;--mt:#F2F2F2;--ik:#0D0D0D;--i2:#6B6B6B;--i3:#A3A3A3;--ac:#0285FF;color-scheme:light}'
-        '@media(prefers-color-scheme:dark){:root:not(.l){--bg:#0F0F0F;--pn:#1A1A1A;--ed:#262626;--cd:#212121;--ce:rgba(255,255,255,.07);--pv:#2C2C2E;--hv:#363638;--mt:#262626;--ik:#F5F5F5;--i2:#9C9C9C;--i3:#5E5E5E;--ac:#3D9BFF;color-scheme:dark}}'
-        ':root.d{--bg:#0F0F0F;--pn:#1A1A1A;--ed:#262626;--cd:#212121;--ce:rgba(255,255,255,.07);--pv:#2C2C2E;--hv:#363638;--mt:#262626;--ik:#F5F5F5;--i2:#9C9C9C;--i3:#5E5E5E;--ac:#3D9BFF;color-scheme:dark}'
+        ':root,:root.l{--bg:#F2F2F2;--pn:#FFFFFF;--ed:#E8E8E8;--cd:#FFFFFF;--ce:rgba(13,13,13,.055);--pv:#F9F9F9;--sf:#FFFFFF;--hv:#E4E4E4;--mt:#F2F2F2;--ik:#0D0D0D;--i2:#6B6B6B;--i3:#A3A3A3;--ac:#0E87FF;color-scheme:light}'
+        '@media(prefers-color-scheme:dark){:root:not(.l){--bg:#0F0F0F;--pn:#1A1A1A;--ed:#262626;--cd:#212121;--ce:rgba(255,255,255,.07);--pv:#2C2C2E;--sf:#181818;--hv:#222222;--mt:#262626;--ik:#F5F5F5;--i2:#BABABA;--i3:#808080;--ac:#4EA1FF;color-scheme:dark}}'
+        ':root.d{--bg:#0F0F0F;--pn:#1A1A1A;--ed:#262626;--cd:#212121;--ce:rgba(255,255,255,.07);--pv:#2C2C2E;--sf:#181818;--hv:#222222;--mt:#262626;--ik:#F5F5F5;--i2:#BABABA;--i3:#808080;--ac:#4EA1FF;color-scheme:dark}'
         f'{face_css}'
         '*{box-sizing:border-box}'
         'html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ik);font-family:"Inter Variable","Inter",-apple-system,BlinkMacSystemFont,system-ui,sans-serif;-webkit-font-smoothing:antialiased;overscroll-behavior:none;-webkit-tap-highlight-color:transparent}'
@@ -631,20 +695,21 @@ else startApp();
         '.pg-s{width:256px;flex:0 0 256px;padding:8px 10px 0;display:flex;flex-direction:column}'
         ':root[data-side="0"] .pg-s{display:none}'
         f'.pg-sh{{height:38px;padding:0 7.5px;display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600;letter-spacing:{TRACKING_EM[14]}}}'
-        '.pg-mk{width:18px;height:18px;border-radius:5px;background:var(--ac);display:grid;place-items:center}'
-        '.pg-mk i{width:6px;height:6px;border-radius:3px;background:#fff;display:block}'
-        f'.pg-sb{{margin-top:6px;height:34px;border-radius:8px;background:var(--cd);border:1px solid var(--ce);padding:0 10px;display:flex;align-items:center;justify-content:space-between;font-size:13px;letter-spacing:{TRACKING_EM[13]};color:var(--i3)}}'
+        '.pg-mk{width:18px;height:18px;display:grid;place-items:center}'
+        '.pg-mk i{width:12px;height:12px;border-radius:6px;background:var(--ik);display:block}.pg-hm .pg-mk{width:12px}'
+        f'.pg-sb{{margin-top:6px;height:32px;border-radius:16px;background:var(--sf);border:1px solid var(--ce);padding:0 10px 0 33px;display:flex;align-items:center;justify-content:space-between;font-size:13px;letter-spacing:{TRACKING_EM[13]};color:var(--i3)}}'
         '.pg-nv{margin-top:10.5px;display:flex;flex-direction:column;gap:1px}'
-        f'.pg-ni{{height:32px;border-radius:8px;padding:0 8px;display:flex;align-items:center;font-size:13px;font-weight:500;letter-spacing:{TRACKING_EM[13]};color:var(--ik)}}'
-        ':root[data-route="lib"] .pg-ni[data-r="lib"],:root[data-route="saved"] .pg-ni[data-r="saved"],:root[data-route="styles"] .pg-ni[data-r="styles"],:root[data-route="create"] .pg-ni[data-r="create"],:root[data-route="desktop"] .pg-ni[data-r="desktop"]{background:var(--hv)}'
+        f'.pg-ni{{height:32px;border-radius:8px;padding:0 8px 0 32px;display:flex;align-items:center;font-size:13px;font-weight:500;letter-spacing:{TRACKING_EM[13]};color:var(--ik)}}'
+        ':root[data-route="lib"] .pg-ni[data-r="lib"],:root[data-route="saved"] .pg-ni[data-r="saved"],:root[data-route="styles"] .pg-ni[data-r="styles"],:root[data-route="colors"] .pg-ni[data-r="colors"],:root[data-route="create"] .pg-ni[data-r="create"],:root[data-route="desktop"] .pg-ni[data-r="desktop"]{background:var(--hv)}'
         '.pg-sc{margin-top:24px;display:flex;flex-direction:column;gap:1px}'
-        f'.pg-ns{{height:29px;border-radius:8px;padding:0 8px;display:flex;align-items:center;font-size:13px;font-weight:500;letter-spacing:{TRACKING_EM[13]};color:var(--ik)}}'
-        ':root[data-route="styles"] .pg-style,:root[data-route="create"] .pg-style{display:none}'
+        f'.pg-ns{{height:32px;border-radius:8px;padding:0 8px 0 32px;display:flex;align-items:center;font-size:13px;font-weight:500;letter-spacing:{TRACKING_EM[13]};color:var(--ik)}}'
+        ':root[data-route="styles"] .pg-style,:root[data-route="colors"] .pg-style,:root[data-route="create"] .pg-style{display:none}'
         '.pg-dk{margin:auto -10px 0;padding:6px 10px 10px;position:relative}'
         '.pg-dk:before{content:"";position:absolute;left:18px;right:18px;top:0;height:1px;background:var(--ed)}'
         ':root[data-route="desktop"] .pg-dk{margin:1px 0 0;padding:0}'
         ':root[data-route="desktop"] .pg-dk:before{display:none}'
-        f'.pg-dk em{{margin-left:auto;height:20px;padding:0 7px;border-radius:10px;background:var(--mt);color:var(--i3);font-style:normal;font-weight:500;font-size:12px;line-height:20px;letter-spacing:{TRACKING_EM[12]}}}'
+        # (a row's words stand past its glyph, which the shell leaves out; a count at the row's end, a kit's after its name)
+        f'.pg-ni em{{margin-left:auto;color:var(--i3);font-style:normal;font-weight:500;font-size:12px;letter-spacing:{TRACKING_EM[12]}}}.pg-dk em{{margin-left:8px}}'
         '.pg-pn{flex:1;min-width:0;margin:8px 8px 8px 0;border-radius:18px;background:var(--pn);border:1px solid var(--ed);display:flex;flex-direction:column;overflow:hidden}'
         ':root[data-side="0"] .pg-pn{margin-left:8px}'
         '.pg-tb{height:54px;flex:0 0 54px;padding:0 28px;display:flex;align-items:center;justify-content:flex-end;gap:6px}'
@@ -665,17 +730,27 @@ else startApp();
         '@media(max-width:1200px){.pg-gr{grid-template-columns:repeat(2,minmax(0,1fr))}}'
         '@media(max-width:860px){.pg-s{display:none}.pg-pn{margin:0;border-radius:0;border:0}.pg-tb{height:46px;flex-basis:46px;padding:0 12px;border-bottom:1px solid var(--ed)}.pg-bd{padding:0 16px}}'
         '@media(max-width:760px){.pg-gr{grid-template-columns:1fr}}'
+        # (home, home_page.pion: no sidebar and no panel; its name where it stands and the wall's grey, home_wall.pion's)
+        '.pg-hm{display:none}'
+        ':root[data-route="home"] #pg-shell{background:var(--pn)}:root[data-route="home"] .pg-s,:root[data-route="home"] .pg-pn{display:none}:root[data-route="home"] .pg-hm{display:block;position:absolute;inset:0;overflow:hidden}'
+        '.pg-hm .pg-sh{position:absolute;left:48px;top:21px;padding:0}'
+        '.pg-hw{position:absolute;left:clamp(524px,29vw,820px);right:0;top:80px;height:clamp(840px,100vh - 80px,1500px);background-color:#EFEFEF}:root.d .pg-hw{background-color:#090909}'
+        '.pg-hw{background-image:var(--sa,none);background-size:var(--saw,0) auto;background-position:var(--sax,0) var(--say,0);background-repeat:no-repeat}'
+        '.pg-hb,.pg-hn{position:absolute;top:0;background-image:var(--sw,none);background-size:var(--sww,0) auto;background-repeat:no-repeat}'
+        '.pg-hb{left:0;bottom:0;width:clamp(524px,29vw,820px)}.pg-hn{left:160px;right:0;height:80px;background-position:100% 0}'
+        '@media(max-width:1179px){.pg-hw{left:440px}.pg-hb{width:440px}}@media(max-width:959px){.pg-hw{display:none}.pg-hb{width:100%}}@media(max-width:860px){.pg-hn{height:60px}.pg-hm .pg-sh{left:16px;top:11px}}'
         '#pg-err{z-index:2;display:grid;place-items:center;background:var(--bg);padding:24px}'
         f'.pg-ec{{max-width:340px;text-align:center}}.pg-et{{font-size:16px;font-weight:600;margin-bottom:6px;letter-spacing:{TRACKING_EM[16]}}}'
         f'.pg-em{{font-size:13px;letter-spacing:{TRACKING_EM[13]};color:var(--i2);word-break:break-word;margin-bottom:16px}}'
         f'.pg-er{{height:32px;padding:0 16px;border-radius:999px;border:1px solid var(--ed);background:var(--cd);color:var(--ik);font-family:inherit;font-weight:500;font-size:13px;letter-spacing:{TRACKING_EM[13]};line-height:1;cursor:pointer}}'
         '</style></head><body><canvas id="c"></canvas><textarea id="ime"></textarea>'
         '<div id="pg-shell" aria-hidden="true">'
+        '<div class="pg-hm"><div class="pg-sh"><span class="pg-mk"><i></i></span><span>Invar</span></div><div class="pg-hw"></div><div class="pg-hb"></div><div class="pg-hn"></div></div>'
         '<aside class="pg-s"><div class="pg-sh"><span class="pg-mk"><i></i></span><span>Invar</span></div>'
         '<div class="pg-sb"><span>Search...</span><span>⌘K</span></div>'
-        '<nav class="pg-nv"><div class="pg-ni" data-r="lib">Library</div><div class="pg-ni" data-r="saved">Saved</div><div class="pg-ni" data-r="styles">Product Styles<em>21</em></div><div class="pg-ni" data-r="create">Create</div></nav>'
+        '<nav class="pg-nv"><div class="pg-ni" data-r="lib">Library</div><div class="pg-ni" data-r="saved">Saved</div><div class="pg-ni" data-r="styles">Product Styles<em>21</em></div><div class="pg-ni" data-r="colors">Colors<em>17</em></div><div class="pg-ni" data-r="create">Create</div></nav>'
         '<div class="pg-sc"><div class="pg-ns pg-style">Style</div><div class="pg-ns">Language</div><div class="pg-ni" data-r="mobile">Mobile</div></div>'
-        '<div class="pg-dk"><div class="pg-ni" data-r="desktop">Desktop<em>137</em></div></div></aside>'
+        '<div class="pg-dk"><div class="pg-ni" data-r="desktop">Desktop<em>143</em></div></div></aside>'
         '<main class="pg-pn"><header class="pg-tb"><span class="pg-pl" style="width:58px"></span><span class="pg-pl" style="width:62px"></span><span class="pg-pl" style="width:68px"></span><span class="pg-pl pg-style" style="width:94px"></span><span class="pg-pl" style="width:32px"></span></header>'
         '<div class="pg-bd"><div class="pg-in">'
         '<div id="pg-hero">Native-feeling GPU components for Pion and Invar.</div>'
@@ -723,7 +798,7 @@ def prepare_release(root: Path, d: Path, keep_font_preload: bool = False) -> dic
         hashed_name = f'{stem}.{h12}{ext}'
         hashed_p = d / hashed_name
         hashed_p.write_bytes(raw)
-        gz_bytes = gzip.compress(raw, compresslevel=9)
+        gz_bytes = gzip.compress(raw, compresslevel=9, mtime=0)
         # Write .gz (for standard Accept-Encoding) and .gzb (raw gzip for DecompressionStream + legacy serve.py)
         hashed_p.with_name(hashed_name + '.gz').write_bytes(gz_bytes)
         hashed_p.with_name(hashed_name + '.gzb').write_bytes(gz_bytes)
@@ -749,18 +824,22 @@ def prepare_release(root: Path, d: Path, keep_font_preload: bool = False) -> dic
         (d / f'InterVariable.{h12}.woff2').write_bytes(raw)
         manifest['face'] = {'u': f'./InterVariable.{h12}.woff2', 'b': len(raw), 'h': h12}
 
-    # Static gradient JPEGs served beside the release (already compressed: no .gz/.br twins)
-    if GRADIENTS_DIR.is_dir():
-        grad_out = d / 'gradients'
-        grad_out.mkdir(parents=True, exist_ok=True)
-        for jpg in sorted(GRADIENTS_DIR.glob('*.jpg')):
-            dst_jpg = grad_out / jpg.name
-            if not dst_jpg.is_file():
-                shutil.copy2(jpg, dst_jpg)
+    # The demos' photos and the looks' faces served beside the release (already compressed: no .gz/.br twins)
+    for src, kind in ((PHOTOS_DIR, '*.jpg'), (FACES_DIR, '*.woff2')):
+        if src.is_dir():
+            out = d / src.name
+            out.mkdir(parents=True, exist_ok=True)
+            for f in sorted(src.glob(kind)):
+                if not (out / f.name).is_file():
+                    shutil.copy2(f, out / f.name)
 
     # The #/create Liquid Glass wallpaper (fixed filename matching web.sh; already JPEG-compressed, no .gz/.br twins)
     if AQUA_WALLPAPER_JPG.is_file() and not (d / 'os-x-panther-aqua.jpg').is_file():
         shutil.copy2(AQUA_WALLPAPER_JPG, d / 'os-x-panther-aqua.jpg')
+
+    # The site's icon and share picture (already compressed: no .gz/.br twins)
+    for f in sorted(SITE_DIR.iterdir()):
+        shutil.copy2(f, d / f.name)
 
     # Static brand logo PNGs served beside the release (already compressed: no .gz/.br twins)
     if BRANDS_DIR.is_dir():
@@ -785,6 +864,29 @@ def prepare_release(root: Path, d: Path, keep_font_preload: bool = False) -> dic
     # so users mid-load on the previous index.html never hit 404 across an atomic current swap.
     retain_previous_hashed_assets(root, d)
     verify_boot_html_syntax(d / 'index.html')
+    return manifest
+
+
+def add_shell(d: Path, shots: Path) -> dict:
+    """Puts the pictures of home's first screen (shell_shots.mjs) in the release `d` and its boot page. The table the page
+    reads: kind, (language,) light or dark, width -> the picture's hash."""
+    said = json.loads((shots / 'shots.json').read_text('utf-8'))
+    out = d / 'shell'
+    if out.is_dir():
+        shutil.rmtree(out)
+    out.mkdir()
+    table: dict = {'bar': said['bar'], 'wall': {}, 'words': {}}
+    for shot in said['files']:
+        raw = (shots / shot['f']).read_bytes()
+        h12 = sha256_bytes(raw)[:12]
+        look = 'dark' if shot['d'] else 'light'
+        name = f'wall-{look}-{shot["w"]}' if shot['k'] == 'wall' else f'words-{shot["l"]}-{look}-{shot["w"]}'
+        assert raw[:4] == b'RIFF' and shot['f'] == f'{name}.{h12}.webp', shot['f']
+        shutil.copy2(shots / shot['f'], out / shot['f'])
+        at = table['wall'] if shot['k'] == 'wall' else table['words'].setdefault(shot['l'], {})
+        at.setdefault(look, {})[str(shot['w'])] = h12
+    manifest = json.loads((d / 'manifest.json').read_text('utf-8'))
+    manifest['shell'] = table
     return manifest
 
 
@@ -834,7 +936,7 @@ def own_assets(release_dir: Path) -> list[str]:
     except Exception:
         return []
     names: list[str] = []
-    entries = [v for k, v in manifest.items() if k != 'deltas' and isinstance(v, dict)]
+    entries = [v for k, v in manifest.items() if k not in ('deltas', 'shell') and isinstance(v, dict)]
     entries += [v for v in (manifest.get('deltas') or {}).values() if isinstance(v, dict)]
     for e in entries:
         for key in ('u', 'gz'):
@@ -883,6 +985,20 @@ def main() -> None:
         print('registered base:', sha[:12])
         return
 
+    if len(args) == 2 and args[0] == '--shell':
+        # the release served now, with the pictures of its own first screen
+        d = (root / 'current').resolve()
+        manifest = add_shell(d, Path(args[1]))
+        (d / 'index.html').write_text(build_boot_html(manifest, root, keep_font_preload=keep_font), 'utf-8')
+        (d / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', 'utf-8')
+        for name in ('index.html', 'manifest.json'):
+            for twin in ('.gz', '.br'):
+                (d / (name + twin)).unlink(missing_ok=True)
+        precompress_files([d / 'index.html', d / 'manifest.json'])
+        verify_boot_html_syntax(d / 'index.html')
+        print('shell:', len(list((d / 'shell').iterdir())), 'pictures')
+        return
+
     if len(args) == 3 and args[0] == '--from-dir':
         src_dir, version = Path(args[1]), args[2]
         d = root / 'releases' / version
@@ -892,12 +1008,11 @@ def main() -> None:
         for name in EXPECTED:
             assert (src_dir / name).is_file(), f'missing {name} in {src_dir}'
             shutil.copy2(src_dir / name, d / name)
-        src_grad = src_dir / 'gradients'
-        if src_grad.is_dir():
-            dst_grad = d / 'gradients'
-            dst_grad.mkdir(parents=True, exist_ok=True)
-            for jpg in sorted(src_grad.glob('*.jpg')):
-                shutil.copy2(jpg, dst_grad / jpg.name)
+        for name, kind in (('photos', '*.jpg'), ('faces', '*.woff2')):
+            if (src_dir / name).is_dir():
+                (d / name).mkdir(parents=True, exist_ok=True)
+                for f in sorted((src_dir / name).glob(kind)):
+                    shutil.copy2(f, d / name / f.name)
         if (src_dir / 'os-x-panther-aqua.jpg').is_file():
             shutil.copy2(src_dir / 'os-x-panther-aqua.jpg', d / 'os-x-panther-aqua.jpg')
         src_brands = src_dir / 'brands'

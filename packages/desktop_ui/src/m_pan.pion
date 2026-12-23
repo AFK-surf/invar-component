@@ -1,59 +1,232 @@
-///| Lines that run longer than what holds them, panned across by the wheel (`CodeBlock`, `InlineDiff`): what they are
-///| laid in is laid out once at its own width and cut at the holder's sides; a wheel turned across over it (a
-///| trackpad's sideways swipe, or a wheel turned with Shift held) draws it moved on the compositor, never laid out
-///| again, kept between its ends. A wheel turned mostly down, or across past an end, goes on to what holds it (the
-///| page scrolls on). What is laid in it grows as its lines come (a line made, a fold opened) as anything in a column
-///| does: nothing about the pan holds its height.
+///| Lines that run longer than what holds them, panned across (`CodeBlock`, `InlineDiff`): what they are laid in is
+///| laid out once at its own width, however narrow the holder, and cut at the holder's sides; a wheel turned across over
+///| it (a trackpad's sideways swipe, or a wheel turned with Shift held), its thin bar dragged or a finger draws it moved
+///| on the compositor, never laid out again, kept between its ends. A wheel turned mostly down, or across past an end,
+///| goes on to what holds it (the page scrolls on). What is laid in it grows as its lines come (a line made, a fold
+///| opened) as anything in a column does: nothing about the pan holds its height.
 
+import "collections"
+import "desktop_tokens"
 import "signals"
-import "ui"
+import "ui_context"
 import "view"
 
-///| `clip` made to pan what `body` lays in its one child across (see the file's head); `body` is made as the clip is
-///| first laid out, its width known. The clip.
-pub fn pan_across(clip : view::View, body : (view::View) -> Unit) -> view::View {
-  let x = signals::signal(0.0)
-  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
-  let _ = clip.clips(view::Live::Is(true)).min_width(view::Live::Is(Some(0.0)))
-  let most = fn(clip_w : Double) -> Double {
-    match held.v {
-      Some(c) => {
-        let (w, _) = c.laid_size()
-        if w > clip_w { w - clip_w } else { 0.0 }
-      }
-      None => 0.0
-    }
+///| How wide the clip is that what is being made pans in (followed), none outside one.
+let pan_room_ctx : ui_context::Context[Option[() -> Double]] = ui_context::Context::new(fn() { None })
+
+///| `v`, in what pans across (`pan_across`), no wider than its clip, whatever the lines beside it run to: running words
+///| that are read where the clip stands (a table's caption), not panned to. As it is outside one. `v`.
+pub fn pan_held(v : view::View) -> view::View {
+  match pan_room_ctx.untracked(v) {
+    Some(room) => v.max_width(view::Live::By(fn() { Some(room()) }))
+    None => v
   }
-  let _ = clip.on_wheel_moves(fn(w : view::Wheel) -> Bool {
-    let across = if (w.mods & ui::wheel_mod_shift) != 0 && w.dx == 0.0 { w.dy } else { w.dx }
-    let down = if (w.mods & ui::wheel_mod_shift) != 0 && w.dx == 0.0 { 0.0 } else { w.dy }
-    if across == 0.0 || across.abs() < down.abs() {
-      return false
+}
+
+///| `clip` made to pan what `body` lays in its one child across (see the file's head). `fades`: what runs on past a side
+///| fades out there (a table's columns, cut between two words with nothing else to say there are more). The clip.
+pub fn pan_across(clip : view::View, body : (view::View) -> Unit, fades~ : Bool = false) -> view::View {
+  // (scrolled across, not a box moved by hand: only along a scroll is what a row holds measured with no end to its
+  // room. Down a column, or in a row that ends, the pieces of a long line are each cut short to share the clip's width,
+  // and nothing is left past its side to pan)
+  clip.min_width(view::Live::Is(Some(0.0))).by_room(fn(host : view::View, room : view::Room) -> Unit {
+    let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let _ = host.scrolls(view::Scroll::across(), fn(row : view::View) -> Unit {
+      let _ = row.box(fn(content : view::View) -> Unit {
+        held.v = Some(content)
+        pan_room_ctx.provide_is(content, Some(fn() { room.width() }))
+        // (as wide as its lines at the least, and as the clip: a line's wash reaches across the clip however short the
+        // lines are)
+        let _ = content.shrink(view::Live::Is(0.0)).min_width(view::Live::By(fn() { Some(room.width()) }))
+        body(content)
+      })
+    }, bar=scroll_bar_of(host), fades~)
+    // (gives way along itself alone: its lines are as tall as they are, however short what holds it)
+    .shrink(view::Live::Is(0.0))
+    // (cut only while there is more than the clip shows: a focus ring round what fits it is drawn whole)
+    let _ = host.clips(view::Live::By(fn() {
+      match held.v {
+        Some(content) =>
+        match content.laid_size_told() {
+          Some((w, _)) => w > room.width() + desktop_tokens::rule_w
+          None => true
+        }
+        None => true
+      }
+    }))
+  })
+}
+
+///| `items` (followed) laid one after another in `col` (a block's lines down it, a line's pieces along it), each made by
+///| `make` in its own node and kept by its `key`, in runs of `pan_run` (no box of their own: laid out by `col`): a line changed or written at the foot is told to its own run, the others only compared whole, so
+///| a long block costs a line more what a short one does. All of it is made: what is panned across has no window of its
+///| own, down it the page scrolls.
+pub fn pan_lines[T : Eq, K : collections::Hash + Eq + collections::MapKey](
+  col : view::View,
+  items : () -> Array[T],
+  key : (T) -> K,
+  make : (view::View, signals::Signal[T]) -> Unit,
+) -> Unit {
+  m_pan_runs(col, fn() {
+    let all = items()
+    let runs : Array[(Int, Array[T])] = []
+    let mut run : Array[T] = []
+    for x in all {
+      run.push(x)
+      if run.length() == desktop_tokens::pan_run {
+        runs.push((runs.length(), run))
+        run = []
+      }
     }
-    let top = most(w.w)
-    let was = x.untracked()
-    let now0 = was + across
-    let now = if now0 < 0.0 { 0.0 } else if now0 > top { top } else { now0 }
-    if now == was {
-      false
-    } else {
-      x.set(now)
-      true
+    if run.length() > 0 {
+      runs.push((runs.length(), run))
+    }
+    runs
+  }, key, make)
+}
+
+///| The items of `runs` (followed: each run's number and what is in it) one after another in `col`, a run no box.
+fn m_pan_runs[T : Eq, K : collections::Hash + Eq + collections::MapKey](
+  col : view::View,
+  runs : () -> Array[(Int, Array[T])],
+  key : (T) -> K,
+  make : (view::View, signals::Signal[T]) -> Unit,
+) -> Unit {
+  col.each(runs, fn(r : (Int, Array[T])) -> Int { r.0 }, fn(slot : view::View, r : signals::Signal[(Int, Array[T])]) -> Unit { slot.each(fn() { r.get().1 }, key, make, at_once=true) }, at_once=true, contents=true)
+}
+
+///| How many of `n` lines of `line` tall each stand in sight scrolled `at` down, `tall` of them shown, with a few more on
+///| either side (`pan_over`): the first of them and one past the last.
+fn pan_in_sight(n : Int, line : Double, at : Double, tall : Double) -> (Int, Int) {
+  if line <= 0.0 {
+    return (0, n)
+  }
+  let over = desktop_tokens::pan_over
+  let lo = (at / line).floor().to_int() - over
+  let hi = ((at + tall) / line).ceil().to_int() + over
+  // (scrolled past the last line, as lines are taken away: the last of them, till it is put back)
+  let hi = if hi > n { n } else { hi }
+  let most = n - (tall / line).ceil().to_int() - over
+  let lo = if lo > most { most } else { lo }
+  (if lo < 0 { 0 } else { lo }, if hi < 0 { 0 } else { hi })
+}
+
+///| `items` (followed) laid one after another down `col`, each `line` (followed) tall, in what is scrolled `at` (followed)
+///| down and shows `tall` (followed) of: those in sight alone are made, each by `make` in its own node kept by its `key`, a line come into sight made as
+///| it does, one gone let go of. `col` is as tall as all of them and at least `wide` (followed: the widest of them), so
+///| neither its bar nor how far it pans changes as it is scrolled. `home`: a number of its own an item keeps whatever
+///| comes over it, rising down `items` (they are kept in runs of `pan_run` numbers, as `pan_lines` does). A thousand lines cost what a screenful does.
+pub fn pan_lines_in_sight[T : Eq, K : collections::Hash + Eq + collections::MapKey](
+  col : view::View,
+  at : () -> Double,
+  items : () -> Array[T],
+  key : (T) -> K,
+  home~ : (T) -> Int,
+  line~ : () -> Double,
+  tall~ : () -> Double,
+  wide~ : () -> Double,
+  make : (view::View, signals::Signal[T]) -> Unit,
+) -> Unit {
+  let all = signals::computed_ref(fn(_was : Option[Array[T]]) -> Array[T] { items() })
+  let seen = col.memo(fn() -> (Int, Int) { pan_in_sight(all.get().length(), line(), at(), tall()) })
+  // (the room of those before and after them kept in it)
+  let _ = col
+  .min_width(view::Live::By(fn() { Some(wide()) }))
+  .padding(view::Live::By(fn() {
+    let (lo, hi) = seen()
+    let h = line()
+    (0.0, h * lo.to_double(), 0.0, h * (all.get().length() - hi).to_double())
+  }))
+  m_pan_runs(col, fn() -> Array[(Int, Array[T])] {
+    let (lo, hi) = seen()
+    let a = all.get()
+    let end = if hi < a.length() { hi } else { a.length() }
+    let runs : Array[(Int, Array[T])] = []
+    for i in lo..<end {
+      let r = home(a[i]) / desktop_tokens::pan_run
+      if runs.length() == 0 || runs[runs.length() - 1].0 != r {
+        runs.push((r, []))
+      }
+      runs[runs.length() - 1].1.push(a[i])
+    }
+    runs
+  }, key, fn(slot : view::View, x : signals::Signal[T]) -> Unit {
+    let _ = slot.height(view::Live::By(fn() { Some(line()) })).shrink(view::Live::Is(0.0))
+    make(slot, x)
+  })
+}
+
+///| `v` made a strip of tabs `build` lays in it, as wide as they are where there is the room; in less of it, no tab is
+///| cut or squeezed: the strip scrolls across, what runs on past a side fading out there. `at` (followed): where the
+///| chosen tab stands along the strip and how wide it is (none before it is laid out), brought whole into sight, and a
+///| step of what is next to it: gone to as it is chosen, there at once as the strip opens or is given another room. A
+///| tab the keys come to is gone to the same way, its ring drawn whole, as is what stands `lead` (followed) out past the
+///| strip's start (a tab's wash, its words on the page's line). `v`.
+pub fn strip_across(v : view::View, at~ : () -> Option[(Double, Double)], lead~ : () -> Double = fn() { 0.0 }, build : (view::View) -> Unit) -> view::View {
+  let s = view::Scroll::across()
+  // (the strip's room and how long it is, as last laid out)
+  let sizes = signals::signal((0.0, 0.0))
+  let tell = fn(room : Double, whole : Double) { if sizes.untracked() != (room, whole) { sizes.set((room, whole)) } }
+  let ring = desktop_tokens::focus_ring_room
+  // (how far it is scrolled with the tab `w` wide, `from` along it past its ring's room, in sight: as it is where it is already)
+  let brings = fn(from : Double, w : Double) -> Double {
+    let (room, whole) = sizes.untracked()
+    let here = signals::untracked(fn() { s.drawn_now() })
+    // (the least and the most that show a step of what is next to it at its end and at its start, off the holder: at its
+    // start the strip reaches `lead` out of it)
+    let least = from + w + desktop_tokens::strip_peek - signals::untracked(lead) + 2.0 * ring - room
+    let most = from - desktop_tokens::strip_peek
+    // (a tab as wide as the room, or nearly: its start and its ring there in sight, before what is next to it)
+    let to = if least > most { if least < from { least } else { from } } else if here < least { least } else if here > most { most } else { here }
+    // (never past an end of it: a strip that fits goes nowhere)
+    let to = if to > whole - room { whole - room } else { to }
+    if to < 0.0 { 0.0 } else { to }
+  }
+  let _ = v
+  .shrink(view::Live::Is(1.0))
+  .margin_logical(view::Live::By(fn() { (-ring, -ring, -ring, -ring - lead()) }))
+  .scrolls(s, fn(content : view::View) -> Unit {
+    let size = size_laid(content)
+    let told = content.on_layout(fn(_x : Double, _y : Double, _w : Double, _h : Double) { tell(sizes.untracked().0, size().0) })
+    let _ = content.owns(told)
+    let _ = content.grow(view::Live::Is(1.0)).padding_logical(view::Live::By(fn() { (ring, ring, ring, ring + lead()) }))
+    // (a tab the keys come to: read where it is laid along what is scrolled, the same whatever the strip is on its way
+    // to, and told though it is in sight: on its way to another, the strip stays)
+    let _ = content.shows(fn(start : Double, end : Double) -> Double {
+      let to = brings(span_from_start(v, start, end - start, sizes.untracked().1) - ring, end - start)
+      let by = to - signals::untracked(fn() { s.drawn_now() })
+      s.spring_to(to)
+      along_reading(v, by)
+    }, across=true)
+    build(content)
+  })
+  // (in place of the scroll's own answer, asked after what it holds: where the tab is wider than the strip it would stop
+  // the glide just set going, from where it has not yet gone)
+  .shows(fn(_start : Double, _end : Double) -> Double { 0.0 }, across=true)
+  let size = size_laid(v)
+  let told = v.on_layout(fn(_x : Double, _y : Double, _w : Double, _h : Double) { tell(size().0, sizes.untracked().1) })
+  let _ = v.owns(told)
+  // (the room it was last brought into sight in: none yet, or another, and it is there at once)
+  let was_room = signals::ref_new(-1.0)
+  // (what it was last brought into sight by: told again as the strip scrolls, off by a rounding of where it is drawn, it
+  // is the same, and the strip is left to what the keys or a hand took it to)
+  let was = signals::ref_new((0.0, 0.0, 0.0))
+  v.reacts(fn() { (at(), sizes.get()) }, fn(now : (Option[(Double, Double)], (Double, Double))) {
+    let (stands, size) = now
+    let (room, whole) = size
+    match stands {
+      Some((x, w)) if w > 0.0 && room > 0.0 && whole > 0.0 => {
+        let same = fn(a : Double, b : Double) -> Bool { (a - b).abs() < 0.01 }
+        if room == was_room.v && same(x, was.v.0) && same(w, was.v.1) && same(whole, was.v.2) { return }
+        was.v = (x, w, whole)
+        // (the tab whole, its wash `lead` out past where it stands at both sides)
+        let out = signals::untracked(lead)
+        let to = brings(x, w + 2.0 * out)
+        if room != was_room.v { s.put(to) } else { s.spring_to(to) }
+        was_room.v = room
+      }
+      _ => ()
     }
   })
-  // (what it holds as wide as its lines at the least, and as the clip: a line's wash reaches across the clip however
-  // short the lines are)
-  let _ = clip.lines_up(view::Live::Is(Some(view::Along::Start)))
-  let _ = clip.by_room(fn(host : view::View, room : view::Room) -> Unit {
-    let _ = host.lines_up(view::Live::Is(Some(view::Along::Start)))
-    let _ = host.box(fn(content : view::View) -> Unit {
-      held.v = Some(content)
-      let _ = content
-      .shrink(view::Live::Is(0.0))
-      .min_width(view::Live::By(fn() { Some(room.width()) }))
-      .offset(view::Live::By(fn() { (0.0 - x.get(), 0.0) }))
-      body(content)
-    })
-  })
-  clip
+  v
 }

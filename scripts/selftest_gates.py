@@ -6,11 +6,26 @@ Runs:
   2. `scripts/selftest_mobile_gates.py` (all Mobile layer, arch, showcase, hygiene, and CLI checks)
   3. Monorepo-level adversarial tests:
      - `check_cross_paradigm.py`: direct/alias/transitive neutral-bridge RED, no-.git retired repo RED, comments & playground GREEN
+     - `check_arch.py`: the system read past `platform.pion` of either library's tokens is RED, called or handed on; there,
+       in a comment, in a test GREEN
      - `check_hygiene.py`: index/HEAD rejects "open", legacy-mobile-tip ancestor allows "open", GitHub refs/pull/N/merge
        PR commit with "open" is RED, all history rejects "iconists"
      - `check_invar_rev.py`: residual external `AFK-surf/invar-mobile` (with or without `.git`) in manifest or lock is RED
+     - `check_color.py`: a palette kept two ways and a hex colour in the libraries are RED; black, white, seeds GREEN
+     - `check_doc_colors.py`: a stale, an unplaced and a lost figure and a WCAG ratio on an `Lc` floor are RED; `--write`
+       puts a stale one right
+     - `check_real_components.py`: a control drawn by hand in the playground is RED, waived with a reason GREEN, its list
+       only shrinks
+     - `check_playground_waits.py`: a playground test that draws every frame is RED, waived with a reason GREEN
+     - `check_followed_size.py`: a size read straight in a followed function is RED in either library; in a handler, a
+       reaction's body, `untracked` or told GREEN
+     - `check_followed_size.py`: a size that lays the tree out again to answer, in `on_layout`, is RED; one told GREEN
+     - `gates.sh`: the playground's own tests run in every scope of `--native-only` on macOS, once and alone, and
+       a red one there is RED; elsewhere they are said to be skipped
      - `gates.sh`: `--scope` / `--changed-from` CLI validation + `derive_scope` (including `--no-renames` cross-paradigm `git mv`)
 """
+import argparse
+import contextlib
 import io
 import os
 from pathlib import Path
@@ -23,8 +38,14 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
+import check_arch
+import check_color
 import check_cross_paradigm
+import check_doc_colors
+import check_followed_size
 import check_invar_rev
+import check_playground_waits
+import check_real_components
 import selftest_desktop_gates
 import selftest_mobile_gates
 
@@ -154,6 +175,34 @@ def test_cross_paradigm_gate():
         })
         rc, out = run_cross(root)
         assert rc == 1 and "[DEP_CROSS_PARADIGM]" in out, f"expected no-.git retired repo RED:\n{out}"
+
+
+def test_platform_read_gate():
+    read = 'import "ui"\npub fn seen() -> Int { ui::platform() + ui::keys_system() }\n'
+    for side in ("desktop", "mobile"):
+        green = {
+            f"packages/{side}_tokens/src/platform.pion": read,
+            f"packages/{side}_ui/src/a_key.pion": f"// (never `ui::platform()` here)\npub fn key() -> Int {{ {side}_tokens::platform_now() }}\n",
+            f"packages/{side}_ui/src/a_key_test.pion": read,
+        }
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            write_tree(root, green)
+            assert check_arch.platform_read_faults(str(root), side) == [], f"{side}: expected the one reader GREEN"
+        for rel, body, n in (
+            (f"packages/{side}_tokens/src/kbd.pion", read, 2),
+            (f"packages/{side}_ui/src/platform.pion", read, 2),
+            (f"packages/{side}_pages/src/home.pion", "pub fn home() -> Int { signals::untracked(ui::platform) }\n", 1),
+        ):
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                write_tree(root, {**green, rel: body})
+                faults = check_arch.platform_read_faults(str(root), side)
+                assert len(faults) == n and all(f"[PLATFORM_READ] {rel}:" in f for f in faults), f"expected {rel} RED:\n{faults}"
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc = check_arch.check_arch(root=str(root), scope=side)
+                assert rc == 1 and "[PLATFORM_READ]" in buf.getvalue(), f"expected check_arch to fail:\n{buf.getvalue()}"
 
 
 def test_unified_hygiene_merge_history():
@@ -353,21 +402,299 @@ def test_gates_scope_cli_and_derive_scope():
             assert got == want, f"expected {path} => {want}, got {got}"
 
 
+def test_color_gate():
+    clean = {
+        "packages/desktop_tokens/src/palette.pion": "pub let x : Int = 1\n",
+        "packages/mobile_tokens/src/palette.pion": "pub let x : Int = 1\n",
+        "packages/desktop_tokens/src/a.pion": (
+            "///| `0x0285FFFFL` in a comment\npub let veil : Int64 = 0x0000004DL // 0x123456FFL\n"
+            "pub let acme_seed : Int64 = 0x5B5BD6FFL\nlet pi : Int64 = 0x400921fb54442d18L\n"
+        ),
+        "packages/mobile_ui/src/a_test.pion": "let c = 0x123456FFL\n",
+    }
+    cases = [
+        ({}, None),
+        ({"packages/mobile_tokens/src/palette.pion": "pub let x : Int = 2\n"}, "COLOR_PALETTE_DRIFT"),
+        ({"packages/desktop_ui/src/b.pion": "let c = 0x0285FFFFL\n"}, "COLOR_HEX packages/desktop_ui/src/b.pion:1"),
+        ({"packages/mobile_tokens/src/b.pion": "let c = [0xFFFFFFFFL, 0x1C1C1EFFL]\n"}, "0x1C1C1EFFL"),
+    ]
+    for extra, want in cases:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            write_tree(root, {**clean, **extra})
+            found = check_color.faults(str(root))
+            if want is None:
+                assert not found, f"expected no fault, got {found}"
+            else:
+                assert len(found) == 1 and want in found[0], f"expected {want}, got {found}"
+
+
+def test_doc_color_gate():
+    ink, good = "0x1A2B3CFFL", "| `Ink` | `#1A2B3C`, Lc 98 | held to Lc 60; the seed is `#4A154B`\n"
+    rows = [
+        ("given", "", ["#4A154B"], 1),
+        ("floor", "", ["num(60.0)"], 2),
+        ("at", "| `Ink` |", [ink, "lc(a, b)"], 3),
+    ]
+    values = {ink: str(int(ink[:-1], 16)), "lc(a, b)": "97.6", "num(60.0)": "60"}
+    cases = [
+        (good, None),
+        (good.replace("1A2B3C", "1A2B3D"), "DOC_COLOR_STALE"),
+        (good.replace("98", "97"), "DOC_COLOR_STALE"),
+        (good + "and `#0285FF`\n", "DOC_COLOR_UNKNOWN"),
+        (good + "and Lc 75\n", "DOC_COLOR_UNKNOWN"),
+        (good.replace("| `Ink`", "| `Words`"), "DOC_COLOR_LOST"),
+        (good + "contrast(th.ink, th.canvas) >= contrast_ink\n", "DOC_COLOR_RATIO"),
+    ]
+    root = check_doc_colors.ROOT
+    try:
+        for text, want in cases:
+            with tempfile.TemporaryDirectory() as td:
+                check_doc_colors.ROOT = td
+                write_tree(Path(td), {"a.md": text})
+                found, _ = check_doc_colors.look_over("a.md", rows, values, False)
+                assert (want in found[0]) if want else not found, f"expected {want}, got {found}"
+                if want == "DOC_COLOR_STALE":
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        check_doc_colors.look_over("a.md", rows, values, True)
+                    assert (Path(td) / "a.md").read_text(encoding="utf-8") == good, "--write left a stale figure"
+    finally:
+        check_doc_colors.ROOT = root
+
+
+def test_real_components_gate():
+    src = "packages/playground/src"
+
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+    def git(root, *args):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=root, env=env, check=True, capture_output=True)
+
+    def run(files):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            write_tree(root, files)
+            buf = io.StringIO()
+            old = sys.stdout
+            sys.stdout = buf
+            try:
+                rc = check_real_components.check_real_components(root=str(root))
+            finally:
+                sys.stdout = old
+            return rc, buf.getvalue()
+
+    # RED: each way of making a control on the spot, in any page of the playground
+    for call in (
+        "press(row, st, go)", "press_hit(row, st, go)", "press_v(row, go)", "let _ = v.on_press(fn() { go() })",
+        "let it = headless::button(v, on_press=go)", "headless::toggle(v)", "headless::Listbox::new(v)",
+    ):
+        rc, out = run({f"{src}/any_page.pion": f"fn a() -> Unit {{\n  {call}\n}}\n"})
+        assert rc == 1 and "[HAND_DRAWN]" in out and "any_page.pion:2" in out, (call, out)
+    # GREEN: the library's component told what a press does, a definition, a comment, a string, a test, a waived line
+    rc, out = run({
+        f"{src}/page.pion": "\n".join([
+            "fn press(v : view::View) -> Unit {",
+            "  let _ = desktop_ui::Button(v, label=l, on_press=fn() { go() })",
+            '  // headless::button(v) said in a comment',
+            '  say("press(x)")',
+            "  let _ = v.on_press(go) // hand-drawn-ok: the window's own drag area, no control",
+            "  // hand-drawn-ok: the wallpaper let go of a menu",
+            "  let _ = v.on_press(go)",
+            "  st.press(key)",
+            "}",
+        ]),
+        f"{src}/page_test.pion": "test { press(a) }\n",
+    })
+    assert rc == 0, out
+    # RED: a waiver without a reason
+    rc, out = run({f"{src}/page.pion": "  v.on_press(go) // hand-drawn-ok:\n"})
+    assert rc == 1, out
+    # The list: as many as it says pass, one more fails, one fewer fails until its line is lowered
+    listed = {"scripts/playground_hand_drawn.txt": "# what is left\n2 page.pion\n"}
+    for n, want, said in ((2, 0, ""), (3, 1, "[HAND_DRAWN]"), (1, 1, "[HAND_DRAWN_STALE]"), (0, 1, "[HAND_DRAWN_STALE]")):
+        rc, out = run({f"{src}/page.pion": "press(v)\n" * n, **listed})
+        assert rc == want and said in out, (n, out)
+    # RED: a line raised over the one on main
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        write_tree(root, {f"{src}/page.pion": "press(v)\n" * 2, **listed})
+        git(root, "init", "-q", "-b", "main")
+        git(root, "add", "-A")
+        git(root, "commit", "-q", "-m", "base")
+        git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+        assert check_real_components.check_real_components(root=str(root)) == 0
+        write_tree(root, {f"{src}/page.pion": "press(v)\n" * 3, "scripts/playground_hand_drawn.txt": "3 page.pion\n"})
+        assert check_real_components.check_real_components(root=str(root)) == 1
+
+
+def test_playground_waits_gate():
+    src = "packages/playground/src"
+
+    def run(text, name="page_test.pion"):
+        with tempfile.TemporaryDirectory() as td:
+            write_tree(Path(td), {f"{src}/{name}": text})
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = check_playground_waits.check_playground_waits(root=td)
+            return rc, buf.getvalue()
+
+    # RED: every frame drawn, however the window is called and the frames are said, or waived without a reason
+    for call in (
+        "let _ = t.frames(30, ms=16.0)", "let _ = t2.frames(n, ms~)", "let k = tp.frames(1)", "let f = ui::Tester::frames",
+        "let _ = t.frames(4) // every-frame-ok:",
+    ):
+        rc, out = run(f"test {{\n  {call}\n}}\n")
+        assert rc == 1 and "[EVERY_FRAME]" in out and "page_test.pion:2" in out, (call, out)
+    # GREEN: a host's frames, a count of them read, a comment, a string, a waived line, a file that is no test
+    rc, out = run("\n".join([
+        "  mobile_audit::walk_on(t, 30)",
+        "  let n = mobile_audit::host_frames_over(t, 1000.0) + m.frames",
+        "  // t.frames(3) said in a comment",
+        '  say("t.frames(3)")',
+        "  let _ = t.frames(3) // every-frame-ok: each looked at",
+        "  // every-frame-ok: each looked at",
+        "  let _ = t.frames(3)",
+    ]))
+    assert rc == 0, out
+    rc, out = run("  let _ = t.frames(60)\n", name="bench.pion")
+    assert rc == 0, out
+
+
+def test_followed_size_gate():
+    def run(text, package="mobile_ui"):
+        with tempfile.TemporaryDirectory() as td:
+            write_tree(Path(td), {f"packages/{package}/src/card.pion": text})
+            return check_followed_size.size_faults(root=td)
+
+    # RED: read straight in what is asked again only as what it read changes, in either library, over lines too
+    for call in (
+        "v.min_height(view::Live::By(fn() { Some(b.laid_size().1) }))",
+        "v.width(view::Live::By(fn() -> Option[Double] {\n    let (_, _, w, _) = b.rect()\n    Some(w)\n  }))",
+        "p.reacts(fn() { (shown().rev, p.laid_size().0) }, fn(_n) { again() })",
+        "let k = v.memo_by(fn() { v.placed_window_now().2 })",
+        "Label(v, ink_by=fn() { tint(v.laid_place_now().0) })",
+        "v.width(view::Live::By(fn() { let _ = signals::untracked(fn() { b.laid_size() })\n b.laid_size().0 }))",
+    ):
+        for package in ("mobile_ui", "desktop_ui"):
+            faults = run(f"pub fn C(v : Int) -> Unit {{\n  {call}\n}}\n", package)
+            assert len(faults) == 1 and "[SIZE_NOT_FOLLOWED]" in faults[0] and f"{package}/src/card.pion:" in faults[0], (call, faults)
+    # GREEN: told, the room's, one moment's said so, a handler, what a reaction does, a comment, a string
+    faults = run("\n".join([
+        "v.min_height(view::Live::By(fn() { b.laid_size_told().map(fn(s) { s.1 }) }))",
+        "v.min_height(view::Live::By(fn() { room.height() }))",
+        "v.width(view::Live::By(fn() { signals::untracked(fn() { b.laid_size() }).0 }))",
+        "v.on_press(fn() { go(b.laid_size().0) })",
+        "v.reacts(fn() { on.get() }, fn(_now) { go(v.laid_size().0, v.rect()) })",
+        "v.width(view::Live::By(wide))",
+        "// v.width(view::Live::By(fn() { b.laid_size().0 }))",
+        'v.says(view::Live::By(fn() { "b.laid_size()" }))',
+    ]))
+    assert faults == [], faults
+    # RED: laid out again to answer what `on_layout` tells, `untracked` or not, in either library
+    for call in (
+        "let told = v.on_layout(fn(_x : Double, _y : Double, _w : Double, _h : Double) { tell(v.laid_size().0) })",
+        "let _ = b.on_layout(fn(_x, _y, _w, _h) {\n    let (w, _) = signals::untracked(fn() { b.laid_size() })\n    wide.set(w)\n  })",
+        "let _ = b.on_layout(fn(_x, _y, _w, _h) { at.set(b.laid_window_now()) })",
+    ):
+        for package in ("mobile_ui", "desktop_ui"):
+            faults = run(f"pub fn C(v : Int) -> Unit {{\n  {call}\n}}\n", package)
+            assert len(faults) == 1 and "[SIZE_LAID_AGAIN]" in faults[0] and f"{package}/src/card.pion:" in faults[0], (call, faults)
+    # GREEN: what the layout just done told, where it was placed, a reading outside
+    faults = run("\n".join([
+        "let size = size_laid(v)\n  let _ = v.on_layout(fn(_x, _y, _w, _h) { tell(size().0) })",
+        "let _ = v.on_layout(fn(_x, _y, _w, _h) { tell(signals::untracked(fn() { v.laid_size_told() })) })",
+        "let _ = v.on_layout(fn(_x, _y, _w, _h) { tell(v.placed_window_now(), v.rect()) })\n  go(v.laid_size())",
+        "let _ = v.on_layout(tell)",
+    ]))
+    assert faults == [], faults
+
+
+def test_gates_run_the_playground_tests():
+    """`gates.sh --native-only` over a compiler that writes down what it is asked and answers green or, as `red` says, with one test red ("1") or none run ("none")."""
+    stub = """#!/bin/bash
+echo "$*" >> "$STUB_LOG"
+case " $STUB_RED $* " in
+  *" none test "*) echo '{"ok":true,"passed":0,"failed":0,"total":0,"deps_skipped":0,"tests":[]}'; exit 0 ;;
+esac
+case " $* " in
+  *" test "*"packages/playground "*) [ -z "$STUB_RED" ] || { echo '{"ok":false,"passed":1,"failed":1,"total":2,"tests":[{"name":"home: whole","ok":false,"output":"cut"}]}'; exit 1; } ;;
+esac
+case " $* " in
+  *" test "*) echo '{"ok":true,"passed":2,"failed":0,"total":2,"deps_skipped":'"$([[ " $* " == *" --only-pkg "* ]] && echo 9 || echo 0)"',"tests":[]}' ;;
+  *) echo '{"ok":true}' ;;
+esac
+"""
+
+    def run(scope, system="Darwin", red=""):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            write_tree(root, {
+                "pion.toml": f'invar = {{ git = "https://github.com/AFK-surf/invar.git", rev = "{"a" * 40}" }}\n',
+                "packages/playground/src/main.pion": "",
+                "bin/pionc": stub,
+                "bin/uname": f"#!/bin/bash\necho {system}\n",
+            })
+            (root / "scripts").mkdir()
+            shutil.copy2(os.path.join(SCRIPT_DIR, "gates.sh"), root / "scripts" / "gates.sh")
+            for name in ("pionc", "uname"):
+                (root / "bin" / name).chmod(0o755)
+            log = root / "asked"
+            env = {**os.environ, "PIONC": str(root / "bin" / "pionc"), "PATH": f"{root / 'bin'}:{os.environ['PATH']}",
+                   "STUB_LOG": str(log), "STUB_RED": red}
+            r = subprocess.run(["bash", str(root / "scripts" / "gates.sh"), "--native-only", "--scope", scope],
+                               cwd=root, env=env, capture_output=True, text=True)
+            asked = [a for a in log.read_text().splitlines() if a.startswith("test ")]
+            return r.returncode, asked, r.stdout + r.stderr
+
+    for scope in ("all", "desktop", "mobile", "playground"):
+        # GREEN: asked for once, on its own, and no other package's tests (the Linux job's)
+        rc, asked, out = run(scope)
+        assert rc == 0 and asked == ["test --json --timings --only-pkg packages/playground"], (scope, rc, asked, out)
+        # RED: one of them red
+        rc, asked, out = run(scope, red="1")
+        assert rc != 0 and "FAIL home: whole" in out, (scope, rc, out)
+        # RED: none of them run
+        rc, asked, out = run(scope, red="none")
+        assert rc != 0 and "No test was run" in out, (scope, rc, out)
+    # Elsewhere: not run, and said so
+    rc, asked, out = run("all", system="Linux")
+    assert rc == 0 and asked == [] and "playground tests: skipped on Linux" in out, (rc, asked, out)
+
+
 def main():
-    print("=== [1/3] selftest_desktop_gates ===")
-    rc_d = selftest_desktop_gates.main()
-    if rc_d != 0:
-        return rc_d
-    print("=== [2/3] selftest_mobile_gates ===")
-    rc_m = selftest_mobile_gates.main()
-    if rc_m != 0:
-        return rc_m
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument(
+        "--suite",
+        choices=("all", "desktop", "mobile", "unified"),
+        default="all",
+        help="Run one selftest suite for parallel execution (default all).",
+    )
+    args = parser.parse_args()
+    if args.suite in ("all", "desktop"):
+        print("=== [1/3] selftest_desktop_gates ===")
+        rc_d = selftest_desktop_gates.main()
+        if rc_d != 0:
+            return rc_d
+    if args.suite in ("all", "mobile"):
+        print("=== [2/3] selftest_mobile_gates ===")
+        rc_m = selftest_mobile_gates.main()
+        if rc_m != 0:
+            return rc_m
+    if args.suite not in ("all", "unified"):
+        return 0
     print("=== [3/3] unified monorepo gates ===")
     unified = [
+        ("one OKLCH palette (COLOR_PALETTE_DRIFT, COLOR_HEX)", test_color_gate),
+        ("doc colours (DOC_COLOR_STALE, _UNKNOWN, _LOST, _RATIO, --write)", test_doc_color_gate),
         ("cross-paradigm isolation (DEP_CROSS_PARADIGM, aliases, transitive bridge, no-.git)", test_cross_paradigm_gate),
+        ("the system read in one file of each library (PLATFORM_READ)", test_platform_read_gate),
         ("unified hygiene merge history (legacy tip, refs/pull/N/merge RED, iconists RED)", test_unified_hygiene_merge_history),
         ("invar_rev forbids retired invar-mobile (with and without .git)", test_invar_rev_forbids_retired_mobile_git),
         ("gates.sh --scope / --changed-from CLI & derive_scope (--no-renames)", test_gates_scope_cli_and_derive_scope),
+        ("real components in the playground (press*, .on_press, headless::*; a list that only shrinks)", test_real_components_gate),
+        ("the playground's tests wait as a host does (EVERY_FRAME)", test_playground_waits_gate),
+        ("a size read where only what is followed may be (SIZE_NOT_FOLLOWED)", test_followed_size_gate),
+        ("gates.sh --native-only runs the playground's own tests in every scope on macOS and no others, red where one is", test_gates_run_the_playground_tests),
     ]
     for name, fn in unified:
         fn()

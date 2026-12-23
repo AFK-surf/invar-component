@@ -106,6 +106,42 @@ pub let m_snap : motion::Spec = spring_of(1.0, snap_response, threshold=0.002)
 ///| `m_snap`'s response (s): a release settling no slower than a sheet rising.
 pub let snap_response : Double = 0.22
 
+///| What a reshape puts on another line of a wrapping row fading in there (`desktop_ui::reshape_go`), once those going
+///| along that line are clear of its place (`spring_near_ms`).
+pub let m_reshape_line_in : motion::Spec = motion::tween_to(duration=reshape_line_in_ms, ease=emil_ease_out)
+
+///|
+pub let reshape_line_in_ms : Double = 120.0
+
+///| How long what a wrapping row lets go of takes to fade out where it stands (`leave` of its `each`, with `pop_leave`),
+///| those after it on their way over it (`desktop_ui::reshape_go`).
+pub let reshape_leave_ms : Double = Motion::Small.exit_response() * 1000.0
+
+///| How much is seen of what is `w` by `h`, `left` of its width uncovered by what comes over it: all of it while twice as
+///| wide as it is tall, none once no wider than tall (its round ends whole till then); one no wider than that by the
+///| half of its width.
+pub fn reshape_covered_seen(left : Double, w : Double, h : Double) -> Double {
+  if left >= w {
+    return 1.0
+  }
+  let none = if w > h { h } else { w / 2.0 }
+  let all = if w < 2.0 * none { w } else { 2.0 * none }
+  if left <= none { 0.0 } else if left >= all { 1.0 } else { (left - none) / (all - none) }
+}
+
+///| How far past the foot of what a changing place holds that place is cut (a low lift's reach: under the gap to what
+///| stands under it, which is still on its way there).
+pub let reshape_foot_room : Double = 4.0
+
+///| How fast (points a second) what is let go `left` points before its place may set out for it on `spec`, as `n`'s
+///| subtree feels it, and not go past it (a critically damped spring's own frequency times the way left).
+pub fn spring_most_speed(n : view::View, spec : motion::Spec, left : Double) -> Double {
+  match feel_spec(motion_feel(n), spec, 0.0, 1.0) {
+    motion::Spec::Spring(_, k, _, _) => k.sqrt() * left
+    _ => 0.0
+  }
+}
+
 ///| A dialog or alert card rising from the window's foot and sent back down (`ConfirmationDialog`, `Alert`,
 ///| `ColorPicker`: `1.0 / dialog_response`, `Motion::Large` as a sheet's `m_present`). Sent back down it goes on the
 ///| quicker `m_dialog_close`.
@@ -385,11 +421,12 @@ pub fn moved_by_way(
   v.moved_by(f, fn(_w : Double, _h : Double) -> Double {
     let _ = way.target()
     // (other ways `f` reads: said anew from rest, they move it too, till the last of them ends)
-    let mut end = way.end()
+    // (`-1` where none ever set out, no moment at all: nothing to be woken for or watched)
+    let mut end = way.ends_at()
     for w in also {
       let _ = w.target()
-      if w.end() > end {
-        end = w.end()
+      if w.ends_at() > end {
+        end = w.ends_at()
       }
     }
     let over = match until {
@@ -415,13 +452,14 @@ pub fn moved_by_way_on_pixels(
 ) -> view::View {
   moved_by_way(v, way, fn(w : Double, h : Double, t : Double) -> (Double, Double) {
     let (x, y) = f(w, h, t)
-    let g = v.pixel_scale()
-    if g > 0.0 {
-      ((x * g + 0.5).floor() / g, (y * g + 0.5).floor() / g)
-    } else {
-      (x, y)
-    }
+    (on_pixels(v, x), on_pixels(v, y))
   }, until?=until, also~)
+}
+
+///| `x` set on whole device pixels of `v`'s host (half up), as `moved_by_way_on_pixels` sets a place.
+pub fn on_pixels(v : view::View, x : Double) -> Double {
+  let g = v.pixel_scale()
+  if g > 0.0 { (x * g + 0.5).floor() / g } else { x }
 }
 
 ///| One way from `0` to `1` that follows `on` (chosen, pressed, open), started from wherever it stands, so a finger can
@@ -596,6 +634,15 @@ pub fn spring_lands_ms(ratio : Double, stiffness : Double, d : Double, v : Doubl
   }
 }
 
+///| When (ms from now) what goes on `spec` (in its feel already), `off` its end at `v` (a second), is within `room` of
+///| it for good (`spring_lands_ms`, `room` its least step).
+pub fn spring_near_ms(spec : motion::Spec, off : Double, v : Double, room : Double) -> Double {
+  match spec {
+    motion::Spec::Spring(ratio, k, _, _) => spring_lands_ms(ratio, k, off, v, 1.0 / (if room > land_px { room } else { land_px }))
+    _ => 0.0
+  }
+}
+
 ///| The threshold that has `motion::spring_duration` (how long Invar's spring runs) at least `ms` and as near it as it
 ///| goes, for the spring `ratio` / `stiffness` let go `d` off its end at `v`: under-damped by its envelope, found by
 ///| halves; else the most it is off its end from `ms` on (a hair under), so it is last that far off then.
@@ -683,7 +730,8 @@ pub fn landing(spec : motion::Spec, from : Double, to : Double, v : Double, scal
 ///| `1`, the default, the most there is: black to white). Reduced motion is `NodeWay::go`'s own: at once, or
 ///| `reduced_fade_ms`'s fade. The subtree's motion feel (`motion_feel_ctx`) is said over `spec` first (`feel_spec`),
 ///| read once as it sets out. `lands`: `false` for a spring whose own threshold was tuned to its look (a menu's morph):
-///| its feel said over it, its end left as it says.
+///| its feel said over it, its end left as it says. `gives`: `false` for what may never pass its end (it stands on an
+///| edge there), whatever the feel.
 pub fn go_way(
   way : motion::NodeWay,
   n : view::View,
@@ -695,9 +743,10 @@ pub fn go_way(
   marks_turn? : Bool,
   reduced_fade_ms? : Double,
   lands~ : Bool = true,
+  gives~ : Bool = true,
 ) -> Unit {
   // (its subtree's feel, read once as it sets out: switching the feel draws nothing)
-  let spec = feel_spec(motion_feel(n), spec, reach, tint)
+  let spec = feel_spec(motion_feel(n), spec, if gives { reach } else { 0.0 }, tint)
   // (read untracked: said while a node is made as often as in a reaction)
   let said = if !lands || signals::untracked(ui::reduced_motion) || (signals::untracked(fn() { way.target() }) == to && velocity is None) {
     spec
@@ -713,7 +762,8 @@ pub fn go_way(
 }
 
 ///| `NodeWay::put_at` landing as `go_way` does (its feel said over it, `lands` as `go_way`'s): on a way from `from` to
-///| `to` from the moment `at`, as fast as it went then.
+///| `to` from the moment `at`, as fast as it went then. `felt`: `spec` is in its feel already, said once for all that goes
+///| for one act (`feel_spec`).
 pub fn put_way_at(
   way : motion::NodeWay,
   n : view::View,
@@ -724,14 +774,22 @@ pub fn put_way_at(
   reach~ : Double = 0.0,
   tint~ : Double = 1.0,
   lands~ : Bool = true,
+  felt~ : Bool = false,
+  velocity? : Double,
 ) -> Unit {
-  let spec = feel_spec(motion_feel(n), spec, reach, tint)
+  let spec = if felt { spec } else { feel_spec(motion_feel(n), spec, reach, tint) }
   let said = if !lands || signals::untracked(ui::reduced_motion) {
     spec
   } else {
-    landing(spec, from, to, way.speed_at(at), signals::untracked(fn() { n.pixel_scale() }), reach~, tint~)
+    landing(spec, from, to, velocity.unwrap_or(way.speed_at(at)), signals::untracked(fn() { n.pixel_scale() }), reach~, tint~)
   }
-  way.put_at(n, from, to, said, at)
+  match velocity {
+    Some(speed) => {
+      way.put(from)
+      way.go(n, to, said, velocity=speed)
+    }
+    None => way.put_at(n, from, to, said, at)
+  }
 }
 
 ///| The feel a subtree's motion is said in (`MotionFeel`): the nearest `provide_theme_by` / `provide_suite` /
@@ -862,6 +920,10 @@ pub fn Motion::toward(self : Motion, on : Bool) -> motion::Spec {
 ///| underline, a navigation menu's card): `Motion::Medium`, as Linear's regular transition.
 pub let slide_tempo : Motion = Motion::Medium
 
+///| How a windowed list moves its rows (`View::scrolls_window`, said `flips`), the further the longer: for what stands
+///| round one and goes with them. `Lively` leaves it as it is, as it does the list's; under `Instant` it is there at once.
+pub let list_moves : motion::Spec = motion::moved()
+
 ///| Every tempo, quickest first.
 pub let motions : Array[Motion] = [Motion::Micro, Motion::Small, Motion::Medium, Motion::Large]
 
@@ -873,3 +935,10 @@ pub let m_hover_out : motion::Spec = Motion::Micro.exit()
 
 ///| How much of a press's wash the pointer over a control shows.
 pub let hover_share : Double = 0.6
+
+///| How long words that change in place are left alone before a change turns them over (`words_turn`): changed again
+///| sooner, they follow what changes them (a count under a slider) and are set at once.
+pub let words_turn_rest_ms : Double = 300.0
+
+///| How far a glyph that fills is drawn in on its way, and let go past its size after: a share of it.
+pub let icon_fill_pop : Double = 0.12

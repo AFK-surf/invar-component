@@ -4,7 +4,7 @@
 ///| opening and closing it lays nothing out and moves only on the compositor.
 ///|
 ///| A range picker shows its quick spans in a column before the month (`calendar_range_presets`: Today, Last 7 days, Last
-///| 30 days, This month, or what it is given). The month opens on what is picked (today where nothing is). A day picked
+///| 30 days, This month, or what it is given), over it in a window too narrow for both. The month opens on what is picked (today where nothing is). A day picked
 ///| (a press, `Enter` on the day with the focus, a preset) closes the card and hands it on; a span is handed on once
 ///| both its ends are picked (a preset picks both). `Escape` or a press outside closes it with nothing changed.
 
@@ -12,26 +12,6 @@ import "desktop_tokens"
 import "headless_core"
 import "signals"
 import "view"
-
-///| The months' short names.
-let date_picker_months : Array[String] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-
-///| A day as a trigger says it: `"Dec 19, 2026"`; without its year where `year` is false: `"Dec 19"`.
-pub fn date_picker_format(d : headless_core::CalDate, year~ : Bool = true) -> String {
-  let m = if d.month >= 1 && d.month <= 12 { date_picker_months[d.month - 1] } else { "" }
-  if year { "\{m} \{d.day}, \{d.year}" } else { "\{m} \{d.day}" }
-}
-
-///| A span as a trigger says it: one day as one, two in one year `"Dec 13 – Dec 19, 2026"`, across years each whole.
-pub fn date_picker_format_range(r : headless_core::DateRange) -> String {
-  if r.start == r.end {
-    date_picker_format(r.start)
-  } else if r.start.year == r.end.year {
-    "\{date_picker_format(r.start, year=false)} – \{date_picker_format(r.end)}"
-  } else {
-    "\{date_picker_format(r.start)} – \{date_picker_format(r.end)}"
-  }
-}
 
 ///| The month of `core` turned to `d`'s, the focus on it: nothing done where it shows that month already (opening on
 ///| the month it was left on lays nothing out).
@@ -44,17 +24,25 @@ fn date_picker_turn(core : headless_core::CalendarCore, d : headless_core::CalDa
   }
 }
 
+///| Whether the presets stand over the month in `card` (followed), not before it: where the window has not the room for
+///| both side by side.
+fn date_picker_over(card : view::View, presets : Array[CalendarPreset]) -> () -> Bool {
+  fn() {
+    let room = card.window_w() - 2.0 * desktop_tokens::dropdown_edge
+    presets.length() > 0 && room > 0.0 && room < month_calendar_beside_w(card)
+  }
+}
+
 ///| A picker's trigger and card: `text` / `empty` what the trigger shows, `month` the card's month (`core`), `on_open`
 ///| what is done as it opens (the month turned to what is picked).
 fn date_picker_in(
   parent : view::View,
-  label : String,
+  label : () -> String,
   text : () -> String,
   empty : () -> Bool,
   disabled : () -> Bool,
   open : signals::Signal[Bool],
   on_open : () -> Unit,
-  focus : () -> Option[view::View],
   month : (view::View) -> Unit,
 ) -> view::View {
   // (off by its own say or its field's or form's (`field_state_ctx`): faded by its own alone, the field fading it whole
@@ -82,7 +70,7 @@ fn date_picker_in(
     }, at_start=false)
     let trigger = Pressable(
       root,
-      label=fn() { label },
+      label=label,
       value=text,
       on_press=fn() { if open.untracked() { close() } else { show() } },
       feel=PressFeel::None,
@@ -107,27 +95,28 @@ fn date_picker_in(
       pad=0.0,
       on_key=fn(_k : view::Key) -> Bool { false },
       // (the keys to the day with the month's focus, so the arrows, the pages and `Enter` pick from there at once)
-      focus=fn() { focus().unwrap_or(trigger) },
+      takes=fn(s : view::Said) { s.role == view::Role::GridCell },
       body=month,
     )
   })
 }
 
 ///| A picker of one day called `label`: `value` the day picked (followed), `on_change` told the day picked; `placeholder`
-///| shown where none is; `today`, `min_date`, `max_date`, `is_disabled` and `presets` as `Calendar`'s; `disabled`
+///| shown where none is (`words`' own unless said); `today`, `min_date`, `max_date`, `is_disabled` and `presets` and `words` as `Calendar`'s; `disabled`
 ///| (followed). `open`, where given, says whether its card is open.
 #render_thread
 pub fn DatePicker(
   parent : view::View,
-  label~ : String,
+  label~ : () -> String,
   value~ : () -> Option[headless_core::CalDate],
   on_change~ : (headless_core::CalDate) -> Unit,
-  placeholder~ : String = "Pick a date",
+  placeholder? : () -> String,
   today? : headless_core::CalDate,
   min_date? : headless_core::CalDate,
   max_date? : headless_core::CalDate,
   is_disabled? : (headless_core::CalDate) -> Bool,
   presets~ : Array[CalendarPreset] = [],
+  words~ : () -> CalendarWords = fn() { words_here(parent).calendar },
   disabled~ : () -> Bool = fn() { false },
   open? : signals::Signal[Bool],
 ) -> view::View {
@@ -152,22 +141,20 @@ pub fn DatePicker(
       }
     },
   )
-  let days : Array[(view::View, () -> headless_core::CalDate)] = []
   date_picker_in(
     parent,
     label,
     fn() {
       match value() {
-        Some(d) => date_picker_format(d)
-        None => placeholder
+        Some(d) => (words().day)(d)
+        None => said_or(placeholder, fn() { words().pick_day })()
       }
     },
     fn() { value() is None },
     disabled,
     open,
     fn() { date_picker_turn(core, signals::untracked(value).unwrap_or(t)) },
-    fn() { month_calendar_day_of(days, signals::untracked(fn() { core.focused() })) },
-    fn(card) { let _ = month_calendar_in(card, core, label, presets, t, false, days~) },
+    fn(card) { let _ = month_calendar_in(card, core, label, presets, t, false, words, over=date_picker_over(card, presets)) },
   )
 }
 
@@ -176,15 +163,16 @@ pub fn DatePicker(
 #render_thread
 pub fn DateRangePicker(
   parent : view::View,
-  label~ : String,
+  label~ : () -> String,
   value~ : () -> Option[headless_core::DateRange],
   on_change~ : (headless_core::DateRange) -> Unit,
-  placeholder~ : String = "Pick a range",
+  placeholder? : () -> String,
   today? : headless_core::CalDate,
   min_date? : headless_core::CalDate,
   max_date? : headless_core::CalDate,
   is_disabled? : (headless_core::CalDate) -> Bool,
   presets? : Array[CalendarPreset],
+  words~ : () -> CalendarWords = fn() { words_here(parent).calendar },
   disabled~ : () -> Bool = fn() { false },
   open? : signals::Signal[Bool],
 ) -> view::View {
@@ -212,14 +200,13 @@ pub fn DateRangePicker(
       }
     },
   )
-  let days : Array[(view::View, () -> headless_core::CalDate)] = []
   date_picker_in(
     parent,
     label,
     fn() {
       match value() {
-        Some(r) => date_picker_format_range(r)
-        None => placeholder
+        Some(r) => (words().span)(r)
+        None => said_or(placeholder, fn() { words().pick_range })()
       }
     },
     fn() { value() is None },
@@ -232,7 +219,6 @@ pub fn DateRangePicker(
         None => t
       })
     },
-    fn() { month_calendar_day_of(days, signals::untracked(fn() { core.focused() })) },
-    fn(card) { let _ = month_calendar_in(card, core, label, presets.unwrap_or(calendar_range_presets()), t, true, days~) },
+    fn(card) { let _ = month_calendar_in(card, core, label, presets.unwrap_or(calendar_range_presets(words)), t, true, words, over=date_picker_over(card, presets.unwrap_or(calendar_range_presets(words)))) },
   )
 }

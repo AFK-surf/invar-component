@@ -8,12 +8,15 @@
 ///| its value said as `"3.5 of 5"`, and steps it the same.
 ///|
 ///| A star is three glyphs laid over each other once (its shape in the track's grey, its filled shape, the filled shape cut to its first
-///| half): a value, a hover or a key moves only their opacity, so nothing is laid out (`laid == 0`) and the window rests
-///| after (`idle == 0`). Read only (`read_only`), it is a meter: no press, no focus, no hover. Disabled, it is drawn at
+///| half): a value, a hover or a key fades each half of a star in or out from where it is drawn, as quick as a control's
+///| hover comes and goes (at once with motion reduced): only their opacity moves, so nothing is laid out (`laid == 0`)
+///| and the window rests after (`idle == 0`). Read only (`read_only`), it is a meter: no press, no focus, no hover. Disabled, it is drawn at
 ///| `press_off_alpha` and takes no press and no focus. Its stars are drawn in `ink` (the ink unless said), those not
 ///| chosen in the track's quiet grey (`progress_track`), as a slider's empty track.
 
 import "desktop_tokens"
+import "headless"
+import "motion"
 import "signals"
 import "ui"
 import "view"
@@ -34,10 +37,9 @@ pub fn rating_fill(v : Double, i : Int) -> Double {
 ///| The value a point `x` in along a row of `count` stars `star` across, `gap` apart, stands for: the star under it (or
 ///| the one before the gap it is in) whole, or its half where `half` and `x` is in its first half; `rtl` counting from
 ///| the row's right. `0` before the row, `count` past it.
-pub fn rating_at(x : Double, count : Int, star~ : Double, gap~ : Double, half~ : Bool, rtl~ : Bool = false) -> Double {
+pub fn rating_at(x : Double, count : Int, star~ : Double, gap~ : Double, half~ : Bool) -> Double {
   let pitch = star + gap
   let width = count.to_double() * pitch - gap
-  let x = if rtl { width - x } else { x }
   if x < 0.0 {
     return 0.0
   }
@@ -49,24 +51,45 @@ pub fn rating_at(x : Double, count : Int, star~ : Double, gap~ : Double, half~ :
   if half && within < star / 2.0 { i.to_double() + 0.5 } else { i.to_double() + 1.0 }
 }
 
-///| What a rating's value is said as: `"3.5 of 5"`.
-pub fn rating_said(v : Double, count : Int) -> String {
+///| What a rating's value is said as (`"3.5 of 5"`), in `words`: English unless said.
+pub fn rating_said(v : Double, count : Int, words~ : FormWords = FormWords::en()) -> String {
   let whole = v.floor()
-  let words = if v - whole >= 0.5 { "\{whole.to_int()}.5" } else { whole.to_int().to_string() }
-  "\{words} of \{count}"
+  let stars = if v - whole >= 0.5 { "\{whole.to_int()}.5" } else { whole.to_int().to_string() }
+  (words.stars)(stars, count)
+}
+
+///| How much the filled first half over a star shows, for that half to be seen `first` filled in all where the whole
+///| filled star over it is seen `whole`: what the whole one leaves of it, nothing once the whole one is all there (a full star is one star drawn, its edge
+///| never two over each other).
+fn rating_half_alpha(first : Double, whole : Double) -> Double {
+  if whole >= 1.0 || first <= whole {
+    0.0
+  } else {
+    (first - whole) / (1.0 - whole)
+  }
 }
 
 ///| One star of a rating in `row`, `i` from the first, filled as `shown` (followed) says.
 fn rating_star(row : view::View, i : Int, size : Double, shown : () -> Double, ink : Ink) -> Unit {
   let _ = row.box(fn(s : view::View) -> Unit {
     let _ = s.fixed(size, size).points(view::Live::Is(false))
+    // (its first half and its second, each filled on a way of its own from where it is drawn)
+    let filled = fn(least : Double) -> motion::NodeWay {
+      let way = desktop_tokens::way_on(s, fn() { rating_fill(shown(), i) >= least }, spec=desktop_tokens::m_hover_in, back=desktop_tokens::m_hover_out, tint_by=fn() {
+        desktop_tokens::turn_tint(surface_fill_here(s), desktop_tokens::progress_track(desktop_tokens::theme(s)), ink_on(s, ink))
+      })
+      let _ = s.owns(fn() { way.stop() })
+      way
+    }
+    let first = filled(0.5)
+    let whole = filled(1.0)
     // (a star not chosen: the filled shape in the track's quiet grey, as a slider's empty track; never a thick outline)
     let _ = Glyph(s, name="star-filled", size~, ink_by=fn() { desktop_tokens::progress_track(desktop_tokens::theme(s)) })
     // (the filled star over it, whole)
     let _ = s.box(fn(full : view::View) -> Unit {
       let _ = full
       .over(view::Live::Is(true))
-      .alpha(view::Live::By(fn() { if rating_fill(shown(), i) >= 1.0 { 1.0 } else { 0.0 } }))
+      .alpha(view::Live::By(fn() { whole.shown(full) }))
       let _ = Glyph(full, name="star-filled", size~, ink~)
     })
     // (its first half alone, along the reading order: the filled star cut at its middle)
@@ -75,7 +98,7 @@ fn rating_star(row : view::View, i : Int, size : Double, shown : () -> Double, i
       .over(view::Live::Is(true))
       .over_logical(view::Live::Is((Some(0.0), Some(size / 2.0), Some(0.0), Some(0.0))))
       .clips(view::Live::Is(true))
-      .alpha(view::Live::By(fn() { if rating_fill(shown(), i) == 0.5 { 1.0 } else { 0.0 } }))
+      .alpha(view::Live::By(fn() { rating_half_alpha(first.shown(part), whole.shown(part)) }))
       let _ = part.box(fn(g : view::View) -> Unit {
         let _ = g.over(view::Live::Is(true)).over_logical(view::Live::Is((Some(0.0), None, Some(0.0), Some(0.0)))).width(view::Live::Is(Some(size)))
         let _ = Glyph(g, name="star-filled", size~, ink~)
@@ -90,7 +113,7 @@ fn rating_star(row : view::View, i : Int, size : Double, shown : () -> Double, i
 #render_thread
 pub fn Rating(
   parent : view::View,
-  label~ : String,
+  label~ : () -> String,
   value~ : () -> Double,
   on_change~ : (Double) -> Unit = fn(_v) { () },
   count~ : Int = desktop_tokens::rating_count,
@@ -104,35 +127,27 @@ pub fn Rating(
   let gap = desktop_tokens::rating_gap
   let step = if half { 0.5 } else { 1.0 }
   let able = fn() { !read_only && !disabled() }
+  let row_of : signals::Ref[Option[(view::View, (Double) -> Double)]] = signals::ref_new(None)
   let choose = fn(to : Double) {
-    if read_only || signals::untracked(disabled) {
-      return
-    }
     let to = rating_snap(to, n, half~)
     if to != rating_snap(signals::untracked(value), n, half~) {
       desktop_tokens::haptic_select()
       on_change(to)
     }
   }
-  parent.box(fn(row : view::View) -> Unit {
-    let rtl = fn() { signals::untracked(fn() { direction_of(row) == TextDirection::Rtl }) }
-    let at = fn(x : Double) -> Double { rating_at(x, n, star=size, gap~, half~, rtl=rtl()) }
-    if !read_only {
-      let _ = pressable(row, label=fn() { label }, on_press=fn() {
-        match row.pointer_here() {
-          Some((x, _)) => choose(at(x))
-          None => ()
-        }
-      }, feel=PressFeel::None, role=view::Role::Slider, disabled=fn() { !able() })
-    }
-    // (the half-steps the pointer is over, `0` where it is over none of it or it takes no press)
+  let look = fn(row : view::View) -> Unit {
+    let wide = n.to_double() * (size + gap) - gap
+    let at = fn(x : Double) -> Double { signals::untracked(fn() { rating_at(span_from_start(row, x, 0.0, wide), n, star=size, gap~, half~) }) }
+    row_of.v = Some((row, at))
+    // (the half-steps the pointer is over, `0` where it is over none of it or it takes no press: where the pointer is is
+    // told wherever it goes in the window, so only while it is over what a press of it would choose)
     let pointed = if read_only {
       fn() { 0 }
     } else {
       fn() { row.pointer_piece(fn(x : Double, _y : Double) -> Int { (at(x) * 2.0).to_int() }) }
     }
     let shown = row.memo(fn() {
-      let p = pointed()
+      let p = if !read_only && pressable_hovered(row) { pointed() } else { 0 }
       if p > 0 && able() { p.to_double() / 2.0 } else { rating_snap(value(), n, half~) }
     })
     let _ = row
@@ -140,52 +155,40 @@ pub fn Rating(
     .gap(view::Live::Is(gap))
     .lines_up(view::Live::Is(Some(view::Along::Middle)))
     // (as wide as its stars and no wider: a point along it is a point along them)
-    .width(view::Live::Is(Some(n.to_double() * (size + gap) - gap)))
+    .width(view::Live::Is(Some(wide)))
     .shrink(view::Live::Is(0.0))
     .group_alpha(view::Live::By(fn() { if disabled() { desktop_tokens::press_off_alpha } else { 1.0 } }))
-    .says(view::Live::By(fn() {
-      let v = rating_snap(value(), n, half~)
-      let off = disabled()
-      Some(
-        view::said(
-          if read_only { view::Role::Meter } else { view::Role::Slider },
-          label~,
-          value=rating_said(v, n),
-          range=(0.0, v, n.to_double()),
-          role_description="rating",
-          disabled=off,
-          actions=if read_only || off { [] } else { [view::Action::Increment, view::Action::Decrement] },
-        ),
-      )
-    }))
     if !read_only {
-      let _ = row
-      .focusable(view::Live::By(able), keys=0)
-      .on_step(fn(d : Int) { choose(signals::untracked(value) + d.to_double() * step) })
-      .on_key(fn(k : view::Key) -> Bool {
-        if !signals::untracked(able) || k.mods != 0 || !signals::untracked(fn() { row.focused() }) {
-          return false
-        }
-        let now = rating_snap(signals::untracked(value), n, half~)
-        let along = direction_step(signals::untracked(fn() { direction_of(row) }), k.code)
-        if along != 0 {
-          choose(now + along.to_double() * step)
-        } else if k.code == ui::key_code_up {
-          choose(now + step)
-        } else if k.code == ui::key_code_down {
-          choose(now - step)
-        } else if k.code == ui::key_code_home {
-          choose(0.0)
-        } else if k.code == ui::key_code_end {
-          choose(n.to_double())
-        } else {
-          return false
-        }
-        true
-      })
+      let _ = focus_ring_on(row, by=row).min_height(view::Live::Is(Some(hit_of(row)))).cursor(view::Live::Is(Some(view::Cursor::Arrow)))
     }
     for i = 0; i < n; i = i + 1 {
       rating_star(row, i, size, shown, ink)
     }
-  })
+  }
+  let row = if read_only {
+    parent.box(look)
+  } else {
+    // (pressed, or dragged along: the star under the pointer at once)
+    headless::slider(parent, label, fn() { rating_snap(value(), n, half~) }, min=0.0, max=n.to_double(), step~, choose, fn(row, _s) { look(row) }, disabled~, drag=fn(d) {
+      if (d.kind == view::DragIs::Down || d.kind == view::DragIs::Moved) && row_of.v is Some((_, at)) {
+        choose(at(d.x))
+      }
+    })
+  }
+  row
+  .says(view::Live::By(fn() {
+    let v = rating_snap(value(), n, half~)
+    let off = disabled()
+    Some(
+      view::said(
+        if read_only { view::Role::Meter } else { view::Role::Slider },
+        label=label(),
+        value=rating_said(v, n, words=words_here(row).form),
+        range=(0.0, v, n.to_double()),
+        role_description=words_here(row).form.rating,
+        disabled=off,
+        actions=if read_only || off { [] } else { [view::Action::Increment, view::Action::Decrement] },
+      ),
+    )
+  }))
 }

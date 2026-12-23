@@ -12,6 +12,7 @@
 
 import "mobile_tokens"
 import "ui_context"
+import "signals"
 import "view"
 
 ///| Whether the enclosing `AgendaDay` holds at least one row with a cover: rows without a cover in that day align
@@ -51,22 +52,73 @@ pub fn agenda_status_is_canceled(status : AgendaStatus) -> Bool {
 pub struct AgendaPeople {
   pub person : (Int) -> Participant
   pub total : () -> Int
-  pub words : PeopleWords
+  // (none: the words said where it is drawn)
+  pub words : Option[() -> PeopleWords]
 }
 
 ///|
 pub fn AgendaPeople::new(
   person~ : (Int) -> Participant,
   total~ : () -> Int,
-  words~ : PeopleWords = people_words_en(),
+  words? : () -> PeopleWords,
 ) -> AgendaPeople {
   AgendaPeople::{ person, total, words }
 }
 
+///| `status`'s tag at the head of `col` (nothing where it has none), and what it says: as it changes the old tag fades out
+///| where it stood, then the new one in (`words_turn`). A tag that comes or goes moves the lines under it: those said to
+///| ride (`AgendaRowTag::rides`) and what stands round `col` go from where they were drawn (`reshape_go`).
+fn agenda_row_tag(col : view::View, status : () -> AgendaStatus) -> AgendaRowTag {
+  let riders : Array[view::View] = []
+  let tag_of = fn(v : view::View, st : AgendaStatus) -> Unit {
+    match agenda_status_tag(st) {
+      Some((lbl, tone)) => { let _ = Tag(v, label=fn() { lbl }, tone~) }
+      None => ()
+    }
+  }
+  let has = fn() { agenda_status_tag(status()) is Some(_) }
+  // (the one before, told as it changes)
+  let was = signals::signal(signals::untracked(status))
+  let now = signals::ref_new(signals::untracked(status))
+  let changes = signals::signal(0)
+  col.reacts(status, fn(st : AgendaStatus) -> Unit {
+    was.set(now.v)
+    now.v = st
+    changes.set(changes.untracked() + 1)
+  }, at_start=false)
+  let slot_at : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let turned = words_turn(col, text=fn() { "\{changes.get()}" }, at=fn() { slot_at.v }, hidden=fn() { false }, leaving=fn(gone, _text, seen) {
+    let _ = gone.box(fn(old : view::View) -> Unit {
+      let _ = old.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).alpha(view::Live::By(seen))
+      old.pick(fn() { was.get() }, fn(o : view::View, st : AgendaStatus) -> Unit { tag_of(o, st) }, at_once=true, contents=true)
+    })
+  }, stays=true)
+  slot_at.v = Some(col.box(fn(slot : view::View) -> Unit {
+    let _ = slot.row(view::Live::Is(true)).laid_nowhere(view::Live::By(fn() { !has() })).alpha(view::Live::By(turned))
+    slot.pick(status, fn(o : view::View, st : AgendaStatus) -> Unit { tag_of(o, st) }, at_once=true, contents=true)
+  }))
+  col.reacts(has, fn(_on : Bool) -> Unit {
+    if col.was_placed() {
+      view::transition(fn() { reshape_go(col, riders, mobile_tokens::m_choose) }, within=col)
+    }
+  }, at_start=false)
+  AgendaRowTag::{ riders }
+}
+
+///| What goes with an agenda row's tag as it comes or goes.
+struct AgendaRowTag {
+  riders : Array[view::View]
+}
+
+///| `v`, under the tag, rides it.
+fn AgendaRowTag::rides(self : AgendaRowTag, v : view::View) -> Unit {
+  self.riders.push(v)
+}
+
 ///| One meta line: `icon` (`agenda_meta_glyph`, secondary ink) aligned to the first line's middle, beside wrapping
 ///| Footnote `text`.
-fn agenda_row_meta(col : view::View, icon : String, text : () -> String, tabular~ : Bool = false) -> Unit {
-  let _ = col.box(fn(m : view::View) -> Unit {
+fn agenda_row_meta(col : view::View, icon : String, text : () -> String, tabular~ : Bool = false) -> view::View {
+  col.box(fn(m : view::View) -> Unit {
     let _ = m
     .row(view::Live::Is(true))
     .gap(view::Live::Is(mobile_tokens::agenda_meta_gap))
@@ -82,8 +134,9 @@ fn agenda_row_meta(col : view::View, icon : String, text : () -> String, tabular
   })
 }
 
-///| What a screen reader reads for an agenda row: its title, status (if any), time, and location (if any).
-pub fn agenda_row_said(title : String, status : AgendaStatus, time : String, location : String) -> String {
+///| What a screen reader reads for an agenda row: its title, status (if any), time, and location (if any), `sep` between them
+///| (`CommonWords.sep`).
+pub fn agenda_row_said(title : String, status : AgendaStatus, time : String, location : String, sep : String) -> String {
   let parts : Array[String] = []
   if title != "" {
     parts.push(title)
@@ -98,20 +151,13 @@ pub fn agenda_row_said(title : String, status : AgendaStatus, time : String, loc
   if location != "" {
     parts.push(location)
   }
-  let mut out = ""
-  for i, p in parts {
-    if i > 0 {
-      out = out + ", "
-    }
-    out = out + p
-  }
-  out
+  parts.join(sep)
 }
 
 ///| One agenda row on the canvas: an optional `80×80` cover `Thumbnail` (`cover`), a wrapping column with an optional
 ///| status `Tag` above the `Headline` `title`, `time` (`clock` glyph), optional `location` (`pin` glyph), and optional
 ///| `people` (`AvatarStack` S). Inside an `AgendaDay` (`SeparatedGroup`), draws a `1pt` rule at `page_x` over every
-///| row after the first. With `on_press`, the whole row is one button with `RowWash` feedback.
+///| row after the first. Its sides are the page's, or what holds it says (`row_side_ctx`). With `on_press`, the whole row is one button with `RowWash` feedback.
 #render_thread
 pub fn AgendaRow(
   parent : view::View,
@@ -126,15 +172,20 @@ pub fn AgendaRow(
   parent.box(fn(row : view::View) -> Unit {
     let align_cover = agenda_day_has_cover_ctx.untracked(row)
     let has_own_cover = cover is Some(_)
-    let pad_start = if !has_own_cover && align_cover { mobile_tokens::agenda_text_x } else { mobile_tokens::page_x }
-    let sep_x = if has_own_cover || align_cover { mobile_tokens::agenda_text_x } else { mobile_tokens::page_x }
+    let side = signals::untracked(fn() { page_side(row) })
+    let text_x = mobile_tokens::agenda_text_x - mobile_tokens::page_x + side
+    let pad_start = if !has_own_cover && align_cover { text_x } else { side }
+    let sep_x = if has_own_cover || align_cover { text_x } else { side }
     let _ = row
     .row(view::Live::Is(true))
     .shrink(view::Live::Is(0.0))
     .fills_across(view::Live::Is(true))
     .lines_up(view::Live::Is(Some(view::Along::Start)))
     .gap(view::Live::Is(mobile_tokens::agenda_col_gap))
-    .padding(view::Live::Is((pad_start, mobile_tokens::agenda_pad_y, mobile_tokens::page_x, mobile_tokens::agenda_pad_y)))
+    .padding(view::Live::By(fn() {
+      let x = page_side(row)
+      (x + pad_start - side, mobile_tokens::agenda_pad_y, x, mobile_tokens::agenda_pad_y)
+    }))
     separated_over(row, inset=SeparatorInset::Leading(sep_x), tone=SeparatorTone::Rule)
     let build_content = fn(host : view::View) -> Unit {
       match cover {
@@ -156,18 +207,8 @@ pub fn AgendaRow(
       }
       let _ = host.box(fn(col : view::View) -> Unit {
         let _ = gives_way(col).gap(view::Live::Is(mobile_tokens::agenda_text_gap))
-        col.pick(status, fn(sv : view::View, st : AgendaStatus) -> Unit {
-          match agenda_status_tag(st) {
-            Some((lbl, tone)) => {
-              let _ = sv.box(fn(tr : view::View) -> Unit {
-                let _ = tr.row(view::Live::Is(true))
-                let _ = Tag(tr, label=fn() { lbl }, tone~)
-              })
-            }
-            None => ()
-          }
-        }, at_once=true, contents=true)
-        let _ = Label(
+        let tag = agenda_row_tag(col, status)
+        tag.rides(Label(
           col,
           text=title,
           style=mobile_tokens::agenda_title_style,
@@ -175,20 +216,22 @@ pub fn AgendaRow(
             ink_of(mobile_tokens::theme(col), if agenda_status_is_canceled(status()) { Ink::Secondary } else { Ink::Primary })
           },
           lines=Lines::Wrap,
-        )
-        agenda_row_meta(col, "clock", time, tabular=true)
+        ))
+        tag.rides(agenda_row_meta(col, "clock", time, tabular=true))
         match location {
           Some(loc) =>
           col.show(fn() { loc() != "" }, at_once=true, fn(lv : view::View) -> Unit {
-            agenda_row_meta(lv, "pin", loc)
+            tag.rides(lv)
+            let _ = agenda_row_meta(lv, "pin", loc)
           })
           None => ()
         }
         match people {
           Some(p) =>
           col.show(fn() { (p.total)() > 0 }, at_once=true, fn(pv : view::View) -> Unit {
+            tag.rides(pv)
             let _ = pv.padding(view::Live::Is((0.0, mobile_tokens::agenda_people_above, 0.0, 0.0)))
-            let _ = AvatarStack(pv, person=p.person, total=p.total, size=AvatarSize::S, words=p.words, summary=true)
+            let _ = AvatarStack(pv, person=p.person, total=p.total, size=AvatarSize::S, words=p.words.unwrap_or(fn() { words_here(pv).people }), summary=true)
           })
           None => ()
         }
@@ -199,7 +242,7 @@ pub fn AgendaRow(
         Some(f) => f()
         None => ""
       }
-      agenda_row_said(title(), status(), time(), loc)
+      agenda_row_said(title(), status(), time(), loc, words_here(row).common.sep)
     }
     match on_press {
       Some(f) => {
@@ -237,22 +280,28 @@ pub fn AgendaDay(
   parent.box(fn(day : view::View) -> Unit {
     let _ = day.shrink(view::Live::Is(0.0)).fills_across(view::Live::Is(true))
     let _ = SectionHeader(day, title~, style=SectionStyle::Plain, action?=action)
+    let filled = fn(day : view::View) -> Unit {
+      let _ = day.box(fn(rows : view::View) -> Unit {
+        let _ = rows.shrink(view::Live::Is(0.0)).fills_across(view::Live::Is(true))
+        SeparatedGroup::start(rows)
+        if has_cover {
+          agenda_day_has_cover_ctx.provide_is(rows, true)
+        }
+        children(rows)
+      })
+    }
     match empty {
-      Some(msg) => {
-        let _ = PageInset(day, side=InsetSide::WellInset, below=mobile_tokens::agenda_day_empty_below, children=fn(i : view::View) -> Unit {
-          let _ = InlineEmpty(i, text=msg)
-        })
-      }
-      None => {
-        let _ = day.box(fn(rows : view::View) -> Unit {
-          let _ = rows.shrink(view::Live::Is(0.0)).fills_across(view::Live::Is(true))
-          SeparatedGroup::start(rows)
-          if has_cover {
-            agenda_day_has_cover_ctx.provide_is(rows, true)
-          }
-          children(rows)
-        })
-      }
+      Some(msg) =>
+      day.pick(fn() { msg() != "" }, at_once=true, contents=true, fn(day : view::View, none : Bool) -> Unit {
+        if none {
+          let _ = PageInset(day, side=InsetSide::WellInset, below=mobile_tokens::agenda_day_empty_below, children=fn(i : view::View) -> Unit {
+            let _ = InlineEmpty(i, text=msg)
+          })
+        } else {
+          filled(day)
+        }
+      })
+      None => filled(day)
     }
   })
 }
@@ -270,18 +319,8 @@ pub fn AgendaDetailHead(
 ) -> view::View {
   parent.box(fn(h : view::View) -> Unit {
     let _ = h.shrink(view::Live::Is(0.0)).fills_across(view::Live::Is(true)).gap(view::Live::Is(mobile_tokens::agenda_text_gap))
-    h.pick(status, fn(sv : view::View, st : AgendaStatus) -> Unit {
-      match agenda_status_tag(st) {
-        Some((lbl, tone)) => {
-          let _ = sv.box(fn(tr : view::View) -> Unit {
-            let _ = tr.row(view::Live::Is(true))
-            let _ = Tag(tr, label=fn() { lbl }, tone~)
-          })
-        }
-        None => ()
-      }
-    }, at_once=true, contents=true)
-    let _ = Label(
+    let tag = agenda_row_tag(h, status)
+    tag.rides(Label(
       h,
       text=title,
       style=mobile_tokens::TextStyle::Title2,
@@ -289,12 +328,13 @@ pub fn AgendaDetailHead(
         ink_of(mobile_tokens::theme(h), if agenda_status_is_canceled(status()) { Ink::Secondary } else { Ink::Primary })
       },
       lines=Lines::Wrap,
-    )
-    agenda_row_meta(h, "clock", time, tabular=true)
+    ))
+    tag.rides(agenda_row_meta(h, "clock", time, tabular=true))
     match location {
       Some(loc) =>
       h.show(fn() { loc() != "" }, at_once=true, fn(lv : view::View) -> Unit {
-        agenda_row_meta(lv, "pin", loc)
+        tag.rides(lv)
+        let _ = agenda_row_meta(lv, "pin", loc)
       })
       None => ()
     }

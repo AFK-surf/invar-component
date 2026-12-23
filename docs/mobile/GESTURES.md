@@ -31,6 +31,14 @@ menus `press_scale_menu` 0.995, never more than `press_max_inset` 3.5pt a side; 
 `press`. Nested pressables never both sink. With Reduce Motion it washes without scaling. A control that is a button
 has a name (`.says`, `headless::button`).
 
+What does something by where it is pressed (a value under the finger, a part of a chart) asks `pressable_point` in its
+`on_press`. Enter, Space and a screen reader's Activate press with no place, and it does nothing then: the arrows and a
+reader's steps are its own. `window_down_point` there is wherever a finger last went down, on it or not.
+
+One of a few that stand together (a segment, a scope, a range, a chosen month) shows no press of its own: what a press
+does there is choose, and the chosen capsule setting out as the finger lifts is the answer. Everything else pressed
+answers the finger while it is held: a photograph and a star row sink, a legend's row washes.
+
 A press that takes something away is a `Pressable` named for it ("Remove <name>"): an `AttachmentCard` shrinks and
 fades where it stands on `m_move` and is told gone only as it ends (pressed again on its way, nothing more), an
 `AgentComposer` reference goes at once, as does the last one by Backspace with nothing typed before it.
@@ -86,13 +94,18 @@ it opens, and is back as what it opens opens or the finger lifts; the opening pl
 - **Past a bound, a rubber band.** `rubber_band` 0.55 (UIScrollView's), a swipe row's tray `swipe_rubber` 0.35.
 - **Let go, the speed goes on.** The finger's speed is handed to the spring that settles it (`go_way(velocity=…)`),
   so nothing stops dead and jumps.
-- **Caught.** A finger put on something moving on its own catches it where it is drawn and holds it.
+- **Caught.** A finger put on something moving on its own catches it where it is drawn and holds it. Lifted with no
+  drag, however long it was held and wherever along the way, it goes on to where it was going, as fast as it was caught;
+  dragged, it is the finger's from there (`caught_on_its_way`, the one place that says so). Held, and sent elsewhere by
+  what was pressed, it sets out there from its stand; tapped too short for a frame of a 60 Hz screen to show it held
+  (`press_seen_ms`), it never stood, and goes there as fast as it went.
 - **Gone or disabled mid-drag.** Called off at once, nothing committed; unmounted, its subscriptions and deadlines go
   with it (`View::owns`).
 
 | Drags | Component |
 |---|---|
 | A voice message's played share, one to one across its waveform (called off back where it began) | `VoiceBubble` |
+| A value along a line, stepped or not, from wherever the finger takes it | `Slider`, `ColorPicker`'s tracks, `RatingIndicator`, `MoodPad` |
 | Either thumb of a range, never past the other by its least gap | `RangeSlider` |
 | Down an index, section by section, a tick each (the first chosen on the down) | `IndexBar` |
 | Across a pager of tabs' pages, one to one, a rubber band past the ends | `SwipeTabs` |
@@ -118,10 +131,46 @@ a pager's `decel_fast` (0.99). Past a speed, a flick commits whatever the distan
 | Across a row, its actions revealed (never a full swipe that deletes by itself: an action runs only when pressed) | `SwipeRow` + `SwipeHost` (one row open at a time; scrolling closes it) |
 | Down a sheet, to its next detent or closed | `Sheet` |
 | Across a pager, to the next card | `SnapCarousel`, `DateSheet` (months), `SwipeTabs` (pages) |
+| Across a deck's top card, thrown aside (past 32% of its width or flicked; else home with its speed; up or down stays the page's) | `SwipeDeck` |
 | From the left edge, back from a detail to its list (folded) | `SplitView` (its `NavStack`) |
 | Down a photograph at `1×`, closed (past 18% of the screen or flicked; else back with its speed) | `ImageViewer` |
-| A docking window by its head (docked or open) or its body from its top, one to one, rubber-banded past the window and the docked head; let go, docked or opened (where it would land or where flicked) | `DockWindow` |
+| A docking window by its head (docked or open) or its body from its top (the empty room under a short one too), one to one, rubber-banded past the window and the docked head; let go, docked or opened (where it would land or where flicked) | `DockWindow` |
 | Down a list past its top, a refresh (let go past `refresh_pull`; held open while it runs) | `PullToRefresh` |
+
+## The keyboard and a screen reader
+
+Everything a finger does, a keyboard and a screen reader do too, from the shared pieces, never by a component of its own:
+
+- **Tab** stops at each control once, at a group of choices once (`choice_group`: the arrows go on and choose), at a
+  menu once (`menu_keys`), at a page of tabs once (`TabPage`). A row that scrolls across brings what Tab lands on into
+  sight. What is not in sight for a finger either (a swipe row's actions while it is closed) takes no focus. In a `MarkdownEditor`
+  Tab steps a block in while it can, else goes on; Shift+Command+U ticks a task from its words.
+- **A value along a range** (`adjustable`: a slider, a rating, a wheel, an index, a carousel, a pad's two ways): the
+  arrows a step, Page Up and Page Down a larger one, Home and End the ends; a screen reader's swipe up or down a step.
+  In a row of places (a wheel, an index, a carousel: `adjustable_places`) down and right go to the one drawn after, up
+  and left to the one before; standing on none, any key but End goes to the first.
+- **Where the keys are is seen.** Once a key has brought the focus to a control a ring goes round what is seen of it, not
+  the finger's reach: `focus_w` (2) wide, `focus_gap` (2) out, in the accent as far from the canvas as a mark must be
+  (`focus_ink`), concentric with its corners (`a_focus_ring.pion`). Where one round it would be cut (a row that scrolls,
+  a card's edge, the window's) it is within the control's edge, a band of the canvas inside it; a slider's by its
+  track's ends, one kind at every value (`focus_ring_on`'s `along`). A control hard against something that
+  clips in an overlay's card, the first to have the focus there, says so itself (`focus_ring_on(b, by=b, inside=true)`):
+  it is ringed while the card is still on its way, before what clips it can be seen. It is paint: nothing is laid out, and it is there
+  or gone at once. A finger never brings it, and one put down takes it away. A field of words has its caret instead.
+  `mobile_audit::focus_walk_faults` walks a screen by Tab and the arrows and says where it fails.
+- **What opens over a screen** says where the focus goes each time it opens (`OverlayFocus`, which `base_overlay_modal` asks
+  for), and gives it back to what opened it as it sets out to go; the page under it never scrolls for that. `First`: the first in its card that takes it (a sheet, a
+  dialog, a popover, a tray's step, a photograph, a dock window), or the card itself where that is a field, so a finger's
+  opening brings up no keyboard. `This`: the one it names, a menu's card, the field an alert or an option form asks for.
+  `Keeps`: where it is (a list beside the field that narrows it).
+- **A menu** has it with no row lit yet: up and down (left and right in a capsule) go round its rows, Home and End to the
+  first and last, a letter to the next row beginning with it, Return and Space press; right opens a row's own menu, left
+  goes back.
+- **A swipe row**: the arrow the row moves along opens a side, its first action focused; `Escape`, the arrow back or an
+  action closes it, the focus back on the row. A screen reader has a button a side, named by its actions.
+
+A component hears its keys only while the focus is in it (`on_focused_key`): with the focus on what stands beside it, an
+arrow is not its.
 
 ## Pinch
 

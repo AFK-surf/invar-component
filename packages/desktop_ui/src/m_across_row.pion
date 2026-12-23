@@ -1,0 +1,343 @@
+///| A row that scrolls across and makes only what is in sight (`across_row_each`): the one place a strip of many things
+///| (attachments) works out which of them to make. Those in sight and within a window's width of it stand in the row,
+///| each in a cell as wide as it comes out, kept by its key while it stays there and let go of as it leaves; the first
+///| and the last made stand off as far as those before and after them go, so the row is as long as all of them and a
+///| thousand cost as a screenful. How wide one never laid out is is counted at what the first laid out come out one with
+///| another; one come out otherwise ahead of what is in sight moves nothing in sight (what it is off by is kept beside
+///| the scroll, a glide under way left to go on, and put into it once it rests), as Invar's lists down a column hold theirs.
+///| A row of `across_row_whole_most` or fewer is made whole: Tab, Shift+Tab and a screen reader reach only what is made.
+///| In a longer one what holds the keyboard focus stays made where it stands as it is scrolled out of sight, so its keys
+///| go on working; the others are reached as they are scrolled to, or by the row's keys (what `across_row_each` returns).
+///|
+///| Invar's lists made so (`View::scrolls_reused`, `View::list_uniform`) run down a column alone: this is that for a row.
+///| So does what carries a glide, a spring and a finger on over what came out longer ahead of them (`Scroll::grew_above`):
+///| until a row has it, a glide back to the very start over what was never laid out ends as far off it as that came out
+///| otherwise than counted.
+
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| The most things a row makes whole, in sight or not.
+let across_row_whole_most : Int = 24
+
+///| The things of a row any part of which lies within `from … upto`, from where each starts (`starts`, and one more: where
+///| the row ends): the first and one past the last, found by halving.
+fn across_row_range(starts : Array[Double], from : Double, upto : Double) -> (Int, Int) {
+  let n = starts.length() - 1
+  // (how many of them start at or before `x`)
+  let before = fn(x : Double) -> Int {
+    let mut lo = 0
+    let mut hi = n
+    while lo < hi {
+      let mid = (lo + hi) / 2
+      if starts[mid] <= x {
+        lo = mid + 1
+      } else {
+        hi = mid
+      }
+    }
+    lo
+  }
+  let first = before(from) - 1
+  (if first < 0 { 0 } else { first }, before(upto))
+}
+
+///| Whether one laid out `w` wide came out otherwise than it `had`: by more than what laying it out at another place rounds
+///| (told of that, the row is laid out again, which rounds it back, and never rests).
+fn across_row_otherwise(had : Option[Double], w : Double) -> Bool {
+  !(had is Some(h) && (h - w).abs() < 0.01)
+}
+
+///| The keys of a row (`across_row_each`), what of it is not made as well.
+struct AcrossRowKeys {
+  ///| Told ← → Home or End: the row scrolled to the one that goes to, which is made and given the focus. `false` where
+  ///| that one is made already, or the key is another.
+  far : (Int) -> Bool
+  ///| What takes the focus of the one of this key as it is taken away: the one after it there still, else the one before.
+  ///| (`headless::RovingFocus` reads where they stand, not said yet for one made in that very change.)
+  beside : (String) -> Option[view::View]
+}
+
+///| The things `items` says (followed) along `row` (what `sc` scrolls across), `gap` apart (followed), each kept by its
+///| `key`: those in sight and within a window's width of it made by `make` in a cell of their own, given the thing
+///| (followed); one gone goes out where it stands, under those after it (`reshape_turns`'s `lines`). `about`: how wide one
+///| mostly is, counted before any is laid out (too little and more are made than stay). `takes`: what of
+///| one that is made takes the focus, by its key.
+fn across_row_each[T : Eq](
+  row : view::View,
+  sc : view::Scroll,
+  items : () -> Array[T],
+  key~ : (T) -> String,
+  gap~ : () -> Double,
+  about~ : Double,
+  takes~ : (String) -> Option[view::View] = fn(_k) { None },
+  make~ : (view::View, signals::Signal[T]) -> Unit,
+) -> AcrossRowKeys {
+  let all = signals::computed_ref(fn(_was : Option[Array[T]]) -> Array[T] { items() })
+  // (how wide each came out last, kept as it goes out of sight; told as one comes out otherwise)
+  let widths : Map[String, Double] = Map::new()
+  let measured = signals::signal(0)
+  let guess : signals::Ref[Option[Double]] = signals::ref_new(None)
+  // (how much further along the row is what is in sight than it is scrolled: read past `starts`)
+  let off : signals::Ref[Double] = signals::ref_new(0.0)
+  // (how much of it has been put into the scroll, in all)
+  let put = signals::signal(0.0)
+  // (how far along the row what is in sight stands; laid out shorter, the row cuts its scroll short, which is no move)
+  let along : signals::Ref[Double] = signals::ref_new(0.0)
+  let of_items : signals::Ref[Option[Array[T]]] = signals::ref_new(None)
+  // (the things there were before the last change of them)
+  let before_items : signals::Ref[Array[T]] = signals::ref_new([])
+  let starts = signals::computed_ref(fn(was : Option[Array[Double]]) -> Array[Double] {
+    let _ = (measured.get(), put.get())
+    if guess.v is None && widths.length() > 0 {
+      let mut sum = 0.0
+      for k in widths.keys() {
+        sum = sum + widths.get(k).unwrap_or(0.0)
+      }
+      guess.v = Some(sum / widths.length().to_double())
+    }
+    let g = gap()
+    let out : Array[Double] = []
+    let mut x = 0.0
+    let now = all.get()
+    for a in now {
+      out.push(x)
+      x = x + widths.get(key(a)).unwrap_or(guess.v.unwrap_or(about)) + g
+    }
+    out.push(x)
+    // (the same things counted otherwise: the first in sight stays where it is drawn)
+    match (was, of_items.v) {
+      (Some(before), Some(had)) if physical_equal(had, now) => {
+        let (i, _) = across_row_range(before, along.v, 0.0)
+        let by = out[i] - before[i]
+        off.v = off.v + by
+        along.v = along.v + by
+      }
+      _ => ()
+    }
+    // (none left: what comes next starts where the row does)
+    if now.length() == 0 {
+      off.v = 0.0
+      along.v = 0.0
+    }
+    if of_items.v is Some(had) && !physical_equal(had, now) {
+      before_items.v = had
+    }
+    of_items.v = Some(now)
+    out
+  })
+  // (the cells made, by their keys)
+  let cells : Map[String, view::View] = Map::new()
+  // (put into the scroll once it rests, or is past the row's start; never under a finger that holds it. Cut short, the
+  // scroll says so half way through a layout, its widths not told yet: `along` waits for them)
+  row.reacts(
+    fn() -> (Double, Bool, Bool) {
+      let _ = starts.get()
+      let at = sc.drawn_now()
+      let owed = off.v.abs() > 0.01 && !sc.in_hand() && (at + off.v < 0.0 || !sc.goes_on())
+      (at + off.v, at >= sc.reach(), owed)
+    },
+    fn(now : (Double, Bool, Bool)) -> Unit {
+      let (at, at_end, owed) = now
+      if !at_end || at > along.v {
+        along.v = at
+      }
+      if owed {
+        along.v = if along.v > sc.reach() { sc.reach() } else { along.v }
+        sc.put(along.v)
+        put.set(put.untracked() + off.v)
+        off.v = 0.0
+      }
+    },
+  )
+  // (the row or its viewport laid out otherwise, each width told: cut short or not, `along` goes on from where it is)
+  let vp = row.parent().unwrap_or(row)
+  row.reacts(
+    fn() {
+      let s = starts.get()
+      (row.laid_size_told(), vp.laid_size_told(), s[s.length() - 1])
+    },
+    fn(_now) {
+      if off.v.abs() > 0.01 {
+        return
+      }
+      for k in cells.keys() {
+        if cells.get(k) is Some(cell) && across_row_otherwise(widths.get(k), cell.rect().2) {
+          return
+        }
+      }
+      along.v = sc.drawn_now()
+    },
+  )
+  // (the row laid out anew as far along as it is scrolled anew, in that one frame: nothing drawn elsewhere)
+  let _ = row.lays_anew(view::Live::By(fn() { put.get() }))
+  // (those made: the first, one past the last)
+  let window = row.memo(fn() -> (Int, Int) {
+    let s = starts.get()
+    if s.length() - 1 <= across_row_whole_most {
+      return (0, s.length() - 1)
+    }
+    let wide = row.window_w()
+    let end = s[s.length() - 1]
+    // (cut short past where it is scrolled: its end shows)
+    let along = sc.drawn_now() + off.v
+    let at = if along > end - wide { end - wide } else { along }
+    across_row_range(s, at - wide, at + 2.0 * wide)
+  })
+  // (those gone forget how wide they were)
+  row.reacts(fn() -> Array[String] {
+    let out : Array[String] = []
+    for a in all.get() {
+      out.push(key(a))
+    }
+    out
+  }, at_start=false, fn(now : Array[String]) -> Unit {
+    let stays : Map[String, Bool] = Map::new()
+    for k in now {
+      stays.set(k, true)
+    }
+    for k in widths.keys() {
+      if !stays.contains(k) {
+        widths.remove(k)
+      }
+    }
+  })
+  // (the one made that holds the keyboard focus, once it is out of the window: its place)
+  let held = row.memo(fn() -> Option[Int] {
+    let (lo, hi) = window()
+    guard row.focus_within() else { return None }
+    for k in cells.keys() {
+      if cells.get(k) is Some(cell) && cell.has_focus_within() {
+        // (followed: the focus gone on to another of the row, it is let go of)
+        let _ = cell.focus_within()
+        for i, a in all.get() {
+          if key(a) == k {
+            return if i < lo || i >= hi { Some(i) } else { None }
+          }
+        }
+      }
+    }
+    None
+  })
+  // (the places of those made, in their order)
+  let made = row.memo(fn() -> Array[Int] {
+    let (lo, hi) = window()
+    let n = all.get().length()
+    let out : Array[Int] = []
+    for i = lo; i < hi && i < n; i = i + 1 {
+      out.push(i)
+    }
+    match held() {
+      Some(i) if i < lo => out.insert(0, i)
+      Some(i) => out.push(i)
+      None => ()
+    }
+    out
+  })
+  // (how far off the one before it and the row's end each of them stands that has any not made beside it, by its key: the
+  // first and the last, and what the focus keeps)
+  let ends = row.memo(fn() -> Array[(String, Double, Double)] {
+    let a = all.get()
+    let s = starts.get()
+    let m = made()
+    let out : Array[(String, Double, Double)] = []
+    for j, i in m {
+      if i < a.length() {
+        let before = if j == 0 { s[i] - off.v } else { s[i] - s[m[j - 1] + 1] }
+        let after = if j == m.length() - 1 { s[a.length()] - s[i + 1] } else { 0.0 }
+        if before != 0.0 || after != 0.0 {
+          out.push((key(a[i]), before, after))
+        }
+      }
+    }
+    out
+  })
+  let _ = row.gap(view::Live::By(gap))
+  // (the key of the one the keys go to, till it is made)
+  let wanted = signals::ref_new("")
+  row.each(
+    fn() -> Array[T] {
+      let a = all.get()
+      let out : Array[T] = []
+      for i in made() {
+        if i < a.length() {
+          out.push(a[i])
+        }
+      }
+      out
+    },
+    key,
+    at_once=true,
+    leave=desktop_tokens::reshape_leave_ms,
+    pop_leave=true,
+    fn(cell : view::View, a : signals::Signal[T]) -> Unit {
+      let k = key(a.untracked())
+      let _ = cell.margin_logical(view::Live::By(fn() {
+        for e in ends() {
+          if e.0 == k {
+            return (0.0, e.2, 0.0, e.1)
+          }
+        }
+        (0.0, 0.0, 0.0, 0.0)
+      }))
+      cells.set(k, cell)
+      let _ = cell.owns(fn() { if cells.get(k) is Some(c) && c.id() == cell.id() { cells.remove(k) } })
+      let stop = cell.on_layout(fn(_x : Double, _y : Double, w : Double, _h : Double) {
+        if across_row_otherwise(widths.get(k), w) && !cell.leaving_now() {
+          widths.set(k, w)
+          measured.set(measured.untracked() + 1)
+        }
+      })
+      let _ = cell.owns(stop)
+      make(cell, a)
+      if wanted.v == k {
+        wanted.v = ""
+        let _ = cell.at_moment(cell.cause_at(), fn() {
+          if row.has_focus_within() && takes(k) is Some(x) {
+            let _ = x.ask_focus(visible=true)
+          }
+        })
+      }
+    },
+  )
+  let far = fn(code : Int) -> Bool {
+    let a = signals::untracked(fn() { all.get() })
+    let mut on = -1
+    for i, x in a {
+      if cells.get(key(x)) is Some(cell) && cell.has_focus_within() {
+        on = i
+      }
+    }
+    let end = a.length() - 1
+    let step = direction_step(row, code)
+    let to = if step != 0 { on + step } else if code == ui::key_code_home { 0 } else if code == ui::key_code_end { end } else { -1 }
+    guard on >= 0 && to >= 0 && to <= end && !cells.contains(key(a[to])) else { return false }
+    wanted.v = key(a[to])
+    sc.put(signals::untracked(fn() { starts.get() })[to] - off.v)
+    true
+  }
+  let beside = fn(gone : String) -> Option[view::View] {
+    let _ = signals::untracked(fn() { starts.get() })
+    let there : Map[String, Bool] = Map::new()
+    for x in signals::untracked(fn() { all.get() }) {
+      there.set(key(x), true)
+    }
+    let mut past = false
+    let mut before : Option[view::View] = None
+    for x in before_items.v {
+      let k = key(x)
+      if k == gone {
+        past = true
+      } else if there.contains(k) && takes(k) is Some(v) {
+        if past {
+          return Some(v)
+        }
+        before = Some(v)
+      }
+    }
+    if past { before } else { None }
+  }
+  AcrossRowKeys::{ far, beside }
+}

@@ -25,12 +25,12 @@ import "view"
 pub struct TrayStep {
   key : String
   whole : Bool
-  said : String
+  said : () -> String
   build : (view::View, TrayHost) -> Unit
 }
 
 ///|
-pub fn TrayStep::new(key : String, said~ : String, whole~ : Bool = false, build~ : (view::View, TrayHost) -> Unit) -> TrayStep {
+pub fn TrayStep::new(key : String, said~ : () -> String, whole~ : Bool = false, build~ : (view::View, TrayHost) -> Unit) -> TrayStep {
   TrayStep::{ key, whole, said, build }
 }
 
@@ -40,8 +40,10 @@ pub struct TrayHost {
   // (the steps up, first first; `keys` their keys, followed, told as they change)
   steps : signals::Ref[Array[TrayStep]]
   keys : signals::Signal[Array[String]]
-  // (told by the tray as it is made: what closes it, sent down from where it is drawn)
-  steer : signals::Ref[Option[() -> Unit]]
+  // (told by the tray as it is made: what sends it up (`true`) or down (`false`) from where it is drawn)
+  steer : signals::Ref[Option[(Bool) -> Unit]]
+  // (whether it is on its way down)
+  leaves : signals::Ref[Bool]
   // (where its card was last drawn in the window: left, top, width, height; for what checks it)
   seen : signals::Ref[(Double, Double, Double, Double)]
   // (last step transition direction: +1 push, -1 back, 0 neutral/initial/whole transition)
@@ -55,6 +57,7 @@ pub fn TrayHost::new() -> TrayHost {
     steps: ui::ref_new([]),
     keys: signals::signal([]),
     steer: ui::ref_new(None),
+    leaves: ui::ref_new(false),
     seen: ui::ref_new((0.0, 1.0e5, 0.0, 0.0)),
     nav_dir: ui::ref_new(0),
   }
@@ -70,12 +73,19 @@ fn TrayHost::set_steps(self : TrayHost, next : Array[TrayStep]) -> Unit {
   self.keys.set(keys)
 }
 
-///| Open it at `first`; nothing while it is up.
+///| Open it at `first`, on its way down too: up again from where it is drawn. Nothing while it is up.
 pub fn TrayHost::open(self : TrayHost, first : TrayStep) -> Unit {
   if !self.open.untracked() {
     self.nav_dir.v = 0
     self.set_steps([first])
     view::transition(fn() { self.open.set(true) })
+  } else if self.leaves.v {
+    self.nav_dir.v = 0
+    self.set_steps([first])
+    match self.steer.v {
+      Some(go) => go(true)
+      None => ()
+    }
   }
 }
 
@@ -106,7 +116,7 @@ pub fn TrayHost::back(self : TrayHost) -> Unit {
 ///| Close it, down from where it is drawn; closed once out of sight.
 pub fn TrayHost::close(self : TrayHost) -> Unit {
   match self.steer.v {
-    Some(go) if self.open.untracked() => go()
+    Some(go) if self.open.untracked() => go(false)
     _ => self.open.set(false)
   }
 }
@@ -128,13 +138,7 @@ pub fn MorphTray(parent : view::View, host~ : TrayHost) -> view::View {
   parent.box(fn(layer : view::View) -> Unit {
     let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
     // (the room it stands in: its own layer's, as that is laid out)
-    let laid : signals::Signal[(Double, Double, Double, Double)] = signals::signal(base_overlay_room(layer))
-    let stop = layer.on_layout(fn(x : Double, y : Double, w : Double, h : Double) {
-      if w > 0.0 && h > 0.0 && laid.untracked() != (x, y, w, h) {
-        laid.set((x, y, w, h))
-      }
-    })
-    let _ = layer.owns(stop)
+    let laid = base_overlay_laid(layer)
     layer.show(fn() { host.open.get() }, fn(s : view::View) -> Unit { morph_tray_up(s, host, laid) })
   })
 }
@@ -159,7 +163,7 @@ fn morph_tray_edges(whole : Bool, w : Double, h : Double, tall : Double, foot : 
 }
 
 ///| The tray of `host` made in `s` as it opens, in the room `laid` says.
-fn morph_tray_up(s : view::View, host : TrayHost, laid : signals::Signal[(Double, Double, Double, Double)]) -> Unit {
+fn morph_tray_up(s : view::View, host : TrayHost, laid : () -> (Double, Double, Double, Double)) -> Unit {
   let faded = signals::untracked(ui::reduced_motion)
   // (the card's edges in from the room's left, top, right and foot, and its corners: each a way in points)
   let el = motion::NodeWay::new(0.0)
@@ -197,10 +201,9 @@ fn morph_tray_up(s : view::View, host : TrayHost, laid : signals::Signal[(Double
     }
     None
   }
-  let room_size = base_overlay_size(s)
   let room = fn() -> (Double, Double) {
-    let (_, _, w, h) = laid.get()
-    if w > 0.0 && h > 0.0 { (w, h) } else { room_size() }
+    let (_, _, w, h) = laid()
+    (w, h)
   }
   let foot = fn() {
     let f = mobile_tokens::safe_bottom(s)
@@ -304,7 +307,6 @@ fn morph_tray_up(s : view::View, host : TrayHost, laid : signals::Signal[(Double
       None => ()
     }
   })
-  mobile_tokens::go_way(shown, s, 1.0, mobile_tokens::m_present, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
   let end_of = fn() {
     let mut end = shown.end()
     for w in [el, et, er, eb, ec] {
@@ -312,37 +314,52 @@ fn morph_tray_up(s : view::View, host : TrayHost, laid : signals::Signal[(Double
     }
     end
   }
-  let close = fn() {
-    if signals::untracked(fn() { closing.get() }) {
+  let halt = fn() {
+    match pending.v {
+      Some(stop) => {
+        pending.v = None
+        stop()
+      }
+      None => ()
+    }
+  }
+  // (up or down from where it is drawn, whichever was asked last; gone once down)
+  let go = fn(up : Bool) {
+    if host.leaves.v == !up {
       return
     }
-    closing.set(true)
+    halt()
+    host.leaves.v = !up
+    closing.set(!up)
     match signals::untracked(target) {
       Some(edges) => go_to(edges)
       None => ()
     }
-    mobile_tokens::go_way(shown, s, 0.0, mobile_tokens::m_present_close, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
-    pending.v = Some(s.at_moment(end_of(), fn() {
-      pending.v = None
-      host.steer.v = None
-      host.set_steps([])
-      host.open.set(false)
-    }))
-  }
-  host.steer.v = Some(close)
-  let _ = s.owns(fn() {
-    match pending.v {
-      Some(stop) => stop()
-      None => ()
+    mobile_tokens::go_way(shown, s, if up { 1.0 } else { 0.0 }, if up { mobile_tokens::m_present } else { mobile_tokens::m_present_close }, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
+    if !up {
+      pending.v = Some(s.at_moment(end_of(), fn() {
+        pending.v = None
+        host.steer.v = None
+        host.leaves.v = false
+        host.set_steps([])
+        host.open.set(false)
+      }))
     }
+  }
+  mobile_tokens::go_way(shown, s, 1.0, mobile_tokens::m_present, tint=1.0, reduced_fade_ms=mobile_tokens::fade_out_ms)
+  let close = fn() { go(false) }
+  host.steer.v = Some(go)
+  let _ = s.owns(fn() {
+    halt()
     host.steer.v = None
+    host.leaves.v = false
   })
   let back = fn() {
     if !signals::untracked(fn() { closing.get() }) {
       host.back()
     }
   }
-  let _ = base_overlay_modal(s.over(view::Live::Is(true)).takes_back(back), fn() { !closing.get() }, on_dismiss=back)
+  let _ = base_overlay_modal(s.over(view::Live::Is(true)).takes_back(back), fn() { !closing.get() }, focus=OverlayFocus::Keeps, on_dismiss=back)
   let _ = Scrim(s, on_dismiss=close, shown_at=fn(t : Double) { shown.value_at(t) }, moving_at=fn(t : Double) { shown.goes_at(t) })
   // (the card: as big as the room, its ground and its cut drawn where its edges are)
   // (the card's shape where its edges are drawn, in a node as big as the room)
@@ -353,7 +370,7 @@ fn morph_tray_up(s : view::View, host : TrayHost, laid : signals::Signal[(Double
     let r = er.shown(v)
     let b = eb.shown(v)
     let c = ec.shown(v)
-    let (lx, ly, _, _) = signals::untracked(fn() { laid.get() })
+    let (lx, ly, _, _) = signals::untracked(laid)
     host.seen.v = (lx + l, ly + t, w - l - r, h - t - b)
     view::GroundShape::{ dx: l, dy: t, dw: -(l + r), dh: -(t + b), corners: Some((c, c, c, c)) }
   }
@@ -380,7 +397,7 @@ fn morph_tray_up(s : view::View, host : TrayHost, laid : signals::Signal[(Double
   })
   // (what it holds, cut to the same shape)
   let _ = s.box(fn(card : view::View) -> Unit {
-    let _ = card
+    let _ = motion_owns(card)
     .over(view::Live::Is(true))
     .points(view::Live::Is(false))
     .clips(view::Live::Is(true))
@@ -424,7 +441,9 @@ fn morph_tray_up(s : view::View, host : TrayHost, laid : signals::Signal[(Double
       .width(view::Live::By(fn() { Some(width()) }))
       .presses(view::Live::By(fn() { on() && !closing.get() }))
       .hides(view::Live::By(fn() { !on() }))
-      .says(view::Live::Is(Some(view::said(view::Role::Dialog, label=step.said))))
+      .says(view::Live::By(fn() { Some(view::said(view::Role::Dialog, label=(step.said)())) }))
+      // (the focus along with the step, back to the one under it or to what opened the tray as it goes)
+      base_overlay_focus(pane, OverlayFocus::First(pane), fn() { on() && !closing.get() })
       // (drawn from the card's top corner as it goes)
       let _ = mobile_tokens::moved_by_way_on_pixels(pane, el, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
         (el.value_at(t), et.value_at(t))
@@ -451,8 +470,12 @@ fn morph_tray_up(s : view::View, host : TrayHost, laid : signals::Signal[(Double
       let _ = pane.owns(told)
       if step.whole {
         let _ = pane.height(view::Live::By(fn() { Some(room().1) }))
+        (step.build)(pane, host)
+      } else {
+        // (a step taller than the room it has (a window made short, the keyboard up) scrolls in it, never off its top)
+        let _ = pane.max_height(view::Live::By(fn() { Some((room().1 - mobile_tokens::safe_top(s) - mobile_tokens::dialog_side - foot()).max(0.0)) }))
+        let _ = ui::scroll_box(pane, fill=false, bar=false, fn(held : view::View) -> Unit { (step.build)(held, host) }).shrink(view::Live::Is(1.0))
       }
-      (step.build)(pane, host)
     })
   })
 }
@@ -470,7 +493,7 @@ pub fn TrayAnswer::new(label : String, kind~ : ButtonKind = ButtonKind::Secondar
 }
 
 ///| The head every floating card of the family wears (`ColorPicker`, `ReactionPicker`, `OptionFormCard`, a tray's step,
-///| `InspectorCard`'s steps): its title at the start (Title 3, 600), a quiet round `<` before it where `back` is given
+///| `InspectorCard`'s steps): its title at the start (Title 3, 600, `head_title_lines` at most), a quiet round `<` before it where `back` is given
 ///| (a step under another), a quiet round × at its end where `close` is given (both the compact round button,
 ///| `round_compact_d` with a `round_compact_glyph` glyph, its reach a finger's), and where `rule`, a rule under it
 ///| `float_head_rule_gap` clear of the words, as wide as what holds it and `bleed` past each of its sides (the card's
@@ -483,8 +506,6 @@ pub fn FloatingCardHead(
   back? : () -> Unit,
   rule~ : Bool = false,
   bleed~ : Double = 0.0,
-  close_label~ : String = "Close",
-  back_label~ : String = "Back",
 ) -> view::View {
   parent.box(fn(col : view::View) -> Unit {
     let _ = col.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
@@ -494,20 +515,20 @@ pub fn FloatingCardHead(
         Some(f) => {
           let _ = h.box(fn(x : view::View) -> Unit {
             let _ = x.shrink(view::Live::Is(0.0)).margin(view::Live::Is((0.0, 0.0, mobile_tokens::float_back_gap, 0.0)))
-            let _ = IconButton(x, icon="chevron-left", label=back_label, kind=IconButtonKind::Quiet, on_press=f, tier=RoundTier::Compact)
+            let _ = IconButton(x, icon="chevron-left", label=fn() { words_here(x).common.back }, kind=IconButtonKind::Quiet, on_press=f, tier=RoundTier::Compact)
           })
         }
         None => ()
       }
       let _ = h.box(fn(w : view::View) -> Unit {
         let _ = gives_way(w)
-        let _ = Title(w, text=title, level=3, weight=mobile_tokens::w_semibold)
+        let _ = Title(w, text=title, level=3, weight=mobile_tokens::w_semibold, lines=Lines::Max(mobile_tokens::head_title_lines))
       })
       match close {
         Some(f) => {
           let _ = h.box(fn(x : view::View) -> Unit {
             let _ = x.shrink(view::Live::Is(0.0)).margin(view::Live::Is((mobile_tokens::dialog_close_gap, 0.0, 0.0, 0.0)))
-            let _ = IconButton(x, icon="close", label=close_label, kind=IconButtonKind::Quiet, on_press=f, tier=RoundTier::Compact)
+            let _ = IconButton(x, icon="close", label=fn() { words_here(x).common.close }, kind=IconButtonKind::Quiet, on_press=f, tier=RoundTier::Compact)
           })
         }
         None => ()
@@ -533,11 +554,13 @@ pub fn TrayPane(
   back? : () -> Unit,
   rule~ : Bool = false,
   on_card~ : Bool = false,
-  answers~ : Array[TrayAnswer] = [],
+  answers~ : () -> Array[TrayAnswer] = fn() { [] },
   children~ : (view::View) -> Unit,
 ) -> view::View {
+  let answers = follow_once(answers)
   parent.box(fn(col : view::View) -> Unit {
     let pad = mobile_tokens::dialog_pad
+    let gap = if rule { mobile_tokens::float_head_rule_gap } else { mobile_tokens::sp_12 }
     if on_card && !whole {
       // (laid on the card's own fill, and told so: what it holds (wells, rules) takes the card's colours and lines up
       // with its sides; the same colour as the card under it, so nothing of it shows as it fades)
@@ -552,7 +575,7 @@ pub fn TrayPane(
     }
     let _ = col
     .fills_across(view::Live::Is(true))
-    .gap(view::Live::Is(if rule { mobile_tokens::float_head_rule_gap } else { mobile_tokens::sp_12 }))
+    .gap(view::Live::Is(gap))
     .padding(view::Live::By(fn() {
       if whole {
         (mobile_tokens::page_x, mobile_tokens::safe_top(col) + mobile_tokens::sp_8, mobile_tokens::page_x, mobile_tokens::safe_bottom(col))
@@ -566,7 +589,7 @@ pub fn TrayPane(
         let _ = h.row(view::Live::Is(true)).fills_across(view::Live::Is(true))
         match close {
           Some(f) => {
-            let _ = IconButton(h, icon="close", label="Close", kind=IconButtonKind::Quiet, on_press=f)
+            let _ = IconButton(h, icon="close", label=fn() { words_here(h).common.close }, kind=IconButtonKind::Quiet, on_press=f)
           }
           None => ()
         }
@@ -582,13 +605,20 @@ pub fn TrayPane(
       row_side_ctx.provide_is(body, Some(0.0))
       children(body)
     })
-    if answers.length() > 0 {
+    while_any(col, answers, fn(col) {
       let _ = col.box(fn(row : view::View) -> Unit {
-        let _ = row.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).gap(view::Live::Is(mobile_tokens::sp_12))
-        for a in answers {
-          let _ = Button(row, label=fn() { a.label }, kind=a.kind, fill=true, on_press=a.run)
-        }
+        // (as far under what the step holds as a dialog's answers stand, each taking its share of the row)
+        let _ = row
+        .row(view::Live::Is(true))
+        .fills_across(view::Live::Is(true))
+        .gap(view::Live::Is(mobile_tokens::dialog_answer_gap))
+        .margin(view::Live::Is((0.0, mobile_tokens::dialog_block_gap - gap, 0.0, 0.0)))
+        follow(row, answers, fn(i : Int, a : TrayAnswer) -> String { "\{i} \{a.kind == ButtonKind::Primary} \{a.kind == ButtonKind::Secondary}" }, fn(row, a, _at) {
+          let _ = row.box(fn(slot : view::View) -> Unit {
+            let _ = Button(gives_way(slot), label=fn() { a().label }, kind=signals::untracked(a).kind, fill=true, on_press=fn() { (signals::untracked(a).run)() })
+          })
+        })
       })
-    }
+    })
   })
 }

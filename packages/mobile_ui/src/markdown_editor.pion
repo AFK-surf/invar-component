@@ -55,46 +55,6 @@ enum MarkdownEditorAsk {
   MdAskSlash(Int, String)
 }
 
-///| Words that change with the screen's language.
-pub struct MarkdownEditorWords {
-  title : String
-  body : String
-  people : String
-  blocks : String
-  turn_into : String
-  duplicate : String
-  delete : String
-  shapes : Array[String]
-}
-
-///|
-pub fn MarkdownEditorWords::en() -> MarkdownEditorWords {
-  MarkdownEditorWords::{
-    title: "Title",
-    body: "Write, or type / for blocks",
-    people: "People",
-    blocks: "Blocks",
-    turn_into: "Turn into",
-    duplicate: "Duplicate",
-    delete: "Delete",
-    shapes: ["Text", "Heading", "Bulleted list", "To-do", "Code", "Quote"],
-  }
-}
-
-///|
-pub fn MarkdownEditorWords::zh() -> MarkdownEditorWords {
-  MarkdownEditorWords::{
-    title: "标题",
-    body: "写点什么，或输入 / 插入块",
-    people: "成员",
-    blocks: "块",
-    turn_into: "转换为",
-    duplicate: "复制块",
-    delete: "删除",
-    shapes: ["正文", "标题", "无序列表", "待办", "代码", "引用"],
-  }
-}
-
 ///| The shapes, in the order the toolbar, the `/` menu and the block's menu list them.
 let markdown_editor_shapes : Array[DocShape] = [
   DocShape::AsText,
@@ -143,22 +103,25 @@ pub struct MarkdownEditorHost {
   focus : signals::Signal[Int]
   chosen : signals::Signal[Array[Int]]
   ask : signals::Signal[MarkdownEditorAsk]
-  people : Array[MentionPerson]
+  // (whether the card has anything to show: said by the layer it is drawn in)
+  offered : signals::Signal[Bool]
+  people : () -> Array[MentionPerson]
   menu : MenuHost
   fields : Map[Int, ui::Field]
   words_at : Map[Int, view::View]
   rows : Map[Int, MarkdownEditorRow]
   // (the block held to be put elsewhere: its id, `-1` none)
   held : signals::Signal[Int]
-  words : MarkdownEditorWords
+  // (its app's own words, over those said where it is drawn)
+  words : Option[() -> MarkdownEditorWords]
 }
 
-///| A host for `markdown` (read as `DocModel::from_markdown` reads it) under `title`, its `@` naming `people`.
+///| A host for `markdown` (read as `DocModel::from_markdown` reads it) under `title`, its `@` naming `people` (followed).
 pub fn MarkdownEditorHost::new(
   markdown~ : String = "",
   title~ : String = "",
-  people~ : Array[MentionPerson] = [],
-  words~ : MarkdownEditorWords = MarkdownEditorWords::en(),
+  people~ : () -> Array[MentionPerson] = fn() { [] },
+  words? : () -> MarkdownEditorWords,
 ) -> MarkdownEditorHost {
   MarkdownEditorHost::{
     doc: signals::signal(DocModel::from_markdown(markdown)),
@@ -166,6 +129,7 @@ pub fn MarkdownEditorHost::new(
     focus: signals::signal(-1),
     chosen: signals::signal([]),
     ask: signals::signal(MdAskNone),
+    offered: signals::signal(false),
     people,
     menu: MenuHost::new(),
     fields: Map::new(),
@@ -173,6 +137,14 @@ pub fn MarkdownEditorHost::new(
     rows: Map::new(),
     held: signals::signal(-1),
     words,
+  }
+}
+
+///| What it says at `v` (followed): its app's own words, else those said where `v` stands.
+fn MarkdownEditorHost::said(self : MarkdownEditorHost, v : view::View) -> MarkdownEditorWords {
+  match self.words {
+    Some(own) => own()
+    None => words_here(v).editor
   }
 }
 
@@ -210,7 +182,7 @@ pub fn MarkdownEditorHost::chosen(self : MarkdownEditorHost) -> Array[Int] {
 
 ///| Whether a person is being named or a block's kind asked (followed): the layer's card up.
 pub fn MarkdownEditorHost::asking(self : MarkdownEditorHost) -> Bool {
-  self.ask.get() != MdAskNone
+  self.offered.get()
 }
 
 ///| The field block `id` is written in (made the first time it is asked for, holding its words).
@@ -324,8 +296,9 @@ fn MarkdownEditorHost::typed(self : MarkdownEditorHost, id : Int) -> Unit {
     self.doc.set(now)
   }
   let ask = match doc_mention_at(text, caret) {
-    Some(m) if self.people.length() > 0 => MdAskMention(id, m, caret)
-    _ =>
+    // (asked though there is nobody yet: the card opens as somebody comes)
+    Some(m) => MdAskMention(id, m, caret)
+    None =>
     match doc_slash_at(text, caret) {
       Some(q) if block.kind == DocKind::DocPara => MdAskSlash(id, q)
       _ => MdAskNone
@@ -361,13 +334,14 @@ fn MarkdownEditorHost::back_at_start(self : MarkdownEditorHost, id : Int) -> Uni
 fn MarkdownEditorHost::people_asked(self : MarkdownEditorHost) -> Array[MentionPerson] {
   match self.ask.get() {
     MdAskMention(_, m, _) => {
+      let people = (self.people)()
       let handles : Array[String] = []
-      for p in self.people {
+      for p in people {
         handles.push(p.handle)
       }
       let keep = doc_mention_matches(handles, m.query)
       let out : Array[MentionPerson] = []
-      for p in self.people {
+      for p in people {
         if keep.contains(p.handle) && out.length() < mobile_tokens::md_editor_pop_rows {
           out.push(p)
         }
@@ -378,13 +352,13 @@ fn MarkdownEditorHost::people_asked(self : MarkdownEditorHost) -> Array[MentionP
   }
 }
 
-///| The kinds the `/` being written may make (none asked: none): those whose name starts with what follows it.
-fn MarkdownEditorHost::shapes_asked(self : MarkdownEditorHost) -> Array[DocShape] {
+///| The kinds the `/` being written may make (none asked: none): those whose name at `v` starts with what follows it.
+fn MarkdownEditorHost::shapes_asked(self : MarkdownEditorHost, v : view::View) -> Array[DocShape] {
   match self.ask.get() {
     MdAskSlash(_, q) => {
       let out : Array[DocShape] = []
       for s in markdown_editor_shapes {
-        let name = markdown_editor_shape_name(self.words, s)
+        let name = markdown_editor_shape_name(self.said(v), s)
         if doc_mention_matches([name], q).length() > 0 {
           out.push(s)
         }
@@ -619,11 +593,13 @@ fn MarkdownEditorHost::show_langs(self : MarkdownEditorHost, id : Int, from : vi
     }
     None => ""
   }
-  let items : Array[MenuItem] = []
-  for l in doc_code_langs {
-    items.push(MenuItem::new(l, on_press=fn() { self.set_lang(id, l) }, checked=l == now || (now == "" && l == doc_plain_lang)))
-  }
-  self.menu.show(from, items)
+  self.menu.show(from, fn() {
+    let items : Array[MenuItem] = []
+    for l in doc_code_langs {
+      items.push(MenuItem::new(if l == doc_plain_lang { self.said(from).plain_code } else { l }, on_press=fn() { self.set_lang(id, l) }, checked=l == now || (now == "" && l == doc_plain_lang)))
+    }
+    items
+  })
 }
 
 ///| What can be done with block `id`, opened out of its node: turned into each other kind, copied, deleted.
@@ -636,21 +612,23 @@ fn MarkdownEditorHost::show_actions(self : MarkdownEditorHost, id : Int) -> Unit
     Some(b) => b.kind.shape()
     None => return
   }
-  let items : Array[MenuItem] = []
-  for i, s in markdown_editor_shapes {
-    items.push(
-      MenuItem::new(
-        markdown_editor_shape_name(self.words, s),
-        on_press=fn() { self.doc.set(self.doc.untracked().convert_blocks([id], s)) },
-        icon=markdown_shape_glyph(s),
-        checked=s == now,
-        header=if i == 0 { self.words.turn_into } else { "" },
-      ),
-    )
-  }
-  items.push(MenuItem::new(self.words.duplicate, on_press=fn() { self.apply(DocEdit::{ ..self.doc.untracked().duplicate_block(id), focus: -1 }) }, icon="copy", section=true))
-  items.push(MenuItem::new(self.words.delete, on_press=fn() { self.apply(DocEdit::{ ..self.doc.untracked().delete_block(id), focus: -1 }) }, icon="trash", destructive=true))
-  self.menu.show(from, items, long_press=true)
+  self.menu.show(from, fn() {
+    let items : Array[MenuItem] = []
+    for i, s in markdown_editor_shapes {
+      items.push(
+        MenuItem::new(
+          markdown_editor_shape_name(self.said(from), s),
+          on_press=fn() { self.doc.set(self.doc.untracked().convert_blocks([id], s)) },
+          icon=markdown_shape_glyph(s),
+          checked=s == now,
+          header=if i == 0 { self.said(from).turn_into } else { "" },
+        ),
+      )
+    }
+    items.push(MenuItem::new(self.said(from).duplicate, on_press=fn() { self.apply(DocEdit::{ ..self.doc.untracked().duplicate_block(id), focus: -1 }) }, icon="copy", section=true))
+    items.push(MenuItem::new(self.said(from).delete, on_press=fn() { self.apply(DocEdit::{ ..self.doc.untracked().delete_block(id), focus: -1 }) }, icon="trash", destructive=true))
+    items
+  }, long_press=true)
 }
 
 ///| The colours of code's words: key words, strings, numbers and comments, as most languages write them.
@@ -756,8 +734,8 @@ fn markdown_editor_word_sets(text : String, kind : DocKind, th : mobile_tokens::
 }
 
 ///| What a screen reader calls a block: its words, or what it is where it has none.
-fn markdown_editor_said(host : MarkdownEditorHost, b : DocBlock) -> String {
-  if b.text != "" { b.text } else { markdown_editor_shape_name(host.words, b.kind.shape()) }
+fn markdown_editor_said(v : view::View, host : MarkdownEditorHost, b : DocBlock) -> String {
+  if b.text != "" { b.text } else { markdown_editor_shape_name(host.said(v), b.kind.shape()) }
 }
 
 ///| The text style a block of `kind` is written in.
@@ -790,7 +768,7 @@ fn markdown_editor_words(w : view::View, host : MarkdownEditorHost, id : Int, ki
     f,
     placeholder_by=fn() {
       let doc = host.doc.get()
-      if doc.blocks.length() == 1 && doc.blocks[0].id == id && doc.blocks[0].text == "" { host.words.body } else { "" }
+      if doc.blocks.length() == 1 && doc.blocks[0].id == id && doc.blocks[0].text == "" { host.said(w).body } else { "" }
     },
     size_by=fn() { field_type_size(style) },
     line_by=fn() { field_type_line(style) },
@@ -805,7 +783,7 @@ fn markdown_editor_words(w : view::View, host : MarkdownEditorHost, id : Int, ki
       let th = mobile_tokens::theme(w)
       (ink_of(th, ink), th.ink3, th.accent)
     },
-    label=host.words.body,
+    label_by=fn() { host.said(w).body },
   )
   let _ = node.fills_across(view::Live::Is(true))
   host.words_at.set(id, node)
@@ -819,8 +797,17 @@ fn markdown_editor_words(w : view::View, host : MarkdownEditorHost, id : Int, ki
       None => ()
     }
   })
+  // (left while what it asks has nothing to show: let go of, so no card opens where nobody writes any more)
+  let _ = node.reacts(fn() { f.focused() }, fn(in_it : Bool) -> Unit {
+    if !in_it && !host.offered.untracked() {
+      match host.ask.untracked() {
+        MdAskMention(at, _, _) | MdAskSlash(at, _) => if at == id { host.ask.set(MdAskNone) }
+        _ => ()
+      }
+    }
+  })
   // (Backspace with the caret at the words' start, Tab and Shift+Tab: the block's own, before the field takes them)
-  let _ = w.on_key_first(fn(k : view::Key) -> Bool {
+  let _ = w.on_focused_key_first(fn(k : view::Key) -> Bool {
     if !signals::untracked(fn() { f.focused() }) {
       return false
     }
@@ -832,13 +819,43 @@ fn markdown_editor_words(w : view::View, host : MarkdownEditorHost, id : Int, ki
       }
     }
     if k.code == ui::key_tab && (k.mods == 0 || k.mods == ui::mod_shift_key) {
+      // (where it steps in or out; else on to the next thing, never held in the words)
+      let doc = host.doc.untracked()
+      if !(if k.mods == 0 { doc.can_indent(id) } else { doc.can_outdent(id) }) {
+        return markdown_editor_goes_on(w, back=k.mods != 0)
+      }
       host.focus.set(id)
       if k.mods == 0 { host.indent() } else { host.outdent() }
       return true
     }
+    // (Shift+Command+U, or Control where there is no Command: its task ticked, as Notes has it)
+    if (k.code == markdown_editor_key_u || k.code == markdown_editor_key_u - 32) && (k.mods == ui::mod_shift_key + ui::mod_cmd || k.mods == ui::mod_shift_key + ui::mod_ctrl) {
+      if host.doc.untracked().block(id) is Some(b) && b.kind is DocTask(_, _) {
+        host.doc.set(host.doc.untracked().toggle_task(id))
+        mobile_tokens::haptic_select()
+        return true
+      }
+    }
     false
   })
 }
+
+///| The focus on from the words in `w` to the next thing that takes it (`back`, the one before): the field's Tab is the
+///| editor's own (`leaves`), so where it steps nothing in it is the editor that sends it on. Whether there was one.
+fn markdown_editor_goes_on(w : view::View, back~ : Bool) -> Bool {
+  guard w.tree.focused_now().0 is Some(now) else { return false }
+  let order = w.tree.focus_order()
+  for i, at in order {
+    if at.id == now {
+      let to = if back { i - 1 } else { i + 1 }
+      return to >= 0 && to < order.length() && w.tree.focus_to(Some(order[to].id), visible=true)
+    }
+  }
+  false
+}
+
+///| The letter U as a key.
+let markdown_editor_key_u : Int = 1000 + 117
 
 ///| A block's leading mark in a column `md_marker_w` wide, as tall as its first line, its middle on it: the mark stands
 ///| in a task box's width at the column's start, so a box lines up with the words' edge above it, a dot sits where the
@@ -892,9 +909,9 @@ fn markdown_editor_block_body(b : view::View, host : MarkdownEditorHost, id : In
         }
       }
       markdown_editor_marker(b, mobile_tokens::TextStyle::Body, fn(m : view::View) {
-        let _ = Pressable(m, label=fn() { markdown_editor_said(host, block()) }, on_press=fn() {
+        let _ = Pressable(m, label=fn() { markdown_editor_said(m, host, block()) }, on_press=fn() {
           host.doc.set(host.doc.untracked().toggle_task(id))
-        }, feel=PressFeel::None, role=view::Role::Checkbox, selected=done, haptic=Haptic::Select, children=fn(hit : view::View) -> Unit {
+        }, feel=PressFeel::Sink, role=view::Role::Checkbox, selected=done, haptic=Haptic::Select, children=fn(hit : view::View) -> Unit {
           let reach = hit_of(hit)
           let _ = hit.fixed(reach, reach).center()
           let way = mobile_tokens::way_on(hit, done, reach=mobile_tokens::md_editor_check * (mobile_tokens::md_editor_check_pop - 1.0))
@@ -911,8 +928,8 @@ fn markdown_editor_block_body(b : view::View, host : MarkdownEditorHost, id : In
     DocCode(_) => {
       let lang = fn() {
         match block().kind {
-          DocCode(l) => if l == "" { doc_plain_lang } else { l }
-          _ => doc_plain_lang
+          DocCode(l) if l != "" && l != doc_plain_lang => l
+          _ => host.said(b).plain_code
         }
       }
       let _ = Surface(b, kind=SurfaceKind::Well, radius=SurfaceRadius::R(mobile_tokens::md_editor_code_r), children=fn(well : view::View) -> Unit {
@@ -972,7 +989,7 @@ fn markdown_editor_build_key(kind : DocKind) -> String {
 pub fn MarkdownEditor(parent : view::View, host~ : MarkdownEditorHost) -> view::View {
   parent.box(loc="md-editor", fn(col : view::View) -> Unit {
     let _ = col.min_width(view::Live::Is(Some(0.0)))
-    said_group(col, host.words.title)
+    said_group(col, fn() { host.said(col).title })
     // (the title: Title 1 at 700, Enter goes on into the first block)
     let _ = col.box(loc="md-title", fn(t : view::View) -> Unit {
       let _ = t.margin(view::Live::Is((0.0, 0.0, 0.0, mobile_tokens::md_editor_title_gap)))
@@ -983,7 +1000,7 @@ pub fn MarkdownEditor(parent : view::View, host~ : MarkdownEditorHost) -> view::
       let f = ui::field(
         t,
         host.title,
-        placeholder=host.words.title,
+        placeholder_by=fn() { host.said(t).title },
         size_by=fn() { field_type_size(style) },
         line_by=fn() { field_type_line(style) },
         max_lines=mobile_tokens::md_editor_title_lines,
@@ -1002,7 +1019,7 @@ pub fn MarkdownEditor(parent : view::View, host~ : MarkdownEditorHost) -> view::
           let th = mobile_tokens::theme(t)
           (th.ink, th.ink3, th.accent)
         },
-        label=host.words.title,
+        label_by=fn() { host.said(t).title },
       )
       let _ = f.fills_across(view::Live::Is(true))
     })
@@ -1223,7 +1240,7 @@ fn markdown_editor_blocks(list : view::View, host : MarkdownEditorHost) -> Unit 
     // (while blocks are chosen, a press on it chooses it or lets it go: its words take none)
     slot.show(fn() { host.chosen.get().length() > 0 }, fn(c : view::View) -> Unit {
       let _ = c.over(view::Live::Is(true))
-      let _ = Pressable(c, label=fn() { markdown_editor_said(host, block()) }, on_press=fn() { host.choose(id) }, feel=PressFeel::None, role=view::Role::Checkbox, selected=chosen, children=fn(p : view::View) -> Unit {
+      let _ = Pressable(c, label=fn() { markdown_editor_said(c, host, block()) }, on_press=fn() { host.choose(id) }, feel=PressFeel::None, role=view::Role::Checkbox, selected=chosen, children=fn(p : view::View) -> Unit {
         let _ = p.over(view::Live::Is(true))
       })
     }, at_once=true)
@@ -1317,7 +1334,10 @@ fn markdown_editor_blocks(list : view::View, host : MarkdownEditorHost) -> Unit 
 pub fn MarkdownEditorLayer(parent : view::View, host~ : MarkdownEditorHost) -> view::View {
   parent.box(loc="md-layer", fn(layer : view::View) -> Unit {
     let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
-    let up = fn() { host.people_asked().length() > 0 || host.shapes_asked().length() > 0 }
+    let named = follow_once(fn() { host.people_asked() })
+    let up = fn() { named().length() > 0 || host.shapes_asked(layer).length() > 0 }
+    layer.reacts(up, at_start=true, fn(on : Bool) -> Unit { host.offered.set(on) })
+    let _ = layer.owns(fn() { host.offered.set(false) })
     // (`k`: its growth, `0` at `menu_from_scale`, `1` whole; `way`: how opaque it is, its own way, never its scale's)
     let reach = (1.0 - mobile_tokens::menu_from_scale) * mobile_tokens::md_editor_pop_w
     let k = motion::NodeWay::new(if signals::untracked(up) { 1.0 } else { 0.0 })
@@ -1375,7 +1395,7 @@ pub fn MarkdownEditorLayer(parent : view::View, host~ : MarkdownEditorHost) -> v
         .scale(view::Live::By(fn() { mobile_tokens::menu_from_scale + (1.0 - mobile_tokens::menu_from_scale) * k.shown(m) }), about=view::Pivot::At(0.0, 0.0))
         .group_alpha(view::Live::By(fn() { way.shown(m) }))
         .points(view::Live::By(up))
-        .says(view::Live::Is(Some(view::said(view::Role::Dialog, label=host.words.people))))
+        .says(view::Live::By(fn() { Some(view::said(view::Role::Dialog, label=host.said(m).people)) }))
         let _ = Surface(m, kind=SurfaceKind::Menu, radius=SurfaceRadius::R(mobile_tokens::popover_r), clips=true, children=fn(card : view::View) -> Unit {
           // (its rows in from all four sides alike: a held row's wash never meets the card's edge or corner)
           let inset = mobile_tokens::md_editor_pop_inset
@@ -1383,7 +1403,7 @@ pub fn MarkdownEditorLayer(parent : view::View, host~ : MarkdownEditorHost) -> v
           // (the rows as they were last asked, kept while the card goes)
           let people : signals::Signal[Array[MentionPerson]] = signals::signal([])
           let shapes : signals::Signal[Array[DocShape]] = signals::signal([])
-          card.reacts(fn() { (host.people_asked(), host.shapes_asked()) }, at_start=true, fn(p : (Array[MentionPerson], Array[DocShape])) -> Unit {
+          card.reacts(fn() { (named(), host.shapes_asked(layer)) }, at_start=true, fn(p : (Array[MentionPerson], Array[DocShape])) -> Unit {
             if p.0.length() > 0 || p.1.length() > 0 {
               people.set(p.0)
               shapes.set(p.1)
@@ -1395,7 +1415,7 @@ pub fn MarkdownEditorLayer(parent : view::View, host~ : MarkdownEditorHost) -> v
             })
           })
           card.each(fn() { shapes.get() }, fn(s : DocShape) -> String { markdown_shape_glyph(s) }, at_once=true, fn(r : view::View, s : signals::Signal[DocShape]) -> Unit {
-            markdown_editor_pop_row(r, label=fn() { markdown_editor_shape_name(host.words, s.get()) }, on_press=fn() { host.pick_shape(s.untracked()) }, lead=fn(l : view::View) {
+            markdown_editor_pop_row(r, label=fn() { markdown_editor_shape_name(host.said(r), s.get()) }, on_press=fn() { host.pick_shape(s.untracked()) }, lead=fn(l : view::View) {
               let _ = DocGlyph(l, name=markdown_shape_glyph(s.untracked()), size=mobile_tokens::md_editor_pop_glyph, ink=Ink::Secondary)
             })
           })

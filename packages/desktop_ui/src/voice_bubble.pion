@@ -15,19 +15,11 @@
 ///| toggle and the end of it, both rounded squares concentric with the bar.
 
 import "desktop_tokens"
+import "headless"
 import "motion"
 import "signals"
 import "ui"
 import "view"
-
-///| `x` kept within `0 … 1`.
-fn voice_bubble_unit(x : Double) -> Double {
-  if x > 0.0 {
-    if x < 1.0 { x } else { 1.0 }
-  } else {
-    0.0
-  }
-}
 
 ///| `seconds` said as minutes and seconds (`0:07`, `12:30`).
 pub fn voice_time(seconds : Int) -> String {
@@ -62,23 +54,23 @@ fn voice_bubble_bars(levels : Array[Double]) -> Array[Double] {
 ///| play button `r_s`), never a corner of its own that drifts off it.
 let voice_bubble_inner : SurfaceRadius = SurfaceRadius::Concentric(desktop_tokens::voice_r, desktop_tokens::voice_pad)
 
-///| A voice message (`label`, said) of `levels` (each `0 … 1`) lasting `seconds`, at `played` (followed, `0 … 1`),
+///| A voice message (`label`, said) of `levels` (followed, each `0 … 1`) lasting `seconds`, at `played` (followed, `0 … 1`),
 ///| `playing` (followed). `mine`: one's own (the pill grey, at the row's end). `on_toggle`: the disc pressed (play or
 ///| pause); `on_seek`: the share a press on the waveform seeks to. `disabled` (followed): faded, taking no press.
 #render_thread
 pub fn VoiceBubble(
   parent : view::View,
-  levels~ : Array[Double],
+  levels~ : () -> Array[Double],
   seconds~ : Int,
   played~ : () -> Double,
   playing~ : () -> Bool,
   on_toggle~ : () -> Unit,
   on_seek~ : (Double) -> Unit = fn(_s) { () },
   mine~ : Bool = false,
-  label~ : String = "Voice message",
+  label~ : () -> String = fn() { words_here(parent).media.voice_message },
   disabled~ : () -> Bool = fn() { false },
 ) -> view::View {
-  let bars = voice_bubble_bars(levels)
+  let bars = fn() { voice_bubble_bars(levels()) }
   parent.box(fn(row : view::View) -> Unit {
     let _ = row.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
     if mine {
@@ -96,12 +88,12 @@ pub fn VoiceBubble(
       .gap(view::Live::By(fn() { desktop_tokens::theme(b).gap(desktop_tokens::voice_gap) }))
       // (the play button stands as far in from the bubble's start as from its top and foot, whatever the density: one
       // inset all round it, so its corners stay concentric with the bubble's)
-      .padding(view::Live::By(fn() { (desktop_tokens::voice_pad, 0.0, desktop_tokens::theme(b).gap(desktop_tokens::voice_end_pad), 0.0) }))
+      .padding_logical(view::Live::By(fn() { (0.0, desktop_tokens::theme(b).gap(desktop_tokens::voice_end_pad), 0.0, desktop_tokens::voice_pad) }))
       .group_alpha(view::Live::By(fn() { if disabled() { desktop_tokens::press_off_alpha } else { 1.0 } }))
       said_group(b, label)
       // (the play button: play turning into pause by its shape)
       let d = desktop_tokens::voice_disc_d
-      let _ = Pressable(b, label=fn() { if playing() { "Pause" } else { "Play" } }, on_press=on_toggle, feel=PressFeel::None, haptic=Haptic::Tap, disabled~, children=fn(
+      let _ = Pressable(b, label=fn() { if playing() { words_here(b).media.pause } else { words_here(b).media.play } }, on_press=on_toggle, feel=PressFeel::None, haptic=Haptic::Tap, disabled~, children=fn(
         hit : view::View,
       ) -> Unit {
         pressable_extend(hit, visual=d)
@@ -116,19 +108,26 @@ pub fn VoiceBubble(
       })
       // (the waveform: a bar a level, the played share in ink)
       let wave : signals::Ref[Option[view::View]] = signals::ref_new(None)
-      let seek = fn() {
-        guard wave.v is Some(w) else { return }
-        let (px, _) = signals::untracked(fn() { w.window_down_point() })
-        let (wx, _, ww, _) = w.rect()
-        if ww > 0.0 {
-          on_seek(voice_bubble_unit((px - wx) / ww))
+      // (no knob to take: wherever it is pressed)
+      let hand = SlideHand::new([motion::NodeWay::new(0.0)], reach=0.0, disabled~)
+      // (told only where it is not already: a key held at an end tells nothing)
+      let seek = fn(to : Double) {
+        if to != slide_unit(signals::untracked(played)) {
+          on_seek(to)
         }
       }
-      let _ = Pressable(b, label=fn() { "\{label}, \{voice_time(seconds)}" }, on_press=seek, feel=PressFeel::None, disabled~, role=view::Role::Slider, value=fn() {
-        "\{(voice_bubble_unit(played()) * 100.0).round().to_int()}%"
-      }, children=fn(w : view::View) -> Unit {
+      let long = if seconds > 0 { seconds.to_double() } else { 1.0 }
+      let _ = headless::slider(b, fn() { "\{label()}, \{voice_time(seconds)}" }, fn() { slide_unit(played()) * long }, min=0.0, max=long, step=1.0, fn(to) { seek(to / long) }, disabled~, value_text=fn(v) {
+        (words_here(b).common.out_of)(voice_time(v.round().to_int()), voice_time(seconds))
+      }, drag=fn(d) {
+        if wave.v is Some(w) && hand.at(w, d) is Some((_, p)) {
+          seek(p)
+        }
+      }, fn(w, _s) {
         wave.v = Some(w)
-        pressable_wash(w, by=w, feel=PressFeel::RowWash, radius=voice_bubble_inner)
+        let _ = w.cursor(view::Live::Is(Some(view::Cursor::Arrow)))
+        let _ = focus_ring_on(w, by=w)
+        pressable_wash(w, by=w, feel=PressFeel::RowWash, radius=voice_bubble_inner, held=fn() { hand.held() >= 0 })
         let _ = w
         .row(view::Live::Is(true))
         .height(view::Live::Is(Some(desktop_tokens::voice_h)))
@@ -137,18 +136,23 @@ pub fn VoiceBubble(
         .lines_up(view::Live::Is(Some(view::Along::Middle)))
         .gap(view::Live::Is(desktop_tokens::voice_bar_gap))
         .clips(view::Live::Is(true))
-        let n = bars.length()
-        for i, level in bars {
-          let at = (i.to_double() + 0.5) / n.to_double()
-          let h = desktop_tokens::voice_bar_least + (desktop_tokens::voice_wave_h - desktop_tokens::voice_bar_least) * voice_bubble_unit(level)
-          let _ = w.box(fn(bar : view::View) -> Unit {
-            let _ = surface(bar, SurfaceKind::Pill, radius=SurfaceRadius::Capsule, fill_by=fn() {
-              let th = desktop_tokens::theme(bar)
-              if voice_bubble_unit(played()) >= at { th.ink } else { th.ink3 }
+        // (drawn anew as the levels change: a bar holds nothing of its own to keep, and one that followed its level alone
+        // would cost every message at rest a sixth more to open)
+        w.pick(bars, at_once=true, fn(all : view::View, now : Array[Double]) -> Unit {
+          let _ = all.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle))).gap(view::Live::Is(desktop_tokens::voice_bar_gap))
+          let n = now.length()
+          for i, level in now {
+            let at = (i.to_double() + 0.5) / n.to_double()
+            let h = desktop_tokens::voice_bar_least + (desktop_tokens::voice_wave_h - desktop_tokens::voice_bar_least) * slide_unit(level)
+            let _ = all.box(fn(bar : view::View) -> Unit {
+              let _ = surface(bar, SurfaceKind::Pill, radius=SurfaceRadius::Capsule, fill_by=fn() {
+                let th = desktop_tokens::theme(bar)
+                if slide_unit(played()) >= at { th.ink } else { th.ink3 }
+              })
+              let _ = bar.fixed(desktop_tokens::voice_bar_w, h).points(view::Live::Is(false))
             })
-            let _ = bar.fixed(desktop_tokens::voice_bar_w, h).points(view::Live::Is(false))
-          })
-        }
+          }
+        })
       })
       let _ = Label(b, text=fn() { voice_time(seconds) }, style=desktop_tokens::voice_time_style, ink=Ink::Secondary, tabular=true, lines=Lines::Clip)
     })
@@ -164,13 +168,13 @@ pub enum VoiceState {
   Thinking
 }
 
-///| What `s` is said as.
-pub fn VoiceState::label(self : VoiceState) -> String {
+///| What it is called in `words` (`words_here(v).media`).
+pub fn VoiceState::label(self : VoiceState, words : MediaWords) -> String {
   match self {
-    Connecting => "Connecting"
-    Listening => "Listening"
-    Speaking => "Speaking"
-    Thinking => "Thinking"
+    Connecting => words.connecting
+    Listening => words.listening
+    Speaking => words.speaking
+    Thinking => words.thinking
   }
 }
 
@@ -189,7 +193,7 @@ pub fn VoiceSession(
   seconds~ : () -> Int = fn() { 0 },
   on_mute~ : () -> Unit,
   on_end~ : () -> Unit,
-  label~ : String = "Voice session",
+  label~ : () -> String = fn() { words_here(parent).media.voice_session },
 ) -> view::View {
   parent.box(fn(lane : view::View) -> Unit {
     let _ = lane.row(view::Live::Is(true)).shrink(view::Live::Is(0.0))
@@ -197,7 +201,7 @@ pub fn VoiceSession(
   })
 }
 
-///| A rounded square control of the session (`voice_ctl_d`, `voice_ctl_r`) said `label`: `rest` its ground, `glyph`
+///| A rounded square control of the session (`voice_ctl_step`, `voice_ctl_r`) said `label`: `rest` its ground, `glyph`
 ///| drawn in it.
 fn voice_session_control(
   bar : view::View,
@@ -208,12 +212,11 @@ fn voice_session_control(
   glyph : (view::View) -> Unit,
 ) -> Unit {
   let _ = Pressable(bar, label~, on_press~, feel=PressFeel::None, haptic=Haptic::Tap, selected?=selected, children=fn(hit : view::View) -> Unit {
-    let md = desktop_tokens::voice_ctl_d
-    pressable_extend(hit, visual=md)
+    pressable_extend_by(hit, fn() { control_at(hit, desktop_tokens::voice_ctl_step).h })
     let _ = hit.box(fn(face : view::View) -> Unit {
       control_face(face, by=hit, rest=fn(th) { rest(face, th) }, radius=SurfaceRadius::R(desktop_tokens::voice_ctl_r))
       pressable_face(face, by=hit)
-      let _ = face.fixed(md, md).center().points(view::Live::Is(false))
+      let _ = control_square(face, desktop_tokens::voice_ctl_step).center().points(view::Live::Is(false))
       glyph(face)
     })
   })
@@ -228,7 +231,7 @@ fn voice_session_bar(
   seconds : () -> Int,
   on_mute : () -> Unit,
   on_end : () -> Unit,
-  label : String,
+  label : () -> String,
 ) -> Unit {
   let _ = surface(bar, SurfaceKind::Floating, radius=SurfaceRadius::R(desktop_tokens::voice_session_r), liquid=LiquidLook::sheet())
   let p = desktop_tokens::voice_session_pad
@@ -238,10 +241,10 @@ fn voice_session_bar(
   .height(view::Live::Is(Some(desktop_tokens::voice_session_h)))
   .lines_up(view::Live::Is(Some(view::Along::Middle)))
   .gap(view::Live::By(fn() { desktop_tokens::theme(bar).gap(desktop_tokens::voice_session_gap) }))
-  .padding(view::Live::By(fn() {
+  .padding_logical(view::Live::By(fn() {
     let th = desktop_tokens::theme(bar)
     // (its words start as far in as its controls end: the dot stands where a control's glyph would)
-    (th.gap(desktop_tokens::voice_session_gap), 0.0, th.gap(p), 0.0)
+    (0.0, th.gap(p), 0.0, th.gap(desktop_tokens::voice_session_gap))
   }))
   said_group(bar, label)
   // (live: listening or speaking, not muted; the dot turns to the positive ink on the compositor)
@@ -254,7 +257,7 @@ fn voice_session_bar(
   }
   let on = desktop_tokens::way_on(bar, live, spec=desktop_tokens::m_voice_state_in, back=desktop_tokens::m_voice_state_out, tint_by=fn() {
     let th = desktop_tokens::theme(bar)
-    desktop_tokens::turn_tint(surface_fill_here(bar), th.ink3, th.positive)
+    desktop_tokens::turn_tint(surface_fill_here(bar), th.ink3, th.positive_mark)
   })
   let _ = bar.owns(fn() { on.stop() })
   let _ = bar.box(fn(words : view::View) -> Unit {
@@ -264,18 +267,28 @@ fn voice_session_bar(
       let _ = dot.fixed(dd, dd).shrink(view::Live::Is(0.0)).points(view::Live::Is(false))
       // (a mark in an ink, not a surface: what it stands on stays what its holder's is, glass included)
       let _ = surface(dot, SurfaceKind::Pill, radius=SurfaceRadius::Capsule, fill_by=fn() {
-        desktop_tokens::lerp_color(ink_on(dot, Ink::Tertiary), ink_on(dot, Ink::Positive), on.shown(dot))
+        desktop_tokens::lerp_color(ink_on(dot, Ink::Tertiary), desktop_tokens::theme(dot).positive_mark, on.shown(dot))
       }, tells=false)
     })
     let _ = words.box(fn(slot : view::View) -> Unit {
       let _ = slot.shrink(view::Live::Is(0.0))
       let word = fn(v : view::View, text : () -> String) { let _ = Label(v, text~, style=desktop_tokens::voice_state_style, weight=desktop_tokens::w_medium, lines=Lines::Clip) }
-      word(slot, fn() { if muted() { "Muted" } else { state().label() } })
+      word(slot, fn() {
+        let w = words_here(slot).media
+        if muted() { w.muted } else { state().label(w) }
+      })
       // (as wide as the widest of its words, so a state turned moves neither the time nor the button being pressed)
-      for w in ["Muted", VoiceState::Connecting.label(), VoiceState::Listening.label(), VoiceState::Speaking.label(), VoiceState::Thinking.label()] {
+      let all : Array[(MediaWords) -> String] = [
+        fn(w) { w.muted },
+        fn(w) { VoiceState::Connecting.label(w) },
+        fn(w) { VoiceState::Listening.label(w) },
+        fn(w) { VoiceState::Speaking.label(w) },
+        fn(w) { VoiceState::Thinking.label(w) },
+      ]
+      for said in all {
         let _ = slot.box(fn(v : view::View) -> Unit {
           let _ = v.height(view::Live::Is(Some(0.0))).clips(view::Live::Is(true)).alpha(view::Live::Is(0.0)).hides(view::Live::Is(true)).points(view::Live::Is(false))
-          word(v, fn() { w })
+          word(v, fn() { said(words_here(v).media) })
         })
       }
     })
@@ -295,7 +308,7 @@ fn voice_session_bar(
       let at = (i.to_double() + 0.5) / n.to_double()
       let _ = meter.box(fn(b : view::View) -> Unit {
         let _ = surface(b, SurfaceKind::Pill, radius=SurfaceRadius::Capsule, fill_by=fn() {
-          if !muted() && voice_bubble_unit(level()) >= at {
+          if !muted() && slide_unit(level()) >= at {
             ink_on(b, Ink::Primary)
           } else {
             ink_on(b, Ink::Tertiary)
@@ -308,16 +321,16 @@ fn voice_session_bar(
   // (mute and end held together, `voice_ctl_gap` apart)
   let _ = bar.box(fn(ctls : view::View) -> Unit {
     let _ = ctls.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle))).gap(view::Live::Is(desktop_tokens::voice_ctl_gap))
-    voice_session_control(ctls, fn() { if muted() { "Unmute" } else { "Mute" } }, on_mute, fn(face, _th) { pressable_fill(face, SurfaceKind::Pill) }, selected=muted, fn(
+    voice_session_control(ctls, fn() { if muted() { words_here(ctls).media.unmute } else { words_here(ctls).media.mute } }, on_mute, fn(face, _th) { pressable_fill(face, SurfaceKind::Pill) }, selected=muted, fn(
       face : view::View,
     ) -> Unit {
       // (struck through as it is muted, the line let go again as it is not)
       let _ = AnimatedGlyph(face, name="mic", active=muted, size=desktop_tokens::voice_glyph, ink=Ink::Primary, optical=.Auto)
     })
-    voice_session_control(ctls, fn() { "End" }, on_end, fn(face, th) { desktop_tokens::tinted(th, surface_fill_here(face), th.danger) }, fn(
+    voice_session_control(ctls, fn() { words_here(ctls).media.end }, on_end, fn(face, th) { desktop_tokens::tinted(th, surface_fill_here(face), th.danger_mark) }, fn(
       face : view::View,
     ) -> Unit {
-      let _ = Glyph(face, name="phone-down", size=desktop_tokens::voice_glyph, ink=Ink::Danger, optical=.Auto)
+      let _ = Glyph(face, name="phone-down", size=desktop_tokens::voice_glyph, ink_by=fn() { mark_on(face, Ink::Danger) }, optical=.Auto)
     })
   })
 }

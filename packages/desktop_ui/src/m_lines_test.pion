@@ -1,0 +1,772 @@
+import "collections"
+import "desktop_audit"
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| Groups of lines under a title each, folding, `240 × 600`: which are folded, what is made of each line, the acts.
+struct LinesScene {
+  t : ui::Tester
+  tree : view::Tree
+  lines : LineColumn
+  folded : signals::Signal[Array[Int]]
+  turns : signals::Signal[Int]
+  // (each group's own lines, by their names; how many changes of them came)
+  groups : signals::Ref[Array[Array[Int]]]
+  data : signals::Signal[Int]
+  // (the name of the line chosen, `-1` none)
+  chosen : signals::Signal[Int]
+  made : Map[Int, view::View]
+  card : view::View
+  // (the line the keys were on as last looked)
+  had : signals::Ref[String]
+}
+
+///| A group's title among the names of its lines.
+let lines_test_title : Int = 100000
+
+///| Which of `groups` line `i` is of.
+fn lines_test_group(groups : Array[Array[Int]], i : Int) -> Int {
+  let mut foot = 0
+  for g, of in groups {
+    foot = foot + 1 + of.length()
+    if i < foot {
+      return g
+    }
+  }
+  -1
+}
+
+///| Every line of `groups` by its name: a title's its group's, a line's its own.
+fn lines_test_names(groups : Array[Array[Int]]) -> Array[Int] {
+  let out : Array[Int] = []
+  for g, of in groups {
+    out.push(lines_test_title + g)
+    for n in of {
+      out.push(n)
+    }
+  }
+  out
+}
+
+///| The scene of `groups` (how many lines each holds).
+fn lines_test_scene(many : Array[Int], hz~ : Double = 240.0) -> LinesScene {
+  let first : Array[Array[Int]] = []
+  for n in many {
+    let of : Array[Int] = []
+    for i = 0; i < n; i = i + 1 {
+      of.push(1000 * first.length() + i)
+    }
+    first.push(of)
+  }
+  let groups = signals::ref_new(first)
+  let data = signals::signal(0)
+  let names = fn() {
+    let _ = data.get()
+    lines_test_names(groups.v)
+  }
+  let folded : signals::Signal[Array[Int]] = signals::signal([])
+  let turns = signals::signal(0)
+  let chosen = signals::signal(-1)
+  let made : Map[Int, view::View] = Map::new()
+  let held : signals::Ref[Option[(LineColumn, view::View)]] = signals::ref_new(None)
+  let table = fn() {
+    let _ = data.get()
+    let out = LineTable::new()
+    for g, of in groups.v {
+      let mut away = false
+      for k in folded.get() {
+        if k == g {
+          away = true
+        }
+      }
+      out.line(if g > 0 { 32.0 } else { 20.0 })
+      for i = 0; i < of.length(); i = i + 1 {
+        if away {
+          out.folded()
+        } else {
+          out.line(30.0)
+        }
+      }
+    }
+    out
+  }
+  let preset = test_support_preset()
+  let t = ui::Tester::tree(test_support_window(preset, fn(p) {
+    let _ = p.lines_up(view::Live::Is(Some(view::Along::Start)))
+    let _ = p.box(fn(card : view::View) -> Unit {
+      let _ = card.fixed(240.0, 600.0)
+      let l = LineColumn::new(table~, data=fn() { data.get() }, act=fn() { if folded.get().length() == 0 { 0 } else { turns.get() } }, keys=LineKeys::{
+        key: fn(i) { "\{names()[i]}" },
+        find: fn(key) {
+          for i, n in names() {
+            if "\{n}" == key {
+              return i
+            }
+          }
+          -1
+        },
+        takes: fn(_i) { true },
+        up: fn(_i) { -1 },
+        chosen: fn() { "\{chosen.get()}" },
+        chosen_at: fn() {
+          let one = chosen.get()
+          if one < 0 { -1 } else { collections::arr_search_by(names(), fn(n) { n == one }).unwrap_or(-1) }
+        },
+      })
+      held.v = Some((l, card))
+      let _ = card.box(fn(area : view::View) -> Unit {
+        let _ = gives_way(area)
+        lines_in(area, l, item=fn(i) { names()[i] }, key=fn(i) { "\{i}" }, part=fn(i) { "\{lines_test_group(groups.v, i)}" }, row=fn(slot, line) {
+          let i = line.untracked().of
+          made.set(i, slot)
+          let _ = slot.owns(fn() { if made.get(i) is Some(v) && v.id() == slot.id() { made.remove(i) } })
+          l.holds(slot, line)
+          let _ = slot.focusable(view::Live::Is(true))
+          l.takes_keys(slot, line)
+        })
+      })
+    })
+  }), w=1280.0, h=800.0, dark=false, platform=0)
+  desktop_audit::walk_on(t, 30)
+  t.set_frame_period(1000.0 / hz)
+  guard held.v is Some((lines, card)) && ui::view_tree() is Some(tree) else { abort("no scene") }
+  LinesScene::{ t, tree, lines, folded, turns, groups, data, chosen, made, card, had: signals::ref_new("") }
+}
+
+///| Group `g` folded or opened, as a press does; `also` in the same change.
+fn LinesScene::turn(self : LinesScene, g : Int, also~ : () -> Unit = fn() { () }) -> Unit {
+  view::transition(fn() {
+    let out : Array[Int] = []
+    for k in self.folded.untracked() {
+      if k != g {
+        out.push(k)
+      }
+    }
+    if out.length() == self.folded.untracked().length() {
+      out.push(g)
+    }
+    self.folded.set(out)
+    self.turns.set(self.turns.untracked() + 1)
+    also()
+  })
+}
+
+///| The lines of each group said anew, by nobody's act.
+fn LinesScene::tells(self : LinesScene, change : (Array[Array[Int]]) -> Unit) -> Unit {
+  let now : Array[Array[Int]] = []
+  for of in self.groups.v {
+    now.push(of.copy())
+  }
+  change(now)
+  self.groups.v = now
+  self.data.set(self.data.untracked() + 1)
+}
+
+///| Line `name` chosen.
+fn LinesScene::choose(self : LinesScene, name : Int) -> Unit {
+  self.chosen.set(name)
+}
+
+///| Whether the line that shows for the one chosen is whole in sight.
+fn LinesScene::chosen_seen(self : LinesScene) -> Bool {
+  let (t, i, at) = (self.lines.seen.table, self.lines.chosen_shown(), self.lines.scroll.drawn_now())
+  t.tops[i] > at - 0.6 && t.tops[i] + t.talls[i] < at + self.card.rect().3 + 0.6
+}
+
+///| Where each line made that is near what is in sight is drawn in the last frame, from its top to its foot, in order.
+fn LinesScene::drawn(self : LinesScene) -> Array[(Int, Double, Double)] {
+  let at : Map[String, view::Drawn] = Map::new()
+  for d in self.t.drawn() {
+    at.set("\{d.id.at}:\{d.id.gen}", d)
+  }
+  let out : Array[(Int, Double, Double)] = []
+  for i in lines_test_names(self.groups.v) {
+    if self.made.get(i) is Some(v) && at.get("\{v.id().at}:\{v.id().gen}") is Some(d) {
+      let g = self.tree.ground_drawn_of(d.id)
+      let (y0, y1) = (d.y + g.dy, d.y + g.dy + d.h + g.dh)
+      // (the keys' line, out of sight, stands where it is and goes with none)
+      if !(self.lines.apart is Some(a) && a.key == "\{i}") {
+        out.push((i, y0, y1))
+      }
+    }
+  }
+  out
+}
+
+///| The keys on the node of the line they were on, as long as it is there, not folded away, and they were sent nowhere else.
+fn LinesScene::keyed(self : LinesScene, label : String) -> Unit {
+  let on = self.lines.on.untracked()
+  let there = self.made.get(on.to_int().unwrap_or(-1))
+  let has = there is Some(v) && signals::untracked(fn() { v.focused() })
+  if on != "" && on == self.had.v && self.lines.stands(on) {
+    debug_assert(has, "\{label}: the keys not on line \{on}, \{if there is Some(_) { "a node" } else { "no node" }}")
+  }
+  self.had.v = if has { on } else { "" }
+}
+
+///| `act`, then `n` frames at 240 Hz: nothing laid out (past the first of an act's), no two neighbours over each other or further
+///| apart than they stand, the column whole from the top of what shows it to its foot, each going one way.
+fn LinesScene::walk(self : LinesScene, act : () -> Unit, n : Int, label : String, one_way~ : Bool = true, wheeled~ : Bool = false, jumps~ : Double = 9600.0 * self.t.frame_period() / 1000.0) -> Unit {
+  let before = self.drawn()
+  let whole = self.lines.seen.table.total >= self.card.rect().3
+  // (from where each stood before the act)
+  let was : Map[Int, Double] = Map::new()
+  for d in before {
+    was.set(d.0, d.1)
+  }
+  act()
+  let goes : Map[Int, Double] = Map::new()
+  let (_, cy, _, ch) = self.card.rect()
+  let mut seen = self.t.frame_hash()
+  let mut foot0 = cy
+  for d in before {
+    foot0 = if d.2 > foot0 { d.2 } else { foot0 }
+  }
+  foot0 = if foot0 < cy + ch { foot0 } else { cy + ch }
+  for f = 0; f < n; f = f + 1 {
+    let went = self.lines.ends > 0.0
+    if !self.t.frame_as_host() {
+      continue
+    }
+    self.keyed("\{label}: frame \{f}")
+    let p = self.t.frame_perf()
+    // (its way over: a frame drawing nothing new lets go of what it kept)
+    let over = f > 0 && self.lines.ends <= 0.0
+    debug_assert(f == 0 || wheeled || p.laid == 0 && (p.tree_laid == 0 || over && p.tree_laid < 8), "\{label}: laid out on frame \{f}: \{p.laid} \{p.tree_laid}")
+    let now = self.t.frame_hash()
+    // (a scroll's bar fades as it likes)
+    if f > 0 && over && went && !wheeled {
+      debug_assert(now == seen, "\{label}: letting go of what it kept drew another picture on frame \{f}")
+    }
+    seen = now
+    let mut last : Option[(Int, Double)] = None
+    let mut from = 1.0e9
+    let mut to = -1.0e9
+    for d in self.drawn() {
+      let (i, y0, y1) = d
+      match last {
+        Some((j, foot)) => {
+          debug_assert(y0 - foot > -0.6, "\{label}: line \{i} over line \{j} on frame \{f}: \{foot} \{y0}")
+          debug_assert(y0 <= cy || foot >= cy + ch || y0 - foot < 0.6, "\{label}: a gap between lines \{j} and \{i} on frame \{f}: \{foot} \{y0}")
+        }
+        None => ()
+      }
+      debug_assert(y1 - y0 < 32.1, "\{label}: line \{i} \{y1 - y0} tall on frame \{f}")
+      last = Some((i, y1))
+      from = if y0 < from { y0 } else { from }
+      to = if y1 > to { y1 } else { to }
+      if f == 0 && y0 < cy + ch && y1 > cy && was.get(i) is Some(y) {
+        debug_assert((y0 - y).abs() < jumps, "\{label}: line \{i} jumped on frame \{f}: \{y} \{y0}")
+      }
+      if one_way && was.get(i) is Some(y) && (y0 - y).abs() > 0.05 {
+        let way = if y0 > y { 1.0 } else { -1.0 }
+        if goes.get(i) is Some(g) {
+          debug_assert(g == way, "\{label}: line \{i} turned back on frame \{f}: \{y} \{y0}")
+        } else {
+          goes.set(i, way)
+        }
+      }
+      was.set(i, y0)
+    }
+    debug_assert(from <= cy + 0.6 || self.lines.scroll.drawn_now() == 0.0, "\{label}: nothing at the top on frame \{f}: \{from}")
+    // (more than fills it before and after: never a gap at its foot on the way)
+    // (nor one that was there, told anew as it closes, any wider)
+    // (but for the column's own end, or one drawn over the foot till now: on as fast as it went, a little further)
+    let shown = self.lines.seen.table.shown
+    let ends = foot0 < cy + ch || self.lines.moves[self.lines.moves.length() - 1].i >= shown[shown.length() - 1]
+    debug_assert(!whole || self.lines.seen.table.total < ch || to >= foot0 - (if ends { 100.0 } else { 0.6 }), "\{label}: nothing at the foot on frame \{f}: \{foot0} \{to}")
+    foot0 = if to < cy + ch { to } else { cy + ch }
+    if f == 0 {
+      debug_assert(self.made.length() < 90, "\{label}: \{self.made.length()} lines made")
+    }
+  }
+}
+
+test "lines: a thousand: those in sight alone are made; folding, opening, turned back and another meanwhile, at 240 Hz none crosses another" {
+  let s = lines_test_scene([3, 1000, 30, 5])
+  debug_assert(s.made.length() < 40, "\{s.made.length()} made")
+  s.walk(fn() { s.turn(1) }, 400, "fold")
+  assert_eq(test_support_idle(s.t), 0)
+  debug_assert(s.made.length() < 40, "\{s.made.length()} made")
+  s.walk(fn() { s.turn(1) }, 400, "open")
+  s.walk(fn() { s.turn(1) }, 20, "fold, a while")
+  s.walk(fn() { s.turn(1) }, 12, "turned back", one_way=false)
+  s.walk(fn() { s.turn(1) }, 20, "and again", one_way=false)
+  s.walk(fn() { s.turn(2) }, 20, "another meanwhile", one_way=false)
+  s.walk(fn() { s.turn(0) }, 400, "and one over it", one_way=false)
+  assert_eq(test_support_idle(s.t), 0)
+}
+
+test "lines: scrolled to the foot, the last groups folded: all of it brought down with what is over it" {
+  let s = lines_test_scene([3, 100, 30, 5])
+  let foot = fn() {
+    s.lines.scroll.put(1.0e9)
+    s.lines.scroll.put(s.lines.scroll.most())
+    let _ = s.t.frames(10, ms=16.0)
+  }
+  foot()
+  s.walk(fn() { s.turn(2) }, 400, "at the foot")
+  s.walk(fn() { s.turn(2) }, 400, "opened again")
+  foot()
+  s.walk(fn() { s.turn(1) }, 400, "what is over it folded")
+  s.walk(fn() { s.turn(1) }, 30, "opened")
+  s.walk(fn() { s.turn(3) }, 400, "the last meanwhile", one_way=false)
+  // (folded while it still glides)
+  s.lines.scroll.put(0.0)
+  let _ = s.t.frames(10, ms=16.0)
+  s.lines.scroll.spring_to(1500.0)
+  let _ = s.t.frames(10, ms=1000.0 / 240.0)
+  s.walk(fn() { s.turn(1) }, 400, "while it glides", one_way=false, wheeled=true)
+  assert_eq(test_support_idle(s.t), 0)
+}
+
+test "lines: wheeled while an act is on its way, none crosses another nor leaves a gap" {
+  let s = lines_test_scene([3, 1000, 60, 5])
+  s.walk(fn() { s.turn(1) }, 16, "fold")
+  for k = 0; k < 12; k = k + 1 {
+    s.walk(fn() { s.t.wheel(100.0, 300.0, 25.0) }, 3, "wheeled \{k}", one_way=false, wheeled=true, jumps=75.0)
+  }
+  s.walk(fn() { s.turn(1) }, 16, "open", one_way=false)
+  for k = 0; k < 12; k = k + 1 {
+    s.walk(fn() { s.t.wheel(100.0, 300.0, 25.0) }, 3, "wheeled on \{k}", one_way=false, wheeled=true, jumps=75.0)
+  }
+  s.walk(fn() { s.turn(0) }, 400, "to rest", one_way=false)
+  assert_eq(test_support_idle(s.t), 0)
+  // (while what is pushed out of sight is still seen)
+  let s = lines_test_scene([3, 1000, 60, 5])
+  s.walk(fn() { s.turn(1) }, 400, "folded")
+  s.walk(fn() { s.turn(1) }, 4, "opening", one_way=false)
+  for k = 0; k < 12; k = k + 1 {
+    s.walk(fn() { s.t.wheel(100.0, 300.0, 25.0) }, 2, "wheeled as it opens \{k}", one_way=false, wheeled=true, jumps=75.0)
+  }
+}
+
+test "lines: what is needed looked at twice in one change is the same: where each is drawn on every frame, how many are made" {
+  let went = fn(twice : Bool) -> Array[(Array[(Int, Double, Double)], Int)] {
+    let s = lines_test_scene([3, 200, 60])
+    let again = fn() {
+      if twice {
+        signals::untracked(fn() {
+          guard s.lines.area.v is Some(area) else { abort("no area") }
+          s.lines.sees(area)
+          s.lines.sees(area)
+        })
+      }
+    }
+    let out : Array[(Array[(Int, Double, Double)], Int)] = []
+    for g in [1, 2, 1] {
+      s.turn(g, also=again)
+      for f = 0; f < 24; f = f + 1 {
+        let _ = s.t.frame_as_host()
+        if f == 0 || f == 11 {
+          again()
+        }
+        out.push((s.drawn(), s.made.length()))
+      }
+      // (and of other lines, on the way)
+      s.tells(fn(of) { let _ = of[0].remove(0) })
+      again()
+    }
+    out
+  }
+  let once = went(false)
+  let twice = went(true)
+  for f, o in once {
+    debug_assert(twice[f] == o, "another on frame \{f}")
+  }
+}
+
+test "lines: other lines told while an act is on its way: what goes goes on from where they are, none over another, at 60 and 240 Hz" {
+  for hz in [60.0, 240.0] {
+    let n = (hz / 20.0).to_int()
+    for late in [1, 2] {
+      let s = lines_test_scene([3, 1000, 60, 5], hz~)
+      let told = [
+        ("one in sight gone", fn(of : Array[Array[Int]]) { let _ = of[1].remove(4) }),
+        ("one over it come", fn(of : Array[Array[Int]]) { of[0].insert(1, 90000 + of[0].length()) }),
+        ("one come in what folds", fn(of : Array[Array[Int]]) { of[1].insert(2, 80000 + of[1].length()) }),
+        ("one under it gone", fn(of : Array[Array[Int]]) { let _ = of[2].remove(1) }),
+        ("the same", fn(_of : Array[Array[Int]]) { () }),
+      ]
+      for e in told {
+        let (what, change) = e
+        for way in ["fold", "open"] {
+          s.walk(fn() { s.turn(1) }, n * late, "\{hz} Hz, \{way}", one_way=false)
+          s.walk(fn() { s.tells(change) }, 400, "\{hz} Hz, \{way}, \{what}", one_way=false, jumps=9600.0 / hz + 32.0, wheeled=true)
+          assert_eq(s.lines.ends, 0.0)
+        }
+      }
+      assert_eq(test_support_idle(s.t), 0)
+    }
+  }
+}
+
+test "lines: scrolled on an act's way, then turned back, at 60 and 240 Hz" {
+  for hz in [60.0, 240.0] {
+    let n = (hz / 30.0).to_int()
+    let s = lines_test_scene([3, 1000, 60, 5], hz~)
+    // (by the hand, as a press is: the bar shown by the wheel takes the length of what is left at once)
+    for by in [30.0, 400.0, -30.0, -400.0] {
+      s.walk(fn() { s.t.by_hand(fn() { s.turn(1) }) }, n, "\{hz} Hz, turned", one_way=false, wheeled=true)
+      s.walk(fn() { s.t.wheel(100.0, 300.0, by) }, n, "\{hz} Hz, wheeled \{by}", one_way=false, wheeled=true, jumps=1.0e9)
+      s.walk(fn() { s.t.by_hand(fn() { s.turn(1) }) }, n, "\{hz} Hz, turned back after \{by}", one_way=false, wheeled=true)
+    }
+    s.walk(fn() { s.turn(0) }, 400, "\{hz} Hz, to rest", one_way=false, wheeled=true)
+    assert_eq(test_support_idle(s.t), 0)
+  }
+}
+
+test "lines: scrolled far past what an act carries, or to where the keys are: what is in sight is there, whole" {
+  // (a group opening, then scrolled into the middle of it; folding, then scrolled into what is under it)
+  for by in [2000.0, 900.0, 300.0, 12000.0, 1.0e9] {
+    for way in ["fold", "open"] {
+      let s = lines_test_scene([3, 1000, 60, 5])
+      if way == "open" {
+        s.walk(fn() { s.turn(1) }, 400, "folded")
+      }
+      s.walk(fn() { s.turn(1) }, 4, way, one_way=false)
+      s.walk(fn() { s.lines.scroll.put(by) }, 400, "\{way}, then \{by} down", one_way=false, wheeled=true, jumps=1.0e9)
+      debug_assert(s.lines.ends == 0.0, "\{by} \{way}: still kept")
+      s.walk(fn() { s.turn(1) }, 4, "\{way}, turned back", one_way=false)
+      s.walk(fn() { s.lines.scroll.put(0.0) }, 400, "\{way}, then to the top", one_way=false, wheeled=true, jumps=1.0e9)
+    }
+  }
+  // (the keys' line, out of sight, comes into it on the way)
+  for at in [2900.0, 2500.0] {
+    let s = lines_test_scene([3, 1000, 60, 5])
+    s.lines.goes_to(100)
+    desktop_audit::walk_on(s.t, 30)
+    s.lines.scroll.put(0.0)
+    desktop_audit::walk_on(s.t, 30)
+    debug_assert(s.lines.apart is Some(_), "in sight")
+    s.walk(fn() { s.turn(0) }, 4, "fold", one_way=false)
+    s.walk(fn() { s.lines.scroll.put(at) }, 400, "to the keys' line at \{at}", one_way=false, wheeled=true, jumps=1.0e9)
+  }
+  let s = lines_test_scene([3, 1000, 60, 5])
+  s.lines.goes_to(30)
+  desktop_audit::walk_on(s.t, 30)
+  s.lines.scroll.put(0.0)
+  desktop_audit::walk_on(s.t, 30)
+  debug_assert(s.lines.apart is Some(_), "in sight")
+  s.walk(fn() { s.turn(0) }, 4, "fold", one_way=false)
+  for k = 0; k < 14; k = k + 1 {
+    s.walk(fn() { s.t.wheel(100.0, 300.0, 25.0) }, 2, "wheeled to the keys' line \{k}", one_way=false, wheeled=true, jumps=75.0)
+  }
+}
+
+test "lines: an act that comes with other lines, or outside a transition while another is on its way: there at once, whole" {
+  let s = lines_test_scene([8, 200, 60, 5])
+  let away = fn() {
+    s.tells(fn(of) {
+      for _i = 0; _i < 5; _i = _i + 1 { let _ = of[0].remove(0) }
+      of[0].push(70000 + of[0].length() + of[1].length())
+    })
+  }
+  s.walk(fn() { s.turn(1, also=away) }, 400, "folded with other lines", one_way=false, jumps=1.0e9)
+  s.walk(fn() { s.turn(1) }, 8, "opening", one_way=false)
+  let back = fn() { s.tells(fn(of) { of[0].insert(0, 71000) }) }
+  s.walk(fn() { s.turn(1, also=back) }, 400, "on its way, with other lines", one_way=false, jumps=1.0e9)
+  assert_eq(s.lines.ends, 0.0)
+  s.walk(fn() { s.turn(1) }, 8, "again", one_way=false)
+  s.walk(fn() {
+    s.folded.set([0])
+    s.turns.set(s.turns.untracked() + 1)
+  }, 400, "outside a transition", one_way=false, jumps=1.0e9)
+  assert_eq(s.lines.ends, 0.0)
+  assert_eq(test_support_idle(s.t), 0)
+}
+
+test "lines: folded and scrolled again and again before any way is over, no more is made than two windows hold" {
+  let s = lines_test_scene([3, 1000, 60, 5])
+  let mut most = 0
+  for k = 0; k < 24; k = k + 1 {
+    s.lines.scroll.put((k % 12).to_double() * 800.0)
+    for _f = 0; _f < 2; _f = _f + 1 { let _ = s.t.frame_as_host() }
+    s.walk(fn() { s.turn(k % 3) }, 2, "act \{k}", one_way=false, jumps=1.0e9)
+    let n = s.made.length()
+    most = if n > most { n } else { most }
+  }
+  debug_assert(most < 90, "\{most} made")
+}
+
+test "lines: the keys' line wheeled out of sight, a frame at a time, however many: the same node, the keys on it still; while an act is on its way too" {
+  for folds in [false, true] {
+    for more in [1, 2, 3, 4, 5] {
+      let s = lines_test_scene([3, 1000, 60, 5])
+      s.lines.goes_to(10)
+      desktop_audit::walk_on(s.t, 30)
+      let on = s.lines.on.untracked()
+      guard s.made.get(on.to_int().unwrap_or(-1)) is Some(v) else { abort("not made") }
+      let id = v.id()
+      let label = "\{more} more\{if folds { ", folding" } else { "" }}"
+      s.keyed(label)
+      assert_eq(s.had.v, on)
+      if folds {
+        s.turn(2)
+      }
+      let look = fn(at : String) {
+        s.keyed("\{label}, \{at}")
+        debug_assert(s.made.get(on.to_int().unwrap_or(-1)) is Some(w) && w.id() == id, "\{label}, \{at}: made again")
+      }
+      let mut left = 200
+      while !(s.lines.apart is Some(_)) && left > 0 {
+        s.t.wheel(100.0, 300.0, 60.0)
+        let _ = s.t.frame_as_host()
+        look("on its way out")
+        left = left - 1
+      }
+      debug_assert(left > 0, "\{label}: never out of sight")
+      for k = 0; k < more; k = k + 1 {
+        s.lines.scroll.put(s.lines.scroll.drawn_now() + 40.0)
+        let _ = s.t.frame_as_host()
+        look("out of sight \{k}")
+      }
+      desktop_audit::walk_on(s.t, 200)
+      look("at rest")
+      s.t.key(ui::key_code_down)
+      let _ = s.t.frames(3, ms=16.0)
+      debug_assert(s.lines.on.untracked() != on, "\{label}: \u{2193} went nowhere")
+      s.keyed("\{label}, \u{2193}")
+    }
+  }
+}
+
+test "lines: lines come and gone over what is in sight, scrolled down: the first in sight stays where it is, or the next where that is gone; at the top they come in over it" {
+  let s = lines_test_scene([30, 1000, 60, 5])
+  let y = fn(i : Int) -> Double {
+    for d in s.drawn() {
+      if d.0 == i { return d.1 }
+    }
+    -1.0e9
+  }
+  let tells = fn(what : String, line : Int, change : (Array[Array[Int]]) -> Unit) {
+    let was = y(line)
+    let node = s.made.get(line)
+    s.tells(change)
+    for f = 0; f < 3; f = f + 1 {
+      let _ = s.t.frame_as_host()
+      debug_assert((y(line) - was).abs() < 0.6, "\{what}: line \{line} from \{was} to \{y(line)} on frame \{f}")
+    }
+    debug_assert(node is Some(a) && s.made.get(line) is Some(b) && a.id() == b.id(), "\{what}: made again")
+  }
+  // (at the top: over it, as ever)
+  let top = y(0)
+  s.tells(fn(of) { of[0].insert(0, 95000) })
+  let _ = s.t.frame_as_host()
+  assert_true((y(95000) - top).abs() < 0.6)
+  // (`1000 + n` the `n`th of the second group)
+  s.lines.scroll.put(20.0 + 31.0 * 30.0 + 32.0 + 100.0 * 30.0 + 10.0)
+  desktop_audit::walk_on(s.t, 60)
+  tells("come over it", 1100, fn(of) { for i = 0; i < 40; i = i + 1 { of[0].insert(0, 96000 + i) } })
+  tells("gone over it", 1100, fn(of) { for _i = 0; _i < 20; _i = _i + 1 { let _ = of[0].remove(0) } })
+  tells("come under it", 1100, fn(of) { of[2].insert(0, 97000) })
+  tells("itself gone, others come over it", 1101, fn(of) {
+    let _ = of[1].remove(100)
+    of[0].insert(0, 97500)
+    of[0].insert(0, 97501)
+  })
+  // (on an act's way too)
+  s.turn(2)
+  for _f = 0; _f < 4; _f = _f + 1 { let _ = s.t.frame_as_host() }
+  tells("on an act's way", 1101, fn(of) { of[0].insert(0, 98000) })
+  desktop_audit::walk_on(s.t, 100)
+  assert_eq(test_support_idle(s.t), 0)
+}
+
+test "lines: scrolled down, lines moved among the others: what is in sight stands still but for those, none of it goes with one sent to the top" {
+  let to_top = fn(of : Array[Int], i : Int) { let n = of.remove(i); of.insert(0, n) }
+  for e in [
+    ("the first in sight to the top", 1, fn(of : Array[Int]) { to_top(of, 100) }),
+    ("the second to the top (the first down into its place)", 2, fn(of : Array[Int]) { to_top(of, 101) }),
+    ("one under it to the top", 0, fn(of : Array[Int]) { to_top(of, 400) }),
+    ("the first two the other way round", 2, fn(of : Array[Int]) { let n = of.remove(100); of.insert(101, n) }),
+    ("one over it to the foot", 0, fn(of : Array[Int]) { let n = of.remove(3); of.push(n) }),
+    ("all the other way round", 1000, fn(of : Array[Int]) {
+      let was = of.copy()
+      for i in 0..<was.length() { of[i] = was[was.length() - 1 - i] }
+    }),
+  ] {
+    let (what, go, change) = e
+    let s = lines_test_scene([3, 1000, 60, 5])
+    s.lines.scroll.put(20.0 + 3.0 * 30.0 + 32.0 + 100.0 * 30.0 + 10.0)
+    desktop_audit::walk_on(s.t, 60)
+    let (_, cy, _, ch) = s.card.rect()
+    let was : Map[Int, Double] = Map::new()
+    for d in s.drawn() {
+      if d.2 > cy && d.1 < cy + ch { was.set(d.0, d.1) }
+    }
+    debug_assert(was.contains(1100) && was.length() > 15, "\{was.length()} in sight")
+    let at = s.lines.scroll.drawn_now()
+    s.walk(fn() { s.tells(fn(of) { change(of[1]) }) }, 3, what, one_way=false, wheeled=true, jumps=1.0e9)
+    let mut still = 0
+    for d in s.drawn() {
+      if was.get(d.0) is Some(y) && (d.1 - y).abs() < 0.6 { still = still + 1 }
+    }
+    let least = if go >= 1000 { 1 } else { was.length() - go }
+    debug_assert(still >= least, "\{what}: \{still} of \{was.length()} stood still")
+    debug_assert(go >= 1000 || (s.lines.scroll.drawn_now() - at).abs() < 30.6, "\{what}: scrolled from \{at} to \{s.lines.scroll.drawn_now()}")
+    assert_eq(test_support_idle(s.t), 0)
+  }
+}
+
+test "lines: all that is in sight gone at once, the keys' line far under it kept: no jump to where that is" {
+  let s = lines_test_scene([3, 1000, 60, 5])
+  s.lines.goes_to(150)
+  desktop_audit::walk_on(s.t, 30)
+  s.lines.scroll.put(920.0)
+  desktop_audit::walk_on(s.t, 60)
+  s.keyed("before")
+  debug_assert(s.lines.apart is Some(_) && s.had.v != "", "the keys' line in sight")
+  s.walk(fn() { s.tells(fn(of) { for _i in 0..<40 { let _ = of[1].remove(20) } }) }, 3, "all in sight gone", one_way=false, wheeled=true, jumps=1.0e9)
+  assert_eq(s.lines.scroll.drawn_now(), 920.0)
+  // (and others come over it too: the line beside them stands still)
+  s.walk(fn() { s.tells(fn(of) { for i in 0..<40 { let _ = of[1].remove(26); of[0].push(60000 + i) } }) }, 3, "gone, others come over them", one_way=false, wheeled=true, jumps=1.0e9)
+  assert_eq(s.lines.scroll.drawn_now(), 920.0 + 40.0 * 30.0)
+}
+
+test "lines: other lines and another chosen glided to, then others come again on the way: it glides on to where that is now; wheeled away, not brought back" {
+  for wheels in [false, true] {
+    let s = lines_test_scene([3, 1000, 60, 5])
+    s.choose(1010)
+    desktop_audit::walk_on(s.t, 100)
+    s.choose(1200)
+    let _ = s.t.frames(8, ms=16.0)
+    debug_assert(s.lines.scroll.glides_till() is Some(_), "no glide")
+    if wheels {
+      s.t.wheel(100.0, 300.0, -60.0)
+      let _ = s.t.frames(2, ms=16.0)
+    }
+    s.tells(fn(of) { for i in 0..<30 { of[1].insert(150, 50000 + i) } })
+    desktop_audit::walk_on(s.t, 200)
+    assert_eq(s.chosen_seen(), !wheels)
+    assert_eq(test_support_idle(s.t), 0)
+  }
+}
+
+test "lines: another chosen while it glides, in sight now and not where it comes to: it ends in sight" {
+  let s = lines_test_scene([3, 1000, 60, 5])
+  s.choose(1000)
+  desktop_audit::walk_on(s.t, 100)
+  s.choose(1200)
+  let _ = s.t.frames(4, ms=16.0)
+  let at = s.lines.scroll.drawn_now()
+  s.choose(1000 + ((at + 300.0 - 142.0) / 30.0).to_int())
+  assert_true(s.chosen_seen())
+  desktop_audit::walk_on(s.t, 200)
+  assert_true(s.chosen_seen())
+  // (and the keys come to one in sight on the way: no further)
+  s.choose(1400)
+  let _ = s.t.frames(4, ms=16.0)
+  let at = s.lines.scroll.drawn_now()
+  s.t.by_hand(fn() { s.lines.goes_to(4 + ((at + 300.0 - 142.0) / 30.0).to_int()) })
+  desktop_audit::walk_on(s.t, 200)
+  assert_eq(s.lines.scroll.drawn_now(), at)
+  assert_eq(test_support_idle(s.t), 0)
+}
+
+test "lines: another chosen as it glides and an act is on its way: the act goes on" {
+  let s = lines_test_scene([3, 1000, 60, 5])
+  s.choose(1000)
+  desktop_audit::walk_on(s.t, 100)
+  s.walk(fn() { s.turn(0); s.choose(1100) }, 1, "fold, and glide", one_way=false, wheeled=true, jumps=1.0e9)
+  let mut n = 0
+  while s.lines.scroll.drawn_now() < 200.0 && n < 100 {
+    let _ = s.t.frame_as_host()
+    n = n + 1
+  }
+  debug_assert(s.lines.ends > 0.0, "no way after \{n}")
+  s.walk(fn() { s.choose(1130) }, 3, "another chosen", one_way=false, wheeled=true, jumps=1.0e9)
+  debug_assert(s.lines.ends > 0.0, "there at once")
+}
+
+test "lines: the keys' line far out of sight made anew as its run becomes another's: the keys on it still, what is in sight stays" {
+  let s = lines_test_scene([3, 1000, 60, 5])
+  s.lines.goes_to(150)
+  desktop_audit::walk_on(s.t, 30)
+  let on = s.lines.on.untracked()
+  s.lines.scroll.put(920.0)
+  desktop_audit::walk_on(s.t, 60)
+  s.keyed("before")
+  // (a run of its own over them all, as tall as a title)
+  s.tells(fn(of) { of.insert(0, []) })
+  desktop_audit::walk_on(s.t, 60)
+  s.keyed("made anew")
+  assert_eq(s.had.v, on)
+  debug_assert((s.lines.scroll.drawn_now() - 920.0).abs() < 60.0, "scrolled to \{s.lines.scroll.drawn_now()}")
+}
+
+test "lines: a dozen walks of twenty changes on the nodes themselves: folded, opened, told other lines, both at once, scrolled near and far, the keys come, other lines with another chosen, at 60 and 240 Hz" {
+  let from = 0
+  for seed = from; seed < from + 12; seed = seed + 1 {
+    let mut r = (seed * 97 + 5) % 1000003
+    let next = fn(n : Int) -> Int {
+      r = (r * 1103 + 12345) % 1000003
+      (r / 7) % n
+    }
+    let s = lines_test_scene([3, 1000, 60, 5], hz=if seed % 3 == 0 { 60.0 } else { 240.0 })
+    let mut log = "walk \{seed}:"
+    for step = 0; step < 20; step = step + 1 {
+      let op = next(11)
+      let g = next(4)
+      let by = next(5)
+      let n = [1, 2, 4, 9, 30][next(5)]
+      log = log + " \{op}.\{g}.\{by}x\{n}"
+      let tell = fn() {
+        s.tells(fn(of) {
+          if by == 4 && of[g].length() > 2 {
+            // (one of them sent to the top)
+            let n = of[g].remove(of[g].length() / 2)
+            of[g].insert(0, n)
+          } else if by % 2 == 0 && of[g].length() > 2 { let _ = of[g].remove(1) } else { of[g].insert(1, 200000 + seed * 100 + step) }
+        })
+      }
+      // (one chosen as others come and go, whichever is said first, or both at once)
+      let chooses = fn() {
+        let name = lines_test_names(s.groups.v)[next(s.lines.seen.table.length())]
+        match n % 3 {
+          0 => { tell(); s.choose(name) }
+          1 => { s.choose(name); tell() }
+          _ => signals::batch(fn() { s.choose(name); tell() })
+        }
+      }
+      s.walk(fn() {
+        match op {
+          10 => chooses()
+          0 | 1 | 2 => s.t.by_hand(fn() { s.turn(g) })
+          3 => s.t.by_hand(fn() { s.turn(g, also=tell) })
+          4 => s.t.by_hand(fn() { view::transition(fn() { s.turn(g); s.turn((g + 1) % 4) }) })
+          5 => tell()
+          6 => s.t.by_hand(fn() { s.lines.scroll.put([0.0, 300.0, 1000.0, 5000.0, 1.0e9][by]) })
+          7 => s.t.wheel(100.0, 300.0, [25.0, -25.0, 200.0, -200.0, 900.0][by])
+          8 => {
+            // (the keys come only to what shows)
+            let t = s.lines.table.untracked()
+            s.t.by_hand(fn() { s.lines.goes_to(t.walked(next(t.length()), true, fn(_i) { true })) })
+          }
+          _ => {
+            s.folded.set(if by < 2 { [] } else { [g] })
+            s.turns.set(s.turns.untracked() + 1)
+          }
+        }
+      }, n, log, one_way=false, wheeled=true, jumps=1.0e9)
+    }
+    s.walk(fn() { () }, 300, log + " rest", one_way=false, wheeled=true, jumps=1.0e9)
+    let last = fn(of : Array[Array[Int]]) { for i in 0..<20 { of[3].push(300000 + i) } }
+    let on = 300019 - next(20)
+    s.walk(fn() {
+      match seed % 4 {
+        0 => signals::batch(fn() { s.tells(last); s.choose(on) })
+        1 => signals::batch(fn() { s.choose(on); s.tells(last) })
+        2 => { s.tells(last); s.choose(on) }
+        _ => { s.choose(1500); s.tells(last); s.choose(on) }
+      }
+    }, 300, log + " chosen", one_way=false, wheeled=true, jumps=1.0e9)
+    debug_assert(s.chosen_seen(), log + " the one chosen not in sight")
+    // (the scroll's bar gone too)
+    desktop_audit::walk_on(s.t, 300)
+    debug_assert(test_support_idle(s.t) == 0, log + " idle")
+    debug_assert(s.made.length() < 30, "\{log} \{s.made.length()} left")
+  }
+}

@@ -128,17 +128,16 @@ pub fn plugin_query_of(text : String) -> Option[String] {
 }
 
 ///| The list of `items` over the composer `anchors` says, narrowed by `host`; a row pressed tells `on_pick`, its head's
-///| button `on_settings`. `title` heads it, `none` says there is no plugin of that name.
+///| button `on_settings`. `title` heads it.
 #render_thread
 pub fn ComposerPluginPopover(
   parent : view::View,
   host~ : PluginHost,
-  items~ : Array[PluginItem],
+  items~ : () -> Array[PluginItem],
   anchors~ : ComposerAnchors,
   on_pick~ : (PluginItem) -> Unit,
   on_settings~ : () -> Unit,
-  title~ : String = "Plugins",
-  none~ : String = "No plugins match",
+  title~ : () -> String = fn() { words_here(parent).chat.plugins },
 ) -> view::View {
   parent.box(fn(layer : view::View) -> Unit {
     let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
@@ -170,7 +169,7 @@ pub fn ComposerPluginPopover(
       }
     })
     layer.show(fn() { host.shown.get() || way.goes(layer) || gm_alive.get() }, fn(s : view::View) -> Unit {
-      composer_plugins_up(s, host, items, anchors, on_pick, on_settings, title, none, k, way, gm_keep, gm_alive)
+      composer_plugins_up(s, host, items, anchors, on_pick, on_settings, title, fn() { words_here(layer).chat.no_plugins }, k, way, gm_keep, gm_alive)
     })
   })
 }
@@ -179,12 +178,12 @@ pub fn ComposerPluginPopover(
 fn composer_plugins_up(
   s : view::View,
   host : PluginHost,
-  items : Array[PluginItem],
+  items : () -> Array[PluginItem],
   anchors : ComposerAnchors,
   on_pick : (PluginItem) -> Unit,
   on_settings : () -> Unit,
-  title : String,
-  none : String,
+  title : () -> String,
+  none : () -> String,
   k : motion::NodeWay,
   way : motion::NodeWay,
   gm_keep : MenuMorphKeep,
@@ -234,7 +233,7 @@ fn composer_plugins_up(
       }
     })
   }
-  let shown = fn() { plugins_matching(items, host.query.get()) }
+  let shown = follow_until(fn() { plugins_matching(items(), host.query.get()) }, fn() { !host.shown.get() })
   let rows_h = fn() {
     let n = shown().length()
     let k = if n == 0 { 1.0 } else if n.to_double() > mobile_tokens::plugin_rows_shown { mobile_tokens::plugin_rows_shown } else { n.to_double() }
@@ -247,25 +246,18 @@ fn composer_plugins_up(
     on_pick(it)
   }
   // (what is written after the `@` still the field's, narrowing the list: View::leaves_typing)
-  let _ = base_overlay_modal(s.over(view::Live::Is(true)), fn() { host.shown.get() }, on_dismiss=fn() { host.close() })
+  let _ = base_overlay_modal(s.over(view::Live::Is(true)), fn() { host.shown.get() }, focus=OverlayFocus::Keeps, on_dismiss=fn() { host.close() })
   .takes_back(fn() { host.close() })
   .leaves_typing()
   // (a press anywhere outside the card closes it and reaches nothing under it: modal, it holds every press)
   let _ = s.box(fn(catch : view::View) -> Unit {
     let _ = catch
     .over(view::Live::Is(true))
-    .says(view::Live::Is(Some(view::said(view::Role::Button, label="Dismiss \{title}"))))
+    .says(view::Live::By(fn() { Some(view::said(view::Role::Button, label=(words_here(catch).common.dismiss_named)(title()))) }))
     .on_press(fn() { host.close() })
   })
   // (the room it is kept in, and the card it stands over, both in the window)
-  let laid : signals::Signal[(Double, Double, Double, Double)] = signals::signal(base_overlay_room(s))
-  let stop = s.on_layout(fn(x : Double, y : Double, w : Double, h : Double) {
-    if w > 0.0 && h > 0.0 && laid.untracked() != (x, y, w, h) {
-      laid.set((x, y, w, h))
-    }
-  })
-  let _ = s.owns(stop)
-  let room_at = fn() -> (Double, Double, Double, Double) { laid.get() }
+  let room_at = base_overlay_laid(s)
   let _ = s.box(fn(card : view::View) -> Unit {
     let _ = card
     .over(view::Live::Is(true))
@@ -275,10 +267,19 @@ fn composer_plugins_up(
       let left = cx - rx
       let right = rw - (cx - rx) - cw
       let foot = rh - (cy - ry) + mobile_tokens::plugin_gap
-      (Some(left), None, Some(if right > 0.0 { right } else { 0.0 }), Some(foot))
+      // (a narrow composer's list still as wide as its names need: out over what stands beside the composer's card, to
+      // the side with more room first, then the other)
+      let before = (left - mobile_tokens::chrome_x).max(0.0)
+      let after = (right - mobile_tokens::chrome_x).max(0.0)
+      let short = (mobile_tokens::plugin_least_w - cw).max(0.0)
+      let ahead = if before >= after { short.min(before) } else { (short - after).max(0.0).min(before) }
+      let behind = (short - ahead).min(after)
+      (Some((left - ahead).max(0.0)), None, Some((right - behind).max(0.0)), Some(foot))
     }))
     .height(view::Live::By(fn() { Some(tall()) }))
-    .says(view::Live::Is(Some(view::said(view::Role::Menu, label=title))))
+    // (its rows an arrow, Home, End or a letter goes to once the focus is in it; the field's own keys light them
+    // meanwhile)
+    let _ = menu_keys(card, label=title, off=fn() { !host.shown.get() }, beside=true)
     // (its height told as it is narrowed: drawn from the height it had, its foot kept)
     card.reacts(tall, fn(h : Double) { morph.told(card, h, card.cause_at(), goes=!faded && !way.goes(card) && !k.goes(card) && !gm.goes(card)) })
     if gm.active {
@@ -325,16 +326,16 @@ fn composer_plugins_up(
         .height(view::Live::Is(Some(mobile_tokens::plugin_head_h)))
         .lines_up(view::Live::Is(Some(view::Along::Middle)))
         .padding(view::Live::Is((mobile_tokens::poll_pad_x - mobile_tokens::plugin_pad, 0.0, 0.0, 0.0)))
-        let _ = Label(hd, text=fn() { title }, style=mobile_tokens::TextStyle::Subheadline, ink=Ink::Tertiary, lines=Lines::One)
+        let _ = Label(hd, text=title, style=mobile_tokens::TextStyle::Subheadline, ink=Ink::Tertiary, lines=Lines::One)
         let _ = hd.box(fn(g : view::View) -> Unit { let _ = gives_way(g) })
-        let _ = IconButton(hd, icon="sliders", label="\{title} settings", on_press=on_settings, kind=IconButtonKind::Plain, tier=RoundTier::Compact)
+        let _ = IconButton(hd, icon="sliders", label=fn() { (words_here(hd).chat.settings_of)(title()) }, on_press=on_settings, kind=IconButtonKind::Plain, tier=RoundTier::Compact)
       })
       // (its rows, scrolling past `plugin_rows_shown`, the foot fading)
       let _ = col.box(fn(list : view::View) -> Unit {
         let _ = list.height(view::Live::By(fn() { Some(rows_h()) })).fills_across(view::Live::Is(true))
         list.show(fn() { shown().length() == 0 }, at_once=true, fn(e : view::View) -> Unit {
           let _ = e.height(view::Live::Is(Some(mobile_tokens::plugin_row_h))).lines_up(view::Live::Is(Some(view::Along::Middle))).row(view::Live::Is(true)).padding(view::Live::Is((mobile_tokens::poll_pad_x - mobile_tokens::plugin_pad, 0.0, 0.0, 0.0)))
-          let _ = Label(e, text=fn() { none }, ink=Ink::Tertiary, lines=Lines::One)
+          let _ = Label(e, text=none, ink=Ink::Tertiary, lines=Lines::One)
         })
         let sc = ui::scroll_box(list, bar=false, fn(rows : view::View) -> Unit {
           // (the lit capsule, under the rows, going from row to row)
@@ -362,17 +363,30 @@ fn composer_plugins_up(
             .group_alpha(view::Live::By(fn() { if lit() >= 0 { 1.0 } else { 0.0 } }))
             let _ = mobile_tokens::moved_by_way(band, at, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) { (0.0, at.value_at(t) * mobile_tokens::plugin_row_h) })
           })
-          rows.each(shown, fn(it : PluginItem) -> String { it.id }, at_once=true, fn(row : view::View, it : signals::Signal[PluginItem]) -> Unit {
-            let item = signals::untracked(fn() { it.get() })
-            let _ = Pressable(row, label=fn() { item.label }, on_press=fn() { pick(item) }, role=view::Role::MenuItem, feel=PressFeel::RowWash, children=fn(b : view::View) -> Unit {
+          rows.each(shown, fn(it : PluginItem) -> String { "\{it.id}\u{0}\{it.icon}" }, at_once=true, fn(row : view::View, it : signals::Signal[PluginItem]) -> Unit {
+            let label = fn() { it.get().label }
+            let pick_it = fn() { pick(it.untracked()) }
+            let _ = Pressable(row, label~, on_press=pick_it, role=view::Role::MenuItem, feel=PressFeel::RowWash, children=fn(b : view::View) -> Unit {
+              let target = pressable_target(b)
+              menu_item(target, label, pick_it)
+              // (the row the keys come to is the one lit, the one Return presses)
+              target.reacts(fn() { target.focused() }, at_start=false, fn(on : Bool) {
+                if on {
+                  for i, s in signals::untracked(shown) {
+                    if s.id == it.untracked().id {
+                      host.lit.set(i)
+                    }
+                  }
+                }
+              })
               let _ = b
               .row(view::Live::Is(true))
               .height(view::Live::Is(Some(mobile_tokens::plugin_row_h)))
               .lines_up(view::Live::Is(Some(view::Along::Middle)))
               .gap(view::Live::Is(mobile_tokens::sp_12))
               .padding(view::Live::Is((mobile_tokens::poll_pad_x - mobile_tokens::plugin_pad, 0.0, mobile_tokens::poll_pad_x - mobile_tokens::plugin_pad, 0.0)))
-              let _ = Glyph(b, name=item.icon, size=mobile_tokens::plugin_icon, ink_by=fn() { item.tint })
-              let _ = Label(b, text=fn() { item.label }, lines=Lines::One)
+              let _ = Glyph(b, name=it.untracked().icon, size=mobile_tokens::plugin_icon, ink_by=fn() { it.get().tint })
+              let _ = Label(b, text=label, lines=Lines::One)
             })
           })
         })

@@ -12,7 +12,13 @@ Reuses `scripts/check_layers.py`'s comment/string stripper and its layer names (
   3. One ladder per measure: no bare colour (`RAW_COLOR`: a `0x...L` past `desktop_tokens`, but the mask ink an atom
      draws a glyph's shape in), no bare corner (`RAW_RADIUS`), no bare spacing (`RAW_SPACING`), no local measure in
      `desktop_ui` (`UI_LOCAL_VALUE`), no weight as a number (`WEIGHT_LITERAL`), component tokens said by their ladder
-     step (`TOKEN_LITERAL_SPACING`, `GLYPH_LADDER`, `RADIUS_LADDER`).
+     step (`TOKEN_LITERAL_SPACING`, `GLYPH_LADDER`, `RADIUS_LADDER`); a field told its size and its line through
+     `field_size_of` / `field_line_of`, so it grows once with the size of words (`FIELD_TYPE_SCALED`), its weight the
+     suite's running words' (`FIELD_WEIGHT`); what is measured by the size of words reads a subtree's with the system's
+     (`WORDS_SCALE`: `type_scale()` alone); a control's height read as a step of the one control table, never by the
+     ladder's own names, by measures written in place or, in the playground, as a mark's (`CONTROL_LADDER`), a row's
+     through the suite's density (`ROW_FIXED`: any row's height held still by `Live::Is`); a shadow a step of the one
+     shadow ladder, or one of the states that keep a token of their own (`SHADOW_LADDER`: a `Shadow` written in place).
   4. Glass in one place: only `desktop_ui/src/a_liquid_glass.pion` calls `View::glass` / `Glass::` (`GLASS_OUTSIDE_ATOM`),
      nothing imports Invar's `lg` or `glass` (`GLASS_PACKAGE`).
   5. Motion: the next step never waits for the one it leaves to be gone (`STEP_FADE_GAP`: a delay of `tray_out_ms`);
@@ -23,10 +29,16 @@ Reuses `scripts/check_layers.py`'s comment/string stripper and its layer names (
   7. Presses and pointers: a press shown reads `press_shown()` (`VISUAL_PRESSED`, `HELD_GATES_PRESS_SHOWN`), a hover's
      look shows under a finger too (`HOVER_WITHOUT_PRESS`), what a hover fades in takes presses only while it is seen
      (`HOVER_CLICK_THROUGH`: no transparent control that still catches the click), a hand pointer only on what presses
-     (`CURSOR_ON_STATIC`).
+     (`CURSOR_ON_STATIC`); the focus goes into an overlay and back by `headless::overlay` alone, never handed over in an
+     overlay's file (`OVERLAY_FOCUS`); the window's keymap is the app's: no component calls `View::keymap`, which
+     replaces the whole of it (`WINDOW_KEYMAP`); what the pointer chooses is `on_pointer_moved`, never a reaction to
+     `pointed()`, true too for what is scrolled under a pointer that stays still (`POINTER_STILL`).
   8. Optical & multi-line alignment said once (`OPTICAL_LOCAL_FN`, `OPTICAL_LITERAL_DX`, `OPTICAL_DISC_MISSING`: a
      directional or asymmetric glyph alone in a disc or a square says its `optical=` decision, `OPTICAL_AUTO_STACKED`:
      an `Optical::Auto` glyph is never nudged by hand on top, `MULTILINE_MIDDLE_ALIGN`).
+  9. Words: what is shown or said is given `() -> String`, data `() -> Array[T]`, and what a component says of its own is
+     in `words.pion` in every language (`check_words.py`, held on mobile alike, each library with its own list of what
+     follows nothing: `WORDS_FOLLOW`, `ARRAYS_FOLLOW`, `WORDS_NONE_ONCE`, `WORDS_TABLE`).
 
 usage: python3 scripts/check_arch.py [--root DIR]
 """
@@ -40,6 +52,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 import check_desktop_layers as cl
+import check_words
 
 TOKENS, UI, PAGES, AUDIT = "desktop_tokens", "desktop_ui", "desktop_pages", "desktop_audit"
 UI_SRC, TOKENS_SRC, PAGES_SRC = cl.UI_SRC, cl.TOKENS_SRC, cl.PAGES_SRC
@@ -74,8 +87,8 @@ CORE_TOKEN_FILES = {
     "platform.pion",
     "metrics.pion",
     "radius.pion",
-    "spacing.pion",
     "shadow.pion",
+    "spacing.pion",
     "material.pion",
     "preset.pion",
     "face.pion",
@@ -83,6 +96,7 @@ CORE_TOKEN_FILES = {
     "a_surface.pion",
     "a_pressable.pion",
     "elevation.pion",
+    "controls.pion",
 }
 
 IMPORT_RE = cl.IMPORT_RE
@@ -480,6 +494,117 @@ def check_token_ladders(root):
     return faults
 
 
+# --- 3b. One control table --------------------------------------------------------------------------------------------
+CONTROL_TABLE = "controls.pion"
+CONTROL_STEP_RE = re.compile(r"\bctl_[a-z0-9]+\b")
+ROW_TOKEN_RE = re.compile(r"^(?:pub\s+)?let\s+([a-z_0-9]+)\s*:\s*Double\s*=\s*row_(?:xs|s|m|l|xl)\s*$", re.M)
+ROW_STEP_RE = re.compile(r"^row_(?:xs|s|m|l|xl)$")
+# (a row's height read where it is held still is read once: `Is(Some(th.row_h(...)))` is as fixed as the token itself)
+ROW_SAID_RE = re.compile(r"\b(row_h|row_now)\s*\(")
+# (measures of a control written in place; one step's with a pad or a height changed says `..` of it)
+CONTROL_LITERAL_RE = re.compile(r"\bControlMetrics::(\{)")
+PLAYGROUND_SRC = "packages/playground/src"
+MARK_REF_RE = re.compile(r"\bdesktop_tokens::(mark_[0-9]+)\b")
+MARK_AS_CONTROL = {"height", "min_height"}
+
+
+def _call_names(src, at):
+    """The bare names of the calls round `at`, the innermost first."""
+    return [name.split("::")[-1].split(".")[-1] for name, _at in _enclosing_calls(src, at)]
+
+
+def _control_literals(rel, stripped):
+    return [
+        f"[CONTROL_LADDER] {rel}:{_line_at(stripped, m.start())}: a control's measures written in place; they are a row of "
+        f"`{CONTROL_TABLE}`'s table (`Theme::control`)"
+        for m in CONTROL_LITERAL_RE.finditer(stripped)
+        if ".." not in _balanced_block(stripped, m.start(1))
+    ]
+
+
+def check_control_table(root):
+    """A control's height is a step of `controls.pion`'s table and a row's moves with the suite's density."""
+    faults = []
+    rows = set()
+    for name, rel, path in cl.sources(TOKENS_SRC, root=root):
+        stripped = cl.read_stripped(path)
+        rows.update(ROW_TOKEN_RE.findall(stripped))
+        if name == CONTROL_TABLE:
+            continue
+        for m in CONTROL_STEP_RE.finditer(stripped):
+            faults.append(f"[CONTROL_LADDER] {rel}:{_line_at(stripped, m.start())}: `{m.group(0)}` read outside `{CONTROL_TABLE}`; say a `ControlStep`, a `row_*` or a `mark_*`")
+        faults.extend(_control_literals(rel, stripped))
+    for _name, rel, path in _library_sources(root):
+        stripped = cl.read_stripped(path)
+        for m in CONTROL_STEP_RE.finditer(stripped):
+            faults.append(f"[CONTROL_LADDER] {rel}:{_line_at(stripped, m.start())}: `{m.group(0)}`; a control's height is `Theme::control(ControlStep)`'s")
+        faults.extend(_control_literals(rel, stripped))
+        for m in TOKEN_REF_RE.finditer(stripped):
+            if m.group(1) not in rows and not ROW_STEP_RE.match(m.group(1)):
+                continue
+            if "Is" in _call_names(stripped, m.start()):
+                faults.append(f"[ROW_FIXED] {rel}:{_line_at(stripped, m.start())}: `{m.group(1)}` held still; a row stands as tall as the suite's density says (`row_h`, `row_now`)")
+        for m in ROW_SAID_RE.finditer(stripped):
+            if "Is" in _call_names(stripped, m.start()):
+                faults.append(f"[ROW_FIXED] {rel}:{_line_at(stripped, m.start())}: `{m.group(1)}(...)` held still; a row stands as tall as the suite's density says (`row_h`, `row_now`)")
+    # (the playground lays out what a product would: a mark's size is a mark's, a square on a surface of its own (an icon's
+    # well) or an avatar's, never how tall a control or a row stands)
+    for _name, rel, path in cl.sources(PLAYGROUND_SRC, root=root):
+        stripped = cl.read_stripped(path)
+        faults.extend(_control_literals(rel, stripped))
+        for m in MARK_REF_RE.finditer(stripped):
+            calls = _call_names(stripped, m.start())
+            if MARK_AS_CONTROL.intersection(calls[:4]) or ("fixed" in calls[:1] and "Surface" not in calls):
+                faults.append(f"[CONTROL_LADDER] {rel}:{_line_at(stripped, m.start())}: `{m.group(1)}` as how tall a control or a row stands; say its step (`control_h`, `control_square`) or its row (`row_h`)")
+    return faults
+
+
+# --- 3b. One shadow ladder --------------------------------------------------------------------------------------------
+SHADOW_TABLE = "shadow.pion"
+# (off the ladder, by file: a shadow that is a state of one thing, who gives a node its shadow, a phone's page)
+SHADOW_ALLOWED = {
+    f"{TOKENS_SRC}/a_surface.pion": "shadow_switch",
+    f"{TOKENS_SRC}/kbd.pion": "kbd_lip",
+    f"{TOKENS_SRC}/slider.pion": "slider_knob_shadow",
+    f"{TOKENS_SRC}/liquid_glass.pion": "liquid_shadow liquid_lens_shadow",
+    f"{UI_SRC}/base.pion": "lift",
+    f"{UI_SRC}/a_liquid_glass.pion": "liquid_lens_over",
+    f"{PLAYGROUND_SRC}/affect_overlays.pion": "hover_preview_layer",
+}
+# (a record that says a blur or a drop and nothing a `Shadow` has not, whether it names its type or not)
+SHADOW_RECORD_RE = re.compile(r"(struct\s+\w+\s*|(?:\w+::)*\w+::)?(\{)(?=\s*(?:\.\.|(?:blur|dy|ink)\s*[:,]))")
+SHADOW_PAINT_RE = re.compile(r"(?:\.|::)shadow(\()(?=\s*(?:\w+\s*,\s*)?(?:view::)?Live::)")
+SHADOW_NUMBERS_RE = re.compile(r"\((?:(?:[^(),]|\([^()]*\))+,)?\s*-?\d[\d.]*\s*,")
+NESTED_RE = re.compile(r"\{[^{}]*\}|\([^()]*\)|\[[^\[\]]*\]")
+TOP_NAME_RE = re.compile(r"^(?:pub\s+)?(?:let|fn)\s+([A-Za-z0-9_:]+)", re.M)
+
+
+def check_shadow_ladder(root):
+    """A lift is a step of `shadow.pion`'s table or a named state's own token, given to a node by `lift` alone."""
+    faults = []
+    files = [*cl.sources(TOKENS_SRC, root=root), *_library_sources(root), *cl.sources(PLAYGROUND_SRC, root=root)]
+    for name, rel, path in files:
+        stripped = cl.read_stripped(path)
+        found = []
+        for m in SHADOW_RECORD_RE.finditer(stripped):
+            body, n = _balanced_block(stripped, m.start(2))[1:-1], 1
+            while n:
+                body, n = NESTED_RE.subn("", body)
+            fields = {f.split(":")[0].strip() for f in body.split(",") if ".." not in f} - {""}
+            own = m.group(1) in (None, "Shadow::", "desktop_tokens::Shadow::")
+            if own and fields <= {"blur", "dy", "ink"} and fields & {"blur", "dy"}:
+                found.append((m.start(), "a shadow written in place"))
+        for m in SHADOW_PAINT_RE.finditer(stripped):
+            # (a page of the playground may draw the phone library's, never numbers of its own)
+            if not rel.startswith(PLAYGROUND_SRC) or SHADOW_NUMBERS_RE.search(_balanced_call(stripped, m.start(1))):
+                found.append((m.start(), "a node's shadow said past `lift`"))
+        for at, what in found:
+            top = [n.group(1) for n in TOP_NAME_RE.finditer(stripped, 0, at)][-1:]
+            if name != SHADOW_TABLE and not set(top) & set(SHADOW_ALLOWED.get(rel, "").split()):
+                faults.append(f"[SHADOW_LADDER] {rel}:{_line_at(stripped, at)}: {what}; it is a step of `{SHADOW_TABLE}`'s ladder (`Theme::shadow(ShadowStep)`) or `Shadow::none()`")
+    return faults
+
+
 # --- 4. Glass in one place ------------------------------------------------------------------------------------------
 GLASS_ATOM = f"{UI_SRC}/a_liquid_glass.pion"
 GLASS_CALL_RE = re.compile(r"\bGlass::|\.glass\s*\(|\bView::glass\b")
@@ -569,6 +694,196 @@ def check_way_bypass(root):
                         f"go through `desktop_tokens::go_way` / `go_way_from` / `put_way_at`, where its landing and the suite's "
                         f"motion feel are said"
                     )
+    return faults
+
+
+# (what makes a file an overlay's: the framework's overlay, or the layer over the window one stands in)
+OVERLAY_RE = re.compile(r"\b(?:headless::overlay|base_overlay_modal|dialog_layer|overlay_layer|menu_card|float_host)\s*\(")
+FOCUS_BY_HAND_RE = re.compile(r"\.(ask_focus\s*\(|focused_now\s*\(|focus\s*\(\s*\))")
+
+
+def check_overlay_focus(root):
+    faults = []
+    for _name, rel, path in cl.sources(UI_SRC, root=root):
+        stripped = cl.read_stripped(path)
+        if not OVERLAY_RE.search(stripped):
+            continue
+        for m in FOCUS_BY_HAND_RE.finditer(stripped):
+            call = m.group(1).split("(")[0].strip()
+            faults.append(
+                f"[OVERLAY_FOCUS] {rel}:{_line_at(stripped, m.start())}: `.{call}(` in an overlay's file; `headless::overlay` hands "
+                f"the focus in and back on every opening (`auto_focus`, `return_focus`); where it is to go is said with "
+                f"`focus_opens` / `focus_opens_first`, whom it goes back to with `focus_returns(...).opened_by(...)`"
+            )
+    return faults
+
+
+WINDOW_KEYMAP_RE = re.compile(r"\.keymap\s*\(")
+
+
+def check_window_keymap(root):
+    """A window has one keymap and `View::keymap` replaces the whole of it: it is the app's to say."""
+    faults = []
+    for _name, rel, path in _library_sources(root):
+        stripped = cl.read_stripped(path)
+        for m in WINDOW_KEYMAP_RE.finditer(stripped):
+            faults.append(
+                f"[WINDOW_KEYMAP] {rel}:{_line_at(stripped, m.start())}: `.keymap(` replaces the app's own keys; a control's keys are "
+                f"`on_focused_key`, an overlay's Escape `on_key_first` on its own node while it shows"
+            )
+    return faults
+
+
+REACTS_RE = re.compile(r"\breacts\s*(\()")
+REACTS_POINTED_RE = re.compile(r"\(\s*fn\s*\(\s*\)\s*\{[^{}]*(?:\bpointed\s*\(\s*\)|\bpressable_hovered\s*\()")
+# (what only lets go as the pointer leaves: `fn(over) { if !over ...`)
+REACTS_LEAVING_RE = re.compile(r"fn\s*\(\s*(\w+)[^)]*\)\s*(?:->\s*Unit\s*)?\{\s*if\s*!\s*\1\b")
+# What a hover alone lights or tells, choosing nothing, by file.
+POINTER_STILL_LIT = {
+    "a_pressable.pion",  # the hover's own wash
+    "ai_answer.pion",  # a source lit with its words
+    "m_label_value.pion",  # whether the words are cut, for their tip
+    "sidebar_row.pion",  # `on_hover`: the app is told
+}
+
+
+def check_pointer_still(root):
+    """`pointed()` turns true as a row is scrolled under a pointer that stays still: nothing is chosen by it."""
+    faults = []
+    for name, rel, path in _library_sources(root):
+        if name in POINTER_STILL_LIT:
+            continue
+        stripped = cl.read_stripped(path)
+        for m in REACTS_RE.finditer(stripped):
+            call = _balanced_call(stripped, m.start(1))
+            if REACTS_POINTED_RE.match(call) and not REACTS_LEAVING_RE.search(call):
+                faults.append(
+                    f"[POINTER_STILL] {rel}:{_line_at(stripped, m.start())}: a reaction to `pointed()` runs too as the layout puts the "
+                    f"thing under a pointer that stays still; what the pointer chooses is `on_pointer_moved` (a look alone: "
+                    f"`POINTER_STILL_LIT`)"
+                )
+    return faults
+
+
+# Where a side is said as the left or the right by hand though the two differ, by file.
+LOGICAL_SIDES_SCREEN = {
+    "a_control.pion",  # the rings' layer: a part's ring drawn where the part is measured on the screen
+    "a_figure_roll.pion",  # inside a figure, which reads left to right (`reads_ltr`)
+    "a_outgoing_flight.pion",  # a flight between two places measured on the screen
+    "a_steady_words.pion",  # inside a line of marks, which reads left to right
+    "chart.pion",  # inside a plot, which reads left to right
+    "m_words_turn.pion",  # what leaves, where it was measured
+    "photo_loupe.pion",  # the photo under the pointer
+}
+LOGICAL_SIDES_RE = re.compile(r"\.\s*(margin|padding|over_at|over)\s*(\()")
+
+
+def _split_top(text):
+    """`text` cut at the commas that stand in no bracket of it."""
+    parts, depth, at = [], 0, 0
+    for i, ch in enumerate(text):
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append(text[at:i].strip())
+            at = i + 1
+    parts.append(text[at:].strip())
+    return [p for p in parts if p]
+
+
+def check_logical_sides(root):
+    """Sides that differ left and right are a start and an end: said as those, the direction turns them."""
+    faults = []
+    for name, rel, path in _library_sources(root):
+        if name in LOGICAL_SIDES_SCREEN:
+            continue
+        stripped = cl.read_stripped(path)
+        for m in LOGICAL_SIDES_RE.finditer(stripped):
+            call = _balanced_call(stripped, m.start(2))
+            for at in re.finditer(r"(?<![\w\])])\(", call[1:]):
+                sides = _split_top(_balanced_call(call, at.start() + 1)[1:-1])
+                if len(sides) == 4 and sides[0] != sides[2]:
+                    faults.append(
+                        f"[LOGICAL_SIDES] {rel}:{_line_at(stripped, m.start())}: `{m.group(1)}` says a left and a right that differ; say "
+                        f"its start and its end (`{'over' if m.group(1) == 'over_at' else m.group(1)}_logical`: top, end, bottom, start), "
+                        f"or, measured on the screen, `LOGICAL_SIDES_SCREEN` with why"
+                    )
+                    break
+    return faults
+
+
+ONE_DIRECTION_RE = re.compile(r"\b(dir_is_rtl|dir_now|dirs?_said|runs_rtl|direction_of)\s*\(")
+# Where the direction itself may be asked, and why: everything else says how far along the reading a thing goes.
+ONE_DIRECTION_FILES = {
+    "direction.pion": "the one place it is asked, and what is worked out from it",
+    "text.pion": "`Glyph`: a glyph that points along the reading is turned round there, once",
+    "base.pion": "`overlay_look`: an overlay reads as what opened it does",
+    "a_tree_guide.pion": "a disclosure triangle points along the reading, as a chevron `Glyph` does",
+    "a_shape.pion": "a bubble's outline is drawn point by point, its tail at one end",
+    "a_control.pion": "a joined group's rings are placed again as its parts change places and none its size",
+}
+
+
+def check_one_direction(root):
+    """Which way a page reads is asked in a few places alone; a component says how far along the reading it goes."""
+    faults = []
+    for name, rel, path in _library_sources(root):
+        if name == "direction.pion":
+            continue
+        stripped = cl.read_stripped(path)
+        for m in ONE_DIRECTION_RE.finditer(stripped):
+            raw = m.group(1) in ("dir_is_rtl", "dir_now")
+            if name in ONE_DIRECTION_FILES and not raw:
+                continue
+            faults.append(
+                f"[ONE_DIRECTION] {rel}:{_line_at(stripped, m.start())}: `{m.group(1)}` asks which way it reads; "
+                + (
+                    "ask `runs_rtl`, which follows nothing where nobody said a direction"
+                    if name in ONE_DIRECTION_FILES
+                    else "say it along the reading (`slid_along`, `span_from_start`, `along_reading`, `start_side`, `direction_step`, `*_logical`, `reads_ltr`)"
+                )
+            )
+    return faults
+
+
+FIELD_CALL_RE = re.compile(r"\bui::field\s*(\()")
+FIELD_TYPE_ARGS = (("size_by", "field_size_of"), ("line_by", "field_line_of"))
+# (the system's size of words alone, a subtree's own unread: what is measured by it stands still as `WordSize` turns)
+SYSTEM_SCALE_RE = re.compile(r"\btype_scale\b")
+
+
+def _field_told(call, arg, told):
+    """Whether a field's `arg` is followed by `desktop_tokens::told`."""
+    said = re.search(r"\b" + arg + r"\s*=\s*fn\s*\(\s*\)\s*(\{)", call)
+    return bool(said) and f"desktop_tokens::{told}(" in _balanced_block(call, said.start(1))
+
+
+def check_field_type(root):
+    """A field reads the host's size of words itself: told what a `Label` is drawn at, its words grow twice."""
+    faults = []
+    for _name, rel, path in _library_sources(root):
+        stripped = cl.read_stripped(path)
+        for lineno, line in enumerate(stripped.split("\n"), 1):
+            if SYSTEM_SCALE_RE.search(line) and "type_scale_here" not in line:
+                faults.append(
+                    f"[WORDS_SCALE] {rel}:{lineno}: `type_scale()` alone is the system's size of words, never a subtree's "
+                    f"(`WordSize`); say `type_scale_of(v)`, `style_size_of(v, style)` or `style_line_of(v, style)`"
+                )
+        for m in FIELD_CALL_RE.finditer(stripped):
+            call = _balanced_call(stripped, m.start(1))
+            for arg, told in FIELD_TYPE_ARGS:
+                if not _field_told(call, arg, told):
+                    faults.append(
+                        f"[FIELD_TYPE_SCALED] {rel}:{_line_at(stripped, m.start())}: `ui::field(...)` not told its `{arg}` by "
+                        f"`desktop_tokens::{told}`; it grows its words by the size of words itself, so any other size grows twice"
+                    )
+            if not _field_told(call, "weight_by", "field_weight_of"):
+                faults.append(
+                    f"[FIELD_WEIGHT] {rel}:{_line_at(stripped, m.start())}: `ui::field(...)` not told its weight; say "
+                    f"`weight_by=fn() {{ desktop_tokens::field_weight_of(v) }}`, the suite's running words'"
+                )
     return faults
 
 
@@ -825,9 +1140,18 @@ CHECKS = (
     check_ui_local_values,
     check_weight_literals,
     check_token_ladders,
+    check_control_table,
+    check_shadow_ladder,
     check_glass,
     check_step_fade_gaps,
     check_way_bypass,
+    check_overlay_focus,
+    check_window_keymap,
+    check_pointer_still,
+    check_one_direction,
+    check_logical_sides,
+    lambda root: check_words.words_faults(root, "desktop"),
+    check_field_type,
     check_curves_and_presses,
     check_optical_governance,
 )

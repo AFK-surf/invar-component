@@ -16,12 +16,15 @@ The rules below are of two kinds; tell them apart before changing anything.
 - **Layer A, engineering and the native floor (hard, every look).** Targets of `44pt` / `48dp`; one vertical scroll; no
   box in a box (a crisp look's line goes round a card or a field on the page, never round one inside another); HIG text styles; words that read (`theme_contrast_test`); liquid glass drawn in one
   atom; corners concentric, `r_sheet` / `r_display` and capsules as they are (a look's rounded keys are its buttons' own
-  shape, `key_corner`, never a roundness squaring a capsule); a finger followed `1:1` and its speed
+  shape, `key_corner`, never a roundness squaring a capsule; every key of a page is of one family: what is pressed as a
+  button, an `IconButton`, a chip, a chosen segment, a stepper, a slid knob, a composer's send, takes
+  `SurfaceRadius::Key` and in a tactile look its lip, `pressable_key_lip` / `key_stands`; a switch, a slider's knob, an
+  avatar and the floating tab bar with the round button beside it stay round); a finger followed `1:1` and its speed
   handed to the spring; every way interruptible, nothing laid out on a frame of motion or of a look switched
   (`laid == 0`), zero frames at rest; the four layers; tokens before values. No preset moves any of it, and there is no
   free `EdgeStyle` (`MobileEdge::Subtle` and `Crisp` are two fixed lines worked out of the well), no density shift, no `Instant` motion and no general `Card` on mobile.
 - **Layer B, the look (a default, then a product's).** The library's own look (white paper, the blue accent, pure
-  greys, soft solid shadows, Inter, the native springs) is `MobilePreset::default()`, and `Theme::from_preset` of it is
+  greys, soft solid shadows, Inter Variable, the native springs) is `MobilePreset::default()`, and `Theme::from_preset` of it is
   `Theme::light()` / `dark()` value for value (`preset_test`). A product turns it only through a `MobilePreset`
   (`provide_preset`) or, for a subtree, `provide_look(v, fn(p) { ... })`: its accent or brand seed, neutral chroma, its
   commit's colour, roundness, finish, motion feel, faces, material, and (`look.pion`) how its accent's solid grounds
@@ -44,6 +47,14 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
 
 ## Design rules (hard)
 
+- Colours come off the palette (`mobile_tokens/src/palette.pion`: seventeen hues, twelve OKLCH steps each for light and
+  dark, one job a step; the same file as the desktop's) or a `grey`, never a hex literal (`scripts/check_color.py`); words
+  are held by APCA (`apca`, `ensure_lc`, the `lc_*` floors).
+- A solid ground that holds words is `tone_fill` / `tone_solid` (the accent's fill, a state's `S9`, the same in both looks)
+  with `Lc 60` words worked out from it (`tone_on_color`, `Ink::Control` of a solid style, `solid_words`), never
+  `Ink::OnAccent` on another colour; `Theme::danger` / `positive` / `warning` are a mark's and a switch's brighter colours.
+  What is chosen by its ground alone is `Theme::chosen` with `on_chosen` (the accent's fill, or the accent where that is
+  fainter than `chosen_least`, `Lc 20`); over a picture words are `Ink::OnMedia`.
 - Values come from `mobile_tokens`. A new size, color, radius or spring goes into tokens first, never as a local literal.
 - One ladder per measure, said by name (`scripts/check_arch.py`): spacing `sp_*` or a `Spacing` step (`spacing.pion`:
   `None` 0 … `X11l` 160; `Gap`, `Padded` lay them out), glyphs `g_*`, corners `r_*` / `concentric` or a `Radius` step
@@ -51,7 +62,10 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
   weights (`w_*`), round buttons by `IconButton(tier=Regular|Compact)` (44 / 22, 32 / 16), capsules 50 / 44 / 36 and
   the compact 32. What only a mark draws inside itself is named one by one in `MARK_TOKENS`. A flat fill (a well, a
   pill) never takes its holder's colour (`surface_fill_on` steps it up `fill_ladder`).
-- One look on both platforms. `MobilePlatform` only changes hit size (44pt / 48dp), back behaviour and haptics.
+- One look on both platforms. `MobilePlatform` only changes hit size (44pt / 48dp), back behaviour and haptics. It is
+  read in one place, `detect_platform` (`mobile_tokens/src/platform.pion`; a component asks `platform_now`): the host's,
+  and in a browser the one under it (`ui::keys_system`), so a page on an Android phone is Android. Never
+  `ui::platform()` in a component (`PLATFORM_READ`).
 - Solid floating surfaces with solid shadows, by default. Liquid glass is a material a subtree switches its chrome to
   (`mobile_tokens::provide_material`, `SurfaceMaterial::LiquidGlass`, `Solid` unless said): only the chrome that floats
   over what scrolls under it says how it is glass (`surface`'s `liquid`: the tab bar, a page's round buttons and their
@@ -71,7 +85,8 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
   those two files and `amount_display.pion` only.
 - No web idioms (`docs/mobile/CATALOG.md`, "Never"): no select dropdowns, no in-place disclosure instead of a push, no bordered inputs (a `MobileEdge::Crisp` look's one line aside) or boxes in boxes, nothing only hover reaches (a `Tooltip` repeats what a control already says), no nested vertical scrolling, no checkbox instead of a confirmation, no hit target under 44pt / 48dp, no `·`-joined metadata, no full-width bars, rules or color strips (a `TabBarStyle::Docked` look's system tab bar aside).
 - Text: HIG text styles only, weights 400 / 500 / 600 / 700 (a `DisplayWeight::Black` look's display figure and two
-  largest titles `900`), nothing under 12pt.
+  largest titles `900`), nothing under 12pt. The host grows words itself (Dynamic Type), so a node of words is told its
+  line through `type_told` (a field through `field_type.pion`), never what is drawn, which would grow twice.
 - Corners are concentric: inner radius = outer radius - inset.
 - Corners are drawn in the look (`scripts/check_arch.py`: `RADIUS_STATIC`, `RADIUS_CAPSULE_AS_R`): a role corner
   (`r_xs` … `r_l`, or a token said as one) is set through a `SurfaceRadius` or `surface_corner_by` (`Theme::corner`,
@@ -103,6 +118,23 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
   literal `dx`/`dy` numbers in `mobile_ui`.
 - What a press shows reads `press_shown()`, never `pressed()`, never gated by `window_held()`, and a hover's look shows
   under a finger too (`VISUAL_PRESSED`, `HELD_GATES_PRESS_SHOWN`, `HOVER_WITHOUT_PRESS`).
+- Whatever is pressed shows it while held (a sink, a wash); one of a group that only chooses (a segment, a scope, a
+  range, a month, a tab) turns its words to the body's ink at the finger's down (`choice_pressed`), lit already as its
+  capsule comes.
+- The keyboard and the screen reader come from the shared pieces, never a component's own (`docs/mobile/GESTURES.md`):
+  `adjustable` a value along a range, `choice_group` one of a few, `menu_keys` / `menu_item` a menu (its keys, not its look: the
+  attach menu's rows and an edit menu's actions are drawn their own way), `TabPage` a tab's
+  page. A component's own keys are `on_focused_key` (its keys only while the focus is in it); `on_key` is the whole
+  window's (`scripts/check_mobile_arch.py`: `WINDOW_KEY`): an overlay's Escape (`base.pion`), a docked window's, an
+  open action button's and a showing tip's (`tooltip.pion`), no other. The window's keymap is the app's: `View::keymap`
+  replaces all of it, so no component calls it (`WINDOW_KEYMAP`). What a pointer chooses is `on_pointer_moved`, never a
+  reaction to `pointed()`, true too for what is scrolled under a pointer that stays still (`POINTER_STILL`).
+  What opens over a screen says where the focus goes as it opens (`OverlayFocus`:
+  `First`, `This`, `Keeps`), an argument `base_overlay_modal` asks for; one modal on its own says it with
+  `base_overlay_focus` (`MODAL_FOCUS`). It is given back as that sets out to go. What a key's focus is on shows one
+  ring (`a_focus_ring.pion`, the only file that draws it), had from `pressable` / `adjustable` / `choice_pressed` with nothing
+  said; a part that draws its own look says `focus_ring_on`. None for a finger. What a finger cannot see (a tray closed,
+  a page not chosen) takes no focus.
 - A raised thing in a row that scrolls across has room above and below for its shadow (`mobile_audit`: `shadow:`); an
   overlay takes presses only while it is not closing (`base_overlay_modal`'s `active`).
 
@@ -141,6 +173,31 @@ Each component test covers, where it applies: sizes from `docs/mobile/CATALOG.md
 
 - Pion-JSX components: first parameter `parent : view::View`, return `view::View`, `#render_thread`, `///|` doc comments.
 - Read signals while building only through `untracked`; reactive reads live in `view::Live::By(...)` or `v.reacts(...)`.
+- What a component shows of its data always follows its source; only what belongs to the design (a glyph's name, a tone, a
+  size) may be read once (`ARRAYS_FOLLOW_NOT_DATA` in `check_words.py`). An array of data is `() -> Array[T]` (`ARRAYS_FOLLOW`), its items made through `follow` (`m_follow.pion`: known by
+  their `id` where they have one, else by their place; `follow_eq` where they can be told apart by what they hold). It is
+  read once a change, through `follow_once` where the component asks in more than one place, and never at rest. What
+  opens over a screen goes out as it stood, whatever its source says by then (`follow_until`). The component takes a row
+  in `m_follow_test.pion`, which holds all of it.
+- A word a component shows or says is `() -> String`, one type and no alias, so it goes on with the language
+  (`WORDS_FOLLOW`); a plain `String` is what nobody reads (an id, a key, a glyph's name: `WORDS_FOLLOW_NOT_WORDS` in
+  `check_words.py`). There is one way to say there is no word: `""`. It takes no room and no gap, is said to nobody, and
+  comes and goes with what it follows (`while_said`, `stands_while_said`); a name with another to fall back on is
+  `said_or`, never `untracked(word) != ""` (`WORDS_NONE_ONCE`). A word left out (`None`) and one that says `""` are drawn
+  and said alike, to the point, so what asks whether there is one asks `says_word`, never `is Some(_)`; only an `Option`
+  with something to do beside it (a bar's action, a promo's second button) says which shape the component is made in,
+  once. What a host opens (a dialog, a toast) is given its words the same way and goes on with them while it is up. The
+  component takes a row in `m_words_follow_test.pion` (one for its own `XWords` too, in the states that show them), and
+  what it may do without a line in `words_come_and_go_words` there, given by `words_follow_may`.
+- What a component says of its own (`Close`, `No data`, what a screen reader hears) is in the one table `words.pion`, in
+  every language it knows, and is read `words_here(v)` where it is said, never written in the component (`WORDS_TABLE`).
+  An app says its language once at its root (`provide_words`); the library never picks the system's, nor guesses one from
+  the words it is given. A word an app may say itself is `label? : () -> String` with the table's behind it, a group of
+  them `words~ : () -> XWords`. A sentence with a number or a name in it is a function, never joined from pieces. Turning
+  the language lays out once. `m_words_language_test.pion` takes the rows of `m_words_follow_test.pion` in Chinese and
+  fails any English left. The desktop has a table of its own: one thing said by both is said alike in both.
+- What a finger holds is known by its own key, never by its place: a list whose rows are taken again for others
+  (`scrolls_reused`) asks `follow_hand` which row the finger went down on; that one gone, letting go does nothing.
 - Anything pressable has a name (`headless::button`, or `.says(...)`).
 - Non-public top-level names carry their file's prefix, so files in one package never clash.
 

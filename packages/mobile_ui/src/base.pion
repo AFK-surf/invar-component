@@ -3,7 +3,37 @@
 import "mobile_tokens"
 import "signals"
 import "ui"
+import "ui_context"
 import "view"
+
+///| The nodes, by window and node, whose drawn place and drawn ground a motion of their own says (a component's
+///| `motion::Moves`, an atom's morph or slide): what moves round a reshaped card (`m_reshape`) leaves them be, as a
+///| node takes one say of each (a second would take the first's place).
+let base_motion_owned : Map[String, Bool] = Map::new()
+
+///| `v`'s key among the nodes of every window.
+fn base_motion_key(v : view::View) -> String {
+  let id = v.id()
+  "\{v.tree_id()}:\{id.at}:\{id.gen}"
+}
+
+///| `v` is moved and reshaped by a motion of its own (said as that motion is bound to it): nothing round a reshaped card
+///| binds its drawn place or ground over it. Let go with it. `v`.
+pub fn motion_owns(v : view::View) -> view::View {
+  if v.alive() {
+    let k = base_motion_key(v)
+    if base_motion_owned.get(k) is None {
+      base_motion_owned.set(k, true)
+      let _ = v.owns(fn() { base_motion_owned.remove(k) })
+    }
+  }
+  v
+}
+
+///| Whether a motion of its own moves and reshapes `v` (`motion_owns`).
+pub fn motion_owned(v : view::View) -> Bool {
+  base_motion_owned.get(base_motion_key(v)) is Some(_)
+}
 
 ///| A pressable's ground following the finger: `rest` at rest, `press` laid over it the moment it goes down, the way
 ///| between on `m_choose` (never a hard cut).
@@ -48,15 +78,34 @@ pub fn floating_look(
 }
 
 ///| What a group says to a screen reader (and what a test finds it by).
-pub fn said_group(v : view::View, label : String) -> Unit {
-  if label != "" {
-    let _ = v.says(view::Live::Is(Some(view::said(view::Role::Group, label=label))))
-  }
+pub fn said_group(v : view::View, label : () -> String) -> Unit {
+  let _ = v.says(view::Live::By(fn() {
+    let l = label()
+    if l != "" { Some(view::said(view::Role::Group, label=l)) } else { None }
+  }))
 }
 
 ///| A box that gives way in a column or row: grows into what is left and shrinks to nothing before pushing anything.
 pub fn gives_way(v : view::View) -> view::View {
   v.grow(view::Live::Is(1.0)).shrink(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0))).min_width(view::Live::Is(Some(0.0))).min_height(view::Live::Is(Some(0.0)))
+}
+
+///| Whether a row of things wraps on to new lines instead of scrolling across (`ChipWrap`): nothing in it is held to a
+///| share of the window (`strip_item`), it has its line.
+let strip_wraps_ctx : ui_context::Context[Bool] = ui_context::Context::new(fn() { false })
+
+///| `v`, one thing in a row that scrolls across, as wide as what it holds, `strip_item_share` of the window at most (its
+///| whole line at most in a row that wraps).
+fn strip_item(v : view::View) -> view::View {
+  if strip_wraps_ctx.untracked(v) {
+    return v
+  }
+  v.max_width(view::Live::By(fn() { Some(strip_item_most(v)) }))
+}
+
+///| How wide one thing in a row that scrolls across is at most, in `v`'s window (followed).
+fn strip_item_most(v : view::View) -> Double {
+  (v.window_w() * mobile_tokens::strip_item_share).floor()
 }
 
 ///| The least a finger presses on the system `v` plays.
@@ -87,22 +136,25 @@ fn base_overlay_room_live(layer : view::View) -> (Double, Double, Double, Double
   }
 }
 
-///| Reactive `(w, h)` of an overlay's own layer `layer`: tracks `layer`'s laid-out size via `on_layout` (falling back
-///| to `(layer.window_w(), layer.window_h())` before first layout), so overlays inside a phone frame in a wide window
-///| always measure and react to their own container, never the outer browser window, with zero extra layout frames when
-///| already full-screen.
-fn base_overlay_size(layer : view::View) -> () -> (Double, Double) {
-  let (_, _, w0, h0) = signals::untracked(fn() { layer.placed_window_now() })
-  let init_w = if w0 > 0.0 { w0 } else { signals::untracked(fn() { layer.window_w() }) }
-  let init_h = if h0 > 0.0 { h0 } else { signals::untracked(fn() { layer.window_h() }) }
-  let size = signals::signal((init_w, init_h))
-  let _ = layer.on_layout(fn(_x, _y, w, h) {
-    if w > 0.0 && h > 0.0 && signals::untracked(fn() { size.get() }) != (w, h) {
-      size.set((w, h))
+///| `base_overlay_room(layer)`, followed as `layer` is laid out again (the window turned or shrunk, the keyboard come, a
+///| phone's frame resized), told with no layout more than that one.
+fn base_overlay_laid(layer : view::View) -> () -> (Double, Double, Double, Double) {
+  let laid : signals::Signal[(Double, Double, Double, Double)] = signals::signal(base_overlay_room(layer))
+  let stop = layer.on_layout(fn(x : Double, y : Double, w : Double, h : Double) {
+    if w > 0.0 && h > 0.0 && laid.untracked() != (x, y, w, h) {
+      laid.set((x, y, w, h))
     }
   })
+  let _ = layer.owns(stop)
+  fn() { laid.get() }
+}
+
+///| The `(w, h)` of `base_overlay_laid(layer)`: an overlay inside a phone's frame in a wide window measures and follows
+///| its own container, never the outer window.
+fn base_overlay_size(layer : view::View) -> () -> (Double, Double) {
+  let laid = base_overlay_laid(layer)
   fn() {
-    let (w, h) = size.get()
+    let (_, _, w, h) = laid()
     if w > 0.0 && h > 0.0 {
       (w, h)
     } else {
@@ -111,11 +163,82 @@ fn base_overlay_size(layer : view::View) -> () -> (Double, Double) {
   }
 }
 
-///| A modal overlay's input, screen-reader and unmodified-Escape dismissal bound to one active condition: while `active`
+///| The page under `layer` never moved by the focus going into it: what comes to its place on a way of its own (from below
+///| its layer's foot) is told to what scrolls the page as where it comes to, in the layer, not as far out as it is drawn
+///| as it sets out. One axis, one node: a card that comes from a side over what scrolls across is to say its way across too.
+///| (It goes once Invar no longer scrolls what lies outside an overlay for the focus given in it.)
+fn base_overlay_still(layer : view::View) -> Unit {
+  let _ = layer.shows(fn(top : Double, foot : Double) -> Double {
+    let h = layer.laid_size().1
+    if foot > h { (foot - h).min(top) } else if top < 0.0 { top } else { 0.0 }
+  })
+}
+
+///| Where the keyboard's focus goes as an overlay opens. `First`: to the first in the card said that takes it, or to the
+///| card itself where that is a field of words nobody named (a finger's opening brings up no keyboard unasked) or where
+///| there is none. `This`: to the one said, a menu's card, or the field in the one said. `Keeps`: nowhere, it stays
+///| where it is (a list beside the field that narrows it, a card whose pages each say their own).
+enum OverlayFocus {
+  First(view::View)
+  This(view::View)
+  Keeps
+}
+
+///| The keyboard's focus given as `focus` says each time `layer` opens (`active` holding), and given back to what opened
+///| it as `active` turns false. The page under it stays (`base_overlay_still`).
+fn base_overlay_focus(layer : view::View, focus : OverlayFocus, active : () -> Bool) -> Unit {
+  base_overlay_still(layer)
+  let words = fn(s : view::Said) { s.role == view::Role::TextField }
+  match focus {
+    First(card) => {
+      focus_ring_card_ctx.provide_is(card, Some(card))
+      // (able to have the focus all along: a box is as narrow as it may be by whether it can, so what turned that off as
+      // it set out to go would lay the card out on a frame of its way)
+      let _ = card
+      .focusable(view::Live::Is(true), keys=0, tab=false)
+      // (asked again as what it holds comes, goes or can be used, till one takes it: none while the first that can is a
+      // field of words)
+      .focus_opens_first(active~, takes=fn(_ : view::Said) {
+        let first = card.tree.first_focusable_in(card.id())
+        !(first is Some(n) && card.tree.said_of(n) is Some(s) && words(s))
+      })
+    }
+    This(it) => {
+      focus_ring_card_ctx.provide_is(it, Some(it))
+      // (looked for once, as it is built: what is named holds its field from the first)
+      let field = match it.tree.first_focusable_in(it.id(), takes=words) {
+        Some(n) => it.tree.view_of(n)
+        None => None
+      }
+      let _ = layer.focus_opens(field.unwrap_or(it), active~)
+    }
+    Keeps => { let _ = layer.focus_returns(active~) }
+  }
+}
+
+///| What `build` puts in `v`, made the first time `when` (followed) holds and kept from then on, whether it holds or not:
+///| what is seen only once it is asked for (what a disclosure holds, a list folded away) costs nothing until then, and shown again
+///| it is there already, nothing made or laid out. Laid out by `v` itself (no box of its own).
+fn base_made_once(v : view::View, when : () -> Bool, build : (view::View) -> Unit) -> Unit {
+  let asked = signals::computed_ref(fn(was : Option[Bool]) -> Bool { was == Some(true) || when() })
+  v.show(fn() { asked.get() }, build, at_once=true, contents=true)
+}
+
+///| `by` (followed) told once what its change makes is made (`base_made_once`): what goes to the height it comes to asks
+///| this, so that height is worked out with all it holds.
+fn base_once_made[T : Eq](v : view::View, by : () -> T) -> () -> T {
+  let said = signals::signal(signals::untracked(by))
+  v.reacts(by, fn(now : T) -> Unit { said.set(now) }, at_start=false)
+  fn() { said.get() }
+}
+
+///| A modal overlay's focus, input, screen-reader and unmodified-Escape dismissal bound to one active condition: `focus`
+///| says where the keyboard's focus goes as it opens (`base_overlay_focus`), so it is told once what it holds is made; while `active`
 ///| holds it is modal, takes presses, is read out, and dismisses via `on_dismiss` on unmodified `Escape`; from the moment
 ///| `active` turns false (starting its exit, or built ahead while closed) it immediately returns modal focus, presses,
 ///| keyboard events and screen-reader visibility to what lies under it.
-fn base_overlay_modal(v : view::View, active : () -> Bool, on_dismiss~ : () -> Unit) -> view::View {
+fn base_overlay_modal(v : view::View, active : () -> Bool, focus~ : OverlayFocus, on_dismiss~ : () -> Unit) -> view::View {
+  base_overlay_focus(v, focus, active)
   v
   .modal(view::Live::By(active))
   .presses(view::Live::By(active))
@@ -127,4 +250,27 @@ fn base_overlay_modal(v : view::View, active : () -> Bool, on_dismiss~ : () -> U
     }
     false
   })
+}
+
+///| `v`, a card's body, pulled by a finger as the card's head is (`pull`): a body that fits never scrolls, every drag of
+///| it the card's; one that scrolls (`scroll`) gives the card a pull down from its top, and a push up while the
+///| card can go higher (`up`). Straight in a scroll's `holder` it fills what the scroll shows: a finger on the bare scroll is
+///| the scroll's from the first, so the room under a short body is to be the body's. Said to the layout (a share, a
+///| growth), never as a height read back: it is right however the scroll's room changes, and never makes a short body go.
+fn base_body_pulls(v : view::View, scroll~ : Option[view::Scroll], holder? : view::View, pull : (view::Drag) -> Unit, up~ : () -> Bool = fn() { false }) -> Unit {
+  if holder is Some(b) {
+    let _ = b.min_height_share(view::Live::Is(Some(1.0)))
+    let _ = v.grow(view::Live::Is(1.0))
+  }
+  let _ = v
+  .claims(fn(dx : Double, dy : Double) -> Bool {
+    if dy.abs() <= ui::touch_slop() || dy.abs() <= dx.abs() {
+      return false
+    }
+    match scroll {
+      Some(s) => !s.goes() || (s.drawn_now() <= 0.5 && (dy > 0.0 || up()))
+      None => true
+    }
+  })
+  .on_drag(pull)
 }

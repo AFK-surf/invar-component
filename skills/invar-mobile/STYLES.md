@@ -45,7 +45,7 @@ never a colour, a width or a radius of the app's. They are what makes a look one
 
 | Opt-in | Field | Choices | What it turns | What it never turns |
 |---|---|---|---|---|
-| 7. The accent's solid grounds | `fill : AccentFill`, `brand_on : Option[Int64]` | `Readable` (the accent as it reads on the canvas), `Vivid` (the palette's or the brand's own colour as given, however light, its words `brand_on` or worked out) | `Theme::accent_fill` / `on_accent_fill`: the commit, a solid accent control, an accent disc (`IconButton(kind=Accent)`, a sheet's ✓), an accent `FAB`, an accent swipe action, a card in `Solid(.Accent)` | `Theme::accent`: words, glyphs, ticks, badges, tints and links in the accent still read 3:1 on the canvas; words on the fill read at least 4.5:1 |
+| 7. The accent's solid grounds | `fill : AccentFill`, `brand_on : Option[Int64]` | `Readable` (the accent as it reads on the canvas; in dark a brand's own colour where that is seen there), `Vivid` (the palette's or the brand's own colour as given, however light, its words `brand_on` or worked out) | `Theme::accent_fill` / `on_accent_fill`: the commit, a solid accent control, an accent disc (`IconButton(kind=Accent)`, a sheet's ✓), an accent `FAB`, an accent swipe action, a card in `Solid(.Accent)` | `Theme::accent`: words, glyphs, ticks, badges, tints and links in the accent still read on the canvas (`Lc 55` light, `45` dark); words on the fill read at least `Lc 60` |
 | 8. Canvas tone | `canvas : CanvasTone` | `Standard`, `OledBlack` (dark: a true black page under cards a step over it), `Tinted` (light: a faint grey page under pure white cards), `PureWhite` (light: `#FFFFFF` page with bordered white-on-white cards) | the canvas, the fills over it and their order | the other of light and dark (`OledBlack` draws light as `Standard`, `Tinted`/`PureWhite` dark as `Standard`); ink contrast |
 | 9. Tab bar | `tab_bar : TabBarStyle`, `tab_labels : Bool`, `docked_tab : DockedTabSelection` | `Floating` (the capsule over the foot), `Docked` (the system's bar across the foot, `InkTint` or optional `DockedTabSelection::FramedBox` 42x36 frame); glyphs alone, or each tab's name under its glyph | what `MobileShell` draws at its foot and the room a page keeps under its last row | a tab 44pt / 48dp wide at least; two to five places and one action; read once as the shell is made |
 | 10. Button shape | `button_shape : MobileButtonShape` | `Capsule`, `Rounded` (a rounded key: `r_m` from 44 tall, `r_s` under, moved by the roundness) | the corners of every `Button`'s ground | heights and targets; round buttons, chips, segments, the tab bar and toasts stay round |
@@ -64,10 +64,10 @@ What each choice works out to (measured at this revision):
 | `Roundness::Crisp` | `r_l` 20, `r_m` 12, `r_s` 8, `r_xs` 4 | the same |
 | `MobileFinish::Flat` | raised and float shadows none; a floating surface takes the well's grey so it still shows; overlay shadow kept | shadows none; surfaces as they are (dark already lifts by fill) |
 | `MobileFinish::Lifted` | each shadow's blur, drop and ink x1.5 (float: sigma 24, down 6, black 12%) | the same factors (float: black 60%) |
-| `MobileFinish::Tactile3D` | shadows as `Soft`; under every `Button` with a ground a hard lip 4pt deep (`lip_depth`) in the key's own colour a step darker (`lip_ink`: `#58CC02` on `#3D9300`); pressed, the key goes 3pt down into it (`lip_press`) and does not shrink | the same |
+| `MobileFinish::Tactile3D` | shadows as `Soft`; under every `Button` with a ground a hard lip 4pt deep (`lip_depth`) in the key's own colour a step darker (`lip_ink`: `#58CC02` on `#4AAE00`); pressed, the key goes 3pt down into it (`lip_press`) and does not shrink | the same |
 | `MobileCta::Ink` | commit `#0D0D0D`, its words the canvas | commit `#F5F5F5`, its words the canvas |
-| `AccentFill::Vivid` (seed `#9FE870`, `on=#163300`) | fill `#9FE870`, its words `#163300` (9.45:1); the accent as words `#57991A` on a white page (`#599C1D` on a `Tinted` one) | fill and words the same; the accent as words `#A4E67C` |
-| `AccentFill::Vivid` (seed `#58CC02`, no `on`) | fill `#58CC02`, its words `#123800` (6.32:1, worked out: a deep ink of its hue); the accent as words `#429C00` | fill and words the same; the accent as words `#64CA33` |
+| `AccentFill::Vivid` (seed `#9FE870`, `on=#163300`) | fill `#9FE870`, its words `#163300` (Lc 76); the accent as words `#63A92D` on a white page (`#599D1D` on a `Tinted` one) | fill and words the same; the accent as words `#A4E67C` |
+| `AccentFill::Vivid` (seed `#58CC02`, no `on`) | fill `#58CC02`, its words `#0B2900` (Lc 60, worked out: a deep ink of its hue); the accent as words `#49AC00` | fill and words the same; the accent as words `#64CA33` |
 | `CanvasTone::OledBlack` | as `Standard` | canvas `#000000`, sheet `#0E0F10`, cards `#16181A`, floating `#1D1F22`, menu `#222427`, pill `#2A2C30` |
 | `CanvasTone::Tinted` | canvas and sheet `#F5F6F7`, cards and menu `#FFFFFF`, pill `#EAEBED`, rule `#E4E5E7` | as `Standard` |
 | `MobileButtonShape::Rounded` | a 50 or 44 button's corner 16, a 36 or 28 one's 12 (`Roundness::Soft`: 20 and 16, never past round ends) | the same |
@@ -95,7 +95,7 @@ back as its literal).
 | `MobilePreset::default()` | no style asked | `Blue` | `Whisper` | `Accent` | `Native` | `Soft` | `Native` | Inter / Inter |
 | `MobilePreset::fintech_crisp()` | a bank, a wallet, a broker | `Indigo` | `Whisper` | `Ink` | `Crisp` | `Soft` | `Snappy` | System / System |
 | `MobilePreset::brand_consumer(seed)` | a consumer product led by its colour: social, learning, shopping, fitness | the seed | `Soft` | `Accent` | `Soft` | `Lifted` | `Lively` | Brand / Inter |
-| `MobilePreset::warm_editorial()` | a magazine, a journal, a reading list | `Amber` | `Paper` | `Ink` | `Native` | `Flat` | `Native` | Brand / Inter |
+| `MobilePreset::warm_editorial()` | a magazine, a journal, a reading list | `Orange` | `Paper` | `Ink` | `Native` | `Flat` | `Native` | Brand / Inter |
 | `MobilePreset::minimal_flat()` | notes, a to-do list, settings, a utility | `Graphite` | `Whisper` | `Ink` | `Native` | `Flat` | `Native` | Inter / Inter |
 | `MobilePreset::oled_banking()` | a card or a bank that lives in dark | `Blue` | `Whisper` | `Accent` | `Native` | `Soft` | `Snappy` | Inter / Inter |
 | `MobilePreset::vivid_money(seed, on?)` | a money transfer led by a bright brand colour | the seed | `Whisper` | `Accent` | `Native` | `Soft` | `Native` | Inter / Inter |
@@ -105,9 +105,12 @@ The first five leave every opt-in at the library's own. The last three are what 
 
 | Preset | Fill | Canvas tone | Tab bar | Button shape | Edge | Display weight | Also |
 |---|---|---|---|---|---|---|---|
-| `oled_banking()` | `Readable` | `OledBlack` | `Docked`, names | `Capsule` | `None` | `Bold` | `dark: true` as it is made |
-| `vivid_money(seed, on?)` | `Vivid`, words `on` | `Tinted` | `Docked`, names | `Capsule` | `Crisp` | `Black` | |
+| `oled_banking()` | `Readable` | `OledBlack` | `Floating` | `Capsule` | `None` | `Bold` | `dark: true` as it is made |
+| `vivid_money(seed, on?)` | `Vivid`, words `on` | `Tinted` | `Floating` | `Capsule` | `Crisp` | `Black` | |
 | `playful_tactile(seed)` | `Vivid` | `Standard` | `Floating` | `Rounded` | `Crisp` | `Black` | |
+
+No preset docks the tab bar: the floating capsule stays in every look. A product whose brief asks for the system's bar
+across the foot adds `with_tab_bar(.Docked, labels=true)`.
 
 Turn one with `with_accent`, `with_brand`, `with_neutral`, `with_cta`, `with_roundness`, `with_finish`, `with_feel`,
 `with_faces(heading~, body~)`, `with_material`, `with_dark`, `inverted`, and `with_fill(fill, on?)`,
@@ -159,7 +162,7 @@ these off them, as values:
 |---|---|---|
 | the page's colour and a card's colour, light and dark | sample both; is the card darker than the page, or lighter? | a page of `#000000` in dark: `OledBlack`. A grey page under white cards in light: `Tinted`. Card darker than a white page: `Standard` |
 | whether the greys carry a hue | sample a card and a secondary word; compare with a pure grey | none: `Whisper`. Warm: `Soft` or `Paper`. The brand's own hue: `BrandTint` |
-| the main button's ground and the words on it | sample both, exactly | the seed is the ground. If it reads under 3:1 on the page (a lime, a yellow, a bright green), or its words are a dark ink of its own hue, the reference is a vivid fill: `with_fill(.Vivid, on=<its words>)`. The words are the brand's `on`, not black |
+| the main button's ground and the words on it | sample both, exactly | the seed is the ground. If it reads under Lc 55 on the page (a lime, a yellow, a bright green), or its words are a dark ink of its own hue, the reference is a vivid fill: `with_fill(.Vivid, on=<its words>)`. The words are the brand's `on`, not black |
 | the same brand colour used as words or a glyph on the page | sample a link or a chosen tab | it will be darker than the button's ground in light: that is `Theme::accent`, worked out; never a second literal |
 | the main button's corners and its foot | its corner against its height; is there a darker band under it? | half its height: `Capsule`. About 12 to 16: `Rounded`. A hard band of its own colour under it that it sinks into: `Tactile3D` |
 | a card's corner | against `r_l` 24 | about 20: `Crisp`. About 28: `Soft`. Else `Native` |
@@ -206,10 +209,10 @@ Layer A wins, the nearest thing inside it is done, and the note says so in plain
 
 | The brief asks | What holds | Do instead | Say |
 |---|---|---|---|
-| a light brand colour (a yellow, a lime, a sky blue) as the accent on a white page | an accent reads at least 3:1 on its canvas (`accent_least`) | Give the seed as it is. As words and glyphs the library moves only its lightness, hue kept: `#FFD400` is drawn `#A48700` in light and `#FBD53F` in dark, `#58CC02` `#429C00` and `#64CA33`. Where the brand's grounds must be the colour itself, add `with_fill(.Vivid)`: buttons and cards are then the seed, untouched | "Your yellow is itself on buttons and cards; as a link or a tick on white it is drawn darker so it can be seen" |
-| white words on a light brand fill | a solid's words read on it: at least `on_color_least` 2.75 on a readable fill, `on_fill_least` 4.5 on a vivid one | Nothing by hand. `Readable`: `on_color` turns the words near black where white reads less (`#64CA33` takes `#0D0D0D`). `Vivid`: the brand's own `on`, else a deep ink of the fill's hue (`#FFD400` takes `#382D00`); an `on` that does not read is moved until it does | "Words on the brand colour are the brand's dark green; white would not read" |
-| a bright fill with dark words as the commit, in light (the brand button as on the website) | nothing: this is `AccentFill::Vivid` | `with_brand(seed).with_fill(.Vivid, on=<the brand's ink>)`, or `vivid_money(seed, on=…)` | which ink is on the fill and what it reads (`#163300` on `#9FE870`: 9.45:1) |
-| a commit whose words must meet 4.5:1 | the readable fill's floor is `on_color_least` 2.75 (the default blue's own: 3.62 light, 2.86 dark) | `cta: MobileCta::Ink` (17:1 or more in every look), or `with_fill(.Vivid)`: a vivid fill's words are always 4.5:1 or more (the default blue then takes `#001F46`, not white) | which floor the product asked for and how the commit meets it |
+| a light brand colour (a yellow, a lime, a sky blue) as the accent on a white page | an accent reads at least Lc 55 on a light canvas, 45 on a dark one (`accent_light_least`, `accent_least`) | Give the seed as it is. As words and glyphs the library moves only its lightness, hue kept: `#FFD400` is drawn `#B49500` in light and `#FBD53F` in dark, `#58CC02` `#49AC00` and `#64CA33`. Where the brand's grounds must be the colour itself, add `with_fill(.Vivid)`: buttons and cards are then the seed, untouched | "Your yellow is itself on buttons and cards; as a link or a tick on white it is drawn darker so it can be seen" |
+| white words on a light brand fill | a solid's words are worked out from its own ground (`solid_words`, `vivid_on`) and read at least `on_fill_least` Lc 60 on it | Nothing by hand. `Readable`: a deep ink of the fill's hue where white reads less (in dark `#58CC02` takes `#0B2900`). `Vivid`: the brand's own `on`, else a deep ink of the fill's hue (`#FFD400` takes `#382D00`); an `on` that reads under Lc 30 on it is worked out as if unsaid | "Words on the brand colour are the brand's dark green; white would not read" |
+| a bright fill with dark words as the commit, in light (the brand button as on the website) | nothing: this is `AccentFill::Vivid` | `with_brand(seed).with_fill(.Vivid, on=<the brand's ink>)`, or `vivid_money(seed, on=…)` | which ink is on the fill and what it reads (`#163300` on `#9FE870`: Lc 76) |
+| a commit whose words must meet WCAG 2's 4.5:1 | the library holds words by APCA: white on the default blue reads Lc 68, 3.5:1 by WCAG 2 | `cta: MobileCta::Ink` (17:1 or more in every look), or a deeper brand seed; check it with `contrast` | which floor the product asked for and how the commit meets it |
 | smaller controls, denser rows, "fit more in" | 44pt / 48dp targets; row heights; no density axis | The compact visuals with a full reach: `Button(size=S)` 36, `Xs` 28, `IconButton(tier=Compact)` 32, `MetaChip` 32; a `WindowedList` for length | "Targets stay a finger wide; the visuals are the compact tier" |
 | smaller text (10 or 11pt captions, a 13pt body) | nothing a person reads under 12pt; HIG text styles | `Footnote` 13, `Caption1` 12; `provide_type_scale(v, fn() { 0.88 })` for a denser subtree (never under 12) | the smallest size used |
 | outlined inputs, bordered cards | a field is a filled well; no box in a box; no free edge | `with_edge(.Crisp)`: one 2pt line of the well's grey round each card, grey group and field that stands on the page. A field inside a card is told apart by its fill alone. `TextField(style=Filled)` or `InRow` as ever | "Cards and fields keep one clean line; a field inside a card has none, and no button is outlined" |
@@ -323,7 +326,7 @@ Rules of the file:
 | a hero card's glow | `Surface(kind=Well, tone=SurfaceTone::Wash(tone))` | the tone's tint at the card's head going down into the card's own fill at its foot, as faint as `ink` and `ink2` still read on it; the one gradient a surface draws |
 | another look for a subtree | `provide_look(v, fn(p) { ... })` | a theme, a feel and a material worked out again from the turned preset |
 
-Positive and warning words are darkened or lightened until they read 4.5:1 as words (`tone_ink`); their bright
+Positive and warning words are darkened or lightened until they read Lc 60 as words (`tone_ink`); their bright
 colours stay for marks, tracks and solid grounds. Three traps: in a `Solid(.Accent)` card the commit is
 `Button(kind=Ink)` or a quiet one, never the accent on itself (in a vivid look both are the brand's own colour: the
 same trap, brighter); under `cta: Ink` an `Ink` solid card would hide the commit the same way; and a docked tab
@@ -331,8 +334,8 @@ bar's action is an accent disc, so a shell that has one leaves its pages' commit
 
 ## Recipe 1: a money app (`fintech_crisp`)
 
-Brief: "a wallet; serious, precise, our green". Axes: neutrals `Whisper`; accent the bank's green `#1A7F5A` (4.97:1
-on white, drawn as given; `#459572` in dark), commit in `Ink`; depth `Soft`; corners `Crisp`; faces the system's;
+Brief: "a wallet; serious, precise, our green". Axes: neutrals `Whisper`; accent the bank's green `#1A7F5A` (Lc 74
+on white, drawn as given; `#5CAC88` in dark), commit in `Ink`; depth `Soft`; corners `Crisp`; faces the system's;
 feel `Snappy`. The balance stands in a card that is dark in both looks (`provide_look`), a notice in a positive tint,
 a risky action as a quiet danger.
 
@@ -386,8 +389,8 @@ the cards' corners are 20, `Add money` in the dark hero is the light commit, spr
 
 Brief: "a language-learning app; friendly, playful, our green `#58CC02`". Axes: neutrals `Soft`; accent the seed,
 commit in the accent; depth `Lifted`; corners `Soft`; heading the brand face; feel `Lively`. The conflict: `#58CC02`
-reads 2.1:1 on white, so it is drawn `#429C00` in light (3.51:1, white words) and `#64CA33` in dark (dark words). That
-goes in the note. A paid plan's card stands in another brand's colour through `provide_look`. (Where the brief shows
+reads Lc 40 on white, so it is drawn `#49AC00` in light (white words) and, as words, `#64CA33` in dark, where its grounds are the
+green itself (dark words). That goes in the note. A paid plan's card stands in another brand's colour through `provide_look`. (Where the brief shows
 the green itself on the buttons, the look is Recipe 7's.)
 
 ```pion
@@ -419,7 +422,7 @@ pub fn MyLearnHome(parent : view::View) -> view::View {
         let _ = MyToneCard(d, children=fn(c : view::View) -> Unit {
           let _ = mobile_ui::Label(c, text=fn() { "Unit 3: Travel" }, style=mobile_tokens::TextStyle::Headline)
           let _ = mobile_ui::Gap(c, step=mobile_tokens::Spacing::Md)
-          let _ = mobile_ui::ProgressBar(c, value=fn() { 0.6 }, label="Unit progress")
+          let _ = mobile_ui::ProgressBar(c, value=fn() { 0.6 }, label=fn() { "Unit progress" })
           let _ = mobile_ui::Gap(c, step=mobile_tokens::Spacing::Md)
           let _ = mobile_ui::Footnote(c, text=fn() { "6 of 10 lessons" }, ink=mobile_ui::Ink::Secondary)
         })
@@ -446,7 +449,7 @@ In the streak card the button is `Ink`, not the commit: the accent on the accent
 
 ## Recipe 3: a reader (`warm_editorial`)
 
-Brief: "a reading app; warm, literary, like paper; our serif for titles". Axes: neutrals `Paper`; accent `Amber`,
+Brief: "a reading app; warm, literary, like paper; our serif for titles". Axes: neutrals `Paper`; accent `Orange`,
 commit in `Ink`; depth `Flat`; corners `Native`; heading the brand's serif, body Inter; feel `Native`. Titles are set
 at weight 600, so that weight of the serif is the one to give. The bytes are the app's own font file (here
 `fonts/MySerif-SemiBold.ttf` beside `src/`); where a host cannot take it, titles stay in the system's face.
@@ -455,7 +458,7 @@ at weight 600, so that weight of the serif is the one to give. The bytes are the
 ///| The serif the reader's titles are set in (the app's own file).
 let my_serif_semibold : ImmBytes = include_bytes("../fonts/MySerif-SemiBold.ttf")
 
-///| The reader's look: paper, amber, the ink as its commit, nothing lifted, titles in the brand's face.
+///| The reader's look: paper, orange, the ink as its commit, nothing lifted, titles in the brand's face.
 pub fn my_reader_look() -> mobile_tokens::MobilePreset {
   mobile_tokens::MobilePreset::warm_editorial()
 }
@@ -465,7 +468,7 @@ pub fn my_reader_faces() -> Unit {
   mobile_tokens::provide_brand_face(my_serif_semibold.to_bytes(), weight=mobile_tokens::w_semibold)
 }
 
-///| An article: a serif title, paragraphs on the text column, a pulled quote on an amber wash, a listen card in the
+///| An article: a serif title, paragraphs on the text column, a pulled quote on an orange wash, a listen card in the
 ///| other of light and dark, one commit.
 #render_thread
 pub fn MyReaderArticle(parent : view::View) -> view::View {
@@ -506,7 +509,7 @@ pub fn MyReaderArticle(parent : view::View) -> view::View {
 
 `Flat` on paper: nothing casts a lifting shadow, floating chrome takes the well's `#F0E9DE` so it still stands off
 the `#FDF6EB` page, and a menu or a sheet keeps its shadow. `Save for later` is a text button in ink: a quiet link
-on a page where the amber is kept for the quote.
+on a page where the orange is kept for the quote.
 
 ## Recipe 4: a quiet tool (`minimal_flat`)
 
@@ -548,7 +551,7 @@ pub fn MyTasksToday(parent : view::View) -> view::View {
           let _ = MyToneCard(focus, tone=mobile_tokens::SurfaceTone::Tinted(.Accent), children=fn(c : view::View) -> Unit {
             let _ = mobile_ui::Label(c, text=fn() { "Focus: 25 minutes" }, style=mobile_tokens::TextStyle::Headline)
             let _ = mobile_ui::Gap(c, step=mobile_tokens::Spacing::Md)
-            let _ = mobile_ui::ProgressBar(c, value=fn() { 0.4 }, label="Focus time")
+            let _ = mobile_ui::ProgressBar(c, value=fn() { 0.4 }, label=fn() { "Focus time" })
           })
         })
       })
@@ -568,20 +571,20 @@ pub fn MyTasksToday(parent : view::View) -> view::View {
 Reference, as measured: a page of `#000000` in dark under cards of a near-black grey a step over it; a bar across
 the foot with four named places, the chosen one in the brand's blue; the balance and the page's title bold; sheets
 that land without give. Choices: canvas tone `OledBlack`; tab bar `Docked` with names; display weight `Bold`; feel
-`Snappy`; every other the library's own. That is `oled_banking()` as it stands, and it is made `dark: true`: the
+`Snappy`; every other the library's own. That is `oled_banking().with_tab_bar(.Docked, labels=true)`, and it is made `dark: true`: the
 app's root provides it as it is.
 
 ```pion
 ///| The card app's look: a true black page under its cards, the system's tab bar with its tabs' names, bold figures.
 pub fn my_card_look() -> mobile_tokens::MobilePreset {
-  mobile_tokens::MobilePreset::oled_banking()
+  mobile_tokens::MobilePreset::oled_banking().with_tab_bar(.Docked, labels=true)
 }
 
 ///| The home place: the balance, a goal on a card washed in the accent, the day's ledger, one commit.
 fn my_card_home(col : view::View) -> Unit {
   let _ = mobile_ui::PageInset(col, children=fn(d : view::View) -> Unit {
     let _ = mobile_ui::Footnote(d, text=fn() { "Total balance" }, ink=mobile_ui::Ink::Secondary)
-    let _ = mobile_ui::AmountDisplay(d, text=fn() { "12480" }, prefix="$", label="Total balance")
+    let _ = mobile_ui::AmountDisplay(d, text=fn() { "12480" }, prefix=fn() { "$" }, label=fn() { "Total balance" })
   })
   let _ = mobile_ui::Gap(col, step=mobile_tokens::Spacing::Xl)
   let _ = mobile_ui::PageInset(col, side=mobile_ui::InsetSide::WellInset, children=fn(d : view::View) -> Unit {
@@ -589,7 +592,7 @@ fn my_card_home(col : view::View) -> Unit {
       let _ = mobile_ui::Label(c, text=fn() { "Savings goal" }, style=mobile_tokens::TextStyle::Headline)
       let _ = mobile_ui::Label(c, text=fn() { "Trip to Lisbon, 72% there" }, style=mobile_tokens::TextStyle::Subheadline, ink=mobile_ui::Ink::Secondary)
       let _ = mobile_ui::Gap(c, step=mobile_tokens::Spacing::Md)
-      let _ = mobile_ui::ProgressBar(c, value=fn() { 0.72 }, label="Savings goal")
+      let _ = mobile_ui::ProgressBar(c, value=fn() { 0.72 }, label=fn() { "Savings goal" })
     })
   })
   let _ = mobile_ui::Gap(col, step=mobile_tokens::Spacing::Xl)
@@ -615,7 +618,7 @@ pub fn MyCardApp(parent : view::View) -> view::View {
     for i = 0; i < 4; i = i + 1 {
       tabs.push(mobile_ui::TabItem::new(names[i], icon=icons[i]))
     }
-    let _ = mobile_ui::MobileShell(root, tabs~, selected=fn() { tab.get() }, on_select=fn(i) { tab.set(i) }, presence=mobile_ui::SheetPresence::new(), page=fn(col : view::View, i : Int) -> Unit {
+    let _ = mobile_ui::MobileShell(root, tabs=fn() { tabs }, selected=fn() { tab.get() }, on_select=fn(i) { tab.set(i) }, presence=mobile_ui::SheetPresence::new(), page=fn(col : view::View, i : Int) -> Unit {
       let _ = mobile_ui::PageInset(col, children=fn(d : view::View) -> Unit {
         let _ = mobile_ui::Title(d, text=fn() { names[i] }, level=0)
       })
@@ -637,14 +640,15 @@ The shell has no action here: a docked bar's action is an accent disc, and this 
 
 Reference, as measured: the main button `#9FE870` with words `#163300`; in light a page of faint grey under pure
 white cards, each card and field with a clean line round it; the amount in the heaviest weight. The lime reads
-1.47:1 on white, so it cannot be an accent as words: the fill is `Vivid` and the brand's ink is its `on` (9.45:1).
+Lc 22 on white, so it cannot be an accent as words: the fill is `Vivid` and the brand's ink is its `on` (Lc 76).
 Choices: brand `#9FE870`, fill `Vivid` with `on` `#163300`; canvas tone `Tinted`; edge `Crisp`; display weight
-`Black`; tab bar `Docked` with names. That is `vivid_money(seed, on=…)`.
+`Black`; tab bar `Docked` with names. That is
+`vivid_money(seed, on=…).with_tab_bar(.Docked, labels=true)`.
 
 ```pion
 ///| The transfer app's look: the brand's lime as its commit's own ground, the brand's deep green on it.
 pub fn my_send_look() -> mobile_tokens::MobilePreset {
-  mobile_tokens::MobilePreset::vivid_money(0x9FE870FFL, on=0x163300FFL)
+  mobile_tokens::MobilePreset::vivid_money(0x9FE870FFL, on=0x163300FFL).with_tab_bar(.Docked, labels=true)
 }
 
 ///| Sending money: the amount, what arrives on a card, the transfer's terms in a grey group, a note, one commit.
@@ -657,7 +661,7 @@ pub fn MySendMoney(parent : view::View) -> view::View {
     let _ = mobile_ui::ScrollColumn(root, scroll=sc, top~, foot=my_commit_room, gap=mobile_tokens::sp_16, children=fn(col : view::View) -> Unit {
       let _ = mobile_ui::PageInset(col, children=fn(d : view::View) -> Unit {
         let _ = mobile_ui::Footnote(d, text=fn() { "You send" }, ink=mobile_ui::Ink::Secondary)
-        let _ = mobile_ui::AmountDisplay(d, text=fn() { "1000" }, prefix="$", label="You send")
+        let _ = mobile_ui::AmountDisplay(d, text=fn() { "1000" }, prefix=fn() { "$" }, label=fn() { "You send" })
       })
       let _ = mobile_ui::PageInset(col, side=mobile_ui::InsetSide::WellInset, children=fn(d : view::View) -> Unit {
         let _ = MyToneCard(d, children=fn(c : view::View) -> Unit {
@@ -667,12 +671,12 @@ pub fn MySendMoney(parent : view::View) -> view::View {
           let _ = mobile_ui::Label(c, text=fn() { "Guaranteed rate for 24 hours" }, style=mobile_tokens::TextStyle::Subheadline, ink=mobile_ui::Ink::Accent)
         })
       })
-      let _ = mobile_ui::WellGroup(col, label="Terms", children=fn(g : view::View) -> Unit {
+      let _ = mobile_ui::WellGroup(col, label=fn() { "Terms" }, children=fn(g : view::View) -> Unit {
         let _ = mobile_ui::ValueRow(g, title=fn() { "Fee" }, value=fn() { "$4.14" })
         let _ = mobile_ui::ValueRow(g, title=fn() { "Arrives" }, value=fn() { "Today" })
       })
       let _ = mobile_ui::PageInset(col, side=mobile_ui::InsetSide::WellInset, children=fn(d : view::View) -> Unit {
-        let _ = mobile_ui::TextField(d, field=note, placeholder="Reference", label="Reference")
+        let _ = mobile_ui::TextField(d, field=note, placeholder=fn() { "Reference" }, label=fn() { "Reference" })
       })
     })
     let _ = mobile_ui::EasingEdge(root, top=false, height=0.0, reach=my_commit_room, past=fn() { mobile_ui::scroll_past_foot(sc) })
@@ -683,7 +687,7 @@ pub fn MySendMoney(parent : view::View) -> view::View {
 ```
 
 What the preset did: `Continue` is the lime itself with the brand's dark green words, in light and in dark;
-`Guaranteed rate` is the accent as words, `#599C1D` on the grey page's white card and `#A4E67C` in dark, never a
+`Guaranteed rate` is the accent as words, `#599D1D` on the grey page's white card and `#A4E67C` in dark, never a
 second literal; the card, the grey group and the field each keep one 2pt line, and the rows inside the group have
 none; the amount and the card's figure are 900.
 
@@ -692,7 +696,7 @@ none; the amount and the card's figure are 900.
 Reference, as measured: buttons in the brand's bright green `#58CC02` as it is, each a rounded key about 16 round
 standing on a darker band of its own colour that it sinks into when pressed; answer boxes with a clean line round
 them; titles in the heaviest weight; things land with a little give. Choices: brand `#58CC02`, fill `Vivid` (no ink
-of the brand's said: the library works out a deep green, `#123800`, 6.32:1); finish `Tactile3D`; button shape
+of the brand's said: the library works out a deep green, `#0B2900`, Lc 60); finish `Tactile3D`; button shape
 `Rounded`; edge `Crisp`; display weight `Black`; feel `Lively`. That is `playful_tactile(seed)`. (Recipe 2 is the
 same green in the consumer preset, darkened to read as an accent: take that one where the brief is "friendly, our
 green", and this one where the brief shows the green itself on the keys.)
@@ -714,11 +718,11 @@ pub fn MyQuiz(parent : view::View) -> view::View {
     let top = fn(col : view::View) -> Double { mobile_ui::nav_bar_room(col) }
     let _ = mobile_ui::ScrollColumn(root, scroll=sc, top~, foot=my_commit_room, gap=mobile_tokens::sp_16, children=fn(col : view::View) -> Unit {
       let _ = mobile_ui::PageInset(col, children=fn(d : view::View) -> Unit {
-        let _ = mobile_ui::ProgressBar(d, value=fn() { 0.4 }, label="Lesson progress")
+        let _ = mobile_ui::ProgressBar(d, value=fn() { 0.4 }, label=fn() { "Lesson progress" })
         let _ = mobile_ui::Gap(d, step=mobile_tokens::Spacing::X3l)
         let _ = mobile_ui::Title(d, text=fn() { "Which one is la manzana?" }, level=1, lines=mobile_ui::Lines::Wrap)
       })
-      let _ = mobile_ui::WellGroup(col, label="Answers", children=fn(g : view::View) -> Unit {
+      let _ = mobile_ui::WellGroup(col, label=fn() { "Answers" }, children=fn(g : view::View) -> Unit {
         for i = 0; i < 3; i = i + 1 {
           let n = i
           let _ = mobile_ui::RadioRow(g, title=fn() { answers[n] }, selected=fn() { chosen.get() == n }, on_select=fn() { chosen.set(n) })
@@ -731,13 +735,13 @@ pub fn MyQuiz(parent : view::View) -> view::View {
     let _ = mobile_ui::EasingEdge(root, top=false, height=0.0, reach=my_commit_room, past=fn() { mobile_ui::scroll_past_foot(sc) })
     my_commit(root, "Check", fn() { () })
     let _ = mobile_ui::NavBar(root, title=fn() { "Lesson 3" }, scrolled=fn() { sc.drawn_now() }, leading=fn(l : view::View) -> Unit {
-      let _ = mobile_ui::IconButton(l, icon="x", label="Close", on_press=fn() { () })
+      let _ = mobile_ui::IconButton(l, icon="x", label=fn() { "Close" }, on_press=fn() { () })
     })
   })
 }
 ```
 
-What the preset did: `Check` is `#58CC02` with deep green words, its corners 16, a 4pt lip of `#3D9300` under it;
+What the preset did: `Check` is `#58CC02` with deep green words, its corners 16, a 4pt lip of `#4AAE00` under it;
 pressed, it goes 3pt down into the lip and does not shrink. `Skip` is the same key in the pill's grey on a grey
 lip. The answers' group keeps its line; the question is 900. The page said none of it, and in the default look
 the same page is a blue capsule on a white page.
@@ -861,26 +865,26 @@ test "the four looks: each preset drew what the brief asked, by role" {
     t.dispose()
   }
   debug_assert(mobile_tokens::Theme::from_preset(my_bank_look()).accent == 0x1A7F5AFFL, "a seed that reads is drawn as given")
-  debug_assert(mobile_tokens::Theme::from_preset(my_bank_look().with_dark(true)).accent == 0x459572FFL, "its dark twin worked out of it")
+  debug_assert(mobile_tokens::Theme::from_preset(my_bank_look().with_dark(true)).accent == 0x5CAC88FFL, "its dark twin worked out of it")
   // (the learning app: the seed made readable, soft corners, the streak card's own button not the accent's)
   for dark in [false, true] {
     let look = my_learn_look().with_dark(dark)
     let th = mobile_tokens::Theme::from_preset(look)
-    debug_assert(mobile_tokens::contrast(th.accent, th.canvas) >= mobile_tokens::accent_least, "the brand reads on its canvas")
-    debug_assert(mobile_tokens::contrast(th.on_accent, th.accent) >= mobile_tokens::on_color_least, "and its words on it")
+    debug_assert(mobile_tokens::apca(th.accent, th.canvas) >= mobile_tokens::accent_least, "the brand reads on its canvas")
+    debug_assert(mobile_tokens::apca(th.on_accent, th.accent) >= mobile_tokens::on_color_least, "and its words on it")
     let t = my_look_phone(fn(p) { let _ = MyLearnHome(p) }, look=fn() { look })
     let _ = t.frames(30, ms=16.0)
     let streak = my_look_holder(t, "7 day streak")
-    debug_assert(streak.ground == th.accent && my_look_words(t, "7 day streak").ink == th.on_accent, "the streak in the brand's ground")
+    debug_assert(streak.ground == th.accent_fill && my_look_words(t, "7 day streak").ink == th.on_accent_fill, "the streak in the brand's ground")
     debug_assert(streak.radius == mobile_tokens::r_l + mobile_tokens::roundness_step, "a soft card: \{streak.radius}")
     debug_assert(my_look_holder(t, "Continue").ground == th.ink, "in it, an ink button")
-    debug_assert(my_look_holder(t, "Start lesson").ground == th.cta && th.cta == th.accent, "the commit in the brand")
+    debug_assert(my_look_holder(t, "Start lesson").ground == th.cta && th.cta == th.accent_fill, "the commit in the brand")
     let plus = mobile_tokens::Theme::from_preset(my_learn_plus(look))
-    debug_assert(my_look_holder(t, "Plus").ground == plus.accent && plus.accent != th.accent, "the plan's card in its own brand")
+    debug_assert(my_look_holder(t, "Plus").ground == plus.accent_fill && plus.accent_fill != th.accent_fill, "the plan's card in its own brand")
     t.dispose()
   }
   let learn = mobile_tokens::Theme::from_preset(my_learn_look())
-  debug_assert(learn.accent == 0x429C00FFL && learn.on_accent == 0xFFFFFFFFL, "light: the green darkened to read")
+  debug_assert(learn.accent == 0x49AC00FFL && learn.on_accent == 0xFFFFFFFFL, "light: the green darkened to read")
   let learn_dark = mobile_tokens::Theme::from_preset(my_learn_look().with_dark(true))
   debug_assert(learn_dark.accent == 0x64CA33FFL && learn_dark.on_accent == 0x0D0D0DFFL, "dark: bright, its words dark")
   // (the reader: paper, the brand's face for titles, nothing lifted but what pops over; whether the host took the
@@ -940,9 +944,9 @@ test "the three matched looks: what was measured off each reference is read back
     let t = my_look_phone(fn(p) { let _ = MySendMoney(p) }, look=fn() { look })
     let _ = t.frames(30, ms=16.0)
     debug_assert(my_look_holder(t, "Continue").ground == 0x9FE870FFL && my_look_words(t, "Continue").ink == 0x163300FFL, "the commit as measured")
-    debug_assert(mobile_tokens::contrast(th.on_accent_fill, th.accent_fill) > 9.4, "the brand's ink reads on its lime")
+    debug_assert(mobile_tokens::apca(th.on_accent_fill, th.accent_fill) >= mobile_tokens::on_fill_least, "the brand's ink reads on its lime")
     debug_assert(my_look_words(t, "Guaranteed rate for 24 hours").ink == th.accent && th.accent != th.accent_fill, "as words, the accent worked out")
-    debug_assert(mobile_tokens::contrast(th.accent, th.canvas) >= mobile_tokens::accent_least - 0.005, "and it reads on the page")
+    debug_assert(mobile_tokens::apca(th.accent, th.canvas) >= mobile_tokens::accent_least - 0.005, "and it reads on the page")
     let (ew, ec) = mobile_tokens::edge_crisp(th)
     debug_assert(ew == mobile_tokens::edge_crisp_w, "a crisp look")
     for words in ["Lin gets", "Fee"] {
@@ -970,7 +974,7 @@ test "the three matched looks: what was measured off each reference is read back
   let _ = t.frames(30, ms=16.0)
   let key = my_look_holder(t, "Check")
   debug_assert(key.ground == 0x58CC02FFL && my_look_words(t, "Check").ink == th.on_accent_fill, "the key in the green itself")
-  debug_assert(mobile_tokens::contrast(th.on_accent_fill, 0x58CC02FFL) >= mobile_tokens::on_fill_least, "its words worked out to read")
+  debug_assert(mobile_tokens::apca(th.on_accent_fill, 0x58CC02FFL) >= mobile_tokens::on_fill_least, "its words worked out to read")
   debug_assert(key.radius == mobile_tokens::r_m && key.h == mobile_tokens::btn_l, "a rounded key: \{key.radius}")
   let tree = match ui::view_tree() { Some(tr) => tr; None => abort("no tree") }
   let lips = tree.shadows_of(key.id)
@@ -1047,7 +1051,7 @@ What goes with the pictures, every time a look was asked for. Short, and nothing
 with what it was turned to and why, then what the floor held.
 
 ```text
-Look: mobile_tokens::MobilePreset::vivid_money(0x9FE870FFL, on=0x163300FFL)
+Look: mobile_tokens::MobilePreset::vivid_money(0x9FE870FFL, on=0x163300FFL).with_tab_bar(.Docked, labels=true)
 Brief: "match our app: the lime button, grey page, white bordered cards, heavy numbers"
 
 Canvas and neutrals   Whisper         pure greys, as measured (no hue in the reference's greys)
@@ -1056,7 +1060,7 @@ Depth                 Soft            the reference's cards cast no more than a 
 Roundness             Native          cards measured 24
 Typeface              Inter / Inter   the reference's own face was not given
 Motion feel           Native
-Accent fill           Vivid           buttons and solid cards are #9FE870 itself, words #163300 (9.45:1)
+Accent fill           Vivid           buttons and solid cards are #9FE870 itself, words #163300 (Lc 76)
 Canvas tone           Tinted          light: page #F5F6F7 under #FFFFFF cards; dark: the standard page
 Tab bar               Docked, names   the system's bar, as the reference
 Button shape          Capsule         as measured
@@ -1064,7 +1068,7 @@ Edge                  Crisp           one 2pt line round cards, groups and field
 Display weight        Black           the amount and the two largest titles 900, buttons 700
 
 Held by the native floor, and what the library keeps its own:
-- #9FE870 reads 1.47:1 on white. As words and glyphs it is drawn #599C1D in light and #A4E67C in dark.
+- #9FE870 reads Lc 22 on white. As words and glyphs it is drawn #599D1D in light and #A4E67C in dark.
 - The reference's card border is 1pt. Drawn 2pt in the well's grey: the library's one crisp line.
 - The reference's rows are 44pt. Drawn 48 / 52: a finger's reach.
 - The reference's amount is in its own face. Drawn in the library's numeral face at 900.

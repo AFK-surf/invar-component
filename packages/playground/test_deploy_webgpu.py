@@ -52,6 +52,9 @@ def test_python_packaging_and_retention() -> None:
         r2 = root / 'releases' / 'r2'
         make_fake_release(r2, 'v2')
         m2 = deploy.prepare_release(root, r2)
+        # The boot page and content-hashed assets must not record the packaging time.
+        for name in ('index.html.gz', m2['wasm']['gz'], m2['host']['u'] + '.gz'):
+            assert (r2 / name).read_bytes()[4:8] == bytes(4), name
         os.utime(r2, (2000, 2000))
 
         # Release 3: has webgpu

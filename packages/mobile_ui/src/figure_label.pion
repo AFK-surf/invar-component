@@ -1,0 +1,375 @@
+///| A figure that changes in place (`FigureLabel`): a price, a total, what stands in a ring's middle. It is one line of words
+///| (`steady_line`) in room for the most its `FigureFormat` says, its figures one width, so a new value lays nothing out
+///| (`laid == 0`) and never shifts what stands beside it. `rolls`: each digit that changes rolls to its new one on a wheel
+///| of its own (`a_figure_roll.pion`), the line taken apart for as long as that takes; a digit more comes once its room is
+///| made, a digit fewer goes before its room closes. Said again on the way, it goes on from where it is drawn; with motion
+///| reduced it changes at once; at rest nothing is drawn.
+
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "view"
+
+///| How a figure is written: `decimals` after its point (at most `figure_decimals_most`), its whole digits grouped by
+///| three (`group`), room kept for `whole` of them, `prefix` before it (`"$"`), `suffix` after it (`"%"`), and `+` before a
+///| figure over zero where `signed` (`−` before one under zero always). A figure larger than its room is never shown as
+///| another: `grows`, it takes the digits it has; else, and past what a double holds exactly, it is written short
+///| (`12.4M`, `figure_label_written`).
+#derive(Eq)
+pub struct FigureFormat {
+  pub decimals : Int
+  pub group : Bool
+  pub whole : Int
+  pub prefix : String
+  pub suffix : String
+  pub signed : Bool
+  pub grows : Bool
+}
+
+///| A `FigureFormat`: room for `whole` whole digits where said (a larger figure written short in it), else for
+///| `figure_whole_most`, growing with what it shows; kept within what a double holds exactly.
+pub fn figure_format(
+  decimals~ : Int = 0,
+  group~ : Bool = true,
+  whole? : Int,
+  prefix~ : String = "",
+  suffix~ : String = "",
+  signed~ : Bool = false,
+) -> FigureFormat {
+  let f = FigureFormat::{
+    decimals,
+    group,
+    whole: whole.unwrap_or(mobile_tokens::figure_whole_most),
+    prefix,
+    suffix,
+    signed,
+    grows: whole is None,
+  }
+  let (w, d) = figure_digits(f)
+  FigureFormat::{ ..f, whole: w, decimals: d }
+}
+
+///| How many whole and decimal digits `f` keeps room for, each kept within what a double holds exactly: decimals
+///| `0 … figure_decimals_most`, whole digits `1 …` what is left of `figure_whole_cap`.
+pub fn figure_digits(f : FigureFormat) -> (Int, Int) {
+  let d = if f.decimals < 0 { 0 } else if f.decimals > mobile_tokens::figure_decimals_most { mobile_tokens::figure_decimals_most } else { f.decimals }
+  let most = mobile_tokens::figure_whole_cap - d
+  let w = if f.whole < 1 { 1 } else if f.whole > most { most } else { f.whole }
+  (w, d)
+}
+
+///| `10` to the `n`.
+fn figure_label_pow10(n : Int) -> Double {
+  let mut p = 1.0
+  for _i in 0..<n {
+    p = p * 10.0
+  }
+  p
+}
+
+///| `xs` the other way round.
+fn figure_label_reversed(xs : Array[Int]) -> Array[Int] {
+  let out : Array[Int] = []
+  let mut i = xs.length() - 1
+  while i >= 0 {
+    out.push(xs[i])
+    i = i - 1
+  }
+  out
+}
+
+///| `v`'s sign (`0` none, `1` plus where `signed`, `2` minus), whole digits (most significant first, no leading zeros, at
+///| least one) and `decimals` decimal ones (`v` and they together within what a double holds exactly).
+fn figure_label_digits(v : Double, decimals : Int, signed : Bool) -> (Int, Array[Int], Array[Int]) {
+  // (in whole units of its last decimal, worked out in Int64 alone)
+  let held = (v.abs() * figure_label_pow10(decimals)).round().to_int64()
+  let mut n = held
+  let decs : Array[Int] = []
+  for _i in 0..<decimals {
+    decs.push((n % 10L).to_int())
+    n = n / 10L
+  }
+  let whole : Array[Int] = []
+  if n == 0L {
+    whole.push(0)
+  }
+  while n > 0L {
+    whole.push((n % 10L).to_int())
+    n = n / 10L
+  }
+  let sign = if held == 0L { 0 } else if v < 0.0 { 2 } else if signed { 1 } else { 0 }
+  (sign, figure_label_reversed(whole), figure_label_reversed(decs))
+}
+
+///| How `f` writes `v` and what it then shows: as `f` says where its room holds it; where not, with room for the
+///| digits it has (`grows`, or under a thousand: nothing is shorter), or written short, one decimal and its unit before
+///| the suffix (`12.4M`; `K`, `M`, `B`, `T`, then `e15`, `e18` …). Never fewer digits than the figure has. What is no
+///| number (NaN, infinite) has no digits, in the room `f` says.
+fn figure_label_written(v : Double, f : FigureFormat) -> (FigureFormat, (Int, Array[Int], Array[Int])) {
+  let (room, decimals) = figure_digits(f)
+  if v - v != 0.0 {
+    return (FigureFormat::{ ..f, whole: room, decimals }, (0, [], []))
+  }
+  let most = mobile_tokens::figure_whole_cap - decimals
+  if v.abs() < figure_label_pow10(most) {
+    let parts = figure_label_digits(v, decimals, f.signed)
+    let n = parts.1.length()
+    if n <= room {
+      return (FigureFormat::{ ..f, whole: room, decimals }, parts)
+    }
+    if n <= most && (f.grows || n <= 3) {
+      return (FigureFormat::{ ..f, whole: n, decimals }, parts)
+    }
+  }
+  // (by thousands, then once more where it is written with a digit past three: rounded up to the next unit's one)
+  let mut x = v / 1000.0
+  let mut k = 1
+  while x.abs() >= 1000.0 {
+    x = x / 1000.0
+    k = k + 1
+  }
+  let mut parts = figure_label_digits(x, 1, f.signed)
+  if parts.1.length() > 3 {
+    parts = figure_label_digits(x / 1000.0, 1, f.signed)
+    k = k + 1
+  }
+  let units = ["K", "M", "B", "T"]
+  let unit = if k <= units.length() { units[k - 1] } else { "e\{3 * k}" }
+  (FigureFormat::{ ..f, whole: 3, decimals: 1, suffix: unit + f.suffix }, parts)
+}
+
+///| What a figure of `value` shows as `f` writes it (`figure_label_written`): whether a sign stands before it (`0` none, `1`
+///| plus, `2` minus), its whole digits (most significant first, no leading zeros, at least one;
+///| none for what is no number) and its decimal ones.
+pub fn figure_parts(value : Double, f : FigureFormat) -> (Int, Array[Int], Array[Int]) {
+  figure_label_written(value, f).1
+}
+
+///| The figure of `value` written out as `f` says (what a screen reader hears of a `FigureLabel`).
+pub fn figure_text(value : Double, f : FigureFormat) -> String {
+  let (written, parts) = figure_label_written(value, f)
+  figure_text_of(parts, written)
+}
+
+///| A figure's parts written out as the format they were `figure_label_written` in says: a dash where there is no number.
+pub fn figure_text_of(parts : (Int, Array[Int], Array[Int]), f : FigureFormat) -> String {
+  let (sign, whole, decs) = parts
+  if whole.length() == 0 {
+    return mobile_tokens::figure_none
+  }
+  let mut out = if sign == 2 { "−" } else if sign == 1 { "+" } else { "" }
+  out = out + f.prefix
+  let n = whole.length()
+  for i in 0..<n {
+    out = out + whole[i].to_string()
+    let p = n - 1 - i
+    if f.group && p > 0 && p % 3 == 0 {
+      out = out + ","
+    }
+  }
+  if decs.length() > 0 {
+    out = out + "."
+    for d in decs {
+      out = out + d.to_string()
+    }
+  }
+  out + f.suffix
+}
+
+///| The marks of a figure in `art`, one line (`steady_line`) in room for the most digits `format` keeps, a sign and its
+///| prefix, standing at that room's end; its suffix, which never changes, a line of its own after it. `before` puts what
+///| stands before them all, just before what is shown and sliding with it. At its `end` the digits never move; else what
+///| is shown is slid up to the start of its room (`centered`: to its middle), on the move tempo as the figure changes, at
+///| once as its face or size does. Where there is no number (`known`, followed, is not so) a dash stands in their place.
+#render_thread
+fn figure_steady(
+  art : view::View,
+  parts : () -> (Int, Array[Int], Array[Int]),
+  format : FigureFormat,
+  style : mobile_tokens::TextStyle,
+  weight~ : Option[Int],
+  weight_by~ : Option[() -> Int],
+  ink~ : Ink,
+  ink_by~ : Option[() -> Int64],
+  end~ : Bool,
+  centered~ : Bool,
+  rolls~ : Bool,
+  known~ : () -> Bool,
+  before~ : Option[(view::View) -> Unit],
+) -> Unit {
+  let (whole, decimals) = figure_digits(format)
+  let line = fn() { mobile_tokens::style_line_of(art, style) }
+  let size = art.memo(fn() -> FigureRoom {
+    let wide = fn(words : String) -> Double {
+      let asked = match weight_by {
+        Some(f) => Some(f())
+        None => weight
+      }
+      steady_width(art, words, style, asked?=asked)
+    }
+    FigureRoom::{
+      digit: wide("0"),
+      comma: if format.group && whole > 3 { wide(",") } else { 0.0 },
+      point: if decimals > 0 { wide(".") } else { 0.0 },
+      plus: wide("+"),
+      minus: wide("−"),
+      prefix: if format.prefix == "" { 0.0 } else { wide(format.prefix) },
+      whole,
+      decimals,
+    }
+  })
+  // (where the first mark shown stands)
+  let shown_at = fn() -> Double {
+    let (sign, ws, _) = parts()
+    size().shown_at(ws.length(), sign)
+  }
+  let roll = figure_roll(art, parts, whole~, turns=rolls, line~)
+  let before_at = match before {
+    Some(f) => Some(art.box(fn(slot : view::View) -> Unit {
+      let _ = slot.row(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+      f(slot)
+    }))
+    None => None
+  }
+  let still = fn(at : view::View) -> view::View {
+    let words = fn() -> String { figure_text_of(parts(), FigureFormat::{ ..format, suffix: "" }) }
+    steady_line(at, words, fn() { size().all() }, style~, weight?=weight, weight_by?=weight_by, ink~, ink_by?=ink_by, gap=shown_at)
+  }
+  let marks : Array[view::View] = []
+  marks.push(art.box(fn(whole_of : view::View) -> Unit {
+    let _ = whole_of.shrink(view::Live::Is(0.0))
+    // (taken apart only while its digits roll or its room is made)
+    let v = still(whole_of)
+    let _ = v.alpha(view::Live::By(fn() { if roll.goes(v) { 0.0 } else { 1.0 } }))
+    whole_of.show(fn() { roll.goes(whole_of) }, at_once=true, fn(layer : view::View) -> Unit {
+      let _ = layer
+      .over(view::Live::Is(true), edges=(Some(0.0), None, None, Some(0.0)))
+      .row(view::Live::Is(true))
+      .shrink(view::Live::Is(0.0))
+      .hides(view::Live::Is(true))
+      // (the line stands on whole pixels: as far from where it is worked out to be stand its marks)
+      let _ = mobile_tokens::moved_by_way(layer, roll.room, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+        (roll.between(t, fn(n : Int, sign : Int) {
+          let x = size().shown_at(n, sign)
+          mobile_tokens::on_pixels(art, x) - x
+        }), 0.0)
+      }, also=[roll.signed])
+      roll.draws(layer, size~, group=format.group, prefix=format.prefix, line~, mark=fn(v : view::View, text : () -> String) -> view::View {
+        Label(v, text~, style~, weight?=weight, weight_by?=weight_by, ink~, ink_by?=ink_by, tabular=true, lines=Lines::Clip)
+      })
+    })
+  }))
+  let words = fn(v : view::View, said : String) -> view::View {
+    Label(v, text=fn() { said }, style~, weight?=weight, weight_by?=weight_by, ink~, ink_by?=ink_by, lines=Lines::Clip)
+  }
+  if format.suffix != "" {
+    marks.push(words(art, format.suffix).shrink(view::Live::Is(0.0)).hides(view::Live::Is(true)))
+  }
+  let none = figure_dash(
+    art,
+    marks,
+    known~,
+    rolls~,
+    line~,
+    dash=fn(v : view::View) -> Unit { let _ = words(v, mobile_tokens::figure_none) },
+    lead=fn() { if before_at is Some(slot) { figure_roll_wide(slot) } else { 0.0 } },
+  )
+  // (at rest a whole number of pixels, `centered` half of it: its marks and what stands beside it as crisp as any words)
+  let whole_px = fn(x : Double) -> Double { if centered { 2.0 * mobile_tokens::on_pixels(art, x / 2.0) } else { mobile_tokens::on_pixels(art, x) } }
+  // (how far what is shown is slid up: over the room left empty before it)
+  let slid = fn(t : Double) -> Double { none.slid(roll.between(t, fn(n : Int, sign : Int) { whole_px(size().shown_at(n, sign)) }), t) }
+  let also = [roll.signed, none.way]
+  if before_at is Some(slot) {
+    // (up to the first mark shown)
+    let _ = mobile_tokens::moved_by_way(slot, roll.room, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) { (slid(t), 0.0) }, also~)
+  }
+  if !end {
+    let _ = mobile_tokens::moved_by_way(art, roll.room, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+      let x = slid(t)
+      (if centered { -x / 2.0 } else { -x }, 0.0)
+    }, also~)
+  }
+}
+
+///| A figure of `value` as `format` writes it, in `style` (its `weight` or `weight_by`, `ink` or `ink_by`). Lined up at its
+///| start, `centered` in its room, or at its `end` (a column of totals: the digits never move); short of a digit it had,
+///| it is slid up over the room left empty. `rolls`: its digits roll to a new value, else they change at once. What
+///| `after` puts in it stands just after the figure and slides with it; what `before` does, just before it (the lower end
+///| of a range: `$80 to $220`). Read out as `label` (or `label_by`, one that
+///| changes), then the figure written out (`figure_text`).
+#render_thread
+pub fn FigureLabel(
+  parent : view::View,
+  value~ : () -> Double,
+  format~ : FigureFormat = figure_format(),
+  style~ : mobile_tokens::TextStyle = mobile_tokens::TextStyle::Body,
+  weight? : Int,
+  weight_by? : () -> Int,
+  ink~ : Ink = Ink::Primary,
+  ink_by? : () -> Int64,
+  end~ : Bool = false,
+  centered~ : Bool = false,
+  label~ : () -> String = fn() { "" },
+  label_by? : () -> String,
+  after? : (view::View) -> Unit,
+  before? : (view::View) -> Unit,
+  rolls~ : Bool = false,
+) -> view::View {
+  parent.box(fn(holder : view::View) -> Unit {
+    // (told to its marks as one: a new value is one change of this figure's)
+    // (no number: what it was written as last is kept, unseen, so its room is)
+    let (written, first) = figure_label_written(0.0, format)
+    let told = fn(w : (FigureFormat, (Int, Array[Int], Array[Int])), was : (FigureFormat, (Int, Array[Int], Array[Int]), Bool)) {
+      if w.1.1.length() > 0 { (w.0, w.1, true) } else { (was.0, was.1, false) }
+    }
+    let now = signals::broadcast_signal(told(figure_label_written(signals::untracked(value), format), (written, first, false)))
+    holder.reacts(fn() { figure_label_written(value(), format) }, fn(w) { now.set(told(w, now.untracked())) }, at_start=false)
+    let parts = fn() { now.get().1 }
+    // (its room past what it shows is what a row short of it takes, never the figure)
+    let _ = holder
+    .row(view::Live::Is(true))
+    .shrink(view::Live::Is(if end { 0.0 } else { 1.0 }))
+    .min_width(view::Live::Is(if end { None } else { Some(0.0) }))
+    .clips(view::Live::Is(!end))
+    .says(view::Live::By(fn() {
+      let (written, shown, known) = now.get()
+      let name = match label_by {
+        Some(f) => f()
+        None => label()
+      }
+      let words = if known {
+        figure_text_of(shown, written)
+      } else {
+        words_here(holder).chart.no_data
+      }
+      Some(view::said(view::Role::Text, label=if name == "" { words } else { name + " " + words }))
+    }))
+    // (its cells: made once for how it is written, made anew only by a figure written another way, more digits than
+    // there is room for or a short one)
+    holder.pick(fn() { now.get().0 }, at_once=true, fn(art : view::View, format : FigureFormat) -> Unit {
+      let _ = art.row(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+      figure_steady(
+        art,
+        parts,
+        format,
+        style,
+        weight~,
+        weight_by~,
+        ink~,
+        ink_by~,
+        end~,
+        centered~,
+        rolls~,
+        known=fn() { now.get().2 },
+        before~,
+      )
+      match after {
+        Some(f) => {
+          let _ = art.lines_up(view::Live::Is(Some(view::Along::Middle)))
+          f(art)
+        }
+        None => ()
+      }
+    })
+  })
+}

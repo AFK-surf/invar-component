@@ -1,0 +1,285 @@
+///| How a finger takes the knobs of a track (`Slider`, `RangeSlider`, the colour picker's tracks), one way for all. A
+///| press on the track draws the nearer knob under the finger at once (as a press shows: a moment late in what
+///| scrolls, so a scroll moves nothing), gliding there on `m_move`; its value is told as it is let go (a tap) or goes on
+///| sideways: carried one to one from then, what was left of its way under the finger running out by itself. A press on a knob takes
+///| it with its grab kept, the knob never jumping to the finger; put down on two standing together, it takes the one the
+///| finger then goes towards. A finger that scrolls the page instead (up or down first), or slides off, tells nothing
+///| and the knob goes back; a drag taken from it (a second finger put down) leaves the value it told last. A knob caught as it springs is held where it is drawn. The way each knob goes is the
+///| compositor's: nothing is laid out.
+
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "view"
+
+///| `x` kept within `0 … 1` (anything not a number reads as `0`).
+fn slider_hand_unit(x : Double) -> Double {
+  if x > 0.0 {
+    if x < 1.0 { x } else { 1.0 }
+  } else {
+    0.0
+  }
+}
+
+///| `x` kept within `lo … hi` (`lo` where they cross).
+fn slider_hand_within(x : Double, lo : Double, hi : Double) -> Double {
+  if x > lo {
+    if x < hi { x } else if hi > lo { hi } else { lo }
+  } else {
+    lo
+  }
+}
+
+///| A finger that has a knob: which (`-1` not yet told which of two), where it went down, where each knob was then.
+struct SliderHandGrab {
+  mut knob : Int
+  wx : Double
+  at : Array[Double]
+}
+
+///| `track` (made by `headless`: its keys and what it says) taking a finger for its knobs, each `knob` points wide, the
+///| `i`th standing where `ways[i]` says between the track's ends and its value at `part(i)` (`0 … 1`, followed); `put`
+///| told where a finger takes one, `limits` how far it may go (`0 … 1`), `hold` as one is held and let go, `speed` how
+///| fast (points a second) it is carried. A value said while no finger has its knob springs there from where it is drawn.
+pub fn slider_hand(
+  track : view::View,
+  ways~ : Array[motion::NodeWay],
+  knob~ : Double,
+  part~ : (Int) -> Double,
+  put~ : (Int, Double) -> Unit,
+  limits~ : (Int) -> (Double, Double) = fn(_i) { (0.0, 1.0) },
+  hold~ : (Int, Bool) -> Unit,
+  speed~ : (Int, Double) -> Unit = fn(_i, _v) { () },
+  disabled~ : () -> Bool = fn() { false },
+) -> Unit {
+  let n = ways.length()
+  let r = knob / 2.0
+  let off = fn() { signals::untracked(disabled) }
+  let now_part = fn(i : Int) -> Double { signals::untracked(fn() { part(i) }) }
+  // (how big it is drawn, in a holder drawn at another scale: a finger is told in the window's points)
+  let big = fn() -> Double {
+    let k = signals::untracked(fn() { track.drawn_scale() })
+    if k > 0.0 { k } else { 1.0 }
+  }
+  let travel = fn() -> Double {
+    let w = signals::untracked(fn() { track.laid_size() }).0 - knob
+    if w > 1.0 { w } else { 1.0 }
+  }
+  // (where along the track a finger at `wx` in the window is, `0 … 1` between its knobs' ends)
+  let along = fn(wx : Double) -> Double {
+    let (tx, _, _, _) = signals::untracked(fn() { track.rect() })
+    ((wx - tx) / big() - r) / travel()
+  }
+  let spring = fn(i : Int, to : Double, spec : motion::Spec, velocity : Option[Double]) -> Unit {
+    mobile_tokens::go_way(ways[i], track, to, spec, reach=travel() + knob, tint=0.0, velocity?=velocity, marks_turn=true)
+  }
+  // (the knob a finger at `wx` is on (within a finger's reach of its middle), `-1` none, `n` two of them as near)
+  let on_knob = fn(wx : Double, at : Double) -> Int {
+    let x = along(wx) * travel()
+    let reach = hit_of(track) / 2.0
+    let mut best = -1
+    let mut best_d = 0.0
+    let mut tie = false
+    for i = 0; i < n; i = i + 1 {
+      let d = (x - ways[i].value_at(at) * travel()).abs()
+      if d <= reach {
+        if best >= 0 && (d - best_d).abs() <= mobile_tokens::range_slider_tie {
+          tie = true
+        } else if best < 0 || d < best_d {
+          best = i
+          best_d = d
+          tie = false
+        }
+      }
+    }
+    if tie { n } else { best }
+  }
+  // (the knob nearer a place on the track: of two on the same side of it, the one it can go to)
+  let nearer = fn(p : Double) -> Int {
+    let mut best = 0
+    for i = 1; i < n; i = i + 1 {
+      let a = (p - now_part(best)).abs()
+      let b = (p - now_part(i)).abs()
+      if b < a || (b == a && p > now_part(i)) {
+        best = i
+      }
+    }
+    best
+  }
+  let grab : signals::Ref[Option[SliderHandGrab]] = signals::ref_new(None)
+  // (a knob the press brought under the finger: which, and where; drawn alone, told as the press comes to something)
+  let landed : signals::Signal[Option[(Int, Double)]] = signals::signal(None)
+  // (the knob a finger carries: it alone moves it, `-1` none; and whether it is still on its way under the finger)
+  let carrying = signals::signal(-1)
+  let coming = signals::ref_new(false)
+  // (a finger put down on a knob as it springs holds it; lifted with no drag taken, it goes on to its value)
+  let caught : Array[Caught] = []
+  for i in 0..<n {
+    let idx = i
+    caught.push(caught_on_its_way(track, [ways[idx]], over=fn(px : Double, py : Double, at : Double) -> Bool {
+      let (_, ty, _, th) = track.rect()
+      carrying.get() < 0 && !off() && py >= ty && py <= ty + th && on_knob(px, at) == idx
+    }, goes_on=fn(speeds : Array[Double]) { spring(idx, now_part(idx), mobile_tokens::m_move, Some(speeds[0])) }))
+  }
+  let land = fn(wx : Double) -> Unit {
+    let p = slider_hand_unit(along(wx))
+    let i = nearer(p)
+    let (lo, hi) = limits(i)
+    let to = slider_hand_within(p, lo, hi)
+    landed.set(Some((i, to)))
+    coming.v = true
+    spring(i, to, mobile_tokens::m_move, None)
+  }
+  let settle = fn(i : Int) -> Unit {
+    let p = now_part(i)
+    if (ways[i].target() - p).abs() > 1.0e-9 || (ways[i].value_at(track.drawn_at()) - p).abs() > 1.0e-9 {
+      spring(i, p, mobile_tokens::m_move, None)
+    }
+  }
+  let let_go = fn() -> Unit {
+    let i = match (landed.untracked(), carrying.untracked()) {
+      (Some((k, _)), -1) => k
+      (_, k) => k
+    }
+    grab.v = None
+    landed.set(None)
+    coming.v = false
+    carrying.set(-1)
+    if i >= 0 {
+      settle(i)
+    }
+  }
+  for i in 0..<n {
+    let idx = i
+    track.reacts(fn() { part(idx) }, fn(p : Double) -> Unit {
+      let lands = landed.untracked() is Some((k, _)) && k == idx
+      if !lands && carrying.untracked() != idx && ways[idx].target() != p {
+        spring(idx, p, mobile_tokens::m_move, None)
+      }
+    }, at_start=false)
+    // (held: a finger come down on it, shown pressed as a press is, or a drag carrying it)
+    track.reacts(fn() {
+      if disabled() {
+        return false
+      }
+      let c = carrying.get()
+      if c >= 0 {
+        return c == idx
+      }
+      pressable_held(track) &&
+      (
+        match landed.get() {
+          Some((k, _)) => k == idx
+          None => signals::untracked(fn() { on_knob(track.window_down_point().0, track.drawn_at()) == idx })
+        }
+      )
+    }, fn(on : Bool) -> Unit { hold(idx, on) }, at_start=false)
+  }
+  track.reacts(disabled, fn(is_off : Bool) -> Unit { if is_off { let_go() } }, at_start=false)
+  let _ = track.owns(fn() {
+    grab.v = None
+    landed.set(None)
+    for w in ways {
+      w.stop()
+    }
+  })
+  // (the press shown, on no knob: the nearer one comes under the finger)
+  track.reacts(fn() { pressable_held(track) }, fn(on : Bool) -> Unit {
+    if on && !off() && landed.untracked() is None && carrying.untracked() < 0 {
+      let wx = signals::untracked(fn() { track.window_down_point() }).0
+      if on_knob(wx, track.drawn_at()) < 0 {
+        land(wx)
+      }
+    }
+  }, at_start=false)
+  // (the press gone with neither a tap nor a drag made of it: the page's scroll, or slid off)
+  track.reacts(fn() { track.pressed() }, fn(down : Bool) -> Unit {
+    if !down && grab.v is None && landed.untracked() is Some(_) {
+      let_go()
+    }
+  }, at_start=false)
+  let carry = fn(d : view::Drag) -> Unit {
+    guard grab.v is Some(g) else { return }
+    let dx = (d.wx - g.wx) / big() / travel()
+    if g.knob >= n {
+      if dx == 0.0 {
+        return
+      }
+      g.knob = if dx > 0.0 { n - 1 } else { 0 }
+    }
+    let i = g.knob
+    let (lo, hi) = limits(i)
+    let p = slider_hand_within(g.at[i] + dx, lo, hi)
+    caught[i].dragged()
+    if carrying.untracked() != i {
+      carrying.set(i)
+      landed.set(None)
+    }
+    // (one to one, and still coming under the finger: as far off it as it was, that alone going on to nothing on its
+    // spring, however often the finger moves)
+    if coming.v && ways[i].goes_at(d.at) {
+      let v = ways[i].speed_at(d.at)
+      ways[i].put(ways[i].value_at(d.at) + p - ways[i].target())
+      spring(i, p, mobile_tokens::m_knob, Some(v))
+    } else {
+      coming.v = false
+      ways[i].put(p)
+    }
+    speed(i, d.vx() * 1000.0 / big())
+    put(i, p)
+  }
+  let _ = track
+  .on_press(fn() {
+    if off() {
+      return
+    }
+    // (a tap done before its press showed: the value where the finger went down, unless that was on a knob)
+    guard pressable_point(track) is Some((wx, _)) else { return }
+    if landed.untracked() is None && on_knob(wx, track.drawn_at()) < 0 {
+      land(wx)
+    }
+    guard landed.untracked() is Some((i, p)) else { return }
+    landed.set(None)
+    coming.v = false
+    put(i, p)
+    settle(i)
+  })
+  .claims(
+    fn(dx : Double, dy : Double) -> Bool { !off() && dx.abs() > mobile_tokens::press_slop() && dx.abs() > dy.abs() },
+    from=fn(_x : Double, _y : Double) -> Bool { !off() },
+  )
+  .on_drag(whole=true, fn(d : view::Drag) -> Unit {
+    if off() {
+      let_go()
+      return
+    }
+    match d.kind {
+      view::DragIs::Down => {
+        // (where each is seen as the finger comes down: what the finger aims at)
+        let at = track.drawn_at()
+        let i = on_knob(d.wx, at)
+        if i < 0 && landed.untracked() is None {
+          land(d.wx)
+        }
+        let from : Array[Double] = []
+        for w in ways {
+          from.push(w.value_at(at))
+        }
+        let knob = match landed.untracked() {
+          Some((k, p)) => {
+            from[k] = p
+            k
+          }
+          None => i
+        }
+        grab.v = Some(SliderHandGrab::{ knob, wx: d.wx, at: from })
+      }
+      view::DragIs::Moved => carry(d)
+      view::DragIs::Up => {
+        carry(d)
+        let_go()
+      }
+      view::DragIs::Off => let_go()
+    }
+  })
+}

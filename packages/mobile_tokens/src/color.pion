@@ -1,5 +1,5 @@
 ///| Colour as it is seen: OKLab / OKLCH (Björn Ottosson's, 2020) to move a colour's lightness while its hue holds, and
-///| WCAG 2 contrast to say how far apart two colours read. Pure functions on `0xRRGGBBAA` colours, used where a theme is
+///| APCA (`apca`, its `Lc`) to say how far words read on a ground. Pure functions on `0xRRGGBBAA` colours, used where a theme is
 ///| worked out from its preset (`Theme::from_preset`): a brand's seed made readable on the canvas, a neutral ladder given
 ///| a warm cast, a pressed ground. Lightness `0 … 1`, chroma `0 … ~0.37`, hue in degrees `0 … 360`.
 
@@ -22,25 +22,25 @@ fn color_linear_rgb(c : Int64) -> (Double, Double, Double) {
   )
 }
 
-///| OKLab `(L, a, b)` as linear red, green and blue (outside `0 … 1` where it is out of sRGB's gamut).
-fn color_oklab_linear(l : Double, a : Double, b : Double) -> (Double, Double, Double) {
+///| Whether OKLab `(l, a, b)` is within sRGB's gamut (a hair of rounding allowed), without allocating a tuple.
+fn color_oklab_in_gamut(l : Double, a : Double, b : Double) -> Bool {
   let l_ = l + 0.3963377774 * a + 0.2158037573 * b
   let m_ = l - 0.1055613458 * a - 0.0638541728 * b
   let s_ = l - 0.0894841775 * a - 1.2914855480 * b
   let ll = l_ * l_ * l_
   let mm = m_ * m_ * m_
   let ss = s_ * s_ * s_
-  (
-    4.0767416621 * ll - 3.3077115913 * mm + 0.2309699292 * ss,
-    -1.2684380046 * ll + 2.6097574011 * mm - 0.3413193965 * ss,
-    -0.0041960863 * ll - 0.7034186147 * mm + 1.7076147010 * ss,
-  )
-}
-
-///| Whether linear red, green and blue are within sRGB's gamut (a hair of rounding allowed).
-fn color_in_gamut(rgb : (Double, Double, Double)) -> Bool {
   let e = 0.0001
-  rgb.0 >= -e && rgb.0 <= 1.0 + e && rgb.1 >= -e && rgb.1 <= 1.0 + e && rgb.2 >= -e && rgb.2 <= 1.0 + e
+  let r = 4.0767416621 * ll - 3.3077115913 * mm + 0.2309699292 * ss
+  if !(r >= -e && r <= 1.0 + e) {
+    return false
+  }
+  let g = -1.2684380046 * ll + 2.6097574011 * mm - 0.3413193965 * ss
+  if !(g >= -e && g <= 1.0 + e) {
+    return false
+  }
+  let bl = -0.0041960863 * ll - 0.7034186147 * mm + 1.7076147010 * ss
+  bl >= -e && bl <= 1.0 + e
 }
 
 ///| An 8-bit channel from linear light, kept in `0 … 255`.
@@ -64,27 +64,53 @@ pub fn oklch_of(c : Int64) -> (Double, Double, Double) {
   (ll, chroma, if h < 0.0 { h + 360.0 } else { h })
 }
 
-///| The solid colour of OKLCH lightness `l`, chroma `c` and hue `h` (degrees); where it is out of sRGB's gamut its
-///| chroma comes down (by halves) till it is in, its lightness and hue held.
-pub fn from_oklch(l : Double, c : Double, h : Double) -> Int64 {
+///| `from_oklch` with `cos(h)` and `sin(h)` already worked out, computing channels as scalars with zero heap tuples.
+fn color_from_oklch_unit(l : Double, c : Double, cos_h : Double, sin_h : Double) -> Int64 {
   let ll = if l < 0.0 { 0.0 } else if l > 1.0 { 1.0 } else { l }
-  let rad = h * 3.141592653589793 / 180.0
-  let at = fn(chroma : Double) { color_oklab_linear(ll, chroma * rad.cos(), chroma * rad.sin()) }
-  let mut rgb = at(if c < 0.0 { 0.0 } else { c })
-  if !color_in_gamut(rgb) {
+  let cc = if c < 0.0 { 0.0 } else { c }
+  let a = cc * cos_h
+  let b = cc * sin_h
+  let l_ = ll + 0.3963377774 * a + 0.2158037573 * b
+  let m_ = ll - 0.1055613458 * a - 0.0638541728 * b
+  let s_ = ll - 0.0894841775 * a - 1.2914855480 * b
+  let l3 = l_ * l_ * l_
+  let m3 = m_ * m_ * m_
+  let s3 = s_ * s_ * s_
+  let mut r = 4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3
+  let mut g = -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3
+  let mut bl = -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3
+  let e = 0.0001
+  if !(r >= -e && r <= 1.0 + e && g >= -e && g <= 1.0 + e && bl >= -e && bl <= 1.0 + e) {
     let mut lo = 0.0
-    let mut hi = c
+    let mut hi = cc
     for _ in 0..<24 {
       let mid = (lo + hi) / 2.0
-      if color_in_gamut(at(mid)) {
+      if color_oklab_in_gamut(ll, mid * cos_h, mid * sin_h) {
         lo = mid
       } else {
         hi = mid
       }
     }
-    rgb = at(lo)
+    let al = lo * cos_h
+    let bb = lo * sin_h
+    let l2 = ll + 0.3963377774 * al + 0.2158037573 * bb
+    let m2 = ll - 0.1055613458 * al - 0.0638541728 * bb
+    let s2 = ll - 0.0894841775 * al - 1.2914855480 * bb
+    let lc = l2 * l2 * l2
+    let mc = m2 * m2 * m2
+    let sc = s2 * s2 * s2
+    r = 4.0767416621 * lc - 3.3077115913 * mc + 0.2309699292 * sc
+    g = -1.2684380046 * lc + 2.6097574011 * mc - 0.3413193965 * sc
+    bl = -0.0041960863 * lc - 0.7034186147 * mc + 1.7076147010 * sc
   }
-  (color_byte(rgb.0) << 24) | (color_byte(rgb.1) << 16) | (color_byte(rgb.2) << 8) | 0xFFL
+  (color_byte(r) << 24) | (color_byte(g) << 16) | (color_byte(bl) << 8) | 0xFFL
+}
+
+///| The solid colour of OKLCH lightness `l`, chroma `c` and hue `h` (degrees); where it is out of sRGB's gamut its
+///| chroma comes down (by halves) till it is in, its lightness and hue held.
+pub fn from_oklch(l : Double, c : Double, h : Double) -> Int64 {
+  let rad = h * 3.141592653589793 / 180.0
+  color_from_oklch_unit(l, c, rad.cos(), rad.sin())
 }
 
 ///| `c` with its OKLCH lightness, chroma and hue said anew by `f`, its alpha kept.
@@ -100,33 +126,118 @@ pub fn luminance(c : Int64) -> Double {
   0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
-///| WCAG 2's contrast ratio of two solid colours (`1` the same, `21` black on white), either way round.
+///| WCAG 2's contrast ratio of two solid colours (`1` the same, `21` black on white), either way round: for an app that
+///| must report it. The library itself holds its words by `apca`.
 pub fn contrast(a : Int64, b : Int64) -> Double {
   let la = luminance(a)
   let lb = luminance(b)
   if la > lb { (la + 0.05) / (lb + 0.05) } else { (lb + 0.05) / (la + 0.05) }
 }
 
-///| `fg` as near as it can stay to itself reading at least `least` on `bg`: its OKLCH lightness moved (away from
-///| `bg`'s: darker on a light ground, lighter on a dark one; the other way where that way cannot reach it), its hue
-///| and alpha kept; `fg` itself where it reads so already.
-pub fn ensure_contrast(fg : Int64, bg : Int64, least : Double) -> Int64 {
-  if contrast(fg, bg) >= least {
-    return fg
+///| An 8-bit channel's light on a screen as APCA takes it (a plain `2.4` gamma), every level worked out once: a picture may
+///| ask how far a name reads on each of thousands of bars.
+let color_screen_levels : Array[Double] = color_screen_levels_made()
+
+///|
+fn color_screen_levels_made() -> Array[Double] {
+  let out : Array[Double] = []
+  for i in 0..<256 {
+    out.push((i.to_double() / 255.0).pow(2.4))
   }
-  let (l, c, h) = oklch_of(fg)
-  let alpha = fg & 0xFFL
-  let paint = fn(x : Double) { (from_oklch(x, c, h) & 0xFFFFFF00L) | alpha }
-  let darker_first = luminance(bg) > 0.18
+  out
+}
+
+///| A colour's luminance as APCA sees it on a screen (APCA 0.0.98G-4g's sRGB coefficients), its blacks lifted a little
+///| (`0.022` and under: what a screen's glare does to them).
+fn color_screen_y(c : Int64) -> Double {
+  let ch = fn(shift : Int) -> Double { color_screen_levels[((c >> shift) & 0xFFL).to_int()] }
+  let y = 0.2126729 * ch(24) + 0.7151522 * ch(16) + 0.0721750 * ch(8)
+  if y < 0.022 { y + (0.022 - y).pow(1.414) } else { y }
+}
+
+///| How far `words` read on `ground` as APCA says it (`Lc`, both opaque, their alphas not read): positive for dark words
+///| on a light ground (to about `106`), negative for light words on a dark one (to about `-108`), `0` where nothing is
+///| seen. The order matters: unlike WCAG 2's ratio, it knows light words on dark from dark words on light.
+pub fn apca_signed(words : Int64, ground : Int64) -> Double {
+  let yw = color_screen_y(words)
+  let yg = color_screen_y(ground)
+  if (yg - yw).abs() < 0.0005 {
+    0.0
+  } else if yg > yw {
+    let s = (yg.pow(0.56) - yw.pow(0.57)) * 1.14
+    if s < 0.1 { 0.0 } else { (s - 0.027) * 100.0 }
+  } else {
+    let s = (yg.pow(0.65) - yw.pow(0.62)) * 1.14
+    if s > -0.1 { 0.0 } else { (s + 0.027) * 100.0 }
+  }
+}
+
+///| `apca` against a ground whose screen luminance (`yg`) and APCA exponents (`yg.pow(0.56)`, `yg.pow(0.65)`) are
+///| already known.
+fn color_apca_with_ground_y(words : Int64, yg : Double, yg_light : Double, yg_dark : Double) -> Double {
+  let yw = color_screen_y(words)
+  let signed = if (yg - yw).abs() < 0.0005 {
+    0.0
+  } else if yg > yw {
+    let s = (yg_light - yw.pow(0.57)) * 1.14
+    if s < 0.1 { 0.0 } else { (s - 0.027) * 100.0 }
+  } else {
+    let s = (yg_dark - yw.pow(0.62)) * 1.14
+    if s > -0.1 { 0.0 } else { (s + 0.027) * 100.0 }
+  }
+  signed.abs()
+}
+
+///| `apca_signed`'s size: how far `words` read on `ground`, either way round (`0 … 108`).
+pub fn apca(words : Int64, ground : Int64) -> Double {
+  apca_signed(words, ground).abs()
+}
+
+///| The floors words and marks are held to (APCA's `Lc`): `lc_text` a control's, a secondary
+///| line's or a state's words; `lc_solid` a control's words on a solid colour; `lc_large` large bold words, an accent
+///| as a link or a chosen mark; `lc_mark` what is not words (a focus ring, an icon's shape) and a placeholder.
+pub let lc_text : Double = 60.0
+
+///|
+pub let lc_solid : Double = 50.0
+
+///|
+pub let lc_large : Double = 45.0
+
+///|
+pub let lc_mark : Double = 30.0
+
+///| The least the accent's fill is seen on the canvas and the well to stand as what is chosen (`Theme::chosen`). Under
+///| `lc_mark`, for the words, the tick or the knob on that fill read by themselves (`on_chosen`); this only keeps the
+///| whole ground from melting into what is behind it, so a brand's deep colour stays its own in dark, one with its buttons.
+pub let chosen_least : Double = 20.0
+
+///| `words` kept reading at least `least` (APCA's `Lc`) on `ground`: as they are where they read already, else their OKLCH
+///| lightness alone moved (hue kept, chroma brought into gamut) the least way that reads, towards whichever of black and
+///| white reads the more on `ground` (the other way where that way cannot reach it). Their alpha kept.
+pub fn ensure_lc(words : Int64, ground : Int64, least : Double) -> Int64 {
+  if apca(words, ground) >= least {
+    return words
+  }
+  let yg = color_screen_y(ground)
+  let yg_light = yg.pow(0.56)
+  let yg_dark = yg.pow(0.65)
+  let (l, c, h) = oklch_of(words)
+  let rad = h * 3.141592653589793 / 180.0
+  let cos_h = rad.cos()
+  let sin_h = rad.sin()
+  let alpha = words & 0xFFL
+  let paint = fn(x : Double) -> Int64 { (color_from_oklch_unit(x, c, cos_h, sin_h) & 0xFFFFFF00L) | alpha }
+  let darker_first = color_apca_with_ground_y(0x000000FFL, yg, yg_light, yg_dark) >= color_apca_with_ground_y(0xFFFFFFFFL, yg, yg_light, yg_dark)
   for darker in [darker_first, !darker_first] {
     let end = if darker { 0.0 } else { 1.0 }
-    if contrast(paint(end), bg) >= least {
-      // (by halves between where it is and the end it reads at: the nearest lightness that reads)
+    if color_apca_with_ground_y(paint(end), yg, yg_light, yg_dark) >= least {
+      // (by halves between where they are and the end they read at: the nearest lightness that reads)
       let mut near = l
       let mut far = end
       for _ in 0..<24 {
         let mid = (near + far) / 2.0
-        if contrast(paint(mid), bg) >= least {
+        if color_apca_with_ground_y(paint(mid), yg, yg_light, yg_dark) >= least {
           far = mid
         } else {
           near = mid
@@ -135,33 +246,38 @@ pub fn ensure_contrast(fg : Int64, bg : Int64, least : Double) -> Int64 {
       return paint(far)
     }
   }
-  // (neither end reads so: the one that reads most)
-  if contrast(paint(0.0), bg) > contrast(paint(1.0), bg) { paint(0.0) } else { paint(1.0) }
+  // (neither end reads so: the one that reads the more)
+  paint(if darker_first { 0.0 } else { 1.0 })
 }
 
-///| A brand's seed made the light and the dark look's accent: in light, at least `3:1` on `light_canvas` (darkened
+///| A brand's seed made the light and the dark look's accent: in light, at least `accent_least` on `light_canvas` (darkened
 ///| where it is not); in dark, its chroma times `0.9` (a saturated colour on black shimmers) and lightened to at least
-///| `3:1` on `dark_canvas`. Never written by hand twice: the dark one always comes of the light one's seed.
+///| `accent_least` on `dark_canvas`. Never written by hand twice: the dark one always comes of the light one's seed.
 pub fn brand_pair(seed : Int64, light_canvas : Int64, dark_canvas : Int64) -> (Int64, Int64) {
   let solid = seed | 0xFFL
-  let light = ensure_contrast(solid, light_canvas, accent_least)
-  let dark = ensure_contrast(oklch_map(solid, fn(l, c, h) { (l, c * 0.9, h) }), dark_canvas, accent_least)
+  let light = ensure_lc(solid, light_canvas, accent_light_least)
+  let dark = ensure_lc(oklch_map(solid, fn(l, c, h) { (l, c * 0.9, h) }), dark_canvas, accent_least)
   (light, dark)
 }
 
-///| The least an accent reads on its canvas (WCAG 2's for a control's shape and large words).
-pub let accent_least : Double = 3.0
+///| The least an accent reads on its canvas (`Lc`): a link, a chosen mark, large words.
+pub let accent_least : Double = lc_large
 
-///| The least words read on a solid ground of their own (a capsule's words on the accent): `2.75`, the library's own
-///| dark solids' white (the accent `#3D9BFF` at `2.84:1`, the danger `#FF6B6B` at `2.78:1`, as iOS draws its tinted
-///| capsules' words in dark). Where white reads less, the words go dark (`on_color`).
-pub let on_color_least : Double = 2.75
+///| The same on a light canvas, where a thin link in a bright colour is lost sooner.
+pub let accent_light_least : Double = 55.0
+
+///| The least words read on a solid ground of their own (a capsule's words on the accent), `Lc`: white on every `S500`
+///| reads `60` and more, on every `S400` `50`. Where white reads less, the words go dark (`on_color`).
+pub let on_color_least : Double = lc_solid
 
 ///| The words a solid ground `c` takes: white where white reads at least `on_color_least` on it, else the light
 ///| look's ink (near black).
 pub fn on_color(c : Int64) -> Int64 {
-  if contrast(0xFFFFFFFFL, c) >= on_color_least { 0xFFFFFFFFL } else { 0x0D0D0DFFL }
+  if apca(0xFFFFFFFFL, c) >= on_color_least { 0xFFFFFFFFL } else { ink_near_black }
 }
+
+///| The near black of the library's inks (the light look's ink, the words on a light solid ground).
+pub let ink_near_black : Int64 = grey(0.159)
 
 ///| How much of a white or black wash a pressed ground takes (`Theme::pressed`); a hover takes `hover_share` of it.
 pub let pressed_wash : Double = 0.12

@@ -95,22 +95,6 @@ pub fn branch_places(items : Array[BranchItem]) -> Array[BranchPlace] {
   out
 }
 
-///| What a screen reader is told of where an item stands, in a language, and how its title and second line are joined.
-pub struct BranchSpeech {
-  place : (Int, Int) -> String
-  sep : String
-}
-
-///| English: "2 of 3".
-pub fn BranchSpeech::english() -> BranchSpeech {
-  BranchSpeech::{ place: fn(n, of) { "\{n} of \{of}" }, sep: ", " }
-}
-
-///| Chinese: "第 2 项，共 3 项".
-pub fn BranchSpeech::chinese() -> BranchSpeech {
-  BranchSpeech::{ place: fn(n, of) { "第 \{n} 项，共 \{of} 项" }, sep: "，" }
-}
-
 ///| A speech formatter for any language.
 pub fn BranchSpeech::new(place~ : (Int, Int) -> String, sep~ : String) -> BranchSpeech {
   BranchSpeech::{ place, sep }
@@ -126,14 +110,35 @@ pub fn BranchSpeech::where(self : BranchSpeech, place : BranchPlace) -> String {
   (self.place)(place.n, place.of)
 }
 
-///| The item keyed `key` of `items` (an empty one, drawn nowhere, while its row goes).
-fn branch_list_find(items : Array[BranchItem], key : String) -> BranchItem {
-  for it in items {
-    if it.key == key {
-      return it
-    }
+///| What an item's row draws and follows: where it stands, its words, whether it is chosen or taken away, and whether the
+///| line to the first chosen item comes into its row (`lit_in`) and runs on out of it (`lit_on`). What a press of it does
+///| and what ends it are asked of the items themselves, by its place.
+#derive(Eq)
+struct BranchLine {
+  place : BranchPlace
+  title : String
+  subtitle : String
+  selected : Bool
+  disabled : Bool
+  lit_in : Bool
+  lit_on : Bool
+}
+
+///| The lines of `items`, in their order.
+fn branch_list_lines(items : Array[BranchItem]) -> Array[BranchLine] {
+  let places = branch_places(items)
+  let chosen = branch_list_selected_index(items)
+  let out : Array[BranchLine] = []
+  for i, it in items {
+    out.push(BranchLine::{ place: places[i], title: it.title, subtitle: it.subtitle, selected: it.selected, disabled: it.disabled, lit_in: i < chosen, lit_on: i + 1 < chosen })
   }
-  BranchItem::new(key, "")
+  out
+}
+
+///| The item standing at `place` of `items`, or none (its row going, or another standing there by now: never what came in
+///| its place).
+fn branch_list_at(items : Array[BranchItem], place : BranchPlace) -> Option[BranchItem] {
+  if place.n <= items.length() && items[place.n - 1].key == place.key { Some(items[place.n - 1]) } else { None }
 }
 
 ///| How far in from the sides of the list's box (`v`) its title stands, and where its items' words end: the line a
@@ -220,7 +225,7 @@ fn branch_list_end(r : view::View, trailing : BranchTrailing, label : () -> Stri
       let out = if reach > d { (reach - d) / 2.0 } else { 0.0 }
       let btn = Pressable(
         r,
-        label=fn() { "\{label()} status" },
+        label=fn() { (words_here(r).common.status_of)(label()) },
         on_press~,
         feel=PressFeel::Sink,
         haptic=Haptic::Select,
@@ -255,28 +260,33 @@ fn branch_list_end(r : view::View, trailing : BranchTrailing, label : () -> Stri
   }
 }
 
-///| An item's row (`row`, laid out by its place `place` among `items`), its words and its end; standing `side` in
-///| from the list's start, where the line runs.
+///| An item's row (`row`), its words and its end, by its own `line` (followed) alone, however many items there are; what
+///| ends it and its press taken off `items`; standing `side` in from the list's start, where the line runs.
 fn branch_list_row(
   row : view::View,
   items : () -> Array[BranchItem],
-  place : () -> BranchPlace,
-  sel : () -> Int,
+  line : () -> BranchLine,
   side : () -> Double,
   wash_end : () -> Double,
   wash_r : Double,
-  speech : BranchSpeech,
+  speech : () -> BranchSpeech,
   shown : Option[motion::NodeWay],
   newly_added : Bool,
   open : () -> Bool,
 ) -> Unit {
-  let item = fn() { branch_list_find(items(), place().key) }
-  let first = signals::untracked(item)
-  let title = fn() { item().title }
-  let subtitle = fn() { item().subtitle }
+  let item = fn() { signals::untracked(fn() { branch_list_at(items(), line().place) }) }
+  let press_of = fn() -> Option[() -> Unit] {
+    match item() {
+      Some(it) => it.on_press
+      None => None
+    }
+  }
+  let place = fn() { line().place }
+  let title = fn() { line().title }
+  let subtitle = fn() { line().subtitle }
   let two = fn() { subtitle() != "" }
-  let is_selected = fn() { item().selected }
-  let disabled = fn() { item().disabled }
+  let is_selected = fn() { line().selected }
+  let disabled = fn() { line().disabled }
   let enter = if newly_added && signals::untracked(open) && !signals::untracked(ui::reduced_motion) {
     let w = motion::NodeWay::new(0.0)
     mobile_tokens::go_way(w, row, 1.0, mobile_tokens::m_branch, reach=mobile_tokens::branch_item_lift, tint=1.0)
@@ -310,15 +320,15 @@ fn branch_list_row(
   .row(view::Live::Is(true))
   .shrink(view::Live::Is(0.0))
   .lines_up(view::Live::Is(Some(view::Along::Start)))
-  .says(view::Live::By(fn() { Some(view::said(view::Role::ListItem, label=speech.label(title(), subtitle()), description=speech.where(place()))) }))
+  .says(view::Live::By(fn() { Some(view::said(view::Role::ListItem, label=speech().label(title(), subtitle()), description=speech().where(place()))) }))
   let rail = BranchRail(
     row,
     x=side,
     last=fn() { let p = place(); p.n == p.of },
     mid=fn() { mobile_tokens::branch_first_mid(two()) },
-    lit_top=fn() { let s = sel(); s > 0 && place().n <= s },
-    lit_twig=fn() { let s = sel(); s > 0 && place().n == s },
-    lit_bottom=fn() { let s = sel(); s > 0 && place().n < s },
+    lit_top=fn() { line().lit_in },
+    lit_twig=fn() { let l = line(); l.lit_in && !l.lit_on },
+    lit_bottom=fn() { line().lit_on },
     // (the fold's alone: coming in, its whole piece fades as one below, as the line running down to it does, never its
     // bend twice over, a paler piece under the line's foot)
     twig_alpha=fn() { fold_p(row) },
@@ -334,7 +344,7 @@ fn branch_list_row(
     radius=wash_r,
     selected=is_selected,
   )
-  let _ = bg.alpha(view::Live::By(fn() { row_p(bg) })).drawn_off(view::Live::By(fn() { lift_off(bg) }))
+  let _ = motion_owns(bg).alpha(view::Live::By(fn() { row_p(bg) })).drawn_off(view::Live::By(fn() { lift_off(bg) }))
   // (its words and its end: from where a press's wash starts, clear of the twig's end, to the row's end)
   let look = fn(b : view::View) -> Unit {
     let _ = b
@@ -351,17 +361,18 @@ fn branch_list_row(
       let sub = Footnote(col, text=subtitle, lines=Lines::Wrap)
       let _ = sub.laid_nowhere(view::Live::By(fn() { !two() }))
     })
-    branch_list_end(b, first.trailing, title, disabled)
+    if item() is Some(it) {
+      branch_list_end(b, it.trailing, title, disabled)
+    }
   }
-  let body = match first.on_press {
+  let body = match press_of() {
     Some(_) => {
       let p = Pressable(
         row,
         label=title,
         on_press=fn() {
-          match signals::untracked(item).on_press {
-            Some(f) => f()
-            None => ()
+          if press_of() is Some(f) {
+            f()
           }
         },
         feel=PressFeel::RowWash,
@@ -376,7 +387,7 @@ fn branch_list_row(
     None => row.box(look)
   }
   // (a disabled item's words and end dim; its piece of the line does not: the tree stays whole)
-  let _ = body
+  let _ = motion_owns(body)
   .group_alpha(view::Live::By(fn() { row_p(body) * (if disabled() { mobile_tokens::press_off_alpha } else { 1.0 }) }))
   .drawn_off(view::Live::By(fn() { lift_off(body) }))
   let _ = gives_way(body).margin(view::Live::By(fn() { (side() + mobile_tokens::branch_wash_start, 0.0, wash_end(), 0.0) }))
@@ -422,7 +433,7 @@ pub fn BranchList(
   expanded? : () -> Bool,
   on_toggle? : (Bool) -> Unit,
   label? : () -> String,
-  speech~ : BranchSpeech = BranchSpeech::english(),
+  speech~ : () -> BranchSpeech = fn() { words_here(parent).branches },
 ) -> view::View {
   let lane = row_lane_ctx.untracked(parent)
   let open = match expanded {
@@ -432,7 +443,7 @@ pub fn BranchList(
   let folds = expanded is Some(_)
   // (folding: laid out once, at the tap; every frame after drawn by the compositor on `m_branch`, from where each part
   // is drawn; what stands under it in its column rides its foot, as a disclosure's does)
-  let moves = if folds { Some(motion::moves_for(parent, open, spec=mobile_tokens::m_branch)) } else { None }
+  let moves = if folds { Some(motion::moves_for(parent, base_once_made(parent, open), spec=mobile_tokens::m_branch)) } else { None }
   let riders : Array[view::NodeId] = []
   let list_of : signals::Ref[Option[view::View]] = signals::ref_new(None)
   let ride_under = fn() {
@@ -442,7 +453,7 @@ pub fn BranchList(
     for k in parent.kids() {
       if after && !riders.contains(k.id()) {
         riders.push(k.id())
-        m.moves_with(k)
+        m.moves_with(motion_owns(k))
       }
       if k.id() == list.id() {
         after = true
@@ -454,18 +465,13 @@ pub fn BranchList(
   }
   parent.box(fn(list : view::View) -> Unit {
     list_of.v = Some(list)
+    let called = said_or(label.unwrap_or(title), title)
     let side = fn() { branch_list_side(list, parent, lane) }
     let wash_end = fn() { branch_list_wash_end(side(), lane is Some(_)) }
     let wash_r = branch_list_wash_r(lane is Some(_))
     let _ = list
     .shrink(view::Live::Is(0.0))
-    .says(view::Live::By(fn() {
-      let name = match label {
-        Some(l) => l()
-        None => title()
-      }
-      Some(view::said(view::Role::List, label=name))
-    }))
+    .says(view::Live::By(fn() { Some(view::said(view::Role::List, label=called())) }))
     match lane {
       // (on a sheet's side line: its box reaching out past the line to `row_lane_wash_inset`, as a bare row's, what it
       // holds on the line itself, never in twice)
@@ -479,13 +485,16 @@ pub fn BranchList(
     }
     let shown = match moves {
       Some(m) => {
-        m.reshapes(list)
+        m.reshapes(motion_owns(list))
         let _ = list.clips(view::Live::Is(true))
         Some(mobile_tokens::way_on(list, open, spec=mobile_tokens::m_branch, reach=mobile_tokens::acc_chevron, tint=1.0 / mobile_tokens::branch_lead_span))
       }
       None => None
     }
-    let sel = fn() { branch_list_selected_index(items()) }
+    // (the items asked for once a change of them: each row told its own line alone)
+    let items_now = signals::computed_ref(fn(_was) { items() })
+    let items = fn() { items_now.get() }
+    let lit = list.memo(fn() { branch_list_selected_index(items()) > 0 })
     let seen = fn() {
       let any = items().length() > 0
       match shown {
@@ -501,7 +510,7 @@ pub fn BranchList(
         x=fn() { side() - wash_end() },
         above=fn() { mobile_tokens::branch_row_pad(false) - mobile_tokens::branch_lead_in },
         shown=seen,
-        lit=fn() { sel() > 0 },
+        lit~,
       )
     }
     let on_head = match (on_toggle, on_title_press) {
@@ -545,14 +554,18 @@ pub fn BranchList(
           }
         }))
       }
-      let mounted = signals::ref_new(false)
-      body.each(fn() { branch_places(items()) }, fn(p : BranchPlace) -> String { p.key }, at_once=true, fn(
-        row : view::View,
-        p : signals::Signal[BranchPlace],
-      ) -> Unit {
-        branch_list_row(row, items, fn() { p.get() }, sel, side, wash_end, wash_r, speech, shown, mounted.v, open)
-      })
-      mounted.v = true
+      let rows = fn(body : view::View) -> Unit {
+        let mounted = signals::ref_new(false)
+        body.each(fn() { branch_list_lines(items()) }, fn(l : BranchLine) -> String { l.place.key }, at_once=true, fn(
+          row : view::View,
+          l : signals::Signal[BranchLine],
+        ) -> Unit {
+          branch_list_row(row, items, fn() { l.get() }, side, wash_end, wash_r, speech, shown, mounted.v, open)
+        })
+        mounted.v = true
+      }
+      // (folded away, its items are made as it first opens, and kept)
+      if folds { base_made_once(body, open, rows) } else { rows(body) }
     })
   })
 }

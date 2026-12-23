@@ -16,7 +16,7 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
 | Layer | Where | May |
 |---|---|---|
 | Tokens | `packages/desktop_tokens` | Hold every value: theme, suite preset, type, spacing, radius, shadows, springs, material, optical shifts, each component's own measures. No `view` node is built here. |
-| Atoms | `packages/desktop_ui/src/a_*.pion`, `text.pion`, `base.pion` | The only files that paint: a ground, an ink, a radius, an edge, a shadow (and a layered lift, `elevate`), a tint, a shape, glass. |
+| Atoms | `packages/desktop_ui/src/a_*.pion`, `text.pion`, `base.pion`, `direction.pion`, `words.pion` (the words components say) | The only files that paint: a ground, an ink, a radius, an edge, a shadow (and a layered lift, `elevate`), a tint, a shape, glass. |
 | Molecules | `packages/desktop_ui/src/m_*.pion` | Lay atoms out and drive their motion; never paint. |
 | Organisms and pages | `packages/desktop_ui/src/*.pion` past the above, `packages/desktop_pages` | Compose molecules; pages use public components only. |
 
@@ -39,7 +39,7 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   only in atoms, zero hard-coded values in `desktop_ui`, one ladder per measure, glass in one atom, `laid == 0` on a
   frame of motion and `idle == 0` at rest, every way through `go_way` / `go_way_from` / `put_way_at`, every press
   through `a_pressable.pion`, a focus ring always seen (at least `focus_w_least` wide, `focus_contrast_least` on its
-  canvas), words that read on what they stand on (`ensure_contrast`), hygiene. The gates hold these (`scripts/gates.sh`).
+  canvas), words that read on what they stand on (`ensure_lc`), hygiene. The gates hold these (`scripts/gates.sh`).
 - **Layer B, the visual baseline:** the default look below (Linear-like greys, an ink call to action, one blue accent,
   hairlines, key caps, restrained motion) is what `SuitePreset::default()` draws, value for value
   (`desktop_tokens/src/theme_test.pion`). It is a default, not a law: a product turns it only through the suite preset
@@ -58,26 +58,54 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
     `w_bold`, and `w_light` / `w_heavy` / `w_black` for a display weight's titles and figures alone (`DisplayWeight`);
     no prose under 11pt: the micro steps Micro9 9 and Micro10 10 are a chrome role's alone (`TextRole`: a badge, a tag,
     a key cap, a ruler's tick), said through `Label(..., role=)` and held by `desktop_audit` (`t_min_for`).
-  - spacing `Spacing` (18 steps, `0` … `160`, every even step to `12`) or `sp_*`.
+  - the size of words (Dynamic Type): the host grows words itself, so a field is told its size and line through
+    `field_size_of` / `field_line_of` (`FIELD_TYPE_SCALED`; its weight `field_weight_of`, `FIELD_WEIGHT`) and a node of words its line through `type_told`, never what
+    is drawn (`style_size_of`, `style_line_of`), which would grow twice; a row of lines or a column of words said in
+    points grows with them (`row_grown`, `column_grown`). Tests: `desktop_ui/src/type_scale_test.pion`.
+  - a person's own size of words is `WordSize`, five closed steps given once at the window's root (`provide_word_size`); a
+    product keeps it in its own settings, no preset says it; words alone grow, never a control.
+  - spacing `Spacing` (19 steps, `0` … `160`, every even step to `16`) or `sp_*`.
   - corners `Radius` (`0/2/4/6/8/10/12/16/20/9999`) by role `r_xs` … `r_dialog` (a menu, a dropdown, a popover
     `menu_r` / `float_r`, `r_ml` 10), concentric inside (`concentric`,
     `Radius::inner`); never a radius written as a number.
-  - glyphs `g_12` … `g_24`, stroked `glyph_stroke` (1.5pt) by default, with Invar scaling its 2.25-unit default stroke on the 24-unit grid; controls `ctl_xs` … `ctl_xl` (24 … 40), and
-    a media app's `ctl_2xl` / `ctl_3xl` (48 / 56: a round top-bar button or search field, a play button).
+  - shadows `ShadowStep` `Xs` … `Xl` (`shadow.pion`: each one light and one dark, as the finish draws it), read through
+    `Theme::shadow` or the theme's names that stand on them (`shadow_raised`, `shadow_key`, `shadow_knob`,
+    `shadow_float`, `shadow_overlay`); a state of one thing keeps its own token (a switch's knob, a slider's knob held,
+    a key cap's lip, glass); never a `Shadow` written in place (`SHADOW_LADDER`). A component's set role reads the name, a
+    product's own surface the step; `shadow_knob` and `SurfaceLift::Knob` stay as they are under every `Finish`,
+    `shadow(Md)` and `Step(Md)` turn with it.
+  - glyphs `g_12` … `g_24`, stroked `glyph_stroke` (1.5pt) at every size in the imported packs; Invar's own are drawn on
+    a 24-unit grid with a 2.25-unit line, 1.5pt at `g_16`, and the pen grows with the root of the size
+    (`desktop_icon_pack::invar_pen`); the suite's `IconVariant` turns fill, stroke and corners. A control is a step of the one
+    table `ControlStep` (`controls.pion`: 24 … 40, its words, glyph, padding `(h - 8) / 2`, gap and corner), read through
+    `Theme::control`; a row a `row_*` step through `Theme::row_h`; what is neither (an avatar, a media app's 48 / 56
+    round button) a `mark_*`. No component keeps a size table of its own; the ladder's own names never leave
+    `controls.pion` (`CONTROL_LADDER`, `ROW_FIXED`).
 - Colour (Layer B by default): at least 95% neutral grey at the `Whisper` neutral (a `BaseColor` only whispers a tint;
   `Soft` and `Paper` keep their greys under `NeutralChroma::chroma_most`), the main call to action in ink (`cta`:
-  `#0D0D0D` light, `#F5F5F5` dark; the accent where the preset says `CtaSource::Accent`), one accent (`#0285FF` /
-  `#3D9BFF` by default, or a brand's seed made a light and a dark accent by `brand_pair`, never written by hand). The
-  accent as words, a link, a mark and the focus ring is `Theme::accent` (`3:1` on the canvas); as a solid ground that
+  `#0D0D0D` light, `#F5F5F5` dark; the accent where the preset says `CtaSource::Accent`), one accent (the palette's blue
+  by default, or a brand's seed made a light and a dark accent by `brand_pair`, never written by hand). The
+  accent as words, a link, a mark and the focus ring is `Theme::accent` (`brand_least` on the canvas); as a solid ground that
   holds words (a filled button, a solid badge or card, a solid selection, a bold menu row) it is `Theme::accent_fill`
-  (a brand's own colour as it is, though too light for words) with `Theme::on_accent_fill` on it (`4.5:1`); the
-  default look's fill is its accent (`Tone::fill`, `Tone::on`). The states are split the same way: `Theme::danger` /
-  `positive` / `warning` as words and marks (lifted to read on a branded or high-contrast ground), `danger_fill` /
-  `positive_fill` / `warning_fill` as a solid ground (a destructive button, a solid badge: never lifted, white on it). A
+  (a brand's own colour as it is, though too light for words) with `Theme::on_accent_fill` on it (`Lc 60`); without a
+  brand the fill is the accent's hue at `S9`, one solid in both looks (`Tone::fill`, `Tone::on`). Every colour comes off
+  the palette (`desktop_tokens/src/palette.pion`: seventeen hues, twelve OKLCH steps each for light and dark, one job a
+  step) or a `grey`, never a hex literal (`scripts/check_color.py`); words are held by APCA (`apca`, `ensure_lc`, the
+  `lc_*` floors), never WCAG 2's ratio. The states are split the same way: `Theme::danger` /
+  `positive` / `warning` as words (`Lc 60` on the canvas, a well and a pill), `danger_mark` / `positive_mark` /
+  `warning_mark` as what is no word (a bar, a ring, a dot, a glyph on its own) and what a wash is mixed from (`mark_of`,
+  `mark_on`: in dark more colourful than the pale words), `danger_fill` / `positive_fill` / `warning_fill` as a solid
+  ground (a destructive button, a solid badge: never lifted; white on the red and the green, near black on the amber).
+  What is chosen by its ground alone (a ticked box, a radio, a switch, a chosen day, a badge's dot) is `Theme::chosen` with `on_chosen`
+  on it: the accent's fill, or the accent where a brand's own colour is too faint to be seen (`chosen_least`, `Lc 20`; `lc_mark` at high contrast). What stands on a solid
+  ground is worked out from that ground (`Tone::on`, `Ink::OnDanger`, `ink_on_color`), never the accent's
+  `on_accent` on another colour; over a picture it is `Ink::OnMedia`. A
   floating surface is solid with the look's edge (a hairline, `Theme::edge_w`, by default) and the finish's lift; in
   dark each floating step is lighter. A flat fill never takes its holder's colour (`surface_fill_on`, `fill_ladder`).
-  Colours are mixed premultiplied (`lerp_color`); a press and a hover are derived (`Theme::pressed`, `Theme::hovered`),
-  never said per component.
+  What a thing stands on is asked one way, `surface_fill_here(v)`: what draws another colour under what it holds (a
+  notice, a row, a surface in a tone or a fill of its own) says it (`provide_fill_under`), and works its own out from
+  what is round it (`surface_fill_round`). Colours are mixed premultiplied (`lerp_color`); a press and a hover are
+  derived (`Theme::pressed`, `Theme::hovered`), never said per component.
 
 ## The suite preset is the one source of a look
 
@@ -89,16 +117,20 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   brand colour for the call to action (`cta_brand`), the leading of running words (`LineHeightScale`), how far its
   `Optical::Auto` glyphs are moved (`OpticalStrength`) and what kind of app its chrome is measured for
   (`MetricsProfile`: a toolbar's, a menu's rows', a tree's, a table's, a segmented control's measures,
-  `Theme::metrics`): a few closed choices and three seed colours, nothing continuous.
+  `Theme::metrics`), its modal scrim (`ScrimTone`), how close its controls and rows stand (`Density`: one step along the
+  ladder, nothing else) and its running words' weight (`BodyWeight`: 400 or 450): a few closed choices and three seed colours, nothing continuous.
   `normalized` is the one place a combination that cannot stand is corrected. It is written as a code (`encode` /
   `decode`: a preset the first code says keeps its 7-character `d` code, one the second says its 8-character `e` code,
   `.rrggbb` after it for a brand colour; one the third says an 11-character `f` code, `.rrggbb` after it for a brand
   colour and `-rrggbb` for its ink; any other (a sixth canvas tone, a lighter display weight, a second brand colour, a
   leading) an 11-character `g` code, `+rrggbb` after those for the second brand colour; one past the default optical
   strength or metrics a 12-character `h` code, its colours as a `g` code's (the metrics its most significant place, so
-  an `h` code written before them reads as it did); the `d`, `e`, `f` and `g` codes' tables are frozen, so
-  a non-default icon variant uses revision `j`. Every code ever written reads as it did) and as Pion (`to_pion`). Nothing else in the repository defines a preset, a
-  code or a style table: the playground and the create page read this one.
+  an `h` code written before them reads as it did); one past an `h` code's canvas tones, the default scrim, density or
+  body weight a 13-character `i` code (density and body weight its most significant places); one with an icon variant
+  (`IconVariant`: fill, stroke, corners) past the default a 14-character `j` code (an `i` code's places, then the
+  variant); the `d`, `e`, `f` and `g` codes' tables are frozen, and an icon library past the first four counts in a
+  block of its own above every other place, so every code ever written reads as it did) and as Pion (`to_pion`). Nothing
+  else in the repository defines a preset, a code or a style table: the playground and the create page read this one.
 - `Theme::from_preset` is the one derivation (contrast kept, dark twins, presses); a theme keeps its preset
   (`Theme::preset`). An app never writes a `Theme` literal.
 - A subtree takes it through `provide_theme_by` / `provide_material_by` (`provide_suite` for both), or takes its
@@ -116,7 +148,7 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   band, `WashExtent`, too), the optical strength (only `Auto` glyphs draw again) or a layered lift (`Elevation`, drawn by
   `elevate` alone) lays nothing out (`laid == 0`; every edge is drawn inside its box and `shadow_float_room` is the
   largest lift of any finish, every layer of a layered lift within it); the motion feel draws nothing at all; density,
-  fonts, the display weight, the leading and the metrics lay out once, then the window rests (`idle == 0`). Tests
+  the style's spacing, fonts, the display and body weights, the leading and the metrics lay out once, then the window rests (`idle == 0`). Tests
   hold them all (`desktop_ui/src/suite_switch_test.pion`).
 
 ## Material
@@ -137,7 +169,7 @@ bend, drawn once and at rest after) is a subtree's alone, said with `provide_mat
   out (`exit_share`). Every animation goes on from where it is drawn when interrupted; Reduce Motion arrives at once or
   fades. Every moving `NodeWay` goes through `moved_by_way`; every way is set going through `go_way` / `go_way_from` /
   `put_way_at` (`WAY_BYPASS`), where its landing and the subtree's feel are said (`feel_spec`: `Restrained` as said,
-  `Lively` slower with a give for what moves or sizes alone, never a colour; `Instant` there at once), read once as
+  `Lively` slower with a give for what moves or sizes on its own, never a colour nor what makes way for another; `Instant` there at once), read once as
   it sets out.
 
 ## Interaction (desktop)
@@ -147,7 +179,65 @@ bend, drawn once and at rest after) is a subtree's alone, said with `provide_mat
   width from `focus_w_least`, always at least `focus_contrast_least` on its canvas), the pointer an
   arrow over a control and a hand over a link only (`pressable_cursor`), nothing pressed through a control faded under
   `press_seen_least`, a disabled control takes no press and no focus. Targets are at least `hit` (24pt).
+- Hover and press are two steps, both from `a_pressable.pion` (`pressable_wash`, `pressable_lift`, `pressable_lit`), never
+  `pointed() || press_shown()` written by hand. What is chosen and cannot be chosen again (a radio, a tab, a list's row)
+  shows neither.
+- What the pointer chooses (a highlight, a panel, the focus) is `on_pointer_moved`; `pointed()` says only whether a thing
+  itself is lit: it turns true too as a list scrolls or narrows a row under a pointer that stays still, which would take
+  the choice from the keys (`POINTER_STILL`).
+- The focus ring is always whole. A row filling what holds it (`PressFeel::RowWash`) is ringed inside its own box; any
+  other control outside, and what clips round it leaves it `focus_ring_room` (or the ring goes on the part that is seen,
+  `focus_ring_on`). In a menu or a listbox the active row's ground is the mark; in a text field the caret and its edge.
+  What a pointer opened shows no ring till a key is used in it. `desktop_audit::focus_ring_faults` fails a ring cut by a
+  clip; `focus_sweep_test.pion` tabs through every holder that clips: put a new one in it.
+- One stop of Tab a group, the arrows inside it, Home and End to its ends, what they come to scrolled into sight: one of
+  a few is `one_of` (`m_one_of.pion`), a grid or several `choice_grid` (← / → round it in reading order, ↑ / ↓ round a
+  column), buttons `headless::toolbar`, a column of buttons `one_of_column`, a column whose lines out of
+  sight are no nodes `LineKeys` (`m_lines.pion`), what can be taken away by the keys `taken_row` (`m_taken_row.pion`: a mail's
+  people, attachments, pictures; the one taken gives the keys to the one in its place, else the one before, else what
+  comes after them all), anything else `headless::RovingFocus`; never hand-kept stops. A table's body is
+  one stop: ↑ / ↓ go row to row, Space chooses, Enter opens, a row's check box is no stop of its own. The button at a
+  field's end is a stop unless a key does the same (a stepper's `−` / `+`).
+- The focus goes into an overlay as it opens and back as it starts closing by `headless::overlay` alone
+  (`auto_focus`, `return_focus`; a modal one through `base_overlay_modal`), its ring as it was; an overlay's file never
+  hands it over nor remembers who had it (`OVERLAY_FOCUS`). Where it lands is `focus_opens(target)`, whom it goes back
+  to `focus_returns(...).opened_by(...)`; a wrapper that takes no focus is `keeps`, never `anchor`. A menu of any kind is
+  a `MenuCard`'s: `Tab` stays in it, ↑ ↓ Home End and a letter go round it, → and ← a submenu. A new overlay goes in the
+  table of `overlay_focus_test.pion`.
+- Every overlay is drawn in the one layer `overlay_layer` makes (`base.pion`; a modal one through `dialog_layer`): over
+  the window, looking as what opened it looks. `overlay_look` is the one list of what that is; a new `provide_*` that
+  says how a subtree looks goes in it and in `overlay_layer_test.pion`, one that says what box a thing is in does not.
+- An open overlay never goes past its window, however that is made smaller while it is open: its sizes follow
+  `base_overlay_size(layer)`, never read once; a card its caller places says how it is placed again (`realign`); more
+  rows than there is room for scroll. On its way out it stays where it stands, however its
+  control moves (`float_stays`, the one place that says so).
+- What is held, lit or carried is known by its own key, never by its place: a list whose rows are numbered
+  (`scrolls_reused`) numbers them by `FollowIds`, one whose rows are known by their place (`list_uniform`) asks
+  `follow_hand` which row the hand went down on. The one held gone, letting go does nothing, whatever stands there now;
+  the one lit gone, the next to stand there is lit.
+- What is not seen yet is not pressed: what comes to another line of a wrapping row (`reshape_turns`, its `lines`) takes no
+  press under `press_seen_least`, what is drawn there does. The hand alone is kept from it (`View::takes`, never
+  `View::presses`, which lets go of the keys): the keys go to it, and stay in it, on its way.
+- A key kept down takes one thing away, never one after another (`taken_row_kept`, `m_taken_row.pion`): known by its going
+  up, as a host counts each time it is told again as another going down (`ui::non_mod_key_down_seq`).
+- What holds nothing is not shown: a menu with nothing in it does not open (`MenuCard`'s `holds`), a card with nothing to
+  say is not laid out.
+- A control's own keys are `on_focused_key`: `on_key` is the whole window's, whatever has the focus. The window's
+  keymap is the app's: `View::keymap` replaces all of it, so no component calls it (`WINDOW_KEYMAP`); what floats takes
+  `Escape` with `on_key_first` on a node of its own, while it shows alone (`tooltip.pion`).
+- Every slider goes through `m_slide.pion`: it answers on the press, not past a slop, a press on its knob moves nothing,
+  the knob is carried by the point it was taken at; the arrows a step (or `slider_key_share`), Page Up / Down a tenth,
+  Home and End its ends.
 - Anything pressable has a name.
+- A side is a start or an end (`padding_logical`, `margin_logical`, `over_logical`: top, end, bottom, start), never a left
+  or a right (`LOGICAL_SIDES`); what only ever reads left to right (a figure, code, a plot, a clock) says so once, at its
+  root (`reads_ltr`). `desktop_mirror_test.pion` holds each demo, what it opens and the states none shows to its mirror.
+- No component asks which way it reads (`ONE_DIRECTION`): what slides is pinned at its start and goes `slid_along`, a hand's
+  place is `span_from_start`, its travel `along_reading`, an arrow `direction_step`, a glyph `Glyph` alone (`chevron-right`
+  is the next page). What slides or takes a hand has a row in `direction_motion_test.pion` or `direction_input_test.pion`.
+- The system is read in one place, `detect_platform` (`desktop_tokens/src/platform.pion`; a component asks
+  `platform_now`): the host's, and in a browser the one under it (`ui::keys_system`), so a page on a Mac writes `⌘K`;
+  `Web` only where the browser does not say. Never `ui::platform()` in a component (`PLATFORM_READ`).
 
 ## Optical centring
 
@@ -174,7 +264,7 @@ of it and fails any perceptual centre pushed past its holder's middle (`optical-
   ink: `Glyph(ink=.Primary / .Secondary)` takes them itself. A menu's row takes `menu_glyph_ink`.
 - The gap beside a word is counted from the glyph's ink: `glyph_leads` before it, `glyph_trails` after it, `glyph_ends` for
   a glyph alone at a row's end. Not in a column whose words start on one line, and not at the end of a box the form makes
-  wide. A button in a field's suffix stands `FieldSize::control_in` from its end.
+  wide. A button in a field's suffix stands as far in from its end as from its top and foot, never past the words' pad.
 - A sign among letters (`⌘`, an arrow on a key cap) is a letter: `glyph_letter_shapes`, as wide a line as their stem and
   as tall as their capitals. A bare mark on a solid ground takes a semibold pen, an eighth fuller.
 - What draws a glyph's shapes itself takes them from `glyph_shapes_on`, and measures them with `glyph_clear`, so the suite's
@@ -186,6 +276,26 @@ of it and fails any perceptual centre pushed past its holder's middle (`optical-
 
 - Pion-JSX components: first parameter `parent : view::View`, return `view::View`, `#render_thread`, `///|` doc comments.
 - Read signals while building only through `untracked`; reactive reads live in `view::Live::By(...)` or `v.reacts(...)`.
+- What a component shows of its data always follows its source; only what belongs to the design (a glyph's name, a tone, a
+  size) may be read once (`ARRAYS_FOLLOW_NOT_DATA` in `check_words.py`). An array of data is `() -> Array[T]` (`ARRAYS_FOLLOW`), its items made through `follow` (`m_follow.pion`: known by
+  their `id` where they have one, else by their place; `follow_eq` where they can be told apart by what they hold). It is
+  read once a change, through `follow_once` where the component asks in more than one place, and never at rest. The
+  component takes a row in `m_follow_test.pion`, which holds all of it.
+- A word a component shows or says is `() -> String`, one type and no alias, so it goes on with the language
+  (`WORDS_FOLLOW`); a plain `String` is what nobody reads (an id, a key, a glyph's name: `WORDS_FOLLOW_NOT_WORDS` in
+  `check_words.py`). There is one way to say there is no word: `""`. It takes no room and no gap, is said to
+  nobody, and comes and goes with what it follows: laid out by `while_said` (a
+  label alone by `stands_while_said`), a name with another to fall back on by
+  `said_or`, never `untracked(word) != ""`. An `Option` of a word says which shape the component is made in (a toggle
+  of a glyph alone, or with words), once. The component takes a row in `m_words_follow_test.pion`, and what it may do
+  without a line in `words_come_and_go_words` there.
+- What a component says of its own (`Close`, a chart's `No data`, what a screen reader hears) is in the one table
+  `words.pion`, in every language it knows, and is read `words_here(v)` where it is said, never written in the component
+  (`WORDS_TABLE`). An app says its language once at its root (`provide_words`); the library never picks the system's. A
+  word an app may say itself is `label? : () -> String` with the table's behind it, a group of them
+  `words~ : () -> XWords`. A sentence with a number or a name in it is a function, never joined from pieces. Turning the
+  language lays out once. `m_words_language_test.pion` takes the rows of `m_words_follow_test.pion` in Chinese and fails
+  any English left.
 - Non-public top-level names carry their file's prefix.
 
 ## Publishing hygiene

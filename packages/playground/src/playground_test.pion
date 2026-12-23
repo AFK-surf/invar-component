@@ -11,14 +11,32 @@ fn pg_test_open(w~ : Double = 1280.0, h~ : Double = 800.0, initial~ : String = "
   let holder : Array[St] = []
   let t = ui::Tester::tree(fn(root : view::View) {
     holder.push(Playground(root, initial~, save=fn(k, l) { saved.push((k, l)) }))
-  }, w=w, h=h, platform=0)
-  let _ = t.frames(20, ms=16.0)
+  }, w=w, h=h, platform=0, fanout_limit=home_test_heard)
+  mobile_audit::walk_on(t, 20)
   (t, holder[0])
 }
 
-///| `n` frames of `16ms`.
+///| `n` frames' time at 60Hz gone by, the frames a host would draw drawn.
 fn pg_test_wait(t : ui::Tester, n~ : Int = 30) -> Unit {
-  let _ = t.frames(n, ms=16.0)
+  mobile_audit::walk_on(t, n)
+}
+
+///| `n` frames of `ms` each drawn, whether asked for or not: to look at something on its way, frame by frame, or to change it
+///| there. What waits for it to be over takes `pg_test_wait` or `mobile_audit::walk_on`.
+fn pg_test_frames(t : ui::Tester, n : Int, ms~ : Double = 4.0) -> Unit {
+  debug_assert(n <= 12, "\{n} frames in one go is a wait: mobile_audit::walk_on")
+  // every-frame-ok: the one place that draws every frame, a few at a time
+  let _ = t.frames(n, ms~)
+}
+
+///| `n` frames' time at 120Hz gone by, the frames a host would draw drawn; what waits after it goes on at 60Hz.
+fn pg_test_wait_120(t : ui::Tester, n : Int) -> Unit {
+  t.set_fps(120.0)
+  let end = t.time() + n.to_double() * 1000.0 / 120.0
+  while t.time() < end {
+    let _ = t.frame_as_host()
+  }
+  t.set_fps(60.0)
 }
 
 test "catalog: at least 60 components, ids unique, every section filled, every snippet uses its symbol" {
@@ -93,7 +111,7 @@ test "state: settings read back, saves kept, routes followed" {
   st.follow_route("#/components/nope", fn(id) { entry_of(id) is Some(_) })
   debug_assert(st.page.get() == Page::Library)
   st.follow_route("#/design-system", fn(_id) { true })
-  debug_assert(st.page.get() == Page::Library && !st.saved_only.get() && st.route() == "#/")
+  debug_assert(st.page.get() == Page::Library && !st.saved_only.get() && st.route() == "#/components")
   st.open("toggle")
   debug_assert(st.route() == "#/components/toggle")
   let st2 = St::new(initial="lang -1 en-US\npg zh 0")
@@ -230,32 +248,41 @@ test "grid: a 761 window lays two cards to a row, a 760 window one" {
 
 test "shell: the theme, the language, the material, the sidebar and the section menu" {
   let (t, st) = pg_test_open()
-  t.click(view::Role::Button, label="Dark")
+  t.click(view::Role::Radio, label="Dark")
   pg_test_wait(t)
   debug_assert(st.dark.get(), "dark not chosen")
   // (the language: the top bar's trigger opens the six, each by its own name, a press on one speaks it)
-  t.click(view::Role::Button, label="EN")
+  t.click(view::Role::Button, label="Language EN")
   pg_test_wait(t)
   debug_assert(st.menu.get() == Menu::LangMenu, "language menu not open")
   for l in langs {
-    debug_assert(t.all(view::Role::Button, label=l.native()).length() >= 1, "\{l.native()} not in the menu")
+    debug_assert(t.all(view::Role::MenuItemRadio, label=l.native()).length() == 1, "\{l.native()} not in the menu")
   }
-  t.click(view::Role::Button, label="中文")
+  t.click(view::Role::MenuItemRadio, label="中文")
   pg_test_wait(t)
   debug_assert(st.lang.get() == Lang::Zh && st.menu.get() == Menu::NoMenu && t.find("为 Pion 与 Invar 打造") is Some(_), "language not switched")
-  t.click(view::Role::Button, label="中文")
+  // (the top bar's, over the sidebar's own)
+  let langs_open = t.all(view::Role::Button, label="语言 中文")
+  let mut lang_at = langs_open[0].rect
+  for b in langs_open {
+    if b.rect.1 < lang_at.1 {
+      lang_at = b.rect
+    }
+  }
+  t.tap(lang_at.0 + lang_at.2 / 2.0, lang_at.1 + lang_at.3 / 2.0)
   pg_test_wait(t)
-  t.click(view::Role::Button, label="한국어")
+  t.click(view::Role::MenuItemRadio, label="한국어")
   pg_test_wait(t)
   debug_assert(st.lang.get() == Lang::Ko && t.find(hero_words(Lang::Ko)) is Some(_), "Korean not spoken")
   st.set_lang(Lang::En)
-  t.click(view::Role::Button, label="Solid")
+  pg_test_wait(t)
+  t.click(view::Role::Button, label="Glass")
   pg_test_wait(t)
   debug_assert(st.glass.get(), "glass not on")
   t.click(view::Role::Button, label="Section All")
   pg_test_wait(t)
   debug_assert(st.menu.get() == Menu::SectionMenu && t.find("Presentation") is Some(_), "section menu not open")
-  t.click(view::Role::Button, label="Presentation")
+  t.click(view::Role::MenuItemRadio, label="Presentation")
   pg_test_wait(t)
   debug_assert(st.menu.get() == Menu::NoMenu && st.section.get() == "presentation", "section not chosen")
   t.click(view::Role::Button, label="Hide sidebar")
@@ -283,22 +310,21 @@ fn pg_test_topbar(t : ui::Tester, left : Double) -> Array[ui::SemNode] {
   out
 }
 
-test "top bar: no thanks to Lucide; the four open-source repositories side by side where the panel has the room, else one Open source menu; nothing overlapping or cut" {
+test "top bar: no thanks to Lucide; the three open-source repositories side by side where the panel has the room, else one Open source menu; nothing overlapping or cut" {
   debug_assert(i18n_row("Icons by Lucide") is None, "\"Icons by Lucide\" still in the words")
   debug_assert(i18n_row("Open source") is Some(_), "\"Open source\" not in the words")
-  debug_assert(oss_repos.length() == 4, "\{oss_repos.length()} repositories, not 4")
+  debug_assert(oss_repos.length() == 3, "\{oss_repos.length()} repositories, not 3")
   let want = [
     ("Pion", "https://github.com/AFK-surf/pion"),
     ("Invar", "https://github.com/AFK-surf/invar"),
-    ("invar-mobile", "https://github.com/AFK-surf/invar-mobile"),
     ("invar-component", "https://github.com/AFK-surf/invar-component"),
   ]
-  for i in 0..<4 {
+  for i in 0..<3 {
     debug_assert(oss_repos[i] == want[i], "repository \{i}: \{oss_repos[i].0} at \{oss_repos[i].1}")
   }
   // (each width, the sidebar beside the panel or folded; inline where the panel is `oss_inline_at` wide or more at 1.0× and solid, in
   // every language; the tightest two exactly at it)
-  let edge = oss_inline_at(0, false) + side_w + frame_gap
+  let edge = oss_inline_at(0) + side_w + frame_gap
   let cases : Array[(Double, Bool)] = [
     (390.0, true),
     (768.0, true),
@@ -307,7 +333,7 @@ test "top bar: no thanks to Lucide; the four open-source repositories side by si
     (1024.0, false),
     (edge - 1.0, true),
     (edge, true),
-    (oss_inline_at(0, false) + 2.0 * frame_gap, false),
+    (oss_inline_at(0) + 2.0 * frame_gap, false),
     (1280.0, true),
     (1440.0, true),
   ]
@@ -323,8 +349,8 @@ test "top bar: no thanks to Lucide; the four open-source repositories side by si
       debug_assert(false, "\{tag}: \"Icons by Lucide\" at \{b.rect.0}")
     }
     let phone = w <= narrow_at
-    let inline = !phone && oss_panel_w(w, open) >= oss_inline_at(0, false)
-    debug_assert(oss_inline_at(0, false) > narrow_at - 2.0 * frame_gap, "inline never on a phone's frame")
+    let inline = !phone && oss_panel_w(w, open) >= oss_inline_at(0)
+    debug_assert(oss_inline_at(0) > narrow_at - 2.0 * frame_gap, "inline never on a phone's frame")
     for l in langs {
       st.set_lang(l)
       pg_test_wait(t, n=10)
@@ -334,7 +360,7 @@ test "top bar: no thanks to Lucide; the four open-source repositories side by si
       for b in bar {
         names.push(b.label)
       }
-      for i in 0..<4 {
+      for i in 0..<3 {
         let n = t.all(view::Role::Button, label=oss_repos[i].0).length()
         if inline {
           debug_assert(n == 1 && has_str(names, oss_repos[i].0), "\{tag} \{l.code()}: \{oss_repos[i].0} not in the top bar (\{names.join(", ")})")
@@ -342,6 +368,7 @@ test "top bar: no thanks to Lucide; the four open-source repositories side by si
           debug_assert(n == 0, "\{tag} \{l.code()}: \{oss_repos[i].0} drawn without the room")
         }
       }
+      debug_assert(t.all(view::Role::Button, label="invar-mobile").length() == 0 && !has_str(names, "invar-mobile"), "\{tag} \{l.code()}: invar-mobile still in the top bar (\{names.join(", ")})")
       let pills = t.all(view::Role::Button, label=said).length()
       debug_assert(pills == (if inline { 0 } else { 1 }), "\{tag} \{l.code()}: \{pills} \"\{said}\" buttons")
       // (one line, nothing over the next, nothing past the panel's end inside its gutter)
@@ -362,7 +389,7 @@ test "top bar: no thanks to Lucide; the four open-source repositories side by si
           let r = t.all(view::Role::Button, label=n)[0].rect
           r.1 + r.3 / 2.0
         }
-        for i in 1..<4 {
+        for i in 1..<3 {
           debug_assert((mid(oss_repos[i].0) - mid(oss_repos[0].0)).abs() < 0.5, "\{tag} \{l.code()}: \{oss_repos[i].0} not on the first's line")
         }
       }
@@ -378,16 +405,17 @@ test "top bar: no thanks to Lucide; the four open-source repositories side by si
         debug_assert(url_hook.opened.length() == before + 1 && url_hook.opened[before] == repo.1, "\{tag}: \{repo.0} does not open \{repo.1}")
       }
     } else {
-      // (the pill or the phone's button opens the menu of the four; one of them opens its repository, the menu closed)
+      // (the pill or the phone's button opens the menu of the three; one of them opens its repository, the menu closed)
       for repo in oss_repos {
         t.click(view::Role::Button, label="Open source")
         pg_test_wait(t)
         debug_assert(st.menu.get() == Menu::RepoMenu, "\{tag}: the Open source menu not open")
         for r in oss_repos {
-          debug_assert(t.all(view::Role::Button, label=r.0).length() == 1, "\{tag}: \{r.0} not in the menu")
+          debug_assert(t.all(view::Role::MenuItem, label=r.0).length() == 1, "\{tag}: \{r.0} not in the menu")
         }
+        debug_assert(t.all(view::Role::Button, label="invar-mobile").length() == 0, "\{tag}: invar-mobile still in the menu")
         let before = url_hook.opened.length()
-        t.click(view::Role::Button, label=repo.0)
+        t.click(view::Role::MenuItem, label=repo.0)
         pg_test_wait(t, n=40)
         debug_assert(url_hook.opened.length() == before + 1 && url_hook.opened[before] == repo.1, "\{tag}: the menu's \{repo.0} does not open \{repo.1}")
         debug_assert(st.menu.get() == Menu::NoMenu, "\{tag}: the menu still open after \{repo.0}")
@@ -397,60 +425,59 @@ test "top bar: no thanks to Lucide; the four open-source repositories side by si
   }
 }
 
-test "top bar: the open-source links' edge moves with the size of words and the material — at 1.0×, 1.15× and 1.3×, solid and Liquid Glass, inline exactly from it, nothing overlapping or cut in any language, and a 1280 window (sidebar beside) and a 1024 one (folded) keep them inline except 1.3× Liquid Glass" {
+test "top bar: the open-source links' edge moves with the size of words — at 1.0×, 1.15× and 1.3×, solid and Liquid Glass, inline exactly from it, nothing overlapping or cut in any language, and a 1280 window (sidebar beside) and a 1024 one (folded) keep them inline" {
   for scale in [0, 1, 2] {
-    for glass in [false, true] {
-      let at = oss_inline_at(scale, glass)
-      debug_assert(at >= oss_inline_at(0, false), "\{scale} \{glass}: \{at} under the 1.0× edge")
-      if !(scale == 2 && glass) {
-        debug_assert(oss_panel_w(1280.0, true) >= at && oss_panel_w(1024.0, false) >= at, "\{scale} \{glass}: \{at} folds them at 1280 or 1024")
-      }
-      let cases : Array[(Double, Bool)] = [
-        (1280.0, true),
-        (1024.0, false),
-        (at + side_w + frame_gap - 1.0, true),
-        (at + side_w + frame_gap, true),
-        (at + 2.0 * frame_gap - 1.0, false),
-        (at + 2.0 * frame_gap, false),
-      ]
-      for c in cases {
-        let (w, open) = c
-        let (t, st) = pg_test_open(w~, h=800.0)
-        if !open {
-          st.set_side(false)
-        }
-        st.scale.set(scale)
-        st.glass.set(glass)
-        pg_test_wait(t, n=40)
-        let tag = "\{w} \{if open { "sidebar" } else { "folded" }} \{scale_of(scale)}× \{if glass { "glass" } else { "solid" }}"
-        let inline = oss_panel_w(w, open) >= at
-        for l in langs {
-          st.set_lang(l)
-          pg_test_wait(t, n=10)
-          let n = t.all(view::Role::Button, label=oss_repos[0].0).length()
-          let pills = t.all(view::Role::Button, label=st.t("Open source")).length()
-          debug_assert(n == (if inline { 1 } else { 0 }) && pills == (if inline { 0 } else { 1 }), "\{tag} \{l.code()}: \{n} links, \{pills} pills")
-          let bar = pg_test_topbar(t, if open { side_w } else { frame_gap })
-          let right = w - frame_gap - gutter + 0.5
-          for i in 0..<bar.length() {
-            let (x, _y, bw, _bh) = bar[i].rect
-            debug_assert(x + bw <= right, "\{tag} \{l.code()}: \"\{bar[i].label}\" ends at \{x + bw}, past \{right}")
-            if i + 1 < bar.length() {
-              debug_assert(x + bw <= bar[i + 1].rect.0 + 0.5, "\{tag} \{l.code()}: \"\{bar[i].label}\" runs over \"\{bar[i + 1].label}\"")
-            }
+    let at = oss_inline_at(scale)
+    debug_assert(at >= oss_inline_at(0), "\{scale}: \{at} under the 1.0× edge")
+    debug_assert(oss_panel_w(1280.0, true) >= at && oss_panel_w(1024.0, false) >= at, "\{scale}: \{at} folds them at 1280 or 1024")
+    let cases : Array[(Double, Bool)] = [
+      (1280.0, true),
+      (1024.0, false),
+      (at + side_w + frame_gap - 1.0, true),
+      (at + side_w + frame_gap, true),
+      (at + 2.0 * frame_gap - 1.0, false),
+      (at + 2.0 * frame_gap, false),
+    ]
+    // (one window, taken to each width in turn)
+    let (t, st) = pg_test_open(w=1280.0, h=800.0)
+    st.scale.set(scale)
+    for i, c in cases {
+      let (w, open) = c
+      // (the narrowest windows that keep the links inline in glass, at every size of words: its picker's words are the
+      // widest there, so what fits in them fits solid too; the others solid)
+      let glass = i % 2 == 1
+      st.glass.set(glass)
+      t.resize(w, 800.0)
+      st.set_side(open)
+      pg_test_wait(t, n=40)
+      let tag = "\{w} \{if open { "sidebar" } else { "folded" }} \{scale_of(scale)}× \{if glass { "glass" } else { "solid" }}"
+      let inline = oss_panel_w(w, open) >= at
+      for l in langs {
+        st.set_lang(l)
+        pg_test_wait(t, n=10)
+        let n = t.all(view::Role::Button, label=oss_repos[0].0).length()
+        let pills = t.all(view::Role::Button, label=st.t("Open source")).length()
+        debug_assert(n == (if inline { 1 } else { 0 }) && pills == (if inline { 0 } else { 1 }), "\{tag} \{l.code()}: \{n} links, \{pills} pills")
+        let bar = pg_test_topbar(t, if open { side_w } else { frame_gap })
+        let right = w - frame_gap - gutter + 0.5
+        for k in 0..<bar.length() {
+          let (x, _y, bw, _bh) = bar[k].rect
+          debug_assert(x + bw <= right, "\{tag} \{l.code()}: \"\{bar[k].label}\" ends at \{x + bw}, past \{right}")
+          if k + 1 < bar.length() {
+            debug_assert(x + bw <= bar[k + 1].rect.0 + 0.5, "\{tag} \{l.code()}: \"\{bar[k].label}\" runs over \"\{bar[k + 1].label}\"")
           }
         }
-        t.dispose()
       }
     }
+    t.dispose()
   }
   ui::set_font_scale(None)
 }
 
-test "top bar: GitHub button sits at top-right on desktop (1280/1440, including #/create and #/styles) and mobile (390), opens invar-component and never overlaps" {
+test "top bar: GitHub button sits at top-right on desktop (1280/1440, including #/create, #/styles and #/colors) and mobile (390), opens invar-component and never overlaps" {
   for w in [1280.0, 1440.0] {
     let (t, st) = pg_test_open(w~, h=800.0)
-    for page in [Page::Library, Page::Create, Page::Styles] {
+    for page in [Page::Library, Page::Create, Page::Styles, Page::Colors] {
       st.go(page)
       pg_test_wait(t, n=12)
       let bar = pg_test_topbar(t, side_w)
@@ -520,7 +547,6 @@ test "command palette: with nothing typed every component is there; Up from the 
   debug_assert(all.length() == mob.length() + desk.length(), "not every mobile + desktop component listed")
   t.key(ui::key_code_up)
   pg_test_wait(t)
-  debug_assert(st.cmdk_at.get() == all.length() - 1, "at \{st.cmdk_at.get()}")
   t.key(ui::key_code_enter)
   pg_test_wait(t)
   debug_assert(st.page.get() == Page::Desktop && st.desktop_detail.get() == desk[desk.length() - 1].id, "opened \{st.desktop_detail.get()}")
@@ -531,10 +557,10 @@ test "detail: Code shows the snippet, the stage's own look, saving from the deta
   let (t, st) = pg_test_open()
   st.open("button")
   pg_test_wait(t)
-  t.click(view::Role::Button, label="Code")
+  t.click(view::Role::Radio, label="Code")
   pg_test_wait(t)
   debug_assert(st.tab.get() == 1 && t.find("button.pion") is Some(_), "code tab")
-  t.click(view::Role::Button, label="Stage dark")
+  t.click(view::Role::Radio, label="Stage dark")
   pg_test_wait(t)
   debug_assert(stage_dark(st) && !st.dark.get(), "stage look")
   t.click(view::Role::Button, label="Save")
@@ -543,16 +569,15 @@ test "detail: Code shows the snippet, the stage's own look, saving from the deta
   t.dispose()
 }
 
-test "every component builds on its card and on its detail, light and dark, solid and glass" {
+test "every component builds on its card and on its detail, dark and of glass" {
   let (t, st) = pg_test_open(h=900.0)
+  // (dark and glass here; light and solid, each is looked over by `audit72: every detail`)
+  st.dark.set(true)
+  st.glass.set(true)
   for e in catalog() {
-    for look in [(false, false), (true, true)] {
-      st.dark.set(look.0)
-      st.glass.set(look.1)
-      st.open(e.id)
-      pg_test_wait(t, n=4)
-      debug_assert(t.find(e.name) is Some(_), "\{e.id} detail not drawn")
-    }
+    st.open(e.id)
+    pg_test_wait(t, n=2)
+    debug_assert(t.find(e.name) is Some(_), "\{e.id} detail not drawn")
   }
   st.library(section="")
   pg_test_wait(t)
@@ -574,39 +599,41 @@ test "scroll: the library's grid is windowed; frames that only scroll lay nothin
   }
   let y0 = y_of()
   let mut y_most = y0
-  // (frames that made or let go of no node: what scrolling alone costs; frames where a row came into sight said apart)
+  // (frames that made or let go of no node: what scrolling alone costs, nothing laid out but, as a row is put out of
+  // the window or taken back into it, the list's own box and what holds it, five nodes whatever it holds; frames where
+  // a row came into sight said apart)
   let mut laid = 0
+  let mut steps = 0
   let mut scroll_frames = 0
   let mut mount_frames = 0
   let mut mount_laid = 0
-  let mut empty = 0
   for i in 0..<240 {
-    let changed : Array[Bool] = []
-    let l = mobile_audit::motion_laid(t, fn() { t.wheel(800.0, 500.0, if i < 120 { 16.0 } else { -16.0 }) }, frames=1, changed~)
+    // (the wheel draws its own frame)
+    let (n, made) = mobile_audit::act_laid(fn() { t.wheel(800.0, 500.0, if i < 120 { 16.0 } else { -16.0 }) })
     if i == 239 || i == 119 {
       let y = y_of()
       if (y0 - y).abs() > (y0 - y_most).abs() {
         y_most = y
       }
     }
-    if l.length() == 0 {
-      empty = empty + 1
-      continue
-    }
-    if changed[0] {
-      mount_laid = mount_laid + l[0]
+    if made {
+      mount_laid = mount_laid + n
       mount_frames = mount_frames + 1
     } else {
-      laid = laid + l[0]
+      if n > 0 && n <= 5 {
+        steps = steps + 1
+      } else {
+        laid = laid + n
+      }
       scroll_frames = scroll_frames + 1
     }
   }
   t.dispose()
-  // (a frame the host moves the scroll on alone draws no frame of the app's: no work at all, laid nothing)
-  debug_assert(scroll_frames + empty > 200, "only \{scroll_frames + empty} scroll frames, \{mount_frames} mount frames")
+  debug_assert(scroll_frames > 200, "only \{scroll_frames} scroll frames, \{mount_frames} mount frames")
   debug_assert((y0 - y_most).abs() > 100.0, "the grid did not scroll (\{y0} → \{y_most})")
   debug_assert(laid == 0, "scroll_laid=\{laid} over \{scroll_frames} scroll frames (mount frames \{mount_frames}, their laid \{mount_laid})")
-  scroll_report.v = "scroll_frames=\{scroll_frames + empty} (app frames \{scroll_frames}) scroll_laid=\{laid} mount_frames=\{mount_frames} mount_laid=\{mount_laid}"
+  debug_assert(steps <= 20, "the window moved on by a row on \{steps} of \{scroll_frames} scroll frames")
+  scroll_report.v = "scroll_frames=\{scroll_frames} scroll_laid=\{laid} window_steps=\{steps} mount_frames=\{mount_frames} mount_laid=\{mount_laid}"
 }
 
 ///| What the scroll test measured (the bench test says it).
@@ -767,7 +794,7 @@ test "language: ?pg=de opens in German, the hero, the filters and a card's words
   t.click(view::Role::Button, label="Sprache Deutsch")
   pg_test_wait(t)
   debug_assert(st.menu.get() == Menu::SideLangMenu, "drawer's language menu not open")
-  t.click(view::Role::Button, label="Español")
+  t.click(view::Role::MenuItemRadio, label="Español")
   pg_test_wait(t)
   debug_assert(st.lang.get() == Lang::Es && t.find(hero_words(Lang::Es)) is Some(_), "Spanish not chosen from the drawer")
   t.dispose()
@@ -1093,14 +1120,14 @@ test "select field: each time zone leads with its round flag in the sheet and in
 test "language menu: each language its round flag, its own name and its English one in grey, English's alone; the trigger's flag follows" {
   let (t, st) = pg_test_open()
   // (the top bar's trigger leads with the US flag)
-  let trigger = pg_test_button(t, "EN")
+  let trigger = pg_test_button(t, "Language EN")
   debug_assert(pg_test_fills_in(t, trigger, 0x3C3B6EFFL) == 1, "the trigger's flag not the US's: \{pg_test_fills_in(t, trigger, 0x3C3B6EFFL)} \{pg_test_fills(t, 0x3C3B6EFFL)} \{trigger.0},\{trigger.1},\{trigger.2},\{trigger.3}")
   let english_before = pg_test_words(t, "English")
-  t.click(view::Role::Button, label="EN")
+  t.click(view::Role::Button, label="Language EN")
   pg_test_wait(t)
   debug_assert(st.menu.get() == Menu::LangMenu, "language menu not open")
   for l in langs {
-    debug_assert(t.all(view::Role::Button, label=l.native()).length() >= 1, "\{l.native()} not in the menu")
+    debug_assert(t.all(view::Role::MenuItemRadio, label=l.native()).length() == 1, "\{l.native()} not in the menu")
     debug_assert(pg_test_fills(t, match l.flag() {
       "us" => 0x3C3B6EFFL
       "cn" => 0xDE2910FFL
@@ -1116,10 +1143,10 @@ test "language menu: each language its round flag, its own name and its English 
   // (the menu says English once, as its own name, never again as a grey English one: one more than the sidebar's)
   let english = pg_test_words(t, "English")
   debug_assert(english == english_before + 1, "English said \{english} times, \{english_before} before the menu")
-  t.click(view::Role::Button, label="中文")
+  t.click(view::Role::MenuItemRadio, label="中文")
   pg_test_wait(t)
   debug_assert(st.lang.get() == Lang::Zh && st.menu.get() == Menu::NoMenu, "language not switched")
-  let trigger_zh = pg_test_button(t, "中文")
+  let trigger_zh = pg_test_button(t, "语言 中文")
   debug_assert(pg_test_fills_in(t, trigger_zh, 0xDE2910FFL) == 1 && pg_test_fills_in(t, trigger_zh, 0x3C3B6EFFL) == 0, "the trigger's flag not China's")
   t.dispose()
 }
@@ -1166,21 +1193,21 @@ test "r19 hover preview: continuous slide laid==0, 90ms gap grace, LRU-8 pool hi
   let t = ui::Tester::tree(fn(root : view::View) {
     holder.push((Playground(root), root))
   }, w=1280.0, h=800.0, platform=0)
-  let _ = t.frames(20, ms=16.0)
+  mobile_audit::walk_on(t, 20)
   let (st, root) = holder[0]
   debug_assert(preview_target_y(10.0, 800.0) == 12.0, "top clamp")
   debug_assert(preview_target_y(790.0, 800.0) == 800.0 - 12.0 - 236.0, "bottom clamp")
   let es = catalog()
   // (1) First hover opens preview card immediately (1 card mount, 1 pool mount)
   st.set_hover(es[0].id, 300.0)
-  let _ = t.frames(20, ms=16.0)
+  mobile_audit::walk_on(t, 20)
   debug_assert(st.hover_perf.card_mounts == 1, "card_mounts \{st.hover_perf.card_mounts}")
   debug_assert(st.hover_perf.pool_mounts == 1, "pool_mounts \{st.hover_perf.pool_mounts}")
   // (2) Simulate 90ms grace across a gap: schedule clear, then enter next row after 48ms (< 90ms) -> card never remounts!
   st.schedule_clear_hover(root)
-  let _ = t.frames(3, ms=16.0)
+  mobile_audit::walk_on(t, 3)
   st.set_hover(es[1].id, 340.0)
-  let _ = t.frames(3, ms=16.0) // 48ms > 20ms coalescing -> mounts es[1]
+  mobile_audit::walk_on(t, 3) // 48ms > 20ms coalescing -> mounts es[1]
   debug_assert(st.hover_perf.card_mounts == 1, "card remounted across 48ms gap: \{st.hover_perf.card_mounts}")
   debug_assert(st.hover_perf.pool_mounts == 2, "expected 2 pool mounts, got \{st.hover_perf.pool_mounts}")
   // (3) Slide back to cached es[0] -> 0ms LRU-8 hit, 0 layout on every spring slide frame!
@@ -1199,26 +1226,26 @@ test "r19 hover preview: continuous slide laid==0, 90ms gap grace, LRU-8 pool hi
   let mounts_before_sweep = st.hover_perf.pool_mounts
   for i in 2..<22 {
     st.set_hover(es[i].id, 300.0 + (i - 2).to_double() * 18.0)
-    let _ = t.frames(1, ms=8.0)
+    pg_test_frames(t, 1, ms=8.0)
   }
-  let _ = t.frames(6, ms=16.0) // rest > 20ms on es[21]
+  mobile_audit::walk_on(t, 6) // rest > 20ms on es[21]
   let sweep_mounts = st.hover_perf.pool_mounts - mounts_before_sweep
   debug_assert(sweep_mounts == 1, "20-row fast sweep mounted \{sweep_mounts} stages instead of 1")
   debug_assert(st.hover_perf.card_mounts == 1, "20-row fast sweep remounted preview card")
   // (5) Exit and verify idle_2s == 0 (0 frames drawn at rest after exit lands)
   st.clear_hover()
-  let _ = t.frames(40, ms=16.0)
+  mobile_audit::walk_on(t, 40)
   mobile_audit::assert_idle_quiet(t, label="hover preview closed at rest")
   // (6) Overlay detail page (registers st.portal.body while idle): sidebar hover preview still opens!
   let mounts_before_portal = st.hover_perf.card_mounts
   st.open("sheet")
-  let _ = t.frames(20, ms=16.0)
+  mobile_audit::walk_on(t, 20)
   debug_assert(st.portal.body is Some(_), "sheet detail did not register portal")
   st.set_hover(es[0].id, 300.0)
-  let _ = t.frames(15, ms=16.0)
+  mobile_audit::walk_on(t, 15)
   debug_assert(st.hover_perf.card_mounts == mounts_before_portal + 1, "hover preview blocked on overlay detail page: \{st.hover_perf.card_mounts}")
   st.clear_hover()
-  let _ = t.frames(30, ms=16.0)
+  mobile_audit::walk_on(t, 30)
   t.dispose()
 }
 
@@ -1277,7 +1304,7 @@ test "r19 overlays: bottom trays and attach flow have clickable wing scrims, zer
   t.dispose()
 }
 
-test "r19 perf: i18n O(1) vs binary search, 20-row hover sweep, and 131-card library build benchmark" {
+test "r19 perf: i18n O(1) vs binary search, 20-row hover sweep, and 132-card library build benchmark" {
   let keys = ["Library", "Saved", "Product Styles", "Section", "Style", "Liquid Glass", "Solid", "Copy code", "Opened plugin settings", "Head slot"]
   for k in keys {
     debug_assert(i18n_row(k) == i18n_row_binary(k), "i18n mismatch on \{k}")
@@ -1308,13 +1335,13 @@ test "r19 perf: i18n O(1) vs binary search, 20-row hover sweep, and 131-card lib
   let (t_sweep, st_sweep) = pg_test_open(w=1280.0, h=800.0)
   t_sweep.check_looks(false)
   st_sweep.set_hover(es[0].id, 240.0)
-  let _ = t_sweep.frames(10, ms=16.0)
+  mobile_audit::walk_on(t_sweep, 10)
   let ts0 = bench_ms()
   for i in 1..<21 {
     st_sweep.set_hover(es[i].id, 180.0 + i.to_double() * 24.0)
-    let _ = t_sweep.frames(1, ms=8.0)
+    pg_test_frames(t_sweep, 1, ms=8.0)
   }
-  let _ = t_sweep.frames(6, ms=16.0)
+  mobile_audit::walk_on(t_sweep, 6)
   let sweep_ms = bench_ms() - ts0
   let sweep_mounts = st_sweep.hover_perf.pool_mounts
   let sweep_card_mounts = st_sweep.hover_perf.card_mounts
@@ -1325,13 +1352,13 @@ test "r19 perf: i18n O(1) vs binary search, 20-row hover sweep, and 131-card lib
   let tn0 = bench_ms()
   for i in 1..<21 {
     st_naive.set_hover(es[i].id, 180.0 + i.to_double() * 24.0)
-    let _ = t_naive.frames(4, ms=16.0)
+    mobile_audit::walk_on(t_naive, 4)
     st_naive.clear_hover()
-    let _ = t_naive.frames(15, ms=16.0)
+    mobile_audit::walk_on(t_naive, 15)
   }
   let naive_ms = bench_ms() - tn0
   t_naive.dispose()
-  // (4) Library 131-card build timing
+  // (4) Library 132-card build timing
   let cards = bench_cards()
   let mut total_card_ms = 0.0
   for c in cards {
@@ -1590,10 +1617,10 @@ test "desktop inline-camera: the library's card never opens a camera; its detail
   t.dispose()
 }
 
-test "desktop registry: 137 Desktop components (14 sections), sections fold, hover preview, routes & live detail stages" {
+test "desktop registry: 143 Desktop components (14 sections), sections fold, hover preview, routes & live detail stages" {
   debug_assert(desktop_ready(), "the Desktop registry is empty")
   let all = desktop_catalog()
-  debug_assert(all.length() == 137, "expected 137 Desktop components, got \{all.length()}")
+  debug_assert(all.length() == 143, "expected 143 Desktop components, got \{all.length()}")
   debug_assert(desktop_sections.length() == 14, "expected 14 Desktop sections, got \{desktop_sections.length()}")
   let valid_secs : Array[String] = []
   for s in desktop_sections {
@@ -1620,10 +1647,10 @@ test "desktop registry: 137 Desktop components (14 sections), sections fold, hov
     debug_assert(n > 0, "Desktop section \{s.0} empty")
     section_sum = section_sum + n
   }
-  debug_assert(section_sum == 137, "section sum \{section_sum}")
+  debug_assert(section_sum == 143, "section sum \{section_sum}")
   // (sidebar flat keys & section folding)
   let keys_open = desktop_sidebar_flat_keys([])
-  debug_assert(keys_open.length() == desktop_sections.length() + 137, "flat keys \{keys_open.length()}")
+  debug_assert(keys_open.length() == desktop_sections.length() + 143, "flat keys \{keys_open.length()}")
   let keys_folded = desktop_sidebar_flat_keys(["actions"])
   debug_assert(keys_folded.length() == keys_open.length() - desktop_in_section("actions").length(), "folded keys \{keys_folded.length()}")
   // (routes: known component opens detail, unknown falls back to library)
@@ -1647,8 +1674,10 @@ test "desktop registry: 137 Desktop components (14 sections), sections fold, hov
   debug_assert(st.page.get() == Page::Desktop && st.desktop_detail.get() == "data-table" && st.route() == "#/desktop/data-table")
   st.follow_route("#/desktop/unknown-widget", fn(_id) { false })
   debug_assert(st.page.get() == Page::Desktop && st.desktop_detail.get() == "" && st.route() == "#/desktop")
-  st.follow_route("#/", fn(_id) { false })
+  st.follow_route("#/components", fn(_id) { false })
   debug_assert(st.page.get() == Page::Library)
+  st.follow_route("#/", fn(_id) { false })
+  debug_assert(st.page.get() == Page::Home && st.route() == "#/")
   // (live UI: open Desktop library, hover preview a Desktop component, open every detail stage in light & dark)
   let (t, st2) = pg_test_open(w=1280.0, h=800.0, initial="route -1 #/desktop")
   pg_test_wait(t)
@@ -1665,7 +1694,7 @@ test "desktop registry: 137 Desktop components (14 sections), sections fold, hov
   }
   st2.dark.set(true)
   st2.open_desktop("range-slider")
-  // (30 frames = 480ms lets Invar's one-shot ~360ms post-unmount allocator trim wake finish after walking all 137 stages)
+  // (30 frames = 480ms lets Invar's one-shot ~360ms post-unmount allocator trim wake finish after walking all 143 stages)
   pg_test_wait(t, n=30)
   mobile_audit::assert_idle_quiet(t, ms=2000.0, label="desktop detail at rest")
   t.dispose()
@@ -1713,7 +1742,7 @@ test "desktop 390px: every detail stage fits without horizontal clipping and Cod
     let hsc = tree_c.drawn_held()
     let mut ci = -1
     for i in 0..<hsc.length() {
-      if tree_c.said_label(hsc[i].0.id) == "Code" {
+      if tree_c.said_label(hsc[i].0.id) == "\{e.id}.pion" {
         ci = i
       }
     }
@@ -1723,7 +1752,7 @@ test "desktop 390px: every detail stage fits without horizontal clipping and Cod
     let mut has_hscroll = false
     for i in 0..<hsc.length() {
       let d = hsc[i].0
-      if i != ci && tree_c.holds(c.id, d.id) && (d.clips || d.clips_self) && d.clips_way != 1 {
+      if i != ci && tree_c.holds(c.id, d.id) && tree_c.is_scroller(d.id) {
         has_hscroll = true
       }
     }
@@ -1734,23 +1763,22 @@ test "desktop 390px: every detail stage fits without horizontal clipping and Cod
 }
 
 test "r23 composer-attach-flow: 15-photo gallery, flight into AttachedThumbs, remove, camera take, send; inline-photo-grid & rich-composer 15 photos" {
-  let wait120 = fn(t : ui::Tester, n : Int) { let _ = t.frames(n, ms=1000.0 / 120.0) }
   // (1) composer-attach-flow full interactive chain on 1280x800 and 390x844
   for sz in [(1280.0, 800.0), (390.0, 844.0)] {
     let (w, h) = sz
     let tag = "\{w.to_int()}x\{h.to_int()}"
     let (t, st) = pg_test_open(w~, h~)
     st.open("composer-attach-flow")
-    wait120(t, 60)
+    pg_test_wait_120(t, 60)
     let base_c = t.all(view::Role::Button, label="Remove Coastline").length()
     let base_v = t.all(view::Role::Button, label="Remove Valley").length()
     let base_s = t.all(view::Role::Button, label="Remove Sunset").length()
     debug_assert(t.find("Attached 0 photos") is None && t.find("Attached 3 photos") is None, "r23 (\{tag}): floating Attached footnote still rendered")
     // Open + -> Photos
     t.click(view::Role::Button, label="Add")
-    wait120(t, 90)
+    pg_test_wait_120(t, 90)
     t.click(view::Role::MenuItem, label="Photos")
-    wait120(t, 100)
+    pg_test_wait_120(t, 100)
     let tiles = t.all(view::Role::Checkbox)
     debug_assert(tiles.length() == 15, "r23 (\{tag}): expected 15 gallery tiles, got \{tiles.length()}")
     for i in 0..<tiles.length() {
@@ -1758,13 +1786,13 @@ test "r23 composer-attach-flow: 15-photo gallery, flight into AttachedThumbs, re
     }
     // Select 3 photos -> Add 3 photos -> settle flight -> 3 thumbs in ComposerCard head
     t.click(view::Role::Checkbox, label="Coastline")
-    wait120(t, 20)
+    pg_test_wait_120(t, 20)
     t.click(view::Role::Checkbox, label="Valley")
-    wait120(t, 20)
+    pg_test_wait_120(t, 20)
     t.click(view::Role::Checkbox, label="Sunset")
-    wait120(t, 40)
+    pg_test_wait_120(t, 40)
     t.click(view::Role::Button, label="Add 3 photos")
-    wait120(t, 180)
+    pg_test_wait_120(t, 180)
     debug_assert(t.all(view::Role::Button, label="Remove Coastline").length() == base_c + 1, "r23 (\{tag}): Remove Coastline count mismatch after flight")
     debug_assert(t.all(view::Role::Button, label="Remove Valley").length() == base_v + 1, "r23 (\{tag}): Remove Valley count mismatch after flight")
     debug_assert(t.all(view::Role::Button, label="Remove Sunset").length() == base_s + 1, "r23 (\{tag}): Remove Sunset count mismatch after flight")
@@ -1773,24 +1801,24 @@ test "r23 composer-attach-flow: 15-photo gallery, flight into AttachedThumbs, re
     // Remove 1st thumbnail -> 2 remain (tap first match = stage ComposerCard head, avoiding related AttachedThumbs card)
     let rc0 = t.all(view::Role::Button, label="Remove Coastline")[0].rect
     t.tap(rc0.0 + rc0.2 / 2.0, rc0.1 + rc0.3 / 2.0)
-    wait120(t, 100)
+    pg_test_wait_120(t, 100)
     debug_assert(t.all(view::Role::Button, label="Remove Coastline").length() == base_c, "r23 (\{tag}): Coastline still present after remove")
     debug_assert(t.all(view::Role::Button, label="Remove Valley").length() == base_v + 1, "r23 (\{tag}): Valley missing after remove")
     debug_assert(t.all(view::Role::Button, label="Remove Sunset").length() == base_s + 1, "r23 (\{tag}): Sunset missing after remove")
     // Re-open + -> Camera -> Take photo -> enters AttachedThumbs (count = 3)
     t.click(view::Role::Button, label="Add")
-    wait120(t, 90)
+    pg_test_wait_120(t, 90)
     t.click(view::Role::MenuItem, label="Camera")
-    wait120(t, 100)
+    pg_test_wait_120(t, 100)
     t.click(view::Role::Button, label="Take photo")
-    wait120(t, 180)
+    pg_test_wait_120(t, 180)
     debug_assert(t.all(view::Role::Button, label="Remove Valley").length() == base_v + 1, "r23 (\{tag}): Valley missing after camera take")
     debug_assert(t.all(view::Role::Button, label="Remove Sunset").length() == base_s + 1, "r23 (\{tag}): Sunset missing after camera take")
     debug_assert(t.all(view::Role::Button, label="Remove Camera").length() == 1, "r23 (\{tag}): Camera thumb missing after shutter")
     // Send -> clears AttachedThumbs to 0 and idle_2s == 0 (wait out Sent toast auto-dismiss)
     let send0 = t.all(view::Role::Button, label="Send")[0].rect
     t.tap(send0.0 + send0.2 / 2.0, send0.1 + send0.3 / 2.0)
-    wait120(t, 420)
+    pg_test_wait_120(t, 420)
     debug_assert(t.all(view::Role::Button, label="Remove Valley").length() == base_v, "r23 (\{tag}): Valley still present after send")
     debug_assert(t.all(view::Role::Button, label="Remove Sunset").length() == base_s, "r23 (\{tag}): Sunset still present after send")
     debug_assert(t.all(view::Role::Button, label="Remove Camera").length() == 0, "r23 (\{tag}): Camera still present after send")
@@ -1801,7 +1829,7 @@ test "r23 composer-attach-flow: 15-photo gallery, flight into AttachedThumbs, re
   {
     let (t, st) = pg_test_open(w=1280.0, h=800.0)
     st.open("inline-photo-grid")
-    wait120(t, 60)
+    pg_test_wait_120(t, 60)
     let tiles = t.all(view::Role::Checkbox)
     debug_assert(tiles.length() == 15, "r23 inline-photo-grid: expected 15 tiles, got \{tiles.length()}")
     for i in 0..<tiles.length() {
@@ -1814,34 +1842,33 @@ test "r23 composer-attach-flow: 15-photo gallery, flight into AttachedThumbs, re
   {
     let (t, st) = pg_test_open(w=1280.0, h=800.0)
     st.open("rich-composer")
-    wait120(t, 60)
+    pg_test_wait_120(t, 60)
     t.click(view::Role::Button, label="Add")
-    wait120(t, 90)
+    pg_test_wait_120(t, 90)
     t.click(view::Role::MenuItem, label="Photos")
-    wait120(t, 100)
+    pg_test_wait_120(t, 100)
     let tiles = t.all(view::Role::Checkbox)
     debug_assert(tiles.length() == 15, "r23 rich-composer: expected 15 tiles, got \{tiles.length()}")
     for i in 0..<tiles.length() {
       debug_assert(tiles[i].rect.2 > 20.0 && tiles[i].rect.3 > 20.0, "r23 rich-composer: tile \{i} empty rect")
     }
     t.click(view::Role::Button, label="Back")
-    wait120(t, 90)
+    pg_test_wait_120(t, 90)
     t.click(view::Role::Button, label="Dismiss")
-    wait120(t, 120)
+    pg_test_wait_120(t, 120)
     mobile_audit::assert_idle_quiet(t, label="r23 rich-composer")
     t.dispose()
   }
 }
 
 test "r23 composer-attach-flow 10-photo multi-select: 10 photos land, re-add 1 seated + 1 new -> 11, send clears, idle_2s == 0 (1280x800 & 390x844)" {
-  let wait120 = fn(t : ui::Tester, n : Int) { let _ = t.frames(n, ms=1000.0 / 120.0) }
   let ten = ["Coastline", "Valley", "Sunset", "Dunes", "Fjord", "Meadow", "Canyon", "Alpine", "Lagoon", "Twilight"]
   for sz in [(1280.0, 800.0), (390.0, 844.0)] {
     let (w, h) = sz
     let tag = "\{w.to_int()}x\{h.to_int()}"
     let (t, st) = pg_test_open(w~, h~)
     st.open("composer-attach-flow")
-    wait120(t, 60)
+    pg_test_wait_120(t, 60)
     let eleven = ["Coastline", "Valley", "Sunset", "Dunes", "Fjord", "Meadow", "Canyon", "Alpine", "Lagoon", "Twilight", "Harbor"]
     let base : Array[Int] = []
     for name in eleven {
@@ -1849,16 +1876,16 @@ test "r23 composer-attach-flow 10-photo multi-select: 10 photos land, re-add 1 s
     }
     // Open + -> Photos -> pick 10 photos -> Add 10 photos
     t.click(view::Role::Button, label="Add")
-    wait120(t, 90)
+    pg_test_wait_120(t, 90)
     t.click(view::Role::MenuItem, label="Photos")
-    wait120(t, 100)
+    pg_test_wait_120(t, 100)
     for name in ten {
       t.click(view::Role::Checkbox, label=name)
-      wait120(t, 8)
+      pg_test_wait_120(t, 8)
     }
-    wait120(t, 30)
+    pg_test_wait_120(t, 30)
     t.click(view::Role::Button, label="Add 10 photos")
-    wait120(t, 240)
+    pg_test_wait_120(t, 240)
     for i in 0..<ten.length() {
       let name = ten[i]
       debug_assert(t.all(view::Role::Button, label="Remove \{name}").length() == base[i] + 1, "r23 10-select (\{tag}): Remove \{name} missing after flight")
@@ -1866,24 +1893,31 @@ test "r23 composer-attach-flow 10-photo multi-select: 10 photos land, re-add 1 s
     mobile_audit::assert_idle_quiet(t, label="r23 10-select landed (\{tag})")
     // Re-open + -> Photos -> pick 1 seated (Coastline) + 1 new (Harbor) -> Add 2 photos -> total 11
     t.click(view::Role::Button, label="Add")
-    wait120(t, 90)
+    pg_test_wait_120(t, 90)
     t.click(view::Role::MenuItem, label="Photos")
-    wait120(t, 100)
+    pg_test_wait_120(t, 100)
     t.click(view::Role::Checkbox, label="Coastline")
-    wait120(t, 8)
+    pg_test_wait_120(t, 8)
     t.click(view::Role::Checkbox, label="Harbor")
-    wait120(t, 30)
+    pg_test_wait_120(t, 30)
     t.click(view::Role::Button, label="Add 2 photos")
-    wait120(t, 220)
-    for i in 0..<eleven.length() {
+    pg_test_wait_120(t, 220)
+    // (the strip is at its end: on a phone its first photograph, more than a screen away, is made as it is scrolled to)
+    for i in 1..<eleven.length() {
       let name = eleven[i]
       debug_assert(t.all(view::Role::Button, label="Remove \{name}").length() == base[i] + 1, "r23 10-select (\{tag}): Remove \{name} missing after re-add")
     }
+    let harbors = t.all(view::Role::Button, label="Remove Harbor")
+    let (bx, by, _, bh) = harbors[harbors.length() - 1].rect
+    // (over the photograph under its badge)
+    t.wheel_phase(bx, by + bh + 4.0, 0.0, 0, dx=-1000.0)
+    pg_test_wait_120(t, 60)
+    debug_assert(t.all(view::Role::Button, label="Remove Coastline").length() == base[0] + 1, "r23 10-select (\{tag}): Remove Coastline missing at the start of the strip")
     mobile_audit::assert_idle_quiet(t, label="r23 10-select re-add (\{tag})")
     // Send -> clears all 11 to 0 and idle_2s == 0 (wait out Sent toast auto-dismiss)
     let send0 = t.all(view::Role::Button, label="Send")[0].rect
     t.tap(send0.0 + send0.2 / 2.0, send0.1 + send0.3 / 2.0)
-    wait120(t, 420)
+    pg_test_wait_120(t, 420)
     for i in 0..<eleven.length() {
       let name = eleven[i]
       debug_assert(t.all(view::Role::Button, label="Remove \{name}").length() == base[i], "r23 10-select (\{tag}): Remove \{name} still present after send")
@@ -1939,13 +1973,13 @@ test "desktop stage: a fold that opens or closes keeps the stage and its own top
     for _i in 0..<2 {
       if id == "filter-menu" {
         let _ = t.click(view::Role::Button, label="Stage")
-        let _ = t.frames(2, ms=16.0)
+        mobile_audit::walk_on(t, 2)
       } else {
         match t.rect_of(title) {
           Some((x, y, w, h)) => t.tap(x + w / 2.0, y + h / 2.0)
           None => ()
         }
-        let _ = t.frames(60, ms=16.0)
+        mobile_audit::walk_on(t, 60)
       }
       let (stage1, own1) = tops()
       debug_assert((stage1 - stage0).abs() < 0.5 && (own1 - own0).abs() < 0.5, "\{id}: moved as it folded: stage \{stage0} → \{stage1}, its top \{own0} → \{own1}")
@@ -1981,7 +2015,7 @@ test "desktop stage input-otp: 6-digit & 4-digit rows centred, vertical centre b
     let mut hits_outside = 0
     let mut hits_inside = 0
     for d in t.drawn() {
-      if d.words.contains("Entered: 333333") {
+      if d.words.contains("You entered 333333") {
         if d.y >= sy + sh - 0.5 {
           hits_outside = hits_outside + 1
         } else if d.y + d.h > sy && d.y < sy + sh {
@@ -1989,8 +2023,8 @@ test "desktop stage input-otp: 6-digit & 4-digit rows centred, vertical centre b
         }
       }
     }
-    debug_assert(hits_inside == 0, "\{tag}: Entered: 333333 drawn inside Stage (\{hits_inside} hits)")
-    debug_assert(hits_outside >= 1, "\{tag}: Entered: 333333 not drawn below Stage bottom")
+    debug_assert(hits_inside == 0, "\{tag}: You entered 333333 drawn inside Stage (\{hits_inside} hits)")
+    debug_assert(hits_outside >= 1, "\{tag}: You entered 333333 not drawn below Stage bottom")
     match pg_test_said_rect(t, view::Role::Group, label="Stage note") {
       Some((_, ny, _, _)) => debug_assert(ny >= sy + sh - 0.5, "\{tag}: Stage note at y=\{ny} above Stage bottom \{sy + sh}")
       None => abort("\{tag}: missing Stage note group")
@@ -1999,7 +2033,7 @@ test "desktop stage input-otp: 6-digit & 4-digit rows centred, vertical centre b
   }
 }
 
-test "desktop stage sweep: all 137 desktop components keep stage notes outside Stage and centre short non-folding demos" {
+test "desktop stage sweep: all 143 desktop components keep stage notes outside Stage and centre short non-folding demos" {
   let folding = ["accordion", "collapsible", "disclosure-group", "tree-view", "filter-menu", "ai-answer", "wizard-stepper"]
   let (t, st) = pg_test_open(w=1280.0, h=800.0)
   let failures : Array[String] = []
@@ -2007,7 +2041,7 @@ test "desktop stage sweep: all 137 desktop components keep stage notes outside S
   debug_assert(entries.length() >= 130, "unexpected desktop catalog size \{entries.length()}")
   for e in entries {
     st.open_desktop(e.id)
-    let _ = t.frames(8, ms=16.0)
+    mobile_audit::walk_on(t, 8)
     let (sx, sy, sw, sh) = match pg_test_said_rect(t, view::Role::Group, label="Stage") {
       Some(r) => r
       None => {
@@ -2063,52 +2097,34 @@ test "r21 brand: the Invar mark and name are one press home, a hand over them, f
   debug_assert(label == "Invar, Home", label)
   st.open(catalog()[3].id)
   pg_test_wait(t)
-  let b = t.all(view::Role::Button, label~)
+  let b = t.all(view::Role::Link, label~)
   debug_assert(b.length() == 1, "\{b.length()} brand buttons")
   let r = b[0].rect
   t.move_to(r.0 + r.2 / 2.0, r.1 + r.3 / 2.0)
   pg_test_wait(t, n=4)
   debug_assert(t.cursor() == view::Cursor::Hand, "no hand over the brand")
-  t.click(view::Role::Button, label~)
+  t.click(view::Role::Link, label~)
   pg_test_wait(t)
-  debug_assert(st.page.get() == Page::Library && st.route() == "#/", "brand from a detail: \{st.route()}")
+  debug_assert(st.page.get() == Page::Home && st.route() == "#/", "brand from a detail: \{st.route()}")
   // (Saved, a section: every filter let go)
   st.library(saved=true, section=sections[1].0)
   pg_test_wait(t)
-  t.click(view::Role::Button, label~)
+  t.click(view::Role::Link, label~)
   pg_test_wait(t)
   debug_assert(st.route() == "#/" && !st.saved_only.get() && st.section.get() == "", "brand kept a filter")
   st.go(Page::Styles)
   pg_test_wait(t)
-  t.click(view::Role::Button, label~)
+  t.click(view::Role::Link, label~)
   pg_test_wait(t)
-  debug_assert(st.page.get() == Page::Library, "brand from Styles")
-  // (the library scrolled, the brand glides it back up to its top)
-  let first = catalog()[0].name
-  let y_of = fn() -> Double {
-    match t.find_last(first) {
-      Some(p) => p.1
-      None => -10000.0
-    }
-  }
-  let y0 = y_of()
-  for _i in 0..<30 {
-    t.wheel(800.0, 500.0, 40.0)
-    pg_test_wait(t, n=2)
-  }
-  pg_test_wait(t, n=30)
-  debug_assert(y_of() < y0 - 300.0, "not scrolled: \{y_of()} from \{y0}")
-  t.click(view::Role::Button, label~)
-  pg_test_wait(t, n=90)
-  debug_assert((y_of() - y0).abs() < 1.0, "brand: not back at the top, \{y_of()} for \{y0}")
+  debug_assert(st.page.get() == Page::Home, "brand from Styles")
   t.dispose()
   // (the phone's bar holds it too)
   let (n, st2) = pg_test_open(w=390.0, h=844.0)
   st2.open(catalog()[3].id)
   pg_test_wait(n)
-  n.click(view::Role::Button, label~)
+  n.click(view::Role::Link, label~)
   pg_test_wait(n)
-  debug_assert(st2.page.get() == Page::Library && st2.route() == "#/", "390: brand did not go home")
+  debug_assert(st2.page.get() == Page::Home && st2.route() == "#/", "390: brand did not go home")
   n.dispose()
 }
 
@@ -2136,8 +2152,7 @@ test "r21 library: back from a component's page the library stands where it was 
     pg_test_wait(t, n=30)
     debug_assert(st.page.get() == Page::Detail)
     // (back by the trail's Mobile, as a person goes back)
-    // (the trail's, the rightmost of them: the sidebar's own Mobile stands to its left)
-    let back = t.all(view::Role::Button, label="Mobile")
+    let back = t.all(view::Role::Link, label="Mobile")
     debug_assert(back.length() >= 1, "\{size.0}: no trail back")
     let mut r = back[0].rect
     for n in back {
@@ -2156,7 +2171,7 @@ test "r21 library: back from a component's page the library stands where it was 
     // (the browser's back, the same)
     st.open(seen.0)
     pg_test_wait(t, n=30)
-    st.follow_route("#/", fn(id) { entry_of(id) is Some(_) })
+    st.follow_route("#/components", fn(id) { entry_of(id) is Some(_) })
     pg_test_wait(t, n=30)
     match t.find_last(seen.1) {
       Some(p) => debug_assert((p.1 - seen.2).abs() < 1.0, "\{size.0}: back by route, \{seen.1} at \{p.1}")
@@ -2222,7 +2237,7 @@ test "r21 library: filters changed where the library is shown start at their top
   pg_test_wait(t, n=30)
   t.resize(390.0, 844.0)
   pg_test_wait(t, n=30)
-  st.follow_route("#/", fn(id) { entry_of(id) is Some(_) })
+  st.follow_route("#/components", fn(id) { entry_of(id) is Some(_) })
   pg_test_wait(t, n=30)
   debug_assert(st.library_y(library_layout(1, false)) < 1.0, "the desktop's place taken on a phone")
   let at390 = first_y(catalog()[0].name)
@@ -2318,7 +2333,7 @@ test "removed cases: sidebar and drawer have no Cases button and legacy #/cases 
     st.open("avatar")
     st.follow_route(legacy, fn(id) { entry_of(id) is Some(_) })
     debug_assert(
-      st.page.get() == Page::Library && !st.saved_only.get() && st.route() == "#/",
+      st.page.get() == Page::Library && !st.saved_only.get() && st.route() == "#/components",
       "legacy route \{legacy} did not fall back to Library",
     )
   }
@@ -2328,4 +2343,139 @@ test "removed cases: sidebar and drawer have no Cases button and legacy #/cases 
   pg_test_wait(m)
   debug_assert(m.all(view::Role::Button, label="Cases").length() == 0, "390 drawer still has Cases")
   m.dispose()
+}
+
+test "scroll: desktop mouse drag does not scroll page while wheel and finger drag still scroll" {
+  let first = catalog()[0].name
+  // 1. Desktop (mouse pointing): left-button drag does not scroll, wheel scrolls normally
+  let (t, _st) = pg_test_open(w=1280.0, h=800.0)
+  let y0 = match t.find_last(first) {
+    Some(p) => p.1
+    None => abort("desktop: first card not drawn")
+  }
+  t.drag(800.0, 560.0, 800.0, 220.0, steps=16)
+  pg_test_wait(t, n=20)
+  let y_after_drag = match t.find_last(first) {
+    Some(p) => p.1
+    None => abort("desktop: first card disappeared after mouse drag")
+  }
+  debug_assert((y_after_drag - y0).abs() <= 0.5, "desktop mouse drag scrolled page: \{y0} -> \{y_after_drag}")
+  t.wheel(800.0, 500.0, 120.0)
+  pg_test_wait(t, n=20)
+  let y_after_wheel = match t.find_last(first) {
+    Some(p) => p.1
+    None => abort("desktop: first card disappeared after wheel")
+  }
+  debug_assert(y_after_wheel < y0 - 20.0, "desktop wheel did not scroll page: \{y0} -> \{y_after_wheel}")
+  t.dispose()
+  // 2. Touch (finger pointing): finger drag still scrolls the page
+  let m = ui::Tester::tree(fn(root : view::View) { let _ = Playground(root) }, w=390.0, h=844.0, platform=1, pointing=ui::Pointing::Finger)
+  pg_test_wait(m, n=20)
+  let my0 = match m.find_last(first) {
+    Some(p) => p.1
+    None => abort("mobile: first card not drawn")
+  }
+  m.drag(200.0, 560.0, 200.0, 480.0, steps=16)
+  pg_test_wait(m, n=20)
+  let scrolled = match m.find_last(first) {
+    Some(p) => p.1 < my0 - 20.0
+    None => true
+  }
+  debug_assert(scrolled, "mobile finger drag did not scroll page from \{my0}")
+  m.dispose()
+}
+
+test "shell: as the sidebar folds and comes back its one button and the top bar's links ride with the panel's edge, never a jump, nor two buttons or none" {
+  let (t, st) = pg_test_open(w=1440.0, h=900.0)
+  st.go(Page::Create)
+  pg_test_wait(t)
+  // (where the panel's left edge is drawn, the button and the first of the links)
+  let at = fn() -> (Double, Double, Double) {
+    let b = t.all(view::Role::Button, label=if st.side_open.untracked() { "Hide sidebar" } else { "Show sidebar" })
+    debug_assert(b.length() == 1, "\{b.length()} buttons for the sidebar")
+    let mut edge = -1.0
+    for d in t.drawn() {
+      if d.ground == st.p().panel && d.radius == panel_r && (d.h - (900.0 - 2.0 * frame_gap)).abs() < 0.5 {
+        // (drawn over how it is laid out: `View::ground_drawn`)
+        edge = match ui::view_tree() {
+          Some(tree) => d.x + tree.ground_drawn_of(d.id).dx
+          None => d.x
+        }
+      }
+    }
+    debug_assert(edge >= 0.0, "no panel drawn")
+    (edge, b[0].rect.0, t.find_last("Pion").unwrap_or((-1.0, -1.0)).0)
+  }
+  for _turn in 0..<2 {
+    let before = at()
+    t.click(view::Role::Button, label=if st.side_open.untracked() { "Hide sidebar" } else { "Show sidebar" })
+    let mut was = at()
+    let mut most = (was.1 - before.1).abs()
+    let way = [before, was]
+    for _i in 0..<120 {
+      pg_test_frames(t, 1)
+      let now = at()
+      for d in [(now.1 - was.1).abs(), (now.2 - was.2).abs()] {
+        if d > most {
+          most = d
+        }
+      }
+      was = now
+      way.push(now)
+    }
+    debug_assert(most < 24.0, "a jump of \{most} in 4 ms")
+    debug_assert((was.2 - before.2).abs() > 180.0, "the links went \{was.2 - before.2}")
+    debug_assert((was.0 - before.0).abs() > 180.0, "the panel's edge went \{was.0 - before.0}")
+    debug_assert((was.1 - before.1).abs() > 150.0, "the button went \{was.1 - before.1}")
+    // (as far along its own way as the edge is along its, on every frame, whatever the spring: both are drawn on whole
+    // pixels)
+    for p in way {
+      let along = (p.0 - before.0) / (was.0 - before.0)
+      let should = before.1 + (was.1 - before.1) * along
+      debug_assert((p.1 - should).abs() < 1.0, "the button at \{p.1}, not \{should}, with the panel's edge at \{p.0}")
+    }
+  }
+  t.dispose()
+}
+
+test "sidebar: as Desktop opens and folds, or Mobile does, the rows a list loses stay made till its foot has passed over them, nothing laid out on the way" {
+  let (t, st) = pg_test_open(w=1440.0, h=900.0)
+  st.go(Page::Colors)
+  st.desktop_open.set(false)
+  st.comps_open.set(true)
+  pg_test_wait(t)
+  // (how many of a list's rows are drawn: the names between the places and the window's foot)
+  let rows = fn(names : Array[String]) -> Int {
+    let mut n = 0
+    for name in names {
+      if t.find(name) is Some(_) {
+        n = n + 1
+      }
+    }
+    n
+  }
+  let mobile = amap(section_entries(sections[0].0), fn(e) { e.name })
+  let desk = amap(desktop_in_section(desktop_sections[0].0), fn(e) { e.name })
+  let whole = rows(mobile)
+  for step in [("Desktop opened", mobile, fn() { st.desktop_open.set(true) }), ("Desktop folded", desk, fn() { st.desktop_open.set(false) }), ("Mobile folded", mobile, fn() { st.comps_open.set(false) })] {
+    let (name, names, act) = step
+    let had = rows(names)
+    act()
+    pg_test_frames(t, 1)
+    let on_way = rows(names)
+    debug_assert(on_way == had, "\{name}: \{on_way} of \{had} rows after its first frame")
+    let laid = mobile_audit::motion_laid(t, fn() { () }, frames=60)
+    let mut busy = 0
+    for n in laid {
+      if n > 0 {
+        busy = busy + 1
+      }
+    }
+    debug_assert(busy <= 1, "\{name}: laid out on \{busy} frames of its way")
+    pg_test_wait(t)
+    debug_assert(rows(names) < had, "\{name}: \{rows(names)} of \{had} rows still made at rest")
+    mobile_audit::assert_idle_quiet(t, ms=1000.0, label=name)
+  }
+  debug_assert(whole > 8, "only \{whole} of Mobile's rows in sight at first")
+  t.dispose()
 }

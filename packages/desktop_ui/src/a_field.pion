@@ -51,21 +51,22 @@ fn field_state_provide(v : view::View, invalid~ : () -> Bool, disabled~ : () -> 
   st
 }
 
-///| The controls put in a field's `suffix`, as each says itself (`field_end_tell`): its node and how tall it is laid out.
-///| All of them, not only the last to say so: one that comes and goes, or is made again before another, leaves the rest
-///| known.
-let field_end_ctx : ui_context::Context[Option[signals::Signal[Array[(view::NodeId, Double)]]]] = ui_context::Context::new(fn() { None })
+///| The controls put in a field's `suffix`, as each says itself (`field_end_tell`): its node and how tall it stands
+///| (followed). All of them, not only the last to say so: one that comes and goes, or is made again before another, leaves
+///| the rest known.
+let field_end_ctx : ui_context::Context[Option[signals::Signal[Array[(view::NodeId, () -> Double)]]]] = ui_context::Context::new(fn() { None })
 
-///| `v`, a control `h` tall, says it is there to the field whose end it is put in (`Input`'s `suffix`), which then lets it
-///| out to its own room (`FieldSize::control_in`) in place of the words' pad. Nothing where `v` stands in no field.
-fn field_end_tell(v : view::View, h : Double) -> Unit {
+///| `v`, a control's target, `h` tall as it is seen (followed: by its step and the suite's density), says it is there to
+///| the field whose end it is put in (`Input`'s `suffix`), which then lets it out to its own room (`field_control_in`) in
+///| place of the words' pad. Nothing where `v` stands in no field.
+fn field_end_tell(v : view::View, h : () -> Double) -> Unit {
   match field_end_ctx.untracked(v) {
     Some(held) => {
       // (what the control itself holds is in no field's end)
       field_end_ctx.provide_is(v, None)
       let id = v.id()
       let others = fn() {
-        let out : Array[(view::NodeId, Double)] = []
+        let out : Array[(view::NodeId, () -> Double)] = []
         for c in held.untracked() {
           if c.0 != id {
             out.push(c)
@@ -82,18 +83,28 @@ fn field_end_tell(v : view::View, h : Double) -> Unit {
   }
 }
 
-///| How far the row `r` of a field of `size` stands in from its end (followed): the words' pad, or `control_in` where a
-///| control that said so ends it.
-fn field_end_pad(r : view::View, size : desktop_tokens::FieldSize) -> () -> Double {
-  let held : signals::Signal[Array[(view::NodeId, Double)]] = signals::signal([])
+///| How far in from the end of a field measured `m` a control `h` tall stands that is put there from outside (`Input`'s
+///| `suffix`): as far as it stands from the field's top and foot, never further than the words' own pad. So its wash runs
+///| even with the field's corner, and the middle of its glyph is half the field's height in, on one line with the eye, the
+///| clock, the steps and the chevrons of the fields over and under it. Kept in by the words' pad it would leave the clear
+///| room of its own box as well, and the field would look lopsided.
+fn field_control_in(m : desktop_tokens::ControlMetrics, h : Double) -> Double {
+  let round = (m.h - h) / 2.0
+  if round < 0.0 { 0.0 } else if round > m.pad { m.pad } else { round }
+}
+
+///| How far the row `r` of a field stands in from its end by its measures (followed, for `control_laid`'s `sides`): the
+///| words' pad, or `field_control_in` where a control that said so ends it. Call before `r` holds anything.
+fn field_end_pad(r : view::View) -> (desktop_tokens::ControlMetrics) -> Double {
+  let held : signals::Signal[Array[(view::NodeId, () -> Double)]] = signals::signal_ref([])
   field_end_ctx.provide_is(r, Some(held))
-  fn() {
+  fn(m : desktop_tokens::ControlMetrics) -> Double {
     for c in held.get() {
       if field_ends_with(r, c.0) {
-        return size.control_in(c.1)
+        return field_control_in(m, (c.1)())
       }
     }
-    size.pad()
+    m.pad
   }
 }
 
@@ -126,18 +137,21 @@ fn field_disabled_here(v : view::View, own : () -> Bool) -> () -> Bool {
 ///| `v` drawn as a field's box (see the file's head): `focused` (followed) whether the keys are in what it holds,
 ///| `invalid` whether what it holds is said wrong, `disabled` whether it takes nothing (the pointer turns nothing then),
 ///| each of the two its field's say too (`field_state_ctx`),
-///| `radius` its corners (`field_r`, moved along the ladder by the suite's style, unless said), `hover` whether the
+///| `radius` its corners (`FieldAt` its step, moved along the ladder by the suite's style, unless said), `hover` whether the
 ///| pointer over it shows (off where what holds it shows its own: an OTP cell in its row), `drawn_by` (followed) its
 ///| ground drawn off its box without laying it out (a token field growing to a new line). What it holds is told it stands
-///| on a field. Call before `v` holds anything.
+///| on a field. `valid` (followed), where given, whether what it holds is said right: its edge turns the positive colour,
+///| `valid_after` ms after it is said (one box after another along a code). Call before `v` holds anything.
 pub fn field_frame(
   v : view::View,
   focused~ : () -> Bool,
   invalid~ : () -> Bool = fn() { false },
   disabled~ : () -> Bool = fn() { false },
-  radius~ : SurfaceRadius = SurfaceRadius::R(desktop_tokens::field_r),
+  radius~ : SurfaceRadius = SurfaceRadius::FieldAt(desktop_tokens::ControlStep::M),
   hover~ : Bool = true,
   drawn_by? : () -> view::GroundShape,
+  valid? : () -> Bool,
+  valid_after~ : Double = 0.0,
 ) -> view::View {
   let _ = surface(v, SurfaceKind::Field, radius~, drawn_by?=drawn_by)
   let invalid = field_invalid_here(v, invalid)
@@ -155,13 +169,23 @@ pub fn field_frame(
   })
   let wrong = desktop_tokens::way_on(v, invalid, spec=desktop_tokens::Motion::Small.enter(), back=desktop_tokens::Motion::Small.exit(), tint_by=fn() {
     let th = desktop_tokens::theme(v)
-    desktop_tokens::turn_tint(fill(), desktop_tokens::field_edge_focus(th), th.danger)
+    desktop_tokens::turn_tint(fill(), desktop_tokens::field_edge_focus(th), th.danger_mark)
   })
+  let right = match valid {
+    Some(f) => Some(desktop_tokens::way_on(v, f, spec=desktop_tokens::field_right(valid_after), back=desktop_tokens::Motion::Small.exit(), tint_by=fn() {
+      let th = desktop_tokens::theme(v)
+      desktop_tokens::turn_tint(fill(), desktop_tokens::field_edge(th), th.positive_mark)
+    }))
+    None => None
+  }
   // (let go of with the box: no way it set going asks for a frame after)
   let _ = v.owns(fn() {
     over.stop()
     keys.stop()
     wrong.stop()
+    if right is Some(r) {
+      r.stop()
+    }
   })
   let _ = v.edge(view::Live::By(fn() {
     let th = desktop_tokens::theme(v)
@@ -172,7 +196,11 @@ pub fn field_frame(
     // (the line's width the same at rest and with the keys, but for an accent focus's, grown inside the box)
     let w0 = desktop_tokens::field_line_w(th)
     let w = w0 + (desktop_tokens::field_focus_line_w(th) - w0) * k
-    (w, desktop_tokens::lerp_color(lit, th.danger, e))
+    let said = match right {
+      Some(r) => desktop_tokens::lerp_color(lit, th.positive_mark, r.shown(v))
+      None => lit
+    }
+    (w, desktop_tokens::lerp_color(said, th.danger_mark, e))
   }))
   v
 }
@@ -184,7 +212,7 @@ pub fn FieldFrame(
   focused~ : () -> Bool,
   invalid~ : () -> Bool = fn() { false },
   disabled~ : () -> Bool = fn() { false },
-  radius~ : SurfaceRadius = SurfaceRadius::R(desktop_tokens::field_r),
+  radius~ : SurfaceRadius = SurfaceRadius::FieldAt(desktop_tokens::ControlStep::M),
   hover~ : Bool = true,
   children~ : (view::View) -> Unit,
 ) -> view::View {

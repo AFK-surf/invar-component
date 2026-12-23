@@ -65,30 +65,31 @@ pub fn combobox_toggle(chosen : Array[String], v : String) -> Array[String] {
 
 ///| The search line at the card's top: a glyph and `field`'s words (Body, `ink3` placeholder, accent caret), the glyph
 ///| over the options' ticks and the words over their words, as the command palette's; under it a rule from one side of
-///| the card to the other. The node that takes the keys held in `held`.
-fn combobox_search(card : view::View, field : ui::Field, placeholder : String, held : signals::Ref[Option[view::View]]) -> Unit {
+///| the card to the other.
+fn combobox_search(card : view::View, field : ui::Field, placeholder : () -> String) -> Unit {
   let _ = card.box(fn(line : view::View) -> Unit {
     let _ = line
     .row(view::Live::Is(true))
-    .height(view::Live::Is(Some(desktop_tokens::combobox_search_h)))
+    .height(row_h(line, desktop_tokens::combobox_search_h))
     .padding(view::Live::Is((desktop_tokens::dropdown_pad + desktop_tokens::dropdown_row_pad, 0.0, desktop_tokens::dropdown_pad + desktop_tokens::dropdown_row_pad, 0.0)))
     .gap(view::Live::Is(desktop_tokens::dropdown_tick_gap))
     .lines_up(view::Live::Is(Some(view::Along::Middle)))
     let _ = Glyph(line, name="search", size=desktop_tokens::combobox_search_glyph, ink_by=input_glyph_ink(line, fn() { field.focused() }))
+    let _ = line.words_face(view::Live::By(fn() { Some(desktop_tokens::theme(line).face_of(desktop_tokens::TextStyle::Body)) }))
     let f = ui::field(
       line,
       field,
-      placeholder~,
-      size_by=fn() { desktop_tokens::style_size_of(line, desktop_tokens::TextStyle::Body) },
-      line_by=fn() { desktop_tokens::style_line_of(line, desktop_tokens::TextStyle::Body) },
+      placeholder_by=placeholder,
+      size_by=fn() { desktop_tokens::field_size_of(line, desktop_tokens::TextStyle::Body) },
+      line_by=fn() { desktop_tokens::field_line_of(line, desktop_tokens::TextStyle::Body) },
+      weight_by=fn() { desktop_tokens::field_weight_of(line) },
       colors_by=fn() {
         let th = desktop_tokens::theme(line)
         (ink_of(th, Ink::Primary), ink_of(th, Ink::Tertiary), ink_of(th, Ink::Accent))
       },
-      label=placeholder,
+      label_by=placeholder,
     )
     let _ = gives_way(f).focusable(view::Live::Is(true), keys=0).cursor(view::Live::Is(Some(view::Cursor::IBeam)))
-    held.v = Some(f)
   })
   // (from side to side: the card stands nothing in from its sides, its rows stand in by their own margin)
   let _ = Separator(card, above=desktop_tokens::dropdown_pad, below=desktop_tokens::dropdown_pad)
@@ -101,14 +102,14 @@ fn combobox_search(card : view::View, field : ui::Field, placeholder : String, h
 #render_thread
 pub fn Combobox(
   parent : view::View,
-  label~ : String,
+  label~ : () -> String,
   options~ : () -> Array[SelectOption],
   value~ : () -> Array[String],
   on_change~ : (Array[String]) -> Unit,
   multiple~ : Bool = false,
-  placeholder~ : String = "Select…",
-  search~ : String = "Search…",
-  empty~ : String = "No results",
+  placeholder~ : () -> String = fn() { words_here(parent).common.select_hint },
+  search~ : () -> String = fn() { words_here(parent).common.search_hint },
+  empty~ : () -> String = fn() { words_here(parent).common.no_results },
   icon~ : String = "",
   disabled~ : () -> Bool = fn() { false },
   open? : signals::Signal[Bool],
@@ -122,16 +123,19 @@ pub fn Combobox(
   let field = query.unwrap_or(ui::Field::new())
   let active : signals::Signal[Int] = signals::signal(-1)
   let sc = view::Scroll::list()
-  let held_field : signals::Ref[Option[view::View]] = ui::ref_new(None)
-  let shown_text = fn() { combobox_said(options(), value()).unwrap_or(placeholder) }
+  let shown_text = fn() { combobox_said(options(), value()).unwrap_or(placeholder()) }
   let none = fn() { combobox_said(options(), value()) is None }
   parent.box(fn(root : view::View) -> Unit {
     let _ = root.min_width(view::Live::Is(Some(desktop_tokens::picker_min_w)))
     let typed = root.memo(fn() { field.text() })
+    let look = fn() { SelectListLook::classic(desktop_tokens::theme(root)) }
+    let ids = select_ids(root, options)
     let rows = root.memo(fn() {
       let os = options()
-      select_rows(os, shown=combobox_filter(os, typed()))
+      select_rows(os, shown=combobox_filter(os, typed()), ids=ids(), look=look())
     })
+    // (the rows `active` is a place among)
+    let was = signals::ref_new(signals::untracked(rows))
     // (where the keys start: the first chosen where nothing is typed, else the first option that stays; scrolled to)
     let start = fn() {
       let os = signals::untracked(options)
@@ -139,17 +143,14 @@ pub fn Combobox(
       let chosen = signals::untracked(value)
       let at = if signals::untracked(typed) == "" && chosen.length() > 0 { select_row_of(os, rs, chosen[0]) } else { -1 }
       let at = if at < 0 { select_edge(os, rs) } else { at }
+      was.v = rs
       active.set(at)
-      sc.put(if at >= 0 { select_scroll_for(rs[at], 0.0, select_view_h(rs), select_rows_h(rs)) } else { 0.0 })
+      sc.put(if at >= 0 { select_scroll_for(rs[at], 0.0, select_view_h(rs, look=signals::untracked(look)), select_rows_h(rs)) } else { 0.0 })
     }
     root.reacts(typed, fn(_q : String) -> Unit { start() }, at_start=false)
-    // (its options changed under it with the same words typed: the keys kept on a row it holds)
-    root.reacts(rows, fn(rs : Array[SelectRow]) -> Unit {
-      let at = select_keep_active(signals::untracked(options), rs, active.untracked())
-      if at != active.untracked() {
-        active.set(at)
-      }
-    }, at_start=false)
+    // (its options changed under it with the same words typed: the keys kept on the option they were on,
+    // else on one it holds)
+    root.reacts(rows, fn(rs : Array[SelectRow]) -> Unit { select_active_follows(signals::untracked(options), rs, was, active) }, at_start=false)
     let close = fn() { open.set(false) }
     // (turned off while its card is open: closed at once, so it takes no press and no key from then)
     root.reacts(disabled, fn(off : Bool) -> Unit { if off && open.untracked() { close() } }, at_start=false)
@@ -164,7 +165,7 @@ pub fn Combobox(
         }
         start()
       }
-    }, at_start=false)
+    })
     let show = fn() {
       if !signals::untracked(disabled) {
         view::transition(fn() { open.set(true) })
@@ -172,7 +173,7 @@ pub fn Combobox(
     }
     let trigger = Pressable(
       root,
-      label=fn() { label },
+      label=label,
       value=shown_text,
       on_press=fn() { if open.untracked() { close() } else { show() } },
       feel=PressFeel::None,
@@ -187,6 +188,7 @@ pub fn Combobox(
     })
     let _ = trigger.on_focused_key(fn(k : view::Key) -> Bool {
       if k.mods == 0 && (k.code == ui::key_code_down || k.code == ui::key_code_up) && !open.untracked() {
+        pressable_by_key(trigger)
         show()
         true
       } else {
@@ -219,7 +221,7 @@ pub fn Combobox(
       if to >= 0 && to < rs.length() {
         active.set(to)
         let at = signals::untracked(fn() { sc.drawn_now() })
-        let want = select_scroll_for(rs[to], at, select_view_h(rs), select_rows_h(rs))
+        let want = select_scroll_for(rs[to], at, select_view_h(rs, look=signals::untracked(look)), select_rows_h(rs))
         if (want - at).abs() > 0.25 {
           sc.put(want)
         }
@@ -233,7 +235,7 @@ pub fn Combobox(
       fit_anchor=true,
       sides=0.0,
       resizes=true,
-      focus=fn() { held_field.v.unwrap_or(trigger) },
+      takes=fn(s : view::Said) { s.role == view::Role::TextField },
       on_key=fn(k : view::Key) -> Bool {
         let os = signals::untracked(options)
         let rs = signals::untracked(rows)
@@ -261,16 +263,16 @@ pub fn Combobox(
         }
       },
       body=fn(card : view::View) -> Unit {
-        combobox_search(card, field, search, held_field)
-        let _ = select_list(card, rows~, active~, chosen=value, choose=pick, sc~)
+        combobox_search(card, field, search)
+        let _ = select_list(card, rows~, active~, chosen=value, choose=pick, sc~, look~)
         let _ = card.box(fn(e : view::View) -> Unit {
           let _ = e
           .row(view::Live::Is(true))
-          .height(view::Live::Is(Some(desktop_tokens::dropdown_row_h)))
+          .height(row_h(e, desktop_tokens::dropdown_row_h))
           .padding(view::Live::Is((desktop_tokens::dropdown_pad + desktop_tokens::dropdown_row_pad, 0.0, desktop_tokens::dropdown_pad + desktop_tokens::dropdown_row_pad, 0.0)))
           .lines_up(view::Live::Is(Some(view::Along::Middle)))
           .laid_nowhere(view::Live::By(fn() { rows().length() > 0 }))
-          let _ = Label(e, text=fn() { empty }, ink=Ink::Secondary, lines=Lines::One)
+          let _ = Label(e, text=empty, ink=Ink::Secondary, lines=Lines::One)
         })
       },
     )

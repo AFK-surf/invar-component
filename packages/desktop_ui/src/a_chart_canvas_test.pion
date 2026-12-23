@@ -469,3 +469,159 @@ test "a_chart_canvas: a radar's rings asked by the million are as many as its ra
   debug_assert(many.shapes.length() <= 1 + 30 && many.shapes.length() > few.shapes.length(), "a million rings cut to the room (\{many.shapes.length()})")
   assert_eq(most.shapes.length(), many.shapes.length())
 }
+
+///| Where the drawn marks of `t` reach up to: each bar's top along the plot (its rects wider and taller than a line).
+fn cc_test_bar_tops(t : ui::Tester) -> Array[Double] {
+  let out : Array[Double] = []
+  for d in t.drawn() {
+    for r in d.rects {
+      if r.w > 4.0 && r.h > 4.0 {
+        out.push(r.y)
+      }
+    }
+  }
+  out
+}
+
+test "a_chart_canvas: bars turning to values of another scale never jump a step on their way, set out from where they are drawn, interrupted too" {
+  let of = fn(xs : Array[Double]) { chart_spec(ChartKind::Bar, series=[chart_series("in", xs)], domain_min=0.0) }
+  let sp = signals::signal(of([51.0, 30.0, 58.0, 44.0]))
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      let _ = p.fixed(400.0, 200.0)
+      let _ = ChartCanvas(p, spec=fn() { sp.get() }, palette=fn() { chart_palette_default() })
+    })
+  }, w=400.0, h=200.0)
+  t.set_frame_period(1000.0 / 240.0)
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  let last = signals::ref_new(cc_test_bar_tops(t))
+  debug_assert(last.v.length() == 4, "four bars: \{last.v.length()}")
+  let run = fn(frames : Int) -> Double {
+    let mut most = 0.0
+    for _i = 0; _i < frames; _i = _i + 1 {
+      if t.frame_as_host() {
+        debug_assert(t.frame_perf().laid == 0, "lays nothing out")
+        let now = cc_test_bar_tops(t)
+        for i in 0..<now.length() {
+          most = cc_max(most, (now[i] - last.v[i]).abs())
+        }
+        last.v = now
+      }
+    }
+    most
+  }
+  // (past the step its axis is drawn to, both ways: to 75, then to 60)
+  for to in [[38.0, 64.0, 49.0, 57.0], [32.0, 48.0, 41.0, 55.0], [380.0, 640.0, 490.0, 570.0]] {
+    sp.set(of(to))
+    let most = run(240)
+    debug_assert(most > 0.0 && most < 5.0, "a frame moved a bar \{most}pt")
+    debug_assert(cc_test_host_frames(t, 1000.0) == 0, "at rest")
+  }
+  sp.set(of([38.0, 64.0, 49.0, 57.0]))
+  let a = run(12)
+  sp.set(of([90.0, 20.0, 70.0, 10.0]))
+  let b = run(240)
+  debug_assert(a < 5.0 && b < 5.0, "interrupted: \{a} \{b}")
+  // (at rest as one drawn there from the first)
+  let (_, hi, _) = chart_value_ticks(sp.untracked())
+  let b0 = chart_build_batch(sp.untracked(), 400.0, 200.0, 2.0, -1, 0.0, chart_palette_default())
+  debug_assert(b0.domain_hi == hi, "its own axis at rest")
+}
+
+///| The bars drawn in `t`, each its start, top, width and height, in order along the plot (rects no grid line or axis is).
+fn cc_test_bars(t : ui::Tester, color : Int64) -> Array[(Double, Double, Double, Double)] {
+  let out : Array[(Double, Double, Double, Double)] = []
+  for d in t.drawn() {
+    for r in d.rects {
+      if r.color == color {
+        out.push((d.x + r.x, d.y + r.y, r.w, r.h))
+      }
+    }
+  }
+  out
+}
+
+test "a_chart_canvas: bars turning into more or fewer: those that stay go from where they are, one more grows out of the plot's end, none outside it, interrupted too" {
+  for horizontal in [false, true] {
+    for rate in [120.0, 240.0] {
+      let of = fn(xs : Array[Double]) { chart_spec(ChartKind::Bar, series=[chart_series("in", xs)], horizontal~, domain_min=0.0) }
+      let sp = signals::signal(of([51.0, 30.0, 58.0, 44.0]))
+      let t = ui::Tester::tree(fn(root : view::View) {
+        let _ = root.box(fn(p : view::View) -> Unit {
+          let _ = p.fixed(400.0, 200.0)
+          let _ = ChartCanvas(p, spec=fn() { sp.get() }, palette=fn() { chart_palette_default() })
+        })
+      }, w=400.0, h=200.0)
+      t.set_frame_period(1000.0 / rate)
+      t.frame(ms=16.0)
+      t.frame(ms=16.0)
+      let pal = chart_palette_default()
+      let color = cc_series_color(pal, sp.untracked().series[0], 0)
+      let bars = fn() { cc_test_bars(t, color) }
+      let last = signals::ref_new(bars())
+      debug_assert(last.v.length() == 4, "four bars: \{last.v.length()}")
+      let pad = sp.untracked().padding
+      let far = if horizontal { 200.0 - pad.bottom } else { 400.0 - pad.right }
+      let run = fn(frames : Int) -> Double {
+        let mut most = 0.0
+        for _i = 0; _i < frames; _i = _i + 1 {
+          if t.frame_as_host() {
+            debug_assert(t.frame_perf().laid == 0, "lays nothing out")
+            let now = bars()
+            for i in 0..<now.length() {
+              let (x, y, w, h) = now[i]
+              debug_assert((if horizontal { y + h } else { x + w }) <= far + 0.01, "within the plot: \{x} \{y} \{w} \{h}")
+              if i < last.v.length() {
+                let was = last.v[i]
+                most = cc_max(most, cc_max(cc_max((x - was.0).abs(), (y - was.1).abs()), cc_max((w - was.2).abs(), (h - was.3).abs())))
+              } else {
+                // (come from nothing)
+                debug_assert((if horizontal { h } else { w }) < 6.0, "a new bar begins thin: \{w} \{h}")
+              }
+            }
+            last.v = now
+          }
+        }
+        most
+      }
+      // (as fast as a bar most of the plot long goes on the move tempo, no faster)
+      let most_a_frame = 4000.0 / rate
+      sp.set(of([20.0, 40.0, 30.0, 50.0, 25.0, 35.0, 45.0]))
+      let more = run(12)
+      debug_assert(last.v.length() == 7, "seven on their way: \{last.v.length()}")
+      sp.set(of([44.0, 28.0, 39.0]))
+      let fewer = run(12)
+      sp.set(of([20.0, 40.0, 30.0, 50.0, 25.0]))
+      let again = run(300)
+      debug_assert(more < most_a_frame && fewer < most_a_frame && again < most_a_frame, "no jump: \{more} \{fewer} \{again}")
+      debug_assert(last.v.length() == 5 && cc_test_host_frames(t, 1000.0) == 0, "five, at rest")
+      // (as one drawn so from the first)
+      let b = chart_build_batch(sp.untracked(), 400.0, 200.0, 2.0, -1, 0.0, pal)
+      let mut at = 0
+      for r in b.rects {
+        if r.color == color {
+          debug_assert((r.x - last.v[at].0).abs() < 0.01 && (r.w - last.v[at].2).abs() < 0.01 && (r.h - last.v[at].3).abs() < 0.01, "bar \{at} in its place")
+          at = at + 1
+        }
+      }
+      sp.set(of([44.0, 28.0, 39.0]))
+      let gone = run(300)
+      debug_assert(last.v.length() == 3 && gone < most_a_frame, "three: \{last.v.length()} \{gone}")
+      t.dispose()
+    }
+  }
+}
+
+test "a_chart_canvas: a bar pointed at while its band narrows is the one drawn there; one on its way out is none" {
+  let of = fn(xs : Array[Double]) { chart_spec(ChartKind::Bar, series=[chart_series("in", xs)], domain_min=0.0) }
+  let mid = chart_lerp_spec(of([5.0, 5.0]), of([5.0, 5.0, 5.0, 5.0]), 0.5)
+  let bands = cc_bands(mid, 4, 300.0)
+  debug_assert(bands[0].1 == 100.0 && bands[1].0 == 100.0 && bands[2].1 == 50.0 && bands[3].0 == 250.0, "half a band each for the two new")
+  let left = mid.padding.left
+  let pw = 300.0
+  for row in [(50.0, 0), (150.0, 1), (225.0, 2), (290.0, 3)] {
+    let hit = chart_hit_test(mid, left + pw + mid.padding.right, 200.0, left + row.0, 100.0)
+    debug_assert(hit.index == row.1 && hit.x == left + bands[row.1].0 + bands[row.1].1 * 0.5, "at \{row.0}: \{hit.index}")
+  }
+}

@@ -1,3 +1,4 @@
+import "desktop_audit"
 import "desktop_tokens"
 import "signals"
 import "ui"
@@ -86,11 +87,11 @@ test "comments_panel: open threads under the switch, the resolved ones a press a
   let _ = test_support_words(t, "Ship it on Friday")
   assert_eq(test_support_count(t, fn(d) { d.words == "Revenue table" }), 0)
   t.tap_by_name("Resolved")
-  let _ = t.frames(20, ms=16.0)
+  desktop_audit::walk_on(t, 20)
   let _ = test_support_words(t, "Revenue table")
   assert_eq(test_support_count(t, fn(d) { d.words == "Ship it on Friday" }), 0)
   t.tap_by_name("Reopen")
-  let _ = t.frames(20, ms=16.0)
+  desktop_audit::walk_on(t, 20)
   assert_eq(resolved_told.v, [("t2", false)])
 }
 
@@ -112,6 +113,11 @@ test "review_center: the queue says how far through it the person is; a row pres
   })
   let _ = test_support_words(t, "1 of 3 reviewed")
   let _ = test_support_words(t, "Body of a")
+  // (the queue one stop of Tab, the arrows choosing the one before or after)
+  test_support_tab_to(t, "Invoice 1042")
+  t.key(ui::key_code_down)
+  desktop_audit::walk_on(t, 40)
+  assert_true(chosen.get() == "b" && test_support_focus(t).contains("Contract renewal"))
   let laid = test_support_laid(t, fn() { t.tap_by_name("Expense report") }, frames=40)
   assert_true(laid.length() > 1)
   assert_eq(chosen.get(), "c")
@@ -205,4 +211,378 @@ test "review_center: the look, accent and corners switch its cards and tags with
   test_support_composited(t, set(fn(p) { p.with_dark(true) }), label="dark")
   test_support_composited(t, set(fn(p) { desktop_tokens::SuitePreset::{ ..p, accent: desktop_tokens::AccentColor::Violet } }), label="accent")
   test_support_composited(t, set(fn(p) { desktop_tokens::SuitePreset::{ ..p, style: desktop_tokens::DesktopStyle::Lyra } }), label="Lyra")
+}
+
+///| `n` open threads of a comment each.
+fn review_center_test_threads(n : Int) -> Array[ReviewThread] {
+  let out : Array[ReviewThread] = []
+  for i in 0..<n {
+    out.push(ReviewThread::new("\{i}", quote="Passage \{i}", comments=[Comment::new("c\{i}", author="Lin Park", words="Remark \{i}")]))
+  }
+  out
+}
+
+test "comments_panel: a thousand threads make what a window's worth does, however they are held; one of few is as tall as they are" {
+  // (in a page that scrolls, in a column of the window, in a room of its own height, there under a bar)
+  for held_in in [0, 1, 2, 3] {
+    let head_h : signals::Ref[Option[Double]] = signals::ref_new(None)
+    let nodes = fn(n : Int) -> (Int, Double) {
+      let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+      let threads = review_center_test_threads(n)
+      let t = test_support_tester(test_support_preset(), fn(p) {
+        let fill = fn(room : view::View) -> Unit {
+          held.v = Some(CommentsPanel(room, threads=fn() { threads }, on_reply=fn(_k, _w) { () }, on_resolve=fn(_k, _r) { () }))
+        }
+        if held_in == 0 {
+          let _ = ScrollArea(p, children=fill)
+        } else {
+          let _ = p.box(fn(room : view::View) -> Unit {
+            let _ = room.width(view::Live::Is(Some(desktop_tokens::comments_panel_w)))
+            if held_in >= 2 {
+              let _ = room.height(view::Live::Is(Some(700.0)))
+            }
+            if held_in == 3 {
+              let _ = room.box(fn(bar : view::View) -> Unit { let _ = bar.height(view::Live::Is(Some(48.0))).shrink(view::Live::Is(0.0)) })
+            }
+            fill(room)
+          })
+        }
+      })
+      assert_eq(test_support_idle(t), 0)
+      let h = test_support_node(held).rect().3
+      // (its head whole however many threads there are, and the last of them scrolled to, in the room it is given)
+      let head = test_support_words(t, "Comments")
+      debug_assert(test_support_near(head.h, head_h.v.unwrap_or(head.h), tol=0.1), "held in \{held_in}, \{n}: a head \{head.h} tall")
+      head_h.v = Some(head.h)
+      if n == 1000 && held_in != 0 {
+        let (px, py, pw, ph) = test_support_node(held).rect()
+        for _i in 0..<4 {
+          t.wheel(px + pw / 2.0, py + ph / 2.0, 1.0e6)
+          desktop_audit::walk_on(t, 30)
+        }
+        let last = test_support_words(t, "Remark \{n - 1}")
+        debug_assert(last.y > py && last.y + last.h <= py + ph, "held in \{held_in}: the last at \{last.y} of \{py + ph}")
+      }
+      match ui::view_tree() {
+        Some(tree) => (tree.alive(), h)
+        None => (0, h)
+      }
+    }
+    let (few, short) = nodes(2)
+    let (some, _) = nodes(40)
+    let (many, tall) = nodes(1000)
+    let most = [900.0, 900.0, 700.0, 652.0][held_in]
+    debug_assert(short < 400.0 && tall > 600.0 && tall <= most, "held in \{held_in}: 2 \{short} tall, 1000 \{tall}")
+    debug_assert(few < some && many <= some + 20, "held in \{held_in}: 2: \{few} nodes, 40: \{some}, 1000: \{many}")
+  }
+}
+
+test "comments_panel: what is written in a thread's field is kept while the thread is scrolled out of sight" {
+  let threads = review_center_test_threads(200)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = CommentsPanel(p, threads=fn() { threads }, on_reply=fn(_k, _w) { () }, on_resolve=fn(_k, _r) { () })
+  })
+  let into = fn(i : Int) -> Unit {
+    let (x, y, w, h) = t.all(view::Role::TextField, label="Reply")[i].rect
+    t.tap(x + w / 2.0, y + h / 2.0)
+  }
+  into(0)
+  t.type_text("Draft kept")
+  // (the keys on to the next thread: a thread that has them is never let go)
+  into(1)
+  let _ = t.frames(4, ms=16.0)
+  let drafts = fn() {
+    let mut n = 0
+    for field in t.all(view::Role::TextField, label="Reply") {
+      if field.value == "Draft kept" {
+        n = n + 1
+      }
+    }
+    n
+  }
+  debug_assert(drafts() == 1, "written: \{drafts()}")
+  let (x, y, w, h) = t.all(view::Role::TextField, label="Reply")[1].rect
+  let (x, y) = (x + w / 2.0, y - h)
+  t.wheel(x, y, 6000.0)
+  desktop_audit::walk_on(t, 60)
+  debug_assert(drafts() == 0, "scrolled out: \{drafts()}")
+  t.wheel(x, y, -9000.0)
+  desktop_audit::walk_on(t, 60)
+  assert_eq(drafts(), 1)
+}
+
+test "review center: in the queue beside the card a row's tag ends its line, its glyph on the title's line; the queue over the card where the two have not the room" {
+  let wide = signals::signal(620.0)
+  let (t, b) = test_support_wide(wide, fn(b) {
+    let _ = ReviewCenter(b, items=fn() { [ReviewItem::new("a", title="tokens/spacing.pion", detail="3 spacing steps"), ReviewItem::new("b", title="ui/table.pion", detail="Row hover wash", status=ReviewStatus::Approved)] }, chosen=fn() { "a" }, on_choose=fn(_k) { () }, on_decide=fn(_k, _d) { () }, detail=fn(v, _k) { let _ = Body(v, text=fn() { "What changed" }) })
+  })
+  let title = test_support_words(t, "ui/table.pion")
+  let tag = test_support_words(t, "Approved")
+  debug_assert(tag.x > title.x + title.w && tag.y < title.y + 2.0 * title.h, "the tag at the row's end")
+  let card = test_support_words(t, "What changed")
+  debug_assert(card.x > tag.x + tag.w, "the card beside the queue")
+  for w in [390.0, 320.0] {
+    wide.set(w)
+    let _ = t.frames(6, ms=16.0)
+    let box = test_support_drawn(t, b)
+    let card = test_support_words(t, "What changed")
+    debug_assert(card.y > test_support_words(t, "Approved").y && card.x < box.x + 40.0, "\{w}: the card under the queue")
+    for s in ["Approve", "Reject", "Request changes"] {
+      let (x, _, bw, _) = t.get(view::Role::Button, label=s).rect
+      debug_assert(!test_support_is_cut(t, s) && x + bw <= box.x + box.w + 0.5, "\{w}: \{s} whole")
+    }
+  }
+}
+
+test "review center: asked for changes, a tag taking a line of its own, at 240 Hz in the middle of a page: what stands round it goes there, the tag never over the next row, nothing laid out" {
+  let items = signals::signal([
+    ReviewItem::new("a", title="tokens/spacing.pion", detail="3 spacing steps"),
+    ReviewItem::new("b", title="ui/table.pion", detail="Row hover wash", status=ReviewStatus::Approved),
+  ])
+  let t = review_center_test_page(fn(c) {
+    let _ = ReviewCenter(c, items=fn() { items.get() }, chosen=fn() { "a" }, on_choose=fn(_k) { () }, on_decide=fn(_k, _d) {
+      items.set([{ ..items.get()[0], status: ReviewStatus::ChangesAsked }, items.get()[1]])
+    }, detail=fn(slot, _k) { let _ = Footnote(slot, text=fn() { "The steps" }) })
+  })
+  let shown = fn(d : view::Drawn) -> Double {
+    match ui::view_tree() {
+      Some(tree) => tree.group_alpha_of(d.id)
+      None => 1.0
+    }
+  }
+  review_center_test_goes(t, "Request changes", 60, fn(i) {
+    let next = test_support_words(t, "ui/table.pion")
+    let tag = test_support_words(t, "Changes requested")
+    let mid = tag.y + tag.h / 2.0
+    let mut seen = 0
+    for d in t.drawn() {
+      if d.words == "" && d.h < 24.0 && d.x <= tag.x && d.x + d.w >= tag.x + tag.w && d.y < mid && d.y + d.h > mid {
+        seen = seen + 1
+        debug_assert(d.y + d.h <= next.y || shown(d) < 0.05, "frame \{i}: the tag to \{d.y + d.h}, seen \{shown(d)}, over the next row from \{next.y}")
+      }
+    }
+    debug_assert(seen >= 1, "frame \{i}: no tag found")
+  })
+  t.dispose()
+}
+
+test "comment_thread: replied to and resolved at 240 Hz in the middle of a page: it grows to the reply and folds, what stands under it with it, nothing laid out" {
+  let thread = signals::signal(review_center_test_thread())
+  let t = review_center_test_page(fn(c) {
+    let _ = CommentThread(c, thread=fn() { thread.get() }, on_reply=fn(w) {
+      let said = thread.get().comments.copy()
+      said.push(Comment::new("reply", author="Ada Park", words=w))
+      thread.set({ ..thread.get(), comments: said })
+    }, on_resolve=fn(r) { thread.set({ ..thread.get(), resolved: r }) })
+  })
+  let field = t.all(view::Role::TextField, label="Reply")[0].rect
+  t.tap(field.0 + 10.0, field.1 + field.3 / 2.0)
+  t.type_text("See you then")
+  let _ = test_support_goes(t, 60)
+  review_center_test_goes(t, "Send", 1, fn(_i) { let _ = test_support_words(t, "See you then") })
+  review_center_test_goes(t, "Resolve", 0, fn(_i) { () })
+  assert_eq(test_support_idle(t), 0)
+  t.dispose()
+}
+
+///| A panel of `threads` in `c`, resolving, reopening and replying as a product would.
+fn review_center_test_panel(c : view::View, threads : signals::Signal[Array[ReviewThread]]) -> Unit {
+  let turn = fn(k : String, f : (ReviewThread) -> ReviewThread) {
+    let all : Array[ReviewThread] = []
+    for th in threads.get() {
+      all.push(if th.key == k { f(th) } else { th })
+    }
+    threads.set(all)
+  }
+  let _ = CommentsPanel(c, threads=fn() { threads.get() }, on_reply=fn(k, w) {
+    turn(k, fn(th) {
+      let said = th.comments.copy()
+      said.push(Comment::new("r\{said.length()}", author="Ada Park", words=w))
+      ReviewThread::{ ..th, comments: said }
+    })
+  }, on_resolve=fn(k, r) { turn(k, fn(th) { ReviewThread::{ ..th, resolved: r } }) })
+}
+
+test "comments_panel: in a room of its own, threads resolved, one reopened, the third replied to and one resolved scrolled half way: the threads round it go there at 240 Hz, never a jump, nothing laid out" {
+  let threads = signals::signal(review_center_test_threads(8))
+  let t = review_center_test_room(fn(c) { review_center_test_panel(c, threads) })
+  let goes = fn(what : String) {
+    let laid = test_support_goes(t, 160)
+    debug_assert(laid == 0, "\{what}: \{laid} laid out on its way")
+  }
+  for name in ["Resolve", "Resolve", "Resolved", "Reopen", "Open"] {
+    t.tap_by_name(name)
+    goes(name)
+    debug_assert(test_support_idle(t) == 0, "\{name}: drawn at rest")
+  }
+  t.wheel(250.0, 200.0, 260.0)
+  let _ = test_support_goes(t, 160)
+  t.tap_by_name("Resolve")
+  goes("Resolve, scrolled")
+  // (the third of those left, brought to the middle of the room: the next goes down for the reply, from where it stood)
+  t.wheel(250.0, 200.0, 0.0 - 2000.0)
+  let _ = test_support_goes(t, 160)
+  t.wheel(250.0, 200.0, 200.0)
+  let _ = test_support_goes(t, 160)
+  let left : Array[ReviewThread] = []
+  for th in threads.get() {
+    if !th.resolved { left.push(th) }
+  }
+  let own = test_support_words(t, left[2].comments[0].words).y
+  let next = fn() { test_support_words(t, left[3].comments[0].words).y }
+  for n in t.all(view::Role::TextField) {
+    if n.rect.1 > own && n.rect.1 < next() {
+      t.tap(n.rect.0 + n.rect.2 / 2.0, n.rect.1 + n.rect.3 / 2.0)
+    }
+  }
+  t.type_text("On it: the whole ladder again")
+  let _ = test_support_goes(t, 60)
+  let from = next()
+  t.key(ui::key_code_enter)
+  let first = next()
+  debug_assert((first - from).abs() < 8.0, "a reply: the next from \{from} to \{first} at once")
+  goes("a reply")
+  debug_assert(threads.get().length() == 8 && next() - from > 20.0, "the next at \{next()}, from \{from}")
+  t.dispose()
+}
+
+test "comments_panel: in the middle of a page, as tall as its threads: resolved (of one, none left), the resolved shown and the open again, what stands under it goes with it at 240 Hz, nothing laid out; so too as a thread comes from elsewhere" {
+  for n in [1, 3] {
+    let threads = signals::signal(review_center_test_threads(n))
+    let t = review_center_test_page(fn(c) { review_center_test_panel(c, threads) })
+    for name in ["Resolve", "Resolved", "Open"] {
+      review_center_test_goes(t, name, 0, fn(_i) { () })
+      debug_assert(test_support_idle(t) == 0, "\{n}, \{name}: drawn at rest")
+    }
+    // (none open but what comes now, no press)
+    let from = test_support_words(t, "Under it").y
+    threads.set([ReviewThread::{ ..threads.get()[0], key: "new", resolved: false }])
+    let _ = t.frame(ms=test_support_240)
+    let first = test_support_words(t, "Under it").y
+    let laid = test_support_goes(t, 160)
+    let to = test_support_words(t, "Under it").y
+    debug_assert((first - from).abs() < 8.0 && (to - from).abs() > 2.0 && laid == 0, "\{n}, one come: \{from} → \{first}, then \{to}, \{laid} laid out")
+    t.dispose()
+  }
+}
+
+test "comments_panel: a reply come from elsewhere, a thread resolved there: the threads under it go from where they stood straight to their places at 240 Hz, in a room of its own and in the middle of a page, nothing laid out" {
+  for page in [false, true] {
+    let threads = signals::signal(review_center_test_threads(3))
+    let build = fn(c : view::View) { review_center_test_panel(c, threads) }
+    let t = if page { review_center_test_page(build) } else { review_center_test_room(build) }
+    let all = threads.get()
+    let y = fn() { test_support_words(t, all[1].comments[0].words).y }
+    let said = all[0].comments.copy()
+    said.push(Comment::new("new", author="Ada Park", words="On it"))
+    for first in [ReviewThread::{ ..all[0], comments: said }, ReviewThread::{ ..all[0], resolved: true }] {
+      let seen = [y()]
+      threads.set([first, all[1], all[2]])
+      let mut laid = 0
+      for i in 0..<160 {
+        let _ = t.frame(ms=test_support_240)
+        laid = laid + (if i > 0 { t.frame_perf().tree_laid } else { 0 })
+        seen.push(y())
+      }
+      let way = y() - seen[0]
+      debug_assert(way.abs() > 20.0 && laid == 0, "\{page}: gone \{way}, \{laid} laid out")
+      for i in 1..<seen.length() {
+        let d = (seen[i] - seen[i - 1]) * (if way > 0.0 { 1.0 } else { -1.0 })
+        debug_assert(d > -0.5 && d < 8.0, "\{page}: \{seen[i - 1]} → \{seen[i]} at once, on its way of \{way}")
+      }
+    }
+    t.dispose()
+  }
+}
+
+test "comments_panel: resolved, the resolved shown and the open again half way, in every feel: what stands under it keeps to the threads" {
+  for feel in [desktop_tokens::MotionFeel::Restrained, desktop_tokens::MotionFeel::Lively, desktop_tokens::MotionFeel::Instant] {
+    let threads = signals::signal(review_center_test_threads(5))
+    let t = review_center_test_page(preset=desktop_tokens::SuitePreset::{ ..desktop_tokens::SuitePreset::default(), feel }, fn(c) {
+      review_center_test_panel(c, threads)
+    })
+    for name in ["Resolve", "Resolved", "Open"] {
+      t.tap_by_name(name)
+      let _ = test_support_goes(t, 6)
+    }
+    let _ = test_support_goes(t, 160)
+    t.dispose()
+  }
+}
+
+///| What `build` makes in a room of its own, 500 by 360, drawn at 240 Hz and judged.
+fn review_center_test_room(build : (view::View) -> Unit) -> ui::Tester {
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = p.box(fn(c) {
+      let _ = c.fixed(500.0, 360.0)
+      build(c)
+    })
+  })
+  test_support_judged(t)
+  t
+}
+
+///| What `build` makes in the middle of a page, `Under it` under it, drawn at 240 Hz and judged.
+fn review_center_test_page(preset~ : desktop_tokens::SuitePreset = desktop_tokens::SuitePreset::default(), build : (view::View) -> Unit) -> ui::Tester {
+  let t = test_support_tester(signals::signal(preset), fn(p) {
+    let _ = p.center()
+    let _ = p.box(fn(c) {
+      let _ = c.width(view::Live::Is(Some(600.0))).gap(view::Live::Is(desktop_tokens::sp_16))
+      build(c)
+      let _ = Label(c, text=fn() { "Under it" })
+    })
+  })
+  test_support_judged(t)
+  t
+}
+
+///| `name` pressed: what is under it sets out from where it stood and ends elsewhere, nothing laid out on the way; `each`
+///| asked of each of the first `n` frames.
+fn review_center_test_goes(t : ui::Tester, name : String, n : Int, each : (Int) -> Unit) -> Unit {
+  let under = fn() { test_support_words(t, "Under it").y }
+  let from = under()
+  t.tap_by_name(name)
+  let first = under()
+  debug_assert((first - from).abs() < 8.0, "\{name}: \{from} → \{first} as it is pressed")
+  for i in 0..<n {
+    each(i)
+    let _ = t.frame(ms=test_support_240)
+  }
+  let laid = test_support_goes(t, 160)
+  debug_assert(laid == 0 && (under() - from).abs() > 2.0, "\{name}: \{from} → \{under()}, \{laid} laid out on its way")
+}
+
+test "comments_panel: with none to show, its line stands one gap under the head, as a card does" {
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = CommentsPanel(p, threads=fn() { [] }, on_reply=fn(_k, _w) { () }, on_resolve=fn(_k, _r) { () })
+  })
+  let gap = desktop_tokens::Theme::light().gap(desktop_tokens::review_card_gap)
+  let (_, y, _, h) = t.all(view::Role::Group, label="Comments")[1].rect
+  let none = test_support_words(t, "Nothing here")
+  debug_assert(test_support_near(none.y - (y + h), gap), "\{none.y} under \{y + h}")
+}
+
+test "comments_panel: a thread's field goes with its card unless something is written in it, and that is there as the card is made again" {
+  let replies : Map[String, ui::Field] = Map::new()
+  let shown = signals::signal(["a", "b", "c"])
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    p.each(fn() { shown.get() }, fn(k : String) -> String { k }, at_once=true, fn(slot : view::View, k : signals::Signal[String]) {
+      let _ = comments_reply(slot, replies, k.untracked())
+    })
+  })
+  assert_eq(replies.length(), 3)
+  guard replies.get("b") is Some(b) else { abort("no field") }
+  b.set("Draft")
+  shown.set([])
+  let _ = t.frames(2, ms=16.0)
+  assert_eq(replies.keys(), ["b"])
+  shown.set(["b"])
+  let _ = t.frames(2, ms=16.0)
+  guard replies.get("b") is Some(again) else { abort("no field again") }
+  assert_eq(again.text(), "Draft")
+  // (sent: nothing left of it)
+  again.set("")
+  shown.set([])
+  let _ = t.frames(2, ms=16.0)
+  assert_eq(replies.length(), 0)
 }

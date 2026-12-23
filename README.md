@@ -84,19 +84,20 @@ mobile_tokens::provide_preset(root, fn() { preset.get() })
 
 ## Icons
 
-Only open-source icons are committed to this repository (`lucide` by default for both Desktop and Mobile, plus Tabler,
-Phosphor and Remix Icon for Desktop). Licensed icon sets (Central Icons by Iconists) are never committed; internal
-builds swap them in locally via `INVAR_DESKTOP_ICONS=central bash scripts/deps_desktop_icons.sh` or
+Only Invar's own icons (the default of Desktop) and open-source ones are committed to this repository (`lucide` by default
+for Mobile and in the Desktop pack's own slot, plus Tabler, Phosphor and Remix Icon). Licensed icon sets (Central Icons
+by Iconists) are never committed; internal builds swap them in locally via
+`INVAR_DESKTOP_ICONS=central bash scripts/deps_desktop_icons.sh` or
 `INVAR_MOBILE_ICONS=central bash scripts/deps_mobile_icons.sh` and restore with `=lucide`. `scripts/check_hygiene.py`
 enforces this across staged changes and commit history.
 
 ## Gates
 
 ```sh
-bash scripts/gates.sh                          # full gate (Desktop + Mobile + Playground checks/snippets)
+bash scripts/gates.sh                          # full gate (Desktop + Mobile + Playground; its own tests on macOS)
 bash scripts/gates.sh --scope desktop          # all static gates + desktop tests + desktop/playground checks/snippets
 bash scripts/gates.sh --scope mobile           # all static gates + mobile tests + mobile/playground checks
-bash scripts/gates.sh --scope playground       # all static gates + playground checks/snippets
+bash scripts/gates.sh --scope playground       # all static gates + playground checks/snippets and tests
 bash scripts/gates.sh --changed-from origin/main
 ```
 
@@ -104,7 +105,6 @@ bash scripts/gates.sh --changed-from origin/main
 
 MIT, see [LICENSE](LICENSE). Bundled fonts and icons keep their own licenses, see
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md):
-Inter and Barlow (SIL Open Font License 1.1, `packages/desktop_tokens/fonts/OFL-Inter.txt`,
-`packages/desktop_ui/fonts/OFL-Barlow.txt`, `packages/mobile_tokens/fonts/OFL-Inter.txt`,
-`packages/mobile_ui/fonts/OFL-Barlow.txt`), Lucide (ISC / Feather MIT), Tabler Icons (MIT), Phosphor Icons (MIT),
+Inter (SIL Open Font License 1.1, `packages/desktop_tokens/fonts/OFL-Inter.txt`,
+`packages/mobile_tokens/fonts/OFL-Inter.txt`), Lucide (ISC / Feather MIT), Tabler Icons (MIT), Phosphor Icons (MIT),
 and Remix Icon 4.8.0 (Apache-2.0).

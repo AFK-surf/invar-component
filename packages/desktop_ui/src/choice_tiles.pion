@@ -19,6 +19,7 @@ import "ui"
 import "view"
 
 ///| One look to choose: its name, its glyph and, where said, a quieter line under its name.
+#derive(Eq)
 pub struct ChoiceTile {
   title : String
   glyph : String
@@ -30,37 +31,19 @@ pub fn ChoiceTile::new(title : String, glyph~ : String, detail~ : String = "") -
   ChoiceTile::{ title, glyph, detail }
 }
 
-///| The index the arrow key `code` moves `at` to in a grid of `n` tiles `cols` across (`at` where it goes nowhere).
-pub fn choice_tiles_step(at : Int, code : Int, n~ : Int, cols~ : Int) -> Int {
-  let to = if code == ui::key_code_left {
-    at - 1
-  } else if code == ui::key_code_right {
-    at + 1
-  } else if code == ui::key_code_up {
-    at - cols
-  } else if code == ui::key_code_down {
-    at + cols
-  } else {
-    at
-  }
-  if to < 0 || to >= n { at } else { to }
-}
-
-///| One tile: `o` in `cell`, chosen as `on` says, pressed `go`; its pressable held in `held` (the keyboard's focus is
-///| moved to it).
+///| One tile: what `now` says (followed) in `cell`, chosen as `on` says; its target given to `held`.
 fn choice_tiles_tile(
   cell : view::View,
-  o : ChoiceTile,
+  now : () -> ChoiceTile,
   on : () -> Bool,
-  go : () -> Unit,
   multiple : Bool,
   disabled : () -> Bool,
   held : (view::View) -> Unit,
   tall : () -> Double,
   told : (Double) -> Unit,
 ) -> Unit {
-  let role = if multiple { view::Role::Checkbox } else { view::Role::Radio }
-  let _ = Pressable(cell, label=fn() { o.title }, on_press=go, feel=PressFeel::None, haptic=Haptic::Select, role~, selected=on, disabled~, children=fn(b : view::View) -> Unit {
+  let o = signals::untracked(now)
+  let _ = Pressable(cell, label=fn() { now().title }, on_press=one_of_press, feel=PressFeel::None, role=view::Role::Checkbox, selected=on, disabled~, children=fn(b : view::View) -> Unit {
     held(b)
     let pad = desktop_tokens::choice_tile_pad
     pressable_wash(b, by=b, feel=PressFeel::Wash(SurfaceKind::Well), radius=SurfaceRadius::R(desktop_tokens::choice_tile_r))
@@ -83,9 +66,9 @@ fn choice_tiles_tile(
         let th = desktop_tokens::theme(words)
         if on() { th.accent } else { th.ink }
       }, optical=.Auto)
-      let _ = Label(words, text=fn() { o.title }, style=desktop_tokens::TextStyle::Body, weight=desktop_tokens::w_medium, centered=true, lines=Lines::Max(2))
+      let _ = Label(words, text=fn() { now().title }, style=desktop_tokens::TextStyle::Body, weight=desktop_tokens::w_medium, centered=true, lines=Lines::Max(2))
       if o.detail != "" {
-        let _ = Caption(words, text=fn() { o.detail }, centered=true, lines=Lines::Max(2))
+        let _ = Caption(words, text=fn() { now().detail }, centered=true, lines=Lines::Max(2))
       }
     })
     if multiple {
@@ -99,50 +82,30 @@ fn choice_tiles_tile(
       })
       let _ = b.box(fn(c : view::View) -> Unit {
         let at = desktop_tokens::choice_check_in
-        let _ = c.over(view::Live::Is(true), edges=(None, Some(at), Some(at), None)).points(view::Live::Is(false))
+        let _ = c.over(view::Live::Is(true)).over_logical(view::Live::Is((Some(at), Some(at), None, None))).points(view::Live::Is(false))
         let _ = SelectionIndicator(c, selected=on, style=SelectionStyle::Check)
       })
     }
   })
 }
 
-///| The tiles of `options` in a grid `columns` across, `chosen` (followed) the indices chosen, `on_change` told the
+///| The tiles of `options` (followed) in a grid `columns` across, `chosen` (followed) the indices chosen, `on_change` told the
 ///| indices chosen after a press or a key; `multiple`: several may be chosen (else one). `label`: what a screen reader
 ///| calls the group.
 #render_thread
 pub fn ChoiceTiles(
   parent : view::View,
-  options~ : Array[ChoiceTile],
+  options~ : () -> Array[ChoiceTile],
   chosen~ : () -> Array[Int],
   on_change~ : (Array[Int]) -> Unit,
-  label~ : String,
+  label~ : () -> String,
   multiple~ : Bool = false,
   columns~ : Int = 3,
   disabled~ : () -> Bool = fn() { false },
 ) -> view::View {
-  let n = options.length()
+  let options = follow_once(options)
   let cols = if columns < 1 { 1 } else { columns }
-  let rows = (n + cols - 1) / cols
   let gap = desktop_tokens::choice_tiles_gap
-  let tiles : Array[view::View] = []
-  let is_on = fn(i : Int) -> () -> Bool { fn() { chosen().contains(i) } }
-  let press = fn(i : Int) {
-    if multiple {
-      let now = signals::untracked(chosen)
-      let next : Array[Int] = []
-      for k in now {
-        if k != i {
-          next.push(k)
-        }
-      }
-      if !now.contains(i) {
-        next.push(i)
-      }
-      on_change(next)
-    } else if !signals::untracked(chosen).contains(i) {
-      on_change([i])
-    }
-  }
   // (the one ring of a single choice: where it is drawn, in tiles across and down; how big a tile is laid out)
   let first = if multiple {
     -1
@@ -155,80 +118,79 @@ pub fn ChoiceTiles(
   let seen = motion::NodeWay::new(if first >= 0 { 1.0 } else { 0.0 })
   let tile_size = signals::signal((0.0, 0.0))
   // (each tile's own height as laid out, and the tallest of them (never under `choice_tile_h`): every tile's)
-  let heights : Array[Double] = Array::make(n, 0.0)
+  let heights : Map[Int, Double] = Map::new()
   let tall = signals::signal(desktop_tokens::choice_tile_h)
+  let tallest = fn() {
+    let mut most = desktop_tokens::choice_tile_h
+    for i in heights.keys() {
+      let x = heights.get(i).unwrap_or(0.0)
+      if x > most {
+        most = x
+      }
+    }
+    if tall.untracked() != most {
+      tall.set(most)
+    }
+  }
   let told = fn(i : Int) -> (Double) -> Unit {
     fn(h : Double) {
-      heights[i] = h
-      let mut most = desktop_tokens::choice_tile_h
-      for x in heights {
-        if x > most {
-          most = x
-        }
-      }
-      if tall.untracked() != most {
-        tall.set(most)
-      }
+      heights.set(i, h)
+      tallest()
     }
   }
   parent.box(fn(grid : view::View) -> Unit {
     let _ = grid
     .fills_across(view::Live::Is(true))
     .gap(view::Live::Is(gap))
-    .says(view::Live::Is(Some(view::said(if multiple { view::Role::Group } else { view::Role::RadioGroup }, label~))))
     .group_alpha(view::Live::By(fn() { if disabled() { desktop_tokens::press_off_alpha } else { 1.0 } }))
-    // (the arrows: the focus (and a single choice) to the tile beside, above or under the one focused)
-    let _ = grid.on_focused_key(fn(k : view::Key) -> Bool {
-      if k.mods != 0 || signals::untracked(disabled) {
-        return false
-      }
-      let mut at = -1
-      for i, t in tiles {
-        if t.has_focus_within() {
-          at = i
+    choice_grid(grid, label~, n=fn() { options().length() }, cols=fn() { cols }, multiple~, chosen~, on_change~, disabled~, children=fn(item) {
+      let rows = fn() -> Array[Int] {
+        let out : Array[Int] = []
+        for r in 0..<((options().length() + cols - 1) / cols) {
+          out.push(r)
         }
+        out
       }
-      if at < 0 {
-        return false
-      }
-      let to = choice_tiles_step(at, k.code, n~, cols~)
-      if to == at {
-        return false
-      }
-      let _ = tiles[to].ask_focus(visible=true)
-      if !multiple {
-        press(to)
-      }
-      true
-    })
-    for r in 0..<rows {
-      let _ = grid.box(fn(row : view::View) -> Unit {
-        let _ = row.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).gap(view::Live::Is(gap))
-        for c in 0..<cols {
-          let i = r * cols + c
-          let _ = row.box(fn(cell : view::View) -> Unit {
-            let _ = gives_way(cell).min_width(view::Live::Is(Some(desktop_tokens::choice_tile_w)))
-            if i < n {
-              choice_tiles_tile(cell, options[i], is_on(i), fn() { press(i) }, multiple, disabled, fn(b) { tiles.push(b) }, fn() { tall.get() }, told(i))
-            }
-            if i == 0 {
-              let told = cell.on_layout(fn(_x, _y, w, h) { if tile_size.untracked() != (w, h) { tile_size.set((w, h)) } })
-              let _ = cell.owns(told)
-            }
-          })
-        }
+      grid.each(rows, fn(r : Int) -> Int { r }, at_once=true, contents=true, fn(grid : view::View, r : signals::Signal[Int]) -> Unit {
+        let r = r.untracked()
+        let _ = grid.box(fn(row : view::View) -> Unit {
+          let _ = row.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).gap(view::Live::Is(gap))
+          for c in 0..<cols {
+            let i = r * cols + c
+            let _ = row.box(fn(cell : view::View) -> Unit {
+              let _ = gives_way(cell).min_width(view::Live::Is(Some(desktop_tokens::choice_tile_w)))
+              let mine = fn() -> Array[ChoiceTile] {
+                let all = options()
+                if i < all.length() { [all[i]] } else { [] }
+              }
+              follow_eq(cell, mine, fn(_i : Int, o : ChoiceTile) -> String { "\{o.glyph}\{o.detail != ""}" }, fn(cell, now, _at) {
+                choice_tiles_tile(cell, now, fn() { chosen().contains(i) }, multiple, disabled, fn(b) {
+                  item(b, i, fn() { now().title })
+                  let _ = b.owns(fn() {
+                    heights.remove(i)
+                    tallest()
+                  })
+                }, fn() { tall.get() }, told(i))
+              })
+              if i == 0 {
+                let told = cell.on_layout(fn(_x, _y, w, h) { if tile_size.untracked() != (w, h) { tile_size.set((w, h)) } })
+                let _ = cell.owns(told)
+              }
+            })
+          }
+        })
       })
-    }
+    })
     if !multiple {
       // (the ring over the grid's first tile, moved to the chosen one: never laid out as it slides)
       let _ = grid.box(fn(hold : view::View) -> Unit {
-        let _ = hold.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), None, None)).points(view::Live::Is(false))
+        let _ = hold.over(view::Live::Is(true)).over_logical(view::Live::Is((Some(0.0), None, None, Some(0.0)))).points(view::Live::Is(false))
         .width(view::Live::By(fn() { Some(tile_size.get().0) }))
         .height(view::Live::By(fn() { Some(tile_size.get().1) }))
         let _ = chosen_ring(hold, radius=desktop_tokens::choice_tile_r, width=desktop_tokens::choice_tile_ring)
         let _ = hold.alpha(view::Live::By(fn() { seen.shown(hold) }))
-        let _ = desktop_tokens::moved_by_way(hold, rx, fn(w : Double, h : Double, t : Double) -> (Double, Double) {
-          (rx.value_at(t) * (w + gap), ry.value_at(t) * (h + gap))
+        let _ = slid_along(hold, rx, fn(w : Double, t : Double) -> Double { rx.value_at(t) * (w + gap) }, down=fn(h : Double, t : Double) -> Double {
+          ry.value_at(t) * (h + gap)
         }, also=[ry])
       })
       grid.reacts(chosen, fn(now : Array[Int]) -> Unit {

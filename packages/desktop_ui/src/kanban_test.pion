@@ -1,0 +1,522 @@
+import "desktop_audit"
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| Three columns, three cards in the first, two in the second, none in the third.
+fn kanban_test_cards() -> Array[KanbanCard] {
+  [
+    KanbanCard::new("a", "todo", "Alpha", detail="API-1"),
+    KanbanCard::new("b", "todo", "Bravo", detail="API-2", priority=Priority::High, who="LW"),
+    KanbanCard::new("c", "todo", "Charlie", detail="API-3"),
+    KanbanCard::new("d", "doing", "Delta", detail="API-4"),
+    KanbanCard::new("e", "doing", "Echo", detail="API-5"),
+  ]
+}
+
+///|
+fn kanban_test_scene(
+  cards : signals::Signal[Array[KanbanCard]],
+  moves~ : signals::Ref[Array[(String, String, Int)]] = signals::ref_new([]),
+  preset~ : signals::Signal[desktop_tokens::SuitePreset] = test_support_preset(),
+  disabled~ : () -> Bool = fn() { false },
+  wide~ : Double = 480.0,
+) -> ui::Tester {
+  test_support_tester(preset, fn(p) {
+    let _ = p.box(fn(col : view::View) -> Unit {
+      let _ = col.width(view::Live::Is(Some(wide)))
+      let _ = KanbanBoard(
+        col,
+        label=fn() { "Sprint" },
+        columns=fn() { [KanbanColumn::new("todo", "To do"), KanbanColumn::new("doing", "In progress"), KanbanColumn::new("done", "Done")] },
+        cards=fn() { cards.get() },
+        on_move=fn(k, c, i) {
+          moves.v.push((k, c, i))
+          cards.set(kanban_moved(cards.untracked(), k, c, i))
+        },
+        disabled~,
+      )
+      let _ = Pressable(col, label=fn() { "After" }, on_press=fn() { () }, children=fn(b) { let _ = Label(b, text=fn() { "After" }) })
+    })
+  })
+}
+
+///| The middle of card `name`'s title as drawn.
+fn kanban_test_mid(t : ui::Tester, name : String) -> (Double, Double) {
+  let d = test_support_words(t, name)
+  (d.x + d.w / 2.0, d.y + d.h / 2.0)
+}
+
+///| The keys of `cards` in `column`, in their order.
+fn kanban_test_in(cards : Array[KanbanCard], column : String) -> String {
+  let mut out = ""
+  for c in cards {
+    if c.column == column {
+      out = out + c.key
+    }
+  }
+  out
+}
+
+///| From one column to the next, in the scene's board.
+let kanban_test_wide : Double = (480.0 + desktop_tokens::kanban_gap) / 3.0
+
+test "kanban: a card moved to a place in a column, the others keeping their order" {
+  let cards = kanban_test_cards()
+  let to = kanban_moved(cards, "a", "doing", 1)
+  assert_eq(kanban_test_in(to, "todo"), "bc")
+  assert_eq(kanban_test_in(to, "doing"), "dae")
+  assert_eq(kanban_test_in(kanban_moved(cards, "a", "todo", 2), "todo"), "bca")
+  assert_eq(kanban_test_in(kanban_moved(cards, "e", "done", 9), "done"), "e")
+  assert_eq(kanban_moved(cards, "z", "done", 0), cards)
+}
+
+test "kanban: a card carried to another column at 120Hz and 240Hz follows one to one, the others make way, nothing laid out" {
+  for hz in [120, 240] {
+    let ms = 1000.0 / hz.to_double()
+    let cards = signals::signal(kanban_test_cards())
+    let moves = signals::ref_new([])
+    let t = kanban_test_scene(cards, moves~)
+    t.set_frame_period(ms)
+    let (x, y) = kanban_test_mid(t, "Alpha")
+    let bravo = kanban_test_mid(t, "Bravo")
+    let delta = kanban_test_mid(t, "Delta")
+    t.hold_drag(x, y, x + 8.0, y, steps=2)
+    let _ = t.frames(20, ms~)
+    let grab = kanban_test_mid(t, "Alpha")
+    let laid_in : Array[Int] = []
+    let steps = hz / 4
+    for i = 1; i <= steps; i = i + 1 {
+      let dx = kanban_test_wide * i.to_double() / steps.to_double()
+      let laid = reorder_list_test_move(t, x + 8.0 + dx, y)
+      if laid > 0 {
+        laid_in.push(laid)
+      }
+      let now = kanban_test_mid(t, "Alpha")
+      assert_true((now.0 - grab.0 - dx).abs() < 1.5 && (now.1 - grab.1).abs() < 1.0)
+    }
+    desktop_audit::walk_on(t, 63)
+    // (on the frame it comes over the other column the two counts are taken apart, to roll: their own marks alone)
+    debug_assert(laid_in.length() == 1 && laid_in[0] <= 60, "\{hz}: \{test_support_say(laid_in)}")
+    // (those it left closed up, those it came to made way)
+    assert_true(test_support_near(kanban_test_mid(t, "Bravo").1, y, tol=0.5))
+    assert_true(test_support_near(kanban_test_mid(t, "Delta").1 - delta.1, kanban_pitch(), tol=0.5))
+    assert_eq(moves.v.length(), 0)
+    t.release(x + 8.0 + kanban_test_wide, y)
+    let laid = test_support_laid(t, fn() { let _ = t.frames(1, ms~) }, frames=hz)
+    assert_eq(test_support_most(laid), 0)
+    assert_eq(moves.v, [("a", "doing", 0)])
+    assert_eq(kanban_test_in(cards.untracked(), "doing"), "ade")
+    assert_true(test_support_near(kanban_test_mid(t, "Alpha").1, bravo.1 - kanban_pitch(), tol=0.5))
+    assert_eq(test_support_idle(t), 0)
+    t.dispose()
+  }
+}
+
+test "kanban: taken again on its way it goes on from where it is drawn; called off it goes back" {
+  let cards = signals::signal(kanban_test_cards())
+  let moves = signals::ref_new([])
+  let t = kanban_test_scene(cards, moves~)
+  let (x, y) = kanban_test_mid(t, "Alpha")
+  t.hold_drag(x, y, x + kanban_test_wide * 1.4, y + 30.0, steps=12)
+  t.release(x + kanban_test_wide * 1.4, y + 30.0)
+  let _ = t.frames(3, ms=8.0)
+  let mid = kanban_test_mid(t, "Alpha")
+  t.hold_drag(mid.0, mid.1, mid.0 + 8.0, mid.1, steps=2)
+  let now = kanban_test_mid(t, "Alpha")
+  assert_true((now.0 - mid.0).abs() < 24.0 && (now.1 - mid.1).abs() < 24.0)
+  t.release(mid.0 + 8.0, mid.1)
+  kanban_test_wait(t, 120)
+  assert_eq(kanban_test_in(cards.untracked(), "todo"), "bc")
+  assert_eq(test_support_idle(t), 0)
+  t.dispose()
+}
+
+test "kanban: by the keyboard Space takes a card, the arrows move it across columns, Return sets it down, Escape puts it back" {
+  let cards = signals::signal(kanban_test_cards())
+  let moves = signals::ref_new([])
+  let t = kanban_test_scene(cards, moves~)
+  t.key(ui::key_tab)
+  t.key(ui::key_space)
+  t.key(ui::key_code_right)
+  t.key(ui::key_code_right)
+  kanban_test_wait(t, 60)
+  assert_eq(moves.v.length(), 0)
+  t.key(ui::key_escape)
+  kanban_test_wait(t, 60)
+  assert_eq(kanban_test_in(cards.untracked(), "todo"), "abc")
+  t.key(ui::key_space)
+  t.key(ui::key_code_right)
+  t.key(ui::key_code_down)
+  t.key(ui::key_enter)
+  kanban_test_wait(t, 60)
+  assert_eq(moves.v, [("a", "doing", 1)])
+  t.dispose()
+}
+
+test "kanban: one stop of Tab; the arrows go card to card, over a column with none, Home and End to the ends, each ringed whole" {
+  let cards = signals::signal(kanban_moved(kanban_moved(kanban_test_cards(), "d", "done", 0), "e", "done", 1))
+  let t = kanban_test_scene(cards)
+  t.key(ui::key_tab)
+  for step in [
+    (ui::key_code_up, "Alpha"),
+    (ui::key_code_down, "Bravo"),
+    (ui::key_code_down, "Charlie"),
+    (ui::key_code_down, "Charlie"),
+    (ui::key_code_right, "Echo"),
+    (ui::key_code_up, "Delta"),
+    (ui::key_code_right, "Delta"),
+    (ui::key_code_left, "Alpha"),
+    (ui::key_code_end, "Echo"),
+    (ui::key_code_home, "Alpha"),
+    (ui::key_code_down, "Bravo"),
+  ] {
+    t.key(step.0)
+    kanban_test_wait(t, 30)
+    debug_assert(test_support_focus(t).contains(step.1), "to \{step.1}: \{test_support_focus(t)}")
+    desktop_audit::assert_focus_ring(t, label=step.1)
+  }
+  // (out in one, and back to the card it left)
+  t.key(ui::key_tab)
+  debug_assert(test_support_focus(t).contains("After"), test_support_focus(t))
+  t.tab(back=true)
+  debug_assert(test_support_focus(t).contains("Bravo"), test_support_focus(t))
+  assert_eq(cards.untracked().length(), 5)
+  t.dispose()
+}
+
+test "kanban: a column holding more than its wells have room for grows the board, and there is nothing to take while disabled" {
+  let cards = signals::signal(kanban_test_cards())
+  let off = signals::signal(false)
+  let t = kanban_test_scene(cards, disabled=fn() { off.get() })
+  cards.set(kanban_moved(kanban_moved(cards.untracked(), "d", "todo", 9), "e", "todo", 9))
+  kanban_test_wait(t, 120)
+  let first = kanban_test_mid(t, "Alpha")
+  assert_true(test_support_near(kanban_test_mid(t, "Echo").1 - first.1, 4.0 * kanban_pitch(), tol=0.5))
+  off.set(true)
+  let _ = t.frames(2, ms=8.0)
+  t.hold_drag(first.0, first.1, first.0 + 200.0, first.1, steps=8)
+  let now = kanban_test_mid(t, "Alpha")
+  debug_assert(test_support_near(now.0, first.0) && test_support_near(now.1, first.1), "moved \{now.0} \{first.0} \{now.1} \{first.1}")
+  t.release(first.0 + 200.0, first.1)
+  t.dispose()
+}
+
+///| Card `Alpha` of `t`, all of it at rest, taken and carried `dx` and `dy` off in `steps` frames, held still `still` frames
+///| more, then let go and settled: no two cards' room opened and closed again on the way (the frames' own checks hold it).
+fn kanban_test_let_go(t : ui::Tester, dx : Double, dy : Double, steps : Int, still : Int) -> Unit {
+  let (x, y) = kanban_test_mid(t, "Alpha")
+  t.hold_drag(x, y, x + 8.0, y, steps=2)
+  for i = 1; i <= steps; i = i + 1 {
+    let on = i.to_double() / steps.to_double()
+    let _ = reorder_list_test_move(t, x + 8.0 + dx * on, y + dy * on)
+    let _ = t.frames(1, ms=8.0)
+  }
+  let _ = t.frames(still, ms=8.0)
+  t.release(x + 8.0 + dx, y + dy)
+  kanban_test_rest(t)
+  assert_eq(test_support_idle(t), 0)
+}
+
+///| `t` walked `frames` 8ms steps' worth as a host does, skipping frames once at rest.
+fn kanban_test_wait(t : ui::Tester, frames : Int) -> Unit {
+  desktop_audit::walk_on(t, (frames + 1) / 2)
+}
+
+///| `t` walked up to 150 8ms steps' worth as a host does until everything is at rest.
+fn kanban_test_rest(t : ui::Tester) -> Unit {
+  kanban_test_wait(t, 150)
+}
+
+test "kanban: let go while the others still make way, the room between two cards never opens and closes again" {
+  // (one board all along, its cards put back between two throws)
+  let cards = signals::signal(kanban_test_cards())
+  let t = kanban_test_scene(cards)
+  for still in [0, 5, 11] {
+    for to in [(0.0, 0.8), (0.0, 1.2), (0.0, 1.8), (0.7, 0.4), (1.0, 0.7), (1.2, 1.3), (1.9, 0.6), (1.1, 1.0), (1.0, 1.5)] {
+      for steps in [3, 50] {
+        kanban_test_let_go(t, kanban_test_wide * to.0, kanban_pitch() * to.1, steps, still)
+        cards.set(kanban_test_cards())
+        desktop_audit::walk_on(t, 150)
+      }
+    }
+  }
+  t.dispose()
+}
+
+test "kanban: one the keyboard holds, dragged by the pointer, is the hand's: it follows and lands where it is let go" {
+  let cards = signals::signal(kanban_test_cards())
+  let moves = signals::ref_new([])
+  let t = kanban_test_scene(cards, moves~)
+  t.key(ui::key_tab)
+  t.key(ui::key_space)
+  kanban_test_wait(t, 60)
+  let (x, y) = kanban_test_mid(t, "Alpha")
+  t.hold_drag(x, y, x + kanban_test_wide, y, steps=12)
+  t.release(x + kanban_test_wide, y)
+  kanban_test_wait(t, 120)
+  assert_eq(moves.v, [("a", "doing", 0)])
+  let now = kanban_test_mid(t, "Alpha")
+  assert_true(test_support_near(now.0, x + kanban_test_wide, tol=0.5) && test_support_near(now.1, y, tol=0.5))
+  // (and it is let go of: the arrows move it no more)
+  t.key(ui::key_code_right)
+  kanban_test_wait(t, 60)
+  assert_true(test_support_near(kanban_test_mid(t, "Alpha").0, now.0, tol=0.5))
+  assert_eq(test_support_idle(t), 0)
+  t.dispose()
+}
+
+test "kanban: the focus gone from one the keyboard holds, by Tab or by a press elsewhere, puts it back" {
+  for by_tab in [true, false] {
+    let cards = signals::signal(kanban_test_cards())
+    let moves = signals::ref_new([])
+    let t = kanban_test_scene(cards, moves~)
+    let (x, y) = kanban_test_mid(t, "Alpha")
+    t.key(ui::key_tab)
+    t.key(ui::key_space)
+    t.key(ui::key_code_right)
+    kanban_test_wait(t, 60)
+    assert_true(kanban_test_mid(t, "Alpha").0 > x + 100.0)
+    if by_tab {
+      t.key(ui::key_tab)
+    } else {
+      let e = kanban_test_mid(t, "Echo")
+      t.tap(e.0, e.1)
+    }
+    kanban_test_wait(t, 120)
+    let now = kanban_test_mid(t, "Alpha")
+    debug_assert(test_support_near(now.0, x, tol=0.5) && test_support_near(now.1, y, tol=0.5), "by tab \{by_tab}: \{now.0}, \{now.1}")
+    assert_eq(moves.v.length(), 0)
+    assert_eq(cards.untracked(), kanban_test_cards())
+    assert_eq(test_support_idle(t), 0)
+    t.dispose()
+  }
+}
+
+test "kanban: a column's name stands on its well's own edge" {
+  let t = kanban_test_scene(signals::signal(kanban_test_cards()))
+  let card = test_support_words(t, "Alpha")
+  let name = test_support_words(t, "To do")
+  debug_assert(test_support_near(card.x - name.x, desktop_tokens::kanban_inset + desktop_tokens::kanban_pad, tol=0.75), "\{card.x} \{name.x}")
+  t.dispose()
+}
+
+test "kanban: moved by quick arrows, no two cards' room opens and closes again" {
+  for every in [5, 9, 14] {
+    let t = kanban_test_scene(signals::signal(kanban_test_cards()))
+    t.key(ui::key_tab)
+    t.key(ui::key_space)
+    for k in [ui::key_code_down, ui::key_code_down, ui::key_code_right, ui::key_code_right] {
+      t.key(k)
+      let _ = t.frames(every, ms=8.0)
+    }
+    t.key(ui::key_enter)
+    let _ = t.frames(120, ms=8.0)
+    assert_eq(test_support_idle(t), 0)
+    t.dispose()
+  }
+}
+
+test "kanban: on a phone's width a column's name is whole beside how many it holds" {
+  let wide_of = fn(wide : Double) -> Double {
+    let t = kanban_test_scene(signals::signal(kanban_test_cards()), wide~)
+    let w = test_support_words(t, "In progress").w
+    t.dispose()
+    w
+  }
+  let (narrow, whole) = (wide_of(326.0), wide_of(480.0))
+  debug_assert(test_support_near(narrow, whole, tol=0.5), "\{narrow} of \{whole}")
+}
+
+///| What each card says of itself, one a line.
+fn kanban_test_said(t : ui::Tester) -> String {
+  let mut out = ""
+  for n in t.all(view::Role::ListItem) {
+    out = out + n.label + "\n"
+  }
+  out
+}
+
+test "kanban: a card says its priority with its name, one without says none, and one raised says the new one" {
+  let cards = signals::signal(kanban_test_cards())
+  let t = kanban_test_scene(cards)
+  let _ = t.frames(2, ms=16.0)
+  let said = kanban_test_said(t)
+  debug_assert(said.contains("Bravo, High priority, To do\n") && said.contains("Alpha, To do\n"), said)
+  cards.set([KanbanCard::new("a", "todo", "Alpha", priority=Priority::Urgent)])
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(kanban_test_said(t) == "Alpha, Urgent priority, To do\n", "raised: \{kanban_test_said(t)}")
+  t.dispose()
+}
+
+test "kanban: its columns all gone while a card has the keys, no key goes anywhere; back, they go on" {
+  let all = [KanbanColumn::new("todo", "To do"), KanbanColumn::new("doing", "In progress")]
+  let columns = signals::signal(all)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = KanbanBoard(p, label=fn() { "Sprint" }, columns=fn() { columns.get() }, cards=kanban_test_cards, on_move=fn(_k, _c, _i) { () })
+  })
+  let keys = [ui::key_code_left, ui::key_code_right, ui::key_code_up, ui::key_code_down, ui::key_code_home, ui::key_code_end]
+  t.key(ui::key_tab)
+  // (each key on the very frame they went, before anything is drawn without them; then with a card taken)
+  for take in [false, true] {
+    for k in keys {
+      columns.set(all)
+      desktop_audit::walk_on(t, 30)
+      t.key(ui::key_code_home)
+      if take {
+        t.key(ui::key_space)
+      }
+      columns.set([])
+      t.key(k)
+      desktop_audit::walk_on(t, 30)
+      t.key(k)
+      if take {
+        t.key(ui::key_escape)
+      }
+      desktop_audit::walk_on(t, 30)
+    }
+  }
+  columns.set(all)
+  desktop_audit::walk_on(t, 30)
+  t.key(ui::key_code_home)
+  debug_assert(test_support_focus(t).contains("Alpha"), test_support_focus(t))
+  t.dispose()
+}
+
+///| A board of three columns, its `cards`, what it is told in `moves`, turned off as `off` says.
+fn kanban_test_board(p : view::View, cards : signals::Signal[Array[KanbanCard]], moves : signals::Ref[Array[String]], off~ : signals::Signal[Bool] = signals::signal(false), columns~ : signals::Signal[Array[KanbanColumn]] = signals::signal([KanbanColumn::new("todo", "To do"), KanbanColumn::new("doing", "In progress"), KanbanColumn::new("done", "Done")])) -> Unit {
+  let _ = KanbanBoard(
+    p,
+    label=fn() { "Sprint" },
+    columns=fn() { columns.get() },
+    cards=fn() { cards.get() },
+    on_move=fn(k, c, i) {
+      moves.v.push("\{k} to \{c} \{i}")
+      cards.set(kanban_moved(cards.untracked(), k, c, i))
+    },
+    disabled=fn() { off.get() },
+  )
+}
+
+///| Those of `cards` that `keeps` says stay.
+fn kanban_test_only(cards : signals::Signal[Array[KanbanCard]], keeps : (KanbanCard) -> Bool) -> Array[KanbanCard] {
+  let out : Array[KanbanCard] = []
+  for c in cards.untracked() {
+    if keeps(c) {
+      out.push(c)
+    }
+  }
+  out
+}
+
+///| The card `name` taken by the pointer and carried a column on along the reading, held there: where it was taken.
+fn kanban_test_carry(t : ui::Tester, name : String, dir : TextDirection) -> (Double, Double, Double) {
+  let on = if dir == TextDirection::Rtl { -kanban_test_wide } else { kanban_test_wide }
+  let (x, y) = kanban_test_mid(t, name)
+  t.press_at(x, y)
+  for i in 1..<9 {
+    t.hold_move(x + on * i.to_double() / 8.0, y)
+  }
+  let _ = t.frames(20, ms=8.0)
+  (x, y, on)
+}
+
+test "kanban: other cards coming and going under a carried one, it goes on with the pointer, the others close up round it and it lands where it is let go" {
+  test_support_both_ways(fn(dir, hold) {
+    let cards = signals::signal(kanban_test_cards())
+    let moves : signals::Ref[Array[String]] = signals::ref_new([])
+    let t = test_support_scene(dir, fn(p) { kanban_test_board(p, cards, moves) })
+    let (x, y, on) = kanban_test_carry(t, "Alpha", dir)
+    // (behind the pointer by the move it was taken with: never jumped)
+    let slop = x + on - kanban_test_mid(t, "Alpha").0
+    hold(slop.abs() < on.abs() / 4.0, "taken, it is \{slop} from the pointer")
+    let under = fn(dx : Double, said : String) {
+      let at = kanban_test_mid(t, "Alpha")
+      hold(test_support_near(at.0, x + dx - slop, tol=1.0) && test_support_near(at.1, y, tol=1.0), "\{said}: the pointer at \{x + dx}, \{y}, the card at \{at.0}, \{at.1}, \{slop} behind it at first")
+    }
+    under(on, "carried")
+    // (somebody else's doing: one gone, one come to the top of the column it is over)
+    let now : Array[KanbanCard] = [KanbanCard::new("z", "doing", "Zulu")]
+    for c in cards.untracked() {
+      if c.key != "e" {
+        now.push(c)
+      }
+    }
+    cards.set(now)
+    desktop_audit::walk_on(t, 40)
+    under(on, "one gone, one come")
+    // (the one come stands clear of the place kept for the one carried)
+    hold((kanban_test_mid(t, "Zulu").1 - y).abs() > kanban_pitch() - 4.0, "Zulu under the one carried")
+    for i in 1..<9 {
+      t.hold_move(x + on * (1.0 + i.to_double() / 8.0), y)
+    }
+    let _ = t.frames(20, ms=8.0)
+    under(2.0 * on, "carried on")
+    t.release(x + 2.0 * on, y)
+    desktop_audit::walk_on(t, 60)
+    hold(moves.v.length() == 1 && moves.v[0].contains("done 0"), "let go over Done: \{moves.v.join(", ")}")
+    hold(test_support_near(kanban_test_mid(t, "Alpha").0, x + 2.0 * on, tol=1.0), "not in its place let go")
+    t.dispose()
+  })
+}
+
+test "kanban: the carried card itself gone, or its columns turned about, nothing is held and this hold takes nothing more" {
+  test_support_both_ways(fn(dir, hold) {
+    for kind in ["gone", "columns"] {
+      let cards = signals::signal(kanban_test_cards())
+      let moves : signals::Ref[Array[String]] = signals::ref_new([])
+      let columns = signals::signal([KanbanColumn::new("todo", "To do"), KanbanColumn::new("doing", "In progress"), KanbanColumn::new("done", "Done")])
+      let t = test_support_scene(dir, fn(p) { kanban_test_board(p, cards, moves, columns~) })
+      let (x, y, on) = kanban_test_carry(t, "Alpha", dir)
+      if kind == "gone" {
+        cards.set(kanban_test_only(cards, fn(c) { c.title != "Alpha" }))
+      } else {
+        columns.set([columns.untracked()[0], columns.untracked()[2], columns.untracked()[1]])
+      }
+      desktop_audit::walk_on(t, 60)
+      let at = if kind == "gone" { (0.0, 0.0) } else { kanban_test_mid(t, "Alpha") }
+      t.hold_move(x + on * 1.5, y)
+      t.hold_move(x + on * 2.0, y)
+      let _ = t.frames(10, ms=8.0)
+      hold(kind == "gone" || kanban_test_mid(t, "Alpha") == at, "\{kind}: taken again by the same hold")
+      t.release(x + on * 2.0, y)
+      desktop_audit::walk_on(t, 60)
+      hold(moves.v.length() == 0, "\{kind}: told \{moves.v.join(", ")}")
+      t.dispose()
+    }
+  })
+}
+
+test "kanban: turned off, it lets go of the card it carried there and then, and is told nothing" {
+  test_support_both_ways(fn(dir, hold) {
+    let cards = signals::signal(kanban_test_cards())
+    let moves : signals::Ref[Array[String]] = signals::ref_new([])
+    let off = signals::signal(false)
+    let t = test_support_scene(dir, fn(p) { kanban_test_board(p, cards, moves, off~) })
+    let (x, y, on) = kanban_test_carry(t, "Alpha", dir)
+    off.set(true)
+    desktop_audit::walk_on(t, 60)
+    hold(test_support_near(kanban_test_mid(t, "Alpha").0, x, tol=1.0), "still at \{kanban_test_mid(t, "Alpha").0}, taken at \{x}")
+    t.release(x + on, y)
+    desktop_audit::walk_on(t, 60)
+    hold(moves.v.length() == 0, "turned off, yet told \{moves.v.join(", ")}")
+    t.dispose()
+  })
+}
+
+test "kanban: one the keyboard holds is held on as other cards come and go, and set down where it is" {
+  let cards = signals::signal(kanban_test_cards())
+  let moves : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = test_support_scene(TextDirection::Ltr, fn(p) { kanban_test_board(p, cards, moves) })
+  test_support_tab_to(t, "Alpha")
+  t.key(ui::key_space)
+  t.key(ui::key_code_right)
+  desktop_audit::walk_on(t, 40)
+  // (every other card of the column it is over gone: its place is the first there)
+  cards.set(kanban_test_only(cards, fn(c) { c.title == "Alpha" || c.column != "doing" }))
+  desktop_audit::walk_on(t, 40)
+  t.key(ui::key_space)
+  desktop_audit::walk_on(t, 40)
+  assert_eq(moves.v, ["a to doing 0"])
+}

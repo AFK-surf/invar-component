@@ -263,7 +263,7 @@ weight, is it balanced. What went wrong there was nearly always a rule of the co
   a row of controls is made of.
 - **Marks that take turns in one place have one name for their room** (`circle` for a ring, a spinner and a tone's sign), or
   the words move as one follows the other.
-- **A button in a field's end** stands as far in from it as from the field's top and foot (`FieldSize::control_in`), not by the
+- **A button in a field's end** stands as far in from it as from the field's top and foot (`field_control_in`), not by the
   words' own pad: its box has clear room already. `Input` does it for whatever its `suffix` holds.
 - **One ink at rest, one when lit** (`glyph_rest_ink`, `glyph_lit_ink`, `glyph_lifted_ink`), the same in rows, buttons, menus and tabs. An icon beside
   words is a step quieter than they are. Under a thin stroke it comes part of the way back, but never all the way: then

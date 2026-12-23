@@ -1,7 +1,7 @@
 // node r17_verify.mjs <base url> <out dir>
 // Round 17 evidence in real Google Chrome WebGPU over CDP: a reload's first paint (index.html's instant shell, with the
 // wasm request held back so nothing else can paint) against the GPU's first frame once it is let go, for #/desktop and
-// #/ in light and in dark (dark saved by the page itself in localStorage, then a real reload). Per scene the colour at
+// #/components in light and in dark (dark saved by the page itself in localStorage, then a real reload). Per scene the colour at
 // the sidebar's ground (80, 300) and the panel's (700, 300) in both frames, their largest channel difference (gate:
 // <= 1 of 255), the chosen row's ground, where the Desktop page's Coming soon stands, and a side-by-side picture.
 import { spawn } from "node:child_process";
@@ -205,8 +205,47 @@ async function scene(name, hash, dark) {
 
 await scene("desktop_light", "#/desktop", false);
 await scene("desktop_dark", "#/desktop", true);
-await scene("library_light", "#/", false);
-await scene("library_dark", "#/", true);
+await scene("library_light", "#/components", false);
+await scene("library_dark", "#/components", true);
+// Home: the pictures the boot page shows (shell_shots.mjs) against the page they were taken of, once it rests.
+async function home(name, w, dark, lang, most) {
+  holding = false;
+  await page.send("Emulation.setDeviceMetricsOverride", { width: w, height: 900, deviceScaleFactor: DSF, mobile: false });
+  await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  holding = true; held = [];
+  const l = loaded();
+  step(name + ": navigate, wasm held");
+  await page.send("Page.navigate", { url: `${base}?home=${name}&pg=${dark ? "dark" : "light"},${lang}#/` });
+  await within(l, 20000, "DOMContentLoaded (home)");
+  const layers = w < 960 ? 1 : 2;
+  const shown = `["--sw", "--sa"].filter(k => document.documentElement.style.getPropertyValue(k)).length`;
+  for (let i = 0; i < 100 && (!held.length || await page.evalJs(shown) < layers); i++) await sleep(50);
+  const up = await page.evalJs(shown);
+  await page.evalJs(raf2);
+  const shell = await shoot(page), heldCount = held.length;
+  holding = false;
+  for (const id of held) await page.send("Fetch.continueRequest", { requestId: id }).catch(() => {});
+  const ok = await waitReady();
+  for (let i = 0; i < 100 && await page.evalJs("!!document.getElementById('pg-shell') || window.__shellWaits()"); i++) await sleep(50);
+  await page.evalJs(raf2);
+  const gone = await page.evalJs("!document.getElementById('pg-shell')");
+  const gpu = await shoot(page);
+  const far = await util.evalJs(`(async () => {
+    const px = async b => { const i = await createImageBitmap(await (await fetch("data:image/png;base64," + b)).blob()), c = new OffscreenCanvas(i.width, i.height), g = c.getContext("2d"); g.drawImage(i, 0, 0); return g.getImageData(0, 0, i.width, i.height).data; };
+    const A = await px(${JSON.stringify(shell)}), B = await px(${JSON.stringify(gpu)});
+    let n = 0;
+    for (let i = 0; i < A.length; i += 4) if (Math.max(Math.abs(A[i] - B[i]), Math.abs(A[i + 1] - B[i + 1]), Math.abs(A[i + 2] - B[i + 2])) > 32) n++;
+    return +(n / (A.length / 4) * 100).toFixed(2);
+  })()`);
+  fs.writeFileSync(path.join(outDir, `r17_${name}_shell.png`), Buffer.from(shell, "base64"));
+  fs.writeFileSync(path.join(outDir, `r17_${name}_gpu.png`), Buffer.from(gpu, "base64"));
+  const gatePass = ok && gone && heldCount > 0 && up === layers && far <= most;
+  report.scenes.push({ name, w, dark, lang, layers: up, farPixels: far + "%", most: most + "%", gatePass });
+  console.log(name, JSON.stringify(report.scenes[report.scenes.length - 1]));
+}
+await home("home_light", 1440, false, "en", 1);
+await home("home_dark", 1440, true, "zh", 1);
+await home("home_phone", 390, false, "en", 2);
 report.errors = page.errors.slice();
 report.allPass = report.scenes.every(s => s.gatePass) && !report.errors.length;
 fs.writeFileSync(path.join(outDir, "r17_pixel_report.json"), JSON.stringify(report, null, 2));
@@ -214,5 +253,5 @@ page.close(); util.close();
 proc.kill("SIGTERM");
 await sleep(300);
 fs.rmSync(profile, { recursive: true, force: true });
-console.log(report.allPass ? "r17 verify: all 4 scenes pass" : "r17 verify: FAIL");
+console.log(report.allPass ? "r17 verify: all 7 scenes pass" : "r17 verify: FAIL");
 process.exit(report.allPass ? 0 : 1);

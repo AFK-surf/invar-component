@@ -27,23 +27,6 @@ pub fn AttachPhoto::new(id : String, label : String, source~ : String = "", tint
   AttachPhoto::{ id, label, source, tint }
 }
 
-///| What the photographs' capsule says, in one language.
-pub struct PhotoGridWords {
-  all : String
-  add : (Int) -> String
-  back : String
-}
-
-///| English: "All Photos", "Add 1 photo", "Add 3 photos".
-pub fn PhotoGridWords::en() -> PhotoGridWords {
-  PhotoGridWords::{ all: "All Photos", add: fn(n) { if n == 1 { "Add 1 photo" } else { "Add \{n} photos" } }, back: "Back" }
-}
-
-///| Simplified Chinese: "所有照片", "添加 3 张照片".
-pub fn PhotoGridWords::zh() -> PhotoGridWords {
-  PhotoGridWords::{ all: "所有照片", add: fn(n) { "添加 \{n} 张照片" }, back: "返回" }
-}
-
 ///| Where `id` stands in `chosen` (`-1`: not chosen).
 fn inline_photo_grid_place(chosen : Array[String], id : String) -> Int {
   for i, c in chosen {
@@ -58,7 +41,7 @@ fn inline_photo_grid_place(chosen : Array[String], id : String) -> Int {
 ///| through its own `tile_place`, so a press tells only the tiles whose place changed).
 fn inline_photo_grid_tile(
   row : view::View,
-  p : AttachPhoto,
+  item : () -> AttachPhoto,
   side : () -> Double,
   chosen : signals::Signal[Array[String]],
   tile_place : signals::Signal[Int],
@@ -66,7 +49,8 @@ fn inline_photo_grid_tile(
   tiles : (String, view::View) -> Unit,
 ) -> Unit {
   let place = fn() { tile_place.get() }
-  let _ = Pressable(row, label=fn() { p.label }, selected=fn() { place() >= 0 }, role=view::Role::Checkbox, on_press=fn() {
+  let p = signals::untracked(item)
+  let _ = Pressable(row, label=fn() { item().label }, selected=fn() { place() >= 0 }, role=view::Role::Checkbox, on_press=fn() {
     let now = chosen.untracked()
     let next : Array[String] = []
     let mut had = false
@@ -102,7 +86,7 @@ fn inline_photo_grid_tile(
       .group_alpha(view::Live::By(fn() { way.shown(x) }))
       .scale(view::Live::By(fn() { mobile_tokens::pop_from_scale + (1.0 - mobile_tokens::pop_from_scale) * way.shown(x) }), about=view::Pivot::At(0.5, 0.5))
       let _ = Ringed(x, r=d / 2.0, children=fn(disc : view::View) -> Unit {
-        let _ = surface(disc.fixed(d, d).center(), SurfaceKind::Pill, radius=SurfaceRadius::Capsule, fill_by=fn() { mobile_tokens::theme(disc).accent })
+        let _ = surface(disc.fixed(d, d).center(), SurfaceKind::Pill, radius=SurfaceRadius::Capsule, fill_by=fn() { mobile_tokens::theme(disc).chosen })
         // (the place it last had while it pops out)
         let shown_at = ui::ref_new(1)
         let _ = Label(disc, text=fn() {
@@ -111,7 +95,7 @@ fn inline_photo_grid_tile(
             shown_at.v = i + 1
           }
           shown_at.v.to_string()
-        }, style=mobile_tokens::TextStyle::Footnote, weight=mobile_tokens::w_semibold, ink=Ink::OnAccent, tabular=false, centered=true).words_trim(view::Live::Is(true))
+        }, style=mobile_tokens::TextStyle::Footnote, weight=mobile_tokens::w_semibold, ink=Ink::OnChosen, tabular=false, centered=true).words_trim(view::Live::Is(true))
       })
     })
   })
@@ -123,12 +107,12 @@ fn inline_photo_grid_tile(
 #render_thread
 pub fn InlinePhotoGrid(
   parent : view::View,
-  photos~ : Array[AttachPhoto],
+  photos~ : () -> Array[AttachPhoto],
   chosen~ : signals::Signal[Array[String]],
   on_back~ : () -> Unit,
   on_add~ : (Array[AttachPhoto]) -> Unit,
   on_all~ : () -> Unit,
-  words~ : PhotoGridWords = PhotoGridWords::en(),
+  words~ : () -> PhotoGridWords = fn() { words_here(parent).photo_grid },
   away~ : (String) -> Bool = fn(_id) { false },
   tiles~ : (String, view::View) -> Unit = fn(_id, _v) { () },
 ) -> view::View {
@@ -148,10 +132,17 @@ pub fn InlinePhotoGrid(
     }
     let foot_room = mobile_tokens::camera_pad * 2.0 + mobile_tokens::photo_foot_h
     // (each tile's place in `chosen`, its own: `chosen` itself followed once here, whatever the count of photographs)
-    let init_chosen = signals::untracked(fn() { chosen.get() })
-    let tile_places : Array[signals::Signal[Int]] = []
-    for p in photos {
-      tile_places.push(signals::signal(inline_photo_grid_place(init_chosen, p.id)))
+    let photos = follow_once(photos)
+    let tile_places : Map[String, signals::Signal[Int]] = Map::new()
+    let place_of = fn(id : String) -> signals::Signal[Int] {
+      match tile_places.get(id) {
+        Some(s) => s
+        None => {
+          let s = signals::signal(inline_photo_grid_place(chosen.untracked(), id))
+          tile_places.set(id, s)
+          s
+        }
+      }
     }
     g.reacts(fn() { chosen.get() }, at_start=true, fn(ids : Array[String]) {
       let at : Map[String, Int] = Map::new()
@@ -159,35 +150,31 @@ pub fn InlinePhotoGrid(
         at.set(id, j)
       }
       signals::batch(fn() {
-        for i, p in photos {
-          let next = at.get(p.id).unwrap_or(-1)
-          if tile_places[i].untracked() != next {
-            tile_places[i].set(next)
+        for id in tile_places.keys() {
+          let s = place_of(id)
+          let next = at.get(id).unwrap_or(-1)
+          if s.untracked() != next {
+            s.set(next)
           }
         }
       })
     })
     let _ = ui::scroll_box(g, bar=false, fn(col : view::View) -> Unit {
       let _ = col.gap(view::Live::Is(mobile_tokens::photo_gap)).padding(view::Live::Is((0.0, 0.0, 0.0, foot_room)))
-      let rows = (photos.length() + cols - 1) / cols
-      for r = 0; r < rows; r = r + 1 {
-        let at = r
-        let _ = col.box(fn(row : view::View) -> Unit {
+      follow(col, fn() { follow_in_rows(photos(), cols) }, fn(i : Int, _r : Array[AttachPhoto]) -> String { i.to_string() }, fn(slot, here, _at) {
+        let _ = slot.box(fn(row : view::View) -> Unit {
           let _ = row.row(view::Live::Is(true)).gap(view::Live::Is(mobile_tokens::photo_gap))
-          for c = 0; c < cols; c = c + 1 {
-            let i = at * cols + c
-            if i < photos.length() {
-              inline_photo_grid_tile(row, photos[i], side, chosen, tile_places[i], away, tiles)
-            }
-          }
+          follow(row, here, fn(_i : Int, p : AttachPhoto) -> String { "\{p.id}\u{0}\{p.source}\u{0}\{p.tint}" }, fn(slot, item, _at) {
+            inline_photo_grid_tile(slot, item, side, chosen, place_of(signals::untracked(item).id), away, tiles)
+          })
         })
-      }
+      })
     })
     // (the floating foot: back at its start, the capsule at its end)
     let pad = mobile_tokens::camera_pad
     let _ = g.box(fn(x : view::View) -> Unit {
       let _ = x.over(view::Live::Is(true), edges=(Some(pad), None, None, Some(pad)))
-      let _ = Pressable(x, label=fn() { words.back }, on_press=on_back, hit=mobile_tokens::camera_control_d, children=fn(b : view::View) -> Unit {
+      let _ = Pressable(x, label=fn() { words().back }, on_press=on_back, hit=mobile_tokens::camera_control_d, children=fn(b : view::View) -> Unit {
         let _ = b.box(fn(disc : view::View) -> Unit {
           let _ = dark_disc(disc, d=mobile_tokens::photo_foot_h)
           let _ = Glyph(disc, name="chevron-left", size=mobile_tokens::camera_control_glyph, ink_by=fn() { mobile_tokens::on_dark_ink }, weight=.Semibold, optical=true)
@@ -205,19 +192,19 @@ pub fn InlinePhotoGrid(
 ///| going from one to the other where it stands, the words said at once.
 fn inline_photo_grid_capsule(
   x : view::View,
-  photos : Array[AttachPhoto],
+  photos : () -> Array[AttachPhoto],
   chosen : signals::Signal[Array[String]],
   on_add : (Array[AttachPhoto]) -> Unit,
   on_all : () -> Unit,
-  words : PhotoGridWords,
+  words : () -> PhotoGridWords,
 ) -> Unit {
   let n = fn() { chosen.get().length() }
   let size = mobile_tokens::TextStyle::Headline.size()
   let text_w = fn(s : String) { ui::measure_text_width(s, size * mobile_tokens::type_scale(), weight=mobile_tokens::w_semibold).ceil() + 2.0 * mobile_tokens::photo_foot_pad }
-  let wide = fn() { if n() > 0 { text_w((words.add)(n())) } else { text_w(words.all) } }
+  let wide = fn() { if n() > 0 { text_w((words().add)(n())) } else { text_w(words().all) } }
   let lit = mobile_tokens::way_on(x, fn() { n() > 0 }, tint_by=fn() {
     let th = mobile_tokens::theme(x)
-    mobile_tokens::turn_tint(th.canvas, mobile_tokens::on_dark_disc, th.accent)
+    mobile_tokens::turn_tint(th.canvas, mobile_tokens::on_dark_disc, th.chosen)
   })
   // (its width: laid at the new one, drawn from the one it had, its end kept)
   let drawn_w = motion::NodeWay::new(signals::untracked(wide))
@@ -228,14 +215,14 @@ fn inline_photo_grid_capsule(
       mobile_tokens::go_way(drawn_w, x, to, mobile_tokens::m_choose, reach=1.0, tint=0.0)
     }
   })
-  let _ = Pressable(x, label=fn() { if n() > 0 { (words.add)(n()) } else { words.all } }, on_press=fn() {
+  let _ = Pressable(x, label=fn() { if n() > 0 { (words().add)(n()) } else { words().all } }, on_press=fn() {
     let ids = chosen.untracked()
     if ids.length() == 0 {
       on_all()
     } else {
       let out : Array[AttachPhoto] = []
       for id in ids {
-        for p in photos {
+        for p in signals::untracked(photos) {
           if p.id == id {
             out.push(p)
           }
@@ -246,7 +233,7 @@ fn inline_photo_grid_capsule(
   }, capsule=true, children=fn(b : view::View) -> Unit {
     let _ = b.width(view::Live::By(fn() { Some(drawn_w.target()) })).height(view::Live::Is(Some(mobile_tokens::photo_foot_h)))
     let _ = surface(b, SurfaceKind::Pill, radius=SurfaceRadius::Capsule, fill_by=fn() {
-      mobile_tokens::lerp_color(mobile_tokens::on_dark_disc, mobile_tokens::theme(b).accent, lit.shown(b))
+      mobile_tokens::lerp_color(mobile_tokens::on_dark_disc, mobile_tokens::theme(b).chosen, lit.shown(b))
     }, drawn_by=fn() {
       let more = drawn_w.shown(b) - drawn_w.target()
       if more != 0.0 { view::GroundShape::{ ..view::ground_as_laid, dx: -more, dw: more } } else { view::ground_as_laid }
@@ -254,7 +241,7 @@ fn inline_photo_grid_capsule(
     // (its words: said at once, the capsule going to their width)
     let _ = b.box(fn(l : view::View) -> Unit {
       let _ = l.over(view::Live::Is(true)).center().points(view::Live::Is(false))
-      let _ = Label(l, text=fn() { if n() > 0 { (words.add)(n()) } else { words.all } }, style=mobile_tokens::TextStyle::Headline, ink_by=fn() { mobile_tokens::on_dark_ink }, lines=Lines::One).words_trim(view::Live::Is(true))
+      let _ = Label(l, text=fn() { if n() > 0 { (words().add)(n()) } else { words().all } }, style=mobile_tokens::TextStyle::Headline, ink_by=fn() { mobile_tokens::lerp_color(mobile_tokens::on_dark_ink, mobile_tokens::theme(l).on_chosen, lit.shown(b)) }, lines=Lines::One).words_trim(view::Live::Is(true))
     })
   })
 }

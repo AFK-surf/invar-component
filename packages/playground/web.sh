@@ -12,6 +12,10 @@ trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/src"
 sed -e '/^\[link.macos\]/,$d' -e '/^film =/d' -e '/^mobile_audit =/d' -e 's@^host = @host_web = @' -e 's@packages/host"@packages/host_web"@' "$pkg/pion.toml" > "$stage/pion.toml"
 cp "$pkg/pion.lock" "$stage/pion.lock" 2>/dev/null || true
+cp -R "$pkg/fonts" "$stage/fonts"
+# (the face the Colors page carries in itself)
+mkdir -p "$stage/assets/faces"
+cp "$pkg/assets/faces/geistmono.woff2" "$stage/assets/faces/"
 for source in "$pkg"/src/*.pion; do
   case "${source##*/}" in
     main.pion|bench.pion|*_test.pion) continue ;;
@@ -109,10 +113,12 @@ fi
 python3 "$stage/tools/scripts/invar" web build --pkg "$PWD/$stage" --out "$out" --title "Invar Components" "${minify_args[@]}" --opt --json
 # (the wasm sets its words in the Inter it carries: the build's font file is not served)
 rm -f "$out/inter.woff2" "$out/inter.woff2.gz" "$out/inter.woff2.br"
-if [ -d "$pkg/assets/gradients" ]; then
-  mkdir -p "$out/gradients"
-  cp "$pkg/assets/gradients/"*.jpg "$out/gradients/"
-fi
+# (the demos' photos: each asked for as it is first drawn, none ahead)
+mkdir -p "$out/photos"
+cp "$pkg/assets/photos/"*.jpg "$out/photos/"
+# (the faces the home page sets its looks in: each asked for as its look is likely next)
+mkdir -p "$out/faces"
+cp "$pkg/assets/faces/"*.woff2 "$out/faces/"
 cp "$pkg/assets/os-x-panther-aqua.jpg" "$out/os-x-panther-aqua.jpg"
 if [ -d "$pkg/assets/brands" ]; then
   mkdir -p "$out/brands"

@@ -108,6 +108,7 @@ pub fn snap_carousel_metrics(
   card_width~ : Double = 0.0,
   min_card_w~ : Double = mobile_tokens::carousel_card_min_w,
   max_card_w~ : Double = mobile_tokens::carousel_card_max_w,
+  side~ : Double = mobile_tokens::page_x,
 ) -> SnapCarouselMetrics {
   if count <= 0 || !snap_carousel_finite(wide) || wide <= 0.0 {
     return SnapCarouselMetrics::{ count: 0, wide: 0.0, card_w: 0.0, gap: 0.0, lead: 0.0, tail: 0.0, stride: 0.0, total: 0.0, most: 0.0 }
@@ -132,7 +133,6 @@ pub fn snap_carousel_metrics(
       (cw, side, side)
     }
     SnapLeading => {
-      let side = mobile_tokens::page_x
       let raw = if snap_carousel_finite(card_width) && card_width > 0.0 {
         card_width
       } else {
@@ -199,7 +199,7 @@ pub fn snap_carousel_settle(m : SnapCarouselMetrics, predicted : Double) -> Doub
 ///| - Stable `key(i)` is the single source of identity across same-length reorders, prepends, deletions, and `0 -> N`.
 ///| - Neighbor peek (`SnapCenter` / `SnapLeading`), drag/fling snapping, mid-glide finger catch & alignment.
 ///| - External `selected` during hold/glide is queued and reliably converged (never dropped or overwritten by `shown`).
-///| - Reactive viewport width changes (320 / 393 / 430 / landscape), Reduce Motion, `Role::Slider` + `on_step`, and
+///| - Reactive viewport width changes (320 / 393 / 430 / landscape), Reduce Motion, `adjustable_places`, and
 ///|   bounded O(1) `PageDots`.
 #render_thread
 pub fn SnapCarousel(
@@ -225,305 +225,328 @@ pub fn SnapCarousel(
     Some(s) => s
     None => view::Scroll::across()
   }
-  let host = parent.by_room(fn(inner : view::View, room : view::Room) -> Unit {
-    let n_memo = inner.memo(fn() {
-      let n = count()
-      if n < 0 { 0 } else { n }
-    })
-    // (card width depends only on viewport width, never on item count: zero card-width fan-out on items mutation)
-    let card_w_memo = inner.memo(fn() {
-      snap_carousel_metrics(
-        1,
-        room.width(),
-        align~,
-        peek~,
-        gap~,
-        card_width~,
-        min_card_w~,
-        max_card_w~,
-      ).card_w
-    })
-    let metrics = inner.memo(fn() {
-      snap_carousel_metrics(
-        n_memo(),
-        room.width(),
-        align~,
-        peek~,
-        gap~,
-        card_width~,
-        min_card_w~,
-        max_card_w~,
-      )
-    })
-    // (O(1) equidistant spans: zero O(n) array allocation even for 10,000+ pages)
-    let spans = inner.memo(fn() {
-      let m = metrics()
-      AcrossSpans::Even(m.count, m.stride)
-    })
-    let shown = inner.memo(fn() {
-      let m = metrics()
-      if m.count <= 0 { 0 } else { snap_carousel_page_at(m, sc.drawn_now()) }
-    })
-
-    let st = SnapState::{
-      phase: SnapPhase::SnapIdle,
-      active_key: None,
-      last_sel: signals::untracked(selected),
-      last_wide: 0.0,
-      pending_ext: None,
-      suppress_shown: false,
+  // (to the keyboard and a screen reader it is an `adjustable`, a page a step; a finger's is its scroll's)
+  let turn : signals::Ref[(Int) -> Unit] = ui::ref_new(fn(_i) { () })
+  let said = fn(i : Int) -> String {
+    match page_label {
+      Some(f) => f(i)
+      None => (words_here(parent).common.page_of)(i + 1, count())
     }
+  }
+  adjustable_places(parent, label~, count~, at=fn() { snap_carousel_clamp_i(selected(), count()) }, go=fn(i) { (turn.v)(i) }, said~, fn(v : view::View) -> Unit {
+    let _ = v.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+    let host = v.by_room(fn(inner : view::View, room : view::Room) -> Unit {
+      let n_memo = inner.memo(fn() {
+        let n = count()
+        if n < 0 { 0 } else { n }
+      })
+      // (card width depends only on viewport width, never on item count: zero card-width fan-out on items mutation)
+      let card_w_memo = inner.memo(fn() {
+        snap_carousel_metrics(
+          1,
+          room.width(),
+          align~,
+          peek~,
+          gap~,
+          card_width~,
+          min_card_w~,
+          max_card_w~,
+          side=page_side(inner),
+        ).card_w
+      })
+      let metrics = inner.memo(fn() {
+        snap_carousel_metrics(
+          n_memo(),
+          room.width(),
+          align~,
+          peek~,
+          gap~,
+          card_width~,
+          min_card_w~,
+          max_card_w~,
+          side=page_side(inner),
+        )
+      })
+      // (O(1) equidistant spans: zero O(n) array allocation even for 10,000+ pages)
+      let spans = inner.memo(fn() {
+        let m = metrics()
+        AcrossSpans::Even(m.count, m.stride)
+      })
+      let shown = inner.memo(fn() {
+        let m = metrics()
+        if m.count <= 0 { 0 } else { snap_carousel_page_at(m, sc.drawn_now()) }
+      })
 
-    let pending_timer : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
-    let cancel_timer = fn() -> Unit {
-      match pending_timer.v {
-        Some(stop) => {
-          pending_timer.v = None
-          stop()
-        }
-        None => ()
+      let st = SnapState::{
+        phase: SnapPhase::SnapIdle,
+        active_key: None,
+        last_sel: signals::untracked(selected),
+        last_wide: 0.0,
+        pending_ext: None,
+        suppress_shown: false,
       }
-    }
-    let _ = inner.owns(fn() {
-      cancel_timer()
-      st.phase = SnapPhase::SnapIdle
-      st.pending_ext = None
-    })
 
-    let put_offset = fn(off : Double) -> Unit {
-      st.suppress_shown = true
-      sc.put(off)
-      st.suppress_shown = false
-    }
-
-    let resolve_key = fn(target_key : String, fallback : Int) -> Int {
-      let n = signals::untracked(n_memo)
-      if n <= 0 {
-        -1
-      } else {
-        let hint = snap_carousel_clamp_i(fallback, n)
-        match snap_carousel_find_key(n, fn(i) { signals::untracked(fn() { key(i) }) }, target_key, hint) {
-          Some(found) => found
-          None => hint
-        }
-      }
-    }
-
-    let apply_index = fn(idx : Int, notify : Bool) -> Unit {
-      let m = signals::untracked(metrics)
-      if m.count <= 0 {
-        st.active_key = None
-        put_offset(0.0)
-        return
-      }
-      let ci = snap_carousel_clamp_i(idx, m.count)
-      st.active_key = Some(signals::untracked(fn() { key(ci) }))
-      let want = snap_carousel_offset(m, ci)
-      if (signals::untracked(fn() { sc.drawn_now() }) - want).abs() > 0.5 {
-        put_offset(want)
-      }
-      if notify && ci != signals::untracked(selected) {
-        st.last_sel = ci
-        on_select(ci)
-      }
-    }
-
-    let finish_motion = fn() -> Unit {
-      st.phase = SnapPhase::SnapIdle
-      match st.pending_ext {
-        Some((ext_key, fallback)) => {
-          st.pending_ext = None
-          let target = resolve_key(ext_key, fallback)
-          if target >= 0 {
-            apply_index(target, true)
+      let pending_timer : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
+      let cancel_timer = fn() -> Unit {
+        match pending_timer.v {
+          Some(stop) => {
+            pending_timer.v = None
+            stop()
           }
-        }
-        None => {
-          let m = signals::untracked(metrics)
-          if m.count > 0 && !signals::untracked(fn() { sc.in_hand() }) {
-            let cur = signals::untracked(fn() { sc.drawn_now() })
-            let page = snap_carousel_page_at(m, cur)
-            apply_index(page, true)
-          }
+          None => ()
         }
       }
-    }
-
-    let _ = sc.settle_to(fn(predicted : Double, _v : Double) -> Double {
-      let m = signals::untracked(metrics)
-      if m.count <= 0 {
-        0.0
-      } else {
-        let to = snap_carousel_settle(m, predicted)
-        st.phase = SnapPhase::SnapGliding(to)
-        if signals::untracked(ui::reduced_motion) {
-          put_offset(to)
-        }
-        to
-      }
-    })
-
-    // (1a: viewport width change: early-return while holding; O(1) on normal resize, linear resolve_key only when pending_ext is set)
-    inner.reacts(fn() { room.width() }, fn(w : Double) -> Unit {
-      st.last_wide = w
-      if st.phase == SnapPhase::SnapHolding {
-        return
-      }
-      let n = signals::untracked(n_memo)
-      if n <= 0 || !(w > 0.0) {
-        return
-      }
-      let raw_sel = signals::untracked(selected)
-      let target = match st.pending_ext {
-        Some((ext_key, fallback)) => resolve_key(ext_key, fallback)
-        None => snap_carousel_clamp_i(raw_sel, n)
-      }
-      match st.phase {
-        SnapIdle => {
-          st.pending_ext = None
-          if st.active_key is None {
-            st.active_key = Some(signals::untracked(fn() { key(target) }))
-          }
-          let m = signals::untracked(metrics)
-          let want = snap_carousel_offset(m, target)
-          if (signals::untracked(fn() { sc.drawn_now() }) - want).abs() > 0.5 {
-            put_offset(want)
-          }
-        }
-        SnapHolding => ()
-        SnapGliding(_) => {
-          cancel_timer()
-          st.phase = SnapPhase::SnapIdle
-          st.pending_ext = None
-          apply_index(target, true)
-        }
-      }
-    }, at_start=true)
-
-    // (1b: single converged (count, selected, key) reactor — eliminates dual consumption of `selected()` by
-    // cleanly separating: (a) own `shown -> on_select` write-back, (b) external `selected` jump, (c) data/key mutation.
-    // O(1) when active_key stays at selected index; O(n) linear scan only when active_key or pending_ext moved.)
-    inner.reacts(fn() {
-      let n = n_memo()
-      let raw_sel = selected()
-      if n <= 0 {
-        (0, raw_sel, -1, None)
-      } else {
-        let cur = snap_carousel_clamp_i(raw_sel, n)
-        (n, raw_sel, cur, Some(key(cur)))
-      }
-    }, fn(ev : (Int, Int, Int, Option[String])) -> Unit {
-      let (n, raw_sel, cur, probe_key) = ev
-      if n <= 0 {
-        st.active_key = None
+      let _ = inner.owns(fn() {
+        cancel_timer()
+        st.phase = SnapPhase::SnapIdle
         st.pending_ext = None
-        st.last_sel = raw_sel
-        if st.phase == SnapPhase::SnapIdle {
-          put_offset(0.0)
+      })
+
+      let put_offset = fn(off : Double) -> Unit {
+        st.suppress_shown = true
+        sc.put(off)
+        st.suppress_shown = false
+      }
+
+      let resolve_key = fn(target_key : String, fallback : Int) -> Int {
+        let n = signals::untracked(n_memo)
+        if n <= 0 {
+          -1
+        } else {
+          let hint = snap_carousel_clamp_i(fallback, n)
+          match snap_carousel_find_key(n, fn(i) { signals::untracked(fn() { key(i) }) }, target_key, hint) {
+            Some(found) => found
+            None => hint
+          }
         }
-        return
       }
-      // (a) Own `shown -> on_select` write-back: pure no-op, never cuts active glide or fights finger hold
-      if raw_sel == st.last_sel && cur == raw_sel && probe_key == st.active_key {
-        return
+
+      let apply_index = fn(idx : Int, notify : Bool) -> Unit {
+        let m = signals::untracked(metrics)
+        if m.count <= 0 {
+          st.active_key = None
+          put_offset(0.0)
+          return
+        }
+        let ci = snap_carousel_clamp_i(idx, m.count)
+        st.active_key = Some(signals::untracked(fn() { key(ci) }))
+        let want = snap_carousel_offset(m, ci)
+        if (signals::untracked(fn() { sc.drawn_now() }) - want).abs() > 0.5 {
+          put_offset(want)
+        }
+        if notify && ci != signals::untracked(selected) {
+          st.last_sel = ci
+          on_select(ci)
+        }
       }
-      // (b) External `selected` jump: apply immediately when idle; queue stable key in pending_ext during hold/glide
-      if raw_sel != st.last_sel {
-        st.last_sel = raw_sel
+
+      let finish_motion = fn() -> Unit {
+        st.phase = SnapPhase::SnapIdle
+        match st.pending_ext {
+          Some((ext_key, fallback)) => {
+            st.pending_ext = None
+            let target = resolve_key(ext_key, fallback)
+            if target >= 0 {
+              apply_index(target, true)
+            }
+          }
+          None => {
+            let m = signals::untracked(metrics)
+            if m.count > 0 && !signals::untracked(fn() { sc.in_hand() }) {
+              let cur = signals::untracked(fn() { sc.drawn_now() })
+              let page = snap_carousel_page_at(m, cur)
+              apply_index(page, true)
+            }
+          }
+        }
+      }
+
+      let _ = sc.settle_to(fn(predicted : Double, _v : Double) -> Double {
+        let m = signals::untracked(metrics)
+        if m.count <= 0 {
+          0.0
+        } else {
+          let to = snap_carousel_settle(m, predicted)
+          st.phase = SnapPhase::SnapGliding(to)
+          if signals::untracked(ui::reduced_motion) {
+            put_offset(to)
+          }
+          to
+        }
+      })
+
+      // (1a: viewport width change: early-return while holding; O(1) on normal resize, linear resolve_key only when pending_ext is set)
+      inner.reacts(fn() { room.width() }, fn(w : Double) -> Unit {
+        st.last_wide = w
+        if st.phase == SnapPhase::SnapHolding {
+          return
+        }
+        let n = signals::untracked(n_memo)
+        if n <= 0 || !(w > 0.0) {
+          return
+        }
+        let raw_sel = signals::untracked(selected)
+        let target = match st.pending_ext {
+          Some((ext_key, fallback)) => resolve_key(ext_key, fallback)
+          None => snap_carousel_clamp_i(raw_sel, n)
+        }
         match st.phase {
           SnapIdle => {
             st.pending_ext = None
-            if signals::untracked(fn() { room.width() }) > 0.0 {
-              apply_index(cur, false)
-            } else {
-              st.active_key = probe_key
+            if st.active_key is None {
+              st.active_key = Some(signals::untracked(fn() { key(target) }))
+            }
+            let m = signals::untracked(metrics)
+            let want = snap_carousel_offset(m, target)
+            if (signals::untracked(fn() { sc.drawn_now() }) - want).abs() > 0.5 {
+              put_offset(want)
             }
           }
-          SnapHolding | SnapGliding(_) =>
-          match probe_key {
-            Some(k) => st.pending_ext = Some((k, cur))
-            None => ()
+          SnapHolding => ()
+          SnapGliding(_) => {
+            cancel_timer()
+            st.phase = SnapPhase::SnapIdle
+            st.pending_ext = None
+            apply_index(target, true)
           }
         }
-        return
-      }
-      // (c) Data / key mutation (same-length reorder, prepend, delete, 0 -> N, or per-slot key swap)
-      if st.phase == SnapPhase::SnapHolding || !(signals::untracked(fn() { room.width() }) > 0.0) {
-        return
-      }
-      let target = match st.pending_ext {
-        Some((ext_key, fallback)) => resolve_key(ext_key, fallback)
-        None =>
-        match st.active_key {
-          None => cur
-          Some(ak) => if probe_key == Some(ak) { cur } else { resolve_key(ak, cur) }
-        }
-      }
-      match st.phase {
-        SnapIdle => {
-          st.pending_ext = None
-          apply_index(target, true)
-        }
-        SnapGliding(_) => {
-          cancel_timer()
-          st.phase = SnapPhase::SnapIdle
-          st.pending_ext = None
-          apply_index(target, true)
-        }
-        SnapHolding => ()
-      }
-    }, at_start=true)
+      }, at_start=true)
 
-    // (3: user scroll crossing page boundary: only while actively holding/gliding and no pending external override)
-    inner.reacts(shown, fn(i : Int) -> Unit {
-      if st.suppress_shown || st.pending_ext is Some(_) || st.phase == SnapPhase::SnapIdle {
-        return
-      }
-      let n = signals::untracked(n_memo)
-      if n > 0 && i >= 0 && i < n {
-        st.active_key = Some(signals::untracked(fn() { key(i) }))
-        if i != signals::untracked(selected) {
-          st.last_sel = i
-          mobile_tokens::haptic_select()
-          on_select(i)
+      // (1b: single converged (count, selected, key) reactor — eliminates dual consumption of `selected()` by
+      // cleanly separating: (a) own `shown -> on_select` write-back, (b) external `selected` jump, (c) data/key mutation.
+      // O(1) when active_key stays at selected index; O(n) linear scan only when active_key or pending_ext moved.)
+      inner.reacts(fn() {
+        let n = n_memo()
+        let raw_sel = selected()
+        if n <= 0 {
+          (0, raw_sel, -1, None)
+        } else {
+          let cur = snap_carousel_clamp_i(raw_sel, n)
+          (n, raw_sel, cur, Some(key(cur)))
         }
-      }
-    }, at_start=false)
-
-    // (4: finger down / up transitions: handle normal settle_to glide, Reduce Motion, mid-glide catch, and key-based pending_ext)
-    inner.reacts(fn() { sc.in_hand() }, fn(held : Bool) -> Unit {
-      cancel_timer()
-      if held {
-        st.phase = SnapPhase::SnapHolding
-        return
-      }
-      match st.pending_ext {
-        Some((ext_key, fallback)) => {
+      }, fn(ev : (Int, Int, Int, Option[String])) -> Unit {
+        let (n, raw_sel, cur, probe_key) = ev
+        if n <= 0 {
+          st.active_key = None
           st.pending_ext = None
-          st.phase = SnapPhase::SnapIdle
-          let target = resolve_key(ext_key, fallback)
-          if target >= 0 {
-            apply_index(target, true)
+          st.last_sel = raw_sel
+          if st.phase == SnapPhase::SnapIdle {
+            put_offset(0.0)
           }
           return
         }
-        None => ()
-      }
-      match st.phase {
-        SnapGliding(to) => {
-          if signals::untracked(ui::reduced_motion) {
-            st.phase = SnapPhase::SnapIdle
-            let m = signals::untracked(metrics)
-            let page = snap_carousel_page_at(m, to)
-            put_offset(to)
-            if page >= 0 && page < m.count {
-              st.active_key = Some(signals::untracked(fn() { key(page) }))
-              if page != signals::untracked(selected) {
-                st.last_sel = page
-                on_select(page)
+        // (a) Own `shown -> on_select` write-back: pure no-op, never cuts active glide or fights finger hold
+        if raw_sel == st.last_sel && cur == raw_sel && probe_key == st.active_key {
+          return
+        }
+        // (b) External `selected` jump: apply immediately when idle; queue stable key in pending_ext during hold/glide
+        if raw_sel != st.last_sel {
+          st.last_sel = raw_sel
+          match st.phase {
+            SnapIdle => {
+              st.pending_ext = None
+              if signals::untracked(fn() { room.width() }) > 0.0 {
+                apply_index(cur, false)
+              } else {
+                st.active_key = probe_key
               }
             }
-          } else {
+            SnapHolding | SnapGliding(_) =>
+            match probe_key {
+              Some(k) => st.pending_ext = Some((k, cur))
+              None => ()
+            }
+          }
+          return
+        }
+        // (c) Data / key mutation (same-length reorder, prepend, delete, 0 -> N, or per-slot key swap)
+        if st.phase == SnapPhase::SnapHolding || !(signals::untracked(fn() { room.width() }) > 0.0) {
+          return
+        }
+        let target = match st.pending_ext {
+          Some((ext_key, fallback)) => resolve_key(ext_key, fallback)
+          None =>
+          match st.active_key {
+            None => cur
+            Some(ak) => if probe_key == Some(ak) { cur } else { resolve_key(ak, cur) }
+          }
+        }
+        match st.phase {
+          SnapIdle => {
+            st.pending_ext = None
+            apply_index(target, true)
+          }
+          SnapGliding(_) => {
+            cancel_timer()
+            st.phase = SnapPhase::SnapIdle
+            st.pending_ext = None
+            apply_index(target, true)
+          }
+          SnapHolding => ()
+        }
+      }, at_start=true)
+
+      // (3: user scroll crossing page boundary: only while actively holding/gliding and no pending external override)
+      inner.reacts(shown, fn(i : Int) -> Unit {
+        if st.suppress_shown || st.pending_ext is Some(_) || st.phase == SnapPhase::SnapIdle {
+          return
+        }
+        let n = signals::untracked(n_memo)
+        if n > 0 && i >= 0 && i < n {
+          st.active_key = Some(signals::untracked(fn() { key(i) }))
+          if i != signals::untracked(selected) {
+            st.last_sel = i
+            mobile_tokens::haptic_select()
+            on_select(i)
+          }
+        }
+      }, at_start=false)
+
+      // (4: finger down / up transitions: handle normal settle_to glide, Reduce Motion, mid-glide catch, and key-based pending_ext)
+      inner.reacts(fn() { sc.in_hand() }, fn(held : Bool) -> Unit {
+        cancel_timer()
+        if held {
+          st.phase = SnapPhase::SnapHolding
+          return
+        }
+        match st.pending_ext {
+          Some((ext_key, fallback)) => {
+            st.pending_ext = None
+            st.phase = SnapPhase::SnapIdle
+            let target = resolve_key(ext_key, fallback)
+            if target >= 0 {
+              apply_index(target, true)
+            }
+            return
+          }
+          None => ()
+        }
+        match st.phase {
+          SnapGliding(to) => {
+            if signals::untracked(ui::reduced_motion) {
+              st.phase = SnapPhase::SnapIdle
+              let m = signals::untracked(metrics)
+              let page = snap_carousel_page_at(m, to)
+              put_offset(to)
+              if page >= 0 && page < m.count {
+                st.active_key = Some(signals::untracked(fn() { key(page) }))
+                if page != signals::untracked(selected) {
+                  st.last_sel = page
+                  on_select(page)
+                }
+              }
+            } else {
+              match sc.glides_till() {
+                Some(end_ms) =>
+                pending_timer.v = Some(inner.at_moment(end_ms + 1.0, fn() {
+                  pending_timer.v = None
+                  finish_motion()
+                }))
+                None => finish_motion()
+              }
+            }
+          }
+          SnapHolding => {
             match sc.glides_till() {
               Some(end_ms) =>
               pending_timer.v = Some(inner.at_moment(end_ms + 1.0, fn() {
@@ -533,95 +556,55 @@ pub fn SnapCarousel(
               None => finish_motion()
             }
           }
+          SnapIdle => ()
         }
-        SnapHolding => {
-          match sc.glides_till() {
-            Some(end_ms) =>
-            pending_timer.v = Some(inner.at_moment(end_ms + 1.0, fn() {
-              pending_timer.v = None
-              finish_motion()
-            }))
-            None => finish_motion()
-          }
-        }
-        SnapIdle => ()
-      }
-    }, at_start=false)
+      }, at_start=false)
 
-    let vp = ui::scroll_row(inner, scroll=sc, fill=false, bar=false, fn(row : view::View) -> Unit {
-      let _ = row.padding(view::Live::By(fn() {
-        let m = metrics()
-        // (AcrossSpans::Even ends at n * stride = total + gap, so trim gap from tail padding for exact total width)
-        let tail_pad = if m.count > 0 && m.tail > m.gap { m.tail - m.gap } else { 0.0 }
-        (m.lead, mobile_tokens::sp_8, tail_pad, mobile_tokens::sp_8)
-      }))
-      let _ = row.box(fn(c : view::View) -> Unit {
-        let _ = c.height(view::Live::By(fn() {
-          if n_memo() == 0 { Some(0.0) } else { Some(height()) }
+      let vp = ui::scroll_row(inner, scroll=sc, fill=false, bar=false, fn(row : view::View) -> Unit {
+        let _ = row.padding(view::Live::By(fn() {
+          let m = metrics()
+          // (AcrossSpans::Even ends at n * stride = total + gap, so trim gap from tail padding for exact total width)
+          let tail_pad = if m.count > 0 && m.tail > m.gap { m.tail - m.gap } else { 0.0 }
+          (m.lead, mobile_tokens::sp_8, tail_pad, mobile_tokens::sp_8)
         }))
-        across_window(
-          c,
-          sc,
-          spans=fn() { spans() },
-          lead=0.0,
-          wide=fn() { room.width() },
-          item=fn(i) { key(i) },
-          key=fn(k : String) { k },
-          make=fn(v : view::View, p : signals::Signal[(Int, String)]) -> Unit {
-            let _ = v.height(view::Live::By(fn() { Some(height()) }))
-            let idx = signals::signal(p.untracked().0)
-            v.reacts(fn() { p.get().0 }, fn(next_i : Int) -> Unit { idx.set(next_i) }, at_start=false)
-            let _ = v.box(fn(card_slot : view::View) -> Unit {
-              let _ = card_slot
-              .width(view::Live::By(fn() { Some(card_w_memo()) }))
-              .grow(view::Live::Is(1.0))
-              item(card_slot, idx)
-            })
-          },
-        )
+        let _ = row.box(fn(c : view::View) -> Unit {
+          let _ = c.height(view::Live::By(fn() {
+            if n_memo() == 0 { Some(0.0) } else { Some(height()) }
+          }))
+          across_window(
+            c,
+            sc,
+            spans=fn() { spans() },
+            lead=0.0,
+            wide=fn() { room.width() },
+            item=fn(i) { key(i) },
+            key=fn(k : String) { k },
+            make=fn(v : view::View, p : signals::Signal[(Int, String)]) -> Unit {
+              let _ = v.height(view::Live::By(fn() { Some(height()) }))
+              let idx = signals::signal(p.untracked().0)
+              v.reacts(fn() { p.get().0 }, fn(next_i : Int) -> Unit { idx.set(next_i) }, at_start=false)
+              let _ = v.box(fn(card_slot : view::View) -> Unit {
+                let _ = card_slot
+                .width(view::Live::By(fn() { Some(card_w_memo()) }))
+                .grow(view::Live::Is(1.0))
+                item(card_slot, idx)
+              })
+            },
+          )
+        })
       })
-    })
-    let _ = vp.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+      let _ = vp.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
 
-    if dots {
-      let _ = PageDots(
-        inner,
-        count=n_memo,
-        current=fn() { snap_carousel_clamp_i(selected(), n_memo()) },
-      )
-    }
+      if dots {
+        let _ = PageDots(
+          inner,
+          count=n_memo,
+          current=fn() { snap_carousel_clamp_i(selected(), n_memo()) },
+        )
+      }
 
-    let _ = inner
-    .fills_across(view::Live::Is(true))
-    .shrink(view::Live::Is(0.0))
-    .says(view::Live::By(fn() {
-      let n = n_memo()
-      if n <= 0 {
-        Some(view::said(view::Role::Slider, label=label(), value="", range=(0.0, 0.0, 0.0), actions=[]))
-      } else {
-        let cur = snap_carousel_clamp_i(selected(), n)
-        let lbl = label()
-        let spoken = match page_label {
-          Some(f) => f(cur)
-          None => if trend_cjk(lbl) { "第 \{cur + 1} 页，共 \{n} 页" } else { "Page \{cur + 1} of \{n}" }
-        }
-        Some(view::said(
-          view::Role::Slider,
-          label=lbl,
-          value=spoken,
-          range=(0.0, cur.to_double(), (n - 1).to_double()),
-          actions=[view::Action::Increment, view::Action::Decrement],
-        ))
-      }
-    }))
-    .on_step(fn(by : Int) -> Unit {
-      let n = signals::untracked(n_memo)
-      if n <= 0 {
-        return
-      }
-      let cur = snap_carousel_clamp_i(signals::untracked(selected), n)
-      let to = snap_carousel_clamp_i(cur + by, n)
-      if to != cur {
+      let _ = inner.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+      turn.v = fn(to) {
         st.pending_ext = None
         st.phase = SnapPhase::SnapIdle
         apply_index(to, false)
@@ -630,9 +613,8 @@ pub fn SnapCarousel(
         on_select(to)
       }
     })
+    let _ = host.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
   })
-  let _ = host.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
-  host
 }
 
 // =============================================================================
@@ -668,14 +650,12 @@ pub fn value_card_shown(value : String, hidden : Bool) -> String {
 }
 
 ///| Screen reader label for a value card. When `hidden`, never includes `item.value` so sensitive digits are not leaked.
-pub fn value_card_said(item : ValueCardItem, hidden : Bool, hidden_word~ : String = "hidden") -> String {
-  let zh = trend_cjk(item.title) || trend_cjk(hidden_word)
+pub fn value_card_said(item : ValueCardItem, hidden : Bool, words : Words) -> String {
+  let sep = words.common.sep
   if hidden {
-    if zh { "\{item.title}，\{hidden_word}" } else { "\{item.title}, \{hidden_word}" }
-  } else if item.subtitle != "" {
-    if zh { "\{item.title}，\{item.value}，\{item.subtitle}" } else { "\{item.title}, \{item.value}, \{item.subtitle}" }
+    item.title + sep + words.chart.hidden
   } else {
-    if zh { "\{item.title}，\{item.value}" } else { "\{item.title}, \{item.value}" }
+    item.title + sep + item.value + (if item.subtitle == "" { "" } else { sep + item.subtitle })
   }
 }
 
@@ -698,9 +678,6 @@ pub fn ValueCarousel(
   hidden~ : () -> Bool,
   on_toggle_hidden? : (Bool) -> Unit,
   label~ : () -> String,
-  toggle_show_label~ : () -> String = fn() { "Show values" },
-  toggle_hide_label~ : () -> String = fn() { "Hide values" },
-  hidden_spoken~ : () -> String = fn() { "hidden" },
   on_press? : (Int) -> Unit,
   scroll? : view::Scroll,
 ) -> view::View {
@@ -718,7 +695,7 @@ pub fn ValueCarousel(
           let _ = head
           .row(view::Live::Is(true))
           .fills_across(view::Live::Is(true))
-          .padding(view::Live::Is((mobile_tokens::page_x, 0.0, mobile_tokens::chrome_x, mobile_tokens::sp_8)))
+          .padding(view::Live::By(fn() { (page_side(head), 0.0, mobile_tokens::chrome_x, mobile_tokens::sp_8) }))
           .lines_up(view::Live::Is(Some(view::Along::Middle)))
           let lbl = Label(head, text=label, style=mobile_tokens::TextStyle::Footnote, weight=mobile_tokens::w_medium, ink=Ink::Secondary, lines=Lines::One)
           let _ = gives_way(lbl)
@@ -726,8 +703,8 @@ pub fn ValueCarousel(
           let _ = IconButton(
             head,
             icon="eye",
-            label="",
-            label_by=fn() { if hidden() { toggle_show_label() } else { toggle_hide_label() } },
+            label=fn() { "" },
+            label_by=fn() { if hidden() { words_here(head).chart.show_values } else { words_here(head).chart.hide_values } },
             kind=IconButtonKind::Quiet,
             on_press=fn() { toggle(!hidden()) },
             figure=fn(disc, size, ink) { let _ = eye_toggle_glyph(disc, hidden~, size~, ink~, weight=.Semibold) },
@@ -743,7 +720,7 @@ pub fn ValueCarousel(
       selected~,
       on_select~,
       label~,
-      page_label=fn(i : Int) { value_card_said(item_at(i), hidden(), hidden_word=hidden_spoken()) },
+      page_label=fn(i : Int) { value_card_said(item_at(i), hidden(), words_here(col)) },
       align=SnapAlign::SnapLeading,
       peek=mobile_tokens::carousel_value_peek,
       min_card_w=mobile_tokens::carousel_value_min_w,
@@ -791,7 +768,7 @@ pub fn ValueCarousel(
           Some(f) => {
             let _ = Pressable(
               v,
-              label=fn() { value_card_said(item_at(idx.get()), hidden(), hidden_word=hidden_spoken()) },
+              label=fn() { value_card_said(item_at(idx.get()), hidden(), words_here(v)) },
               on_press=fn() { f(idx.untracked()) },
               feel=PressFeel::Sink,
               children=fn(btn) {
@@ -803,7 +780,7 @@ pub fn ValueCarousel(
           None => {
             let _ = v.box(fn(box : view::View) -> Unit {
               let _ = box.fill().says(view::Live::By(fn() {
-                Some(view::said(view::Role::Group, label=value_card_said(item_at(idx.get()), hidden(), hidden_word=hidden_spoken())))
+                Some(view::said(view::Role::Group, label=value_card_said(item_at(idx.get()), hidden(), words_here(v))))
               }))
               build_card(box)
             })

@@ -9,7 +9,8 @@
 ///|
 ///| Writing: Enter splits a block at the caret (an empty item steps out, then is a paragraph; in code it is a line break,
 ///| a second on an empty last line leaves it); Backspace at a block's start steps it out, makes it a paragraph, or joins
-///| it to the block before; Tab steps it in (the toolbar steps it out); `- `, `[] `, `> `, `# ` and ```` ``` ```` at a
+///| it to the block before; Tab steps it in (the toolbar steps it out), and goes
+///| on where there is no step in; Escape goes from the words to the block's handle, where `↑` / `↓` go to the others'; `- `, `[] `, `> `, `# ` and ```` ``` ```` at a
 ///| paragraph's start make the block. An `@` after a space opens the people it may name in a card anchored under the
 ///| `@` itself (narrowed as the handle is written); a `/` on an empty line opens the kinds of block likewise; `↑` / `↓`
 ///| move through the card's rows, Return takes the one lit, Escape lets the card go, the words still written in as it
@@ -27,6 +28,7 @@
 ///| takes the block's words; dismissed, it goes.
 
 import "desktop_tokens"
+import "headless"
 import "motion"
 import "signals"
 import "text"
@@ -65,58 +67,6 @@ struct MarkdownEditorPick {
   ticked : Bool
 }
 
-///| Words that change with the screen's language.
-pub struct MarkdownEditorWords {
-  pub title : String
-  pub body : String
-  pub people : String
-  pub blocks : String
-  pub languages : String
-  pub handle : String
-  pub indent : String
-  pub outdent : String
-  pub mention : String
-  pub duplicate : String
-  pub delete : String
-  pub shapes : Array[String]
-}
-
-///|
-pub fn MarkdownEditorWords::en() -> MarkdownEditorWords {
-  MarkdownEditorWords::{
-    title: "Title",
-    body: "Write, or type / for blocks",
-    people: "People",
-    blocks: "Blocks",
-    languages: "Language",
-    handle: "Move or choose block",
-    indent: "Indent",
-    outdent: "Outdent",
-    mention: "Mention",
-    duplicate: "Duplicate",
-    delete: "Delete",
-    shapes: ["Text", "Heading", "Bulleted list", "To-do", "Code", "Quote"],
-  }
-}
-
-///|
-pub fn MarkdownEditorWords::zh() -> MarkdownEditorWords {
-  MarkdownEditorWords::{
-    title: "标题",
-    body: "写点什么，或输入 / 插入块",
-    people: "成员",
-    blocks: "块",
-    languages: "语言",
-    handle: "移动或选中块",
-    indent: "增加缩进",
-    outdent: "减少缩进",
-    mention: "提及",
-    duplicate: "复制块",
-    delete: "删除",
-    shapes: ["正文", "标题", "无序列表", "待办", "代码", "引用"],
-  }
-}
-
 ///| The shapes, in the order the toolbar and the `/` card list them.
 pub let markdown_shapes : Array[DocShape] = [
   DocShape::AsText,
@@ -152,6 +102,7 @@ fn markdown_editor_shape_name(words : MarkdownEditorWords, s : DocShape) -> Stri
 ///| What moves one block: drawn down (`y`, points), lifted (`lift`, `0 … 1`), and its node.
 struct MarkdownEditorRow {
   slot : view::View
+  handle : signals::Ref[Option[view::View]]
   y : motion::NodeWay
   lift : motion::NodeWay
 }
@@ -167,24 +118,29 @@ pub struct MarkdownEditorHost {
   focus : signals::Signal[Int]
   chosen : signals::Signal[Array[Int]]
   ask : signals::Signal[MarkdownEditorAsk]
-  lit : signals::Signal[Int]
+  // (by its key, people coming or going never putting it on another, and where it stood last, for the next to stand
+  // there once it is gone; `""` while the keys chose none: the first)
+  lit : signals::Signal[(String, Int)]
   suggestion : signals::Signal[Option[(Int, String)]]
-  people : Array[MentionPerson]
+  people : () -> Array[MentionPerson]
   fields : Map[Int, ui::Field]
   words_at : Map[Int, view::View]
   lang_at : Map[Int, view::View]
   rows : Map[Int, MarkdownEditorRow]
   // (the block held to be put elsewhere: its id, `-1` none)
   held : signals::Signal[Int]
-  words : MarkdownEditorWords
+  // (its words where its app said them; else those said where what says them stands)
+  words : Option[() -> MarkdownEditorWords]
+  // (whether its editor's card is up)
+  offered : signals::Signal[Bool]
 }
 
-///| A host for `markdown` (read as `DocModel::from_markdown` reads it) under `title`, its `@` naming `people`.
+///| A host for `markdown` (read as `DocModel::from_markdown` reads it) under `title`, its `@` naming `people` (followed).
 pub fn MarkdownEditorHost::new(
   markdown~ : String = "",
   title~ : String = "",
-  people~ : Array[MentionPerson] = [],
-  words~ : MarkdownEditorWords = MarkdownEditorWords::en(),
+  people~ : () -> Array[MentionPerson] = fn() { [] },
+  words? : () -> MarkdownEditorWords,
 ) -> MarkdownEditorHost {
   let doc = signals::signal(DocModel::from_markdown(markdown))
   MarkdownEditorHost::{
@@ -197,15 +153,24 @@ pub fn MarkdownEditorHost::new(
     focus: signals::signal(-1),
     chosen: signals::signal([]),
     ask: signals::signal(MdAskNone),
-    lit: signals::signal(0),
+    lit: signals::signal(("", 0)),
     suggestion: signals::signal(None),
-    people,
+    people: follow_once(people),
     fields: Map::new(),
     words_at: Map::new(),
     lang_at: Map::new(),
     rows: Map::new(),
     held: signals::signal(-1),
     words,
+    offered: signals::signal(false),
+  }
+}
+
+///| What it says at `v` (followed): its app's own words, else those said where `v` stands.
+fn MarkdownEditorHost::said(self : MarkdownEditorHost, v : view::View) -> MarkdownEditorWords {
+  match self.words {
+    Some(own) => own()
+    None => words_here(v).editor
   }
 }
 
@@ -238,7 +203,7 @@ pub fn MarkdownEditorHost::chosen(self : MarkdownEditorHost) -> Array[Int] {
 
 ///| Whether the card is up: a person being named, a block's kind or a code block's language asked (followed).
 pub fn MarkdownEditorHost::asking(self : MarkdownEditorHost) -> Bool {
-  self.picks().length() > 0
+  self.offered.get()
 }
 
 ///| The field block `id` is written in (made the first time it is asked for, holding its words).
@@ -316,7 +281,7 @@ fn MarkdownEditorHost::caret_in(self : MarkdownEditorHost, id : Int) -> Int {
 fn MarkdownEditorHost::markdown_editor_asked(self : MarkdownEditorHost, ask : MarkdownEditorAsk) -> Unit {
   if ask != self.ask.untracked() {
     self.ask.set(ask)
-    self.lit.set(0)
+    self.lit.set(("", 0))
   }
 }
 
@@ -360,8 +325,9 @@ fn MarkdownEditorHost::typed(self : MarkdownEditorHost, id : Int) -> Unit {
     self.doc.set(now)
   }
   let ask = match doc_mention_at(text, caret) {
-    Some(m) if self.people.length() > 0 => MdAskMention(id, m, caret)
-    _ =>
+    // (asked though there is nobody yet: the card opens as somebody comes)
+    Some(m) => MdAskMention(id, m, caret)
+    None =>
     match doc_slash_at(text, caret) {
       Some(q) if block.kind == DocKind::DocPara => MdAskSlash(id, q)
       _ => MdAskNone
@@ -391,18 +357,36 @@ fn MarkdownEditorHost::back_at_start(self : MarkdownEditorHost, id : Int) -> Uni
   self.apply(self.doc.untracked().backspace_at_start(id))
 }
 
+///| A code block's language as `words` name it: `lang`, a name in every language, or what says it is in none.
+fn markdown_editor_lang_name(words : MarkdownEditorWords, lang : String) -> String {
+  if lang == "" || lang == doc_plain_lang { words.plain_code } else { lang }
+}
+
+///| The language code block `id` of `doc` is in; `""` for what is no code block.
+fn markdown_editor_lang(doc : DocModel, id : Int) -> String {
+  match doc.block(id) {
+    Some(b) =>
+    match b.kind {
+      DocCode(l) => if l == "" { doc_plain_lang } else { l }
+      _ => ""
+    }
+    None => ""
+  }
+}
+
 ///| The rows of the card as what is asked says (none asked: none): the people the `@` may name, the kinds the `/` may
-///| make (those whose name starts with what follows it), a code block's languages (its own ticked).
-fn MarkdownEditorHost::picks(self : MarkdownEditorHost) -> Array[MarkdownEditorPick] {
+///| make (those whose name starts with what follows it), a code block's languages (its own ticked), named as at `v`.
+fn MarkdownEditorHost::picks(self : MarkdownEditorHost, v : view::View) -> Array[MarkdownEditorPick] {
   let out : Array[MarkdownEditorPick] = []
   match self.ask.get() {
     MdAskMention(_, m, _) => {
+      let people = (self.people)()
       let handles : Array[String] = []
-      for p in self.people {
+      for p in people {
         handles.push(p.handle)
       }
       let keep = doc_mention_matches(handles, m.query)
-      for p in self.people {
+      for p in people {
         if keep.contains(p.handle) && out.length() < desktop_tokens::md_pop_rows {
           out.push(MarkdownEditorPick::{ key: p.handle, label: p.handle, glyph: "", initials: markdown_editor_initials(p.name), ticked: false })
         }
@@ -410,23 +394,16 @@ fn MarkdownEditorHost::picks(self : MarkdownEditorHost) -> Array[MarkdownEditorP
     }
     MdAskSlash(_, q) => {
       for s in markdown_shapes {
-        let name = markdown_editor_shape_name(self.words, s)
+        let name = markdown_editor_shape_name(self.said(v), s)
         if doc_mention_matches([name], q).length() > 0 {
           out.push(MarkdownEditorPick::{ key: markdown_shape_glyph(s), label: name, glyph: markdown_shape_glyph(s), initials: "", ticked: false })
         }
       }
     }
     MdAskLang(id) => {
-      let now = match self.doc.get().block(id) {
-        Some(b) =>
-        match b.kind {
-          DocCode(l) => if l == "" { doc_plain_lang } else { l }
-          _ => ""
-        }
-        None => ""
-      }
+      let now = markdown_editor_lang(self.doc.get(), id)
       for l in doc_code_langs {
-        out.push(MarkdownEditorPick::{ key: l, label: l, glyph: "", initials: "", ticked: l == now })
+        out.push(MarkdownEditorPick::{ key: l, label: markdown_editor_lang_name(self.said(v), l), glyph: "", initials: "", ticked: l == now })
       }
     }
     MdAskNone => ()
@@ -477,11 +454,7 @@ pub fn MarkdownEditorHost::pick_shape(self : MarkdownEditorHost, shape : DocShap
 pub fn MarkdownEditorHost::ask_lang(self : MarkdownEditorHost, id : Int) -> Unit {
   self.markdown_editor_asked(if self.ask.untracked() == MdAskLang(id) { MdAskNone } else { MdAskLang(id) })
   // (the language it is in lit first, as a menu opens on its chosen row)
-  for i, p in signals::untracked(fn() { self.picks() }) {
-    if p.ticked {
-      self.lit.set(i)
-    }
-  }
+  self.lit.set((markdown_editor_lang(self.doc.untracked(), id), 0))
 }
 
 ///| What is asked let go of (the card going).
@@ -762,9 +735,9 @@ fn markdown_editor_word_sets(text : String, kind : DocKind, th : desktop_tokens:
   out
 }
 
-///| What a screen reader calls a block: its words, or what it is where it has none.
-fn markdown_editor_said(host : MarkdownEditorHost, b : DocBlock) -> String {
-  if b.text != "" { b.text } else { markdown_editor_shape_name(host.words, b.kind.shape()) }
+///| What a screen reader calls a block at `v`: its words, or what it is where it has none.
+fn markdown_editor_said(v : view::View, host : MarkdownEditorHost, b : DocBlock) -> String {
+  if b.text != "" { b.text } else { markdown_editor_shape_name(host.said(v), b.kind.shape()) }
 }
 
 ///| The text style a block of `kind` is written in.
@@ -774,6 +747,21 @@ fn markdown_editor_style(kind : DocKind) -> desktop_tokens::TextStyle {
     DocCode(_) => desktop_tokens::code_style
     _ => desktop_tokens::TextStyle::Body
   }
+}
+
+///| The keys from `words` (a field that keeps `Tab`) to the stop after it, as `Tab` would take them: past the last, the
+///| window's first. Whether they went.
+fn markdown_editor_goes_on(words : view::View) -> Bool {
+  let stops = words.tree.focus_order()
+  for i, at in stops {
+    if at.id == words.id() {
+      return match words.tree.view_of(stops[(i + 1) % stops.length()].id) {
+        Some(v) => v.ask_focus(visible=true)
+        None => false
+      }
+    }
+  }
+  false
 }
 
 ///| The field block `id` (`kind`) is written in, in `w`.
@@ -789,9 +777,10 @@ fn markdown_editor_words(w : view::View, host : MarkdownEditorHost, id : Int, ki
   let node = ui::field(
     w,
     f,
-    placeholder_by=fn() { if host.only_empty.get() == id { host.words.body } else { "" } },
-    size_by=fn() { desktop_tokens::style_size_of(w, style) },
-    line_by=fn() { desktop_tokens::style_line_of(w, style) },
+    placeholder_by=fn() { if host.only_empty.get() == id { host.said(w).body } else { "" } },
+    size_by=fn() { desktop_tokens::field_size_of(w, style) },
+    line_by=fn() { desktop_tokens::field_line_of(w, style) },
+    weight_by=fn() { desktop_tokens::field_weight_of(w) },
     min_lines=1,
     max_lines=400,
     mono=code,
@@ -803,7 +792,7 @@ fn markdown_editor_words(w : view::View, host : MarkdownEditorHost, id : Int, ki
       let th = desktop_tokens::theme(w)
       (ink_of(th, ink), th.ink3, th.accent)
     },
-    label=host.words.body,
+    label_by=fn() { host.said(w).body },
   )
   let _ = node.fills_across(view::Live::Is(true)).cursor(view::Live::Is(Some(view::Cursor::IBeam)))
   host.words_at.set(id, node)
@@ -817,25 +806,34 @@ fn markdown_editor_words(w : view::View, host : MarkdownEditorHost, id : Int, ki
       None => ()
     }
   })
+  // (left while what it asks has nothing to show: let go of, so no card opens where nobody writes any more)
+  let _ = node.reacts(fn() { f.focused() }, fn(in_it : Bool) -> Unit {
+    if !in_it && !host.offered.untracked() {
+      match host.ask.untracked() {
+        MdAskMention(at, _, _) | MdAskSlash(at, _) => if at == id { host.dismiss() }
+        _ => ()
+      }
+    }
+  })
   // (the card's keys while it is up, Backspace at the words' start, Tab: the block's own, before the field takes them
   // or the focus goes on)
   let _ = node.on_key_first(fn(k : view::Key) -> Bool {
     if !signals::untracked(fn() { f.focused() }) {
       return false
     }
-    let picks = signals::untracked(fn() { host.picks() })
+    let picks = signals::untracked(fn() { host.picks(w) })
     if picks.length() > 0 && k.mods == 0 {
-      let lit = host.lit.untracked()
+      let lit = markdown_editor_lit(picks, host.lit.untracked())
       if k.code == ui::key_code_down {
-        host.lit.set(if lit + 1 < picks.length() { lit + 1 } else { 0 })
+        host.light(picks, if lit + 1 < picks.length() { lit + 1 } else { 0 })
         return true
       }
       if k.code == ui::key_code_up {
-        host.lit.set(if lit > 0 { lit - 1 } else { picks.length() - 1 })
+        host.light(picks, if lit > 0 { lit - 1 } else { picks.length() - 1 })
         return true
       }
       if k.code == ui::key_code_enter {
-        host.take_pick(picks[if lit < picks.length() { lit } else { 0 }].key)
+        host.take_pick(picks[lit].key)
         return true
       }
       if k.code == ui::key_escape {
@@ -850,10 +848,25 @@ fn markdown_editor_words(w : view::View, host : MarkdownEditorHost, id : Int, ki
         return true
       }
     }
+    // (a step in where there is one; else Tab goes on, never held in the block)
     if k.code == ui::key_tab && k.mods == 0 {
-      host.focus.set(id)
-      host.indent()
-      return true
+      if signals::untracked(fn() { host.doc.get().can_indent(id) }) {
+        host.focus.set(id)
+        host.indent()
+        return true
+      }
+      return markdown_editor_goes_on(node)
+    }
+    // (out of the words onto the block: its handle, from where the arrows go to the others')
+    if k.code == ui::key_escape && k.mods == 0 {
+      return match host.rows.get(id) {
+        Some(r) =>
+        match r.handle.v {
+          Some(h) => h.ask_focus(visible=true)
+          None => false
+        }
+        None => false
+      }
     }
     false
   })
@@ -863,7 +876,7 @@ fn markdown_editor_words(w : view::View, host : MarkdownEditorHost, id : Int, ki
 fn markdown_editor_marker(row : view::View, style : desktop_tokens::TextStyle, body : (view::View) -> Unit) -> Unit {
   let _ = row.box(fn(m : view::View) -> Unit {
     let _ = m
-    .width(view::Live::Is(Some(desktop_tokens::md_marker_w)))
+    .width(view::Live::By(fn() { Some(desktop_tokens::column_grown(m, desktop_tokens::md_marker_w)) }))
     .height(view::Live::By(fn() { Some(desktop_tokens::style_line_of(m, style)) }))
     .shrink(view::Live::Is(0.0))
     .row(view::Live::Is(true))
@@ -890,14 +903,14 @@ fn markdown_editor_block_body(b : view::View, host : MarkdownEditorHost, id : In
       words_box(b, first)
     }
     DocBullet(i) => {
-      let _ = b.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Start))).padding(view::Live::Is((step(i), 0.0, 0.0, 0.0)))
+      let _ = b.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Start))).padding_logical(view::Live::Is((0.0, 0.0, 0.0, step(i))))
       markdown_editor_marker(b, desktop_tokens::TextStyle::Body, fn(m : view::View) {
         let _ = Label(m, text=fn() { if i > 0 { "\u{25E6}" } else { "\u{2022}" } }, style=desktop_tokens::TextStyle::Body, ink=Ink::Secondary)
       })
       words_box(b, first)
     }
     DocTask(_, i) => {
-      let _ = b.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Start))).padding(view::Live::Is((step(i), 0.0, 0.0, 0.0)))
+      let _ = b.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Start))).padding_logical(view::Live::Is((0.0, 0.0, 0.0, step(i))))
       let done = fn() {
         match block().kind {
           DocTask(c, _) => c
@@ -905,7 +918,7 @@ fn markdown_editor_block_body(b : view::View, host : MarkdownEditorHost, id : In
         }
       }
       markdown_editor_marker(b, desktop_tokens::TextStyle::Body, fn(m : view::View) {
-        let _ = Pressable(m, label=fn() { markdown_editor_said(host, block()) }, on_press=fn() {
+        let _ = Pressable(m, label=fn() { markdown_editor_said(m, host, block()) }, on_press=fn() {
           host.doc.set(host.doc.untracked().toggle_task(id))
         }, feel=PressFeel::None, role=view::Role::Checkbox, selected=done, haptic=Haptic::Select, children=fn(hit : view::View) -> Unit {
           // (its box at the column's start, the words a step after it, as a bullet's are)
@@ -923,8 +936,8 @@ fn markdown_editor_block_body(b : view::View, host : MarkdownEditorHost, id : In
     DocCode(_) => {
       let lang = fn() {
         match block().kind {
-          DocCode(l) => if l == "" { doc_plain_lang } else { l }
-          _ => doc_plain_lang
+          DocCode(l) => markdown_editor_lang_name(host.said(b), l)
+          _ => markdown_editor_lang_name(host.said(b), "")
         }
       }
       // (drawn as a `CodeBlock` is: the well grey in a hairline at a control's corner, a head over a hairline rule, the
@@ -940,16 +953,15 @@ fn markdown_editor_block_body(b : view::View, host : MarkdownEditorHost, id : In
         let _ = well.box(fn(hd : view::View) -> Unit {
           let _ = hd
           .row(view::Live::Is(true))
-          .height(view::Live::Is(Some(desktop_tokens::md_code_head_h)))
+          .height(row_h(hd, desktop_tokens::md_code_head_h))
           .lines_up(view::Live::Is(Some(view::Along::Middle)))
           .padding(view::Live::By(fn() {
             let x = desktop_tokens::theme(hd).gap(desktop_tokens::code_pad_x)
             (x, 0.0, x, 0.0)
           }))
-          let btn = Button(hd, label=lang, on_press=fn() { host.ask_lang(id) }, kind=ButtonKind::Ghost, size=ButtonSize::Xs, trailing_icon="chevron-down", said_by=fn() {
-            host.words.languages + ", " + lang()
+          let btn = Button(hd, label=lang, on_press=fn() { host.ask_lang(id) }, kind=ButtonKind::Ghost, size=ButtonSize::Xs, trailing_icon="chevron-down", flush=ControlFlush::Start, said_by=fn() {
+            host.said(hd).languages + ", " + lang()
           })
-          let _ = btn.margin_logical(view::Live::By(fn() { desktop_tokens::quiet_btn_opens(desktop_tokens::theme(hd), desktop_tokens::btn_xs_pad) }))
           host.lang_at.set(id, btn)
           let _ = btn.owns(fn() {
             match host.lang_at.get(id) {
@@ -987,10 +999,10 @@ fn markdown_editor_build_key(kind : DocKind) -> String {
 ///| A document's blocks under its title, written in where they stand (see the file's head). `host` holds what is
 ///| written; a `MarkdownToolbar` shares it. `assistant`: the words of the bar a suggestion comes in.
 #render_thread
-pub fn MarkdownEditor(parent : view::View, host~ : MarkdownEditorHost, assistant~ : AssistantWords = AssistantWords::en()) -> view::View {
+pub fn MarkdownEditor(parent : view::View, host~ : MarkdownEditorHost, assistant~ : () -> AssistantWords = fn() { words_here(parent).assistant }) -> view::View {
   parent.box(fn(col : view::View) -> Unit {
     let _ = col.min_width(view::Live::Is(Some(0.0)))
-    said_group(col, host.words.title)
+    said_group(col, fn() { host.said(col).title })
     // (while blocks are chosen: Backspace deletes them, Escape lets them go)
     let _ = col.on_key_first(fn(k : view::Key) -> Bool {
       if signals::untracked(fn() { host.chosen.get().length() }) == 0 {
@@ -1009,7 +1021,7 @@ pub fn MarkdownEditor(parent : view::View, host~ : MarkdownEditorHost, assistant
     // (the title: Title1 at 600, Enter goes on into the first block)
     let _ = col.box(fn(t : view::View) -> Unit {
       // (its words on the blocks' words' edge, past their handles' room)
-      let _ = t.margin(view::Live::By(fn() { (desktop_tokens::md_handle_room, 0.0, 0.0, desktop_tokens::theme(t).gap(desktop_tokens::md_editor_title_gap)) }))
+      let _ = t.margin_logical(view::Live::By(fn() { (0.0, 0.0, desktop_tokens::theme(t).gap(desktop_tokens::md_editor_title_gap), desktop_tokens::md_handle_room) }))
       let style = desktop_tokens::md_editor_title_style
       host.title.sets(fn(text : String) -> Array[ui::WordsSet] {
         [ui::WordsSet::{ from: 0, to: text.length(), weight: desktop_tokens::md_editor_title_weight, style: 0, color: 0L, ground: 0L, strike: false, leads: false }]
@@ -1017,9 +1029,10 @@ pub fn MarkdownEditor(parent : view::View, host~ : MarkdownEditorHost, assistant
       let f = ui::field(
         t,
         host.title,
-        placeholder=host.words.title,
-        size_by=fn() { desktop_tokens::style_size_of(t, style) },
-        line_by=fn() { desktop_tokens::style_line_of(t, style) },
+        placeholder_by=fn() { host.said(col).title },
+        size_by=fn() { desktop_tokens::field_size_of(t, style) },
+        line_by=fn() { desktop_tokens::field_line_of(t, style) },
+        weight_by=fn() { desktop_tokens::field_weight_of(t) },
         max_lines=3,
         enter_sends=true,
         submitted=fn(_s : String) {
@@ -1036,7 +1049,7 @@ pub fn MarkdownEditor(parent : view::View, host~ : MarkdownEditorHost, assistant
           let th = desktop_tokens::theme(t)
           (th.ink, th.ink3, th.accent)
         },
-        label=host.words.title,
+        label_by=fn() { host.said(col).title },
       )
       let _ = f.fills_across(view::Live::Is(true)).cursor(view::Live::Is(Some(view::Cursor::IBeam)))
     })
@@ -1049,7 +1062,7 @@ pub fn MarkdownEditor(parent : view::View, host~ : MarkdownEditorHost, assistant
 }
 
 ///| The blocks of `host` in `list`, each in a node of its own kept by its id, moved by the pointer (see the file's head).
-fn markdown_editor_blocks(list : view::View, host : MarkdownEditorHost, assistant : AssistantWords) -> Unit {
+fn markdown_editor_blocks(list : view::View, host : MarkdownEditorHost, assistant : () -> AssistantWords) -> Unit {
   // (a held block: where the pointer took it, the blocks' tops and heights as it was taken, where it lands)
   let grab = signals::ref_new(0.0)
   let moved = signals::ref_new(false)
@@ -1174,6 +1187,7 @@ fn markdown_editor_blocks(list : view::View, host : MarkdownEditorHost, assistan
     host.move_block(f, to)
     desktop_tokens::haptic_select()
   }
+  let rove = headless::RovingFocus::new(axis=headless::GroupAxis::Vertical, roving=true, wraps=false)
   list.each(fn() { host.doc.get().ids() }, fn(id : Int) -> Int { id }, at_once=true, fn(slot : view::View, item : signals::Signal[Int]) -> Unit {
     let id = item.untracked()
     // (what the row reads of the document, its chosen and its held, each its own: a keystroke in one block tells that
@@ -1187,7 +1201,7 @@ fn markdown_editor_blocks(list : view::View, host : MarkdownEditorHost, assistan
     let block = fn() { mine.get() }
     let is_chosen = signals::computed(fn(_) { host.chosen.get().contains(id) })
     let is_held = signals::computed(fn(_) { host.held.get() == id })
-    let row = MarkdownEditorRow::{ slot, y: motion::NodeWay::new(0.0), lift: motion::NodeWay::new(0.0) }
+    let row = MarkdownEditorRow::{ slot, handle: signals::ref_new(None), y: motion::NodeWay::new(0.0), lift: motion::NodeWay::new(0.0) }
     host.rows.set(id, row)
     let _ = slot.owns(fn() {
       match host.rows.get(id) {
@@ -1215,24 +1229,28 @@ fn markdown_editor_blocks(list : view::View, host : MarkdownEditorHost, assistan
       .row(view::Live::Is(true))
       .lines_up(view::Live::Is(Some(view::Along::Start)))
       .min_width(view::Live::Is(Some(0.0)))
-      .padding(view::Live::By(fn() {
+      .padding_logical(view::Live::By(fn() {
         let th = desktop_tokens::theme(face)
-        (0.0, th.gap(desktop_tokens::md_block_pad_y), th.gap(desktop_tokens::md_block_pad_x), th.gap(desktop_tokens::md_block_pad_y))
+        (th.gap(desktop_tokens::md_block_pad_y), th.gap(desktop_tokens::md_block_pad_x), th.gap(desktop_tokens::md_block_pad_y), 0.0)
       }))
       // (the handle: seen while the pointer is over the block, it is chosen or held, or the keys are on the handle; a
-      // click chooses, a drag carries it. It takes the keys whether seen or not: Tab reaches every block's)
+      // click chooses, a drag carries it. The keys reach it whether seen or not: the handles are one stop of Tab, ↑ ↓
+      // going between them)
       let _ = face.box(fn(lane : view::View) -> Unit {
         let _ = lane.width(view::Live::Is(Some(desktop_tokens::md_handle_room))).shrink(view::Live::Is(0.0)).row(view::Live::Is(true)).justify(view::Lies::Middle)
         let _ = lane.box(fn(h : view::View) -> Unit {
           let seen = fn() { slot.pointer_within() || chosen() || held() || h.focus_shown() }
           // (clicked, or Return or Space with the keys on it: its block chosen, Shift adding it to what is chosen)
-          let _ = pressable(h, label=fn() { host.words.handle }, on_press=fn() {
+          let _ = pressable(h, label=fn() { host.said(h).handle }, on_press=fn() {
             host.choose(id, adding=(ui::mods_held() & ui::mod_shift_key) != 0)
           }, feel=PressFeel::None)
           control_face(h, by=h, rest=fn(th) { desktop_tokens::with_alpha(th.press, 0.0) }, radius=SurfaceRadius::R(desktop_tokens::r_s))
           let _ = h.fixed(desktop_tokens::md_handle_d, desktop_tokens::md_handle_d).center()
           // (never pressed unseen: the pointer over it is over its block, which shows it)
-          let _ = h.group_alpha(view::Live::By(fn() { if seen() { 1.0 } else { 0.0 } }))
+          let _ = h.group_alpha(view::Live::By(fn() { if seen() { 1.0 } else { 0.0 } })).points(view::Live::By(seen))
+          rove.add(h, preferred=fn() { host.focus.get() == id })
+          row.handle.v = Some(h)
+          let _ = h.on_focused_key(fn(k : view::Key) -> Bool { k.mods == 0 && rove.step(k.code) is Some(_) })
           let _ = h.cursor(view::Live::By(fn() { Some(if held() { view::Cursor::Grabbing } else { view::Cursor::Grab }) }))
           let _ = Glyph(h, name="grip-vertical", size=desktop_tokens::md_handle_glyph, ink=Ink::Tertiary)
           // (dragged past the slop up or down: the block lifted and carried, the press called off)
@@ -1275,7 +1293,7 @@ fn markdown_editor_blocks(list : view::View, host : MarkdownEditorHost, assistan
         None => false
       }
     }, at_once=true, fn(s : view::View) {
-      let _ = s.padding(view::Live::Is((desktop_tokens::md_handle_room, desktop_tokens::sp_4, 0.0, desktop_tokens::sp_4)))
+      let _ = s.padding_logical(view::Live::Is((desktop_tokens::sp_4, 0.0, desktop_tokens::sp_4, desktop_tokens::md_handle_room)))
       let _ = WritingAssistant(s, suggestion=fn() {
         match host.suggestion.get() {
           Some((_, w)) => w
@@ -1289,7 +1307,7 @@ fn markdown_editor_blocks(list : view::View, host : MarkdownEditorHost, assistan
 ///| The card the editor opens (`@`, `/`, a code block's language) in `col`, over what is under it, anchored under where
 ///| it is asked (see the file's head).
 fn markdown_editor_card(col : view::View, host : MarkdownEditorHost) -> Unit {
-  let up = fn() { host.picks().length() > 0 }
+  let up = fn() { host.picks(col).length() > 0 }
   let way = desktop_tokens::way_on(
     col,
     up,
@@ -1314,11 +1332,17 @@ fn markdown_editor_card(col : view::View, host : MarkdownEditorHost) -> Unit {
   })
   // (the rows as they were last asked, kept while the card goes)
   let rows : signals::Signal[Array[MarkdownEditorPick]] = signals::signal([])
-  col.reacts(fn() { host.picks() }, at_start=true, fn(p : Array[MarkdownEditorPick]) -> Unit {
+  col.reacts(fn() { host.picks(col) }, at_start=true, fn(p : Array[MarkdownEditorPick]) -> Unit {
     if p.length() > 0 {
       rows.set(p)
+      if host.lit.untracked().0 != "" {
+        host.light(p, markdown_editor_lit(p, host.lit.untracked()))
+      }
     }
+    host.offered.set(p.length() > 0)
   })
+  let _ = col.owns(fn() { host.offered.set(false) })
+  let lit = signals::computed(fn(_was : Option[Int]) -> Int { markdown_editor_lit(rows.get(), host.lit.get()) })
   col.show(fn() { up() || way.goes(col) }, at_once=true, fn(o : view::View) {
     let _ = o.over(view::Live::Is(true)).points(view::Live::Is(false))
     o.switch_by(fn() { last.get() }, fn(m : view::View, at : (Int, Int, Bool)) -> Unit {
@@ -1353,9 +1377,9 @@ fn markdown_editor_card(col : view::View, host : MarkdownEditorHost) -> Unit {
       .points(view::Live::By(up))
       .says(view::Live::By(fn() {
         let label = match host.ask.get() {
-          MdAskMention(_, _, _) => host.words.people
-          MdAskLang(_) => host.words.languages
-          _ => host.words.blocks
+          MdAskMention(_, _, _) => host.said(m).people
+          MdAskLang(_) => host.said(m).languages
+          _ => host.said(m).blocks
         }
         Some(view::said(view::Role::Listbox, label~))
       }))
@@ -1368,18 +1392,43 @@ fn markdown_editor_card(col : view::View, host : MarkdownEditorHost) -> Unit {
           }
           out
         }, fn(p : (Int, MarkdownEditorPick)) -> String { p.1.key }, at_once=true, fn(r : view::View, p : signals::Signal[(Int, MarkdownEditorPick)]) -> Unit {
-          markdown_editor_pick_row(r, host, p)
+          markdown_editor_pick_row(r, host, p, fn() { lit.get() })
         })
       })
     })
   })
 }
 
+///| Which of `picks` is lit as `lit` says: the one of its key; that gone, the next to stand where it stood; the first
+///| while none was chosen.
+fn markdown_editor_lit(picks : Array[MarkdownEditorPick], lit : (String, Int)) -> Int {
+  for i, p in picks {
+    if p.key == lit.0 {
+      return i
+    }
+  }
+  if lit.1 < picks.length() {
+    lit.1
+  } else if picks.length() > 0 {
+    picks.length() - 1
+  } else {
+    0
+  }
+}
+
+///| The one at `at` of `picks` lit.
+fn MarkdownEditorHost::light(self : MarkdownEditorHost, picks : Array[MarkdownEditorPick], at : Int) -> Unit {
+  let now = (picks[at].key, at)
+  if now != self.lit.untracked() {
+    self.lit.set(now)
+  }
+}
+
 ///| One row of the card: its lead (an avatar, a glyph), its words, its tick where it is the one now; lit by the keys
 ///| at once, pressed as a menu's row is.
-fn markdown_editor_pick_row(r : view::View, host : MarkdownEditorHost, p : signals::Signal[(Int, MarkdownEditorPick)]) -> Unit {
+fn markdown_editor_pick_row(r : view::View, host : MarkdownEditorHost, p : signals::Signal[(Int, MarkdownEditorPick)], lit_at : () -> Int) -> Unit {
   let pick = fn() { p.get().1 }
-  let lit = fn() { host.lit.get() == p.get().0 }
+  let lit = fn() { lit_at() == p.get().0 }
   let _ = Pressable(r, label=fn() { pick().label }, on_press=fn() { host.take_pick(signals::untracked(pick).key) }, feel=PressFeel::None, role=view::Role::Option, selected=lit, children=fn(row : view::View) -> Unit {
     // (lit, the quiet selection fill, its corners concentric with the card's: the card's less the room round its rows;
     // moved by the keys, there on the next frame, never faded across: ↓ / ↑ held step as fast as the keys repeat)
@@ -1395,14 +1444,14 @@ fn markdown_editor_pick_row(r : view::View, host : MarkdownEditorHost, p : signa
     .row(view::Live::Is(true))
     .lines_up(view::Live::Is(Some(view::Along::Middle)))
     .gap(view::Live::By(fn() { desktop_tokens::theme(row).gap(desktop_tokens::sp_8) }))
-    .min_height(view::Live::Is(Some(desktop_tokens::md_pop_row_h)))
+    .min_height(row_h(row, desktop_tokens::md_pop_row_h))
     .padding(view::Live::By(fn() {
       let x = desktop_tokens::theme(row).gap(desktop_tokens::sp_8)
       (x, 0.0, x, 0.0)
     }))
     let first = signals::untracked(pick)
     if first.initials != "" {
-      let _ = Avatar(row, content=fn() { AvatarContent::Initials(pick().initials) }, size=AvatarSize::S, tint=avatar_tint_of(first.label))
+      let _ = Avatar(row, content=fn() { AvatarContent::Initials(pick().initials) }, size=AvatarSize::S, tint_by=fn() { avatar_tint_of(pick().label) })
     } else if first.glyph != "" {
       let _ = Glyph(row, name=first.glyph, size=desktop_tokens::g_16, ink=Ink::Secondary)
     }
@@ -1433,14 +1482,14 @@ pub fn MarkdownToolbar(parent : view::View, host~ : MarkdownEditorHost) -> view:
         (p, p, p, p)
       }))
       .gap(view::Live::By(fn() { desktop_tokens::theme(bar).gap(desktop_tokens::md_toolbar_group_gap) }))
-      .says(view::Live::Is(Some(view::said(view::Role::Toolbar, label=host.words.blocks))))
+      .says(view::Live::By(fn() { Some(view::said(view::Role::Toolbar, label=host.said(bar).blocks)) }))
       // (what each of its buttons does now, worked out once and told to them all: a broadcast, read by every part of each
       // button, changing only as the caret goes to another block or what is chosen changes)
       let said = fn(f : () -> Bool) -> signals::Computed[Bool] { signals::broadcast_computed(fn(_) { f() }) }
       let none_aimed = said(fn() { host.markdown_editor_aimed().length() == 0 })
       let can_in = said(fn() { host.can_indent() })
       let can_out = said(fn() { host.can_outdent() })
-      let can_name = said(fn() { host.focus.get() >= 0 && host.people.length() > 0 })
+      let can_name = said(fn() { host.focus.get() >= 0 && (host.people)().length() > 0 })
       let any_chosen = said(fn() { host.chosen.get().length() > 0 })
       let shape_now = signals::broadcast_computed(fn(_) {
         match host.shape_now() {
@@ -1448,13 +1497,17 @@ pub fn MarkdownToolbar(parent : view::View, host~ : MarkdownEditorHost) -> view:
           None => []
         }
       })
-      let items : Array[ToggleItem] = []
-      for s in markdown_shapes {
-        items.push(toggle_item(markdown_shape_glyph(s), label=markdown_editor_shape_name(host.words, s), icon=markdown_shape_glyph(s)))
+      let items = fn() -> Array[ToggleItem] {
+        let words = host.said(bar)
+        let out : Array[ToggleItem] = []
+        for s in markdown_shapes {
+          out.push(toggle_item(markdown_shape_glyph(s), label=markdown_editor_shape_name(words, s), icon=markdown_shape_glyph(s)))
+        }
+        out
       }
       let _ = ToggleGroup(
         bar,
-        label=host.words.blocks,
+        label=fn() { host.said(bar).blocks },
         items~,
         value=fn() { shape_now.get() },
         on_change=fn(v : Array[String]) {
@@ -1485,43 +1538,25 @@ pub fn MarkdownToolbar(parent : view::View, host~ : MarkdownEditorHost) -> view:
           desktop_tokens::theme(g).gap(desktop_tokens::md_toolbar_gap)
         }))
       })
-      let tool = fn(icon : String, label : String, on_press : () -> Unit, able : () -> Bool) {
-        let _ = IconButton(tools, icon~, label=fn() { label }, on_press~, size=IconButtonSize::Compact, disabled=fn() { !able() })
+      let tool = fn(icon : String, label : (MarkdownEditorWords) -> String, on_press : () -> Unit, able : () -> Bool) {
+        let _ = IconButton(tools, icon~, label=fn() { label(host.said(tools)) }, on_press~, size=IconButtonSize::Compact, disabled=fn() { !able() })
       }
-      tool("doc-outdent", host.words.outdent, fn() { host.outdent() }, fn() { can_out.get() })
-      tool("doc-indent", host.words.indent, fn() { host.indent() }, fn() { can_in.get() })
-      tool("at-sign", host.words.mention, fn() { host.mention() }, fn() { can_name.get() })
-      tool("copy", host.words.duplicate, fn() { host.duplicate() }, fn() { any_chosen.get() })
-      tool("trash", host.words.delete, fn() { host.delete() }, fn() { any_chosen.get() })
+      tool("doc-outdent", fn(w) { w.outdent }, fn() { host.outdent() }, fn() { can_out.get() })
+      tool("doc-indent", fn(w) { w.indent }, fn() { host.indent() }, fn() { can_in.get() })
+      tool("at-sign", fn(w) { w.mention }, fn() { host.mention() }, fn() { can_name.get() })
+      tool("copy", fn(w) { w.duplicate }, fn() { host.duplicate() }, fn() { any_chosen.get() })
+      tool("trash", fn(w) { w.delete }, fn() { host.delete() }, fn() { any_chosen.get() })
     })
   })
-}
-
-///| Words that change with the screen's language: the assistant bar's.
-pub struct AssistantWords {
-  pub title : String
-  pub accept : String
-  pub dismiss : String
-  pub retry : String
-  pub writing : String
-}
-
-///|
-pub fn AssistantWords::en() -> AssistantWords {
-  AssistantWords::{ title: "Suggestion", accept: "Accept", dismiss: "Dismiss", retry: "Try again", writing: "Writing…" }
-}
-
-///|
-pub fn AssistantWords::zh() -> AssistantWords {
-  AssistantWords::{ title: "建议", accept: "采用", dismiss: "忽略", retry: "重试", writing: "正在撰写…" }
 }
 
 ///| The bar a writing assistant's suggestion comes in: a raised card in two parts. Its head says what it is: the
 ///| sparkles in the secondary ink (`md_assist_glyph`) before `Suggestion` (Footnote, `w_medium`, the secondary ink), the
 ///| suggested words under it (`suggestion`, followed; Body in the ink, at most `md_assist_lines` lines). Its foot, under
 ///| a hairline across the card, holds its actions on both its sides: `Try again` (quiet, a glyph before it, starting on
-///| the edge the sparkles and the words start on) at its start where `on_retry` is said, and at its end `Dismiss` (outlined) before `Accept` (the ink button, the one commit). While
-///| `busy` (followed) the words are `Writing…` beside a spinner, and `Accept` and `Try again` take no press.
+///| the edge the sparkles and the words start on) at its start where `on_retry` is said, and at its end `Dismiss`
+///| (outlined) before `Accept` (the ink button, the one commit). While `busy` (followed) the words are `Writing…` beside
+///| a spinner, and `Accept` and `Try again` take no press.
 #render_thread
 pub fn WritingAssistant(
   parent : view::View,
@@ -1530,10 +1565,10 @@ pub fn WritingAssistant(
   on_dismiss~ : () -> Unit,
   on_retry? : () -> Unit,
   busy~ : () -> Bool = fn() { false },
-  words~ : AssistantWords = AssistantWords::en(),
+  words~ : () -> AssistantWords = fn() { words_here(parent).assistant },
 ) -> view::View {
   Surface(parent, kind=SurfaceKind::Raised, radius=SurfaceRadius::R(desktop_tokens::md_assist_r), clips=true, children=fn(card : view::View) -> Unit {
-    let _ = card.min_width(view::Live::Is(Some(0.0))).says(view::Live::Is(Some(view::said(view::Role::Group, label=words.title))))
+    let _ = card.min_width(view::Live::Is(Some(0.0))).says(view::Live::By(fn() { Some(view::said(view::Role::Group, label=words().title)) }))
     // (its head and its words)
     let _ = card.box(fn(col : view::View) -> Unit {
       let _ = col
@@ -1549,14 +1584,14 @@ pub fn WritingAssistant(
         .lines_up(view::Live::Is(Some(view::Along::Middle)))
         .gap(view::Live::By(fn() { desktop_tokens::theme(head).gap(desktop_tokens::md_assist_head_gap) }))
         let _ = glyph_leads(Glyph(head, name="sparkles", size=desktop_tokens::md_assist_glyph, ink=Ink::Secondary), "sparkles", desktop_tokens::md_assist_glyph)
-        let _ = Label(head, text=fn() { words.title }, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium, ink=Ink::Secondary, lines=Lines::One)
+        let _ = Label(head, text=fn() { words().title }, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium, ink=Ink::Secondary, lines=Lines::One)
       })
       let _ = col.box(fn(w : view::View) -> Unit {
         let _ = w.row(view::Live::Is(true)).lines_up_first_line(view::Live::Is(true)).gap(view::Live::Is(desktop_tokens::sp_6))
         w.show(busy, at_once=true, contents=true, fn(s : view::View) { let _ = glyph_leads(Spinner(s, size=desktop_tokens::g_14), "circle", desktop_tokens::g_14) })
         let _ = w.box(fn(t : view::View) -> Unit {
           let _ = gives_way(t)
-          let _ = Label(t, text=fn() { if busy() { words.writing } else { suggestion() } }, style=desktop_tokens::TextStyle::Body, ink_by=fn() {
+          let _ = Label(t, text=fn() { if busy() { words().writing } else { suggestion() } }, style=desktop_tokens::TextStyle::Body, ink_by=fn() {
             ink_on(t, if busy() { Ink::Secondary } else { Ink::Primary })
           }, lines=Lines::Max(desktop_tokens::md_assist_lines))
         })
@@ -1565,28 +1600,31 @@ pub fn WritingAssistant(
     // (its foot: a hairline across the card, the retry at its start, the dismissal and the commit at its end)
     let _ = card.box(fn(foot : view::View) -> Unit {
       separator_over(foot, tone=SeparatorTone::Hair)
+      let gap = fn() { desktop_tokens::theme(foot).gap(desktop_tokens::md_assist_action_gap) }
       let _ = foot
       .row(view::Live::Is(true))
+      .wraps(view::Live::By(fn() { Some(gap()) }))
       .fills_across(view::Live::Is(true))
       .lines_up(view::Live::Is(Some(view::Along::Middle)))
-      .gap(view::Live::By(fn() { desktop_tokens::theme(foot).gap(desktop_tokens::md_assist_action_gap) }))
-      .padding(view::Live::By(fn() {
+      .gap(view::Live::By(gap))
+      .padding_logical(view::Live::By(fn() {
         // (at its start the words' edge, which the quiet button's glyph stands on; at its end the grounds of the buttons,
         // as far in from the card's side as from its foot)
         let th = desktop_tokens::theme(foot)
         let p = th.gap(desktop_tokens::md_assist_foot_pad)
-        (th.gap(desktop_tokens::md_assist_pad), p, p, p)
+        (p, p, p, th.gap(desktop_tokens::md_assist_pad))
       }))
       match on_retry {
-        Some(f) => {
-          let _ = Button(foot, label=fn() { words.retry }, on_press=f, kind=ButtonKind::Ghost, size=ButtonSize::S, icon="rotate-cw", disabled=busy)
-          .margin_logical(view::Live::By(fn() { desktop_tokens::quiet_btn_opens(desktop_tokens::theme(foot), desktop_tokens::btn_s_pad, glyph=true) }))
-        }
+        // (its glyph on the edge the words over it start on, only its wash reaching past it)
+        Some(f) => { let _ = Button(foot, label=fn() { words().retry }, on_press=f, kind=ButtonKind::Ghost, size=ButtonSize::S, icon="rotate-cw", flush=ControlFlush::Start, disabled=busy) }
         None => ()
       }
-      let _ = foot.box(fn(gap : view::View) -> Unit { let _ = gives_way(gap) })
-      let _ = Button(foot, label=fn() { words.dismiss }, on_press=on_dismiss, kind=ButtonKind::Outline, size=ButtonSize::S)
-      let _ = Button(foot, label=fn() { words.accept }, on_press=on_accept, kind=ButtonKind::Ink, size=ButtonSize::S, icon="check", disabled=busy)
+      // (the two that finish it, at its end; on a line of their own where the retry leaves them no room)
+      let _ = foot.box(fn(ends : view::View) -> Unit {
+        let _ = action_row(ends, gap~).grow(view::Live::Is(1.0))
+        let _ = Button(ends, label=fn() { words().dismiss }, on_press=on_dismiss, kind=ButtonKind::Outline, size=ButtonSize::S)
+        let _ = Button(ends, label=fn() { words().accept }, on_press=on_accept, kind=ButtonKind::Ink, size=ButtonSize::S, icon="check", disabled=busy)
+      })
     })
   })
 }

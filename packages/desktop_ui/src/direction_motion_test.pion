@@ -1,0 +1,301 @@
+import "desktop_audit"
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+// What moves is its mirror on every frame it moves, whichever way it reads; and one turned round half way through goes on
+// as if it had read that way from the start: what it holds never leaves it.
+
+///| A window's width in these.
+let direction_motion_w : Double = 1280.0
+
+///| Where a window turned round while it is up is said to be made.
+let direction_motion_turned : String = "direction_motion_turned"
+
+///| A component and what is done to it, one step after another.
+struct DirectionMotion {
+  name : String
+  make : (view::View) -> Array[(ui::Tester) -> Unit]
+  ///| Whether, turned round on its way, it is at once where it goes (what was measured on the screen as it set out), not on its way.
+  lands : Bool
+}
+
+///| A thing drawn on a frame: its words or what it is, and where its box and its ground are drawn.
+struct DirectionSeen {
+  said : String
+  x : Double
+  y : Double
+  w : Double
+  h : Double
+}
+
+///| All that shows on this frame (words, a glyph, a ground), in the order it is drawn.
+fn direction_motion_seen(t : ui::Tester) -> Array[DirectionSeen] {
+  let out : Array[DirectionSeen] = []
+  guard ui::view_tree() is Some(tree) else { return out }
+  for d in t.drawn() {
+    if d.alpha <= 0.01 || d.w < 0.5 || d.h < 0.5 {
+      continue
+    }
+    let said = if d.words != "" { d.words } else if d.shapes.length() > 0 { "a glyph" } else if d.ground != 0L { "a ground" } else { "" }
+    if said == "" {
+      continue
+    }
+    let g = tree.ground_drawn_of(d.id)
+    out.push(DirectionSeen::{ said, x: d.x + g.dx, y: d.y + g.dy, w: d.w + g.dw, h: d.h + g.dh })
+  }
+  out
+}
+
+///| What `row` draws on every frame of its steps, reading left to right to frame `turned` and right to left from it on.
+fn direction_motion_run(row : DirectionMotion, turned : Int, each : Int) -> Array[Array[DirectionSeen]] {
+  let dir = signals::signal(if turned == 0 { TextDirection::Rtl } else { TextDirection::Ltr })
+  let steps : signals::Ref[Array[(ui::Tester) -> Unit]] = signals::ref_new([])
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.dir(view::Live::By(fn() { Some(match dir.get() { Rtl => view::Direction::Rtl; Ltr => view::Direction::Ltr }) }))
+    let _ = root.box(fn(p : view::View) -> Unit {
+      desktop_tokens::provide_suite(p, fn() { desktop_tokens::SuitePreset::default() })
+      let _ = surface(p.fill(), SurfaceKind::Canvas, tells=false).padding(view::Live::Is((40.0, 40.0, 40.0, 40.0)))
+      // (as wide as the window: nothing here leans on where a column leaves what is narrower than it)
+      let _ = p.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Start)))
+      let _ = p.box(fn(col : view::View) -> Unit {
+        let _ = col.width(view::Live::Is(Some(480.0))).shrink(view::Live::Is(0.0))
+        steps.v = (row.make)(col)
+      })
+    })
+  }, w=direction_motion_w, h=800.0, dark=false, platform=0, loc=direction_motion_turned + ":1:1")
+  desktop_audit::walk_on(t, 40)
+  let out : Array[Array[DirectionSeen]] = []
+  let mut n = 0
+  for step in steps.v {
+    step(t)
+    for _i in 0..<each {
+      n = n + 1
+      if n == turned {
+        dir.set(TextDirection::Rtl)
+      }
+      let _ = t.frame(ms=1000.0 / 120.0)
+      out.push(direction_motion_seen(t))
+    }
+  }
+  if turned == 0 {
+    // (turned round at rest: laid out on that frame alone, then nothing drawn)
+    desktop_audit::walk_on(t, 120)
+    dir.set(TextDirection::Ltr)
+    let _ = t.frame(ms=16.0)
+    let mut laid = 0
+    for _i in 0..<4 {
+      let _ = t.frame(ms=16.0)
+      laid = laid + t.frame_perf().laid
+    }
+    debug_assert(laid == 0 && test_support_idle(t) == 0, "\{row.name}: laid out \{laid} after the frame it is turned round on, \{test_support_idle(t)} drawn at rest")
+  }
+  t.dispose()
+  out
+}
+
+///| The first thing in `b` that is not where `a`'s is (`mirror`: where the mirror puts it), from frame `from` on.
+fn direction_motion_off(a : Array[Array[DirectionSeen]], b : Array[Array[DirectionSeen]], from : Int, mirror : Bool) -> Option[String] {
+  for i in from..<a.length() {
+    if a[i].length() != b[i].length() {
+      return Some("frame \{i}: \{a[i].length()} things drawn, and \{b[i].length()}")
+    }
+    for j, p in a[i] {
+      let q = b[i][j]
+      let want = if mirror { direction_motion_w - p.x - p.w } else { p.x }
+      if p.said != q.said || !test_support_near(want, q.x, tol=1.0) || !test_support_near(p.y, q.y, tol=1.0) || !test_support_near(p.w, q.w, tol=1.0) {
+        return Some("frame \{i}: \{p.said} (\{q.said}) \{p.w}x\{p.h} at \{p.x} \{p.y} wants \{want}, stands \{q.x} \{q.y}, wide \{q.w}")
+      }
+    }
+  }
+  None
+}
+
+///| A row whose state is one number, sent to each of `to`.
+fn direction_motion_goes(name : String, from : Double, to : Array[Double], lands~ : Bool = false, make : (view::View, signals::Signal[Double]) -> Unit) -> DirectionMotion {
+  DirectionMotion::{ name, lands, make: fn(p) {
+    let s = signals::signal(from)
+    make(p, s)
+    let steps : Array[(ui::Tester) -> Unit] = []
+    for x in to {
+      steps.push(fn(_t) { s.set(x) })
+    }
+    steps
+  } }
+}
+
+///| Everything that slides, or comes out of a side.
+fn direction_motion_rows() -> Array[DirectionMotion] {
+  let five = fn() { ["One", "Two", "Six", "Ten", "All"] }
+  let many = fn() { ["Overview", "Activity", "Members", "Billing", "Usage", "Security", "Audit"] }
+  let narrow = fn(p : view::View, make : (view::View) -> Unit) -> Unit {
+    let _ = p.box(fn(r) {
+      let _ = r.row(view::Live::Is(true))
+      let _ = r.box(fn(b) {
+        let _ = b.width(view::Live::Is(Some(220.0))).shrink(view::Live::Is(0.0))
+        make(b)
+      })
+    })
+  }
+  let whole = fn(s : signals::Signal[Double]) { fn() { s.get().to_int() } }
+  let rows = [
+    direction_motion_goes("slider", 20.0, [90.0, 40.0], fn(p, s) { let _ = Slider(p, value=fn() { s.get() }, on_change=fn(x) { s.set(x) }, min=0.0, max=100.0, label=fn() { "Volume" }) }),
+    direction_motion_goes("range slider", 20.0, [60.0, 0.0], fn(p, s) { let _ = RangeSlider(p, low=fn() { s.get() }, high=fn() { 90.0 }, on_change=fn(a, _b) { s.set(a) }, min=0.0, max=100.0, label=fn() { "Price" }) }),
+    direction_motion_goes("progress", 0.1, [0.9, 0.3], fn(p, s) { let _ = ProgressBar(p, value=fn() { s.get() }, label=fn() { "Upload" }) }),
+    direction_motion_goes("switch", 0.0, [1.0, 0.0], fn(p, s) {
+      let _ = p.box(fn(r) {
+        let _ = r.row(view::Live::Is(true))
+        let _ = Switch(r, on=fn() { s.get() > 0.5 }, on_change=fn(_o) { () }, label=fn() { "Wi-Fi" })
+      })
+    }),
+    direction_motion_goes("segmented", 0.0, [4.0, 1.0], fn(p, s) { let _ = Segmented(p, labels=five, selected=whole(s), on_select=fn(_i) { () }, fill=true) }),
+    direction_motion_goes("tabs", 0.0, [4.0, 1.0], fn(p, s) { let _ = Tabs(p, labels=five, selected=whole(s), on_select=fn(_i) { () }) }),
+    direction_motion_goes("tab nav", 0.0, [3.0, 1.0], fn(p, s) { let _ = TabNav(p, tabs=many, active=whole(s), on_select=fn(_i) { () }) }),
+    // (more tabs than there is room for: the strip scrolls to the chosen one, the last and back to the first)
+    direction_motion_goes("tabs in a narrow column", 0.0, [6.0, 0.0], fn(p, s) { narrow(p, fn(b) { let _ = Tabs(b, labels=many, selected=whole(s), on_select=fn(_i) { () }) }) }),
+    direction_motion_goes("tab nav in a narrow column", 0.0, [6.0, 0.0], fn(p, s) { narrow(p, fn(b) { let _ = TabNav(b, tabs=many, active=whole(s), on_select=fn(_i) { () }) }) }),
+    direction_motion_goes("scope bar in a narrow column", 0.0, [6.0, 0.0], fn(p, s) { narrow(p, fn(b) { let _ = ScopeBar(b, scopes=many, selected=whole(s), on_select=fn(_i) { () }, shown=fn() { true }) }) }),
+    direction_motion_goes("carousel", 0.0, [2.0, 1.0], fn(p, s) {
+      let index = signals::signal(0)
+      p.reacts(fn() { s.get() }, fn(x : Double) { index.set(x.to_int()) }, at_start=false)
+      let _ = Carousel(p, count=fn() { 4 }, index~, slide=fn(b, i) { let _ = Label(b, text=fn() { "Slide \{i}" }) })
+    }),
+    // (its page rides its edge, from where it stood on the screen)
+    direction_motion_goes("sidebar folding to its rail", 0.0, [1.0, 0.0], lands=true, fn(p, s) {
+      let rail = signals::signal(false)
+      p.reacts(fn() { s.get() }, fn(x : Double) { view::transition(fn() { rail.set(x > 0.5) }) }, at_start=false)
+      let _ = p.box(fn(r) {
+        let _ = r.row(view::Live::Is(true)).height(view::Live::Is(Some(300.0)))
+        let groups = [SidebarGroup::new("Projects", folds=true, items=[SidebarItem::new("plan", "Plan", icon="folder"), SidebarItem::new("notes", "Notes", icon="inbox")])]
+        let _ = Sidebar(r, groups=fn() { groups }, selected=fn() { "plan" }, on_select=fn(_id) { () }, rail~, shortcut=false)
+        let _ = r.box(fn(page) {
+          let _ = page.grow(view::Live::Is(1.0))
+          let _ = Body(page, text=fn() { "The plan" })
+        })
+      })
+    }),
+    direction_motion_goes("side drawer", 0.0, [1.0, 0.0], fn(p, s) {
+      let open = signals::signal(false)
+      p.reacts(fn() { s.get() }, fn(x : Double) { open.set(x > 0.5) }, at_start=false)
+      let _ = SideDrawer(p, open~, label=fn() { "Menu" }, children=fn(side) { let _ = Body(side, text=fn() { "Library" }) })
+    }),
+    // (taken away and given: those after it on their way from where each stood on the screen, it covered by them)
+    DirectionMotion::{ lands: true, name: "token field", make: fn(p) {
+      let tokens = signals::signal(["Lin Park", "Ada Wong", "Sam Lee"])
+      let field = ui::Field::new()
+      field.set("jo")
+      let _ = TokenField(p, tokens=fn() { tokens.get() }, on_add=fn(_s) { () }, on_remove=fn(_s) { () }, field~, placeholder=fn() { "Add people" }, label=fn() { "To" })
+      let set = fn(now : Array[String]) { view::transition(fn() { tokens.set(now) }) }
+      [
+        fn(_t) { set(["Ada Wong", "Sam Lee"]) },
+        fn(_t) { set(["Ada Wong"]) },
+        fn(_t) { set(["Ada Wong", "Mara Lindqvist"]) },
+      ]
+    } },
+    DirectionMotion::{ lands: true, name: "attachments", make: fn(p) {
+      let made = fn(names : Array[String]) -> Array[ComposerAttachment] {
+        let out : Array[ComposerAttachment] = []
+        for n in names {
+          out.push(ComposerAttachment::new(n, n, subtitle="PDF, 240 KB", icon="file-text"))
+        }
+        out
+      }
+      let files = signals::signal(made(["Brief.pdf", "Q3.pdf", "Plan.pdf"]))
+      let _ = AttachmentStrip(p, items=fn() { files.get() }, on_remove=fn(_k) { () })
+      let set = fn(now : Array[String]) { view::transition(fn() { files.set(made(now)) }) }
+      [
+        fn(_t) { set(["Q3.pdf", "Plan.pdf"]) },
+        fn(_t) { set(["Q3.pdf"]) },
+        fn(_t) { set(["Q3.pdf", "Notes.pdf"]) },
+      ]
+    } },
+    DirectionMotion::{ lands: true, name: "pictures", make: fn(p) {
+      let made = fn(names : Array[String]) -> Array[MediaItem] {
+        let out : Array[MediaItem] = []
+        for n in names {
+          out.push(MediaItem::new(n, name=n))
+        }
+        out
+      }
+      let items = signals::signal(made(["Alps", "Beach", "City"]))
+      let _ = MediaPickerField(p, items=fn() { items.get() }, on_remove=fn(_k) { () }, on_add=fn() { () })
+      let set = fn(now : Array[String]) { view::transition(fn() { items.set(made(now)) }) }
+      [
+        fn(_t) { set(["Beach", "City"]) },
+        fn(_t) { set(["Beach"]) },
+        fn(_t) { set(["Beach", "Dunes"]) },
+      ]
+    } },
+    // (held, its knob widens towards the track's middle)
+    DirectionMotion::{ lands: false, name: "switch held", make: fn(p) {
+      let _ = p.box(fn(r) {
+        let _ = r.row(view::Live::Is(true))
+        let _ = Switch(r, on=fn() { true }, on_change=fn(_o) { () }, label=fn() { "Wi-Fi" })
+      })
+      let at = fn(t : ui::Tester) -> (Double, Double) {
+        let (x, y, w, h) = t.get(view::Role::Switch, label="Wi-Fi").rect
+        (x + w / 2.0, y + h / 2.0)
+      }
+      [fn(t) { let (x, y) = at(t); t.press_at(x, y) }, fn(t) { let (x, y) = at(t); t.release(x, y) }]
+    } },
+    DirectionMotion::{ lands: false, name: "tray", make: fn(p) {
+      let host = TrayHost::new()
+      let _ = MorphTray(p, host~)
+      [
+        fn(_t) { host.open(morph_tray_test_step("a", "Share", 2)) },
+        fn(_t) { host.push(morph_tray_test_step("w", "Everyone with access", 4, wide=true)) },
+        fn(_t) { host.back() },
+        fn(_t) { host.push(morph_tray_test_step("b", "Copy the link", 2)) },
+      ]
+    } },
+    DirectionMotion::{ lands: false, name: "popover", make: fn(p) {
+      let open = signals::signal(false)
+      let _ = p.box(fn(r) {
+        let _ = r.row(view::Live::Is(true))
+        let _ = Popover(r, open~, label=fn() { "Size" }, trigger=fn(t) { let _ = Button(t, label=fn() { "Size" }, on_press=fn() { () }) }, content=fn(c) { let _ = Body(c, text=fn() { "Width" }) })
+      })
+      [fn(_t) { open.set(true) }, fn(_t) { open.set(false) }]
+    } },
+    DirectionMotion::{ lands: false, name: "menubar", make: fn(p) {
+      let _ = Menubar(p, menus=fn() { [
+        MenubarMenu::new("File", entries=fn() { [MenuEntry::item("New", on_press=fn() { () }), MenuEntry::item("Open", on_press=fn() { () })] }),
+        MenubarMenu::new("Edit", entries=fn() { [MenuEntry::item("Undo", on_press=fn() { () })] }),
+      ] })
+      [fn(t) { let (x, y) = menubar_test_title(t, "Edit"); t.tap(x, y); t.move_to(640.0, 700.0) }, fn(t) { t.key(ui::key_escape) }]
+    } },
+  ]
+  for e in [("sheet from its end", SheetSide::End), ("sheet from its start", SheetSide::Start)] {
+    let (name, side) = e
+    rows.push(DirectionMotion::{ name, lands: false, make: fn(p) {
+      let host = SheetHost::new()
+      let _ = Sheet(p, host~, side~, title=fn() { "Filters" }, children=fn(b) { let _ = Body(b, text=fn() { "Owner" }) })
+      [fn(_t) { host.open() }, fn(_t) { host.open.set(false) }]
+    } })
+  }
+  rows
+}
+
+test "direction: what moves is its mirror on every frame, and turned round half way it is where it would have been all along" {
+  // (a window turned round moves all it holds at once, which is what is asked of it, and no jump)
+  ui::sizes_across_known([(direction_motion_turned, 1000)])
+  let wrong : Array[String] = []
+  for row in direction_motion_rows() {
+    let each = 40
+    let ltr = direction_motion_run(row, 1000000, each)
+    let rtl = direction_motion_run(row, 0, each)
+    match direction_motion_off(ltr, rtl, 0, true) {
+      Some(s) => wrong.push("\{row.name}, not the mirror: \{s}")
+      None => ()
+    }
+    // (half way through its first step, and at rest at its end)
+    for turned in [6, each] {
+      let from = if row.lands { each - 1 } else { turned - 1 }
+      match direction_motion_off(rtl, direction_motion_run(row, turned, each), from, false) {
+        Some(s) => wrong.push("\{row.name}, turned on frame \{turned - 1}: \{s}")
+        None => ()
+      }
+    }
+  }
+  debug_assert(wrong.length() == 0, wrong.join("\n"))
+}

@@ -4,7 +4,8 @@
 ///| `a_pressable`); the last is the page shown, in the primary ink, no link (an arrow pointer, no press), read out as the
 ///| current page. Where there are more crumbs than `most`, those after the first are folded into an ellipsis (keeping
 ///| the last `most - 2`), a button that drops the desktop's menu of the folded crumbs under it (`DropdownMenu`:
-///| opening it lays nothing out). Long words are cut with an ellipsis before the row grows past its room.
+///| opening it lays nothing out). Long words are cut with an ellipsis before the row grows past its room; in a bar with
+///| buttons they are cut before the buttons' words are.
 
 import "desktop_tokens"
 import "view"
@@ -36,50 +37,88 @@ pub fn breadcrumb_shown(n : Int, most : Int) -> Array[Int] {
   out
 }
 
-///| A breadcrumb of `crumbs` (the first the top of the way, the last the page shown; each led by the glyph `glyphs`
+///| What stands at a place of the way: a crumb (`at` its index, its words; `last`: the page shown), or the fold (`at` `-1`)
+///| with the words `folded` in it.
+#derive(Eq)
+struct CrumbPlace {
+  key : String
+  at : Int
+  last : Bool
+  words : String
+  folded : Array[String]
+}
+
+///| The places `crumbs` take, at most `most` (`breadcrumb_shown`).
+fn breadcrumb_places(crumbs : Array[String], most : Int) -> Array[CrumbPlace] {
+  let n = crumbs.length()
+  let out : Array[CrumbPlace] = []
+  for i in breadcrumb_shown(n, most) {
+    if i < 0 {
+      let folded : Array[String] = []
+      for j = 1; j < n - (most - 2); j = j + 1 {
+        folded.push(crumbs[j])
+      }
+      out.push(CrumbPlace::{ key: "fold", at: -1, last: false, words: "", folded })
+    } else {
+      let last = i == n - 1
+      out.push(CrumbPlace::{ key: if last { "\{i} last" } else { "\{i}" }, at: i, last, words: crumbs[i], folded: [] })
+    }
+  }
+  out
+}
+
+///| A breadcrumb of `crumbs` (followed; the first the top of the way, the last the page shown; each led by the glyph `glyphs`
 ///| says at its index, if any), `on_crumb` told the crumb pressed (an index of `crumbs`), `mark` between two, at most
-///| `most` shown; read out a navigation landmark called `label`, its fold `more`.
+///| `most` shown; read out a navigation landmark called `label`, its fold `more`. `wraps`: on a narrow window the way goes
+///| on to the next line, each crumb whole, where it is else cut short.
 #render_thread
 pub fn Breadcrumb(
   parent : view::View,
-  crumbs~ : Array[String],
+  crumbs~ : () -> Array[String],
   on_crumb~ : (Int) -> Unit,
   mark~ : BreadcrumbMark = BreadcrumbMark::Mark("chevron-right"),
   glyphs~ : Array[String] = [],
   most~ : Int = desktop_tokens::crumb_most,
-  label~ : String = "Breadcrumb",
-  more~ : String = "Show more",
+  label~ : () -> String = fn() { words_here(parent).nav.breadcrumb },
+  more~ : () -> String = fn() { words_here(parent).common.show_more },
+  wraps~ : Bool = false,
 ) -> view::View {
-  let n = crumbs.length()
-  let shown = breadcrumb_shown(n, most)
   let glyph_of = fn(i : Int) -> String { if i >= 0 && i < glyphs.length() { glyphs[i] } else { "" } }
   parent.box(fn(root : view::View) -> Unit {
-    let _ = root.shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
-    let _ = root.says(view::Live::Is(Some(view::said(view::Role::Navigation, label=label))))
+    let _ = root.says(view::Live::By(fn() { Some(view::said(view::Role::Navigation, label=label())) }))
     let _ = root
     .row(view::Live::Is(true))
     .lines_up(view::Live::Is(Some(view::Along::Middle)))
     .gap(view::Live::By(fn() { desktop_tokens::theme(root).gap(desktop_tokens::crumb_between) }))
-    .shrink(view::Live::Is(1.0))
+    // (in a bar it gives way before the buttons beside it: theirs are never cut while it has words left to cut)
+    .shrink(view::Live::Is(desktop_tokens::cut_first))
     .min_width(view::Live::Is(Some(0.0)))
-    for k, i in shown {
-      if k > 0 {
-        breadcrumb_mark(root, mark)
-      }
-      if i < 0 {
-        let folded : Array[MenuEntry] = []
-        for j = 1; j < n - (most - 2); j = j + 1 {
-          let idx = j
-          folded.push(MenuEntry::item(crumbs[j], icon=glyph_of(j), on_press=fn() { on_crumb(idx) }))
-        }
-        breadcrumb_fold(root, more, folded)
-      } else if i == n - 1 {
-        breadcrumb_current(root, crumbs[i], glyph_of(i))
-      } else {
-        let idx = i
-        breadcrumb_link(root, crumbs[i], glyph_of(i), fn() { on_crumb(idx) })
-      }
+    .min_height(control_h(root, desktop_tokens::crumb_step))
+    if wraps {
+      let _ = root.wraps(view::Live::Is(Some(0.0)))
     }
+    // (each known by its place and what it is there: a crumb that comes to be the page shown is made again, no link)
+    follow_eq(root, fn() { breadcrumb_places(crumbs(), most) }, fn(_k : Int, p : CrumbPlace) -> String { p.key }, fn(slot, place, _at) {
+      let first = signals::untracked(place)
+      let words = fn() -> String { place().words }
+      if first.at != 0 {
+        breadcrumb_mark(slot, mark)
+      }
+      if first.at < 0 {
+        breadcrumb_fold(slot, more, fn() {
+          let folded : Array[MenuEntry] = []
+          for i, w in place().folded {
+            let idx = i + 1
+            folded.push(MenuEntry::item(w, icon=glyph_of(idx), on_press=fn() { on_crumb(idx) }))
+          }
+          folded
+        })
+      } else if first.last {
+        breadcrumb_current(slot, words, glyph_of(first.at))
+      } else {
+        breadcrumb_link(slot, words, glyph_of(first.at), fn() { on_crumb(first.at) })
+      }
+    })
   })
 }
 
@@ -96,45 +135,44 @@ fn breadcrumb_mark(row : view::View, mark : BreadcrumbMark) -> Unit {
 
 ///| A crumb's glyph (if any) and words on `face`, in the colour `ink` says (followed), cut short before they push the row
 ///| past its room.
-fn breadcrumb_words(face : view::View, words : String, glyph : String, ink : () -> Int64, weight : Int) -> Unit {
+fn breadcrumb_words(face : view::View, words : () -> String, glyph : String, ink : () -> Int64, weight : Int) -> Unit {
   let _ = face
   .row(view::Live::Is(true))
   .lines_up(view::Live::Is(Some(view::Along::Middle)))
-  .height(view::Live::Is(Some(desktop_tokens::crumb_h)))
-  .padding(view::Live::By(fn() {
-    if glyph != "" {
-      let lead = glyph_clear(face, glyph, desktop_tokens::crumb_glyph, .Regular).0
-      desktop_tokens::capsule_sides(desktop_tokens::crumb_pad_x, lead_clear=lead, lead_glyph=true)
-    } else {
-      (desktop_tokens::crumb_pad_x, 0.0, desktop_tokens::crumb_pad_x, 0.0)
-    }
+  .height(control_h(face, desktop_tokens::crumb_step))
+  .padding_logical(view::Live::By(fn() {
+    // (a crumb is words with a wash round them, never a filled control: its own small room)
+    capsule_at(face, desktop_tokens::ControlMetrics::{ ..control_at(face, desktop_tokens::crumb_step), pad: desktop_tokens::crumb_pad_x }, glyph, "", .Regular)
   }))
   .gap(view::Live::Is(desktop_tokens::crumb_glyph_gap))
   .shrink(view::Live::Is(1.0))
   .min_width(view::Live::Is(Some(0.0)))
   if glyph != "" {
-    let _ = glyph_leads(Glyph(face, name=glyph, size=desktop_tokens::crumb_glyph, ink_by=ink, optical=.Auto), glyph, desktop_tokens::crumb_glyph)
+    let side = control_glyph(face, desktop_tokens::crumb_step)
+    let _ = glyph_leads(Glyph(face, name=glyph, size_by=side, ink_by=ink, optical=.Auto), glyph, side)
   }
   // (trimmed to its capitals and baseline, so it stands on the crumb's optical middle beside its glyph)
-  let _ = Label(face, text=fn() { words }, style=desktop_tokens::crumb_style, weight~, ink_by=ink, lines=Lines::One).words_trim(view::Live::Is(true))
+  let _ = Label(face, text=words, style=desktop_tokens::crumb_style, weight~, ink_by=ink, lines=Lines::One).words_trim(view::Live::Is(true))
 }
 
 ///| A crumb that is a link in `row`, `go` run as it is pressed: in the secondary ink, turning to the primary as the
 ///| pointer comes onto it, it is held or the keys are on it (`ink_lift`: a colour drawn again, nothing laid out).
-fn breadcrumb_link(row : view::View, words : String, glyph : String, go : () -> Unit) -> Unit {
-  let link = Pressable(row, label=fn() { words }, on_press=go, feel=PressFeel::RowWash, role=view::Role::Link, children=fn(face : view::View) -> Unit {
+fn breadcrumb_link(row : view::View, words : () -> String, glyph : String, go : () -> Unit) -> Unit {
+  let link = Pressable(row, label=words, on_press=go, feel=PressFeel::None, role=view::Role::Link, children=fn(target : view::View) -> Unit {
+    let face = control_seen(target, desktop_tokens::crumb_step)
+    pressable_wash(face, by=target, feel=PressFeel::RowWash)
     let rest = fn() { ink_on(face, Ink::Secondary) }
     let lit = fn() { ink_on(face, Ink::Primary) }
     let way = ink_lift(face, by=face, rest~, lit~)
-    breadcrumb_words(face, words, glyph, fn() { ink_lift_ink(face, way, rest(), lit()) }, desktop_tokens::w_regular)
+    breadcrumb_words(face, words, glyph, fn() { ink_lift_ink(way, rest(), lit()) }, desktop_tokens::w_regular)
   })
   let _ = link.shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
 }
 
-///| The page shown in `row`: no link, taking no press (an arrow pointer), read out as the current page.
-fn breadcrumb_current(row : view::View, words : String, glyph : String) -> Unit {
+///| The page shown in `row`: words, not a link (nothing to press, an arrow pointer), read out as the current page.
+fn breadcrumb_current(row : view::View, words : () -> String, glyph : String) -> Unit {
   let _ = row.box(fn(face : view::View) -> Unit {
-    let _ = face.says(view::Live::Is(Some(view::said(view::Role::Link, label=words, value="Current page"))))
+    let _ = face.says(view::Live::By(fn() { Some(view::said(view::Role::Text, label=words(), value=words_here(face).nav.current_page)) }))
     breadcrumb_words(face, words, glyph, fn() { ink_on(face, Ink::Primary) }, desktop_tokens::w_medium)
   })
 }
@@ -143,15 +181,16 @@ fn breadcrumb_current(row : view::View, words : String, glyph : String) -> Unit 
 ///| Its wash is a square as wide as a crumb is tall, but its dots are narrower than any word: laid out by the square, they
 ///| would float in a wider hole than the crumbs either side. So what the square and the glyph's box leave clear past a
 ///| word's own room (`crumb_pad_x`) is taken back on each side.
-fn breadcrumb_fold(row : view::View, more : String, folded : Array[MenuEntry]) -> Unit {
+fn breadcrumb_fold(row : view::View, more : () -> String, folded : () -> Array[MenuEntry]) -> Unit {
   let dots = "more-horizontal"
-  let fold = DropdownMenu(row, label=fn() { more }, entries=fn() { folded }, feel=PressFeel::RowWash, trigger=fn(face : view::View) -> Unit {
-    let _ = face.height(view::Live::Is(Some(desktop_tokens::crumb_h))).min_width(view::Live::Is(Some(desktop_tokens::crumb_h))).center()
-    let _ = Glyph(face, name=dots, size=desktop_tokens::crumb_glyph, ink=Ink::Secondary)
+  let fold = DropdownMenu(row, label=more, entries=folded, feel=PressFeel::RowWash, trigger=fn(face : view::View) -> Unit {
+    let _ = face.height(control_h(face, desktop_tokens::crumb_step)).min_width(control_h(face, desktop_tokens::crumb_step)).center()
+    let _ = Glyph(face, name=dots, size_by=control_glyph(face, desktop_tokens::crumb_step), ink=Ink::Secondary)
   })
-  let _ = fold.margin(view::Live::By(fn() {
-    let (before, after) = glyph_clear(fold, dots, desktop_tokens::crumb_glyph, .Medium)
-    let square = (desktop_tokens::crumb_h - desktop_tokens::crumb_glyph) / 2.0
-    (desktop_tokens::crumb_pad_x - square - before, 0.0, desktop_tokens::crumb_pad_x - square - after, 0.0)
+  let _ = fold.margin_logical(view::Live::By(fn() {
+    let m = control_at(fold, desktop_tokens::crumb_step)
+    let (before, after) = glyph_clear(fold, dots, m.glyph, .Medium)
+    let past = desktop_tokens::crumb_pad_x - m.glyph_room()
+    (0.0, past - after, 0.0, past - before)
   }))
 }

@@ -10,12 +10,15 @@
 ///| - **Canceled (`TxState::Canceled`)**: dims the avatar (`tx_canceled_alpha`), switches title and amount to theme
 ///|   `ink2`, and draws a theme-colored strike line across the primary amount (zero hardcoded colors).
 ///| - **Privacy mask (`masked`)**: replaces rendered amounts with `words.mask` and hides `sub_amount` so neither the
-///|   rendered text nor the accessibility tree leaks real figures (`tx_row_said` announces `words.hidden_said`).
+///|   rendered text nor the accessibility tree leaks real figures (`tx_row_said` announces `words.hidden_said`). Turned on,
+///|   the figures are gone at once, never seen leaving, and the mask fades in; turned off, the mask fades out where it
+///|   stood, then the figures in (`words_turn`): only opacities move.
 ///| - **Narrow / Dynamic Type adaptation**: uses `by_room` to stack the amount block cleanly below the left words when
 ///|   a narrow viewport (e.g. `320pt` at `1.3×`) cannot fit a long amount beside the minimum title column width.
 
 import "mobile_tokens"
 import "ui"
+import "signals"
 import "view"
 
 ///| Direction of a transaction row: normal outgoing expense, incoming credit (positive accent), or internal transfer.
@@ -38,14 +41,14 @@ pub enum TxState {
 pub struct TxLead {
   pub content : () -> AvatarContent
   pub tint : AvatarTint
-  pub badge : () -> BadgeKind
+  pub badge : Option[() -> BadgeKind]
 }
 
 ///| A glyph lead inside a circular `Avatar` M (neutral pill ground by default).
 pub fn TxLead::glyph(
   name : String,
   tint~ : AvatarTint = AvatarTint::Neutral,
-  badge~ : () -> BadgeKind = fn() { BadgeKind::NoBadge },
+  badge? : () -> BadgeKind,
 ) -> TxLead {
   TxLead::{ content: fn() { AvatarContent::Glyph(name) }, tint, badge }
 }
@@ -54,7 +57,7 @@ pub fn TxLead::glyph(
 pub fn TxLead::initials(
   text : String,
   tint? : AvatarTint,
-  badge~ : () -> BadgeKind = fn() { BadgeKind::NoBadge },
+  badge? : () -> BadgeKind,
 ) -> TxLead {
   let t = match tint {
     Some(x) => x
@@ -67,7 +70,7 @@ pub fn TxLead::initials(
 pub fn TxLead::image(
   src : String,
   tint~ : AvatarTint = AvatarTint::Neutral,
-  badge~ : () -> BadgeKind = fn() { BadgeKind::NoBadge },
+  badge? : () -> BadgeKind,
 ) -> TxLead {
   TxLead::{ content: fn() { AvatarContent::Image(src) }, tint, badge }
 }
@@ -76,40 +79,9 @@ pub fn TxLead::image(
 pub fn TxLead::of(
   content~ : () -> AvatarContent,
   tint~ : AvatarTint = AvatarTint::Neutral,
-  badge~ : () -> BadgeKind = fn() { BadgeKind::NoBadge },
+  badge? : () -> BadgeKind,
 ) -> TxLead {
   TxLead::{ content, tint, badge }
-}
-
-///| Localized mask glyph and screen-reader words for `TransactionRow`.
-pub struct TxWords {
-  pub mask : String
-  pub hidden_said : String
-  pub canceled_said : String
-  pub pending_said : String
-  pub income_said : String
-}
-
-///| English words for `TransactionRow`.
-pub fn tx_words_en() -> TxWords {
-  TxWords::{
-    mask: "••••",
-    hidden_said: "Amount hidden",
-    canceled_said: "Canceled",
-    pending_said: "Pending",
-    income_said: "Incoming",
-  }
-}
-
-///| Chinese words for `TransactionRow`.
-pub fn tx_words_zh() -> TxWords {
-  TxWords::{
-    mask: "••••",
-    hidden_said: "金额已隐藏",
-    canceled_said: "已取消",
-    pending_said: "处理中",
-    income_said: "入账",
-  }
 }
 
 ///| Screen-reader summary for a transaction row. When `masked` is true, neither `amount` nor `sub_amount` is included;
@@ -151,14 +123,7 @@ pub fn tx_row_said(
       parts.push(sub_amount)
     }
   }
-  let mut out = ""
-  for i, p in parts {
-    if i > 0 {
-      out = out + ", "
-    }
-    out = out + p
-  }
-  out
+  parts.join(words.sep)
 }
 
 ///| Ink for the primary amount given `kind`, `state` and `masked` (always a theme token, never hardcoded).
@@ -195,7 +160,7 @@ fn tx_row_amounts(
   masked : () -> Bool,
   stacked : () -> Bool,
   single_line_amt : () -> Bool,
-  words : TxWords,
+  words : () -> TxWords,
 ) -> view::View {
   parent.box(fn(col : view::View) -> Unit {
     let _ = col
@@ -211,13 +176,32 @@ fn tx_row_amounts(
         (mobile_tokens::tx_col_gap, 0.0, 0.0, 0.0)
       }
     }))
+    let mask = fn(v : view::View) -> view::View {
+      Label(v, text=fn() { words().mask }, style=mobile_tokens::tx_primary_style, weight=mobile_tokens::tx_primary_weight, ink=Ink::Secondary, tabular=true)
+    }
+    let shown_in : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let turned = words_turn(
+      col,
+      text=fn() { if masked() { words().mask } else { "" } },
+      at=fn() { shown_in.v },
+      hidden=fn() { false },
+      leaving=fn(gone, text, seen) {
+        if signals::untracked(text) != "" {
+          let _ = mask(gone).alpha(view::Live::By(seen))
+        }
+      },
+      stays=true,
+      leaves=fn(was) { was != "" },
+    )
     let _ = col.box(fn(amt_wrap : view::View) -> Unit {
+      shown_in.v = Some(amt_wrap)
       let _ = amt_wrap
+      .alpha(view::Live::By(turned))
       .shrink(view::Live::By(fn() { if stacked() { 1.0 } else { 0.0 } }))
       .min_width(view::Live::Is(Some(0.0)))
       let _ = Label(
         amt_wrap,
-        text=fn() { if masked() { words.mask } else { amount() } },
+        text=fn() { if masked() { words().mask } else { amount() } },
         style=mobile_tokens::tx_primary_style,
         weight=mobile_tokens::tx_primary_weight,
         ink_by=fn() { ink_of(mobile_tokens::theme(amt_wrap), tx_row_amount_ink(kind(), state(), masked())) },
@@ -242,7 +226,7 @@ fn tx_row_amounts(
           lines=Lines::Wrap,
         )
         let _ = s.shrink(view::Live::By(fn() { if stacked() { 1.0 } else { 0.0 } })).min_width(view::Live::Is(Some(0.0)))
-        let _ = s.laid_nowhere(view::Live::By(fn() { !tx_row_has_sub(sub_amount, masked) }))
+        let _ = s.laid_nowhere(view::Live::By(fn() { !tx_row_has_sub(sub_amount, masked) })).alpha(view::Live::By(turned))
       }
       None => ()
     }
@@ -264,7 +248,7 @@ pub fn TransactionRow(
   kind~ : () -> TxKind = fn() { TxKind::TxExpense },
   state~ : () -> TxState = fn() { TxState::TxPosted },
   masked~ : () -> Bool = fn() { false },
-  words~ : TxWords = tx_words_en(),
+  words~ : () -> TxWords = fn() { words_here(parent).transactions },
   on_press? : () -> Unit,
 ) -> view::View {
   let said = fn() {
@@ -282,10 +266,11 @@ pub fn TransactionRow(
         None => ""
       }
     }
-    tx_row_said(title(), sub_t, amt_s, sub_a, kind(), state(), is_masked, words)
+    tx_row_said(title(), sub_t, amt_s, sub_a, kind(), state(), is_masked, words())
   }
   let body = fn(row : view::View) -> Unit {
-    text_column_ctx.provide_is(row, mobile_tokens::tx_text_x)
+    let side = signals::untracked(fn() { page_side(row) })
+    text_column_ctx.provide_is(row, mobile_tokens::tx_text_x - mobile_tokens::page_x + side)
     let _ = row
     .row(view::Live::Is(true))
     .shrink(view::Live::Is(0.0))
@@ -295,12 +280,12 @@ pub fn TransactionRow(
     // it stays when the words wrap or stack under them: never floating on the middle of four lines)
     .lines_up(view::Live::Is(Some(view::Along::Start)))
     .gap(view::Live::Is(mobile_tokens::tx_lead_gap))
-    .padding(view::Live::Is((mobile_tokens::page_x, mobile_tokens::tx_pad_y, mobile_tokens::page_x, mobile_tokens::tx_pad_y)))
-    // (on the page, its line ends where its amount does, `page_x` in from the screen's side; in a grey group it runs
+    .padding(page_x_padding(row, above=mobile_tokens::tx_pad_y, below=mobile_tokens::tx_pad_y))
+    // (on the page, its line ends where its amount does, `side` in from the screen's or the card's side; in a grey group it runs
     // to the group's edge, as iOS's)
-    let end = signals::untracked(fn() { if surface_on(row) == SurfaceKind::Canvas { mobile_tokens::page_x } else { 0.0 } })
+    let end = signals::untracked(fn() { if surface_on(row) == SurfaceKind::Canvas || row_side_ctx.untracked(row) is Some(_) { side } else { 0.0 } })
     separated_over(row, inset=SeparatorInset::Text, tone=SeparatorTone::Rule, end~)
-    let av = Avatar(row, content=lead.content, size=AvatarSize::M, tint=lead.tint, badge=lead.badge)
+    let av = Avatar(row, content=lead.content, size=AvatarSize::M, tint=lead.tint, badge?=lead.badge)
     let _ = av.margin(view::Live::By(fn() {
       let over = (transaction_row_two_lines() - AvatarSize::M.d()) / 2.0
       (0.0, if over > 0.0 { over } else { 0.0 }, 0.0, 0.0)
@@ -314,7 +299,7 @@ pub fn TransactionRow(
         let scale = mobile_tokens::type_scale()
         let is_masked = masked()
         let p_style = mobile_tokens::tx_primary_style
-        let p_txt = if is_masked { words.mask } else { amount() }
+        let p_txt = if is_masked { words().mask } else { amount() }
         let pw = ui::measure_text_width(p_txt, p_style.size() * scale, weight=mobile_tokens::tx_primary_weight).ceil()
         let mut aw = pw
         if !is_masked {
@@ -417,8 +402,6 @@ pub fn TxPrivacyToggle(
   parent : view::View,
   masked~ : () -> Bool,
   on_toggle~ : () -> Unit,
-  label_show~ : String = "Show amounts",
-  label_hide~ : String = "Hide amounts",
   kind~ : IconButtonKind = IconButtonKind::Quiet,
 ) -> view::View {
   parent.box(fn(box : view::View) -> Unit {
@@ -427,8 +410,8 @@ pub fn TxPrivacyToggle(
     let _ = IconButton(
       box,
       icon="eye",
-      label="",
-      label_by=fn() { if masked() { label_show } else { label_hide } },
+      label=fn() { "" },
+      label_by=fn() { if masked() { words_here(box).form.show_amounts } else { words_here(box).form.hide_amounts } },
       kind~,
       on_press=on_toggle,
       figure=fn(disc, size, ink) { let _ = eye_toggle_glyph(disc, hidden=masked, size~, ink~, weight=.Semibold) },

@@ -3,32 +3,22 @@
 ///| (`SurfaceKind::Knob`, `shadow_knob`), a glyph at either end when given. Its row is a finger's reach tall (`44pt`,
 ///| `48dp` on Android).
 ///|
-///| A tap on the track puts the value where it lands (a finger that moves no more than the touch slop, `6pt`, still
-///| taps), the knob springing there on `m_move` from wherever it is drawn. A drag takes the knob only where it starts on
-///| it (within a finger's reach of its middle) and once it has gone past the slop sideways; it then carries the knob
-///| one to one from where it was drawn as the finger came down (a spring on its way caught there), its grab offset
-///| kept, however far the finger strays up or down meanwhile; let go, the knob stays where the finger left it (on a
-///| `step`, it settles on the nearest). A drag that starts anywhere else moves nothing (the page under it may take it).
+///| What a finger does on it is `slider_hand`: a press on the track brings the knob under it at once, and going on
+///| sideways carries it one to one; a press on the knob takes it with its grab kept; let go, it stays where the finger
+///| left it (on a `step`, it settles on the nearest); a press that turns into the page's scroll puts it back. To the
+///| keyboard and a screen reader it is an `adjustable`: the arrows a `step` (a hundredth of the range where it has
+///| none), Page Up and Page Down ten, Home and End its ends; a screen reader a `step`, or a tenth of the range.
 ///| Each `step` it passes, and either end as it reaches it, plays the selection tick (`haptic_select`).
-///| Knob and fill stand on one way, moved by the host alone (nothing laid out); a screen reader steps it a tenth of its
-///| range at a time (or by `step`). The knob expands under a finger via the shared `SliderKnob` primitive
-///| (`m_slider_lift_in` / `m_slider_lift_out` + velocity jelly stretch, clear refractive lens under
-///| `SurfaceMaterial::LiquidGlass`, elevated solid capsule under `SurfaceMaterial::Solid`; unscaled under Reduce Motion).
+///| Knob and fill stand on one way, moved by the host alone (nothing laid out). The knob expands under a finger via the
+///| shared `SliderKnob` primitive (`m_slider_lift_in` / `m_slider_lift_out` + velocity jelly stretch, clear refractive
+///| lens under `SurfaceMaterial::LiquidGlass`, elevated solid capsule under `SurfaceMaterial::Solid`; unscaled under
+///| Reduce Motion).
 
 import "headless"
 import "mobile_tokens"
 import "motion"
 import "signals"
 import "view"
-
-///| `x` kept within `0 … 1` (anything not a number reads as `0`).
-fn m_slider_unit(x : Double) -> Double {
-  if x > 0.0 {
-    if x < 1.0 { x } else { 1.0 }
-  } else {
-    0.0
-  }
-}
 
 ///| A slider called `label` (said, not drawn) of `value` from `min` to `max`, `on_change` told each new value (on the
 ///| nearest `step` from `min` when given). `leading` and `trailing`: glyphs at its ends (iOS's least and most images: a
@@ -42,35 +32,34 @@ pub fn Slider(
   min~ : Double = 0.0,
   max~ : Double = 1.0,
   step? : Double,
-  label~ : String,
+  label~ : () -> String,
   leading? : String,
   trailing? : String,
   disabled~ : () -> Bool = fn() { false },
 ) -> view::View {
   let snap = step.unwrap_or(0.0)
   let span = if max > min { max - min } else { 1.0 }
-  let part = fn() { m_slider_unit((value() - min) / span) }
+  let part = fn() { slider_hand_unit((value() - min) / span) }
   let knob = mobile_tokens::slider_knob_w
   let knob_h = mobile_tokens::slider_knob_h
-  let r = knob / 2.0
-  let put = fn(p : Double) {
-    if signals::untracked(disabled) {
-      return
+  let tell = fn(next : Double) {
+    // (a step passed, or an end reached: the selection tick, never one for a glide between)
+    if snap > 0.0 || next == min || next == max {
+      mobile_tokens::haptic_select()
     }
-    let next = headless::slider_snap(min + m_slider_unit(p) * span, min, max, snap)
+    on_change(next)
+  }
+  let put = fn(p : Double) {
+    let next = headless::slider_snap(min + slider_hand_unit(p) * span, min, max, snap)
     if next != headless::slider_snap(signals::untracked(value), min, max, snap) {
-      // (a step passed, or an end reached: the selection tick, never one for a glide between)
-      if snap > 0.0 || next == min || next == max {
-        mobile_tokens::haptic_select()
-      }
-      on_change(next)
+      tell(next)
     }
   }
   let said = fn(v : Double) -> String {
     if snap >= 1.0 && snap == snap.round() && min == min.round() {
       v.round().to_int().to_string()
     } else {
-      "\{(m_slider_unit((v - min) / span) * 100.0).round().to_int()}%"
+      "\{(slider_hand_unit((v - min) / span) * 100.0).round().to_int()}%"
     }
   }
   parent.box(fn(row : view::View) -> Unit {
@@ -89,211 +78,46 @@ pub fn Slider(
     }
     // (where the knob stands, `0 … 1`: the fill and the knob both follow it)
     let way = motion::NodeWay::new(signals::untracked(part))
-    // (a finger has the knob: it alone moves it)
-    let dragging = signals::ref_new(false)
-    let track_of : signals::Ref[Option[view::View]] = signals::ref_new(None)
     // (the knob expands under the finger that has it via the shared SliderKnob primitive)
-    let knob_ctl = slider_knob_new()
-    let travel = fn(t : view::View) {
-      let w = t.laid_size().0 - knob
-      if w > 1.0 { w } else { 1.0 }
-    }
-    // (a tap, the finger let go within the slop: the value where it went down, unless that was on the knob)
-    let tap = fn() {
-      if signals::untracked(disabled) {
-        return
-      }
-      guard track_of.v is Some(t) else { return }
-      let (wx, _) = signals::untracked(fn() { t.window_down_point() })
-      let (tx, _, _, _) = t.rect()
-      let at = (wx - tx - r) / travel(t)
-      if (at - way.value_at(t.drawn_at())).abs() * travel(t) > r {
-        put(at)
-      }
-    }
-    let track = Pressable(
+    let grown = slider_knob_new()
+    let track = adjustable(
       row,
-      label=fn() { label },
-      on_press=tap,
-      feel=PressFeel::None,
+      label=label,
+      value=value,
+      change=tell,
+      min=min,
+      max=max,
+      step=snap,
+      leap=if snap > 0.0 { snap } else { span / 10.0 },
+      said=said,
       disabled=disabled,
-      role=view::Role::Slider,
-      children=fn(s : view::View) -> Unit {
-        track_of.v = Some(s)
+      fn(s : view::View) -> Unit {
         let _ = gives_way(s).height(view::Live::Is(Some(hit))).center()
-        // (a value said while no finger has the knob: sprung there from where it is drawn)
-        s.reacts(part, fn(p : Double) -> Unit {
-          if !dragging.v && way.target() != p {
-            mobile_tokens::go_way(way, s, p, mobile_tokens::m_move, reach=signals::untracked(fn() { travel(s) }) + knob, tint=0.0, marks_turn=true)
-          }
-        }, at_start=false)
-        slider_track_single(s, way, r)
+        slider_track_single(s, way, knob / 2.0)
         // (a pin as wide as the knob's travel slid by the way: its end is the knob's middle)
         let _ = s.box(fn(pin : view::View) -> Unit {
-          let _ = pin.over(view::Live::Is(true), edges=(Some(r), Some(0.0), Some(r), Some(0.0)))
+          let _ = pin.over(view::Live::Is(true), edges=(Some(knob / 2.0), Some(0.0), Some(knob / 2.0), Some(0.0)))
           let _ = mobile_tokens::moved_by_way(pin, way, fn(w : Double, _h : Double, t : Double) -> (Double, Double) {
             ((way.value_at(t) - 1.0) * w, 0.0)
           })
-          let _ = knob_ctl.view(pin).over(view::Live::Is(true), edges=(None, Some((hit - knob_h) / 2.0), Some(-r), None))
+          let k = grown.view(pin).over(view::Live::Is(true), edges=(None, Some((hit - knob_h) / 2.0), Some(-knob / 2.0), None))
+          focus_ring_on(k, by=s, along=s)
         })
       },
     )
-    // (said as a slider: its value, its range, stepped by a screen reader a tenth of its range or by `step`)
-    let _ = track
-    .says(view::Live::By(fn() {
-      let now = headless::slider_snap(value(), min, max, snap)
-      let off = disabled()
-      Some(
-        view::said(
-          view::Role::Slider,
-          label~,
-          value=said(now),
-          range=(min, now, max),
-          actions=if off { [] } else { [view::Action::Increment, view::Action::Decrement] },
-        ),
-      )
-    }))
-    .on_step(fn(by : Int) {
-      if signals::untracked(disabled) {
-        return
-      }
-      let unit = if snap > 0.0 { snap / span } else { 0.1 }
-      put(signals::untracked(part) + by.to_double() * unit)
-    })
+    slider_hand(
+      track,
+      ways=[way],
+      knob=knob,
+      part=fn(_i) { part() },
+      put=fn(_i, p) { put(p) },
+      hold=fn(_i, on) { grown.hold(on) },
+      speed=fn(_i, v) { grown.drag_speed(v) },
+      disabled=disabled,
+    )
+    let _ = track.owns(fn() { grown.stop() })
     if trailing is Some(g) {
       end_glyph(g, (mobile_tokens::slider_glyph_gap, 0.0))
     }
-    // (a finger gone sideways past the slop is a drag, no tap: one that went down on the knob carries it, told from
-    // where it went down, the knob carried from where it was drawn then, the grab offset kept; one that went down
-    // elsewhere moves nothing. Up and down is left to what scrolls the page, and once the knob is taken, to nothing)
-    let grab : signals::Ref[Option[(Double, Double)]] = signals::ref_new(None)
-    // (caught by a finger as it springs: when, where and how fast (below); a drag taken from it is a drag's own)
-    let caught : signals::Ref[Option[(Double, Double, Double)]] = signals::ref_new(None)
-    // (a drag carrying the knob: it stays swelled however far the finger strays)
-    let carried = signals::signal(false)
-    let cancel_drag = fn() -> Unit {
-      grab.v = None
-      carried.set(false)
-      if dragging.v {
-        dragging.v = false
-        let p = signals::untracked(part)
-        if (way.target() - p).abs() > 1.0e-9 || (way.value_at(track.drawn_at()) - p).abs() > 1.0e-9 {
-          mobile_tokens::go_way(way, track, p, mobile_tokens::m_move, reach=signals::untracked(fn() { travel(track) }) + knob, tint=0.0, marks_turn=true)
-        }
-      }
-    }
-    row.reacts(disabled, fn(off : Bool) -> Unit {
-      if off {
-        cancel_drag()
-      }
-    }, at_start=false)
-    let _ = row.owns(fn() {
-      grab.v = None
-      dragging.v = false
-      knob_ctl.stop()
-    })
-    let carry = fn(d : view::Drag) -> Unit {
-      if signals::untracked(disabled) {
-        cancel_drag()
-        return
-      }
-      guard grab.v is Some((wx, at)) else { return }
-      let p = m_slider_unit(at + (d.wx - wx) / travel(track))
-      caught.v = None
-      dragging.v = true
-      if !carried.untracked() {
-        carried.set(true)
-      }
-      way.put(p)
-      knob_ctl.drag_speed(d.vx() * 1000.0)
-      put(p)
-    }
-    // (caught: a finger put down on the knob as it springs holds it where it is drawn from that moment (a drag takes it
-    // only past the slop, so this is told by the window's press). Held and lifted with no drag taken, the value is
-    // where it was held; lifted on the moment it was caught (a tap, no frame drawn held), it goes on as fast as it went)
-    row.reacts(fn() { row.window_downs() }, at_start=false, fn(_n : Int) {
-      let now = row.cause_at()
-      if dragging.v || signals::untracked(disabled) || !way.goes_at(now) {
-        return
-      }
-      let (px, py) = signals::untracked(fn() { row.window_down_point() })
-      let (tx, ty, _, th) = signals::untracked(fn() { track.rect() })
-      let at = way.value_at(now)
-      let mid = tx + r + at * travel(track)
-      if (px - mid).abs() <= hit / 2.0 && py >= ty && py <= ty + th {
-        caught.v = Some((now, at, way.speed_at(now)))
-        way.put(at)
-      }
-    })
-    row.reacts(fn() { row.window_held() }, at_start=false, fn(held : Bool) {
-      if held {
-        return
-      }
-      guard caught.v is Some((at_t, at, speed)) else { return }
-      caught.v = None
-      if dragging.v || signals::untracked(disabled) {
-        return
-      }
-      if row.cause_at() - at_t < 1.0 {
-        mobile_tokens::go_way(way, track, signals::untracked(part), mobile_tokens::m_move, reach=signals::untracked(fn() { travel(track) }) + knob, tint=0.0, velocity=speed, marks_turn=true)
-      } else {
-        put(at)
-      }
-    })
-    // (the knob held: a finger come down on it, shown pressed as a press is, or a drag carrying it)
-    knob_ctl.follow(row, fn() {
-      if disabled() {
-        return false
-      }
-      carried.get() ||
-      (
-        pressable_held(track) &&
-        signals::untracked(fn() {
-          let (px, _) = row.window_down_point()
-          let (tx, _, _, _) = track.rect()
-          (px - (tx + r + way.value_at(row.drawn_at()) * travel(track))).abs() <= hit / 2.0
-        })
-      )
-    })
-    let _ = row
-    .claims(
-      fn(dx : Double, dy : Double) -> Bool { !signals::untracked(disabled) && dx.abs() > mobile_tokens::press_slop() && dx.abs() > dy.abs() },
-      from=fn(_x : Double, _y : Double) -> Bool { !signals::untracked(disabled) },
-    )
-    .on_drag(whole=true, fn(d : view::Drag) -> Unit {
-      match d.kind {
-        view::DragIs::Down => {
-          if signals::untracked(disabled) {
-            grab.v = None
-            return
-          }
-          let (tx, _, _, _) = track.rect()
-          // (where it is seen as the finger comes down: what the finger aims at)
-          let at = way.value_at(row.drawn_at())
-          let mid = tx + r + at * travel(track)
-          grab.v = if (d.wx - mid).abs() <= hit / 2.0 { Some((d.wx, at)) } else { None }
-        }
-        view::DragIs::Moved => carry(d)
-        view::DragIs::Up => {
-          if signals::untracked(disabled) {
-            cancel_drag()
-            return
-          }
-          // (only a drag carries it to where it is let go: a tap on the knob leaves it)
-          if dragging.v {
-            carry(d)
-          }
-          grab.v = None
-          dragging.v = false
-          carried.set(false)
-          // (where the value stands: where the finger left it, or the step nearest it)
-          let p = signals::untracked(part)
-          if (way.target() - p).abs() > 1.0e-9 {
-            mobile_tokens::go_way(way, track, p, mobile_tokens::m_move, reach=signals::untracked(fn() { travel(track) }) + knob, tint=0.0, marks_turn=true)
-          }
-        }
-        view::DragIs::Off => cancel_drag()
-      }
-    })
   })
 }
