@@ -23,8 +23,9 @@ copyright notice and license below.
 - **Copyright**:
   - `Copyright (c) 2026 Lucide Icons and Contributors`
   - `Copyright (c) 2013-present Cole Bemis` (for icons derived from Feather)
-- **Modifications**: Selected 239 semantic glyphs encoded into compact base-62 vector commands on a 24×24 grid, with
-  34 `-filled` solid pairs derived from Lucide outlines and precomputed mathematical optical offsets.
+- **Modifications**: Selected 240 semantic glyphs encoded into compact base-62 vector commands on a 24×24 grid, with
+  34 `-filled` solid pairs derived from Lucide outlines, `expand-corners` made of two corners of Lucide's `maximize`,
+  and precomputed mathematical optical offsets.
 
 ```text
 ISC License
@@ -79,9 +80,9 @@ SOFTWARE.
 - **Source**: <https://tabler.io/icons> / <https://github.com/tabler/tabler-icons> (npm `@tabler/icons@3.60.0`)
 - **License**: MIT License
 - **Copyright**: `Copyright (c) 2020-2026 Paweł Kuna`
-- **Modifications**: Selected 239 outline and filled glyphs encoded into compact base-62 vector commands on a 24×24
-  grid (with `users-filled` and the three solid speakers derived from Tabler's own outlines) and precomputed
-  mathematical optical offsets.
+- **Modifications**: Selected 240 outline and filled glyphs encoded into compact base-62 vector commands on a 24×24
+  grid (with `users-filled` and the three solid speakers derived from Tabler's own outlines, and `expand-corners` made
+  of two corners of its `maximize`) and precomputed mathematical optical offsets.
 
 ```text
 MIT License
@@ -115,8 +116,9 @@ SOFTWARE.
 - **Source**: <https://phosphoricons.com/> / <https://github.com/phosphor-icons/core> (npm `@phosphor-icons/core@2.1.1`)
 - **License**: MIT License
 - **Copyright**: `Copyright (c) 2023 Phosphor Icons`
-- **Modifications**: Selected 239 regular and fill glyphs normalized from 256×256 to a 24×24 grid, encoded into compact
-  base-62 vector commands, with precomputed mathematical optical offsets.
+- **Modifications**: Selected 240 regular and fill glyphs normalized from 256×256 to a 24×24 grid, encoded into compact
+  base-62 vector commands, with `expand-corners` made of two corners of Phosphor's `corners-out` and precomputed
+  mathematical optical offsets.
 
 ```text
 MIT License
@@ -150,8 +152,8 @@ SOFTWARE.
 - **Source**: <https://remixicon.com/> / <https://github.com/Remix-Design/RemixIcon> (npm `remixicon@4.8.0`)
 - **License**: Apache License, Version 2.0 (pinned to `4.8.0`, the final release under Apache-2.0)
 - **Copyright**: `Copyright (c) Remix Design`
-- **Modifications**: Selected 239 line and fill glyphs encoded into compact base-62 vector commands on a 24×24 grid,
-  with precomputed mathematical optical offsets.
+- **Modifications**: Selected 240 line and fill glyphs encoded into compact base-62 vector commands on a 24×24 grid,
+  with `expand-corners` made of two corners of Remix's `fullscreen-line` and precomputed mathematical optical offsets.
 
 ```text
                                  Apache License

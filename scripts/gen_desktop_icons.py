@@ -799,6 +799,83 @@ def read_svg_layers(svg_path: Path, scale: float = 1.0):
 
 # ---- Synthesized filled builders (Lucide 34 pairs + Tabler users-filled, speakers) --------------------------------------------
 
+# ---- Glyphs built from another of the same set's (`~<stem>` in the map) ----------------------------------------------
+
+# Where the outer edge of `expand-corners`'s corners stands on the grid, in every set: a line 2 wide run from 5 to 19.
+EXPAND_FROM, EXPAND_TO = 4.0, 20.0
+
+
+def cmds_box(cmds):
+    """The box of a run of commands' ends and handles."""
+    x = y = 0.0
+    xs, ys = [], []
+    for c in cmds:
+        op = c[0]
+        if op == "H":
+            x = c[1]
+        elif op == "V":
+            y = c[1]
+        elif op != "Z":
+            xs.extend(c[1::2])
+            ys.extend(c[2::2])
+            x, y = c[-2], c[-1]
+        xs.append(x)
+        ys.append(y)
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def cmds_moved(cmds, dx, dy):
+    out = []
+    for c in cmds:
+        op = c[0]
+        if op == "H":
+            out.append((op, q_coord(c[1] + dx)))
+        elif op == "V":
+            out.append((op, q_coord(c[1] + dy)))
+        else:
+            out.append((op, *(q_coord(v + (dy if i % 2 else dx)) for i, v in enumerate(c[1:]))))
+    return out
+
+
+def build_expand_corners(layers):
+    """`expand-corners`: the top right and the bottom left corner of the set's own four (its `maximize`), each as the set draws
+    it, line, ends and bend, moved whole so that the two reach as far in every set."""
+    ((cmds, kind, rel_w),) = layers
+    corners = []
+    for c in cmds:
+        if c[0] == "M":
+            corners.append([])
+        corners[-1].append(c)
+    if len(corners) != 4:
+        raise ValueError(f"expand-corners: expected four corners, got {len(corners)}")
+    half = 1.0 if kind == "S" else 0.0
+    out = []
+    for corner in corners:
+        x0, y0, x1, y1 = cmds_box(corner)
+        right, top = x0 + x1 > 24.0, y0 + y1 < 24.0
+        if right and top:
+            out.extend(cmds_moved(corner, EXPAND_TO - half - x1, EXPAND_FROM + half - y0))
+        elif not right and not top:
+            out.extend(cmds_moved(corner, EXPAND_FROM + half - x0, EXPAND_TO - half - y1))
+    return [(out, kind, rel_w)]
+
+
+BUILT = {"expand-corners": build_expand_corners}
+
+
+def read_or_build(name: str, stem: str, svg_of, scale: float = 1.0):
+    """The layers of `name`: `stem`'s own drawing, or, where the map says `~stem`, what `BUILT` makes of it."""
+    svg = svg_of(stem.removeprefix("~"))
+    if svg is None or not svg.is_file():
+        raise SystemExit(f"missing SVG for {name}: {svg or stem}")
+    layers = read_svg_layers(svg, scale=scale)
+    if not stem.startswith("~"):
+        return layers
+    if name not in BUILT:
+        raise SystemExit(f"nothing builds {name} from {stem}")
+    return BUILT[name](layers)
+
+
 def arc_path_pts(cx, cy, r, start_ang, sweep_ang):
     n = max(2, int(math.ceil(abs(sweep_ang) / (math.pi / 2.0))))
     step = sweep_ang / n
@@ -1941,13 +2018,13 @@ pub fn compute_shapes_optical_offset(shapes : Array[paint::Shape], size : Double
 def generate_lucide_blobs(rows, lucide_dir: Path):
     blobs = []
     for name, lucide_stem, _, _, _, _ in rows:
-        svg = lucide_dir / f"{lucide_stem}.svg"
-        if not svg.is_file():
-            raise SystemExit(f"missing Lucide SVG for {name}: {svg}")
         if name.endswith("-filled"):
+            svg = lucide_dir / f"{lucide_stem}.svg"
+            if not svg.is_file():
+                raise SystemExit(f"missing Lucide SVG for {name}: {svg}")
             layers = build_lucide_filled(name, svg)
         else:
-            layers = read_svg_layers(svg, scale=1.0)
+            layers = read_or_build(name, lucide_stem, lambda stem: lucide_dir / f"{stem}.svg")
         blobs.append(encode_layers(layers))
     return blobs
 
@@ -1963,10 +2040,7 @@ def generate_tabler_blobs(rows, tabler_dir: Path):
             layers = build_tabler_synthesized_filled(name, svg)
         else:
             sub = "filled" if is_filled else "outline"
-            svg = tabler_dir / sub / f"{tabler_stem}.svg"
-            if not svg.is_file():
-                raise SystemExit(f"missing Tabler SVG for {name}: {svg}")
-            layers = read_svg_layers(svg, scale=1.0)
+            layers = read_or_build(name, tabler_stem, lambda stem: tabler_dir / sub / f"{stem}.svg")
         blobs.append(encode_layers(layers))
     return blobs
 
@@ -1976,10 +2050,7 @@ def generate_phosphor_blobs(rows, phosphor_dir: Path):
     scale = 24.0 / 256.0
     for name, _, _, phosphor_stem, _, _ in rows:
         sub = "fill" if name.endswith("-filled") else "regular"
-        svg = phosphor_dir / sub / f"{phosphor_stem}.svg"
-        if not svg.is_file():
-            raise SystemExit(f"missing Phosphor SVG for {name}: {svg}")
-        layers = read_svg_layers(svg, scale=scale)
+        layers = read_or_build(name, phosphor_stem, lambda stem: phosphor_dir / sub / f"{stem}.svg", scale)
         blobs.append(encode_layers(layers))
     return blobs
 
@@ -1988,10 +2059,7 @@ def generate_remix_blobs(rows, remix_dir: Path):
     remix_index = {p.stem: p for p in remix_dir.rglob("*.svg")}
     blobs = []
     for name, _, _, _, remix_stem, _ in rows:
-        svg = remix_index.get(remix_stem)
-        if svg is None or not svg.is_file():
-            raise SystemExit(f"missing Remix SVG for {name}: {remix_stem}")
-        layers = read_svg_layers(svg, scale=1.0)
+        layers = read_or_build(name, remix_stem, remix_index.get)
         blobs.append(encode_layers(layers))
     return blobs
 
@@ -2013,11 +2081,10 @@ def generate_central_blobs(rows, outlined_dir: Path, filled_dir: Path, lucide_di
                 hits += 1
                 used_central = True
         if not used_central:
-            svg = lucide_dir / f"{lucide_stem}.svg"
             if is_filled:
-                layers = build_lucide_filled(name, svg)
+                layers = build_lucide_filled(name, lucide_dir / f"{lucide_stem}.svg")
             else:
-                layers = read_svg_layers(svg, scale=1.0)
+                layers = read_or_build(name, lucide_stem, lambda stem: lucide_dir / f"{stem}.svg")
             blobs.append(encode_layers(layers))
     return blobs, hits
 
