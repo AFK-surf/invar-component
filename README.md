@@ -20,7 +20,7 @@ each other (`scripts/check_cross_paradigm.py`, zero waivers). Only `packages/pla
 | Package | What it holds |
 |---|---|
 | `packages/desktop_tokens` | Every desktop value: theme, `SuitePreset`, type, spacing, corner, glyph and control ladders, shadows, four motion tempos, liquid glass, optical shifts |
-| `packages/desktop_icon_pack` | Multi-library vector icon engine: Lucide (`lucide-static@1.94.0`, ISC), Tabler (`@tabler/icons@3.60.0`, MIT), Phosphor (`@phosphor-icons/core@2.1.1`, MIT), and Remix Icon (`remixicon@4.8.0`, Apache-2.0) across 236 semantic glyphs (944 total) with precomputed mathematical optical offsets |
+| `packages/desktop_icon_pack` | Multi-library vector icon engine: Lucide (`lucide-static@1.94.0`, ISC), Tabler (`@tabler/icons@3.60.0`, MIT), Phosphor (`@phosphor-icons/core@2.1.1`, MIT), and Remix Icon (`remixicon@4.8.0`, Apache-2.0) across 239 semantic glyphs (956 total) with precomputed mathematical optical offsets |
 | `packages/desktop_ui` | Desktop components in layers: atoms (`a_*.pion`, `text.pion`, `base.pion`) are the only files that paint; molecules (`m_*.pion`) and organisms lay them out |
 | `packages/desktop_audit` | Desktop test assertions and visual/motion/optical/contrast audits |
 | `packages/desktop_shots` | Off-screen pictures of desktop components (native renderer; tool package outside workspace members) |
