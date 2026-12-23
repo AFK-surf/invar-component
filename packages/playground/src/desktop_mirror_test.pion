@@ -76,20 +76,28 @@ fn dmir_all(t : ui::Tester) -> DmirShot {
   DmirShot::{ by, order, out }
 }
 
-///| The outermost of `v` and what holds it that reads left to right whatever its window does (`reads_ltr`), if one does.
-fn dmir_ltr_root(v : view::View) -> Option[view::View] {
+///| Whether `v` reads right to left now, the outermost of what holds it that reads as it does with nothing between them
+///| that reads the other way (`v` itself, if nothing does), and what that one stands in (`None`: the window).
+fn dmir_run(v : view::View) -> (Bool, view::View, Option[view::View]) {
   signals::untracked(fn() {
-    let mut root : Option[view::View] = None
-    let mut at = v
-    while !at.dir_is_rtl() {
-      root = Some(at)
-      match at.parent() {
-        Some(p) => at = p
-        None => break
-      }
+    let rtl = v.dir_is_rtl()
+    let mut top = v
+    let mut over = v.parent()
+    while over is Some(p) && p.dir_is_rtl() == rtl {
+      top = p
+      over = p.parent()
     }
-    root
+    (rtl, top, over)
   })
+}
+
+///| What `v`'s place is told in: whether it is turned round there, and what that is (`None`: the window). What a thing holds
+///| stands in it as the thing reads; the thing itself stands as what holds it does (a document written left to right keeps
+///| its place in a window turned round, and the interface's own bar in that document stands as the document does).
+fn dmir_held(v : view::View) -> (Bool, Option[view::View]) {
+  let (rtl, top, over) = dmir_run(v)
+  let (turned, frame, out) = if top.id().at != v.id().at { (rtl, top, over) } else if over is Some(p) { dmir_run(p) } else { return (true, None) }
+  (turned, if out is None { None } else { Some(frame) })
 }
 
 ///| Whether a span `(at, w)` stands where `(was, w0)` would be put, both within the slack.
@@ -136,33 +144,37 @@ fn dmir_slips(tree : view::Tree, w : Double, ltr : DmirShot, rtl : DmirShot) -> 
   let told : Array[Int] = []
   let roots : Map[Int, view::View] = Map::new()
   for id in ltr.order {
-    if tree.view_of(id) is Some(v) && dmir_ltr_root(v) is Some(r) {
+    if tree.view_of(id) is Some(v) && dmir_run(v) is (false, r, _) {
       roots.set(id.at, r)
     }
   }
   let reach = (dmir_reach(tree, roots, ltr), dmir_reach(tree, roots, rtl))
   for id in ltr.order {
     guard ltr.by.get(id.at) is Some(a) && rtl.by.get(id.at) is Some(b) else { continue }
-    let mut want = w - a.x - a.w
-    let mut whole = false
-    if roots.get(id.at) is Some(r) {
-      let root = r.id().at
-      if root != id.at {
-        // (a card not up yet beside a control in a line that reads left to right: that line's mirror moves it, not its layer's,
-        // and nobody sees it)
-        if dmir_put_away(tree, id) {
-          continue
-        }
-        // (held by what reads left to right: where it stood in that)
-        guard ltr.by.get(root) is Some(ra) && rtl.by.get(root) is Some(rb) else { continue }
-        want = rb.x + a.x - ra.x
-      } else if reach.0.get(root) is Some((from, to)) && reach.1.get(root) is Some((from2, to2)) {
-        // (itself, the mirror as a whole: its box, or what is seen of it)
-        whole = dmir_near(from2, w - to) && dmir_near(to2, w - from)
+    guard tree.view_of(id) is Some(v) else { continue }
+    let (turned, frame) = dmir_held(v)
+    // (a card not up yet beside a control in a line that reads left to right: that line's mirror moves it, not its layer's,
+    // and nobody sees it)
+    if !turned && dmir_put_away(tree, id) {
+      continue
+    }
+    // (what holds it: where that stood, how wide, and where it stands)
+    let (at, wide, stands) = match frame {
+      None => (0.0, w, 0.0)
+      Some(f) => {
+        guard ltr.by.get(f.id().at) is Some(fa) && rtl.by.get(f.id().at) is Some(fb) else { continue }
+        (fa.x, fa.w, fb.x)
       }
     }
+    let mirrored = fn(x : Double) -> Double { stands + at + wide - x }
+    let want = if turned { mirrored(a.x + a.w) } else { stands + a.x - at }
+    let mut whole = false
+    if turned && roots.get(id.at) is Some(r) && reach.0.get(r.id().at) is Some((from, to)) && reach.1.get(r.id().at) is Some((from2, to2)) {
+      // (itself what reads left to right, the mirror as a whole: its box, or what is seen of it)
+      whole = dmir_near(from2, mirrored(to)) && dmir_near(to2, mirrored(from))
+    }
     // (a glyph by its ink too, but in what reads left to right: one that is not turned round keeps its clear room on the sides it was drawn with)
-    let by_ink = a.said == "glyph" && roots.get(id.at) is None && dmir_near(b.x + b.ink.0, w - a.x - a.ink.1)
+    let by_ink = a.said == "glyph" && roots.get(id.at) is None && dmir_near(b.x + b.ink.0, mirrored(a.x + a.ink.1))
     if !(dmir_near(b.x, want) || by_ink || whole) || !dmir_near(a.w, b.w) || !dmir_near(a.y, b.y) {
       let slip = ((b.x - want) * 2.0).round().to_int()
       if told.length() < 6 && !told.contains(slip) {

@@ -245,8 +245,8 @@ under a regular sheet blurred, no bend, drawn once and at rest after) is a subtr
   root of the piece (a message, an answer, its reasoning, a comment or the passage it is about, a question, a Markdown
   text, a letter), by its first character that has a way
   (`direction_of_words`; code and citations apart), never a paragraph at a time. The interface's own words read as the page.
-  What is written in a field (`Input`, `Textarea`, `EmailDraft`) does the same through `field_reads_as_written`; its
-  placeholder reads as the page.
+  What is written in a field (`Input`, `Textarea`, `EmailDraft`) does the same through `field_reads_as_written`, a
+  document of many (`MarkdownEditor`) once at its root through `reads_as_typed`; its placeholder reads as the page.
 - The system is read in one place, `detect_platform` (`desktop_tokens/src/platform.pion`; a component asks
   `platform_now`): the host's, and in a browser the one under it (`ui::keys_system`), so a page on a Mac writes `⌘K`;
   `Web` only where the browser does not say. Never `ui::platform()` in a component (`PLATFORM_READ`).
