@@ -150,6 +150,21 @@ fn animated_glyph_inked(shapes : Array[paint::Shape],ink : Int64) -> Array[paint
   out
 }
 
+///| What a glyph draws, in its ink. A node's tint is one colour for all it holds and knows no paler one: where some shapes
+///| are paler than the rest (`own`: a look in two tones, an act in which a part fades) each carries the ink itself.
+#render_thread
+fn glyph_in_ink(g : view::View,shapes : () -> Array[paint::Shape],tint : () -> Int64,own : () -> Bool) -> Unit {
+  let _=g.shapes(view::Live::By(fn(){
+    let drawn=shapes()
+    if own() {animated_glyph_inked(drawn,tint())}else{drawn}
+  })).tint(view::Live::By(fn(){if own() {0L}else{tint()}}))
+}
+
+///| Whether icons are drawn in two tones where `v` stands (tracked).
+fn glyph_toned(v : view::View) -> Bool {
+  text_variant_here(v).fill==desktop_tokens::IconFill::Toned
+}
+
 ///| What is seen of a shape that has given up some of its ink.
 fn animated_glyph_paled(sh : paint::Shape,share : Double) -> paint::Shape {
   if share>=1.0 {return sh}
@@ -297,7 +312,8 @@ fn animated_glyph_span(line : Array[(Double,Double)],lens : Array[Double],from :
 fn animated_glyph_resident(g : view::View,name : String,part : Int,size : Double,shapes : () -> Array[paint::Shape],tint : () -> Int64,runs : () -> Bool) -> Unit {
   let _=g.box(fn(v : view::View) {
     let _=v.over(view::Live::Is(true)).over_logical(view::Live::Is((Some(0.0),None,None,Some(0.0)))).fixed(size,size)
-    .points(view::Live::Is(false)).shapes(view::Live::By(shapes)).tint(view::Live::By(tint))
+    .points(view::Live::Is(false))
+    glyph_in_ink(v,shapes,tint,fn(){glyph_toned(v)})
     animated_glyph_cycle(v,name,part,runs)
   })
 }
@@ -305,7 +321,7 @@ fn animated_glyph_resident(g : view::View,name : String,part : Int,size : Double
 ///| A drawing whose parts move, at any moment of its act. A plate stays one piece: what is cut out of it moves, and it
 ///| is cut anew. `read` gives a part (-1: the whole) in the look it has now, as lines (`rails`) where its form changes.
 ///| Asked for one part alone (`only`, -1: all of them) it draws that one, carried as it is among the others.
-fn animated_glyph_scene(tracks : Array[desktop_tokens::IconTrack],read : (Int,Bool) -> Array[paint::Shape],plate : Option[((Int,Array[Double],Bool) -> (Array[Array[Double]],Double)) -> Array[paint::Shape]],size : Double,half : Double,thicker : Double,sharp : Bool) -> (Double,Int) -> Array[paint::Shape] {
+fn animated_glyph_scene(tracks : Array[desktop_tokens::IconTrack],read : (Int,Bool) -> Array[paint::Shape],plate : Option[((Int,Array[Double],Bool) -> (Array[Array[Double]],Double)) -> Array[paint::Shape]],size : Double,half : Double,thicker : Double,sharp : Bool,lean : Double) -> (Double,Int) -> Array[paint::Shape] {
   let lines : Array[Array[paint::Shape]]=[]
   let still : Array[Array[paint::Shape]]=[]
   if plate is None {
@@ -316,10 +332,13 @@ fn animated_glyph_scene(tracks : Array[desktop_tokens::IconTrack],read : (Int,Bo
   }
   fn(t,only){
     let body=tracks[0].body(t)
+    // (what leans does so as it is then: about its pivot a part turns upright)
+    let stood=fn(shapes : Array[paint::Shape]){invar_icons::invar_leant(shapes,size,lean)}
     if plate is Some(cut) {
       let poses : Array[desktop_tokens::IconPose]=[]
       for it in tracks {poses.push(it.spared(it.pose(t),thicker))}
-      return animated_glyph_carried(cut(fn(k,run,closed){glyph_cut_placed(tracks[k],poses[k],run,closed,size,half)}),body,size)
+      let moved=stood(animated_glyph_carried(cut(fn(k,run,closed){glyph_cut_placed(tracks[k],poses[k],run,closed,size,half)}),body,size))
+      return if sharp && lean!=0.0 {invar_icons::invar_sharp(moved)}else{moved}
     }
     let out : Array[paint::Shape]=[]
     for i,track in tracks {
@@ -328,8 +347,9 @@ fn animated_glyph_scene(tracks : Array[desktop_tokens::IconTrack],read : (Int,Bo
       // (what is less than one step of an ink has no colour)
       if pose.alpha<=0.002 {continue}
       // (a corner without a round is laid out from its line, so it is laid out again where the line changes its form)
-      let stiff=!desktop_tokens::icon_opening(track.name) && pose.ink==1.0 && pose.flow==0.0 && pose.wide==1.0 && pose.tall==1.0 && pose.turn==pose.stood && body.wide==1.0 && body.tall==1.0
+      let stiff=lean==0.0 && !desktop_tokens::icon_opening(track.name) && pose.ink==1.0 && pose.flow==0.0 && pose.wide==1.0 && pose.tall==1.0 && pose.turn==pose.stood && body.wide==1.0 && body.tall==1.0
       let moved=animated_glyph_moved(if stiff {still[i]}else{lines[i]},pose,track,size,half,body)
+      let moved=stood(moved)
       for sh in (if sharp && !stiff {invar_icons::invar_sharp(moved)}else{moved}) {out.push(sh)}
     }
     out
@@ -340,13 +360,24 @@ fn animated_glyph_scene(tracks : Array[desktop_tokens::IconTrack],read : (Int,Bo
 ///| moment from nought to one. `rails`: strokes with a corner without a round are left as lines, for who draws such a
 ///| corner himself.
 fn animated_glyph_act(info : desktop_icon_pack::IconGlyph,name : String,size : Double,weight : icons::IconWeight,optical : desktop_tokens::Optical,strength : desktop_tokens::OpticalStrength,variant : desktop_tokens::IconVariant,rails~ : Bool=false) -> (Double,Int) -> Array[paint::Shape] {
+  if variant.fill==desktop_tokens::IconFill::Toned && !invar_icons::invar_toned(info.id) {
+    // It lies on its own solid, which acts as it does.
+    let of=fn(fill : desktop_tokens::IconFill){animated_glyph_act(info,name,size,weight,optical,strength,{ ..variant,fill },rails~)}
+    let (under,over)=(of(desktop_tokens::IconFill::Filled),of(desktop_tokens::IconFill::Outlined))
+    return fn(t,only){
+      let out : Array[paint::Shape]=[]
+      for sh in under(t,only) {out.push(animated_glyph_paled(sh,invar_icons::invar_pale))}
+      for sh in over(t,only) {out.push(sh)}
+      out
+    }
+  }
   let count=invar_icons::invar_parts(info.id)
   let offset=if optical==desktop_tokens::Optical::Auto {(info.optical_dx,info.optical_dy)}else{(0.0,0.0)}
   let half=0.5*text_invar_pen(size,weight,variant)
   let usual=0.5*text_invar_pen(size,icons::IconWeight::Medium,desktop_tokens::IconVariant::default())
   let (pen,level)=(2.0*half*24.0/size,variant.level())
   let tracks : Array[desktop_tokens::IconTrack]=[]
-  let sharp=variant.corner==desktop_tokens::IconCorner::R0Sharp
+  let sharp=variant.stiff()
   let middle=fn(part : Int,corner : desktop_tokens::IconCorner){
     animated_glyph_middle(text_invar_shapes(name,size,weight,optical,strength,variant={ ..variant,corner },part~,rails=true).unwrap_or([]))
   }
@@ -359,10 +390,12 @@ fn animated_glyph_act(info : desktop_icon_pack::IconGlyph,name : String,size : D
     }else{(0.0,0.0)}
     tracks.push(desktop_tokens::icon_track(name,i,count,(pivot.0+offset.0+drawn_in.0,pivot.1+offset.1+drawn_in.1),loose=invar_icons::invar_loose(info.id,i),gone=invar_icons::invar_gone(info.id,i),pen~,level~))
   }
+  let lean=variant.look().lean
+  let variant={ ..variant,stance: desktop_tokens::IconStance::Upright }
   let read=fn(part : Int,lines : Bool){text_invar_shapes(name,size,weight,optical,strength,variant~,part~,rails=rails || lines).unwrap_or([])}
   animated_glyph_scene(tracks,read,
-    if animated_glyph_plate(info,name,size,weight,variant) {Some(fn(placed){text_invar_shapes(name,size,weight,optical,strength,variant~,placed~,rails~).unwrap_or([])})}else{None},
-    size,half,2.0*(half-usual)*24.0/size,!rails && sharp)
+    if animated_glyph_plate(info,name,size,weight,variant) {Some(fn(placed){text_invar_shapes(name,size,weight,optical,strength,variant~,placed~,rails=rails || lean!=0.0).unwrap_or([])})}else{None},
+    size,half,2.0*(half-usual)*24.0/size,!rails && sharp,if rails {0.0}else{lean})
 }
 
 ///| The middle of the box that lines lie in.
@@ -473,7 +506,7 @@ pub fn AnimatedGlyph(
     let glyph=desktop_icon_pack::icon_pack(desktop_icon_pack::IconStyle::Invar,name)
     let count=match glyph { Some(it)=>invar_icons::invar_parts(it.id); None=>0 }
     if count==0 || (style is Some(_) && !native()) {
-      let _=g.shapes(view::Live::By(fn(){seen(external())})).tint(view::Live::By(tint))
+      glyph_in_ink(g,fn(){seen(external())},tint,fn(){glyph_toned(g)})
       return
     }
     guard glyph is Some(info) else { return }
@@ -517,7 +550,7 @@ pub fn AnimatedGlyph(
       // What was begun is taken back the way it went. Only from its other state does a drawing take the way back.
       let back : signals::Ref[Bool]=signals::ref_new(false)
       let memo : signals::Ref[Option[(desktop_tokens::IconVariant,desktop_tokens::OpticalStrength,(Double) -> Array[paint::Shape])]]=signals::ref_new(None)
-      let _=g.shapes(view::Live::By(fn(){
+      glyph_in_ink(g,fn(){
         if !native(){return seen(external())}
         let variant=desktop_tokens::icon_variant(g)
         let strength=strength_of()
@@ -533,7 +566,7 @@ pub fn AnimatedGlyph(
         if progress is Some(_) {return seen(draw(k))}
         if k<=0.0 {back.v=false}else if k>=1.0 {back.v=true}
         seen(draw(if back.v {2.0-k}else{k}))
-      })).tint(view::Live::By(tint))
+      },tint,fn(){glyph_toned(g)})
       return
     }
     let shown=fn(){desktop_tokens::icon_variant(g)}
@@ -548,10 +581,10 @@ pub fn AnimatedGlyph(
     }
     // (while a part is paler than the others each shape has its own ink)
     let fades=desktop_tokens::icon_fades(name)
-    let paled=fn(t : Double){fades && t>0.0 && t<1.0}
+    let paled=fn(){let t=phase();(fades && t>0.0 && t<1.0) || glyph_toned(g)}
     // One view draws it at rest and in motion: at rest the master itself, in motion every part where it is now.
     let made : signals::Ref[Option[(String,desktop_tokens::IconVariant,desktop_tokens::OpticalStrength,(Double,Int) -> Array[paint::Shape])]]=signals::ref_new(None)
-    let _=g.shapes(view::Live::By(fn(){
+    glyph_in_ink(g,fn(){
       if !native(){return seen(external())}
       let variant=shown()
       let strength=strength_of()
@@ -567,7 +600,7 @@ pub fn AnimatedGlyph(
           f
         }
       }
-      seen(if paled(t) {animated_glyph_inked(draw(t,-1),tint())}else{draw(t,-1)})
-    })).tint(view::Live::By(fn(){if paled(phase()) {0L}else{tint()}}))
+      seen(draw(t,-1))
+    },tint,paled)
   })
 }
