@@ -166,7 +166,10 @@ bend, drawn once and at rest after) is a subtree's alone, said with `provide_mat
   a press shows reads `press_shown()`, a keyboard focus ring (`focus_w`, `focus_gap`, `Theme::focus`; a gate takes any
   width from `focus_w_least`, always at least `focus_contrast_least` on its canvas), the pointer an
   arrow over a control and a hand over a link only (`pressable_cursor`), nothing pressed through a control faded under
-  `press_seen_least`, a disabled control takes no press and no focus. Targets are at least `hit` (24pt).
+  `press_seen_least`, a disabled control takes no press and no focus but what it has: turned off with the keys on it, it
+  keeps them, read out as off, till they go on from there (`pressable_takes`; what `headless` makes through
+  `PressableKeeps`; one of a group gives them to the one beside it). `disabled` never says that a thing is not seen: that
+  is `shown`, or its holder's `View::presses`, and lets go of them. Targets are at least `hit` (24pt).
 - Hover and press are two steps, both from `a_pressable.pion` (`pressable_wash`, `pressable_lift`, `pressable_lit`), never
   `pointed() || press_shown()` written by hand. What is chosen and cannot be chosen again (a radio, a tab, a list's row)
   shows neither.
