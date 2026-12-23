@@ -1,24 +1,14 @@
 """Animals on land and birds, each by one feature."""
-from math import dist, sqrt
+from math import sqrt
 
-from icon_cut import PEN, box, disc, grow, mirror, pen, plates, poly, rail, round_, shell
+from icon_cut import box, disc, mirror, pen, plates, poly, round_, shell
 from icon_geom import bearing, belt, chain, circle_arc, fillet_chain, line, polar, valley
-from icon_parts import bead, bend, curve, lobed, steady
+from icon_parts import bead, bend, curve, lobed, skin, steady
 
 
 def dip(a, b, k):
     """The wheel of a hollow of radius k between two rounds."""
     return (*valley(a[:2], a[2], b[:2], b[2], k, -1), -k)
-
-
-def filled(body):
-    """The outline of a body as one line of the pen that is filled in the solid drawing, so all of it moves by one law: nothing drawn on
-    it steps out at another pen. Such a line has two ends, so it begins on its longest straight side and runs on over the half of it."""
-    run = grow(body, -PEN/2)[0]
-    at = max((dist(s[1], s[2]), i) for i, s in enumerate(run) if s[0] == 'L')[1]
-    line = rail(run[at:]+run[:at], True)
-    p, q = line[0], line[3]
-    return 'F', 0, 0, [*line, *[(p[0]+(q[0]-p[0])*t, p[1]+(q[1]-p[1])*t) for t in (1/6, 1/3, 1/2)]]
 
 
 def crook(neck, over, long=2.25):
@@ -50,7 +40,7 @@ def draw_heads(add):
     brow, ear = (10.25, 5.75, 1.5), (12.5, 3.75, 1.5)
     horn = (11, 9, 10), (3, y, 1), (3+sqrt(3.75**2-(4.5-y)**2), 4.5, -2.75)
     head = round_(*horn, (7.6, 6.25, -1), brow, dip(brow, ear, .5), ear, (12.75, 7, 2.25), (14, 14, 1), (10, 14, 1), (8, 14, -1), (3.25, 10.75, 2.25))
-    add('rhino', 'square', filled(head), *plates(0, disc(10.75, 8.75, .75)), pen((7.25, 8), (2.25, 8), (2.6, 5.75), (3.25, 7.25), (4.5, 8)))
+    add('rhino', 'square', skin(0, head), *plates(0, disc(10.75, 8.75, .75)), pen((7.25, 8), (2.25, 8), (2.6, 5.75), (3.25, 7.25), (4.5, 8)))
 
     # One line from the tip of the lower jaw round the whole head and back to that jaw. Two teeth are the edge of the upper one. The nostril
     # and the eye stand up from a long flat snout: with a high skull it was a dinosaur, and with the mouth as a line in a closed head a wallet.
@@ -65,7 +55,7 @@ def draw_bodies(add):
     tail, tip, snout, belly, rump = (4, 4, 3), (2, 6, 1.25), (14, 7.75, 1), (11.75, 11.5, 3.25), (5.25, 12, 2.75)
     ear, head = (10, 2.75, 1), (12.25, 6.5, 2.75)
     body = round_(tail, (8.25, 9.25, -.75), ear, dip(ear, head, 2), head, snout, dip(snout, belly, 1), belly, rump, dip(rump, tip, 2), tip)
-    add('squirrel', 'square', filled(body), *plates(0, disc(12, 6.75, .75)))
+    add('squirrel', 'square', skin(0, body), *plates(0, disc(12, 6.75, .75)))
 
     # Two humps with sides so steep that the white between them stays open, over a straight belly that runs on into the neck.
     y = 10.25
@@ -78,7 +68,7 @@ def draw_birds(add):
     # The body is that of `bird` and hangs past its perch. The beak comes out under the brow and turns down over the breast: two lines that
     # lie so close that they are one mass.
     beak = bend([(9.75, 2.5), (12.5, 2.75), (12.5, 8), (10.75, 6)], [0, 2, .25, 0]), pen((11.3, 3.2), (11.55, 4.55), (11.6, 6.45))
-    add('parrot', 'square', filled(round_((7.75, 4.75, 3.75), (7.25, 7.75, 3), (3.75, 14, 1))), *plates(0, disc(8, 4.75, .75)), *beak, pen((6.4, 11.75), (14.25, 11.75)))
+    add('parrot', 'square', skin(0, round_((7.75, 4.75, 3.75), (7.25, 7.75, 3), (3.75, 14, 1))), *plates(0, disc(8, 4.75, .75)), *beak, pen((6.4, 11.75), (14.25, 11.75)))
 
     # The belly runs on into the neck, an S of two circles. One long leg, or it is a duck.
     y = 8.75

@@ -277,6 +277,8 @@ def drawn(drawing, solid=False, pen=PEN):
             if op == "O":
                 (x, y), (r, _) = mix(pts[0], pts[2]), mix(pts[1], pts[3])
                 fill(Point(x, y).buffer(r, 64))
+            elif not solid and not way:  # ink, on a plate as well
+                strokes.append(pts[:2])
             else:
                 line = [mix(a, b) for a, b in zip(pts[:2], pts[4:])]
                 fill(LineString(line).buffer((PEN+(side-PEN)*way if way else pen)/2, 32))

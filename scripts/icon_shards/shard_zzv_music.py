@@ -1,10 +1,10 @@
 """Instruments and what belongs to them. `guitar`, `piano`, `drum`, `trumpet` and `violin` stand in older files."""
-from math import asin, degrees, dist, sqrt
+from math import asin, degrees, sqrt
 
 from icon_bodies import carved, note
 from icon_cut import PEN, apart, bar, box, cut, disc, ease, grow, join, oval, pen, plates, poly, round_, shell, turn
-from icon_geom import belt, circle_arc, circle_circle_intersect, line, polar, spin, valley
-from icon_parts import along, bead, bend, curve, lean, leaned, wall
+from icon_geom import belt, circle_arc, circle_circle_intersect, polar, spin, valley
+from icon_parts import along, bead, bend, curve, lean, leaned, skin, wall
 
 
 def hole(x, y, r=1.):
@@ -12,31 +12,18 @@ def hole(x, y, r=1.):
     return 'O', 0, 0, [(x, y), (r, 0)]*2
 
 
-def filled(shape, x, y):
-    """The wall of a body as one line about its axis, which the solid fills. A `shell` is the outline drawn smaller, so its wall stands out of
-    a hollow and is uneven on what leans. A line that is filled has two ends: they meet in the middle of the straight side nearest to (x, y)."""
-    run = wall(0, shape)[-1]
-    middle = lambda i: ((run[i][0]+run[i+3][0])/2, (run[i][1]+run[i+3][1])/2)
-    straight = [i for i in range(0, len(run)-1, 3) if abs(dist(run[i], run[i+1])+dist(run[i+1], run[i+2])+dist(run[i+2], run[i+3])-dist(run[i], run[i+3])) < 1e-6
-                and dist(run[i], run[i+3]) > PEN]
-    i = min(straight, key=lambda i: dist(middle(i), (x, y)))
-    (a, b), (u, v) = middle(i), run[i+3]
-    dx, dy = (.01*(w-m)/dist((a, b), (u, v)) for w, m in ((u, a), (v, b)))
-    return 'F', 0, 0, [*line((a+dx, b+dy), run[i+3]), *run[i+4:], *run[1:i+1], *line(run[i], (a-dx, b-dy))[1:]]
-
-
 def winds(add):
     # The neck comes over to the player in one line with the top of the horn, the bell opens the other way. Its two keys follow the slope of the
     # horn: as bars they were speed, and there is no room for them on a tube with walls. Without them it was a tobacco pipe.
     horn = round_((5.5, 2, 1), (7.25, 2, 1), (9, 9.75, -.75), (10.75, 6.5, 1), (14, 6.5, 1), (8.5, 10.25, 4.75))
-    add('saxophone', 'square', filled(horn, 4, 6), bend([(1.75, 3.75), (1.75, 1.75), (5.75, 1.75)], [1]), bead(2, 7, 1), bead(1.75, 10.25, 1))
+    add('saxophone', 'square', skin(0, horn), bend([(1.75, 3.75), (1.75, 1.75), (5.75, 1.75)], [1]), bead(2, 7, 1), bead(1.75, 10.25, 1))
     # The head is a joint of its own with the hole that is blown. It is solid in both: a tube with a wall has no room for holes.
     tube = lambda top, foot, r: lean(box(6, top, 10, foot, r))
     add('flute', 'diagonal', *plates(0, tube(-1.25, 4, [2, 2, .25, .25]), tube(5, 16.75, [.25, .25, 2, 2])), *[hole(*along(y-8)) for y in (1.5, 7.75, 10.75, 13.75)])
     # A long comb with its holes, and the two covers bowed over it. Covers with walls of their own made a barrel of it, and nearer to round a burger.
-    holes = [('I', 0, PEN, [(x, 7.75), (x, 8.25)]*3) for x in (3.5, 6.5, 9.5, 12.5)]
+    holes = [box(x-.75, 7, x+.75, 9, .75) for x in (3.5, 6.5, 9.5, 12.5)]
     R, y, half = 22, 4.4, degrees(asin(.25))
-    add('harmonica', 'square', *plates(0, box(1, 6, 15, 10, 1)), *holes, *[('F', 0, 0, circle_arc(8, 8+s*(y-R), R, s*90-half, s*90+half)) for s in (-1, 1)])
+    add('harmonica', 'square', *plates(0, box(1, 6, 15, 10, 1), *holes), *[('F', 0, 0, circle_arc(8, 8+s*(y-R), R, s*90-half, s*90+half)) for s in (-1, 1)])
 
 
 def strings(add):
@@ -45,16 +32,16 @@ def strings(add):
     frame = belt(left, (*valley(left[:2], 2, right[:2], 1.5, 8, -1), -8), right, (3.25, 13.75, .5))
     add('harp', 'square', ('U', 0, 0, frame), pen((6.25, 2.5), (6.25, 11.75)), pen((9.75, 3.5), (9.75, 9)), pen((1.75, 14.25), (8, 14.25)))
     # A drum on a long neck. The strings run on over the skin to a wide bridge: without them it was a pan or a key, and with a short one a tick.
-    skin, y, head = disc(8, 11, 5), 12.25, plates(0, lean(box(6.25, -1.25, 9.75, 1.5, .5)))
+    drum, y, head = disc(8, 11, 5), 12.25, plates(0, lean(box(6.25, -1.25, 9.75, 1.5, .5)))
     slot = ease(join(bar((8, 8), (8, y)), bar((5.5, y), (10.5, y))), .25)
-    add('banjo', 'diagonal', wall(0, lean(skin)), leaned(0, (8, 0), (8, y)), leaned(0, (6.25, y), (9.75, y)), *head,
-        solid=(*plates(0, lean(cut(skin, slot))), leaned(0, (8, 0), (8, 7)), *head))
+    add('banjo', 'diagonal', wall(0, lean(drum)), leaned(0, (8, 0), (8, y)), leaned(0, (6.25, y), (9.75, y)), *head,
+        solid=(*plates(0, lean(cut(drum, slot))), leaned(0, (8, 0), (8, 7)), *head))
     # Two horns beside the neck, one longer than the other. Its wall is a line about its axis, open where the neck ends on it, and the solid
     # is the same line filled. The wall of a shell bulged into the bay of the neck.
     bay = box(6.5, -4, 9.5, 7.75, [0, 0, 1, 1])
     body = ease(cut(join(round_((4.25, 6.75, 2), (11.75, 7.5, 1.75), (8, 11, 3.5)), disc(8, 12, 4.5)), bay), 1)
     head = plates(0, lean(box(6.25, -1, 9.75, 1.75, [.5, 1.25, .5, .5])))
-    add('electric-guitar', 'diagonal', filled(lean(body), *along(.5)), leaned(0, (8, .25), (8, 8.25)), *head, leaned(0, (7, 12.25), (9, 12.25), kind='G'))
+    add('electric-guitar', 'diagonal', skin(0, lean(body)), leaned(0, (8, .25), (8, 8.25)), *head, leaned(0, (7, 12.25), (9, 12.25), kind='G'))
     # A pick is a triangle all of whose sides are full. The note says what it is for: with a dot it was a pin, with a bar a shield.
     left, right, tip = (4.25, 5, 3.25), (11.75, 5, 3.25), (8, 12.75, 2)
     flank = lambda p, q, r: (*min((circle_circle_intersect(p[:2], r-p[2], q[:2], r-q[2], s)[0] for s in (1, -1)), key=lambda c: abs(c[0]-8)+abs(c[1]-7)), r)
@@ -71,17 +58,17 @@ def beaten(add):
     # A band round each head: with plain ones the pair was `scissors`. In the solid it stays inside: a cut from edge to edge runs on into the other head.
     hub, egg, y = (8, 11.75), round_((8, 4, 3.25), (8, 6.75, 2.25)), 5
     pair = lambda half: [part for a in (-32, 32) for part in (
-        filled(turn(egg, a, hub), *hub), ('G', 0, (0, 0), [polar(*polar(*hub, hub[1]-y, a-90), x, a) for x in (-half, half)]), ('L', 0, 0, [polar(*hub, r, a-90) for r in (3, -2.75)]))]
+        skin(0, turn(egg, a, hub)), ('G', 0, (0, 0), [polar(*polar(*hub, hub[1]-y, a-90), x, a) for x in (-half, half)]), ('L', 0, 0, [polar(*hub, r, a-90) for r in (3, -2.75)]))]
     add('maracas', 'square', *pair(2.25), pivots=[(8, 14)], solid=pair(1.5))
     # The hoop is one dark band with its jingles in it, and the skin is open. It is tilted, as a hand holds it. With dots in a white wall it was a
     # cheese, and from the front, a ring with beads, a virus or a sign of waiting.
     rim, tall = (8, 5, 6.75, 8.5, 2), 4.5
-    skin, hoop = oval(*rim), oval(*rim, tall)
+    top, hoop = oval(*rim), oval(*rim, tall)
     front = lambda x: rim[1]-sqrt((rim[3]-rim[4])**2-(rim[2]-rim[4])**2)+sqrt(rim[3]**2-(x-8)**2)  # the near edge of the skin
     jingles = lambda down: [hole(*spin([(x, front(x)+down-abs(x-8)*.04)], -20)[0]) for x in (4.4, 8, 11.6)]
     tilt = lambda shape: turn(shape, -20)
-    add('tambourine', 'square', *plates(0, tilt(cut(hoop, grow(skin, -PEN)))), *jingles(1.6), pivots=[(2, 11)],
-        solid=(*plates(0, tilt(skin), tilt(ease(cut(hoop, grow(skin)), .5))), *jingles(2.75)))
+    add('tambourine', 'square', *plates(0, tilt(cut(hoop, grow(top, -PEN)))), *jingles(1.6), pivots=[(2, 11)],
+        solid=(*plates(0, tilt(top), tilt(ease(cut(hoop, grow(top)), .5))), *jingles(2.75)))
     # A disc hung on two cords in its frame. Under a beam with a beater beside it, it was `turntable`.
     add('gong', 'square', ('A', 0, 5, [(1, 15), (1, 1), (15, 1), (15, 15)]), ('C', 0, 0, [(8, 9), (4.25, 0)]), pen((5, 2), (6.25, 5.75)), pen((11, 2), (9.75, 5.75)), bead(8, 9, 1.25))
 
