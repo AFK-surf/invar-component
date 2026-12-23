@@ -330,10 +330,32 @@ fn invar_path(pts : Array[Double],closed : Bool,radius : Double,inset : Double,c
   out
 }
 
+///| How much a line turns, in radians, where it does not turn: the points of a drawing lie on a grid, and a side that runs
+///| through one of them is that much out of true.
+let invar_as_straight : Double = 0.02
+
+///| A polyline without the points it goes straight through: what a cut has left of a side runs on into the side.
+fn invar_unbent(pts : Array[Double],closed : Bool) -> Array[Double] {
+  let n=pts.length()/2
+  let out : Array[Double]=[]
+  for i in 0..<n {
+    // (from the last point that stays: a long bend made of slight ones is a bend)
+    let (m,v)=(out.length(),2*((i+1)%n))
+    let (x,y)=if m>0 {(out[m-2],out[m-1])}else{(pts[2*n-2],pts[2*n-1])}
+    let (a,b,c,d)=(pts[2*i]-x,pts[2*i+1]-y,pts[v]-pts[2*i],pts[v+1]-pts[2*i+1])
+    let on=a*c+b*d
+    if (closed || (i>0 && i<n-1)) && on>0.0 && (a*d-b*c).abs()<invar_as_straight*on {continue}
+    out.push(pts[2*i]);out.push(pts[2*i+1])
+  }
+  out
+}
+
 ///| Offset both sides of a polyline along the bisector. An open end goes on past its last point by `ends`, half the width
 ///| unless said. A miter longer than four half-widths becomes a bevel. `blunt`: every tip sharper than sixty degrees is cut
-///| straight across, where it is about as wide as any other cut.
+///| straight across, where it is about as wide as any other cut, and the edge across a corner that is too short for the inner
+///| side is left out there: the sides beside it meet.
 fn invar_expand(pts : Array[Double], closed : Bool, width : Double, split~ : Bool=false, ends~ : (Double,Double)=(width*0.5,width*0.5), blunt~ : Bool=false) -> Array[(Array[Double], Bool)] {
+  let pts=if blunt {invar_unbent(pts,closed)}else{pts}
   let n = pts.length()/2
   if n < 2 { return [] }
   let normals : Array[(Double, Double)] = []
@@ -344,11 +366,39 @@ fn invar_expand(pts : Array[Double], closed : Bool, width : Double, split~ : Boo
     let d = (x*x+y*y).sqrt()
     normals.push(if d > 0.0 { (0.0-y/d,x/d) } else { (0.0,0.0) })
   }
+  let at=fn(i : Int){normals[(i+n)%n]}
+  // Whether the inner side of the edge from `i` to the next point would come back on itself, both corners of it turning one way.
+  let fold=fn(i : Int,side : Double){
+    if !blunt || (!closed && (i<1 || i>n-3)) {return false}
+    let (a,b,c)=(at(i-1),at(i),at(i+1))
+    let (s,t)=(side*(a.0*b.1-a.1*b.0),side*(b.0*c.1-b.1*c.0))
+    if s<=0.0 || t<=0.0 || 1.0+a.0*c.0+a.1*c.1<0.125 {return false}
+    let (i,j)=(2*((i+n)%n),2*((i+1+n)%n))
+    let (x,y)=(pts[j]-pts[i],pts[j+1]-pts[i+1])
+    let wide=s/(1.0+a.0*b.0+a.1*b.1)+t/(1.0+b.0*c.0+b.1*c.1)
+    (x*x+y*y).sqrt()<width*wide
+  }
   let sides : Array[(Array[Double], Bool)] = []
   for side in [0.5,-0.5] {
     let path : Array[Double] = []
     for k in 0..<n {
       let i = if side > 0.0 { k } else { n-k-1 }
+      if blunt && n>3 {
+        let (was,now)=(fold(i-1,side),fold(i,side))
+        if was!=now && !(if was {fold(i-2,side)}else{fold(i+1,side)}) {
+          // (once for the two of them, where the sides beside the edge meet)
+          if now {
+            let (a,c)=(at(i-1),at(i+1))
+            let j=2*((i+1)%n)
+            let gone=(pts[j]-pts[2*i])*c.0+(pts[j+1]-pts[2*i+1])*c.1
+            let on=gone/(a.1*c.0-a.0*c.1)
+            let far=width*side/(1.0+a.0*c.0+a.1*c.1)
+            path.push(pts[2*i]+a.1*on+(a.0+c.0)*far)
+            path.push(pts[2*i+1]-a.0*on+(a.1+c.1)*far)
+          }
+          continue
+        }
+      }
       let a = normals[if i == 0 && !closed { 0 } else { (i+n-1)%n }]
       let b = normals[if i == n-1 && !closed { i-1 } else { i }]
       let d = 1.0+a.0*b.0+a.1*b.1
@@ -1927,11 +1977,11 @@ pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, look : 
       for mark in pieces {
         if mark.length()<4 {continue}
         if joined {
-          for edge in invar_expand(mark,false,width*invar_seam_width) {cuts.push(edge.0)}
+          for edge in invar_expand(mark,false,width*invar_seam_width,blunt=nick>0.0) {cuts.push(edge.0)}
           continue
         }
         if sharp {
-          for edge in invar_expand(mark,false,width) { cuts.push(edge.0) }
+          for edge in invar_expand(mark,false,width,blunt=nick>0.0) {cuts.push(edge.0)}
         } else {
           // Flush sides, with a disc on both ends and on every hard bend: a
           // carved mark is as round as the same mark drawn with the pen. A bend
