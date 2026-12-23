@@ -137,12 +137,19 @@ def radio(add):
 
 
 def pointing(add):
-    # The body of `mouse`. The wheel is gone: beside the key that is pressed it was a crumb. In the solid the key is the window.
-    body = box(3.25, 1, 12.75, 15, 4.5)
-    half = lambda shape: ease(common(shape, box(0, 0, 8, 7.5, 0)), .5)
-    key, window = half(body), half(grow(body, -1.5))
+    # The body of `mouse`, its keys the halves about x = 8 over a palm rest. In the outline they part on the edge of the pressed key: with a
+    # line there as well the other one was a third narrower. In the solid the slit of `trackpad` parts both from the palm, and the pressed one
+    # is a window, as large as the white of its neighbour in the outline. A slit that ran on from the window set the other key apart, and that
+    # one was taken for the pressed one.
+    body, level = box(3.25, 1, 12.75, 15, 4.5), pen((4.25, 7.25), (11.75, 7.25))
+    share = lambda shape, y0, y1, x1=16, r=.5: ease(common(shape, box(0, y0, x1, y1, 0)), r)
+    # The plate of the key ends under the wall and the level line, so its edge is not drawn twice. The window is cut from one round and not
+    # from the crown of the body: the short flat there left its upper corner half as round as the lower two.
+    key = share(grow(body, -.5), 0, 7.25, 8, .25)
+    window = share(round_((7.75, 5.5, 3), (7.75, 10.5, 3)), 0, 6.5, 8)
+    keys, palm = share(body, 0, 8), share(body, 9, 16)
     for name, side in (('left', lambda shape: shape), ('right', mirror)):
-        add('mouse-'+name, 'upright', *shell(0, body), *plates(0, side(key)), pivots=[(8, 8)], solid=plates(0, cut(body, side(window))))
+        add('mouse-'+name, 'upright', *shell(0, body), level, *steady(0, side(key)), pivots=[(8, 8)], solid=plates(0, cut(keys, side(window)), palm))
     # It lies along the strike, so it is whole and a tenth smaller, and carries the cross in its notch.
     small = [(1+.9*(x-1), 1+.9*(y-1)) for x, y in ((1.75, 1.75), (15, 6.75), (9, 9), (6.75, 15))]
     add('pointer-off', 'square', ('B', 0, 5, small), *cross(*CORNER), pivots=[(8, 8), CORNER])
