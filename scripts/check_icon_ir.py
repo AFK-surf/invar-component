@@ -19,7 +19,7 @@ import gen_invar_icons as icons
 # outline of an object is never its solid.
 LIMIT_BYTES = 380928
 LIMIT_POINTS = 71680
-SRC = icons.ROOT / "packages/desktop_icon_pack/src"
+SRC = icons.ROOT / "packages/invar_icons/src"
 
 
 def issues(source, engine, points):
@@ -184,7 +184,7 @@ def orbits(motion, masters):
 
 def inputs():
     points = sum(len(points) for g in icons.masters().values() for *_,points in g["parts"]+g["solid"])
-    return (SRC/"data_invar.pion").read_text(), (SRC/"invar.pion").read_text(), points
+    return (SRC/"data.pion").read_text(), (SRC/"draw.pion").read_text(), points
 
 
 if __name__ == "__main__":
@@ -204,7 +204,7 @@ if __name__ == "__main__":
             table.writerows(records)
     data, engine, points = inputs()
     errors=list(issues(data,engine,points))
-    errors.extend(listed((SRC/"data_invar_list.pion").read_text(),list_at(args.commits) if args.commits else None))
+    errors.extend(listed((SRC/"list.pion").read_text(),list_at(args.commits) if args.commits else None))
     tokens = SRC.parents[1]/"desktop_tokens/src"
     errors.extend(shadowed_actions("\n".join((tokens/f"{f}.pion").read_text() for f in ("icon_motion","icon_gesture"))))
     errors.extend(stray_gestures(*((tokens/f"{f}.pion").read_text() for f in ("icon_motion","icon_gesture")),icons.names()))

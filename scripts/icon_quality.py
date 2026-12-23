@@ -106,7 +106,7 @@ def join_error(p, a, q, b):
 # Heads, serifs and forks meet the shaft at intentional corners.
 ANGULAR = {"tulip", "cherry", "snail", "refresh", "rotate-cw", "rotate-ccw", "cycle", "status-updating",
            "history", "git-pr", "git-pull-request", "merge", "branch-plus",
-           "download", "upload", "log-in", "log-out", "cloud-upload", "reply",
+           "download", "upload", "share-up", "log-in", "log-out", "cloud-upload", "reply",
            "corner-down-left", "corner-up-left", "corner-up-right", "doc-bold",
            # Forks, serifs and rings on a line; an outline that starts at its strike.
            "network", "anchor", "parking", "omega", "voicemail", "crane", "spray-bottle", "chat-off"}

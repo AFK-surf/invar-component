@@ -250,6 +250,11 @@ def draw(add):
         *_waiting(8, 30),
         *_pie(0),
     )
+    # To be sorted: it may go either way. An arm a line, on its outer side: two whole heads close the ring.
+    add('status-triage', 'disc', RING,
+        ('G', 1, 0, [(4.5, 6.5), (11.5, 6.5), (9.25, 4.25)]),
+        ('G', 1, 0, [(11.5, 9.5), (4.5, 9.5), (6.75, 11.75)]),
+    )
     add('status-done', 'disc', RING, ('G', 1, 0, TICK))
     spun = geo.round_arrow(4.75, 15, 12.98, 3.25)
     add('status-updating', 'disc',

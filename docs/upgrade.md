@@ -528,3 +528,12 @@ A change to a public name adds its row here, in the pull request that makes it.
 |---|---|
 | `select_scroll_for(r, at, view_h, total)` | the same, and `cap`, the room an arrow takes at the list's end; `select_page` is where Page Up and Page Down go |
 | Mobile `Label` with `wrap=true, wrap_by=wide` | `lines_by=fn() { if wide() { Lines::Wrap } else { Lines::One } }` (use `Lines::Max(n)` in place of `Lines::Wrap` for a limit of `n` lines) |
+| `desktop_icon_pack::InvarCache`, `invar_draw`, `invar_cut`, `invar_pen`, `invar_strike` and the other `invar_*` | the same of the package `invar_icons`; `invar_icons::invar_id` turns a name into its number |
+| `MobileIcons::Pack` as what a mobile look draws unless told | `MobileIcons::invar()`; an app that wants Lucide, or a pack of its own in that slot, says `icons: MobileIcons::Pack` |
+| `mobile_ui::DocGlyph(name)`, `doc_mark_shapes` | `Glyph(name)`: the document's marks are in the icon set |
+| `mobile_ui::glyph_line_offset(name, size)` | the same, and `style`, whose drawing it is |
+| `mobile_ui::Priority::lit`, `priority_shapes` (both libraries) | `PriorityIcon`; on the desktop `Priority::icon` names its glyph |
+| `mark_stroke`, `mark_dot_r`, `status_tick`, `status_tick_w`, `status_cross`, `status_triage_*`, `priority_bar_*`, `priority_bang_*`, `priority_dash_*`, `priority_urgent_*`, `priority_bars`, `priority_inset`, `priority_none_share`, `priority_off_share` | nothing: these marks are glyphs of the icon set |
+| `mobile_ui::Button` | the same, and `turned`, the glyph its own turns into, so its words stand clear of either |
+| Icons that move in a component as they are pressed, chosen or change their state (both libraries) | they are still, their other state there at once; `desktop_tokens::provide_icon_motion(root)` or `mobile_tokens::provide_icon_motion(root)` has them move as before. A spinner runs either way |
+| `share` on a phone | the same name, drawn as a box with an arrow up out of it (`share-up` in the set); on the desktop it stays three joined dots |

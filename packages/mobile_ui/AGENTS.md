@@ -117,6 +117,13 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
 - A capsule of a glyph and words balances optical center of gravity (`mobile_tokens::capsule_sides` with `glyph_clear`
   and `lead_glyph`/`trail_glyph`, targeting `capsule_glyph_ink(pad)` = `0.75 * pad` with a `pad / 3` floor);
   `mobile_audit` measures the ink of every capsule a screen draws and rejects geometric equality (`optical weight`).
+- Glyphs are Invar's own (`packages/invar_icons`, `docs/invar-icons-spec.md`) unless a look says another library
+  (`MobileIcons`). One the set lacks is drawn into the set by its rules, never by hand in a component: a state, a
+  priority, a tick and a cross are the set's too (`Glyph`, `glyph_shapes_in`). `share` on a phone is `share-up`, the box
+  with an arrow up out of it.
+- An icon in a component is still: its other state (`IconTurn`, `eye_toggle_glyph`, `send_stop_glyph`) is there at once,
+  unless an app says icons move (`mobile_tokens::provide_icon_motion`); no component says it for itself. A glyph that
+  turns goes on `icon_way_on`. Only what runs while work does goes on (a spinner).
 - Optical glyph alignment (`scripts/check_arch.py`: `OPTICAL_LOCAL_FN`, `OPTICAL_LITERAL_DX`, `OPTICAL_DISC_MISSING`;
   `mobile_audit`: `optical:`): every glyph inside a round disc, square button or pill uses `Glyph(..., optical=true)`
   (or `glyph_optical_offset`), scaled by `mobile_tokens::optical_*`; never define local `optical_dx` helpers or pass

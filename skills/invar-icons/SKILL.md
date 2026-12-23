@@ -6,7 +6,7 @@ description: Draw, redraw, animate or review icons of the Invar icon set in inva
 # invar-icons
 
 The set is drawn in code: Python describes each icon on a 16-unit square, a generator packs it into
-`packages/desktop_icon_pack/src/data_invar.pion`, and the renderer draws 30 variants of it (five corners, three
+`packages/invar_icons/src/data.pion`, and the renderer draws 30 variants of it (five corners, three
 strokes, two fills) and moves its parts. The bar is Linear's icon set: calm, abstract, exact at the edge, readable at
 12 px. The full specification is [docs/invar-icons-spec.md](../../docs/invar-icons-spec.md). This skill is how to work.
 
@@ -14,7 +14,7 @@ Two rules stand above all others.
 
 1. **A fault goes upstream first.** When an icon looks wrong, ask which rule let it through: the kit
    (`icon_cut`, `icon_geom`), the placement (`icon_place`), the checks (`icon_quality`, `check_icon_ir`), the renderer
-   (`invar.pion`) or the gesture. Mend it there, then see which other icons change. Redraw a single icon only when no
+   (`packages/invar_icons/src/draw.pion`) or the gesture. Mend it there, then see which other icons change. Redraw a single icon only when no
    rule was at fault.
 2. **Every drawing is original.** Other sets are a list of ideas and a measure of quality. Never trace, never copy a
    coordinate, never commit a picture of someone else's icon. No company logos and no known characters.
@@ -222,7 +222,7 @@ And what blind readers found in the components, where an icon stands beside word
 | Crumbs, pinholes | cuts that leave a rest | `specks`, `HOLE`, `apart` |
 | A plus or cross in a corner is a blot | arms too short | `badges`: a plus of 3, a cross of 3.5 |
 | Crowded or tiny icons in a row | no common size | `stature`, `icon_place` |
-| "Why is this line thinner?" | a second weight of 1 for details, in the renderer and in the line helpers | one pen in `invar.pion`, `Line` in `icon_cut`; `weight` refuses the rest |
+| "Why is this line thinner?" | a second weight of 1 for details, in the renderer and in the line helpers | one pen in `packages/invar_icons/src/draw.pion`, `Line` in `icon_cut`; `weight` refuses the rest |
 | One line stays thick in the light setting and thin in the bold one | it was cut as a plate of a fixed width | `plates` inks a `Line` along its axis with the pen, so all lines grow and thin together. Look at the hairline and heavy sheets of every changed icon |
 | Bumps on the outside of a ring, often only in the bold setting | a line ran on into its frame and its end came through | `held` in `icon_place.py` ends it one unit deep; `pokes` measures at the boldest pen |
 | A round nub inside a ring, a step where a scallop meets the side | a line came from outside, ran through the wall and looked out | `held` ends it half a unit deep, also when the line is a bend; `pokes` reports the rest |
@@ -232,13 +232,13 @@ And what blind readers found in the components, where an icon stands beside word
 | Lines stop short of the wall in the light setting | they ended just inside the wall of the usual pen, and a lighter pen has a thinner wall | `held` in `icon_place.py` carries them on along their own line or circle |
 | Better at 20 px, worse at 12 | a change of weight was judged at one size only | a blind before-and-after at 12 and 20 px, then fewer parts where 12 px lost |
 | Lines missing in the solid | carved where nothing lies under them | `carved` |
-| "Off" icons read as scribbles | the slash took a wide strip on both sides | the strike in `invar.pion`: joined on one side, one unit of air on the other |
+| "Off" icons read as scribbles | the slash took a wide strip on both sides | the strike in `packages/invar_icons/src/draw.pion`: joined on one side, one unit of air on the other |
 | Named right at 20 px, wrong at 12 | the telling part is under a pixel | the drawing: fewer, larger parts |
 | Two waves become a leaf | equal pens .75 apart | a full unit between parallel pens |
 | A drawing hangs over the edge and stays there | the seat refused a step while the *other* edge was outside | `offset` in `icon_place` |
 | Rib, tile or key turns grey at 12 px | three thin marks where one would do | the drawing: one mark, or solid tiles |
 | A mark runs into its frame when it swells | `Pulse` on a mark without room | `swells` in `check_icon_ir` |
-| A solid mark is a blot beside hairlines | masses kept their size when the pen thinned | `invar_slim` in `invar.pion`: every edge gives up its share |
+| A solid mark is a blot beside hairlines | masses kept their size when the pen thinned | `invar_slim` in `packages/invar_icons/src/draw.pion`: every edge gives up its share |
 | Pin-headed people in the light setting | the head gave up twice what its shoulders did | a disc gives up what a line does and no more |
 | Two dots instead of an exclamation mark in the bold setting, or a mark that is thinner there than in the usual one | the bar shrank to the width of the dot; its form for the heavy pen was slimmer | a form of its own for the heavy pen (`I`, `O`): a shorter bar, as thick as the usual one at least, over a dot as large. The mark goes there evenly with the pen; `thicker` refuses the rest |
 | Grey, soft frames at 16 pt although nothing is wrong with the drawing | walls at a quarter of a unit | `wall` in `icon_space.py`; the frames of the everyday icons moved to the half unit |
