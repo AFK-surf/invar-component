@@ -99,9 +99,9 @@ struct MarkdownEditorRow {
 ///| the fields and nodes its blocks are written and drawn in.
 pub struct MarkdownEditorHost {
   doc : signals::Signal[DocModel]
-  // (which block each is, by its id, and how many there are: worked out as blocks come, go or move, never as one is
-  // written in)
-  places : signals::Computed[Map[Int, Int]]
+  // (which block each is, by its id, and how many there are: read by every block, so put by `put_doc` as blocks come, go
+  // or move, never worked out of the document, which would ask every block again at each key typed)
+  places : signals::Signal[Map[Int, Int]]
   title : ui::Field
   focus : signals::Signal[Int]
   chosen : signals::Signal[Array[Int]]
@@ -127,13 +127,7 @@ pub fn MarkdownEditorHost::new(
   words? : () -> MarkdownEditorWords,
 ) -> MarkdownEditorHost {
   let doc = signals::signal(DocModel::from_markdown(markdown))
-  // (the host's own, whatever it is made in: never let go with it)
-  let ids = signals::detached(fn() { signals::computed(fn(_was : Option[Array[Int]]) -> Array[Int] { doc.get().ids() }) })
-  let places = signals::detached(fn() { signals::computed_ref(fn(_was : Option[Map[Int, Int]]) -> Map[Int, Int] {
-    let at : Map[Int, Int] = Map::new()
-    for i, id in ids.get() { at.set(id, i + 1) }
-    at
-  }) })
+  let places = signals::signal_ref(markdown_editor_places(doc.untracked()))
   // (said by every block, which is where it is "of 4"; turned only as blocks come, go or move)
   places.set_broadcast(true)
   MarkdownEditorHost::{
@@ -215,10 +209,43 @@ fn MarkdownEditorHost::field_of(self : MarkdownEditorHost, id : Int) -> ui::Fiel
   }
 }
 
+///| Which block of `doc` each is, by its id: the first `1`.
+fn markdown_editor_places(doc : DocModel) -> Map[Int, Int] {
+  let at : Map[Int, Int] = Map::new()
+  for i, b in doc.blocks {
+    at.set(b.id, i + 1)
+  }
+  at
+}
+
+///| Whether `a` and `b` are the same blocks in the same order, whatever is written in them.
+fn markdown_editor_same_blocks(a : DocModel, b : DocModel) -> Bool {
+  if a.blocks.length() != b.blocks.length() {
+    return false
+  }
+  for i, x in a.blocks {
+    if x.id != b.blocks[i].id {
+      return false
+    }
+  }
+  true
+}
+
+///| `doc` the document now: the one way it is put, so what every block reads of it all is told only as it turns.
+fn MarkdownEditorHost::put_doc(self : MarkdownEditorHost, doc : DocModel) -> Unit {
+  let same = markdown_editor_same_blocks(self.doc.untracked(), doc)
+  signals::batch(fn() {
+    self.doc.set(doc)
+    if !same {
+      self.places.set(markdown_editor_places(doc))
+    }
+  })
+}
+
 ///| `e` made: the document now its, every field holding its block's words, the caret put where it says.
 pub fn MarkdownEditorHost::apply(self : MarkdownEditorHost, e : DocEdit) -> Unit {
   signals::batch(fn() {
-    self.doc.set(e.doc)
+    self.put_doc(e.doc)
     for b in e.doc.blocks {
       match self.fields.get(b.id) {
         Some(f) => if f.text() != b.text { f.set(b.text) }
@@ -307,7 +334,7 @@ fn MarkdownEditorHost::typed(self : MarkdownEditorHost, id : Int) -> Unit {
     None => ()
   }
   if now != doc {
-    self.doc.set(now)
+    self.put_doc(now)
   }
   let ask = match doc_mention_at(text, caret) {
     // (asked though there is nobody yet: the card opens as somebody comes)
@@ -419,7 +446,7 @@ pub fn MarkdownEditorHost::dismiss(self : MarkdownEditorHost) -> Unit {
 pub fn MarkdownEditorHost::toggle(self : MarkdownEditorHost, shape : DocShape) -> Unit {
   let chosen = self.chosen.untracked()
   if chosen.length() > 0 {
-    self.doc.set(self.doc.untracked().convert_blocks(chosen, shape))
+    self.put_doc(self.doc.untracked().convert_blocks(chosen, shape))
     mobile_tokens::haptic_select()
     return
   }
@@ -589,12 +616,12 @@ pub fn MarkdownEditorHost::delete(self : MarkdownEditorHost) -> Unit {
 
 ///| Code block `id` said to be in `lang`.
 pub fn MarkdownEditorHost::set_lang(self : MarkdownEditorHost, id : Int, lang : String) -> Unit {
-  self.doc.set(self.doc.untracked().set_code_lang(id, lang))
+  self.put_doc(self.doc.untracked().set_code_lang(id, lang))
 }
 
 ///| The block at `from` put at `to`.
 pub fn MarkdownEditorHost::move_block(self : MarkdownEditorHost, from : Int, to : Int) -> Unit {
-  self.doc.set(self.doc.untracked().move_block(from, to))
+  self.put_doc(self.doc.untracked().move_block(from, to))
 }
 
 ///| The languages of code block `id`, opened out of `from` (the one it is in ticked).
@@ -632,7 +659,7 @@ fn MarkdownEditorHost::show_actions(self : MarkdownEditorHost, id : Int) -> Unit
       items.push(
         MenuItem::new(
           markdown_editor_shape_name(self.said(from), s),
-          on_press=fn() { self.doc.set(self.doc.untracked().convert_blocks([id], s)) },
+          on_press=fn() { self.put_doc(self.doc.untracked().convert_blocks([id], s)) },
           icon=markdown_shape_glyph(s),
           checked=s == now,
           header=if i == 0 { self.said(from).turn_into } else { "" },
@@ -781,8 +808,7 @@ fn markdown_editor_words(w : view::View, host : MarkdownEditorHost, id : Int, ki
     w,
     f,
     placeholder_by=fn() {
-      let doc = host.doc.get()
-      if doc.blocks.length() == 1 && doc.blocks[0].id == id && doc.blocks[0].text == "" { host.said(w).body } else { "" }
+      if block().text == "" && host.places.get().length() == 1 { host.said(w).body } else { "" }
     },
     size_by=fn() { field_type_size(style) },
     line_by=fn() { field_type_line(style) },
@@ -850,7 +876,7 @@ fn markdown_editor_words(w : view::View, host : MarkdownEditorHost, id : Int, ki
     // (Shift+Command+U, or Control where there is no Command: its task ticked, as Notes has it)
     if (k.code == markdown_editor_key_u || k.code == markdown_editor_key_u - 32) && (k.mods == ui::mod_shift_key + ui::mod_cmd || k.mods == ui::mod_shift_key + ui::mod_ctrl) {
       if host.doc.untracked().block(id) is Some(b) && b.kind is DocTask(_, _) {
-        host.doc.set(host.doc.untracked().toggle_task(id))
+        host.put_doc(host.doc.untracked().toggle_task(id))
         mobile_tokens::haptic_select()
         return true
       }
@@ -929,7 +955,7 @@ fn markdown_editor_block_body(b : view::View, host : MarkdownEditorHost, id : In
       }
       markdown_editor_marker(b, mobile_tokens::TextStyle::Body, fn(m : view::View) {
         let _ = Pressable(m, label=fn() { markdown_editor_said(m, host, block()) }, on_press=fn() {
-          host.doc.set(host.doc.untracked().toggle_task(id))
+          host.put_doc(host.doc.untracked().toggle_task(id))
         }, feel=PressFeel::Sink, role=view::Role::Checkbox, selected=done, haptic=Haptic::Select, children=fn(hit : view::View) -> Unit {
           let reach = hit_of(hit)
           let _ = hit.fixed(reach, reach).center()
@@ -1205,14 +1231,10 @@ fn markdown_editor_blocks(list : view::View, host : MarkdownEditorHost) -> Unit 
       drop(h)
     }
   })
-  list.each(fn() { host.doc.get().ids() }, fn(id : Int) -> Int { id }, at_once=true, fn(slot : view::View, item : signals::Signal[Int]) -> Unit {
-    let id = item.untracked()
-    let block = fn() {
-      match host.doc.get().block(id) {
-        Some(b) => b
-        None => DocBlock::{ id, kind: DocKind::DocPara, text: "" }
-      }
-    }
+  // (each block's row given its own block: a key typed in one tells that one's readers alone, however many there are)
+  list.each(fn() { host.doc.get().blocks }, fn(b : DocBlock) -> Int { b.id }, at_once=true, fn(slot : view::View, item : signals::Signal[DocBlock]) -> Unit {
+    let id = item.untracked().id
+    let block = fn() { item.get() }
     let row = MarkdownEditorRow::{ slot, y: motion::NodeWay::new(0.0), x: motion::NodeWay::new(0.0), lift: motion::NodeWay::new(0.0) }
     host.rows.set(id, row)
     let _ = slot.owns(fn() {
