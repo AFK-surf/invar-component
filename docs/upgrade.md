@@ -568,3 +568,4 @@ A change to a public name adds its row here, in the pull request that makes it.
 | `icon_yield(name, back)` | `icon_yield(back)` |
 | `IconBody::turn`, `icon_body_of(turn=)` | none: a part alone is turned out of its plane (`IconPose::turn`) |
 | `invar_icons::invar_rotation(id, part)` | none: a part is drawn at the angle it stands at |
+| `desktop_tokens::icon_busy_hinge` | removed; `status-busy` turns through `ui::cycle_spin(..., in_box=true)` about the icon box center |
