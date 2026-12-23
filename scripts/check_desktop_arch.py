@@ -915,7 +915,10 @@ HOVERED_RE = re.compile(r"\.(?:hovered|pointed|pointed_in|pointer_within)\s*\(\s
 # (the pointer asked for, and the keyboard's focus asked for whether or not it is seen)
 POINTER_ASKED_RE = re.compile(r"\.(?:hovered|pointed|pointed_in|pointer_within)\s*\(\s*\)|\bpressable_(?:hovered|lit)\s*\(")
 FOCUS_RAW_RE = re.compile(r"\.(?:focused|focus_within|has_focus_within)\s*\(\s*\)")
-CLOSURE_RE = re.compile(r"\bfn\s*\(\s*\)\s*(?:->\s*[\w:\[\], ]+\s*)?\{")
+CLOSURE_RE = re.compile(r"\bfn\s*\(")
+# (what lifts a thing under the pointer on its own, `also` while what is said here is true)
+LIFT_CALL_RE = re.compile(r"\b(?:pressable_lift|ink_lift)\s*\(")
+ALSO_RE = re.compile(r"\balso\s*=\s*(?=fn\b)")
 HELD_RE = re.compile(r"\bwindow_held\s*\(\s*\)")
 FADE_CALL_RE = re.compile(r"\.(alpha|alpha_is|group_alpha|group_alpha_is)\s*\(")
 GATE_CALL_RE = re.compile(r"\.(presses|show|shows|shown_is|shown_by|takes|in_use)\s*\(")
@@ -924,6 +927,35 @@ HAND_WORD_RE = re.compile(r"\bHand\b")
 PRESS_SOURCE_RE = re.compile(
     r"\.(presses|on_press|on_tap|on_click|gesture|on_down|says)\s*\(|\b(?:on_press|on_tap|on_click|on_drag|on_scrub)\s*=|\bheadless::(?:button|link|menu_item|tab|switch|checkbox)\b|\bPressable\s*\(|\bpressable\w*\s*\("
 )
+
+
+def _said_apart(text):
+    """`{start: what is asked there}` of each closure and each JSX attribute's expression in `text`, `start` its open
+    brace: what one held in it asks is that one's own, blanked out of it."""
+    spans = []
+    for m in CLOSURE_RE.finditer(text):
+        i = m.end() - 1 + len(_balanced_call(text, m.end() - 1))
+        # (past what it returns, a pair's parentheses too, to its body)
+        ret = re.compile(r"\s*(?:->[^{;=]*)?\{").match(text, i)
+        if ret:
+            spans.append((ret.end() - 1, ret.end() - 1 + len(_balanced_block(text, ret.end() - 1))))
+    for _tag, _ts, _te, attrs in cl.iter_jsx_tags(text):
+        for _name, val, start in attrs:
+            if val is not None and val.startswith("{"):
+                at = text.index(val, start)
+                spans.append((at, at + len(val)))
+    out = {}
+    held = []
+    for a, b in sorted(set(spans), key=lambda s: (s[0], -s[1])):
+        while held and held[-1][1] <= a:
+            held.pop()
+        if held:
+            top = held[-1][0]
+            own = out[top]
+            out[top] = own[: a - top] + " " * (b - a) + own[b - top :]
+        out[a] = text[a:b]
+        held.append((a, b))
+    return out
 
 
 def check_curves_and_presses(root):
@@ -982,16 +1014,17 @@ def check_curves_and_presses(root):
                     f"finger and to the keyboard too (`press_shown()`, `focus_shown()`, `focus_seen_in(v)`)"
                 )
         # (asked beside the pointer, a focus nobody sees, as a closed menu gives it back, keeps what the pointer brought in)
-        for m in CLOSURE_RE.finditer(stripped):
-            body = _balanced_block(stripped, m.end() - 1)
-            # (what a closure in it asks is that one's own)
-            for inner in CLOSURE_RE.finditer(body, 1):
-                b = _balanced_block(body, inner.end() - 1)
-                body = body[: inner.end()] + " " * (len(b) - 2) + body[inner.end() + len(b) - 2 :]
+        said = _said_apart(stripped)
+        lifted = set()
+        for m in LIFT_CALL_RE.finditer(stripped):
+            call = _balanced_call(stripped, m.end() - 1)
+            for a in ALSO_RE.finditer(call):
+                lifted.add(stripped.index("{", m.end() - 1 + a.end()))
+        for start, body in said.items():
             f = FOCUS_RAW_RE.search(body)
-            if f and POINTER_ASKED_RE.search(body):
+            if f and (start in lifted or POINTER_ASKED_RE.search(body)):
                 faults.append(
-                    f"[HOVER_FOCUS_UNSEEN] {rel}:{at(m.end() - 1 + f.start())}: `{f.group(0)}` beside the pointer is true too of a "
+                    f"[HOVER_FOCUS_UNSEEN] {rel}:{at(start + f.start())}: `{f.group(0)}` beside the pointer is true too of a "
                     f"focus nobody sees, so what the pointer brought in stays as it goes; ask `focus_seen_in(v)` (or "
                     f"`v.focus_shown()` of the thing alone)"
                 )

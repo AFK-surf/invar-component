@@ -655,6 +655,19 @@ def test_press_hover_cursor():
             f"packages/desktop_ui/src/m_reveal_{i}.pion",
             f"pub fn R(v : Int) -> Int {{ let on = fn() {{ {cond} }}\n v }}\n",
         ))
+    for i, body in enumerate((
+        # (past closures within closures, told something, giving back a pair, in a JSX attribute, beside a lift's own hover)
+        "let on = fn() { let a = fn() { let b = fn() { 1 }\n b() }\n v.pointer_within() || v.focused() }\n v",
+        "control_face(v, rest=fn(th) { if v.pointed() || v.focused() { th } else { 0 } })",
+        "let on = fn() -> (Bool, Bool) { (v.pointed(), v.focused()) }\n v",
+        "<ui::Box in={v} width={if v.pointed() || v.focused() { 1.0 } else { 0.0 }} />",
+        "let lit = pressable_lift(v, by=v, tint=fn() { 1.0 }, also=fn() { v.focused() || chosen() })\n v",
+    )):
+        cases_fail.append((
+            "HOVER_FOCUS_UNSEEN",
+            f"packages/desktop_ui/src/m_reveal_in_{i}.pion",
+            f"pub fn R(v : Int) -> Int {{ {body} }}\n",
+        ))
     for code, fname, body in cases_fail:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -673,6 +686,8 @@ def test_press_hover_cursor():
             "  let on = fn() { v.pointer_within() || focus_seen_in(v) }\n"
             "  let all = fn() { let caret = fn() { v.focused() }\n v.pointed() && caret() }\n"
             "  let held = fn() { v.focus_within() }\n"
+            "  let told = fn() { let a = fn(x : Int) { v.focused() }\n v.pointed() }\n"
+            "  let lit = pressable_lift(v, by=v, also=fn() { v.focus_shown() })\n"
             "  v\n"
             "}\n"
         )
