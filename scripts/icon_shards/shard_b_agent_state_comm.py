@@ -232,10 +232,15 @@ def _keyhole():
 
 def draw(add):
     # Agent
+    # It speaks to the reader: its tail points straight down under the mark, so mark and tail stand on one axis. The
+    # talk between people (`chat`) has its tail in the corner.
     add('status-wait', 'tray',
-        BUBBLE_SHELL,
+        ('V', 0, 0, geo.fillet_chain([(1.5, 1), (14.5, 1), (14.5, 12.5), (10.5, 12.5), (8, 15), (5.5, 12.5), (1.5, 12.5)],
+                                     [3, 3, 3, 0.75, 0.75, 0.75, 3], closed=True)),
         ('I', 1, HEAVIEST, [(8, 4.25), (8, 6.5), (8, 4.25), (8, 6.5), (8, 4.75), (8, 6)]),
-        ('O', 1, 0, [(8, 9.25), (1, 0), (8, 8.875), (1, 0)]),
+        ('O', 1, 0, [(8, 9.25), (0.75, 0), (8, 8.875), (1, 0)]),
+        # The mark shakes on its dot.
+        pivots=[(8, 12), (8, 9.25)],
     )
     add('status-alert', 'disc',
         ('K', 0, 0, [(8, 8), (7, 0)]),
@@ -309,6 +314,12 @@ def draw(add):
         ('G', 1, 0, [(8, 5.25), (8, 10.75)]),
     )
     add('minus-circle', 'disc', RING, ('G', 1, 0, [(5.25, 8), (10.75, 8)]))
+    # An update on its way. The tip keeps 1.25 of white to the ring, more than a barb needs beside one.
+    # The next arrow (part 2) is not there at rest: it comes up as the first one leaves.
+    add('arrow-up-circle', 'disc', RING,
+        *[(op, part, 0, pts) for part in (1, 2) for op, pts in (('G', [(8, 11.25), (8, 5.4)]), ('G', geo.arrowhead((8, 4.5), 270)))],
+        hidden=(2,),
+    )
     add('check-square', 'square',
         ('B', 0, 13, [(1.5, 1.5), (14.5, 1.5), (14.5, 14.5), (1.5, 14.5)]),
         ('G', 1, 0, TICK),
