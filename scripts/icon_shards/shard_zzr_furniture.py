@@ -23,7 +23,7 @@ def beds(add):
     rungs = pen((9.75, 8.75), (14.25, 8.75), (14.25, 5.75), (1.75, 5.75), (1.75, 11.75), (14.25, 11.75), (14.25, 8.75))
     pillows = steady(0, *[box(3.75, y, 7.25, y+2.5, [.75, .75, .25, .25]) for y in (3.25, 9.25)])
     quilts = [pen((1.75, y+.5), (9.75, y+.5), (9.75, y+1), (1.75, y+1)) for y in (5.75, 11.75)]
-    add('bunk-bed', 'square', *posts, rungs, *pillows, solid=(*posts, rungs, *quilts, *pillows))
+    add('bunk-bed', 'square', *posts, rungs, *pillows, solid=(*posts, rungs, *quilts, *pillows), body=())
     # Bars between two posts are a fence, and with one end higher than the other the back of a chair. Both ends are as high and lean out alike, and it
     # stands on the rockers of `rocking-chair`. Two bars, or at 12 px they are grey. In the solid its three whites are slits, and the corners of the
     # basket lie under the ends.

@@ -136,7 +136,7 @@ def draw_people(add):
     person_, holes = bust(14)
     cord = 'U', 0, 0, fillet_chain([(4.5, 5.25), (8, 1.5), (11.5, 5.25)], 1)
     add('portrait', 'square', ('B', 0, 11, [(1.5, 4.75), (14.5, 4.75), (14.5, 15.5), (1.5, 15.5)]), *person_, cord, pivots=[(8, 1.75)],
-        solid=(*plates(0, cut(box(1.5, 4.75, 14.5, 15.5, 2.75), *holes)), cord))
+        solid=(*plates(0, cut(box(1.5, 4.75, 14.5, 15.5, 2.75), *holes)), cord), turned=[(8, 13.5)])
     # The sound is all round the one who hears it. The waves near the head are the shorter ones and end above the shoulders.
     ear = 8, 6
     add('spatial-audio', 'square', *person(8, 1.75, 4.5, 11.5, legs=.75),
@@ -155,7 +155,7 @@ def draw_hands(add):
     heel, k = way([(1.75, 8.5), (5.75, 14.25), (10.5, 14.25)], 3), (PEN/2+AIR)*sqrt(2)
     shown = [pen((x, y), (x, end)) for x, y, end in ((8, 1.75, 8), (11, 2.25, 7.5), (14, 4.25, 10.5))]
     under = poly([(-9, -9), (25, 25), (25, 25+k), (-9, k-9)], 0)
-    add('hand-off', 'square', heel, *shown, SLASH, solid=(*plates(0, *apart(ease(cut(full(7.5, 8.5), under), .75))), SLASH))
+    add('hand-off', 'square', heel, *shown, SLASH, solid=(*plates(0, *apart(ease(cut(full(7.5, 8.5), under), .75))), SLASH), body=())
     # Thumb and forefinger are a ring, which the wrist leaves on a tangent, and the three others stand up as they do in `hand`, as far from
     # each other. Half a unit nearer, two of them were one thick bar at 12 px. The ring lies lower than their feet: beside them it had no room.
     at, heel = (4, 9.25), (6.25, 14.25)

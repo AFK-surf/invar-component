@@ -21,7 +21,8 @@ def close_up(add, name, point, starts, wall, r, beyond=()):
     rounds = [0]+[r]*(len(wall)-2)+[0]
     body = grow(poly([*wall, *beyond], rounds+[.5]*len(beyond)), PEN/2)
     add(name, 'square', *rails(0, trim(bend(wall, rounds)[3], about(1.75, .5))), *legs, knot(*point),
-        solid=(*plates(0, *apart(ease(cut(body, join(about(3, 1.5), *slots))))), knot(*point, 2)))
+        solid=(*plates(0, *apart(ease(cut(body, join(about(3, 1.5), *slots))))), knot(*point, 2)),
+        body=plates(0, poly([*wall, *beyond], rounds+[0]*len(beyond))))
 
 
 def ends(add):

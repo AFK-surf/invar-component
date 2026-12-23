@@ -167,4 +167,4 @@ def placed(drawing):
     dx,dy = found[1]
     return dict(drawing,parts=moved(drawing["parts"],dx,dy),solid=moved(drawing["solid"],dx,dy),
                 body=moved(drawing["body"],dx,dy) if drawing.get("body") else drawing.get("body"),
-                pivots=[(x+dx,y+dy) for x,y in drawing["pivots"]])
+                **{of: [(x+dx,y+dy) for x,y in drawing[of]] for of in ("pivots","turned")})

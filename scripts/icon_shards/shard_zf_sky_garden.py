@@ -179,7 +179,8 @@ def draw_weather(add):
     filled = *plates(0, cut(glass, mercury(4.75))), *plates(1)
     sun = bead(10.25, 5.25, 2), *[pen(polar(10.25, 5.25, 3.75, a), polar(10.25, 5.25, 4, a)) for a in (-60, 0, 60)]
     for name, mark in (('sun', sun), ('snowflake', flake(11.75, 5.25))):
-        add(f'thermometer-{name}', 'square', *shell(0, glass), *bulb, *mark, pivots=[(8, 8), (4.75, 11.25)], solid=(*filled, *mark))
+        add(f'thermometer-{name}', 'square', *shell(0, glass), *bulb, *mark, pivots=[(8, 8), (4.75, 11.25)], solid=(*filled, *mark),
+            turned=[(4.75, 5)])
 
     # As wide as the sign needs and no more: its dots stand clear of the stroke and of the wall at every pen, and the drop keeps its slope.
     tear, eye = drop(8, 9.25, 5.75, 1), (8, 9.25)

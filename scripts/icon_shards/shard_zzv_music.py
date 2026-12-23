@@ -23,7 +23,8 @@ def winds(add):
     # A long comb with its holes, and the two covers bowed over it. Covers with walls of their own made a barrel of it, and nearer to round a burger.
     holes = [box(x-.75, 7, x+.75, 9, .75) for x in (3.5, 6.5, 9.5, 12.5)]
     R, y, half = 22, 4.4, degrees(asin(.25))
-    add('harmonica', 'square', *plates(0, box(1, 6, 15, 10, 1), *holes), *[('F', 0, 0, circle_arc(8, 8+s*(y-R), R, s*90-half, s*90+half)) for s in (-1, 1)])
+    add('harmonica', 'square', *plates(0, box(1, 6, 15, 10, 1), *holes), *[('F', 0, 0, circle_arc(8, 8+s*(y-R), R, s*90-half, s*90+half)) for s in (-1, 1)],
+        body=())
 
 
 def strings(add):

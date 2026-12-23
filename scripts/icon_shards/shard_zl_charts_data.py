@@ -136,7 +136,7 @@ def draw_charts(add):
     gaps = [turn(box(8, 7.25, 17, 8.75, 0), a) for a in (-90, 0, 150)]
     shares = [sorted(apart(ease(cut(disc(8, 8, 7), disc(8, 8, hole), *gaps), .5)), key=lambda p: area(p[0])) for hole in (4.5, 3.75)]
     slim, broad = [(*plates(0, *rest), *plates(1, quarter)) for quarter, *rest in shares]
-    add('chart-donut', 'disc', *slim, pivots=[(8, 8), (8, 8)], solid=broad)
+    add('chart-donut', 'disc', *slim, pivots=[(8, 8), (8, 8)], solid=broad, body=())
 
     # The web is `pentagon`, and the field in it is uneven and has the same five corners: with fewer it was a needle or an arrow, and spokes
     # in the web made it a wheel. At 2.5 the low corner lay on the line between its neighbours. The field is a mass, a line in it would close.

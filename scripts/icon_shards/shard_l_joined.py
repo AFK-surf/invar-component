@@ -388,7 +388,7 @@ def things(add):
     add('abacus', 'square', *[pen((x, 1.75), (x, 14.25)) for x in (1.75, 14.25)], *[pen((1.75, y), (14.25, y)) for y in rods],
         *[q for i, p in enumerate(beads) for q in plates(i, disc(*p, 1.75))], pivots=[(8, 8)],
         solid=(*plates(0, cut(box(1, 1, 15, 15, 2.5), *[bar((2.75, y), (13.25, y)) for y in rods])), *[('Q', i, 0, circle_arc(*p, 1.75, 0, 360)) for i, p in enumerate(beads)]),
-        body=plates(0, box(1.75, 1.75, 14.25, 14.25, 0)))
+        body=())
     # The beam stands in the gap of the inner ring, and takes it with it. The gap is as wide as the white between the rings. In the
     # solid it ends inside the rim: through it, it left two points there.
     add('radar', 'disc', ring_(8, 8, 7), ('U', 1, 0, circle_arc(8, 8, 3.25, 20, 250)), leaned(1, (8, 8), (14.25, 8), angle=-45), bead(8, 8, 1.25, 1), pivots=[(8, 8)],

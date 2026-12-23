@@ -46,7 +46,8 @@ def faiths(add):
     court = lambda *run: ('A', 0, 3, list(run))
     dome, hall = curve(0, ball(degrees(asin(2.25/3.25)))), ('B', 0, (3, 0), [(1, 9.5), (15, 9.5), (15, 15), (1, 15)])
     add('mosque', 'square', court((1, 3.25), (1, 15), (15, 15), (15, 3.25)), pen((1.75, 9.25), (14.25, 9.25)), dome, nib, *way,
-        solid=(court((1, 3.25), (1, 15), (5, 15)), court((11, 15), (15, 15), (15, 3.25)), hall, ('F', 0, 0, ball(12)), nib, *hole))
+        solid=(court((1, 3.25), (1, 15), (5, 15)), court((11, 15), (15, 15), (15, 3.25)), hall, ('F', 0, 0, ball(12)), nib, *hole),
+        body=plates(0, box(1.75, 9.25, 14.25, 14.25, 0), disc(8, 7, 3.25)))
     # Each storey is plumb and narrower than the one under it: two walls that leaned through all three roofs were a pylon. The walls are one
     # line, and its steps lie in the roofs. In the solid each roof carries the storey over it, and air parts them: all in one it was a fir tree.
     rows, wide = (4.25, 7.75, 11.25), (1.75, 2.75, 3.75)

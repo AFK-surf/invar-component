@@ -328,14 +328,15 @@ def objects(add):
         solid=(*plates(0, cut(wireless, cone_, slot)), aerial))
     whole = poly([(1, 4.25), (7.25, 4.25), (11.5, 1), (11.5, 13), (7.25, 9.75), (1, 9.75)], [2.75, .5, 1, 1, .5, 2.75])
     grip, voice = bend([(3.75, 9), (3.75, 14.25), (7.5, 14.25), (7.5, 9.25)], [0, 1.25, 1.25, 0]), ('U', 1, 0, circle_arc(10.5, 7, 3.75, -38, 38))
-    add('megaphone', 'square', wall(0, whole), grip, voice, pivots=[(4, 8), (10.5, 7)], solid=(*plates(0, whole), grip, voice))
+    add('megaphone', 'square', wall(0, whole), grip, voice, pivots=[(4, 8), (10.5, 7)], solid=(*plates(0, whole), grip, voice),
+        turned=[(5.6, 12)])
     # The board is a line as well, so the cap ends on its axis and the tassel hangs from its corner.
     rhomb = [(8, 2.5), (14.25, 5.5), (8, 8.5), (1.75, 5.5)]
     board = grow(poly(rhomb, 0), PEN/2)
     robe = ease(cut(box(4, 6, 12, 13, [0, 0, 3.25, 3.25]), grow(board)), .5)
     tassel = ('L', 1, 0, [(14.25, 5.5), (14.25, 9.5)])
     add('graduation-cap', 'tray', ('L', 0, 0, rhomb+rhomb[:1]), bend([(4.75, 7), (4.75, 12.25), (11.25, 12.25), (11.25, 7)], [0, 2.5, 2.5, 0]), tassel, pivots=[(8, 8), (14.25, 6)],
-        solid=(*plates(0, board, robe), tassel))
+        solid=(*plates(0, board, robe), tassel), body=plates(0, poly(rhomb, 0), box(4.75, 6, 11.25, 12.25, [0, 0, 2.5, 2.5])))
     tee = [(5.25, 1.5), (8, 4), (10.75, 1.5), (15.25, 4), (14, 8), (12, 8), (12, 14.5), (4, 14.5), (4, 8), (2, 8), (.75, 4)]
     add('shirt', 'square', rim(0, tee, [.75, 2.75, .75, .75, .75, .25, .75, .75, .25, .75, .75]), solid=plates(0, poly(tee, [.75, 2, .75, 1, 1, .25, 1, 1, .25, 1, 1])))
     nap, hold = box(1, 1, 12.25, 6, 1), box(5.75, 11, 8.75, 15, [.25, .25, 1, 1])

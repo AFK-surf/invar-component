@@ -276,12 +276,13 @@ def master(name):
     return dict(_drawn(name))
 
 
-def drawing(name, family, *parts, pivots=(), dx=0, hidden=(), solid=(), seated=True, dark=False, soft=False, body=None):
+def drawing(name, family, *parts, pivots=(), dx=0, hidden=(), solid=(), seated=True, dark=False, soft=False, body=None, turned=()):
     """What a call of `add` in a shard comes to: the lines end in the walls they meet, and an object is on its seat.
     What is `dark` is a plate in the outline too, and what is cut out of it is cut out of both.
     What is `soft`, as a bow or a string, has no corners that the setting could make hard (`icon_corners`).
     `body` is what lies in the paler ink when it is toned, where its lines and its solid do not say it (`icon_tones`): shells
-    and plates, or an empty row for a drawing that goes round nothing."""
+    and plates, or an empty row for a drawing that goes round nothing. `turned` has a point in every white of which its solid
+    says the wrong thing."""
     if not parts or family not in FRAMES:
         raise ValueError(name)
     # `solid` replaces the parts when the icon is filled. A closed Q in it
@@ -300,7 +301,7 @@ def drawing(name, family, *parts, pivots=(), dx=0, hidden=(), solid=(), seated=T
     # A sign of lines alone is fitted to the size of its frame; an object keeps the size it is drawn at.
     assert not (seated and fitted(family) and all(k in "LSEUT" for k,*_ in parts+solid)), f"{name}: draw it in a square frame"
     assert not dark or not solid and all(k in "PGQ" for k,*_ in parts), name
-    g = dict(family=family, parts=parts, pivots=pivots, dx=dx, hidden=hidden, solid=solid, dark=dark, soft=soft, body=body if body is None else list(body))
+    g = dict(family=family, parts=parts, pivots=pivots, dx=dx, hidden=hidden, solid=solid, dark=dark, soft=soft, body=body if body is None else list(body), turned=list(turned))
     g['solid'] = owned(g)
     return placed(g) if seated else g
 

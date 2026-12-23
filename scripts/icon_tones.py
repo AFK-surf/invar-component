@@ -4,7 +4,7 @@ A toned icon is its outline over its own body. What is body is not said again by
 its ink and that of the lines on it are one mass, and what is seen of it between the lines is body. It goes on under them as
 far as their middle. Where an outline stops short, for a badge or a hand's fingers, the body has the edge the solid has
 there, and it stops where the lines do. A white the lines close in is all body or none of it is. A drawing that knows better
-gives its `body` itself, or none (`gen_invar_icons.drawing`).
+says for which whites it is the other way (`turned`), or gives its `body` itself, or none (`gen_invar_icons.drawing`).
 
 Most often it is what some of the lines go round, less what others do, and then a digit for each line says it (`tones`).
 Otherwise it is written as a bed: closed ways round, along a line of the outline from end to end where there is one, and
@@ -76,6 +76,12 @@ def loop(op, side, pts):
     return Polygon(line) if len(line) > 2 else None
 
 
+def other(white, drawing):
+    """Whether the drawing says of a white that it is told the other way than its solid tells."""
+    from shapely import Point
+    return any(white.contains(Point(p)) for p in drawing["turned"])
+
+
 def tones(drawing):
     """`PLAIN`, `BODY` or `HOLE` for every line of the outline. All plain, where the lines cannot say what the solid does."""
     from shapely import LineString, Polygon
@@ -85,7 +91,7 @@ def tones(drawing):
     ink, full = drawn(bare), drawn(bare, solid=True)
     near = ink.buffer(.06)
     whites = [Polygon(ring) for piece in getattr(ink, "geoms", [ink]) for ring in getattr(piece, "interiors", ())]
-    whites = [(w, full.intersection(w).area/w.area) for w in whites if w.area > SPECK]
+    whites = [(w, abs(other(w, drawing)-full.intersection(w).area/w.area)) for w in whites if w.area > SPECK]
     loops = []
     for i, (op, part, side, pts) in enumerate(parts):
         if part in (drawing.get("hidden") or ()):
@@ -166,7 +172,7 @@ def body(drawing):
     lines = pieces(ink)
     whites = [p for at, line in enumerate(lines) for ring in map(Polygon, line.interiors)
               for p in pieces(ring.difference(unary_union([Polygon(q.exterior) for i, q in enumerate(lines) if i != at and ring.contains(q)])))]
-    shut = [w for w in whites if mass.intersection(w).area >= FILLED*w.area]
+    shut = [w for w in whites if (mass.intersection(w).area >= FILLED*w.area) != other(w, drawing)]
     holes = unary_union(whites)
     # A hole with no line round it is where plates meet.
     mass = mass.union(holes).buffer(SEAM).buffer(-SEAM)
@@ -402,7 +408,7 @@ def mark(drawings):
     grid = lambda v: round(v*384)
     rows = [(name, bool(g["dark"]), g["body"] is None, list(g["hidden"]),
              [[(kind, part, grid(side), [(grid(x), grid(y)) for x, y in pts]) for kind, part, side, pts in g[look] or ()]
-              for look in ("parts", "solid", "body")]) for name, g in drawings.items()]
+              for look in ("parts", "solid", "body")], [(grid(x), grid(y)) for x, y in g["turned"]]) for name, g in drawings.items()]
     return sha1(repr(rows).encode()+Path(__file__).read_bytes()).hexdigest()
 
 
@@ -433,8 +439,10 @@ def find(drawing, whole=None):
     `whole`: what is seen in it struck through. The body is that one's, as far as both are drawn alike."""
     if drawing["dark"] or drawing["body"] is not None:
         return ""
+    from shapely import Point
     bare = uncut(drawing)
     ink = drawn(bare)
+    assert all(ink.distance(Point(p)) > .1 for p in drawing["turned"]), drawing["turned"]
     if whole and ink.difference(drawn(whole).buffer(.1)).area < 1:
         area = body(whole) if whole["body"] is None else drawn(dict(whole, parts=whole["body"], solid=()), solid=True)
         area = struck(area, drawing)

@@ -21,6 +21,7 @@ TURN = 15, 168
 # The widest circle of a frame, and of a body, where a wider one is the form of the thing.
 WIDEST = 4.5
 TIGHT = 1.25
+TIP = 140, .75  # what lives has fingers and a tail, and they are round at their ends: so much of a turn, and no tighter
 BOWED = 12.   # wider than that it is a side that bows, not a round
 # A bend in the middle of an open line that is wider than this is an arm or a hose.
 ARM = 2.25
@@ -227,8 +228,8 @@ def verdicts(rows, soft=False):
     lines = [contour(points) if kind in "PVUTQF" else None for kind,_,_,points in rows]
     kinds = [line and _body(line, [_alone(line, i, row[0] in "PQF") for i in range(len(line.bends))]) for line,row in zip(lines,rows)]
     if soft:
-        kinds = [line and ["form" if k == "end" or k in ("corner","cut") and b.r >= TIGHT else k for k,b in zip(kind,line.bends)]
-                 for line,kind in zip(lines,kinds)]
+        kinds = [line and ["form" if k == "end" or k in ("corner","cut") and b.r >= (TIP[1] if abs(b.turn) > TIP[0] else TIGHT) else k
+                           for k,b in zip(kind,line.bends)] for line,kind in zip(lines,kinds)]
     known = [(b,k) for line,kind in zip(lines,kinds) if line for b,k in zip(line.bends,kind) if k in ("corner","form")]
     known += [(b,"corner") for kind,_,side,points in rows if kind in "BGAL" and side for b in _declared(points, side/4, kind in "BG")]
 

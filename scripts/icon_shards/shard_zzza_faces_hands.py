@@ -43,7 +43,7 @@ def faces(add):
     temples = [bar((8+s*6.25, brow), (8+s*(reach-.5), brow)) for s in (-1, 1)]
     grin = arc(8, 7.75, 4, 118, 62, PEN)
     add('nerd', 'disc', RING, *plates(0, grin), *rails(0, lenses), *plates(0, *temples), pivots=[(8, 8)],
-        solid=(*plates(0, cut(HEAD, grin)), *carved(rails(0, lenses)), *carved(plates(0, *temples))))
+        solid=(*plates(0, cut(HEAD, grin)), *carved(rails(0, lenses)), *carved(plates(0, *temples))), turned=[(6, 7), (10, 7)])
     # The kiss has left the face and stands where a body carries its mark. As the mouth itself the heart was an open laugh at 16 px.
     x, y, r = 12.25, 11.25, 1.5
     room = grow(round_((x-r, y, r), (x+r, y, r), (x, y+2.5*r-.75, .75)))

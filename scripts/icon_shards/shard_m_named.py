@@ -45,7 +45,8 @@ def fare(add):
     bottle, milk = bend([(5, 6), (5, 14.25), (11, 14.25), (11, 6)], [0, 2, 2, 0]), bend([(5, 10), (11, 10)], [0, 0])
     # Solid, the milk is black and the glass over it empty. Parted by a slit, the lower half is a bowl.
     full = ease(cut(box(4.25, 6.5, 11.75, 15, [.25, .25, 2.75, 2.75]), box(5.75, 5, 10.25, 9.25, 0)), .25)
-    add('baby-bottle', 'upright', bottle, milk, collar, *steady(1, teat), pivots=[(8, 15)], solid=(*plates(0, full), collar, *steady(1, teat)), soft=True)
+    add('baby-bottle', 'upright', bottle, milk, collar, *steady(1, teat), pivots=[(8, 15)], solid=(*plates(0, full), collar, *steady(1, teat)), soft=True,
+        turned=[(8, 8)])
 
 
     # The seaweed is as tall as the rice is deep. Taller it is the side of a puck, and lower the roll is a doughnut.

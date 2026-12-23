@@ -138,7 +138,7 @@ def house(add):
     # The tube of `thermometer`, and up and down in the place of its scale, clear of the bulb. A dial with a point on its rim is a sign with news.
     steps = [bend([(10.25, 6.25+s*2), (12.25, 6.25+s*4), (14.25, 6.25+s*2)], [0, .25, 0], i) for i, s in ((1, -1), (2, 1))]
     add('thermostat', 'square', wall(0, tube(4.75)), *plates(0, disc(4.75, 11.25, 1.25)), *steps, pivots=[(4.75, 8), (12, 3.5), (12, 9)],
-        solid=(*plates(0, cut(tube(4.75), mercury(4.75))), *steps))
+        solid=(*plates(0, cut(tube(4.75), mercury(4.75))), *steps), turned=[(4.75, 5)])
 
     # The collars are lines as the pipe is: as blocks they close it to a bar. They stand out by a whole pen, or they are four knobs.
     collars, leak = [curve(0, line((x, 1.75), (x, 8.75))) for x in (1.75, 14.25)], plates(1, drop(8, 12.75, 2.25, 8.75, .75))

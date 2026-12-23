@@ -304,7 +304,7 @@ def food(add):
         solid=(pen((1.75, 7), (14.25, 7)), *plates(0, ease(common(dish, box(0, 8.75, 16, 16, 0)), .5)), steam(6), steam(10, 2)))
     waist = 5+sqrt(5**2-3.25**2)  # where the hollow of 1.5 below the crust touches it
     toast = round_((4.5, 5, 3.5), (11.5, 5, 3.5), (14.75, waist, -1.5), (11.5, 13.25, 1.75), (4.5, 13.25, 1.75), (1.25, waist, -1.5))
-    add('bread', 'square', *shell(0, toast), solid=plates(0, toast))
+    add('bread', 'square', *shell(0, toast), solid=plates(0, toast), soft=True)
     cheese = poly([(1, 7), (10, 1), (15, 7), (15, 14), (1, 14)], [.5, 1.5, .75, 1.5, 1.5])
     slab = [bar((0, 7.25), (16, 7.25), AIR, False), disc(5.5, 10.75, 1.25), disc(10.75, 10.25, 1), disc(9.75, 14, 1.25)]
     add('cheese', 'square', *shell(0, cheese), pen((2, 7.25), (14, 7.25)), *plates(1, disc(5.75, 10.25, 1), disc(10.25, 10.25, .75)),

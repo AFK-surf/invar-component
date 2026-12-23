@@ -452,4 +452,4 @@ def charged(add, name, share, part=0):
     end = {.25: 5.25, .5: 7, .75: 8.5, 1: 9.75}.get(share)
     rest = box(2.5+8.5*share, 5, 11, 11, [.5, 1, 1, .5] if share else 1) if share < 1 else []
     add(name, 'strip', CELL, *POLE, *(steady(1, box(3.75, 6.25, end, 9.75, .5)) if share else ()), pivots=[(8, 8), (3.75, 8)] if share else [(8, 8)],
-        solid=(CELL, *POLE, *[('Q', part, 0, rail(loop, True)) for loop in rest]))
+        solid=(CELL, *POLE, *[('Q', part, 0, rail(loop, True)) for loop in rest]), turned=[(10.25, 5.5)] if share < .75 else ())
