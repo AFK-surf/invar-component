@@ -173,6 +173,8 @@ def draw(add):
         ('A', 0, 11, [(1, 9.5), *FOLDER[:4], (15, 9.5)]), *[('L', 1, 0, [(x, 8.75), (x, 13.25)]) for x in (1.75, 14.25)],
         ('B', 2, (11, 0), [(1, 8), (15, 8), (15, 14), (1, 14)]),
         pivots=[(8, 8), (8, 8), (8, 13.25)], hidden=(1,), solid=(('B', 0, 11, FOLDER),),
+        # (the pale of the back goes on under the leaf, which bares it)
+        body=(('B', 0, 11, FOLDER), ('B', 2, 11, [(1, 8), (15, 8), (15, 14), (1, 14)])),
     )
     add('folder-plus', 'tray',
         ('B', 0, 11, FOLDER),
@@ -294,7 +296,8 @@ def draw(add):
         solid=C.plates(0, C.box(1, 1, 4.25, 15, 1), C.box(5.25, 4, 8.5, 15, 1)) + C.plates(1, tilted),
     )
     # The flap leaves the wall at half a right angle, so no needle of white runs down between them.
-    flap = C.shell(2, C.poly([(1, 14), (1, 11), (4.75, 7.75), (15.75, 7.75), (12.25, 14)], [2, .75, 1.75, 1.25, 2]))
+    leaf = C.poly([(1, 14), (1, 11), (4.75, 7.75), (15.75, 7.75), (12.25, 14)], [2, .75, 1.75, 1.25, 2])
+    flap = C.shell(2, leaf)
     back = C.poly([(1, 2), (6, 2), (8, 4), (13, 4), (13, 8), (3, 8.5), (1, 8.5)], [2.5, 2.5, 2.5, 2, 0, 0, 0])
     clear = C.grow(C.poly([(1, 15), (1, 11), (4.75, 7.75), (17, 7.75), (17, 15)], [0, .25, 1.25, 0, 0]))
     add('folder-open', 'tray',
@@ -302,6 +305,7 @@ def draw(add):
         # The sides of the back that the leaf bares as it is pushed on. It is seen from its left, so its free end goes to the right.
         ('L', 1, 0, [(1.75, 11.25), (1.75, 13.25)]), ('L', 1, 0, [(12.25, 8.5), (12.25, 13.25)]),
         pivots=[(8, 8), (8, 8), (0, 13.25)], hidden=(1,), solid=(*C.plates(0, C.ease(C.cut(back, clear), .5)), *flap),
+        body=C.plates(0, C.grow(C.poly([(1, 14), (1, 2), (6, 2), (8, 4), (13, 4), (13, 14)], [2, 2.5, 2.5, 2.5, 2, 2]), -C.PEN/2))+C.plates(2, C.grow(leaf, -C.PEN/2)),
     )
 
     # -------------------------------------------------------- Interface
