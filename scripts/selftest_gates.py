@@ -238,11 +238,34 @@ def test_byte_as_char_gate():
                     rc = check_arch.check_arch(root=str(root), scope=side)
                 assert ("[BYTE_AS_CHAR]" in buf.getvalue()) == (n > 0) and (n == 0 or rc == 1), f"check_arch:\n{buf.getvalue()}"
     one = "fn a(s : String) -> String { s.slice(0, 1) }\n"
-    for body, n in ((one, 0), (one + one, 2)):
+    for body, n in ((one, 1), (one + one, 2)):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             write_tree(root, {left: body})
-            assert len(check_arch.byte_as_char_faults(str(root), "mobile")) == n, "what is left is allowed, one more is not"
+            assert len(check_arch.byte_as_char_faults(str(root), "mobile")) == n, "an editor also needs whole letters"
+
+
+def test_field_place_gate():
+    own = (
+        "fn markdown_editor_place(f : ui::Field, at : Int) -> Int {\n  text::utf8_to_utf16_offset(f.text(), at)\n}\n"
+        "fn markdown_editor_caret(f : ui::Field) -> Int {\n  text::utf16_to_utf8_offset(f.text(), f.caret())\n}\n"
+        "fn markdown_editor_put_caret(f : ui::Field, at : Int) -> Unit {\n  f.set_selection(at, at)\n}\n"
+        "fn markdown_editor_counted(n : Int) -> ui::WordsSet {\n  ui::WordsSet::{ from: 0, to: n }\n}\n"
+        "fn card(f : ui::Field, l : ui::FieldLines) -> Unit {\n  // (never `f.caret()` here)\n  l.place(markdown_editor_place(f, 3))\n}\n"
+    )
+    for side in ("desktop", "mobile"):
+        rel = f"packages/{side}_ui/src/markdown_editor.pion"
+        for body, n in (
+            ("", 0),
+            ("fn typed(f : ui::Field) -> Int {\n  f.caret()\n}\n", 1),
+            ("fn put(f : ui::Field) -> Unit {\n  let _ = f.selection_range()\n  f.set_selection(1, 1)\n}\n", 2),
+            ("fn sets(t : String) -> ui::WordsSet {\n  ui::WordsSet::{ from: 0, to: t.length() }\n}\n", 1),
+            ("fn at(l : ui::FieldLines) -> Unit {\n  l.place(3)\n}\n", 1),
+        ):
+            with tempfile.TemporaryDirectory() as td:
+                write_tree(Path(td), {rel: own + body, f"packages/{side}_ui/src/entry.pion": "fn e(f : ui::Field) -> Int { f.caret() }\n"})
+                faults = check_arch.field_place_faults(td, side)
+                assert len(faults) == n and all(f"[FIELD_PLACE] {rel}:" in f for f in faults), f"expected {n} of {body!r}:\n{faults}"
 
 
 def test_unified_hygiene_merge_history():
@@ -921,6 +944,7 @@ def main():
         ("cross-paradigm isolation (DEP_CROSS_PARADIGM, aliases, transitive bridge, no-.git)", test_cross_paradigm_gate),
         ("the system read in one file of each library (PLATFORM_READ)", test_platform_read_gate),
         ("a byte of a word taken for a letter of it (BYTE_AS_CHAR)", test_byte_as_char_gate),
+        ("a Markdown editor's places turned into a field's in one place (FIELD_PLACE)", test_field_place_gate),
         ("unified hygiene merge history (legacy tip, refs/pull/N/merge RED, iconists RED)", test_unified_hygiene_merge_history),
         ("invar_rev forbids retired invar-mobile (with and without .git)", test_invar_rev_forbids_retired_mobile_git),
         ("invar_rev wants one Pion compiler in every workflow and the playground's tools", test_invar_rev_wants_one_compiler),

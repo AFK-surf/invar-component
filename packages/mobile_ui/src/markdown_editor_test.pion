@@ -668,7 +668,7 @@ test "markdown_editor: the document reads back as Markdown, its title a heading;
   debug_assert(host.title_text() == "周报", "title")
   let none = MarkdownEditorHost::new(words=fn() { MarkdownEditorWords::zh() })
   debug_assert(none.markdown() == "\\", "an empty document: one empty paragraph: \{none.markdown()}")
-  debug_assert(markdown_editor_initials("Sam Lee") == "SL" && markdown_editor_initials("alex") == "a" && markdown_editor_initials("") == "?", "initials")
+  debug_assert(markdown_editor_initials("Sam Lee") == "SL" && markdown_editor_initials("alex") == "a" && markdown_editor_initials("") == "?" && markdown_editor_initials("陈 É") == "陈É", "initials")
   for s in markdown_editor_shapes {
     debug_assert(markdown_shape_glyph(s) != "" && markdown_editor_shape_name(MarkdownEditorWords::zh(), s) != "", "named")
   }
@@ -1086,4 +1086,173 @@ test "markdown_editor: what is typed is taken back by the keys; a block split an
   let _ = t.frames(2, ms=16.0)
   debug_assert(texts() == "One|Two|Three", "joined: \{texts()}")
   t.dispose()
+}
+
+///| Words as they are written in more than one byte a letter: what goes before the caret, how many of the field's units
+///| (UTF-16) that is, what goes after it, and how many.
+let markdown_editor_test_wide : Array[(String, Int, String, Int)] = [
+  ("你好你好", 4, "世界世界世界", 6),
+  ("做完 😀👨‍👩‍👧", 13, "𠮷a😀", 5),
+  ("مرحبا", 5, "بالعالم", 7),
+]
+
+///| The words of `host`'s blocks, each field holding its block's.
+fn markdown_editor_test_texts(host : MarkdownEditorHost) -> String {
+  let out : Array[String] = []
+  for b in host.doc.untracked().blocks {
+    out.push(b.text)
+    debug_assert(host.field_of(b.id).text() == b.text, "its field: \{host.field_of(b.id).text()}, its block: \{b.text}")
+  }
+  out.join("|")
+}
+
+///| `host`'s document now these blocks, the caret `units` (UTF-16) into the first; its field.
+fn markdown_editor_test_put(t : ui::Tester, host : MarkdownEditorHost, blocks : Array[(DocKind, String)], units : Int) -> ui::Field {
+  let doc = DocModel::of(blocks)
+  host.apply(DocEdit::{ doc, focus: doc.blocks[0].id, caret: 0 })
+  let _ = t.frames(2, ms=16.0)
+  let f = host.field_of(doc.blocks[0].id)
+  f.set_selection(units, units)
+  f
+}
+
+///|
+test "markdown_editor: Chinese, emoji and Arabic: Enter splits at the caret, in the middle and at the end; Backspace joins with the caret at the seam; a kind turned keeps it" {
+  let host = markdown_editor_test_host(md="")
+  let t = markdown_editor_test_tree(host)
+  for w in markdown_editor_test_wide {
+    let (a, ua, b, ub) = w
+    let f = markdown_editor_test_put(t, host, [(DocKind::DocPara, a + b)], ua)
+    t.key(ui::key_code_enter)
+    let _ = t.frames(2, ms=16.0)
+    debug_assert(markdown_editor_test_texts(host) == a + "|" + b, "split: \{markdown_editor_test_texts(host)}")
+    let second = host.field_of(host.doc.untracked().blocks[1].id)
+    debug_assert(second.caret() == 0, "the caret at the new block's start: \{second.caret()}")
+    t.key(ui::key_code_backspace)
+    let _ = t.frames(2, ms=16.0)
+    debug_assert(markdown_editor_test_texts(host) == a + b, "joined: \{markdown_editor_test_texts(host)}")
+    debug_assert(f.caret() == ua, "the caret at the seam, \{ua}: \{f.caret()}")
+    host.toggle(DocShape::AsQuote)
+    let _ = t.frames(2, ms=16.0)
+    debug_assert(f.caret() == ua, "turned a quote, the caret where it was, \{ua}: \{f.caret()}")
+    host.toggle(DocShape::AsQuote)
+    f.set_selection(ua + ub, ua + ub)
+    t.key(ui::key_code_enter)
+    let _ = t.frames(2, ms=16.0)
+    debug_assert(markdown_editor_test_texts(host) == a + b + "|", "split at the end: \{markdown_editor_test_texts(host)}")
+    // (code: a second Enter on its empty last line goes out of it)
+    let code = markdown_editor_test_put(t, host, [(DocKind::DocCode("Plaintext"), a)], ua)
+    t.key(ui::key_code_enter)
+    let _ = t.frames(2, ms=16.0)
+    debug_assert(markdown_editor_test_texts(host) == a + "\n" && code.caret() == ua + 1, "a line of code: \{markdown_editor_test_texts(host)}")
+    t.key(ui::key_code_enter)
+    let _ = t.frames(2, ms=16.0)
+    debug_assert(markdown_editor_test_texts(host) == a + "|", "out of the code: \{markdown_editor_test_texts(host)}")
+  }
+  t.dispose()
+}
+
+///|
+test "markdown_editor: Chinese, emoji and Arabic: an @ after them asks for people under it, the one taken put there and the words round it kept; a / keeps what follows it" {
+  let host = markdown_editor_test_host(md="")
+  let t = markdown_editor_test_tree(host)
+  for w in markdown_editor_test_wide {
+    let (a, ua, b, _) = w
+    let f = markdown_editor_test_put(t, host, [(DocKind::DocPara, a + " " + b)], ua + 1)
+    t.type_text("@")
+    t.type_text("sa")
+    markdown_editor_test_settle(t)
+    let rows = t.all(view::Role::Button, label="sarah")
+    debug_assert(rows.length() == 1 && t.all(view::Role::Button, label="alex").length() == 0, "\{a}: the people an @ asks for")
+    // (at the @, not as many letters on as it is bytes in; what runs right to left is not measured here)
+    if a != "مرحبا" {
+      let x = match ui::Field::lines(f) {
+        Some(ls) => ls.place(ua + 1).0
+        None => abort("not laid out")
+      }
+      debug_assert((rows[0].rect.0 - x).abs() < 24.0, "the card at the @, \{x}: \{rows[0].rect.0}")
+    }
+    host.pick_person("sarah")
+    markdown_editor_test_settle(t)
+    debug_assert(markdown_editor_test_texts(host) == a + " @sarah " + b, "named: \{markdown_editor_test_texts(host)}")
+    debug_assert(f.caret() == ua + 8, "the caret after the name, \{ua + 8}: \{f.caret()}")
+    // (the toolbar's @, a space before it where there is none)
+    f.set_selection(ua, ua)
+    host.mention()
+    debug_assert(markdown_editor_test_texts(host) == a + " @ @sarah " + b && host.asking(), "the toolbar's: \{markdown_editor_test_texts(host)}")
+    host.dismiss()
+    let _ = markdown_editor_test_put(t, host, [(DocKind::DocPara, "")], 0)
+    t.type_text("/")
+    t.type_text(b)
+    let _ = t.frames(2, ms=16.0)
+    let asked = match host.ask.untracked() {
+      MdAskSlash(_, q) => q
+      _ => "nothing"
+    }
+    debug_assert(asked == b, "asked by the /: \{asked}")
+    host.dismiss()
+  }
+  // (Chinese is written with no space before an @; a word of Latin letters with one after it is an address)
+  let f = markdown_editor_test_put(t, host, [(DocKind::DocPara, "请看，你好")], 5)
+  t.type_text("@")
+  t.type_text("sam")
+  debug_assert(host.asking(), "an @ right after Chinese")
+  let sets = markdown_editor_field_sets(f.text(), DocKind::DocPara, mobile_tokens::Theme::light())
+  debug_assert(sets.length() == 1 && sets[0].from == 5 && sets[0].to == 9, "drawn as the mention it is")
+  t.dispose()
+}
+
+///|
+test "markdown_editor: words set otherwise are counted as the field counts: code after Chinese, a heading, a done task and an @ whole" {
+  let th = mobile_tokens::Theme::light()
+  let said = fn(text : String, kind : DocKind) {
+    let out : Array[String] = []
+    for s in markdown_editor_field_sets(text, kind, th) {
+      out.push("\{s.from}-\{s.to}")
+    }
+    out.join(",")
+  }
+  let code = said("let a = \"你好😀\" // 注\n42 // م\nlet", DocKind::DocCode("JavaScript"))
+  debug_assert(code == "0-3,8-14,15-19,20-22,23-27,28-31", "code: \{code}")
+  for w in markdown_editor_test_wide {
+    let n = w.1 + w.3
+    let text = w.0 + w.2
+    debug_assert(said(text, DocKind::DocHeading(1)) == "0-\{n}", "a heading: \{said(text, DocKind::DocHeading(1))}")
+    debug_assert(said(text, DocKind::DocTask(true, 0)) == "0-\{n}", "a done task: \{said(text, DocKind::DocTask(true, 0))}")
+    let named = said(w.0 + " @sam " + w.2 + " @al", DocKind::DocPara)
+    debug_assert(named == "\{w.1 + 1}-\{w.1 + 5},\{n + 7}-\{n + 10}", "two named: \{named}")
+  }
+}
+
+///|
+test "markdown_editor: any words split anywhere by Enter and joined again by Backspace are as they were, the caret where it was" {
+  let parts = [("a", 1), (" ", 1), ("你", 1), ("，", 1), ("😀", 2), ("👨‍👩‍👧", 8), ("م", 1), ("é", 1), ("𠮷", 2), ("한", 1), ("\n", 1), ("@", 1)]
+  let mut r = 29
+  let next = fn(n : Int) -> Int {
+    r = (r * 1103 + 12345) % 1000003
+    (r / 7) % n
+  }
+  for round in 0..<400 {
+    let before = StringBuilder::new()
+    let mut units = 0
+    for _k in 0..<next(9) {
+      let p = parts[next(parts.length())]
+      before.write_string(p.0)
+      units = units + p.1
+    }
+    let after = StringBuilder::new()
+    for _k in 0..<next(9) {
+      after.write_string(parts[next(parts.length())].0)
+    }
+    let (a, b) = (before.to_string(), after.to_string())
+    let host = MarkdownEditorHost::new(markdown="", title="", people=fn() { [] })
+    let doc = DocModel::of([(DocKind::DocPara, a + b)])
+    let id = doc.blocks[0].id
+    host.apply(DocEdit::{ doc, focus: id, caret: 0 })
+    host.field_of(id).set_selection(units, units)
+    host.enter(id)
+    debug_assert(markdown_editor_test_texts(host) == a + "|" + b, "round \{round}, split: \{a}|\{b}: \{markdown_editor_test_texts(host)}")
+    host.back_at_start(host.doc.untracked().blocks[1].id)
+    debug_assert(markdown_editor_test_texts(host) == a + b && host.field_of(id).caret() == units, "round \{round}, joined: \{a}|\{b}: \{host.field_of(id).caret()} for \{units}")
+  }
 }
