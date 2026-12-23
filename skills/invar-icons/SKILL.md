@@ -136,9 +136,13 @@ middles misleads the rule. An object made of lines alone takes the family `squar
    name: other words for the thing (`trash` is also `delete remove bin`), never the name again. A `*` gives the solid
    drawing a name of its own; that is for icons a control turns on, all others are filled through the suite.
 3. **Give it a word** in `icon_gesture.pion` if it moves (Motion, below). Without one it rests.
+4. **Say whether it turns** right to left, if it is not its own mirror: in `desktop_tokens::glyph_mirrors`, or among the
+   ones that keep still in `glyph_mirror_test.pion`. What points along the reading but holds a figure or a tick is drawn
+   again under its name and `-rtl`, and that one keeps still.
 
 Then `python3 scripts/gen_invar_icons.py`. Nothing else knows the set: categories, order, counts, search and the page are
-generated from the list, and no test or text says how many there are. `check_icon_ir.py` says which of the steps is missing.
+generated from the list, and no test or text says how many there are. `check_icon_ir.py` says which of the first
+three steps is missing, the test the fourth.
 
 **A name is for good.** Apps ask for icons by name, so a row is never renamed or taken out, and the gate compares the list
 with the branch it goes into. A better name is a search word. A better drawing goes under the old name. If the thing itself is

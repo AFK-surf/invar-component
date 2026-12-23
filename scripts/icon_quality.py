@@ -274,7 +274,7 @@ MANY = {"baseball": "stitches", "soccer": "seams", "volleyball": "seams", "loade
         "backlog": "dashes", "sun": "rays", "bug": "legs", "cpu": "pins",
         "grip-vertical": "grip", "move": "four heads", "keyboard": "keys",
         "workspace": "windows", "smile-plus": "face", "airdrop": "waves",
-        "target": "ticks", "doc-list-ordered": "numerals", "languages": "glyphs",
+        "target": "ticks", "doc-list-ordered": "numerals", "doc-list-ordered-rtl": "numerals", "languages": "glyphs",
         "network": "nodes", "list": "bullets", "team": "people", "git-pull-request": "nodes",
         "git-pr": "nodes", "branch-plus": "nodes", "library": "books", "command": "loops",
         "qr-code": "modules", "snowflake": "branches",
@@ -321,7 +321,7 @@ CORNERS = {
     "status-alert": "crossing bars", "calendar": "header edge", "credit-card": "stripe",
     "sidebar-left": "pane edge",
     "sidebar-right": "pane edge", "chart-pie": "centre of the disc", "braces": "point",
-    "doc-quote": "point", "doc-list-ordered": "foot of the numeral", "circle-user": "shoulders on the rim", "square-user": "shoulders on the rim",
+    "doc-quote": "point", "doc-list-ordered": "foot of the numeral", "doc-list-ordered-rtl": "foot of the numeral", "circle-user": "shoulders on the rim", "square-user": "shoulders on the rim",
     "tent": "open door", "pill": "two halves", "backpack": "pocket on the floor", "calendar-plus": "header edge",
     "calendar-check": "header edge", "gift": "knot of the ribbon", "calendar-minus": "header edge",
 }

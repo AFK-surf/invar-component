@@ -245,7 +245,7 @@ def sample(paths, key, master, tile):
         "network","workflow","git-pull-request","git-pr","git-merge","branch-plus","git-commit",
         "chart-bar","kanban","priority-high","priority-medium","priority-low","align-horizontal",
         "align-vertical","more","more-vertical","more-horizontal","grip-vertical","list","timeline",
-        "doc-checklist","doc-list-ordered","doc-indent","doc-outdent","code","code-xml","brackets",
+        "doc-checklist","doc-checklist-rtl","doc-list-ordered","doc-list-ordered-rtl","doc-indent","doc-outdent","code","code-xml","brackets",
         "braces","variable","volume","volume-low","volume-high","airdrop","headphones","music",
         "sparkle-wand","fast-forward","rewind","wifi","diff","maximize","minimize","mic"})
     if composite:

@@ -129,10 +129,12 @@ def _wave(r, span, dx=0):
     return ('E', 0, 0, [(5.25 + dx, 8), (r + 0.75, r + 0.75), (radians(-span), radians(2 * span))])
 
 
-# The first wave stands alike in every member of the family. One more keeps a
-# full pen of air from it, two more keep two thirds each.
-NEAR, FAR = _wave(4.25, 32), _wave(7.25, 42)
-LOUD = NEAR, _wave(6.75, 41), _wave(9.25, 43)
+# The driver stands alike in every member of the family, so it stays where it is as
+# the volume goes up and down, and the widest of each fills the frame: two waves
+# reach as far as the cross of the muted one, or the icon hangs to the left of its
+# button. Three are nearer to each other, for the same reach.
+NEAR, FAR = _wave(4.75, 32), _wave(8.5, 37)
+LOUD = _wave(4.25, 32), _wave(6.75, 41), _wave(9.25, 43)
 
 
 def _pane(x0, x1, left):
@@ -590,8 +592,10 @@ def draw(add):
     add('pause', 'upright',
         ('B', 0, 7, [(2, 1.5), (6.5, 1.5), (6.5, 14.5), (2, 14.5)]),
         ('B', 1, 7, [(9.5, 1.5), (14, 1.5), (14, 14.5), (9.5, 14.5)]),
-        solid=(('B', 0, 6, [(2, 1.5), (6, 1.5), (6, 14.5), (2, 14.5)]),
-               ('B', 1, 6, [(10, 1.5), (14, 1.5), (14, 14.5), (10, 14.5)])),
+        # As much ink as the triangle it takes turns with. Bars as far out as the outline's are a third more, and
+        # the two read as two things.
+        solid=(('B', 0, 5, [(3, 2), (6.5, 2), (6.5, 14), (3, 14)]),
+               ('B', 1, 5, [(9.5, 2), (13, 2), (13, 14), (9.5, 14)])),
     )
     add('camera', 'tray',
         ('B', 0, 10, [(1, 3.5), (4.75, 3.5), (5.75, 2), (10.25, 2), (11.25, 3.5), (15, 3.5), (15, 14), (1, 14)]),
@@ -692,23 +696,27 @@ def draw(add):
         ('P', 1, 0, _quote(12.125)),
         pivots=[(4, 7), (12, 7)],
     )
-    add('doc-checklist', 'upright',
-        ('L', 0, 0, [(9, 4.25), (14.25, 4.25)]),
-        ('L', 1, 0, [(1.75, 4.25), (3.25, 5.75), (6, 2.5)]),
-        ('L', 0, 0, [(9, 11.75), (14.25, 11.75)]),
-        ('L', 2, 0, [(1.75, 11.75), (3.25, 13.25), (6, 10)]),
-    )
+    # In a mirror a tick is no tick and a figure no figure. So for what reads right to left these two lists are drawn
+    # again: the lines change sides, the marks do not turn.
+    for name, x, rule in (('doc-checklist', 1.75, (9, 14.25)), ('doc-checklist-rtl', 10, (1.75, 7))):
+        add(name, 'upright',
+            ('L', 0, 0, [(a, 4.25) for a in rule]),
+            ('L', 1, 0, [(x, 4.25), (x + 1.5, 5.75), (x + 4.25, 2.5)]),
+            ('L', 0, 0, [(a, 11.75) for a in rule]),
+            ('L', 2, 0, [(x, 11.75), (x + 1.5, 13.25), (x + 4.25, 10)]),
+        )
     # A circular bowl, the tangent to the baseline's left end, then the base.
-    two_c, two_r, foot = (3.75, 11), 1.5, (2, 14.25)
-    touch = max((circle_line_tangent(two_c, two_r, foot, k) for k in (-1, 1)))
-    two = chain(circle_arc(*two_c, two_r, 215, 360 + bearing(two_c, touch) % 360),
-                line(touch, foot), line(foot, (5.5, 14.25)))
-    add('doc-list-ordered', 'upright',
-        ('S', 1, 0, [(9.25, 4.25), (14.25, 4.25)]),
-        ('S', 2, 0, [(9.25, 11.75), (14.25, 11.75)]),
-        ('S', 0, 0, [(1.75, 3.25), (3.75, 1.75), (3.75, 6.5)]),
-        ('U', 0, 0, two),
-    )
+    for name, x, rule in (('doc-list-ordered', 3.75, (9.25, 14.25)), ('doc-list-ordered-rtl', 12.25, (1.75, 6.75))):
+        two_c, two_r, foot = (x, 11), 1.5, (x - 1.75, 14.25)
+        touch = max((circle_line_tangent(two_c, two_r, foot, k) for k in (-1, 1)))
+        two = chain(circle_arc(*two_c, two_r, 215, 360 + bearing(two_c, touch) % 360),
+                    line(touch, foot), line(foot, (x + 1.75, 14.25)))
+        add(name, 'upright',
+            ('S', 1, 0, [(a, 4.25) for a in rule]),
+            ('S', 2, 0, [(a, 11.75) for a in rule]),
+            ('S', 0, 0, [(x - 2, 3.25), (x, 1.75), (x, 6.5)]),
+            ('U', 0, 0, two),
+        )
     add('doc-indent', 'upright',
         ('L', 0, 0, [(1.75, 2.75), (14.25, 2.75)]),
         ('L', 0, 0, [(1.75, 13.25), (14.25, 13.25)]),
