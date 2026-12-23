@@ -241,14 +241,17 @@ def play(add):
     # out of the line of the mouth on its own way from the point of the horn.
     burst = ('L', 1, 0, [(10, 6), (11.75, 4.25)]), *plates(1, disc(13.75, 2.25, 1)), *plates(2, disc(8.5, 2.25, 1)), *plates(3, disc(13.75, 7.5, 1))
     add('party', 'square', *shell(0, horn), *burst, pivots=[(2, 14), (8.1, 7.9), (6.5, 6.3), (9.7, 9.5)], solid=(*plates(0, horn), *burst))
-    # Each thing turns about the middle of its own circle. The three circles stand 1.25 apart and 1.25 over the rim, so no two meet however
-    # they lie, and that of the star fills the room between the rim and the top. Over the box they lie where the whole is in its middle.
-    lot, spot, wedge = (4.625, 3.625), (9.25, 2), (12.375, 4.5)
-    things = (*steady(1, turn(star(*lot, 3.25, .5, corner=.5), -10, lot)), *steady(2, disc(*spot, 1)),
-              *steady(3, poly([polar(*wedge, 2.25, 120*i) for i in range(3)], .5)))
-    # The box and the slot of `archive`. Wall, white, slot, white and floor are 1.5 each: lower, and the slot runs into the rim at the boldest pen.
-    add('toy-box', 'square', ('B', 0, (10, 0), [(2.5, 7.5), (13.5, 7.5), (13.5, 15), (2.5, 15)]), ('G', 0, 0, [(6.75, 11.25), (9.25, 11.25)]), *things,
-        pivots=[(8, 15), lot, spot, wedge])
+    # A star looks out of the box: its lowest point is behind the rim, so it ends in one level edge, a unit over it. The points stand at every
+    # 72 degrees from the right-hand one, 14 below the level, and the hollows between them; where the two lowest sides meet the edge it is cut.
+    rim, (x, y), r = 7.5, (5.5, 5.14), 4
+    at = lambda k: polar(x, y, r*(.6 if k % 2 else 1), 14-36*k)
+    seen = lambda a, b: (a[0]+(b[0]-a[0])*(rim-1-a[1])/(b[1]-a[1]), rim-1)
+    star_ = poly([seen(at(0), at(-1)), *map(at, range(6)), seen(at(5), at(6))], [.5, .5, .25, .5, .25, .5, .25, .5])
+    # The dot and the wedge are loose and turn each about its own middle. The slot is a hand's: near the rim, as far as the line of that lets it.
+    dot_, wedge, crate = (10.5, 2), (13, 4.75), ('B', 0, (9, 0), [(2.5, rim), (13, rim), (13, 15), (2.5, 15)])
+    slot = lambda y, side: ('G', 0, side, [(6.75, y), (8.75, y)])
+    things = (*steady(1, star_), *steady(2, disc(*dot_, 1)), *steady(3, poly([polar(*wedge, 1.75, 120*i) for i in range(3)], .5)))
+    add('toy-box', 'square', crate, slot(11, 0), *things, solid=(crate, slot(9.5, (0, 0)), *things), pivots=[(7.75, 15), (x, rim-1), dot_, wedge])
     pent = poly([polar(8, 8, 2.75, -90+72*i) for i in range(5)], .25)
     seams = [bar(polar(8, 8, .5, -90+72*i), polar(8, 8, 6.5, -90+72*i)) for i in range(5)]
     panels = ease(cut(ball, grow(pent), *[bar(polar(8, 8, 2.5, -90+72*i), polar(8, 8, 9, -90+72*i)) for i in range(5)]))

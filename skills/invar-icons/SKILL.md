@@ -188,7 +188,7 @@ A new icon needs a word, not a curve. If no drive has the law, add one more driv
 | is swung or worked by hand | `Rock(Swung,..)`, `Hinge(Scribbles,..)`, `Carry(Rubs,..)`: the pivot is where the hand holds it |
 | is lifted and falls, or is driven into something | `Go(Weight,..)`, `Hinge(Weight,..)`, `Hinge(Blow(..),..)`: fastest where it hits |
 | sits on an axle | `Spin` by an angle at which it lands on itself, `Hinge(Axle,..)`, `Rotor`, `Globe`, and `Facets` for what is cut: the outline stands, its edges come round |
-| lies loose in an open box | `Juggle`: every part but the first is thrown up, turned once and caught; each has its pivot in its own middle and white round it for the turn |
+| looks out of an open box | `Peek`: part 1 ducks behind the rim and pops up. It is drawn as far as it is seen, with a level lower edge, and its pivot is on that edge. The parts after it are loose: each is thrown up, turned once and caught, with its pivot in its own middle and white round it for the turn |
 | opens and shuts | `Open(drive, from, to, lean)` out of the plane, with the angle it is drawn at and the angle it goes to; `Hinge(Hand,..)` in the plane; `Stretch` for what grows out of an edge. What a leaf bares is drawn too, as a part in `hidden`, from the leaf's free edge towards its hinge |
 | is turned over | `Open(Over, 0, 180, lean)`: the page is a hidden part a little narrower than what it lies on |
 | looks for something in a window | `Aim`: the window is part 0, what reads is the last part, or stays unseen |
