@@ -1,0 +1,442 @@
+///| A paragraph of an answer (`ResponseStream`, `CitedAnswer`): its words one node of text, wrapped, ordered and set as
+///| any paragraph's are (`md_text`), and what goes with them laid over it: a citation where its words leave it room, the
+///| caret after the last of them. It runs the way its answer does (`reads_as_written`).
+///|
+///| Words on their way in are a run of their own whose ink alone turns (`text::Run::color`): laid out once, as they come,
+///| drawn after. What has come is one run again as more comes, so the runs are never more than what is on its way.
+
+import "desktop_tokens"
+import "motion"
+import "signals"
+import "text"
+import "ui"
+import "view"
+
+///| Words come together, and how far in they are.
+struct AnswerFade {
+  mut words : String
+  way : motion::NodeWay
+  // (once there: the one run they are till more comes)
+  mut come : Option[text::Run]
+}
+
+///| A paragraph as it streams in: `text`, all of its words; `shown`, those that have come, one run; `fades`, those on
+///| their way after them. `said` counts its changes.
+struct AnswerPara {
+  mut text : String
+  mut shown : text::Run
+  mut fades : Array[AnswerFade]
+  said : signals::Signal[Int]
+  mut node : Option[view::View]
+}
+
+///| The paragraph `text`, all of it there; or all of it on its way in.
+fn a_answer_para(text : String, comes : Bool) -> AnswerPara {
+  let fades = if comes && text != "" { [a_answer_fade(text)] } else { [] }
+  AnswerPara::{ text, shown: text::span(if comes { "" } else { text }), fades, said: signals::signal(0), node: None }
+}
+
+///|
+fn a_answer_fade(words : String) -> AnswerFade {
+  AnswerFade::{ words, way: motion::NodeWay::new(0.0), come: None }
+}
+
+///| Send `f` in, in the paragraph `v`.
+fn a_answer_goes(f : AnswerFade, v : view::View) -> Unit {
+  desktop_tokens::go_way(f.way, v, 1.0, desktop_tokens::m_answer_word_in, tint=1.0, reduced_fade_ms=motion::reduced_fade)
+}
+
+///| Its words said to be `text`. Where it only goes on, what is new comes in, but for the letters that go on with its
+///| last word: those are as far in as the word is, never torn from it. Said otherwise, it is there at once.
+fn AnswerPara::says(self : AnswerPara, text : String) -> Unit {
+  if text == self.text { return }
+  if text.starts_with(self.text) {
+    let tail = text.slice(self.text.length(), text.length())
+    // (what has come is one run)
+    while self.fades.length() > 0 && self.fades[0].come is Some(_) {
+      self.shown = text::span(self.shown.text + self.fades[0].words)
+      let _ = self.fades.remove(0)
+    }
+    let joins = if self.text == "" { 0 } else { a_answer_joins(self.text, tail) }
+    if joins > 0 {
+      let more = tail.slice(0, joins)
+      let n = self.fades.length()
+      if n > 0 {
+        self.fades[n - 1].words = self.fades[n - 1].words + more
+        self.fades[n - 1].come = None
+      } else {
+        self.shown = text::span(self.shown.text + more)
+      }
+    }
+    if joins < tail.length() {
+      let f = a_answer_fade(tail.slice(joins, tail.length()))
+      self.fades.push(f)
+      match self.node {
+        Some(v) => a_answer_goes(f, v)
+        None => ()
+      }
+    }
+  } else {
+    self.stops()
+    self.shown = text::span(text)
+    self.fades = []
+  }
+  self.text = text
+  self.said.set(signals::untracked(fn() { self.said.get() }) + 1)
+}
+
+///|
+fn AnswerPara::stops(self : AnswerPara) -> Unit {
+  for f in self.fades { f.way.stop() }
+}
+
+///| Its runs as they are drawn now in `v` (followed), in the ink `ink`.
+fn AnswerPara::runs(self : AnswerPara, v : view::View, ink : () -> Int64) -> Array[text::Run] {
+  let _ = self.said.get()
+  let out : Array[text::Run] = []
+  if self.shown.text != "" || self.fades.is_empty() { out.push(self.shown) }
+  for f in self.fades {
+    match f.come {
+      Some(r) => out.push(r)
+      None => {
+        let a = f.way.shown(v)
+        if a >= 1.0 {
+          let r = text::span(f.words)
+          f.come = Some(r)
+          out.push(r)
+        } else {
+          out.push(text::span(f.words, color=desktop_tokens::with_alpha(ink(), if a > 0.0 { a } else { 0.0 })))
+        }
+      }
+    }
+  }
+  out
+}
+
+///| The character of `s` that begins at the byte `i`, and how many bytes it takes.
+fn a_answer_char(s : String, i : Int) -> (Int, Int) {
+  let n = s.length()
+  let b = s.code_unit_at(i).to_int()
+  let (size, lead) = if b < 0xC0 { (1, b) } else if b < 0xE0 { (2, b & 0x1F) } else if b < 0xF0 { (3, b & 0x0F) } else { (4, b & 0x07) }
+  let mut c = lead
+  for k = 1; k < size && i + k < n; k = k + 1 {
+    c = c * 64 + (s.code_unit_at(i + k).to_int() & 0x3F)
+  }
+  (c, size)
+}
+
+///| The last character of `s` (`0`: none), or that `back` before it.
+fn a_answer_last(s : String, back~ : Int = 0) -> Int {
+  let mut i = s.length() - 1
+  for _k in 0..<back {
+    while i > 0 && (s.code_unit_at(i).to_int() & 0xC0) == 0x80 { i = i - 1 }
+    i = i - 1
+  }
+  while i > 0 && (s.code_unit_at(i).to_int() & 0xC0) == 0x80 { i = i - 1 }
+  if i < 0 { 0 } else { a_answer_char(s, i).0 }
+}
+
+///| How long `s` is as a paragraph counts it (UTF-16).
+fn a_answer_units(s : String) -> Int {
+  let mut n = 0
+  for i = 0; i < s.length(); i = i + 1 {
+    let b = s.code_unit_at(i).to_int()
+    if b < 0x80 || b >= 0xC0 { n = if b >= 0xF0 { n + 2 } else { n + 1 } }
+  }
+  n
+}
+
+///| Whether `c` is the room between words: a space, a tab or a line's end.
+fn a_answer_space(c : Int) -> Bool {
+  c == 0x20 || c == 0x0A || c == 0x09 || c == 0x0D
+}
+
+///| Whether `c` stands alone, no space round it (Chinese, Japanese and Korean, and their stops).
+fn a_answer_alone(c : Int) -> Bool {
+  (c >= 0x2E80 && c <= 0x9FFF) || (c >= 0xAC00 && c <= 0xD7A3) || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFE30 && c <= 0xFE4F) || (c >= 0xFF00 && c <= 0xFFEF) || (c >= 0x20000 && c <= 0x3FFFF)
+}
+
+///| Whether `c` is drawn on the character before it, whatever that is (a voiced mark, a variant, a joiner, a tone of skin).
+fn a_answer_on_last(c : Int) -> Bool {
+  (c >= 0x0300 && c <= 0x036F) ||
+  c == 0x200D ||
+  (c >= 0x20D0 && c <= 0x20FF) ||
+  c == 0x3099 ||
+  c == 0x309A ||
+  (c >= 0xFE00 && c <= 0xFE0F) ||
+  (c >= 0x1F3FB && c <= 0x1F3FF) ||
+  (c >= 0xE0100 && c <= 0xE01EF)
+}
+
+///| Whether `c` is a stop or a mark as wide as an ideograph.
+fn a_answer_wide_stop(c : Int) -> Bool {
+  (c >= 0x3000 && c <= 0x301F) || (c >= 0xFF01 && c <= 0xFF0F) || (c >= 0xFF1A && c <= 0xFF20) || (c >= 0xFF3B && c <= 0xFF3F) || (c >= 0xFF5B && c <= 0xFF65) || (c >= 0x2014 && c <= 0x2026)
+}
+
+///| Whether `c` is a bracket or a quotation mark as wide as an ideograph.
+fn a_answer_wide_bracket(c : Int) -> Bool {
+  (c >= 0x3008 && c <= 0x3011) || (c >= 0x3014 && c <= 0x301F) || c == 0xFF08 || c == 0xFF09 || c == 0xFF3B || c == 0xFF3D || c == 0xFF5B || c == 0xFF5D || (c >= 0x2018 && c <= 0x201F)
+}
+
+///| Whether `b`, right after `a`, is set by what `a` is: a wide bracket against what is beside it, one wide stop against
+///| another. Words shaped apart would stand a few points off there, and move as they are made one.
+fn a_answer_set_close(a : Int, b : Int) -> Bool {
+  !a_answer_space(a) && !a_answer_space(b) && (a_answer_wide_bracket(a) || a_answer_wide_bracket(b) || (a_answer_wide_stop(a) && a_answer_wide_stop(b)))
+}
+
+///| How many bytes at the start of `tail` go on with the last word of `was`: up to the first space or character that
+///| stands alone, but where that is set by what is before it (`a_answer_set_close`).
+fn a_answer_joins(was : String, tail : String) -> Int {
+  let mut before = a_answer_last(was)
+  // (a stop itself set close is set by what is after it too)
+  let mut close = a_answer_wide_stop(before) && a_answer_set_close(a_answer_last(was, back=1), before)
+  let mut i = 0
+  while i < tail.length() {
+    let (c, size) = a_answer_char(tail, i)
+    let closer = a_answer_set_close(before, c)
+    if !closer && !(close && !a_answer_space(c)) && !a_answer_on_last(c) && (a_answer_space(c) || a_answer_space(before) || a_answer_alone(c) || a_answer_alone(before)) {
+      return i
+    }
+    close = closer && a_answer_wide_stop(c)
+    before = c
+    i = i + size
+  }
+  i
+}
+
+///| Whether `c` is a stop or a closing mark that stands on what comes before it.
+fn a_answer_closes(c : Int) -> Bool {
+  match c {
+    0x2E | 0x2C | 0x3B | 0x3A | 0x21 | 0x3F | 0x29 | 0x5D | 0x7D | 0x25 => true
+    0x060C | 0x061B | 0x061F | 0x06D4 => true
+    0x3002 | 0x3001 | 0xFF0C | 0xFF0E | 0xFF1B | 0xFF1A | 0xFF01 | 0xFF1F | 0xFF05 | 0xFF09 => true
+    0x300B | 0x300D | 0x300F | 0x3011 | 0x201D | 0x2019 | 0x2026 => true
+    _ => false
+  }
+}
+
+///| `text` cut into its paragraphs at its line ends, each without the room round it; a line of no words is none.
+fn a_answer_paragraphs(text : String) -> Array[String] {
+  let out : Array[String] = []
+  let n = text.length()
+  let mut from = -1
+  let mut to = 0
+  for i = 0; i < n; i = i + 1 {
+    let c = text.code_unit_at(i).to_int()
+    if c == 0x0A {
+      if from >= 0 { out.push(text.slice(from, to)) }
+      from = -1
+    } else if !a_answer_space(c) {
+      if from < 0 { from = i }
+      to = i + 1
+    }
+  }
+  if from >= 0 { out.push(text.slice(from, to)) }
+  out
+}
+
+///| A citation in a paragraph: its source's number, the character it stands after (`at`, as a paragraph counts), which
+///| of those standing there it is, and how wide it is with the room before it (`lead`).
+#derive(Eq)
+struct AnswerCite {
+  n : Int
+  at : Int
+  lead : Double
+  wide : Double
+}
+
+///| A paragraph of a cited answer: its words, and its citations in their order.
+#derive(Eq)
+struct AnswerCited {
+  text : String
+  cites : Array[AnswerCite]
+}
+
+///| The runs of a cited paragraph in `v` (followed): its words, and room left for each citation (`lead` and `wide` points
+///| across at any size of words, no taller than the line).
+fn AnswerCited::runs(self : AnswerCited, v : view::View) -> Array[text::Run] {
+  let em = desktop_tokens::style_size_of(v, desktop_tokens::answer_style)
+  let out : Array[text::Run] = []
+  // (`from` in bytes, `at` as a paragraph counts)
+  let mut from = 0
+  let mut at = 0
+  let mut i = 0
+  for c in self.cites {
+    while at < c.at && i < self.text.length() {
+      let (code, size) = a_answer_char(self.text, i)
+      i = i + size
+      at = at + (if code >= 0x10000 { 2 } else { 1 })
+    }
+    if i > from { out.push(text::span(self.text.slice(from, i))) }
+    from = i
+    out.push(text::span("", drawing=Some(text::InlineDrawing::{ width: (c.lead + c.wide) / em, height: 0.0, baseline: 0.0, paths: [], words: [] })))
+  }
+  if from < self.text.length() || out.is_empty() { out.push(text::span(self.text.slice(from, self.text.length()))) }
+  out
+}
+
+///| Where in a paragraph each thing laid over it goes, worked out once for its words, their look and the width they have.
+struct AnswerSpots {
+  mut said : Int
+  mut w : Double
+  mut look : Option[(view::WordsLook, Int, Bool)]
+  mut at : Array[(Double, Double)]
+}
+
+///|
+fn a_answer_spots() -> AnswerSpots {
+  AnswerSpots::{ said: -1, w: -1.0, look: None, at: [] }
+}
+
+///| `self`'s places for the words said the `said`th time laid out `w` wide in `words`, worked out by `make` where they
+///| are not those it has.
+fn AnswerSpots::of(self : AnswerSpots, words : view::View, said : Int, w : Double, make : () -> Array[(Double, Double)]) -> Array[(Double, Double)] {
+  let (_, look, _) = words.runs_set_now()
+  let now = Some((look, words.words_face_said(), words.words_rtl_now()))
+  if self.said != said || self.w != w || self.look != now {
+    self.said = said
+    self.w = w
+    self.look = now
+    self.at = signals::untracked(make)
+  }
+  self.at
+}
+
+///| The level (even: left to right) each character of `text` is read at, in a paragraph `rtl` or by its own words.
+fn a_answer_levels(text : String, rtl : Bool) -> (Int) -> Int {
+  match if rtl { Some(text::Bidi::new(text, dir=1)) } else { text::bidi_mixed(text) } {
+    Some(b) => {
+      let n = a_answer_units(text)
+      let levels = b.line_levels(0, n)
+      fn(i) { if i >= 0 && i < n { levels[i] } else { 0 } }
+    }
+    None => fn(_i) { 0 }
+  }
+}
+
+///| Where the middle of each of `p`'s citations goes (across, down), its words in `words` laid out `w` wide and `h` tall.
+fn a_answer_cites_at(words : view::View, p : AnswerCited, w : Double, h : Double) -> Array[(Double, Double)] {
+  let out : Array[(Double, Double)] = []
+  let rtl = words.words_rtl_now()
+  let level = a_answer_levels(p.text, rtl)
+  let n = p.cites.length()
+  let mut i = 0
+  while i < n {
+    // (those that stand after the same character stand side by side)
+    let at = p.cites[i].at
+    let mut to = i
+    let mut all = 0.0
+    while to < n && p.cites[to].at == at {
+      all = all + p.cites[to].lead + p.cites[to].wide
+      to = to + 1
+    }
+    let back = if at > 0 { level(at - 1) % 2 == 1 } else if p.text != "" { level(0) % 2 == 1 } else { rtl }
+    // (as far along as they begin: past the character they follow, or before the first)
+    let (start, mid) = match ui::runs_piece(words, if at > 0 { at - 1 } else { 0 }, if at > 0 { at } else { 1 })(w, h) {
+      Some((x, y, pw, ph)) => {
+        let first = if at > 0 { pw - all } else { 0.0 }
+        (if back { x + pw - first } else { x + first }, y + ph / 2.0)
+      }
+      None => (if back { w } else { 0.0 }, h / 2.0)
+    }
+    let mut along = 0.0
+    while i < to {
+      let c = p.cites[i]
+      let mid_x = along + c.lead + c.wide / 2.0
+      out.push((if back { start - mid_x } else { start + mid_x }, mid))
+      along = along + c.lead + c.wide
+      i = i + 1
+    }
+  }
+  out
+}
+
+///| Where the end of the last line of `text` is, in `words` laid out `w` wide and `h` tall: its side the reading goes to,
+///| and that line's middle.
+fn a_answer_end_at(words : view::View, text : String, w : Double, h : Double) -> (Double, Double) {
+  let rtl = words.words_rtl_now()
+  let n = a_answer_units(text)
+  let piece = fn(from : Int) { ui::runs_piece(words, from, n)(w, h) }
+  let mut last = n - 1
+  while last > 0 && !(piece(last) is Some(_)) { last = last - 1 }
+  match if n > 0 { piece(last) } else { None } {
+    Some((x, y, pw, ph)) => {
+      // (words that run the other way end a line inside it: its side is theirs, as far back as they go on that line)
+      let level = a_answer_levels(text, rtl)
+      let base = if rtl { 1 } else { 0 }
+      let mut from = last
+      while from > 0 && level(from - 1) > base { from = from - 1 }
+      let mut left = x
+      let mut right = x + pw
+      if level(last) > base && from < last {
+        let mut lo = from
+        let mut hi = last
+        while lo < hi {
+          let at = (lo + hi) / 2
+          match piece(at) {
+            Some((_, _, _, tall)) if tall > ph + 0.5 => lo = at + 1
+            _ => hi = at
+          }
+        }
+        match piece(hi) {
+          Some((lx, _, lw, _)) => {
+            left = lx
+            right = lx + lw
+          }
+          None => ()
+        }
+      }
+      (if rtl { left } else { right }, y + ph / 2.0)
+    }
+    None => (if rtl { w } else { 0.0 }, h / 2.0)
+  }
+}
+
+///| A paragraph in `parent`: `runs` its words as they are set (followed) in the node it is told; `over` lays what goes over
+///| them, told the paragraph and that node.
+fn a_answer_paragraph(parent : view::View, runs : (view::View) -> Array[text::Run], over : (view::View, view::View) -> Unit) -> Unit {
+  let _ = parent.box(fn(p : view::View) -> Unit {
+    // (a line tall before it has a word, so the first moves nothing)
+    let _ = p
+    .fills_across(view::Live::Is(true))
+    .shrink(view::Live::Is(0.0))
+    .min_height(view::Live::By(fn() { Some(desktop_tokens::style_line_of(p, desktop_tokens::answer_style)) }))
+    let _ = p.box(fn(v : view::View) -> Unit {
+      let _ = md_text(v, runs=fn() { runs(v) }, style=desktop_tokens::answer_style, leading=fn() { a_answer_leading(v) })
+      // (half the room between two lines is over the first and under the last: neither is the paragraph's)
+      let _ = v
+      .shrink(view::Live::Is(0.0))
+      .margin(view::Live::By(fn() {
+        let half = a_answer_leading(v) / 2.0
+        (0.0, -half, 0.0, -half)
+      }))
+      over(p, v)
+    })
+  })
+}
+
+///| The room between two lines of an answer in `v` (followed).
+fn a_answer_leading(v : view::View) -> Double {
+  desktop_tokens::theme(v).gap(desktop_tokens::answer_line_gap)
+}
+
+///| `v` laid over all of its paragraph, so that where a thing goes on it is where it goes on the paragraph. It reads left
+///| to right: it is placed by where its words are drawn, that already as they read.
+fn a_answer_over(v : view::View) -> view::View {
+  reads_ltr(v.over(view::Live::Is(true)))
+}
+
+///| `v` (`a_answer_over`) placed on the words `words` by `at`, asked how wide and tall those are: again as what `follows`
+///| reads changes, or how the words look.
+fn a_answer_placed(v : view::View, words : view::View, at : (Double, Double) -> (Double, Double), follows : () -> Unit) -> view::View {
+  v.moved_by(fn(w : Double, h : Double, _t : Double) -> (Double, Double) {
+    let over = signals::untracked(fn() { a_answer_leading(words) })
+    let (x, y) = at(w, h + over)
+    (x, y - over / 2.0)
+  }, fn(_w : Double, _h : Double) -> Double {
+    follows()
+    let _ = desktop_tokens::theme(words)
+    let _ = desktop_tokens::type_scale_of(words)
+    -1.0
+  })
+}
