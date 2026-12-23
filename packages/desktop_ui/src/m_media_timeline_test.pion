@@ -1,0 +1,130 @@
+import "desktop_audit"
+import "desktop_tokens"
+import "ui"
+import "view"
+
+///| The narrow knob as drawn, and how opaque it is.
+fn media_timeline_test_knob(t : ui::Tester) -> (view::Drawn, Double) {
+  let d = media_bar_test_drawn(t, fn(d) { d.w == desktop_tokens::media_line_knob_w && d.h == desktop_tokens::media_line_knob_h })
+  guard ui::view_tree() is Some(tree) else { abort("no tree") }
+  (d, tree.group_alpha_of(d.id))
+}
+
+///| Whether the knob is seen, whole.
+fn media_timeline_test_seen(t : ui::Tester) -> Bool {
+  media_timeline_test_knob(t).1 == 1.0
+}
+
+///| Whether nothing of the knob is.
+fn media_timeline_test_gone(t : ui::Tester) -> Bool {
+  media_timeline_test_knob(t).1 == 0.0
+}
+
+test "media timeline: filled to the middle of a knob that shows while it plays, under the pointer, held and on the keys" {
+  let s = MediaBarTest::new(at=100000.0)
+  let (x, y, w, h) = s.t.all(view::Role::Slider)[0].rect
+  let mid = y + h / 2.0
+  desktop_audit::walk_on(s.t, 40)
+  debug_assert(media_timeline_test_gone(s.t), "paused, it shows")
+  s.stands(playing=true)
+  desktop_audit::walk_on(s.t, 40)
+  debug_assert(media_timeline_test_seen(s.t), "playing, it does not show")
+  // (half way along: its middle in the middle of the track, to a device pixel)
+  let (k, _) = media_timeline_test_knob(s.t)
+  debug_assert(test_support_near(k.x + k.w / 2.0, x + w / 2.0, tol=0.5) && k.y + k.h / 2.0 == mid, "at \{k.x - x}, \{k.y - y}")
+  s.stands(playing=false)
+  desktop_audit::walk_on(s.t, 40)
+  debug_assert(media_timeline_test_gone(s.t), "paused again, it stays")
+  s.t.move_to(x + 0.7506 * w, mid)
+  desktop_audit::walk_on(s.t, 40)
+  debug_assert(media_timeline_test_seen(s.t), "under the pointer, it does not show")
+  // (a line a point wide where the pointer rests, within the track)
+  let line = media_bar_test_drawn(s.t, fn(d) { d.w == 1.0 && d.h == 6.0 })
+  debug_assert(line.x * 2.0 == (line.x * 2.0).round(), "the pointer's line between two pixels, at \{line.x}")
+  debug_assert(test_support_near(line.x + 0.5, x + 0.75 * w, tol=0.6), "the pointer's line at \{line.x - x}")
+  s.t.move_to(x, y + 200.0)
+  desktop_audit::walk_on(s.t, 40)
+  debug_assert(media_timeline_test_gone(s.t), "the pointer gone, it stays")
+  test_support_tab_to(s.t, "Audio playback position")
+  debug_assert(media_timeline_test_seen(s.t), "on the keys, it is not there at once")
+  s.t.dispose()
+  // (a video's always)
+  let v = MediaBarTest::new(kind=desktop_tokens::MediaKind::Video)
+  desktop_audit::walk_on(v.t, 40)
+  debug_assert(media_timeline_test_seen(v.t), "a video's does not show")
+  v.t.dispose()
+}
+
+test "media timeline: a press goes there at once and pauses what plays, a drag carries it, let go it plays on; what was paused stays so" {
+  for playing in [true, false] {
+    let s = MediaBarTest::new(at=10000.0, playing~)
+    let (x, y, w, h) = s.t.all(view::Role::Slider)[0].rect
+    let mid = y + h / 2.0
+    let at = fn(share : Double) { x + 1.5 + share * (w - 3.0) }
+    let _ = s.asked()
+    s.t.touch(0, at(0.5), mid)
+    s.t.frame(ms=desktop_tokens::frame_budget_ms)
+    let asked = s.asked()
+    debug_assert(asked.contains("2 0") && asked.contains("9 1") && asked.contains("3 100000"), "pressed: \{asked.join(", ")}")
+    let _ = test_support_words(s.t, "01:40")
+    let mut laid = 0
+    for i in 1..<9 {
+      s.t.touch(1, at(0.5 + i.to_double() * 0.0005), mid)
+      if s.t.frame_as_host() {
+        laid = laid + s.t.frame_perf().tree_laid
+      }
+    }
+    debug_assert(laid == 0, "\{laid} laid out on a drag")
+    s.t.touch(1, at(0.6), mid)
+    let _ = s.t.frames(2, ms=16.0)
+    let _ = test_support_words(s.t, "02:00")
+    let (k, _) = media_timeline_test_knob(s.t)
+    debug_assert(test_support_near(k.x + 1.5, at(0.6), tol=0.01), "not under the hand")
+    let _ = s.asked()
+    s.t.touch(2, at(0.6), mid)
+    let _ = s.t.frames(2, ms=16.0)
+    let asked = s.asked()
+    debug_assert(asked.contains("9 0") && asked.contains("1 0") == playing, "let go: \{asked.join(", ")}")
+    s.t.dispose()
+  }
+}
+
+test "media timeline: an arrow goes five seconds, Home and End to its ends, held to them; read out as a time of its length" {
+  let s = MediaBarTest::new(at=65000.0)
+  let slider = fn() { s.t.all(view::Role::Slider)[0] }
+  media_bar_test_said(slider().label, "Audio playback position")
+  media_bar_test_said(slider().value, "01:05 of 03:20")
+  test_support_tab_to(s.t, "Audio playback position")
+  for of in [(ui::key_code_right, "01:10"), (ui::key_code_up, "01:15"), (ui::key_code_left, "01:10"), (ui::key_code_down, "01:05"), (ui::key_code_home, "00:00"), (ui::key_code_left, "00:00"), (ui::key_code_end, "03:20"), (ui::key_code_right, "03:20")] {
+    s.t.key(of.0)
+    let _ = s.t.frames(2, ms=16.0)
+    media_bar_test_said(slider().value, "\{of.1} of 03:20")
+  }
+  // (on the way there it does not move: a key's change is there at once)
+  debug_assert(test_support_idle(s.t, ms=300.0) == 0, "it glides")
+  s.t.dispose()
+}
+
+test "media timeline: off while its length is not known, its time said as dashes; another source let go of the hand" {
+  let s = MediaBarTest::new()
+  s.stands(duration=0.0)
+  let slider = fn() { s.t.all(view::Role::Slider)[0] }
+  debug_assert(slider().disabled, "on without a length")
+  let _ = test_support_words(s.t, "--:--")
+  let (x, y, w, h) = slider().rect
+  let _ = s.asked()
+  s.t.tap(x + w / 2.0, y + h / 2.0)
+  debug_assert(s.asked().length() == 0, "pressed without a length")
+  s.stands(at=0.0, playing=true)
+  s.t.touch(0, x + w / 2.0, y + h / 2.0)
+  let _ = s.t.frames(2, ms=16.0)
+  s.open("two")
+  let _ = s.asked()
+  // (the hand still down, on what is played no more)
+  s.t.touch(1, x + w / 2.0 + 40.0, y + h / 2.0)
+  let _ = s.t.frames(2, ms=16.0)
+  let _ = test_support_words(s.t, "00:00")
+  debug_assert(!s.asked().join(" ").contains("3 "), "the hand went on in another source")
+  s.t.touch(2, x + w / 2.0 + 40.0, y + h / 2.0)
+  s.t.dispose()
+}

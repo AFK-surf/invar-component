@@ -1,0 +1,137 @@
+///| How a player's controls stand and what they do, shared by all of one bar: what is played (`player::Media`), read so
+///| that a control is told only of what it shows, though the system says where it plays sixty times a second.
+
+import "desktop_tokens"
+import "player"
+import "signals"
+import "ui"
+import "view"
+
+///| `still`: the last thing done came of a key, so all it changes is there at once. `held`: where a hand on the timeline has
+///| it (ms). `source`: another number once something else is played. `audible`: the last volume that was heard, what an unmute gives back.
+struct MediaPlay {
+  media : player::Media
+  kind : desktop_tokens::MediaKind
+  still : signals::Signal[Bool]
+  held : signals::Signal[Option[Double]]
+  playing : signals::Computed[Bool]
+  second : signals::Computed[Double]
+  length : signals::Computed[Double]
+  source : signals::Computed[Int]
+  audible : signals::Ref[Double]
+}
+
+///| `media`'s controls on `bar`, for as long as it lives. All it holds (what opens from it too) moves at once while `still`.
+fn MediaPlay::new(bar : view::View, media : player::Media, kind : desktop_tokens::MediaKind) -> MediaPlay {
+  let held : signals::Signal[Option[Double]] = signals::signal(None)
+  let was : signals::Ref[(Option[ui::NativeView], Int)] = signals::ref_new((signals::untracked(fn() { media.native() }), 0))
+  let play = MediaPlay::{
+    media,
+    kind,
+    still: signals::signal(false),
+    held,
+    playing: signals::computed(fn(_was : Option[Bool]) -> Bool {
+      let s = media.status()
+      (s.playing || s.buffering) && !s.ended
+    }),
+    second: signals::computed(fn(_was : Option[Double]) -> Double {
+      let ms = match held.get() {
+        Some(ms) => ms
+        None => media.position()
+      }
+      (ms / 1000.0).floor()
+    }),
+    length: signals::computed(fn(_was : Option[Double]) -> Double {
+      let ms = media.duration()
+      if ms.is_finite() && ms > 0.0 { ms } else { 0.0 }
+    }),
+    source: signals::computed(fn(_was : Option[Int]) -> Int {
+      let now = media.native()
+      let same = match (was.v.0, now) {
+        (Some(a), Some(b)) => physical_equal(a, b)
+        (None, None) => true
+        _ => false
+      }
+      if !same {
+        was.v = (now, was.v.1 + 1)
+      }
+      was.v.1
+    }),
+    audible: signals::ref_new(1.0),
+  }
+  if bar.parent() is Some(round) {
+    desktop_tokens::motion_feel_ctx.provide_by(bar, fn() {
+      if play.still.get() { desktop_tokens::MotionFeel::Instant } else { desktop_tokens::motion_feel_ctx.get(round) }
+    })
+  }
+  // (`toggle_mute` gives back the volume set last, none where that was dragged to nothing: kept here till the player's
+  // own does)
+  bar.reacts(fn() { play.volume() }, fn(now : Double) -> Unit { if now > 0.0 { play.audible.v = now } })
+  // (a hand on what was played before has nothing of what is played now)
+  bar.reacts(fn() { play.source.get() }, at_start=false, fn(_n : Int) -> Unit { play.held.set(None) })
+  play
+}
+
+///| How loud it is heard (followed): none while it is muted.
+fn MediaPlay::volume(self : MediaPlay) -> Double {
+  let (volume, muted) = self.media.volume()
+  if muted { 0.0 } else { volume }
+}
+
+///| Told what is about to be done came of a key (`keyed`) or a hand.
+fn MediaPlay::by(self : MediaPlay, keyed : Bool) -> Unit {
+  if self.still.untracked() != keyed {
+    self.still.set(keyed)
+  }
+}
+
+///| `by`, asked of the press `v` is told of now.
+fn MediaPlay::pressed(self : MediaPlay, v : view::View) -> Unit {
+  self.by(v.tree.press_by_now() == Some(view::MenuBy::Keys))
+}
+
+///| Where it plays now, in milliseconds, read once: where a hand has it, else where the player says.
+fn MediaPlay::now_ms(self : MediaPlay) -> Double {
+  signals::untracked(fn() {
+    match self.held.get() {
+      Some(ms) => ms
+      None => self.media.position()
+    }
+  })
+}
+
+///| Put `ms` in, held to its length.
+fn MediaPlay::go(self : MediaPlay, ms : Double) -> Unit {
+  let all = self.length.untracked()
+  if all > 0.0 {
+    self.media.seek(if ms < 0.0 { 0.0 } else if ms > all { all } else { ms })
+  }
+}
+
+///| Played, or paused; at its end, from its start.
+fn MediaPlay::turn(self : MediaPlay) -> Unit {
+  let s = signals::untracked(fn() { self.media.status() })
+  if !self.playing.untracked() && !s.ended && s.duration > 0.0 && s.position >= s.duration {
+    self.media.seek(0.0)
+  }
+  self.media.play_pause()
+}
+
+///| Its sound off, or on again as loud as it was last heard.
+fn MediaPlay::mute(self : MediaPlay) -> Unit {
+  let (volume, muted) = signals::untracked(fn() { self.media.volume() })
+  if volume > 0.0 {
+    self.media.toggle_mute()
+  } else if muted {
+    self.media.set_volume(self.audible.v)
+  }
+}
+
+///| Its speed a step faster (`by` `1`) or slower (`-1`).
+fn MediaPlay::step_speed(self : MediaPlay, by : Int) -> Unit {
+  let now = signals::untracked(fn() { self.media.speed() })
+  let to = desktop_tokens::media_speed_step(now, by)
+  if to != now {
+    self.media.set_speed(to)
+  }
+}

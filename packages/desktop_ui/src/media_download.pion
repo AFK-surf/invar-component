@@ -1,0 +1,127 @@
+///| A player's download: a button whose glyph turns into a spinner while the file comes and is coloured as it came or
+///| failed. How it stands is its app's to say (`MediaDownload::state`); the button keeps none of it but that it is done
+///| with: what started or came is shown a moment (`media_done_ms`), and what was asked for of another source is never
+///| shown on this one, however late it is said.
+
+import "desktop_tokens"
+import "signals"
+import "view"
+
+///| How the download `of` stands as it is shown (followed), for as long as `v` lives; `again` is to be called as it is
+///| asked for anew.
+struct MediaDownloadShown {
+  now : () -> DownloadState
+  again : () -> Unit
+}
+
+///|
+fn MediaDownloadShown::new(v : view::View, play : MediaPlay, of : MediaDownload) -> MediaDownloadShown {
+  // (`old`: it was asked for of another source; `over`: it was shown its moment)
+  let old = signals::signal(false)
+  let over = signals::signal(false)
+  let ends : signals::Ref[Option[() -> Unit]] = signals::ref_new(None)
+  let end_not = fn() {
+    if ends.v is Some(stop) {
+      stop()
+      ends.v = None
+    }
+  }
+  v.reacts(of.state, fn(now : DownloadState) -> Unit {
+    end_not()
+    over.set(false)
+    match now {
+      // (at rest, or asked for anew: what comes of it is this source's)
+      Idle | Busy => old.set(false)
+      Started | Done => if !old.untracked() {
+        ends.v = Some(v.at_moment(v.cause_at() + desktop_tokens::media_done_ms, fn() { ends.v = None; over.set(true) }, later=true))
+      }
+      Failed(_) => ()
+    }
+  })
+  v.reacts(fn() { play.source.get() }, at_start=false, fn(_n : Int) -> Unit {
+    end_not()
+    if signals::untracked(of.state) != DownloadState::Idle {
+      old.set(true)
+    }
+  })
+  MediaDownloadShown::{
+    now: fn() { if old.get() || over.get() { DownloadState::Idle } else { (of.state)() } },
+    again: fn() { old.set(false) },
+  }
+}
+
+///| The button of the download `of` in `parent`; `rests` is told whether it is shown at rest.
+fn media_download(parent : view::View, play : MediaPlay, tips : MediaTips, of : MediaDownload, rests : signals::Signal[Bool], paint : () -> desktop_tokens::MediaPaint) -> Unit {
+  let shown = MediaDownloadShown::new(parent, play, of)
+  let now = shown.now
+  parent.reacts(now, fn(s : DownloadState) -> Unit { rests.set(s == DownloadState::Idle) })
+  let kind = play.kind
+  let busy = fn() { now() == DownloadState::Busy }
+  let _ = media_button(
+    parent,
+    play,
+    tips,
+    paint,
+    tip=fn() {
+      let w = words_here(parent).media
+      match now() {
+        Idle =>
+        match (of.size)() {
+          Some(bytes) => "\{w.download} \{desktop_tokens::media_size(bytes)}"
+          None => w.download
+        }
+        Busy => (w.downloading_of)(kind)
+        Started => w.download_started
+        Done => (w.downloaded_of)(kind)
+        Failed(true) => (w.download_retry_of)(kind)
+        Failed(false) => (w.download_failed_of)(kind)
+      }
+    },
+    label=fn() { (words_here(parent).media.download_of)(kind) },
+    description=fn() {
+      let w = words_here(parent).media
+      match now() {
+        Idle => ""
+        Busy => (w.download_goes_of)(kind)
+        Started => w.download_started
+        Done => (w.download_went_of)(kind)
+        Failed(true) => (w.download_again_of)(kind)
+        Failed(false) => (w.download_lost_of)(kind)
+      }
+    },
+    disabled=fn() { busy() || now() == DownloadState::Failed(false) },
+    faded=fn() { !busy() },
+    on_press=fn() {
+      (shown.again)()
+      (of.on_press)()
+    },
+    draws=fn(face, ink) { media_download_glyph(face, now, ink, paint) },
+  )
+}
+
+///| What the button draws: its glyph, a spinner in its place while `now` is busy, one going as the other comes from where
+///| they are drawn, the glyph coloured as it went.
+fn media_download_glyph(face : view::View, now : () -> DownloadState, ink : () -> Int64, paint : () -> desktop_tokens::MediaPaint) -> Unit {
+  let went = fn(s : DownloadState) -> Int { match s { Done => 1; Failed(_) => 2; _ => 0 } }
+  // (the last way it went, for the colour it goes back from)
+  let last = signals::signal(signals::untracked(fn() { went(now()) }))
+  face.reacts(fn() { went(now()) }, fn(to : Int) -> Unit { if to != 0 { last.set(to) } })
+  let tone = fn() { let p = paint(); if last.get() == 2 { p.failed } else { p.done } }
+  let coloured = desktop_tokens::way_on(face, fn() { went(now()) != 0 }, spec=desktop_tokens::m_hover_in, back=desktop_tokens::m_hover_out, tint_by=fn() {
+    desktop_tokens::turn_tint(surface_fill_here(face), ink(), tone())
+  })
+  let spins = desktop_tokens::way_on(face, fn() { now() == DownloadState::Busy }, spec=desktop_tokens::m_hover_in, back=desktop_tokens::m_hover_out, tint_by=fn() {
+    desktop_tokens::fade_tint(surface_fill_here(face), ink())
+  })
+  let _ = face.owns(fn() {
+    coloured.stop()
+    spins.stop()
+  })
+  let g = media_glyph(face, fn() { "download" }, size=desktop_tokens::media_download_glyph, ink_by=fn() { desktop_tokens::lerp_color(ink(), tone(), coloured.shown(face)) })
+  let _ = g.group_alpha(view::Live::By(fn() { 1.0 - spins.shown(face) }))
+  let _ = face.box(fn(over : view::View) -> Unit {
+    let _ = over.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0))).center().points(view::Live::Is(false))
+    let _ = over.group_alpha(view::Live::By(fn() { spins.shown(face) }))
+    let _ = over.box(fn(s : view::View) -> Unit { let _ = spinner(s, size=desktop_tokens::media_spinner, ink_by=ink) })
+  })
+}

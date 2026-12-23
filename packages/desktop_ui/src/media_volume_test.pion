@@ -1,0 +1,141 @@
+import "desktop_audit"
+import "desktop_tokens"
+import "ui"
+import "view"
+
+///| The volume's card as drawn, none while there is none.
+fn media_volume_test_card(t : ui::Tester) -> Option[view::Drawn] {
+  for d in t.drawn() {
+    // (a little smaller as it comes)
+    if d.alpha > 0.0 && d.radius > 0.0 && test_support_near(d.w, desktop_tokens::media_volume_w, tol=1.0) && test_support_near(d.h, desktop_tokens::media_volume_h, tol=2.0) {
+      return Some(d)
+    }
+  }
+  None
+}
+
+///| How opaque its card is drawn, all that holds it together.
+fn media_volume_test_seen(t : ui::Tester) -> Double {
+  match media_volume_test_card(t) {
+    Some(c) => test_support_seen(c)
+    None => 0.0
+  }
+}
+
+///| Whether its card is up, or going.
+fn media_volume_test_up(t : ui::Tester) -> Bool {
+  media_volume_test_seen(t) > 0.0
+}
+
+///| The slider in it.
+fn media_volume_test_slider(t : ui::Tester) -> ui::SemNode {
+  t.get(view::Role::Slider, label="Audio volume")
+}
+
+test "media volume: the first press opens it over its button, the next mutes, then as loud as before; the keys stay on the button" {
+  let s = MediaBarTest::new()
+  let b = s.button("Volume 100%")
+  debug_assert(b.expanded == Some(false), "a card not said")
+  s.press("Volume 100%")
+  let (bx, by, _, _) = b.rect
+  guard media_volume_test_card(s.t) is Some(c) else { abort("not opened") }
+  // (32 × 96, in the middle of the button, 8 over it)
+  debug_assert((c.x - bx, c.y - by, c.radius) == (-4.0, -104.0, 8.0), "at \{c.x - bx}, \{c.y - by}, \{c.radius} round")
+  // (its ground as a bar over a picture)
+  let p = desktop_tokens::media_paint(desktop_tokens::Theme::light(), desktop_tokens::MediaKind::Video)
+  debug_assert(test_support_count(s.t, fn(d) { d.edge.1 == p.edge }) == 1, "its edge")
+  let (x, y, w, h) = media_volume_test_slider(s.t).rect
+  debug_assert((x - bx, y - by, w, h) == (-8.0, -96.0, 40.0, 80.0), "its slider at \{x - bx}, \{y - by}, \{w} × \{h}")
+  let track = media_bar_test_drawn(s.t, fn(d) { d.w == 4.0 && d.h == 80.0 })
+  debug_assert((track.x - bx, track.y - by) == (10.0, -96.0), "its track")
+  let focus = test_support_focus(s.t)
+  debug_assert(focus.contains("Volume"), "the keys gone to \{focus}")
+  s.press("Volume 100%")
+  debug_assert(s.media.volume().1 && media_volume_test_up(s.t), "muted \{s.media.volume().1}, its card up \{media_volume_test_up(s.t)}")
+  debug_assert(s.button("Muted. Change volume").expanded == Some(true), "not said to be open")
+  media_bar_test_said(media_volume_test_slider(s.t).value, "0%")
+  s.press("Muted. Change volume")
+  debug_assert(s.media.volume() == (1.0, false), "not heard again")
+  desktop_audit::assert_idle_quiet(s.t)
+  // (a press elsewhere closes it, and is for what it is on)
+  let _ = s.asked()
+  s.press("Play audio")
+  debug_assert(!media_volume_test_up(s.t) && s.asked().contains("1 0"), "pressed elsewhere")
+  s.t.dispose()
+}
+
+test "media volume: dragged up and down it is as loud as the hand is high, by a hundredth, nothing laid out; muted there, as loud as it was last heard" {
+  let s = MediaBarTest::new()
+  s.press("Volume 100%")
+  let (x, y, w, _) = media_volume_test_slider(s.t).rect
+  let mid = x + w / 2.0
+  // (its knob's middle stops 4 in from either end)
+  s.t.touch(0, mid, y + 4.0 + 72.0 * 0.5)
+  let _ = s.t.frames(2, ms=16.0)
+  debug_assert(s.media.volume() == (0.5, false), "\{s.media.volume().0} half way up")
+  let _ = s.button("Volume 50%")
+  let mut laid = 0
+  for i in 1..<9 {
+    s.t.touch(1, mid, y + 40.0 - i.to_double())
+    if s.t.frame_as_host() { laid = laid + s.t.frame_perf().tree_laid }
+  }
+  debug_assert(laid == 0, "\{laid} laid out on a drag")
+  s.t.touch(1, mid, y + 4.0 + 72.0 * 0.2)
+  let _ = s.t.frames(2, ms=16.0)
+  debug_assert(s.media.volume().0 == 0.8, "\{s.media.volume().0} at 80%")
+  let knob = media_bar_test_drawn(s.t, fn(d) { d.w == 8.0 && d.h == 8.0 })
+  debug_assert(test_support_near(knob.y + 4.0, y + 4.0 + 72.0 * 0.2, tol=0.01), "not under the hand")
+  s.t.touch(1, mid, y + 200.0)
+  s.t.touch(2, mid, y + 200.0)
+  desktop_audit::walk_on(s.t, 20)
+  let _ = s.button("Muted. Change volume")
+  debug_assert(media_volume_test_up(s.t), "shut by a drag")
+  // (dragged to nothing: on again as loud as it was heard before the last of it went)
+  s.press("Muted. Change volume")
+  debug_assert(s.media.volume().0 > 0.0 && !s.media.volume().1, "never heard again \{s.media.volume().0} \{media_volume_test_up(s.t)}")
+  s.t.dispose()
+}
+
+test "media volume: Tab goes button, slider, timeline and back; arrows a hundredth, Home and End its ends, Escape shuts it at once, the keys back on its button" {
+  let s = MediaBarTest::new()
+  let on = fn(words : String) { let f = test_support_focus(s.t); debug_assert(f.contains(words), "the keys on \{f}, not \{words}") }
+  test_support_tab_to(s.t, "Volume 100%")
+  // (shut, no stop of its own)
+  s.t.tab()
+  on("position")
+  s.t.tab(back=true)
+  on("Volume 100%")
+  s.t.key(ui::key_enter)
+  // (opened by a key: there at once)
+  s.t.frame(ms=desktop_tokens::frame_budget_ms)
+  s.t.frame(ms=desktop_tokens::frame_budget_ms)
+  debug_assert(media_volume_test_up(s.t) && test_support_idle(s.t, ms=300.0) == 0, "it glides in")
+  on("Volume 100%")
+  s.t.tab()
+  on("Audio volume")
+  for of in [(ui::key_code_down, "99%"), (ui::key_code_left, "98%"), (ui::key_code_up, "99%"), (ui::key_code_home, "0%"), (ui::key_code_down, "0%"), (ui::key_code_end, "100%")] {
+    s.t.key(of.0)
+    let _ = s.t.frames(2, ms=16.0)
+    media_bar_test_said(media_volume_test_slider(s.t).value, of.1)
+  }
+  s.t.tab(back=true)
+  on("Volume 100%")
+  s.t.tab()
+  on("Audio volume")
+  let _ = s.asked()
+  s.t.key(ui::key_space)
+  debug_assert(s.asked().contains("1 0"), "Space plays from the slider")
+  s.t.key(ui::key_escape)
+  let _ = s.t.frames(2, ms=desktop_tokens::frame_budget_ms)
+  debug_assert(!media_volume_test_up(s.t), "it glides out")
+  on("Volume 100%")
+  // (gone on from both, it shuts)
+  s.t.key(ui::key_enter)
+  let _ = s.t.frames(2, ms=16.0)
+  s.t.tab()
+  s.t.tab()
+  on("position")
+  desktop_audit::walk_on(s.t, 40)
+  debug_assert(!media_volume_test_up(s.t), "up with the keys gone")
+  s.t.dispose()
+}
