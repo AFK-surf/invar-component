@@ -175,6 +175,8 @@ bend, drawn once and at rest after) is a subtree's alone, said with `provide_mat
   keeps them, read out as off, till they go on from there (`pressable_takes`; what `headless` makes through
   `PressableKeeps`; one of a group gives them to the one beside it). `disabled` never says that a thing is not seen: that
   is `shown`, or its holder's `View::presses`, and lets go of them. Targets are at least `hit` (24pt).
+- What takes `disabled` hands it to all it holds that can be pressed or written in, and says itself off: it takes a row in
+  `turned_off_test.pion`, which holds each to telling nothing, being no stop of Tab and being read out off.
 - Hover and press are two steps, both from `a_pressable.pion` (`pressable_wash`, `pressable_lift`, `pressable_lit`), never
   `pointed() || press_shown()` written by hand. What is chosen and cannot be chosen again (a radio, a tab, a list's row)
   shows neither.
