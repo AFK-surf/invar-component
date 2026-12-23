@@ -36,3 +36,129 @@ test "library: on a phone the rows under the first screen have their glyphs aske
   debug_assert(asked.v > before, "no glyph asked ahead of the rows (\{before}, then \{asked.v})")
   t.dispose()
 }
+
+test "library_keep_next: the nearest row from the first in sight down, then those over it, none once all are kept" {
+  let order = fn(n : Int, at : Int) {
+    let kept : Array[Int] = []
+    let said : Array[String] = []
+    while library_keep_next(n, fn(i) { kept.contains(i) }, at) is Some(i) {
+      kept.push(i)
+      said.push("\{i}")
+    }
+    said.join(" ")
+  }
+  debug_assert(order(5, 0) == "0 1 2 3 4", "from the top: \{order(5, 0)}")
+  debug_assert(order(5, 3) == "3 4 2 1 0", "scrolled: \{order(5, 3)}")
+  debug_assert(order(3, -2) == "0 1 2", "pulled past the top: \{order(3, -2)}")
+  debug_assert(order(3, 9) == "2 1 0", "past the end: \{order(3, 9)}")
+  debug_assert(order(0, 0) == "", "no rows")
+  // (of many, those near alone: 24 from the first in sight, then 8 over it)
+  debug_assert(library_keep_next(134, fn(i) { i < 24 }, 0) is None, "at the top no more than the first 24")
+  debug_assert(library_keep_next(134, fn(i) { i >= 50 && i < 74 }, 50) == Some(49), "those over it next")
+  debug_assert(library_keep_next(134, fn(i) { i >= 42 && i < 74 }, 50) is None, "and no further")
+}
+
+test "library_keeps: a row an idle moment, none while something moves; let go of where cards change, the page is left or the frame is wide" {
+  let st = St::new()
+  let rows = signals::signal(["a", "b", "c", "d"])
+  let narrow = signals::signal(true)
+  let until = signals::signal(0.0)
+  let down = signals::signal(0.0)
+  let holder : Array[signals::Signal[Array[String]]] = []
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.fill()
+    let _ = root.box(fn(v : view::View) {
+      let _ = v.width(40.0).height(40.0).ground(0xFF336699L).alpha(view::Live::By(fn() {
+        let end = until.get()
+        let now = v.drawn_while(fn(at) { at < end })
+        if now < end { 0.5 } else { 1.0 }
+      }))
+    })
+    holder.push(library_keeps(root, st, fn() { rows.get() }, fn() { down.get() }, fn() { narrow.get() }))
+  }, w=390.0, h=716.0, platform=0)
+  let kept = holder[0]
+  let now = fn() { kept.get().join(" ") }
+  pg_test_wait(t, n=60)
+  debug_assert(now() == "a b c d", "at rest all are kept, the nearest first: \{now()}")
+  // (what every card reads changes as something moves: let go of at once, none built until it is still)
+  until.set(t.time() + 400.0)
+  st.lang.set(Lang::Zh)
+  pg_test_frames(t, 8, ms=16.0)
+  debug_assert(now() == "", "built while something moved: \{now()}")
+  pg_test_wait(t, n=90)
+  debug_assert(kept.get().length() == 4, "built again once still: \{now()}")
+  for change in [fn() { st.dark.set(true) }, fn() { st.glass.set(true) }, fn() { rows.set(["d", "e"]) }] {
+    change()
+    debug_assert(now() == "", "kept through a change of every card: \{now()}")
+    pg_test_wait(t, n=60)
+    debug_assert(kept.get() == rows.get(), "after a change: \{now()}")
+  }
+  // (a long list: those near what shows, and as it scrolls those left behind let go of)
+  let long : Array[String] = []
+  for i in 0..<100 {
+    long.push("r\{i}")
+  }
+  rows.set(long)
+  pg_test_wait(t, n=90)
+  debug_assert(kept.get().length() == 24 && kept.get()[0] == "r0", "a long list at its top: \{now()}")
+  down.set(50.0 * (card_h + grid_gap))
+  pg_test_wait(t, n=90)
+  debug_assert(kept.get().length() == 32 && kept.get()[0] == "r42" && kept.get()[31] == "r73", "scrolled to its 50th: \{now()}")
+  // (back up a few rows, all it keeps there built already: those left behind let go of all the same)
+  down.set(8.0 * (card_h + grid_gap))
+  pg_test_wait(t, n=90)
+  debug_assert(kept.get().length() == 32 && kept.get()[0] == "r0", "its 8th: \{now()}")
+  down.set(0.0)
+  pg_test_wait(t, n=90)
+  debug_assert(kept.get().length() == 24 && kept.get()[23] == "r23", "back at its top: \{now()}")
+  narrow.set(false)
+  pg_test_wait(t, n=60)
+  debug_assert(now() == "", "a wide frame keeps none: \{now()}")
+  narrow.set(true)
+  pg_test_wait(t, n=60)
+  st.page.set(Page::Home)
+  pg_test_wait(t, n=60)
+  debug_assert(now() == "", "another page keeps none: \{now()}")
+  t.dispose()
+}
+
+test "library: on a phone a row scrolled in was built before it, neither seen nor read out till then" {
+  let (t, _st) = pg_test_open(w=390.0, h=690.0, initial="#/components")
+  // (a row down first: the filters that then float over the page are made once, and not by the rows)
+  t.wheel(195.0, 500.0, hero_h + card_h + grid_gap + 15.0)
+  pg_test_wait(t, n=60)
+  let titles : Array[String] = []
+  for id in grid_rows(shown_entries("", false, []), 1) {
+    match entry_of(row_ids(id)[0]) {
+      Some(e) => titles.push(e.title(Lang::En))
+      None => abort("no such row")
+    }
+  }
+  // (of the first ten rows, those read out: what is in sight, and none of the others seen)
+  let shown = fn() {
+    let out : Array[String] = []
+    for i in 0..<10 {
+      if t.all(view::Role::Button, label=titles[i]).length() > 0 {
+        out.push("\{i}")
+      } else {
+        for w in t.words() {
+          debug_assert(w.0 != titles[i] || w.5 == 0.0, "seen, not read out: \{titles[i]}")
+        }
+      }
+    }
+    out.join(" ")
+  }
+  debug_assert(shown() == "0 1 2", "those in sight at first: \{shown()}")
+  // (as far as the first row in sight stays the first: past it a further row is kept, built as the frame ends)
+  t.tree_frames_from_now()
+  for _i in 0..<9 {
+    t.wheel(195.0, 500.0, 30.0)
+  }
+  let mut made = 0
+  for f in t.tree_frames() {
+    made = made + f.made
+  }
+  debug_assert(shown() == "1 2 3", "those in sight then: \{shown()}")
+  debug_assert(made == 0, "built as it came in: \{made} nodes")
+  t.dispose()
+}
