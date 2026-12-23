@@ -103,10 +103,13 @@ def draw_in_a_frame(add):
                                                  ('square', 'square', SQUARE, 2.75, 0, (2.75*sqrt(2), 2*sqrt(2)))):
         # (what is in a ring is called after what it is, `check-circle`, and what is in a box after the box, `square-plus`)
         called = '{}-circle' if name == 'circle' else 'square-{}'
-        for side, way in WAYS.items():
-            if (name, side) != ('circle', 'up'):  # the arrow that goes round, among the marks of an agent
-                add(called.format(f'arrow-{side}'), family, frame, *carved(arrow(*polar(8, 8, on, way), way, half, 2.75)), pivots=[(8, 8)])
-        add(called.format('arrow-up-right'), family, frame, *carved(arrow(8, 8, -45, *slant)), pivots=[(8, 8)])
+        arrows = {side: ((*polar(8, 8, on, way), way), half, 2.75) for side, way in WAYS.items()} | {'up-right': ((8, 8, -45), *slant)}
+        # The arrow of a ring leaves through it and the next one (part 2) comes in behind it, which is not there at rest.
+        runs = {'hidden': (2,)} if name == 'circle' else {}
+        for side, (place, long, wide) in arrows.items():
+            if (name, side) != ('circle', 'up'):  # that one stands among the marks of an agent
+                marks = [run for part in (1, 2)[:1+len(runs)] for run in carved(arrow(*place, long, wide, part=part))]
+                add(called.format(f'arrow-{side}'), family, frame, *marks, pivots=[(8, 8)], **runs)
         # The head of that arrow. It is an open triangle to the eye, whose weight lies at its base, so it stands a quarter of a unit further
         # on: half way between the middle of its box and that of the triangle, as `icon_place` would have it.
         for side, way in WAYS.items():
