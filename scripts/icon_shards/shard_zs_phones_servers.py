@@ -93,7 +93,8 @@ def printers(add):
     feed, case = ('B', 0, 5, [(4.5, 1), (11.5, 1), (11.5, 4), (4.5, 4)]), ('A', 0, 9, [(2.75, 12), (1, 12), (1, 5), (15, 5), (15, 12), (13.25, 12)])
     lid = poly([(1, 5), (15, 5), (15, 12), (12.5, 12), (12.5, 8), (3.5, 8), (3.5, 12), (1, 12)], [2.5, 2.5, 1, 1, .5, .5, 1, 1])
     for name, mark in (('check', tick(*at)), ('off', cross(*at))):
-        add('printer-'+name, 'square', paper, case, *mark, pivots=[(8, 8), at], solid=(feed, *plates(0, lid), *mark))
+        add('printer-'+name, 'square', paper, case, *mark, pivots=[(8, 8), at], solid=(feed, *plates(0, lid), *mark),
+            body=plates(0, box(4.5, 1, 11.5, 5, 1)))
     # It is known by how it builds: a head that hangs from its beam and runs along it, and under it one layer upon the other. The upper one is as long
     # as the head has come. What it makes was three crumbs as a cube, and as a block under an arch a doorway.
     rows = (1.75, 14.25, 1.75), (4.25, 8, 8.25), (4.25, 11.75, 11.25), (1.75, 14.25, 14.25)

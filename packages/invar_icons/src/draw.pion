@@ -431,8 +431,8 @@ fn invar_expand(pts : Array[Double], closed : Bool, width : Double, split~ : Boo
   [sides[0]]
 }
 
-///| Close the outside of an open rail, preserving the cap extremities.
-///| A closing miter would move inclined square caps past the original bounds.
+///| Close the outside of an open rail, preserving the cap extremities. Between square ends it closes straight across, as far
+///| out as each of them goes by itself: the feet of a figure whose sides slant stand on one level.
 fn invar_open_fill(path : Array[Double],width : Double,sharp : Bool) -> Array[Double] {
   if !sharp {return invar_envelope(path,width*0.5)}
   let n=path.length()/2
@@ -444,13 +444,22 @@ fn invar_open_fill(path : Array[Double],width : Double,sharp : Bool) -> Array[Do
   // Ends that lie within one cap of each other are a seam: each cap would reach over the other and be cut out as a notch.
   let (x,y)=(path[2*n-2]-path[0],path[2*n-1]-path[1])
   let whole=x*x+y*y<width*width
-  let sides=invar_expand(path,whole,width,split=true)
-  let index=if area>0.0 {1}else{0}
-  let outer=sides[index].0
+  let outer=invar_expand(path,whole,width,split=true,ends=(0.0,0.0))[if area>0.0 {1}else{0}].0
   if whole {return outer}
-  let inner=sides[1-index].0
-  outer.push(inner[0]);outer.push(inner[1])
-  outer.push(inner[inner.length()-2]);outer.push(inner[inner.length()-1])
+  let far=(x*x+y*y).sqrt()
+  let (u,v)=if area>0.0 {(y/far,0.0-x/far)}else{(0.0-y/far,x/far)}
+  let reach=invar_square_end*width*0.5
+  let m=outer.length()
+  for it in [(0,2),(m-2,m-4)] {
+    let (i,j)=it
+    let (a,b)=(outer[i]-outer[j],outer[i+1]-outer[j+1])
+    let long=(a*a+b*b).sqrt()
+    let level=(a*u+b*v)/long
+    let more=(reach-(outer[i]-path[0])*u-(outer[i+1]-path[1])*v)/level
+    let more=if level<0.3 || more.abs()>2.0*width {reach}else{more}
+    outer[i]=outer[i]+a/long*more
+    outer[i+1]=outer[i+1]+b/long*more
+  }
   outer
 }
 
@@ -544,6 +553,8 @@ fn invar_carved(marks : Array[(Array[Double],Bool)],cuts : Array[Array[Double]],
   let end=invar_square_end*width*0.5
   for line in invar_joined(marks,invar_meet*scale) {
     let p=line.0
+    let ring=if line.1 {invar_ring_edges(p,width,blunt)}else{[]}
+    if ring.length()==1 {cuts.push(ring[0].0);continue}
     // (one that comes back to its start is cut from the middle of its first side round to there: what it runs round stays)
     let (x,y)=((p[0]+p[2])*0.5,(p[1]+p[3])*0.5)
     let run=if line.1 {[x,y]}else{p}
@@ -716,8 +727,13 @@ fn invar_anchor(raw : Array[Double],path : Array[Double],inset : Double) -> Unit
 ///| correction a miter can project several stroke widths past a cubic cusp.
 fn invar_miter_bounds(path : Array[Double],raw : Array[Double],width : Double) -> Unit {
   if path.length()<6 || raw.length()<6 {return}
+  let mut area=0.0
+  for i in 0..<(path.length()/2) {
+    let j=if 2*i+2<path.length() {2*i+2}else{0}
+    area=area+path[2*i]*path[j+1]-path[j]*path[2*i+1]
+  }
   for _ in 0..<3 {
-    let outside=invar_expand(path,true,width)[1].0
+    let outside=invar_expand(path,true,width)[if area<0.0 {0}else{1}].0
     for axis in 0..<2 {
       let mut lo=raw[axis]
       let mut hi=lo
@@ -1185,6 +1201,16 @@ fn invar_cornered(p : Array[Double],b : String,at : Int,share : Double,edge : Bo
   let out=[p[6*k],p[6*k+1]]
   // (a corner may lie across the place where a closed curve begins)
   let past=fn(j : Int){p[if j+2<6*m+2 {j+2}else{j+2-6*m}]}
+  let ring=p[0]==p[6*m] && p[1]==p[6*m+1]
+  // How long a piece is that is a straight side, and nought for any other.
+  let side=fn(i : Int){
+    if !ring && (i<0 || i>=m) {return 0.0}
+    let i=6*((i+m)%m)
+    let (x,y)=(p[i+6]-p[i],p[i+7]-p[i+1])
+    let far=(x*x+y*y).sqrt()
+    let off=fn(j : Int){(x*(p[i+j+1]-p[i+1])-y*(p[i+j]-p[i])).abs()}
+    if off(2)+off(4)>invar_as_straight*far*far {0.0}else{far}
+  }
   let straight=fn(x : Double,y : Double){
     let n=out.length()
     let (u,v)=(out[n-2],out[n-1])
@@ -1220,9 +1246,25 @@ fn invar_cornered(p : Array[Double],b : String,at : Int,share : Double,edge : Bo
     let r=far*(1.0+a*d+g*e)/turn.abs()
     let want=if half>0.0 {share*(if edge && turn>0.0 {r}else{r+half})-half}else if edge && turn>0.0 && share*r<least {least}else{share*r}
     let most=held.to_double()/invar_eightieths.to_double()
-    let leg=if cut>0.0 {invar_cut_leg(invar_min(r*(if share>most {share}else{most}),invar_cut_most),r+half,1.0+a*d+g*e,far.abs()*0.9,cut)/far.abs()}else{0.0}
+    // A cut may be longer than the round was. Between two straight sides it goes on along them, as far as that of a frame does.
+    let mut room=far.abs()*0.9
+    if cut>0.0 {
+      let beside=invar_min(side(from-1),side(to/6))
+      if beside>0.0 {room=invar_max(room,invar_min(invar_cut_share*(2.0*far.abs()+beside),far.abs()+beside/3.0))}
+    }
+    let leg=if cut>0.0 {invar_cut_leg(invar_min(r*(if share>most {share}else{most}),invar_cut_most),r+half,1.0+a*d+g*e,room,cut)/far.abs()}else{0.0}
     // (what is not cut is left as it is with hard corners)
     let f=if cut==0.0 && want/r>most {want/r}else if leg>most {leg}else{most}
+    if leg>1.0 {
+      let (h,w)=(x+a*far,y+g*far)
+      let n=out.length()
+      out[n-2]=h+(x-h)*f
+      out[n-1]=w+(y-w)*f
+      straight(h+(u-h)*f,w+(v-w)*f)
+      // (the way round begins where this corner ends)
+      if k>=m {out[0]=out[n+4];out[1]=out[n+5]}
+      continue
+    }
     if leg>0.0 {
       let (h,w)=(x+a*far,y+g*far)
       straight(h+(x-h)*f,w+(y-w)*f)
@@ -1244,6 +1286,11 @@ fn invar_cornered(p : Array[Double],b : String,at : Int,share : Double,edge : Bo
     straight(u,v)
   }
   for j in (6*k)..<(6*m) {out.push(p[j+2])}
+  if ring {
+    let n=out.length()
+    out[n-2]=out[0]
+    out[n-1]=out[1]
+  }
   out
 }
 
@@ -1284,8 +1331,8 @@ let invar_cut_least : Double = 1.25
 let invar_cut_tip : Double = 0.74
 ///| How far from its middle a tip of a line is cut across, in half pens. There one of forty-five degrees is half a pen wide.
 let invar_blunt : Double = 1.3
-///| The same of the sharpest corner that is blunt: a hundred and fifteen degrees.
-let invar_cut_blunt : Double = 1.42
+///| The same of the sharpest corner that is blunt: one of a hundred and eighteen degrees and a half. That of a hexagon is.
+let invar_cut_blunt : Double = 1.477
 
 ///| In how many steps a record says how round a corner stays. A larger number is the end of a bar.
 let invar_eightieths : Int = 80
@@ -1474,8 +1521,9 @@ fn InvarTrace::outlines(self : InvarTrace,out : Array[(Array[Double],Bool)]) -> 
 ///| and where one leaves it the shell is drawn again as what is left. Between successive vertices and intersections,
 ///| active edges have fixed vertical order, so what is kept there is a pile of trapezoids. Only the outline round them
 ///| all is handed on. Their uprights would cancel in a single even-odd paint operation, but the renderer walks every side
-///| it gets, a shape's sides are what it takes time over, and a mark that moves is cut anew each frame.
-fn invar_union(cuts : Array[Array[Double]], fills : Array[(Array[Double],Bool)]) -> Unit {
+///| it gets, a shape's sides are what it takes time over, and a mark that moves is cut anew each frame. `over`: a cut may
+///| run over itself, as a key does whose shank ends on its ring.
+fn invar_union(cuts : Array[Array[Double]], fills : Array[(Array[Double],Bool)],over~ : Bool=false) -> Unit {
   if cuts.is_empty() {return}
   let mut spill=false
   for path in cuts {
@@ -1483,7 +1531,7 @@ fn invar_union(cuts : Array[Array[Double]], fills : Array[(Array[Double],Bool)])
       if !invar_within(fills,path[2*i],path[2*i+1]) {spill=true;break}
     }
   }
-  if cuts.length()==1 && !spill {fills.push((cuts[0],true));return}
+  if cuts.length()==1 && !spill && !over {fills.push((cuts[0],true));return}
   let cut_count=cuts.length()
   if spill {for run in fills {cuts.push(run.0)}}
   let xs : Array[Double]=[]
@@ -1919,7 +1967,7 @@ pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, look : 
     }
     if primitive==Cut {
       invar_carved(marks,cuts,width,nick>0.0,scale)
-      invar_union(cuts,fills)
+      invar_union(cuts,fills,over=sharp)
       cuts.clear()
       // (what is paler ends where the lines beside it do, half a pen before the round of their ends)
       if !bed.is_empty() {invar_clip([],bed,pts,role==BreakAt,width,side,sharp,scale,solid=false,more=if role==BreakAt {0.0}else if sharp {half*1.5}else{half})}
@@ -2051,7 +2099,7 @@ pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, look : 
   }
   let out : Array[paint::Shape]=[]
   invar_carved(marks,cuts,width,nick>0.0,scale)
-  invar_union(cuts,fills)
+  invar_union(cuts,fills,over=sharp)
   if frame/8%2==1 {invar_fit_axes(strokes,span*2.0,scale,width)}
   if !fills.is_empty() { out.push(paint::shape_of(fills,fill=ink,even_odd=!batch)) }
   if !strokes.is_empty() { out.push(paint::shape_of(strokes,stroke=ink,width~)) }

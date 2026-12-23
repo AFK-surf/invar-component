@@ -145,7 +145,8 @@ def yard(add):
     goods = lambda y, w: [box(x, y, x+w, 14.25, .75) for x in (7.5-w, 8.5)]
     add('warehouse', 'square', ('A', 0, 4, [(.75, 13.5), (.75, 5.75), (8, 2.75), (15.25, 5.75), (15.25, 13.5)]), pen((4.25, 8), (11.75, 8)),
         *plates(0, *goods(10.25, 3.75)),
-        solid=(*plates(0, ease(cut(hall, box(3, 7, 13, 17, [.5, .5, 0, 0]))), *goods(10.5, 3.5)), pen((4.75, 8.75), (11.25, 8.75))))
+        solid=(*plates(0, ease(cut(hall, box(3, 7, 13, 17, [.5, .5, 0, 0]))), *goods(10.5, 3.5)), pen((4.75, 8.75), (11.25, 8.75))),
+        body=plates(0, poly([(.75, 13.75), (.75, 5.75), (8, 2.75), (15.25, 5.75), (15.25, 13.75)])))
     # On the ropes of a crane. On the ground it was a grille. The ropes come down at 45 degrees; in the solid they end deeper, for a thin
     # pen takes the edge of the plate in, and their round ends were shoulders on it.
     case, ribs = box(1, 7, 15, 14.75, 1), (4.875, 8, 11.125)

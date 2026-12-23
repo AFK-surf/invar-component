@@ -279,7 +279,8 @@ def master(name):
 def drawing(name, family, *parts, pivots=(), dx=0, hidden=(), solid=(), seated=True, dark=False, soft=False, body=None, turned=()):
     """What a call of `add` in a shard comes to: the lines end in the walls they meet, and an object is on its seat.
     What is `dark` is a plate in the outline too, and what is cut out of it is cut out of both.
-    What is `soft`, as a bow or a string, has no corners that the setting could make hard (`icon_corners`).
+    What is `soft`, as a bow or a string, has no corners that the setting could make hard, or its parts that are named so
+    have none (`icon_corners`).
     `body` is what lies in the paler ink when it is toned, where its lines and its solid do not say it (`icon_tones`): shells
     and plates, or an empty row for a drawing that goes round nothing. `turned` has a point in every white of which its solid
     says the wrong thing."""

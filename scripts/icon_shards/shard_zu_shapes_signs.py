@@ -19,7 +19,7 @@ def bodies(add):
         solid=(RING, ('Q', 0, 0, circle_arc(8, y, r, 91+half, 89-half))))
     # The near side of the ring is a little wider than the far one: with its hole in the middle it was an eye.
     ring, hole = ('V', 0, 0, ellipse_arc(8, 8, 7, 6, 0, 360)), lambda kind, less: (kind, 0, 0, ellipse_arc(8, 7.75, 4-less, 2.75-less, 0, 360))
-    add('torus', 'tray', ring, hole('V', 0), solid=(ring, hole('Q', .5)), body=plates(0, cut(oval(8, 8, 7, 8, 5), oval(8, 7.75, 4, 6, 2))))
+    add('torus', 'tray', ring, hole('V', 0), solid=(ring, hole('Q', .5)))
     # It lies on one side and shows its end. It is turned less than `cube`: at the angle of that one it falls over.
     top, left, right = (5, 4.5), (.25, 14.25), (9.75, 14.25)
     hull = poly([top, (10.5, 1.75), (15.25, 11.5), right, left], 1.25)

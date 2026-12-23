@@ -35,8 +35,10 @@ SLIM = .3       # half of what is slim for a body, between the lines beside it
 BESIDE = .6     # so much of the way round what is slim has to be beside a line
 THIN = .75      # half of what is thin for a body beside a larger one
 HELD = .65      # and so much of the way round that has to be beside a line, or it is where the solid is fuller than its lines
+OPEN = .8       # so much of it at most for what is open to one side
 LOOSE = .3      # so much of it for a body that stands alone, unless it is as large as LARGE
 LARGE = 10
+SCRAP = 1.5     # a slim piece no larger is never one
 MOUTH = 1.2     # half of the widest dent that is only the mouth of a seam
 BOW = .35       # an edge with no line on it that lies no farther from the straight way goes straight
 ROUND = 2.      # but where ink that stands apart from the body is as near as this: it goes round a badge
@@ -186,7 +188,7 @@ def body(drawing):
     near = ink.union(broad).buffer(.06)
     slips = [p for p in pieces(seen.difference(broad).buffer(-SLACK).buffer(SLACK)) if p.exterior.intersection(near).length > BESIDE*p.length]
     seen = unary_union([edged(p, drawing, ink) for p in inside(pieces(unary_union([broad, *slips])), shut, ink)])
-    seen = kept_off(seen, drawing, ink)
+    seen = unary_union(whole_ones(pieces(kept_off(seen, drawing, ink)), shut, ink))
     edges = drawn(dict(drawing, parts=[r for r in drawing["parts"] if r[0] in "BCHMV"], solid=()))
     under = seen.buffer(PEN/2+PAST).intersection(ink).union(seen.buffer(PEN/2+EDGE).intersection(edges))
     under = under.difference(holes).difference(caps(seen, drawing, ink))
@@ -207,6 +209,18 @@ def inside(areas, shut, ink):
         if (held > LOOSE or p.area > LARGE) and not (thin and held < HELD and any(q is not p and q.area > p.area and at & to for q, to in all_)):
             out.append(p)
     return out
+
+
+def whole_ones(areas, shut, ink):
+    """Those that are no scraps: what is slim all through and open to one side is a body beside no larger one. A sheet of which
+    no more is seen behind another is a line, and so is what two legs have between them."""
+    lines = pieces(ink)
+    by = lambda p: {i for i, q in enumerate(lines) if q.distance(p) < .1}
+    def scrap(p):
+        slim = p.buffer(-THIN).is_empty and p.exterior.intersection(ink.buffer(.06)).length < OPEN*p.length
+        larger = [q for q in areas+shut if q.area > p.area]
+        return slim and p.area < LARGE and bool(larger) and (p.area < SCRAP or not any(by(p) & by(q) for q in larger))
+    return [p for p in areas if not scrap(p)]
 
 
 def edged(area, drawing, ink):
@@ -477,12 +491,15 @@ def find(drawing, whole=None):
     `whole`: what is seen in it struck through. The body is that one's, as far as both are drawn alike."""
     if drawing["dark"] or drawing["body"] is not None:
         return ""
-    from shapely import Point
+    from shapely import Point, Polygon
+    from shapely.ops import unary_union
     bare = uncut(drawing)
     ink = drawn(bare)
     assert all(ink.distance(Point(p)) > .1 for p in drawing["turned"]), drawing["turned"]
     if whole and ink.difference(drawn(whole).buffer(.1)).area < 1:
         area = body(whole) if whole["body"] is None else drawn(dict(whole, parts=whole["body"], solid=()), solid=True)
+        # (a hole of that one whose line is gone here goes with it)
+        area = unary_union([area, *(h for p in pieces(area) for h in map(Polygon, p.interiors) if h.exterior.intersection(ink.buffer(PEN/2)).length < .5*h.length)])
     else:
         area = body(bare)
     area = struck(area, drawing)

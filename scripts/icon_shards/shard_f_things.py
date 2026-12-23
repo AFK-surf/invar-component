@@ -260,7 +260,7 @@ def play(add):
     pennant = poly([(9.75, 1), (15.25, 3.75), (9.75, 6.5)], [.5, .75, .5])
     add('golf', 'square', *rails(0, trim(chain(circle_arc(11.75, 12.5, 1.75, -90, 90), line((11.75, 14.25), (4.25, 14.25)), circle_arc(4.25, 12.5, 1.75, 90, 270), line((4.25, 10.75), (11.75, 10.75)), closed=True), grow(box(7.25, 1, 8.75, 12, 0), HALO))),
         ('L', 0, 0, [(8, 1.75), (8, 11.75)]), *plates(1, pennant), pivots=[(8, 13), (9.75, 3.75)],
-        solid=(*plates(0, ease(cut(box(1.75, 10.5, 14.25, 15, 2.25), grow(box(7.25, 1, 8.75, 12.25, [0, 0, .75, .75]))))), ('L', 0, 0, [(8, 1.75), (8, 11.5)]), *plates(1, pennant)))
+        solid=(*plates(0, ease(cut(box(1.75, 10.5, 14.25, 15, 2.25), grow(box(7.25, 1, 8.75, 12.25, [0, 0, .75, .75]))))), ('L', 0, 0, [(8, 1.75), (8, 11.5)]), *plates(1, pennant)), body=())
     # Leant over, or they are the eyes and the mouth of a face.
     holes = [(7, 5), (10.5, 6), (7, 8.5)]
     add('bowling', 'disc', ('C', 0, 0, [(8, 8), (7, 0)]), *[bead(*p, 1, 1) for p in holes], pivots=[(8, 8)],

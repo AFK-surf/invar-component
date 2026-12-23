@@ -201,7 +201,7 @@ def small(add):
     sauce = ribbon(chain(circle_arc(6, 9.5, 2.5, 180+LEVEL, 360-LEVEL), circle_arc(10, 6.5, 2.5, 180-LEVEL, LEVEL)))
     halves, sausage = apart(ease(cut(bun, box(-1, 4.75, 17, 11.25, 0)), .75)), plates(1, turn(cut(link, sauce), -45))
     add('hot-dog', 'square', *rails(0, [spin(run, -45) for run in yielding(bun, link)]), *sausage, pivots=[(8, 8)],
-        solid=(*plates(0, *[turn(h, -45) for h in halves]), *sausage))
+        solid=(*plates(0, *[turn(h, -45) for h in halves]), *sausage), body=())
     tiles = [box(x, y, x+4, y+4, .75) for x, y in ((6, 3.25), (11, 3.25), (1, 8.25), (6, 8.25))]
     add('tetromino', 'square', *plates(0, *tiles))
     bone, pips = lean(box(3.25, 1.25, 12.75, 14.75, 2)), [lean(disc(x, y, 1)) for x, y in ((6.5, 4.5), (9.5, 5.5), (8, 11))]
