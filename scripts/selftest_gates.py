@@ -762,7 +762,7 @@ case " $* " in
 esac
 """
 
-    def run(scope, system="Darwin", red=""):
+    def run(scope, system="Darwin", red="", looks="7"):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             write_tree(root, {
@@ -777,7 +777,7 @@ esac
                 (root / "bin" / name).chmod(0o755)
             log = root / "asked"
             env = {**os.environ, "PIONC": str(root / "bin" / "pionc"), "PATH": f"{root / 'bin'}:{os.environ['PATH']}",
-                   "STUB_LOG": str(log), "STUB_RED": red}
+                   "STUB_LOG": str(log), "STUB_RED": red, "INVAR_LOOKS_EVERY": looks}
             r = subprocess.run(["bash", str(root / "scripts" / "gates.sh"), "--native-only", "--scope", scope],
                                cwd=root, env=env, capture_output=True, text=True)
             asked = [a for a in log.read_text().splitlines() if a.startswith("test ")]
@@ -786,13 +786,16 @@ esac
     for scope in ("all", "desktop", "mobile", "playground"):
         # GREEN: asked for once, on its own, and no other package's tests (the Linux job's)
         rc, asked, out = run(scope)
-        assert rc == 0 and asked == ["test --json --timings --only-pkg packages/playground"], (scope, rc, asked, out)
+        assert rc == 0 and asked == ["test -D INVAR_LOOKS_EVERY=7 --json --timings --only-pkg packages/playground"], (scope, rc, asked, out)
         # RED: one of them red
         rc, asked, out = run(scope, red="1")
         assert rc != 0 and "FAIL home: whole" in out, (scope, rc, out)
         # RED: none of them run
         rc, asked, out = run(scope, red="none")
         assert rc != 0 and "No test was run" in out, (scope, rc, out)
+    # How many frames the Tester compares: the script's own number where none is given
+    _, asked, _ = run("playground", looks="")
+    assert len(asked) == 1 and asked[0].split()[2].removeprefix("INVAR_LOOKS_EVERY=").isdigit(), asked
     # Elsewhere: not run, and said so
     rc, asked, out = run("all", system="Linux")
     assert rc == 0 and asked == [] and "playground tests: skipped on Linux" in out, (rc, asked, out)
