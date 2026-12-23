@@ -194,6 +194,7 @@ draw filled fields do. `EdgeStyle::None` fills fields whatever `field_style` say
 | `Flat` | none | none | as `Keycap` (a dialog must stand apart) | none |
 | `Soft` | blur 1.5, down 1.1, black 6% | blur 16, down 6, black 7.5% | blur 36, down 12, black 12% | none |
 | `Hard` | no blur, down 2, the ink at 90% | no blur, down 3 | no blur, down 4 | none |
+| `Tactile` | no blur, down 2 (a key 3), a soft grey or the key's own colour a step darker; a key goes down into it as it is pressed | as `Keycap` | as `Keycap` | none |
 
 (Light look; in dark each is deeper, `TOKENS.md` §3.) A surface with neither an edge nor a lift would be lost on its
 page, so `EdgeStyle::None` with `Finish::Flat` is drawn `Soft` (`normalized`): say `Soft` yourself when that is what
