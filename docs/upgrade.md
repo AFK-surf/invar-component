@@ -560,3 +560,4 @@ A change to a public name adds its row here, in the pull request that makes it.
 | A mobile overlay could still report open after its page was removed during dismissal | `is_open()` (`is_up()` for the attachment flow) returns `false` as soon as the outgoing layer is released, and any close callback runs once |
 | `tree_view_rows(nodes, open, chosen)`, `TreeRow` | none: `TreeView` keeps its rows itself |
 | `desktop_tokens::icon_busy_hinge` | removed; `status-busy` turns through `ui::cycle_spin(..., in_box=true)` about the icon box center |
+| `desktop_ui::menu_dot`, `desktop_tokens::menu_dot_d` | none: a `MenuRadio` row without `lead` now draws a `check` glyph (matching `MenuCheck` and `MenuRadio` with `lead`) |
