@@ -6,6 +6,9 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
 
 - `bash scripts/gates.sh` passes: format, check (native + `wasm32`, the tool packages too), one Invar revision in every
   manifest and lock, every test, glass in one place, hygiene, layers (README, "Gates").
+- Where a colour of the look or how one is worked out changes (`palette`, `color`, `look`, `preset` or `control.pion` of
+  `mobile_tokens`, or the Invar pin), every look is held once, on your machine (some two minutes; the gates hold those
+  that show each choice's faults): `pionc test packages/mobile_tokens -D THEME_EVERY_LOOK=1 --filter "theme contrast"`.
 - A visible change comes with its 3x pictures from `packages/mobile_shots`, before and after, same size and data.
 - One component per file in `packages/mobile_ui/src/`, its tests beside it in `<file>_test.pion`, its pictures in `packages/mobile_shots/src/shots_<name>.pion`.
 
