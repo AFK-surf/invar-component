@@ -572,6 +572,38 @@ def test_window_key_gate():
     assert rc == 0, f"expected a modal saying its focus to pass:\n{out}"
 
 
+def test_turned_off_gate():
+    def arch(files):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            tree = base_fixture()
+            tree.update({f"packages/mobile_ui/src/{k}": v for k, v in files.items()})
+            write_tree(root, tree)
+            return run_arch(root)
+
+    dial = 'import "view"\npub fn Dial(p : view::View, disabled~ : () -> Bool = fn() { false }) -> view::View { p }\n'
+    rest = 'import "view"\npub fn slider_hand(p : view::View, disabled~ : () -> Bool) -> Unit { () }\npub fn Tooltip(p : view::View, disabled~ : () -> Bool) -> Unit { () }\n'
+    rc, out = arch({"dial.pion": dial, "rest.pion": rest})
+    assert rc == 1 and "[TURNED_OFF_ROW]" in out and "dial.pion:2: `Dial`" in out, f"expected a control of no row to fail by name:\n{out}"
+    rc, out = arch({"dial.pion": dial, "rest.pion": rest, "turned_off_test.pion": 'test "t" { let _ = "Dial(p)" } // Dial(p)\n'})
+    assert rc == 1 and "`Dial`" in out, f"expected a name in words or a comment to be no row:\n{out}"
+    for item in (dial.replace("fn Dial(", "fn Dial::new(").replace("disabled~ : () -> Bool = fn() { false }", "disabled~ : Bool = false"),
+                 dial.replace("disabled~", "action_disabled~")):
+        rc, out = arch({"dial.pion": item, "rest.pion": rest, "turned_off_test.pion": 'test "t" { () }\n'})
+        assert rc == 1 and "`Dial" in out, f"expected an item's and a part's own `disabled` to fail:\n{out}"
+    for part in ("Dial(p)", "Row(p, end=fn(e) { let _ = Dial(e) }, disabled=off)", "Dial(p, end=fn(e) { let _ = Row(e, disabled=off) })"):
+        rc, out = arch({"dial.pion": dial, "rest.pion": rest, "turned_off_test.pion": f'test "t" {{ let _ = {part} }}\n'})
+        assert rc == 1 and "`Dial`" in out, f"expected {part}, never turned off itself, to be no row:\n{out}"
+    held = 'test "t" { let _ = Dial(p, disabled=off) }\n'
+    rc, out = arch({"dial.pion": dial, "rest.pion": rest, "turned_off_test.pion": held})
+    assert rc == 0, f"expected a control with its row to pass:\n{out}"
+    rc, out = arch({"dial.pion": dial, "turned_off_test.pion": held})
+    assert rc == 1 and "`Tooltip` in `TURNED_OFF_NO_ROW`" in out, f"expected a reason for what is gone to fail:\n{out}"
+    days = dial.replace("disabled~ : () -> Bool = fn() { false }", "is_disabled~ : (Int) -> Bool").replace("pub fn Dial", "pub fn Days")
+    rc, out = arch({"dial.pion": days, "own.pion": dial.replace("pub fn Dial", "fn dial_own")})
+    assert rc == 0, f"expected a day's own question and what is not public to pass:\n{out}"
+
+
 def test_design_ladder_gates():
     red = {
         "TOKEN_LITERAL_SPACING": ("packages/mobile_tokens/src/widget.pion", "pub let widget_gap : Double = 10.0\n"),
@@ -1030,6 +1062,7 @@ def main():
         ("gates.sh compiler non-zero exit with ok=true JSON RED, exit 0 GREEN", test_compiler_nonzero_exit_fails_gate),
         ("window_w()/window_h() overlay whitelist gate RED/GREEN", test_window_size_whitelist_gate),
         ("keys: a component's own on_key RED; on_focused_key, a callback of that name, a whole-window file GREEN", test_window_key_gate),
+        ("turned off: a public control, item or part that can be turned off and has no row RED; its row, a day's own question GREEN", test_turned_off_gate),
         ("design ladders: spacing/glyph/radius literal, ui local measure, round tier, weight literal RED/GREEN", test_design_ladder_gates),
         ("step fade gap: a tray_out_ms delay in mobile_ui RED, way out/comment/string/test GREEN", test_step_fade_gap_gate),
         ("showcase: unreached/self-call/test/comment RED, showcase or component call GREEN, either library, rule = one pass", test_showcase_gate),
