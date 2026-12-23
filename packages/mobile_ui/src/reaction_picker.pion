@@ -121,17 +121,11 @@ pub fn ReactionPickerHost::field(self : ReactionPickerHost) -> ui::Field {
 pub fn reaction_matches(items : Array[ReactionItem], query : String) -> Array[ReactionItem] {
   let q = headless_core::ascii_lower(headless_core::str_trim(query))
   let out : Array[ReactionItem] = []
+  let seen : Map[String, Bool] = Map::new()
   for it in items {
-    if q == "" || headless_core::ascii_lower(it.name).contains(q) {
-      let mut seen = false
-      for o in out {
-        if o.glyph == it.glyph {
-          seen = true
-        }
-      }
-      if !seen {
-        out.push(it)
-      }
+    if (q == "" || headless_core::ascii_lower(it.name).contains(q)) && !seen.contains(it.glyph) {
+      seen.set(it.glyph, true)
+      out.push(it)
     }
   }
   out
@@ -202,33 +196,62 @@ fn reaction_picker_card(
     let side = signals::broadcast_computed(fn(_was : Option[Double]) -> Double { (inside() + mobile_tokens::reaction_gap) / cols().to_double() })
     let cell = fn() { side.get() }
     let pick = fn(it : ReactionItem) { answer(fn() { (host.on_pick.v)(reaction_picker_said(it, signals::untracked(words))) }) }
-    let scroll = ui::scroll_box(card, fn(s : view::View) -> Unit {
-      let _ = s.fills_across(view::Live::Is(true)).padding(view::Live::Is((0.0, 0.0, 0.0, pad)))
-      s.switch_by(fn() { (headless_core::ascii_lower(headless_core::str_trim(host.field.text())), cols()) }, fn(g : view::View, key : (String, Int)) -> Unit {
-        let (q, n) = key
-        let _ = g.fills_across(view::Live::Is(true)).gap(view::Live::Is(mobile_tokens::sp_12))
-        if q == "" {
-          reaction_picker_group(g, fn() { words().frequent }, frequent, words, n, cell, pick)
-          reaction_picker_group(g, fn() { words().emojis }, emojis, words, n, cell, pick)
-        } else {
-          let found = follow_once(fn() {
-            let own = words()
-            let all : Array[ReactionItem] = []
-            for group in [frequent(), emojis()] {
-              for it in group {
-                all.push(reaction_picker_said(it, own))
+    // (the words searched for: nothing, both groups; else one, of those that hold them, or none)
+    let asked = signals::computed(fn(_was : Option[String]) -> String { headless_core::ascii_lower(headless_core::str_trim(host.field.text())) })
+    let groups = follow_once(fn() -> Array[CellGroup[ReactionItem]] {
+      let q = asked.get()
+      if q == "" {
+        return [CellGroup::{ id: "frequent", items: frequent() }, CellGroup::{ id: "emojis", items: emojis() }]
+      }
+      let own = words()
+      let all : Array[ReactionItem] = []
+      for group in [frequent(), emojis()] {
+        for it in group {
+          all.push(reaction_picker_said(it, own))
+        }
+      }
+      let found = reaction_matches(all, q)
+      if found.length() == 0 { [] } else { [CellGroup::{ id: "results", items: found }] }
+    })
+    let caption = fn() { mobile_tokens::TextStyle::Footnote.line() * mobile_tokens::type_scale() + mobile_tokens::reaction_caption_gap }
+    let scroll = card.box(fn(s : view::View) -> Unit {
+      let _ = s.fill()
+      // (none found said where the first caption stands)
+      while_said(s, fn() { if groups().length() == 0 { words().none_found } else { "" } }, fn(n : view::View) -> Unit {
+        let _ = Label(n, text=fn() { words().none_found }, style=mobile_tokens::TextStyle::Subheadline, ink=Ink::Secondary, wrap=true)
+      })
+      let _ = s.box(fn(l : view::View) -> Unit {
+        let _ = l.fill()
+        let _ = cell_rows(
+          l,
+          groups~,
+          key=fn(it) { it.glyph },
+          same=fn(a, b) { physical_equal(a, b) },
+          lay=CellLay::{
+            cols,
+            row_h: cell,
+            gap: 0.0,
+            head_h: Some(fn(g) { caption() + (if g > 0 { mobile_tokens::sp_12 } else { 0.0 }) }),
+            foot_h: fn() { pad },
+          },
+          head=fn(h, whose) {
+            let title = fn() {
+              let own = words()
+              match whose() {
+                "frequent" => own.frequent
+                "emojis" => own.emojis
+                _ => own.results
               }
             }
-            reaction_matches(all, q)
-          })
-          g.pick(fn() { found().length() == 0 }, at_once=true, contents=true, fn(g : view::View, none : Bool) -> Unit {
-            if none {
-              let _ = Label(g, text=fn() { words().none_found }, style=mobile_tokens::TextStyle::Subheadline, ink=Ink::Secondary, wrap=true)
-            } else {
-              reaction_picker_group(g, fn() { words().results }, found, words, n, cell, pick)
-            }
-          })
-        }
+            let _ = h.padding(view::Live::By(fn() { (0.0, if whose() == "emojis" { mobile_tokens::sp_12 } else { 0.0 }, 0.0, 0.0) }))
+            let _ = Label(h, text=title, style=mobile_tokens::TextStyle::Footnote, weight=mobile_tokens::w_medium, ink=Ink::Secondary, lines=Lines::One)
+            .margin(view::Live::Is((0.0, 0.0, 0.0, mobile_tokens::reaction_caption_gap)))
+            .says(view::Live::By(fn() { Some(view::said(view::Role::Heading, label=title())) }))
+          },
+          foot=fn(f) { let _ = f.padding(view::Live::Is((0.0, 0.0, 0.0, pad))) },
+          line=fn(row) { let _ = row.row(view::Live::Is(true)) },
+          cell=fn(row, here) { reaction_picker_tile(row, here, words, cell, pick) },
+        )
       })
     })
     // (in a window short of it, as tall as is left under the field)
@@ -236,45 +259,37 @@ fn reaction_picker_card(
     .fills_across(view::Live::Is(true))
     .shrink(view::Live::Is(1.0))
     .height(view::Live::By(fn() {
-      let caption = mobile_tokens::TextStyle::Footnote.line() * mobile_tokens::type_scale() + mobile_tokens::reaction_caption_gap
-      Some(caption + mobile_tokens::reaction_rows_shown * cell() + pad)
+      Some(caption() + mobile_tokens::reaction_rows_shown * cell() + pad)
     }))
   })
 }
 
-///| One group of `items` in `g` under its caption `title`, `n` to a row, each cell `cell` points square (its tile the
-///| cell less `reaction_gap`); `pick` told the one pressed.
-fn reaction_picker_group(
-  g : view::View,
-  title : () -> String,
-  items : () -> Array[ReactionItem],
+///| One tile in `row`, `cell` points square less `reaction_gap`: the reaction `here` says, `pick` told it as it is pressed.
+fn reaction_picker_tile(
+  row : view::View,
+  here : CellHere[ReactionItem],
   words : () -> ReactionPickerWords,
-  n : Int,
   cell : () -> Double,
   pick : (ReactionItem) -> Unit,
-) -> Unit {
-  let _ = g.box(fn(grp : view::View) -> Unit {
-    let _ = grp.fills_across(view::Live::Is(true))
-    said_group(grp, title)
-    let _ = Label(grp, text=title, style=mobile_tokens::TextStyle::Footnote, weight=mobile_tokens::w_medium, ink=Ink::Secondary, lines=Lines::One).margin(view::Live::Is((0.0, 0.0, 0.0, mobile_tokens::reaction_caption_gap)))
-    let rows = fn() { follow_in_rows(items(), n) }
-    follow(grp, rows, fn(i : Int, _r : Array[ReactionItem]) -> String { i.to_string() }, fn(slot, here, _at) {
-      let _ = slot.box(fn(row : view::View) -> Unit {
-        let _ = row.row(view::Live::Is(true)).margin(view::Live::Is((0.0, 0.0, -mobile_tokens::reaction_gap, 0.0)))
-        follow(row, here, fn(_i : Int, it : ReactionItem) -> String { it.glyph }, fn(row, item, _at) {
-          let glyph = signals::untracked(item).glyph
-          let _ = row.box(fn(c : view::View) -> Unit {
-            let _ = c.shrink(view::Live::Is(0.0)).width(view::Live::By(fn() { Some(cell()) })).height(view::Live::By(fn() { Some(cell()) }))
-            let _ = Pressable(c, label=fn() { reaction_picker_said(item(), words()).name }, on_press=fn() { pick(signals::untracked(item)) }, haptic=Haptic::Select, children=fn(face : view::View) -> Unit {
-              let _ = face.width(view::Live::By(fn() { Some(cell() - mobile_tokens::reaction_gap) })).height(view::Live::By(fn() { Some(cell() - mobile_tokens::reaction_gap) }))
-              let _ = Surface(face, kind=SurfaceKind::Well, radius=SurfaceRadius::R(mobile_tokens::reaction_tile_r), children=fn(t : view::View) -> Unit {
-                let _ = t.fill().center()
-                let _ = Label(t, text=fn() { glyph }, style=mobile_tokens::TextStyle::Title2, lines=Lines::Clip)
-              })
-            })
-          })
-        })
+) -> view::View {
+  let target = signals::ref_new(row)
+  let tile = fn() { Some(cell() - mobile_tokens::reaction_gap) }
+  let _ = row.box(fn(c : view::View) -> Unit {
+    let _ = c.shrink(view::Live::Is(0.0)).width(view::Live::By(fn() { Some(cell()) })).height(view::Live::By(fn() { Some(cell()) }))
+    target.v = Pressable(c, label=fn() { reaction_picker_said((here.item)(), words()).name }, description=fn() { (words_here(c).branches.place)((here.nth)(), (here.all)()) }, on_press=fn() {
+      if (here.lets)() {
+        pick(signals::untracked(here.item))
+      }
+    }, haptic=Haptic::Select, children=fn(face : view::View) -> Unit {
+      let _ = face.width(view::Live::By(tile)).height(view::Live::By(tile))
+      let _ = Surface(face, kind=SurfaceKind::Well, radius=SurfaceRadius::R(mobile_tokens::reaction_tile_r), children=fn(t : view::View) -> Unit {
+        // (in a box said in points: another reaction lays nothing out)
+        let _ = t.fill().center()
+        let _ = Label(t, text=fn() { (here.item)().glyph }, style=mobile_tokens::TextStyle::Title2, lines=Lines::Clip, centered=true)
+        .width(view::Live::By(tile))
+        .height(view::Live::By(fn() { Some(mobile_tokens::style_line_of(t, mobile_tokens::TextStyle::Title2)) }))
       })
     })
   })
+  target.v
 }

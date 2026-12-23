@@ -1,0 +1,525 @@
+///| Many cells all one size (a picker's reactions, a grid of photographs), so many to a row, in one vertical scroll that
+///| makes only the rows in sight and a few round them (`cell_rows`, over `View::scrolls_reused`): a thousand cells cost as
+///| a screenful does. They stand in groups, one under another, each under its head where it has one.
+///|
+///| A row that leaves is taken again for one that comes in, and its cells show the new row's items. What is held, focused
+///| or pressed is an item, by its own key, never a place: items put in or taken out over those in sight move the rows as
+///| little as can be, the focus goes on with its item, and a press let go over another item than it began on is nobody's.
+///| The cells are one stop of Tab, the arrows go from one to the next, Home and End to the first and the last, seen or
+///| not; the row of the one the keys are on, and of the one under the finger, is kept made however far it is scrolled.
+
+import "signals"
+import "ui"
+import "view"
+
+///| A group of cells: `id` its own (no other's), its items in order.
+struct CellGroup[T] {
+  id : String
+  items : Array[T]
+}
+
+///| An item as the keys are on it: its group, its place in it, and its own key.
+#derive(Eq)
+struct CellOn {
+  group : String
+  at : Int
+  key : String
+}
+
+///| What the scroll holds: the groups' items by their keys, so many to a row; each row's number and each head's (a
+///| head's even, a row's odd: one a row keeps as its group's items change), all of them in order (`rows`), and which
+///| group's and which of its rows each is (`of`; `-1` its head).
+struct CellTable[T] {
+  ids : Array[String]
+  groups : Array[Array[Followed[T]]]
+  cols : Int
+  heads : Array[Int]
+  lines : Array[Array[Int]]
+  rows : Array[Int]
+  of : Map[Int, (Int, Int)]
+  next : Int
+}
+
+///| One cell of a row: the node it is of the row's (`node`), its item, how many its group has.
+struct CellShown[T] {
+  node : Int
+  group : String
+  one : Followed[T]
+  all : Int
+}
+
+///|
+impl[T] Eq for CellShown[T] {
+  fn equal(a : CellShown[T], b : CellShown[T]) -> Bool {
+    a.node == b.node && a.all == b.all && a.group == b.group && a.one == b.one
+  }
+}
+
+///| What a cell is made with, all of it followed: its item, which of its group's it is (from `1`) and of how many;
+///| `lets`: whether a press is this item's own (asked as it is pressed).
+struct CellHere[T] {
+  item : () -> T
+  nth : () -> Int
+  all : () -> Int
+  lets : () -> Bool
+}
+
+///| How a scroll of cells is laid: `cols` to a row, each row `row_h` tall, `gap` between one and the next, a group's head
+///| about as tall as `head_h` says (till it is made; asked with its place among the groups; none said: no heads), `foot_h`
+///| under the last.
+struct CellLay {
+  cols : () -> Int
+  row_h : () -> Double
+  gap : Double
+  head_h : Option[(Int) -> Double]
+  foot_h : () -> Double
+}
+
+///| A scroll of cells, made (`cell_rows`), in `view`: `place` where its list has its rows.
+struct CellRows[T] {
+  view : view::View
+  scroll : view::Scroll
+  place : view::ListPlace[Int]
+  lay : CellLay
+  table : signals::Computed[CellTable[T]]
+}
+
+///| How far down what is scrolled the row `row` of the list starts, as the list counts it now (`None`: not there).
+fn CellRows::top[T](self : CellRows[T], row : Int) -> Option[Double] {
+  let rows = self.table.get().rows
+  if rows.length() > 0 { self.place.span_between(rows[0], row) } else { None }
+}
+
+///| Where in `items` the one of `key` is (`-1`: nowhere).
+fn cell_index[T](items : Array[Followed[T]], key : String) -> Int {
+  for i, one in items {
+    if one.key == key {
+      return i
+    }
+  }
+  -1
+}
+
+///| `groups` set in rows of `cols`: what was a row of a group is one still, those at the end come and go; but in the
+///| group and at the row in sight (`seen`), where its items moved past one another by rows (some put in or taken out over
+///| them), the rows are the ones that hold them now, or nearly, so the list keeps those in sight where they are.
+fn cell_table[T](
+  was : Option[CellTable[T]],
+  seen : Option[(Int, Int)],
+  groups : Array[CellGroup[T]],
+  cols : Int,
+  key : (T) -> String,
+  same : (T, T) -> Bool,
+  headed : Bool,
+) -> CellTable[T] {
+  let mut next = match was { Some(w) => w.next; None => 0 }
+  let fresh = fn(odd : Int) -> Int {
+    next = next + 1
+    next * 2 + odd
+  }
+  let ids : Array[String] = []
+  let all : Array[Array[Followed[T]]] = []
+  let heads : Array[Int] = []
+  let lines : Array[Array[Int]] = []
+  let rows : Array[Int] = []
+  let of : Map[Int, (Int, Int)] = Map::new()
+  for g, group in groups {
+    let items = follow_keyed(group.items, fn(_i : Int, it : T) -> String { "\{group.id}\u{0}\{key(it)}" }, same)
+    let mut head = -1
+    let mut old : Array[Int] = []
+    let mut by = 0
+    if was is Some(w) {
+      for k, id in w.ids {
+        if id == group.id {
+          head = w.heads[k]
+          old = w.lines[k]
+          if seen is Some((sg, line)) && sg == k {
+            by = cell_rows_moved(w.groups[k], w.cols, line, items, cols)
+          }
+        }
+      }
+    }
+    if head < 0 {
+      head = fresh(0)
+    }
+    if headed {
+      rows.push(head)
+      of.set(head, (g, -1))
+    }
+    let mine : Array[Int] = []
+    for i in 0..<(items.length() + cols - 1) / cols {
+      let id = if i >= by && i - by < old.length() { old[i - by] } else { fresh(1) }
+      mine.push(id)
+      rows.push(id)
+      of.set(id, (g, i))
+    }
+    ids.push(group.id)
+    all.push(items)
+    heads.push(head)
+    lines.push(mine)
+  }
+  CellTable::{ ids, groups: all, cols, heads, lines, rows, of, next }
+}
+
+///| How many rows down the items of row `line` of `was` are in `now` (up: under `0`), to the nearest whole row: as most
+///| of them went (the middle of them; of two in the middle the one that went less), so one carried off alone takes no
+///| other with it.
+fn cell_rows_moved[T](was : Array[Followed[T]], was_cols : Int, line : Int, now : Array[Followed[T]], cols : Int) -> Int {
+  let went : Array[Double] = []
+  for i = line * was_cols; i < was.length() && i < (line + 1) * was_cols; i = i + 1 {
+    let j = cell_index(now, was[i].key)
+    if j >= 0 {
+      let by = j.to_double() / cols.to_double() - i.to_double() / was_cols.to_double()
+      let mut at = went.length()
+      while at > 0 && went[at - 1] > by {
+        at = at - 1
+      }
+      went.insert(at, by)
+    }
+  }
+  guard went.length() > 0 else { return 0 }
+  let (a, b) = (went[(went.length() - 1) / 2], went[went.length() / 2])
+  // (half a row as far either way: what is put in and taken out again is where it was)
+  let by = if a.abs() < b.abs() { a } else { b }
+  (if by < 0.0 { by - 0.5 } else { by + 0.5 }).to_int()
+}
+
+///| The cells row `row` of `t` shows, in order, each on the node its item had in this row before (`was`), else on one an
+///| item now gone had, else on another. A row that is none any more shows what it did till it is let go.
+fn cells_shown[T](t : CellTable[T], row : Int, was : Option[Array[CellShown[T]]]) -> Array[CellShown[T]] {
+  let was = was.unwrap_or([])
+  guard t.of.get(row) is Some((g, line)) else { return was }
+  let items = t.groups[g]
+  let from = line * t.cols
+  let upto = if from + t.cols < items.length() { from + t.cols } else { items.length() }
+  let had : Map[String, Int] = Map::new()
+  for c in was {
+    had.set(c.one.key, c.node)
+  }
+  let taken : Array[Bool] = Array::make(t.cols, false)
+  for i = from; i < upto; i = i + 1 {
+    if had.get(items[i].key) is Some(n) && n < t.cols {
+      taken[n] = true
+    }
+  }
+  let mut free = 0
+  let out : Array[CellShown[T]] = []
+  for i = from; i < upto; i = i + 1 {
+    let node = match had.get(items[i].key) {
+      Some(n) if n < t.cols => n
+      _ => {
+        while taken[free] {
+          free = free + 1
+        }
+        taken[free] = true
+        free
+      }
+    }
+    out.push(CellShown::{ node, group: t.ids[g], one: items[i], all: items.length() })
+  }
+  out
+}
+
+///| Where the keys are once what they were on (`on`) is as `t` has it: on it where it still is, else on what came to its
+///| place in its group, else on the first there is.
+fn cell_on[T](t : CellTable[T], on : Option[CellOn]) -> Option[CellOn] {
+  if on is Some(o) {
+    for g, id in t.ids {
+      let items = t.groups[g]
+      if id == o.group && items.length() > 0 {
+        let i = if o.at < items.length() && items[o.at].key == o.key { o.at } else { cell_index(items, o.key) }
+        let i = if i >= 0 { i } else if o.at < items.length() { o.at } else { items.length() - 1 }
+        return Some(CellOn::{ group: id, at: i, key: items[i].key })
+      }
+    }
+  }
+  cell_end(t, false)
+}
+
+///| The first cell there is, or the `last`.
+fn cell_end[T](t : CellTable[T], last : Bool) -> Option[CellOn] {
+  let n = t.ids.length()
+  for k in 0..<n {
+    let g = if last { n - 1 - k } else { k }
+    let items = t.groups[g]
+    if items.length() > 0 {
+      let i = if last { items.length() - 1 } else { 0 }
+      return Some(CellOn::{ group: t.ids[g], at: i, key: items[i].key })
+    }
+  }
+  None
+}
+
+///| The cell key `code` takes the keys to from `on`: ← → the one before and after, over the groups' ends; ↑ ↓ the one
+///| over and under it, the last of a row too short; Home and End the first and the last. `None`: no such key; `on` where
+///| there is none that way.
+fn cell_step[T](t : CellTable[T], on : CellOn, code : Int) -> Option[CellOn] {
+  if code == ui::key_code_home || code == ui::key_code_end {
+    return cell_end(t, code == ui::key_code_end)
+  }
+  let along = if code == ui::key_code_left { -1 } else if code == ui::key_code_right { 1 } else { 0 }
+  let down = if code == ui::key_code_up { -1 } else if code == ui::key_code_down { 1 } else { 0 }
+  if along == 0 && down == 0 {
+    return None
+  }
+  let mut g = 0
+  while g < t.ids.length() && t.ids[g] != on.group {
+    g = g + 1
+  }
+  guard g < t.ids.length() else { return Some(on) }
+  let n = t.groups[g].length()
+  let col = on.at % t.cols
+  let line = on.at / t.cols + down
+  if line >= 0 && line < t.lines[g].length() {
+    // (the last of a row too short to have one under it)
+    let to = if down == 0 { on.at + along } else if line * t.cols + col < n { line * t.cols + col } else { n - 1 }
+    if to >= 0 && to < n {
+      return Some(CellOn::{ group: on.group, at: to, key: t.groups[g][to].key })
+    }
+  }
+  // (past the group's end: into the next that holds any)
+  let by = along + down
+  let mut k = g + by
+  while k >= 0 && k < t.ids.length() {
+    let m = t.groups[k].length()
+    if m > 0 {
+      let first = if down < 0 { (t.lines[k].length() - 1) * t.cols + col } else if down > 0 { col } else if by < 0 { m - 1 } else { 0 }
+      let i = if first < m { first } else { m - 1 }
+      return Some(CellOn::{ group: t.ids[k], at: i, key: t.groups[k][i].key })
+    }
+    k = k + by
+  }
+  Some(on)
+}
+
+///| `v` made a scroll of cells: `groups` (followed), an item known by `key` of it in its group and shown alike where
+///| `same`, laid as `lay` says. `head` makes a group's head in its row, told whose it is (its `id`, followed); `foot` what
+///| is under the last row; `line` lays a row out; `cell` makes a cell in one, given what it shows, and gives back what of
+///| it is pressed (its press asks `CellHere::lets` first). A cell's node shows one item, then another: all it draws
+///| follows its item. `bar`: whether it has a scroll bar.
+fn cell_rows[T](
+  v : view::View,
+  groups~ : () -> Array[CellGroup[T]],
+  key~ : (T) -> String,
+  same~ : (T, T) -> Bool,
+  lay~ : CellLay,
+  head~ : (view::View, () -> String) -> Unit = fn(_v, _id) { () },
+  foot~ : (view::View) -> Unit,
+  line~ : (view::View) -> Unit,
+  cell~ : (view::View, CellHere[T]) -> view::View,
+  bar~ : Bool = true,
+) -> CellRows[T] {
+  let scroll = view::Scroll::new()
+  let place : view::ListPlace[Int] = view::ListPlace::new()
+  let table = signals::computed_ref(fn(was : Option[CellTable[T]]) -> CellTable[T] {
+    let groups = groups()
+    let cols = (lay.cols)()
+    // (at its very top it stays there, and shows what is put in over the first)
+    let seen = signals::untracked(fn() {
+      match was {
+        Some(w) if scroll.drawn_now() > 0.5 && place.sight_live() is Some(s) => {
+          match w.of.get(s.first) {
+            Some((g, line)) => Some((g, if line < 0 { 0 } else { line }))
+            None => None
+          }
+        }
+        _ => None
+      }
+    })
+    cell_table(was, seen, groups, cols, key, same, lay.head_h is Some(_))
+  })
+  // (each row in sight looks whether it is another now, and tells its cells only then: as many as the window is tall)
+  table.set_broadcast(true)
+  let rows = CellRows::{ view: v, scroll, place, lay, table }
+  let hand : FollowHand[String] = follow_hand(v)
+  // (what the finger went down on, while it is down: `follow_hand` has seen it go down first)
+  let held : signals::Signal[Option[String]] = signals::signal(None)
+  v.reacts(fn() { v.window_held() }, at_start=false, fn(down : Bool) { held.set(if down { hand.held.v } else { None }) })
+  let last : signals::Signal[Option[CellOn]] = signals::signal(None)
+  let on = signals::computed(fn(_was : Option[Option[CellOn]]) -> Option[CellOn] { cell_on(table.get(), last.get()) })
+  on.set_broadcast(true)
+  let row_of = fn(o : CellOn) -> Option[Int] {
+    let t = table.get()
+    for g, id in t.ids {
+      if id == o.group {
+        let line = o.at / t.cols
+        return if line < t.lines[g].length() { Some(t.lines[g][line]) } else { None }
+      }
+    }
+    None
+  }
+  let kept = fn() -> Array[Int] {
+    let out : Array[Int] = []
+    if on.get() is Some(o) && row_of(o) is Some(r) {
+      out.push(r)
+    }
+    if held.get() is Some(k) {
+      let t = table.get()
+      for g, items in t.groups {
+        let i = cell_index(items, k)
+        if i >= 0 && !out.contains(t.lines[g][i / t.cols]) {
+          out.push(t.lines[g][i / t.cols])
+        }
+      }
+    }
+    out
+  }
+  // (the keys put on the cell they are said to be on, once it is made; a cell the finger gave them stays where it is)
+  let had = signals::ref_new(false)
+  let ringed = signals::ref_new(true)
+  let takes = fn(ring : Bool) {
+    signals::after_flush(fn() {
+      guard v.alive() && on.untracked() is Some(o) else { return }
+      for r in hand.rows {
+        if (r.1)() == Some(o.key) {
+          if !signals::untracked(fn() { r.0.focused() && (r.0.focus_shown() || !ring) }) {
+            let _ = r.0.ask_focus(visible=ring)
+          }
+          break
+        }
+      }
+    })
+  }
+  v.reacts(fn() { v.focus_within() }, at_start=false, fn(now : Bool) { signals::after_flush(fn() { had.v = now }) })
+  // (another now, or in another row, or another place in its own: so many to a row)
+  let where_on = fn() {
+    let o = on.get()
+    let r = match o { Some(o) => row_of(o); None => None }
+    (o, r, table.get().cols)
+  }
+  v.reacts(where_on, at_start=false, fn(now : (Option[CellOn], Option[Int], Int)) {
+    if had.v && last.untracked() is Some(_) {
+      last.set(now.0)
+      takes(ringed.v)
+    }
+  })
+  let _ = v.on_focused_key(fn(k : view::Key) -> Bool {
+    guard k.mods == 0 && on.untracked() is Some(o) && cell_step(table.untracked(), o, k.code) is Some(to) else { return false }
+    // (a key shows where it is, though a finger put it there and though there is none that way)
+    ringed.v = true
+    last.set(Some(to))
+    rows.brings(to)
+    if to.key == o.key {
+      takes(true)
+    }
+    true
+  })
+  // (rows not made yet are counted again as they come to be another height: the scroll narrower, larger words)
+  let tall = signals::computed(fn(was : Option[(Int, Double, Double)]) -> (Int, Double, Double) {
+    let row = (lay.row_h)()
+    let head = match lay.head_h { Some(h) => h(0); None => 0.0 }
+    match was {
+      Some((n, r, h)) => if r == row && h == head { (n, r, h) } else { (n + 1, row, head) }
+      None => (0, row, head)
+    }
+  })
+  let _ = v.scrolls_reused(
+    scroll,
+    fn() { table.get().rows },
+    fn(r : view::View, row : () -> Int) -> Unit {
+      if signals::untracked(row) % 2 == 0 {
+        let whose = signals::computed(fn(was : Option[String]) -> String {
+          let t = table.get()
+          match t.of.get(row()) {
+            Some((g, _)) => t.ids[g]
+            None => was.unwrap_or("")
+          }
+        })
+        let _ = r.shrink(view::Live::Is(0.0))
+        head(r, fn() { whose.get() })
+      } else {
+        let shown = signals::computed(fn(was : Option[Array[CellShown[T]]]) -> Array[CellShown[T]] { cells_shown(table.get(), row(), was) })
+        // (the key the keys are on, if it is in this row: a turn of it told to the cells of two rows, not to every one)
+        let here = signals::computed(fn(_was : Option[String]) -> String {
+          if on.get() is Some(o) {
+            for c in shown.get() {
+              if c.one.key == o.key {
+                return o.key
+              }
+            }
+          }
+          ""
+        })
+        let _ = r.height(view::Live::By(fn() { Some((lay.row_h)()) })).shrink(view::Live::Is(0.0))
+        line(r)
+        r.each(fn() { shown.get() }, fn(c : CellShown[T]) -> Int { c.node }, at_once=true, contents=true, fn(slot : view::View, c : signals::Signal[CellShown[T]]) -> Unit {
+          let of = fn() { c.get().one.key }
+          let made = signals::ref_new(slot)
+          let target = cell(slot, CellHere::{
+            item: fn() { c.get().one.item },
+            nth: fn() { c.get().one.at + 1 },
+            all: fn() { c.get().all },
+            lets: fn() { hand.lets(made.v, fn() { Some(of()) }) },
+          })
+          made.v = target
+          hand.row(target, fn() { Some(of()) })
+          let _ = target.tab_stop(view::Live::By(fn() { here.get() == of() }))
+          target.reacts(fn() { target.focused() }, at_start=false, fn(now : Bool) {
+            if now {
+              let c = c.untracked()
+              let o = CellOn::{ group: c.group, at: c.one.at, key: c.one.key }
+              last.set(Some(o))
+              ringed.v = target.focus_shown()
+              if ringed.v {
+                rows.brings(o)
+              }
+            }
+          })
+        })
+      }
+    },
+    shape=fn(k : Int) -> Int { k % 2 },
+    est_of=fn(k : Int) -> Option[Double] {
+      match (table.get().of.get(k), lay.head_h) {
+        (Some((g, -1)), Some(h)) => Some(h(g))
+        _ => Some((lay.row_h)())
+      }
+    },
+    gap=lay.gap,
+    heights_version=fn() { tall.get().0 },
+    at_once=true,
+    slop=ui::touch_slop(),
+    bar?=if bar { Some(ui::tree_scroll_bar()) } else { None },
+    foot~,
+    keep_alive=kept,
+    place~,
+  )
+  rows
+}
+
+///| Scrolled as little as brings the cell `o` into sight, its group's head with its first row, over the foot.
+fn CellRows::brings[T](self : CellRows[T], o : CellOn) -> Unit {
+  signals::untracked(fn() {
+    let t = self.table.get()
+    for g, id in t.ids {
+      if id == o.group && self.view.laid_size_told() is Some((_, tall)) {
+        let line = o.at / t.cols
+        guard self.top(t.lines[g][line]) is Some(top) else { return }
+        let from = if line == 0 && self.lay.head_h is Some(_) { self.top(t.heads[g]).unwrap_or(top) } else { top }
+        let foot = top + (self.lay.row_h)() + (self.lay.foot_h)()
+        if across_into_sight(from, foot, self.scroll.drawn_now(), tall, self.scroll.most(), 0.0) is Some(to) {
+          self.scroll.put(to)
+        }
+      }
+    }
+  })
+}
+
+///| Where in the window the cell of `key` in `group` stands, made or not, in or out of sight: its left, its top, and its
+///| width and height, all cells as wide, `across` between one and the next (asked now; `None`: there is no such item).
+fn CellRows::stands[T](self : CellRows[T], group : String, key : String, across~ : Double) -> Option[(Double, Double, Double, Double)] {
+  signals::untracked(fn() {
+    let t = self.table.get()
+    let (x, y, w, _) = self.view.placed_window_now()
+    for g, id in t.ids {
+      let i = if id == group { cell_index(t.groups[g], "\{group}\u{0}\{key}") } else { -1 }
+      if i >= 0 {
+        let wide = (w - across * (t.cols - 1).to_double()) / t.cols.to_double()
+        let left = x + (i % t.cols).to_double() * (wide + across)
+        guard self.top(t.lines[g][i / t.cols]) is Some(top) else { return None }
+        return Some((left, y + top - self.scroll.drawn_now(), wide, (self.lay.row_h)()))
+      }
+    }
+    None
+  })
+}
