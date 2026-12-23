@@ -142,12 +142,12 @@ gate() {
     fi
   done
   local reach=off
-  if [ "$1" = test ] && [ "$only_pkg" = 0 ] && [ -n "${REACH_PREFIX:-}" ]; then
+  if [ "$1" = test ] && [ "$only_pkg" = 0 ] && [ -n "${REACH_PREFIX:-}" ] && [ -n "${RUNNER_TEMP:-}" ]; then
     local base
     base="$(python3 -B scripts/ci_reach.py)"
     set -- "$@" --affected-from "${base:-$tmpdir/missing}"
     reach=read
-    if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ] && [ "$scope" = all ]; then
+    if [ "${GITHUB_EVENT_NAME:-}" = push ] && [ "${GITHUB_REF:-}" = refs/heads/main ] && [ "$scope" = all ]; then
       reach=write
       set -- "$@" --write-reach "$RUNNER_TEMP/pion-reach-next.json"
     fi
@@ -487,8 +487,13 @@ fi
 # Build the same objects and reach sidecars before the cache save. This dry run's
 # snapshot is unverified and dies with the temporary directory.
 if [ "$ci_phase" = --ci-prepare ]; then
-  "$compiler" test -D "INVAR_LOOKS_EVERY=$looks_every" --no-run --write-reach "$tmpdir/dry.json"
-  exit 0
+  started="$(date +%s)"
+  set -- test -D "INVAR_LOOKS_EVERY=$looks_every" --no-run --write-reach "$tmpdir/dry.json"
+  echo "+ pionc $*"
+  rc=0
+  "$compiler" "$@" || rc=$?
+  echo "[gates] test build: $(( $(date +%s) - started ))s"
+  exit "$rc"
 fi
 
 # --- Batch 3: workspace unit tests (scoped) ---

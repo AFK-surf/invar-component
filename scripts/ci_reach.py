@@ -64,4 +64,4 @@ def publish(root, result):
 
 
 if __name__ == "__main__":
-    print(baseline(Path(os.environ["RUNNER_TEMP"]), os.environ["REACH_PREFIX"], os.environ["REACH_KEY"]))
+    print(baseline(Path(os.environ["RUNNER_TEMP"]), os.environ["REACH_PREFIX"], os.environ.get("REACH_KEY", "")))
