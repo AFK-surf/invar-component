@@ -12,17 +12,18 @@ import "signals"
 fn animated_glyph_cycle(v : view::View,name : String,i : Int,runs : () -> Bool) -> Unit {
   v.reacts(runs,fn(on){
     if !on {ui::cycle_look_clear(v);return}
+    let period=desktop_tokens::icon_period(name)
     match name {
-      "status-updating" | "progress-ring" => ui::cycle_spin(v,desktop_tokens::icon_update_period)
-      "loader" => ui::cycle_look(v,desktop_tokens::icon_load_period,fn(t){ui::look(alpha=desktop_tokens::icon_load_ink(t,i))})
-      "status-watch" if i==0 => ui::cycle_look(v,desktop_tokens::icon_watch_period,fn(t){
+      "status-updating" | "progress-ring" => ui::cycle_spin(v,period)
+      "loader" => ui::cycle_look(v,period,fn(t){ui::look(alpha=desktop_tokens::icon_load_ink(t,i))})
+      "status-watch" if i==0 => ui::cycle_look(v,period,fn(t){
         let (scale,alpha)=desktop_tokens::icon_radar(t)
         ui::look(scale~,alpha~)
       })
-      "status-busy" if i==1 => ui::cycle_look(v,desktop_tokens::icon_busy_period,fn(t){
+      "status-busy" if i==1 => ui::cycle_look(v,period,fn(t){
         ui::look(rot=t*desktop_tokens::icon_quarter*8.0,ox=desktop_tokens::icon_busy_hinge,oy=0.5)
       })
-      "status-waiting" if i==0 => ui::cycle_turn(v,desktop_tokens::icon_wait_period,desktop_tokens::icon_wait_turn)
+      "status-waiting" if i==0 => ui::cycle_turn(v,period,desktop_tokens::icon_wait_turn)
       _ => ()
     }
   })
@@ -253,6 +254,22 @@ fn animated_glyph_scene(tracks : Array[desktop_tokens::IconTrack],read : (Int,Bo
   }
 }
 
+///| `shapes` `by` times as large, their lines as much wider.
+fn animated_glyph_enlarged(shapes : Array[paint::Shape],by : Double) -> Array[paint::Shape] {
+  if by==1.0 {return shapes}
+  let out : Array[paint::Shape]=[]
+  for sh in shapes {
+    let lines : Array[(Array[Double],Bool)]=[]
+    for line in sh.outlines {
+      let pts : Array[Double]=[]
+      for x in line.0 {pts.push(x*by)}
+      lines.push((pts,line.1))
+    }
+    out.push(paint::Shape::{..sh,outlines: lines,width: sh.width*by})
+  }
+  out
+}
+
 ///| A glyph that has an act of its own, or another state to turn into. Told nothing, it is as still as `Glyph`: in an
 ///| interface a glyph acts when what it stands for happens, never because a pointer passes.
 ///| `act`: its act is played as this comes on, once and to its end. `done`: each time this number has gone up instead, for
@@ -260,7 +277,8 @@ fn animated_glyph_scene(tracks : Array[desktop_tokens::IconTrack],read : (Int,Bo
 ///| a row, a tab or a button, where it takes no longer than the mark that goes with it, and is home at once when
 ///| something else is chosen. `place`: it stands for a place, and acts as that is chosen only if what it draws turns or
 ///| opens (`icon_acts_in_place`). `active`: its other state (a struck bell, a solid star, a tick after a copy).
-///| A mark that comes where work ended is `WorkMark`'s.
+///| A mark that comes where work ended is `WorkMark`'s. `enlarged`: seen so many times as large as it is drawn, its line
+///| with it: an icon looked at closely, not one of that size, whose line would be a finer one.
 #render_thread
 pub fn AnimatedGlyph(
   parent : view::View,
@@ -280,17 +298,19 @@ pub fn AnimatedGlyph(
   progress? : () -> Double,
   style? : desktop_tokens::IconStyle,
   optical~ : desktop_tokens::Optical=desktop_tokens::Optical::Off,
+  enlarged~ : Double=1.0,
 ) -> view::View {
   let size=if size.is_finite() && size>0.0 { size } else { 0.0 }
+  let box=size*enlarged
   let motion=desktop_tokens::icon_motion(name)
   let state=desktop_tokens::icon_state(name) || (active is Some(_) && desktop_tokens::icon_toggle(name))
   let bound=active is Some(_) || progress is Some(_)
   let led=act is Some(_) || done is Some(_) || by is Some(_) || hover is Some(_) || press is Some(_)
-  if (motion==desktop_tokens::IconMotion::Still && !state) || (place && !bound && !desktop_tokens::icon_acts_in_place(name)) || (!bound && (state || !led || motion==desktop_tokens::IconMotion::Cycle)) {
+  if enlarged==1.0 && ((motion==desktop_tokens::IconMotion::Still && !state) || (place && !bound && !desktop_tokens::icon_acts_in_place(name)) || (!bound && (state || !led || motion==desktop_tokens::IconMotion::Cycle))) {
     return Glyph(parent,name~,size~,ink~,ink_by?=ink_by,weight~,style?=style,optical~)
   }
   parent.box(fn(g : view::View) {
-    let _=g.fixed(size,size).shrink(view::Live::Is(0.0)).points(view::Live::Is(false))
+    let _=g.fixed(box,box).shrink(view::Live::Is(0.0)).points(view::Live::Is(false))
     if size<=0.0 { return }
     let hot=hover.unwrap_or(fn(){match by {Some(v)=>pressable_hovered(v) || v.focused();None=>false}})
     let down=press.unwrap_or(fn(){match by {Some(v)=>pressable_held(v);None=>false}})
@@ -299,7 +319,7 @@ pub fn AnimatedGlyph(
     let suite=fn(){ match style { Some(st)=>st; None=>desktop_tokens::icon_style(g) } }
     let native=fn(){suite()==desktop_tokens::IconStyle::Invar}
     // (what points along the reading points the other way right to left, its act with it: `glyph_seen`)
-    let seen=fn(shapes : Array[paint::Shape]){glyph_seen(g,name,shapes,size)}
+    let seen=fn(shapes : Array[paint::Shape]){glyph_seen(g,name,animated_glyph_enlarged(shapes,enlarged),box)}
     let target=active.unwrap_or(fn(){false})
     let external=fn(){
       let on=state && match progress { Some(f)=>(f()-1.0).abs()<=0.5; None=>target() }
@@ -368,7 +388,7 @@ pub fn AnimatedGlyph(
     }
     if cycle is Some(at_work) {
       for i in 0..<count {
-        animated_glyph_resident(g,name,i,size,fn(){if native(){read(i,false,shown(),strength_of())}else if i==0{external()}else{[]}},tint,at_work)
+        animated_glyph_resident(g,name,i,box,fn(){animated_glyph_enlarged(if native(){read(i,false,shown(),strength_of())}else if i==0{external()}else{[]},enlarged)},tint,at_work)
       }
       return
     }
