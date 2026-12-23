@@ -219,7 +219,10 @@ bend, drawn once and at rest after) is a subtree's alone, said with `provide_mat
 - Every slider goes through `m_slide.pion`: it answers on the press, not past a slop, a press on its knob moves nothing,
   the knob is carried by the point it was taken at; the arrows a step (or `slider_key_share`), Page Up / Down a tenth,
   Home and End its ends.
-- Anything pressable has a name.
+- Anything pressable has a name, and says all it shows: a screen reader reads a control as one thing, never the words drawn
+  in it. Its name is its title, its second line its `description`, its count or what is chosen in it its `value`, given to
+  `Pressable` (or `pressable_says_more` for a menu's row), never joined into the name; a group's or a menu's own words for
+  it keep them. `desktop_audit::unheard_words` finds what is shown and not said, over the whole catalog.
 - A side is a start or an end (`padding_logical`, `margin_logical`, `over_logical`: top, end, bottom, start), never a left
   or a right (`LOGICAL_SIDES`); what only ever reads left to right (a figure, code, a plot, a clock) says so once, at its
   root (`reads_ltr`). `desktop_mirror_test.pion` holds each demo, what it opens and the states none shows to its mirror.
