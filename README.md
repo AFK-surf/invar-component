@@ -107,6 +107,7 @@ bash scripts/gates.sh --scope desktop          # all static gates + desktop test
 bash scripts/gates.sh --scope mobile           # all static gates + mobile tests + mobile/playground checks
 bash scripts/gates.sh --scope playground       # all static gates + playground checks/snippets and tests
 bash scripts/gates.sh --changed-from origin/main
+bash scripts/release_tests.sh                  # macOS, only before raising Invar or Pion and before a release
 ```
 
 ## License
