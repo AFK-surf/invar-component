@@ -318,8 +318,8 @@ liquid glass.
 |---|---|---|
 | `hair_w` | 0.5 | one device pixel at 2x: a table's row line, a palette's rule; the default edge |
 | `rule_w` | 1 | a rule between groups, a check box's rim, a button group's seam; the `Line` edge |
-| `Theme::edge_w` | 0.5 by default | the look's edge (`EdgeStyle::width`): `None` 0, `Hairline` 0.5 (`hair_w`), `Line` 1 (`rule_w`), `Bold` 2 (`edge_bold_w`): a floating surface's rim, a raised card's, a field's line |
-| `Theme::outline_w()` | 1 by default | a control's outline (a key cap, an outlined button, a joined group): the edge, never under `btn_outline_w` (1) where there is one, none under `EdgeStyle::None` |
+| `Theme::edge_w` | 0.5 by default | the look's edge (`EdgeStyle::width`): `None` 0, `Hairline` 0.5 (`hair_w`), `Line` 1 (`rule_w`), `Bold` 2 (`edge_bold_w`): a floating surface's rim, a raised card's |
+| `Theme::outline_w()` | 1 by default | a control's outline (a key cap, an outlined button, a joined group, a field's line): the edge, never under `btn_outline_w` (1) where there is one, none under `EdgeStyle::None` |
 | `menu_rim_w` | 0.5 | a menu's rim under hairlines (`Theme::menu_rim()`); the look's edge otherwise |
 | `chip_rim_width(th)`, `mark_rim_w(th)` | 0.5 at least | a chip's rim and the rim round a swatch: the look's edge where wider, never none |
 | `focus_w` / `focus_gap` | 2 / 2 | the keyboard focus ring: 2pt wide, 2pt out, concentric, in `Theme::focus`; a gate takes any ring from `focus_w_least` 1.5 that reads Lc 30 on its canvas |
@@ -338,16 +338,16 @@ A field (`a_field.pion`, every text control and field-like trigger), in the defa
 
 | State | Fill | Edge |
 |---|---|---|
-| rest | `field_fill`: white in light; the canvas with white 2.4% over it in dark (`field_fill_dark_lift`) | `hair_w` in `Theme::hair` |
-| pointer over | the same | `hair_w`, the ink at 22% (`field_hover_share`) |
-| keys in it | the same | `hair_w`, the ink at 50% light / 45% dark: a deep grey, not the accent, not a second ring |
-| invalid | the same | `hair_w` in `Theme::danger` |
+| rest | `field_fill`: white in light; the canvas with white 2.4% over it in dark (`field_fill_dark_lift`) | `field_edge_w` (1pt) in `Theme::hair` |
+| pointer over | the same | 1pt, the ink at 22% (`field_hover_share`) |
+| keys in it | the same | 1pt, the ink at 50% light / 45% dark: a deep grey, not the accent, not a second ring |
+| invalid | the same | 1pt in `Theme::danger` |
 | disabled | the whole drawn at `press_off_alpha` 0.5 | |
 
 The edge is drawn inside its box in every state and every look, so nothing grows or jumps as the keys come and go
-(`field_line_w(th)`: the look's edge, 1pt under `Line`, 2pt under `Bold`; in the default look one width through
-every state). Under `EdgeStyle::None` a field is filled with the well's grey instead (`field_fill`), clear at rest,
-its 0.5pt line coming with the pointer and the keys.
+(`field_line_w(th)`: an outlined button's line, `Theme::outline_w`: 1pt, 2pt under `Bold`; in the default look one
+width through every state). Under `EdgeStyle::None` a field is filled with the well's grey instead (`field_fill`), clear at rest,
+its 1pt line coming with the pointer and the keys.
 
 Two choices of the preset turn a field (`with_fields`, §10.2):
 

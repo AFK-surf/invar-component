@@ -112,9 +112,9 @@ The atomic ladders (never a number off them, in any look):
 - Corners 0, 2, 4, 6, 8, 10, 12, 16, 20 and a capsule. In the default style a control is 8, what floats over a
   control (menu, dropdown, popover) 10, a card, a dialog, a sheet 12, a panel 16. Inner = outer − inset (`concentric`).
 - Spacing 0, 2, 4, 6, 8, 10, 12, 16, 20, 24, 32, 40, 48 … 160.
-- In the default look a field is a clean solid box (white in light) with one 0.5pt hairline; with the keys in it the
+- In the default look a field is a clean solid box (white in light) with one 1pt line, as wide as an outlined button's; with the keys in it the
   same line turns a deep grey (the ink at 50%), not the accent and not a second ring; said wrong, the danger red.
-  Under another edge the line is the look's (1pt, 2pt); under none, or where the preset says filled fields, the field
+  Under a bold edge the line is the look's (2pt); under none, or where the preset says filled fields, the field
   is filled with the well's grey; where it says an accent focus, the line turns the focus colour, 1.5pt wide. In
   every look the line is drawn inside the box, so nothing moves as the keys come and go, and rest, focus and error
   are told apart.
