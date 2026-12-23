@@ -123,7 +123,7 @@ No compatibility mode keeps 0.1's motion or look: what 0.2 draws differently, it
   too (it was 24 there); a `ListRow` whose `leading` is a face says so with `lead_centred=true` (else what leads a
   two-line row stays on the first line's middle, as a glyph does).
 - **One inset, never two.** A row in a `DisclosureGroup` stands on the group's own 16 (`row_side_ctx`), its title on
-  the head's line and its end on the chevron's; a `CoverGrid` inside a `PageInset` takes `inset=false`.
+  the head's line and its end on the chevron's; a `CoverGrid` inside a `PageInset` stands in once, by itself.
 - **Overlays brisker, and gone quicker than they come.** A sheet rises on `m_present` 0.25 and goes on
   `m_present_close` 0.20 (`m_present_close_pt` for a way in points); a dialog rises on `m_dialog` 0.23 and goes on
   `m_dialog_close` 0.19; `m_snap` 0.24 (`snap_response`); a menu opens on `m_menu_open` 0.78 / 0.17 and closes on

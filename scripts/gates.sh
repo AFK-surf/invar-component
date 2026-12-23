@@ -288,6 +288,7 @@ task_static_fast() {
   python3 scripts/check_real_components.py
   python3 scripts/check_playground_waits.py
   python3 scripts/check_showcase.py
+  python3 scripts/check_doc_names.py
 }
 
 # On its own: with a cold compiler cache it builds the tokens (seconds), so it runs beside the script gates.
