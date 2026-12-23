@@ -388,8 +388,26 @@ fn m_reshape_sent(
     m_reshape_way(n, 1, dy - by.1, spec, at, pace?=top_v)
   }
   if grows {
+    // (its top gone for the room over what it holds, not that)
+    let top = m_reshape_top(v, ph, lh)
+    if top != 0.0 && !owned { m_reshape_way(n, 3, if listed { dy + top } else { top }, spec, at) }
     if !lined { m_reshape_way(n, 4, pw - lw, spec, at) }
-    if !owned { m_reshape_way(n, 5, ph - lh, spec, at, pace?=tall_v) }
+    if owned {
+      ()
+    } else if top < 0.0 && !listed {
+      // (folding away it gives up what is drawn of the room under it as it sets out, so what stands right under it is
+      // covered by nothing: all of it, or, not all open yet, what is past what it holds, that open by as much of the room
+      // over it as is drawn)
+      n.comes_to(at)
+      let all = desktop_tokens::reshape_foot_room
+      let open = (ph - all) * (1.0 + n.from[3] / top)
+      let past = ph + n.from[5] - open
+      let room = if !n.went[3] || past > all { all } else if past > 0.0 { past } else { 0.0 }
+      let pace = if n.went[3] && room == past { (ph - all) * n.pace[3] / top } else { n.pace[5] }
+      m_reshape_way(n, 5, ph - room - lh, spec, at, pace=tall_v.unwrap_or(pace))
+    } else {
+      m_reshape_way(n, 5, ph - lh, spec, at, pace?=tall_v)
+    }
   }
 }
 
@@ -832,10 +850,21 @@ fn ReshapeStood::moved(self : ReshapeStood, v : view::View) -> Option[(Double, D
   }
 }
 
-///| How far `v`, that stood in the box `was`, stood off the box `now`, by the side it goes by.
+///| Those that fold away to no height, and with it the room over what they hold (`reshape_hides`).
+let m_reshape_folds : Map[NodeKey, Bool] = Map::new()
+
+///| How much more room there is over what `v` holds `now` tall than there was `was` tall: what it holds stands as far under
+///| its top, and goes nowhere for it.
+fn m_reshape_top(v : view::View, was : Double, now : Double) -> Double {
+  if (was == 0.0) == (now == 0.0) || !m_reshape_folds.contains(node_key(v)) { return 0.0 }
+  let r = signals::untracked(fn() { surface_shadow_room(desktop_tokens::theme(v)) })
+  if now == 0.0 { -r } else { r }
+}
+
+///| How far `v`, that stood in the box `was`, stood off the box `now`, by the side it goes by and the top of what it holds.
 fn m_reshape_off(v : view::View, was : (Double, Double, Double, Double), now : (Double, Double, Double, Double)) -> (Double, Double) {
   let from = signals::untracked(fn() { m_reshape_side(v) })
-  (was.0 + from * was.2 - now.0 - from * now.2, was.1 - now.1)
+  (was.0 + from * was.2 - now.0 - from * now.2, was.1 - now.1 - m_reshape_top(v, was.3, now.3))
 }
 
 ///| Where a node the change makes sets out: across, and how wide; its top and its foot in the window, how fast each goes
@@ -1598,21 +1627,27 @@ pub fn reshape_line(
   reshape_follows(v, shown, fn(_was, now) { if now { motion.enter() } else { motion.exit() } })
 }
 
-///| `v` cut at its foot where that is drawn, so what it comes to hold is never over what stands under it and is still on
-///| its way: at its sides and its top a floating lift's room past what it holds, at its foot a low lift's
-///| (`reshape_foot_room`: under any gap things stand apart on a page).
-pub fn reshape_cuts(v : view::View) -> Unit {
+///| `v` cutting what it holds, with room round that for what is drawn past it (a lift, a focus ring), given back by its
+///| margins: at its sides and its top a floating lift's, at its foot a low lift's (`reshape_foot_room`: under any gap things
+///| stand apart on a page). Not `open` (followed), only its sides', and `gap` (followed) of what is over it taken back.
+fn m_reshape_room(v : view::View, open : () -> Bool, gap : () -> Double) -> Unit {
   let room = fn() {
     let r = surface_shadow_room(desktop_tokens::theme(v))
-    (r, r, desktop_tokens::reshape_foot_room, r)
+    if open() { (r, r, desktop_tokens::reshape_foot_room, r) } else { (0.0, r, 0.0, r) }
   }
   let _ = v
   .clips(view::Live::Is(true))
   .margin_logical(view::Live::By(fn() {
     let (top, end, foot, start) = room()
-    (-top, -end, -foot, -start)
+    (-top - gap(), -end, -foot, -start)
   }))
   .padding_logical(view::Live::By(room))
+}
+
+///| `v` cut at its foot where that is drawn, so what it comes to hold is never over what stands under it and is still on
+///| its way, with room round what it holds (`m_reshape_room`).
+pub fn reshape_cuts(v : view::View) -> Unit {
+  m_reshape_room(v, fn() { true }, fn() { 0.0 })
 }
 
 ///| `card` going for what `by` reads turning, whatever turned it (a press, a reply come, work done): a cause of its own,
@@ -1733,14 +1768,18 @@ pub fn Reshape::change(self : Reshape, change : () -> Unit) -> Unit {
 
 ///| `v` shown while `hidden` (followed) says not: hidden, it is laid as tall as nothing, cut there, kept from presses and
 ///| from a screen reader, what it holds laid out all along; `gap` (followed), the gap what holds it puts before it, taken
-///| back while it is hidden, so nothing is left of it in its column, not even its gap. A card reshaped for its cause
-///| draws it coming and going where it goes with the card (`Reshape::rides`).
+///| back while it is hidden, so nothing is left of it in its column, not even its gap. Shown, it leaves room round what it
+///| holds as `reshape_cuts` does, a focus ring there whole: its margins and its padding are said here, never by its holder.
+///| A card reshaped for its cause draws it coming and going where it goes with the card (`Reshape::rides`), what it holds
+///| standing still for that room.
 pub fn reshape_hides(v : view::View, hidden : () -> Bool, gap~ : () -> Double = fn() { 0.0 }) -> view::View {
+  m_reshape_room(v, fn() { !hidden() }, fn() { if hidden() { gap() } else { 0.0 } })
+  let k = node_key(v)
+  m_reshape_folds.set(k, true)
   v
+  .owns(fn() { m_reshape_folds.remove(k) })
   .height(view::Live::By(fn() { if hidden() { Some(0.0) } else { None } }))
-  .margin(view::Live::By(fn() { (0.0, if hidden() { 0.0 - gap() } else { 0.0 }, 0.0, 0.0) }))
   .shrink(view::Live::Is(0.0))
-  .clips(view::Live::Is(true))
   .presses(view::Live::By(fn() { !hidden() }))
   .hides(view::Live::By(hidden))
 }
