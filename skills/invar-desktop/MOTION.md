@@ -36,13 +36,14 @@ Never animate a `width`, a `height`, a `padding` or a `gap`.
 ## 2 Should it move at all
 
 Decide by how often a person does it and whether the keyboard did it. What is done a hundred times a day, or called up
-by a key, is answered on the next frame with no way between, in every feel. (A solid menu opens at once under the
-pointer as well: that part is the library's own at this revision, and no feel turns it.)
+by a key, is answered on the next frame with no way between, in every feel. A menu is both: opened or closed by the
+pointer it has a way, a short one; by a key it has none. One thing asks which (`press_by_now`, `MenuCard`): a component
+never does.
 
 | No animation (whole on the frame it changes) | Source |
 |---|---|
 | `CommandDialog` opening and closing, its scrim with it | `command_at_once = true` |
-| A solid menu opening and closing: `DropdownMenu`, `ContextMenu`, `Menubar`'s menus (and the swap between them), `ProfileMenu` | `m_menu_card.pion` |
+| A solid menu opened or closed by a key; the next menu as the pointer goes along a `Menubar`; a submenu after the one beside it | `m_menu_card.pion`, `m_menu_panel.pion` |
 | `Select`'s option card opening and closing | `select.pion` |
 | The highlight the pointer sweeps and the keys step: a palette's row, a menu's row, a select's option, a list `Item`, a table's row (hover and chosen) | `selection_fill(instant=true)`, `a_menu_mark.pion`, `a_select_face.pion`, `a_table_row.pion` |
 | A check box's tick and a radio's dot ("a state, not a motion") | `a_check_box.pion`, `a_radio_mark.pion` |
@@ -51,12 +52,14 @@ pointer as well: that part is the library's own at this revision, and no feel tu
 | Animated | Tempo |
 |---|---|
 | A hover or press wash, a colour turning, a link's underline, a field's clear button | `Micro` |
+| A solid menu the pointer opens or closes (`DropdownMenu`, `MenuButton`, `ContextMenu`, `EditMenu`, `ProfileMenu`, a `Menubar`'s first) and the first submenu of it | `Micro` (`menu_motion`) |
 | What pops over beside its control: a popover, a tooltip (first of its group), a hover card; a field's error; a chip, an attachment coming or going; a tree row opening; a data table's sort arrow | `Small` |
 | What moves or reshapes inside a bar or a panel: a segmented knob, a tab's mark, an accordion, a sidebar turning into a rail, a composer growing, a message coming in, a dropdown card of a combobox or a date picker | `Medium` |
 | A dialog, a sheet, a drawer | `Large` |
 
-Liquid glass is the one exception to the solid menu rule: where a subtree's material is `LiquidGlass`, a control
-turns into its menu and back (`MenuMorph`).
+What a menu opens out of stays drawn held from the press till the menu starts closing, so it never lets go under the
+hand on the way. Where a subtree's material is `LiquidGlass`, the control itself turns into its menu and back
+(`MenuMorph`).
 
 ## 3 The four tempos
 
@@ -154,7 +157,7 @@ Never from nothing. A thing that comes in grows a touch and fades, its words rea
 
 | From scale | Token | What |
 |---|---|---|
-| 0.96 | `float_from_scale`, `menu_from_scale`, `dropdown_from_scale`, `dialog_from_scale`, `msg_from_scale`, `viewer_from_scale`, `video_float_from` | a popover, a tooltip, a hover card, a dropdown, a dialog, a sent message, the photo viewer, a video's small picture (about its corner) |
+| 0.96 | `float_from_scale`, `menu_come_scale`, `menu_from_scale`, `dropdown_from_scale`, `dialog_from_scale`, `msg_from_scale`, `viewer_from_scale`, `video_float_from` | a popover, a tooltip, a hover card, a menu, a dropdown, a dialog, a sent message, the photo viewer, a video's small picture (about its corner) |
 | 0.94 | `video_window_from` | a video over the whole window |
 | 0.92 | `pop_from_scale`, `media_from_scale` | a field's clear button, a new thumbnail |
 | 0.90 | `badge_from_scale`, `msg_thumb_pop_from` | a badge changing, a thumb chosen |
@@ -392,7 +395,7 @@ every way there at once with no fade, where reduced motion keeps the fades below
 |---|---|
 | Any way said through `go_way` / `way_on` | there at once, or a fade where `reduced_fade_ms` is given |
 | A fade that stays | `m_fade_reduced`: 120 ms on `emil_ease_out` |
-| A popover, a tooltip, a hover card (`FloatWays`) | only fades, in place: no scale, no rise |
+| A popover, a tooltip, a hover card, a menu (`FloatWays`) | only fades, in place: no scale, no rise |
 | A dropdown card | only fades (`dropdown_reduced_fade_ms` 120) |
 | A dialog | only fades, in place (`fade_out_ms` 95) |
 | A sheet | fades in place, no slide |
@@ -494,7 +497,7 @@ test "deployment card: opens and folds on the compositor, turned back mid-way, a
 | `assert_host_driven_motion(t, act~, probe~)` | it moved, not jumped: at least 5 frames, 3 distinct values, 1pt of travel |
 | `assert_lands_near(t, act~, probe~)` | how a spring lands, in least steps |
 
-A change that should be at once (a highlight, a solid menu) is tested the other way round: at most one frame drawn,
+A change that should be at once (a highlight, a menu a key opens) is tested the other way round: at most one frame drawn,
 nothing laid out, then rest.
 
 A motion is tested in the feel it ships in and holds in the others. Give the Tester's window a preset with
