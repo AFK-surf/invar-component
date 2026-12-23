@@ -225,6 +225,15 @@ root at that moment:
   from where it was drawn to its place;
 - what the card holds and said to go with it (`Reshape::rides`) does the same.
 
+All that one change moves in a window is one act: every card it changes says so, and as it is over they set out at one
+moment on one spring, the slowest any of them asked for, taking along what still goes for the act before. So what touches
+at both ends touches on every frame between, whatever tempo each card names and whichever is said first.
+While anything of the act before is not there yet the next goes no slower than it did, so nothing passes its end.
+
+What the change makes, said to go with the card and cutting what it holds (`clips`, `reshape_hides`), sets out in the
+room there is between what stands over it and under it: a row put in opens out of nothing, one in another's place takes
+that place at once. Anything else it makes stands where it is laid out.
+
 Nothing is laid out on a frame of its way, nothing is drawn at rest, a second change on its way goes on from where
 each node is drawn. This recipe compiles and passes `assert_240hz_budget` opened, folded and turned back mid-way:
 
@@ -273,7 +282,7 @@ What changes for no press of its own (an answer come, a list one longer, a tag t
 after what `by` turns is made, and cut a place that comes to hold more with `reshape_cuts(v)`, so the new words are
 never over what is still on its way. Where `by` turns often and seldom changes the height (words written), say `closes`:
 taller goes on `spec`, shorter on `closes`, and as tall as it was nothing goes. A row that wraps (chips) is said in
-`lines`: what stays on its line goes along it, what comes to another line fades in there once the rest have made way
+`lines`, and there alone (it goes itself with what `inside` names): what stays on its line goes along it, what comes to another line fades in there once the rest have made way
 (its opacity is the reshape's: a chip that turns its own says it on what it holds). What such a row lets go of closes to
 nothing right after the one before it, on the spring the rest go on, its ground narrowed and its words cut in it: make it
 with `each(…, at_once=true, leave=reshape_leave_ms, pop_leave=true)`, never draw a second copy of what goes. What comes

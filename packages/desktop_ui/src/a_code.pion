@@ -1,6 +1,6 @@
-///| What code is drawn with (`CodeBlock`, `InlineDiff`, `DiffTimeline`, a Markdown code block): a piece of a line of
-///| code's words in its kind's ink (`desktop_tokens::code_ink`), in the monospaced face at `code_style`, on one line
-///| (never wrapped: a block scrolls across), a line laid as its pieces side by side; a flat wash a line lies on (a diff's added or removed line, a line said to
+///| What code is drawn with (`CodeBlock`, `InlineDiff`, `DiffTimeline`, a Markdown code block): a line of code, one line
+///| of words whose pieces are each in their kind's ink (`desktop_tokens::code_ink`), in the monospaced face at
+///| `code_style` (never wrapped: a block scrolls across); a flat wash a line lies on (a diff's added or removed line, a line said to
 ///| stand out); and a timeline's dot and the rail between dots. Each a colour said from the theme as it is drawn: a
 ///| look switched draws them again.
 
@@ -10,16 +10,21 @@ import "text"
 import "ui"
 import "view"
 
-///| `v` drawn as one piece of a line of code: `words` (followed) in `style` (the code style unless said) in the
-///| monospaced face, one line, figures one width, in `ink` (followed: a colour said from the theme, so a look switched
-///| draws it again and lays nothing out), on `wash` (followed; clear where it says none).
-pub fn code_piece(
-  v : view::View,
-  words~ : () -> String,
-  ink~ : () -> Int64,
-  wash~ : () -> Int64 = fn() { 0L },
-  style~ : desktop_tokens::TextStyle = desktop_tokens::code_style,
-) -> view::View {
+///| A piece of a line as it is drawn: its words, their kind, whether they lie on a wash (a diff's changed words).
+#derive(Eq)
+pub struct CodePiece {
+  pub words : String
+  pub ink : desktop_tokens::CodeInk
+  pub washed : Bool
+}
+
+///| `v` drawn as a line of code: its `pieces` (followed), one after another, in the code style and the monospaced face,
+///| figures one width, each in its kind's ink as the theme says, those washed on `wash` (followed). One line of words,
+///| however many pieces: a look switched draws it again and lays nothing out. Read out as its words.
+pub fn code_line(v : view::View, pieces~ : () -> Array[CodePiece], wash? : () -> Int64) -> view::View {
+  // (read into its pieces once, whatever the theme turns to)
+  let pieces = v.memo(pieces)
+  let style = desktop_tokens::code_style
   let look = fn(here : Double, scale : Double) -> view::WordsLook {
     view::WordsLook::of(
       desktop_tokens::scaled_font_size(style, here),
@@ -29,16 +34,60 @@ pub fn code_piece(
       tabular=Some(true),
     ).one_line()
   }
-  // (one run in the monospaced face: no colour in it, its ink the node's, so a look switched draws it again alone)
-  // (a piece's trailing spaces kept as no-break spaces: a line of words drops the width of spaces it ends on, and a
-  // piece of spaces alone before a changed word would otherwise take no room at all: `retries = 2` drawn `retries =2`)
-  let _ = v.words_runs(view::Live::By(fn() { [text::span(a_code_kept_spaces(words()), mono=true)] }), look=look(1.0, 1.0))
+  let _ = v.words_runs(view::Live::By(fn() {
+    let th = desktop_tokens::theme(v)
+    let out : Array[text::Run] = []
+    let all = pieces()
+    for i, p in all {
+      out.push(text::span(a_code_drawn(all, i), mono=true, color=desktop_tokens::code_ink(th, p.ink)))
+    }
+    out
+  }), look=look(1.0, 1.0))
   let _ = v.words_look(view::Live::By(fn() { look(desktop_tokens::type_scale_here(v), desktop_tokens::type_scale()) }))
   let _ = v.words_face(view::Live::Is(Some(hostapi::face_code)))
-  let _ = v.ink(view::Live::By(ink))
-  let _ = v.ground(view::Live::By(wash))
-  let _ = v.shrink(view::Live::Is(0.0))
+  let _ = v.ink(view::Live::By(fn() { desktop_tokens::code_ink(desktop_tokens::theme(v), desktop_tokens::CodeInk::Plain) }))
+  let _ = v.shrink(view::Live::Is(0.0)).says(view::Live::By(fn() { Some(view::said(view::Role::Text, label=a_code_words(pieces()))) }))
+  match wash {
+    // (under its words, drawn anew alone as the theme turns)
+    Some(f) => { let _ = v.runs_marks(view::Live::By(fn() { a_code_washes(pieces(), f()) })) }
+    None => ()
+  }
   v
+}
+
+///| The words of a line's piece `i` as they are drawn: a line of words drops the width of the spaces it ends on, so the
+///| last keeps its own as no-break ones.
+fn a_code_drawn(pieces : Array[CodePiece], i : Int) -> String {
+  let words = pieces[i].words
+  if i + 1 == pieces.length() { a_code_kept_spaces(words) } else { words }
+}
+
+///| The words of a line's `pieces`.
+fn a_code_words(pieces : Array[CodePiece]) -> String {
+  let sb = StringBuilder::new()
+  for p in pieces {
+    sb.write_string(p.words)
+  }
+  sb.to_string()
+}
+
+///| The marks of `wash` under the washed ones of a line's `pieces`, in the line as it is drawn: one under those side by
+///| side, no seam between them. A mark's ends are counted in UTF-16, as a line of words counts, never in bytes.
+fn a_code_washes(pieces : Array[CodePiece], wash : Int64) -> Array[view::RunsMark] {
+  let out : Array[view::RunsMark] = []
+  let mut at = 0
+  let mut from = 0
+  for i, p in pieces {
+    if i == 0 || !pieces[i - 1].washed {
+      from = at
+    }
+    let words = a_code_drawn(pieces, i)
+    at = at + text::utf8_to_utf16_offset(words, words.length())
+    if p.washed && (i + 1 == pieces.length() || !pieces[i + 1].washed) {
+      out.push(view::RunsMark::{ from, to: at, ground: wash, line: 0L, line_w: 0.0, round: 0.0, starts: true, ends: true })
+    }
+  }
+  out
 }
 
 ///| How wide the widest of `lines` is drawn in `v` (`code_width`), one of them measured, never each: every line is as
@@ -99,7 +148,7 @@ fn a_code_full(c : Int) -> Bool {
     (c >= 0x20000 && c <= 0x3FFFD))
 }
 
-///| How wide `words` are drawn on one line in `v` as `code_piece` draws them, in the code style.
+///| How wide `words` are drawn on one line in `v` as `code_line` draws them.
 pub fn code_width(v : view::View, words : String) -> Double {
   ui::measure_text_width(
     a_code_kept_spaces(words),
@@ -110,7 +159,7 @@ pub fn code_width(v : view::View, words : String) -> Double {
 }
 
 ///| `s` with the spaces it ends on turned into no-break spaces (one width each in the monospaced face), so they keep
-///| their room at the end of a piece.
+///| their room at the end of a line.
 fn a_code_kept_spaces(s : String) -> String {
   let n = s.length()
   let mut t = n
