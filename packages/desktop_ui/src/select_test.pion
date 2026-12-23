@@ -2028,3 +2028,172 @@ test "select: Page Down from the first option to the last and Page Up back show 
     }
   }
 }
+
+test "select: disabled on first mount or empty on opening has no card" {
+  for native in [false, true] {
+    let open = signals::signal(true)
+    let off = signals::signal(true)
+    let items = signals::signal(select_test_options())
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      if native {
+        let _ = NativeSelect(p, label=fn() { "Produce" }, options=fn() { items.get() }, value=fn() { None }, open~, disabled=fn() { off.get() }, on_change=fn(_) { () })
+      } else {
+        let _ = Select(p, label=fn() { "Produce" }, options=fn() { items.get() }, value=fn() { None }, open~, disabled=fn() { off.get() }, on_change=fn(_) { () })
+      }
+    })
+    assert_true(!open.get() && t.all(view::Role::Listbox).length() == 0)
+    off.set(false)
+    items.set([])
+    desktop_audit::walk_on(t, 10)
+    t.click(view::Role::Button, label="Produce")
+    desktop_audit::walk_on(t, 10)
+    assert_true(!open.get())
+    open.set(true)
+    desktop_audit::walk_on(t, 10)
+    assert_true(!open.get())
+    items.set(select_test_options())
+    open.set(true)
+    desktop_audit::walk_on(t, 10)
+    assert_true(open.get())
+    t.dispose()
+  }
+}
+
+test "select: the keys move the active descendant and leave the single committed option alone" {
+  let open = signals::signal(false)
+  let value : signals::Signal[Option[String]] = signals::signal(Some("apple"))
+  let t = select_test_radix(select_test_plain(), value, open)
+  t.click(view::Role::Button, label="Produce")
+  desktop_audit::walk_on(t, 10)
+  guard ui::view_tree() is Some(tree) && tree.focused_now().0 is Some(card) else { abort("no card") }
+  let active = fn() -> String {
+    guard tree.said_of(card) is Some(s) && s.active_descendant is Some(id) else { return "" }
+    guard tree.said_of(id) is Some(row) else { abort("stale row") }
+    row.label
+  }
+  assert_eq(active(), "Apple")
+  t.key(ui::key_code_down)
+  desktop_audit::walk_on(t, 10)
+  assert_eq(active(), "Banana")
+  assert_eq(t.all(view::Role::Option, label="Apple", selected=true).length(), 1)
+  t.key(ui::key_escape)
+  desktop_audit::walk_on(t, 10)
+  assert_eq(active(), "")
+}
+
+test "select: only the first option of the chosen value is checked, even for the empty string" {
+  let open = signals::signal(false)
+  let t = select_test_radix([SelectOption::new("", "First"), SelectOption::new("", "Second")], signals::signal(Some("")), open)
+  t.click(view::Role::Button, label="Produce")
+  desktop_audit::walk_on(t, 10)
+  assert_eq(t.all(view::Role::Option, selected=true).length(), 1)
+  assert_eq(t.all(view::Role::Option, label="First", selected=true).length(), 1)
+}
+
+test "select: moving the pointer over its trigger never reads its options again" {
+  let reads = signals::ref_new(0)
+  let lookups = signals::ref_new(0)
+  let many : Array[SelectOption] = []
+  for i in 0..<1000 { many.push(SelectOption::new("v\{i}", "Option \{i}")) }
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = Select(p, label=fn() { "Produce" }, options=fn() { reads.v = reads.v + 1; many }, value=fn() { lookups.v = lookups.v + 1; Some("v999") }, on_change=fn(_) { () })
+  })
+  let (x, y) = test_support_mid_of(t, view::Role::Button, "Produce")
+  reads.v = 0
+  lookups.v = 0
+  let laid = test_support_laid(t, fn() { t.move_to(x, y) })
+  assert_eq(reads.v, 0)
+  assert_eq(lookups.v, 0)
+  assert_eq(test_support_most(laid), 0)
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "select: End and the current row stay in sight when the window is short or becomes shorter" {
+  for native in [false, true] {
+    let open = signals::signal(false)
+    let many : Array[SelectOption] = []
+    for i in 0..<100 { many.push(SelectOption::new("v\{i}", "Option \{i}")) }
+    let value = signals::signal(Some("v0"))
+    let t = select_test_window(test_support_preset(), many, value, open, signals::ref_new(0), native~)
+    t.resize(390.0, 220.0)
+    desktop_audit::walk_on(t, 10)
+    t.click(view::Role::Button, label="Produce")
+    desktop_audit::walk_on(t, 10)
+    t.key(ui::key_code_end)
+    let check = fn(h : Double) {
+      desktop_audit::walk_on(t, 20)
+      let r = t.get(view::Role::Listbox, label="Produce").rect
+      let label = test_support_words(t, "Option 99")
+      debug_assert(r.1 >= 0.0 && r.1 + r.3 <= h && label.y >= r.1 && label.y + label.h <= r.1 + r.3, "native \{native}, card \{r.1} + \{r.3}, last row \{label.y} + \{label.h}, window \{h}")
+    }
+    check(220.0)
+    t.resize(390.0, 540.0)
+    check(540.0)
+    t.resize(390.0, 190.0)
+    check(190.0)
+    t.key(ui::key_code_enter)
+    assert_eq(value.get(), Some("v99"))
+    t.dispose()
+  }
+}
+
+test "select: paging a glass card in a short window keeps the keys between the arrows and its rows whole" {
+  let many : Array[SelectOption] = []
+  for i in 0..<60 {
+    many.push(SelectOption::new("v\{i}", "Option \{i}"))
+  }
+  let m = desktop_tokens::select_s2
+  for position in [SelectPosition::Popper, SelectPosition::ItemAligned] {
+    let preset = signals::signal(desktop_tokens::SuitePreset::{ ..desktop_tokens::SuitePreset::default(), material: desktop_tokens::SurfaceMaterial::LiquidGlass })
+    let t = select_test_radix(many, signals::signal(Some("v0")), signals::signal(false), at=(0.0, 0.0), position~, preset~)
+    t.resize(390.0, 220.0)
+    desktop_audit::walk_on(t, 10)
+    t.click(view::Role::Button, label="Produce")
+    desktop_audit::walk_on(t, 20)
+    guard ui::view_tree() is Some(tree) && tree.focused_now().0 is Some(card) else { abort("no focus") }
+    let active = fn() -> String {
+      guard tree.said_of(card) is Some(s) && s.active_descendant is Some(id) else { return "" }
+      for node in tree.said_order() {
+        if node.id == id && node.said is Some(row) { return row.label }
+      }
+      abort("the list names an option outside the accessibility tree")
+    }
+    let r = t.get(view::Role::Listbox, label="Produce").rect
+    let (top, foot) = (r.1 + m.content_pad, r.1 + r.3 - m.content_pad)
+    let check = fn(key : Int) {
+      t.key(key)
+      desktop_audit::walk_on(t, 20)
+      let label = active()
+      let (_, y, _, h) = t.get(view::Role::Option, label~).rect
+      let steps = (foot - top) / h
+      assert_true(test_support_near(steps, steps.round(), tol=0.01))
+      assert_true(y >= top + m.scroll_h - 0.5 && y + h <= foot - m.scroll_h + 0.5)
+    }
+    check(ui::key_code_page_down)
+    t.key(ui::key_code_end)
+    desktop_audit::walk_on(t, 20)
+    assert_eq(active(), "Option 59")
+    check(ui::key_code_page_up)
+    t.wheel(r.0 + r.2 / 2.0, r.1 + r.3 / 2.0, -1400.0)
+    desktop_audit::walk_on(t, 60)
+    assert_eq(active(), "")
+    t.dispose()
+  }
+}
+
+test "select: a shared list reports the active option to its caller independently of multiple checks" {
+  let active = signals::signal(2) // Fruit, Apple, Banana
+  let descendant : signals::Signal[Option[view::NodeId]] = signals::signal(None)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let look = fn() { SelectListLook::classic(desktop_tokens::theme(p)) }
+    let rows = p.memo(fn() { select_rows(select_test_plain(), look=look()) })
+    let _ = select_list(p, rows~, active~, chosen=fn() { ["apple", "banana"] }, choose=fn(_) { () }, sc=view::Scroll::list(), look~, descendant~)
+  })
+  guard ui::view_tree() is Some(tree) && descendant.get() is Some(id) && tree.said_of(id) is Some(row) else { abort("no active option") }
+  assert_eq(row.label, "Banana")
+  assert_eq(t.all(view::Role::Option, selected=true).length(), 2)
+  active.set(-1)
+  desktop_audit::walk_on(t, 10)
+  assert_true(descendant.get() is None)
+  assert_eq(t.all(view::Role::Option, selected=true).length(), 2)
+}
