@@ -269,7 +269,7 @@ app may call directly. Each takes `parent` first and returns `view::View`.
 
 | File | Components (required arguments) |
 |---|---|
-| `a_animated_glyph.pion` | `AnimatedGlyph`(name) — a glyph with an act of its own (`act`, `done`) or another state to turn into (`active`: a struck bell, a solid star); told nothing, as still as `Glyph`. It acts when what it stands for happens, never because a pointer passes. As a file to use outside an app: `glyph_svg`, and `animated_glyph_svg` for one that plays by itself |
+| `a_animated_glyph.pion` | `AnimatedGlyph`(name) — a glyph with an act of its own (`act`, `done`) or another state to turn into (`active`: a struck bell, a solid star); told nothing, as still as `Glyph`. It acts when what it stands for happens, never because a pointer passes. As a file to use outside an app: `glyph_svg`, and `animated_glyph_svg` for one that plays by itself, each at the `size` it is shown at |
 | `a_chart_canvas.pion` | `ChartCanvas`(spec) |
 | `a_day.pion` | `DayMark`(number, state, by) |
 | `a_drop_well.pion` | `DropDisc`(over, children) · `MediaThumb`(src, children) |
