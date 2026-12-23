@@ -165,6 +165,20 @@ fn m_row_title_told(words : view::View, tell : (Bool) -> Unit) -> Unit {
   let _ = words.on_layout(fn(_x, _y, _w, h) { tell(h > 1.5 * signals::untracked(fn() { m_row_lines(words, false) })) })
 }
 
+///| With a second line the marks follow a wrapping title. Without one they follow only
+///| a value moved under the title, even if the title itself still wraps as the second line goes.
+fn m_row_title_watch(col : view::View, stand : MRowStand, apart : () -> Bool) -> (view::View) -> Unit {
+  if stand.two is None {
+    if stand.stack is Some(_) {
+      col.reacts(apart, fn(now : Bool) { m_row_stack_say(stand, now) })
+    }
+    return fn(_words) { () }
+  }
+  let tall = signals::signal(false)
+  col.reacts(fn() { if m_row_two_now(stand) { tall.get() } else { apart() } }, fn(now : Bool) { m_row_stack_say(stand, now) })
+  fn(words) { m_row_title_told(words, fn(now) { if tall.untracked() != now { tall.set(now) } }) }
+}
+
 ///| What `of` makes of whether a row has two lines: said once where nothing can turn it (`two` is `None`: no subtitle was
 ///| given), else followed, the row on two lines while its subtitle says something.
 fn m_row_two_live[T](two : Option[() -> Bool], of : (Bool) -> T) -> view::Live[T] {
@@ -182,6 +196,12 @@ fn m_row_two_now(stand : MRowStand) -> Bool {
   }
 }
 
+///| How far a two-line row holds its words off either edge. A target centred on the first line
+///| may reach into this room, never past the row and into the one above.
+fn m_row_pad_y(v : view::View) -> Double {
+  (mobile_tokens::row2_h - m_row_lines_at_rest(v)) / 2.0
+}
+
 ///| `v` (`size` tall) in a row, `before` after what precedes it and `after` before what follows: on a two-line row
 ///| dropped onto its first line's middle, or (`whole`) onto the middle of both lines; on one line the row
 ///| centres it, unless its words are on two lines or may be (`m_row_first`): then on its first line's middle, as a
@@ -192,10 +212,10 @@ fn m_row_place(v : view::View, before : () -> Double, after : Double, stand : MR
   }
   let _ = v.margin(view::Live::By(fn() {
     let above = if m_row_two_now(stand) {
-      (m_row_lines(v, whole && !m_row_stacked(stand)) - size) / 2.0
+      ((m_row_lines(v, whole && !m_row_stacked(stand)) - size) / 2.0).max(-m_row_pad_y(v))
     } else {
       let first = m_row_first(v, stand)
-      if first > 0.0 { (first - size) / 2.0 } else { 0.0 }
+      ((first - size) / 2.0).max(0.0)
     }
     (before(), above, after, 0.0)
   }))
@@ -341,7 +361,7 @@ fn m_row_one(density : RowDensity) -> Double {
 fn m_row_first(v : view::View, stand : MRowStand) -> Double {
   if m_row_stacked(stand) {
     // (the words' column stands `row2_h`'s room in from the row's top)
-    mobile_tokens::row2_h - m_row_lines_at_rest(v) + m_row_lines(v, false)
+    2.0 * m_row_pad_y(v) + m_row_lines(v, false)
   } else if m_row_title_lines(stand.whole_title) is One {
     0.0
   } else {
@@ -378,11 +398,7 @@ fn m_row_words(
   let col = r.box(fn(col : view::View) -> Unit {
     let _ = gives_way(col).gap(view::Live::Is(mobile_tokens::row_line_gap))
     let lines = fn() { m_row_title_lines(stand.whole_title) }
-    let told = fn(words : view::View) -> Unit {
-      if subtitle is Some(_) {
-        m_row_title_told(words, fn(now) { m_row_stack_say(stand, now) })
-      }
-    }
+    let told = m_row_title_watch(col, stand, fn() { false })
     // (over a second line the row's frame holds the words off its edges)
     let _ = col.margin(view::Live::By(fn() {
       if says_word(subtitle) { (0.0, 0.0, 0.0, 0.0) } else { m_row_words_room(col, stand) }
@@ -465,19 +481,13 @@ fn m_row_words_valued(
       }
     }))
     // (told to what stands beside the words: on the first line once they go to two)
-    let tall = signals::signal(false)
-    let told = fn(words : view::View) -> Unit {
-      if subtitle is Some(_) {
-        m_row_title_told(words, fn(now) { if tall.untracked() != now { tall.set(now) } })
-      }
-    }
-    inner.reacts(fn() { if says_word(subtitle) { tall.get() } else { stacked() } }, fn(now : Bool) { m_row_stack_say(stand, now) })
+    let told = m_row_title_watch(inner, stand, stacked)
     let _ = inner.box(fn(col : view::View) -> Unit {
       let _ = gives_way(col).gap(view::Live::Is(mobile_tokens::row_line_gap))
       // (stacked, the two lines make a `64pt` row)
       let _ = col.margin(view::Live::By(fn() {
         let y = if stacked() {
-          (mobile_tokens::row2_h - m_row_lines_at_rest(col)) / 2.0
+          m_row_pad_y(col)
         } else if there() || says_word(subtitle) {
           0.0
         } else {
@@ -663,6 +673,13 @@ fn m_row_grip(r : view::View, gap : Double, stand : MRowStand, whole : Bool, gri
   let _ = r.box(fn(g : view::View) -> Unit {
     let _ = g.fixed(hit, hit).shrink(view::Live::Is(0.0)).center()
     m_row_place(g, fn() { gap - (hit - mobile_tokens::acc_handle_w) / 2.0 }, 0.0, stand, whole, hit)
+    // The target stops at the row's top. Keep the bars themselves on the line's middle.
+    if stand.two is Some(_) {
+      let _ = g.padding(view::Live::By(fn() {
+        let room = if m_row_two_now(stand) { 2.0 * m_row_pad_y(g) + m_row_lines(g, whole && !m_row_stacked(stand)) } else { hit }
+        (0.0, 0.0, 0.0, (hit - room).max(0.0))
+      }))
+    }
     match grip {
       Some(it) => {
         let off = pressable_off_in(r, disabled)
@@ -723,7 +740,7 @@ fn m_row_end_pad(side : Double, trailing : Trailing, hit : Double) -> Double {
 fn m_row_frame(r : view::View, stand : MRowStand, sides : view::Live[(Double, Double)]) -> Unit {
   let one = m_row_one(stand.density)
   // (a two-line row's lines centred in it as tall as they stand in its subtree, read as that changes)
-  let pad_y = fn() { if m_row_two_now(stand) { (mobile_tokens::row2_h - m_row_lines_at_rest(r)) / 2.0 } else { 0.0 } }
+  let pad_y = fn() { if m_row_two_now(stand) { m_row_pad_y(r) } else { 0.0 } }
   let _ = r
   .row(view::Live::Is(true))
   .shrink(view::Live::Is(0.0))
