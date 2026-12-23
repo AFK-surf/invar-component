@@ -4,7 +4,7 @@ from math import pi, radians, sin, sqrt
 from icon_bodies import RING, carved, cross
 from icon_cut import PEN, apart, bar, box, common, cut, disc, ease, join, pen, plates, poly, rail, shell
 from icon_geom import circle_arc, polar
-from icon_parts import bead, bend
+from icon_parts import bead, bend, wall
 
 
 def seam(*points, side=0):
@@ -66,7 +66,7 @@ def chance(add):
     face = lambda r: [polar(8, 8, r, a) for a in ways]
     rim = [polar(8, 8, 7, a) for a in range(-90, 270, 60)]
     sides = apart(ease(cut(poly(rim, 1), poly(face(5), 0), *[bar(polar(8, 8, 4, a), polar(8, 8, 9, a), None, False) for a in ways]), .5))
-    add('dice-20', 'upright', ('B', 0, 4, rim), seam(*closed(face(4))), *[seam(polar(8, 8, 4, a), polar(8, 8, 6.25, a)) for a in ways], pivots=[(8, 8)],
+    add('dice-20', 'upright', wall(0, poly(rim, 1)), seam(*closed(face(4))), *[seam(polar(8, 8, 4, a), polar(8, 8, 6, a)) for a in ways], pivots=[(8, 8)],
         solid=(*plates(0, *sides), pen((8, 8), *face(1.5), face(1.5)[0], (8, 8))))
     # Four blocks under the rim, on the diagonals, where the suit leaves them room. In the solid they are what is cut.
     pip = plates(0, poly([(8, 5), (10.25, 8), (8, 11), (5.75, 8)], .5))
