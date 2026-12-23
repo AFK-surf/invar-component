@@ -359,7 +359,8 @@ def box(loop):
 
 def cubic(run, t):
     a,b,c,d = (1-t)**3,3*t*(1-t)**2,3*t*t*(1-t),t**3
-    return tuple(a*p+b*q+c*r+d*s for p,q,r,s in zip(*run))
+    (px,py),(qx,qy),(rx,ry),(sx,sy) = run
+    return a*px+b*qx+c*rx+d*sx,a*py+b*qy+c*ry+d*sy
 
 
 def within(p, loop):

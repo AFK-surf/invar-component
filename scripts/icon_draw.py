@@ -9,7 +9,7 @@ overview picture (needs numpy and OpenCV too) and names the icons that differ.
 import math
 
 from icon_geom import clockwise_shell
-from icon_quality import HEAVIEST, HOLDS, PEN, brought, cubic, heavier, lines_alone, segment, strike_air, within
+from icon_quality import HEAVIEST, HOLDS, PEN, box, brought, cubic, heavier, lines_alone, segment, strike_air, within
 
 LIGHTEST = 1.
 RATIO, RUNG = .25, .25  # corner radius of a frame against its side, one step of the radius ladder
@@ -88,9 +88,26 @@ def wall(op, side, pts, pen):
     return None
 
 
+def nearest(p, line):
+    """How near a point comes to a closed line, squared, and to which of its edges, by the number of the edge's end.
+    Asked some ten thousand times for a set, so it is worked out in place."""
+    x,y = p
+    best,at,(ax,ay) = math.inf,0,line[-1]
+    for i,(bx,by) in enumerate(line):
+        u,v,w,z = bx-ax,by-ay,x-ax,y-ay
+        size,along = u*u+v*v,u*w+v*z
+        if along > 0:
+            t = along/size if along < size else 1.
+            w,z = w-t*u,z-t*v
+        if w*w+z*z < best:
+            best,at = w*w+z*z,i
+        ax,ay = bx,by
+    return best,at
+
+
 def depth(p, line):
     """How far a point lies inside a closed line."""
-    return min(segment(p, a, b) for a,b in zip(line, line[1:]+line[:1]))*(1 if within(p, line) else -1)
+    return math.sqrt(nearest(p, line)[0])*(1 if within(p, line) else -1)
 
 
 class Wall:
@@ -100,6 +117,7 @@ class Wall:
         self.edge = curve(pts, 12)[:-1] if op == "V" else (
             list(pts) if op == "B" else wall(op, side, pts, 0))
         self.bold, self.light = wall(op, side, pts, HEAVIEST), wall(op, side, pts, LIGHTEST)
+        self.box = box(self.edge)
 
     def deep(self, p, inner):
         """How far a point lies in from the outer edge, seen from the pen whose cap shows first on that side."""
@@ -109,7 +127,8 @@ class Wall:
         """How deep a round end stops. From inside, half the boldest pen, from outside half the lightest: it is covered
         at every pen. A slanting line goes further, or the shoulder of its cap leaves a nick in the corner."""
         line = self.bold if inner else self.light
-        (a,b),(c,d) = min(zip(line,line[1:]+line[:1]),key=lambda e: segment(p,*e))
+        at = nearest(p,line)[1]
+        (a,b),(c,d) = line[at-1],line[at]
         slant = abs((p[0]-back[0])*(c-a)+(p[1]-back[1])*(d-b))/(math.dist(p,back)*math.dist((a,b),(c,d)) or 1)
         return min(HEAVIEST/2,PEN-PEN/2*slant) if inner else max(LIGHTEST/2,PEN/2*slant)
 

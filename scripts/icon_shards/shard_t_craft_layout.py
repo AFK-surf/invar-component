@@ -110,10 +110,12 @@ def across(shape):
 
 def layout(add):
     # The things are as thick as those of `align-horizontal`, so four edges and two middles are one row. They stand a unit off
-    # the edge, and the short one is no shorter than it must be, or its corner of the square is bare.
-    edge, things = bar((2.25, 1), (2.25, 15)), (box(4, 3.75, 15, 6.5, BAR), box(4, 9.5, 12, 12.25, BAR))
-    for name, place in (('left', lambda s: s), ('right', mirror), ('top', across), ('bottom', lambda s: across(mirror(s)))):
-        add('align-'+name, 'square', *plates(0, place(edge)), *plates(1, *map(place, things)), pivots=[(8, 8), (8, 8)])
+    # the edge, and the short one is no shorter than it must be, or its corner of the square is bare. The edge is given by its
+    # side towards them and gets thicker outwards, or a bold one sticks to them.
+    things = (box(4, 3.75, 15, 6.5, BAR), box(4, 9.5, 12, 12.25, BAR))
+    for name, place, edge in (('left', lambda s: s, [(3, 1.75), (3, 14.25)]), ('right', mirror, [(13, 14.25), (13, 1.75)]),
+                              ('top', across, [(14.25, 3), (1.75, 3)]), ('bottom', lambda s: across(mirror(s)), [(1.75, 13), (14.25, 13)])):
+        add('align-'+name, 'square', ('A', 0, 0, edge), *plates(1, *map(place, things)), pivots=[(8, 8), (8, 8)])
     # What stands in the middle has a whole number of units, or both of its edges are grey. It is broad: a thin one is lost there.
     edge = bar((1.75, 1), (1.75, 15))
     for name, place in (('horizontal', lambda s: s), ('vertical', across)):
@@ -138,7 +140,7 @@ def layout(add):
     add('tabs', 'square', wall(0, page), *rest, solid=(*plates(0, page), *rest))
     add('split-view-down', 'tray', ('B', 0, 12, FRAME), ('G', 1, 0, [(2, 8), (14, 8)]))
     # `panel-close` with its chevron turned round in its own box, so that nothing else changes from one to the other.
-    add('panel-open', 'tray', ('B', 0, 12, FRAME), *plates(0, box(4, 5, 5.5, 11, .75)), ('G', 1, 0, arrowhead((11, 8), 0, 2.25)))
+    add('panel-open', 'tray', ('B', 0, 12, FRAME), ('G', 0, 0, [(5.75, 3), (5.75, 13)]), ('G', 1, 0, arrowhead((11, 8), 0, 2)))
 
     # Two cells, or the row is a field to type in.
     row, line, spot = [(1, 1), (15, 1), (15, 8), (1, 8)], [(8, 2), (8, 7)], (8, 12.25)
@@ -160,12 +162,13 @@ def layout(add):
     add('template', 'square', *plates(0, box(1.5, 1.5, 14.5, 4.5, 1), box(11.5, 6, 14.5, 14.5, 1)),
         ('B', 1, 8, [(1.5, 6), (10, 6), (10, 14.5), (1.5, 14.5)]))
 
+    # The window behind is one bent line in both, round the same middle as the corner in front of it, so the air is even.
     # The slit under the solid title is a hole, one unit at every pen: two plates part by twice that beside a hairline, and
     # a line would run on into the window behind.
+    back = 'A', 0, 14, [(4.5, 1.5), (15, 1.5), (15, 11)]
     front, title = box(1, 4.5, 12, 14.5, 2.25), box(1, 4.5, 12, 7.25, [2.25, 2.25, .25, .25])
-    add('windows', 'tray', ('A', 0, 9, [(4.5, 1.5), (15, 1.5), (15, 10.75)]), *shell(1, front), *plates(1, title),
-        pivots=[(8, 8), (6.5, 9.5)], solid=(*plates(0, ease(cut(box(4, 1.5, 15, 11.5, 2.25), grow(front)), .5)), *shell(1, front),
-                                            ('Q', 1, 0, rail(box(.75, 7.25, 12.25, 8.25)[0], True))))
+    add('windows', 'tray', back, *shell(1, front), *plates(1, title), pivots=[(8, 8), (6.5, 9.5)],
+        solid=(back, *shell(1, front), ('Q', 1, 0, rail(box(.75, 7.25, 12.25, 8.25)[0], True))))
 
 
 def draw(add):

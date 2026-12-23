@@ -6,7 +6,7 @@ drawing for both fills; a thing with a face fills it and cuts its marks out.
 from icon_cut import (AIR, PEN, apart, arc, bar, box, common, cut, disc, ease, grow, join, pen, plates, poly, rails, ribbon, ring, round_,
                       shell, turn)
 from icon_geom import arrowhead, circle_arc, fillet_chain, polar
-from icon_parts import bend, lean, half, numeral, yielding, marked
+from icon_parts import bend, half, lean, marked, numeral, steady, yielding
 
 
 def plain(add, name, family, shape, **more):
@@ -49,7 +49,7 @@ def signs(add):
 
 
 def devices(add):
-    add('podcast', 'disc', *[('U', i, 0, circle_arc(8, 7.75, r, 137, 403)) for i, r in ((2, 6), (1, 3.25))], *plates(0, disc(8, 7.75, 1.25), round_((8, 11.25, 1.25), (8, 14.25, .75))), pivots=[(8, 8), (8, 7.75), (8, 7.75)])
+    add('podcast', 'disc', *[('U', i, 0, circle_arc(8, 7.75, r, 180-a, 360+a)) for i, r, a in ((2, 6, 43), (1, 3.25, 20))], *steady(0, disc(8, 7.75, 1.25), round_((8, 11.75, 1.25), (8, 14.25, .75))), pivots=[(8, 8), (8, 7.75), (8, 7.75)])
     add('antenna', 'square', *plates(0, disc(8, 6.5, 1.5)), pen((8, 6.5), (8, 14.25)), *[('U', i, 0, circle_arc(8, 6.5, r, a-45, a+45)) for i, r in ((1, 3.5), (2, 6.25)) for a in (0, 180)], pivots=[(8, 14), (8, 6.5), (8, 6.5)])
     axle, eye = (7.5, 6.75), disc(11.5, 2.75, 1.75)
     dish, feed = ease(turn(half(*axle, 5.5), 225, axle), .5), pen(axle, (11.5, 2.75), part=1)
@@ -60,12 +60,12 @@ def devices(add):
     eye, lens = (turn(s, 15, (7, 5.5)) for s in (box(1, 2.25, 12.25, 8.25, 1.25), disc(4, 5.25, .75)))
     arm = [bend([(7.75, 7.5), (9, 12), (14.25, 12)], [0, 1, 0]), pen((14.25, 9.75), (14.25, 14.25))]
     add('cctv', 'square', *shell(1, eye), *plates(1, lens), *arm, pivots=[(14, 12), (7.75, 7.5)], solid=(*plates(1, cut(eye, lens)), *arm))
-    add('cast', 'square', bend([(1.75, 4.75), (1.75, 2.75), (14.25, 2.75), (14.25, 13.25), (10.25, 13.25)], [0, 2, 2, 2, 0]), *plates(0, disc(2, 13, 1)),
-        *[('U', i, 0, circle_arc(1.75, 13.25, r, 270, 360)) for i, r in ((1, 3.25), (2, 6))], pivots=[(8, 8), (1.75, 13.25), (1.75, 13.25)])
+    add('cast', 'square', bend([(1.75, 5), (1.75, 2.75), (14.25, 2.75), (14.25, 13.75), (10.5, 13.75)], [0, 2, 2, 2, 0]), *plates(0, disc(2, 13.5, 1)),
+        *[('U', i, 0, circle_arc(1.75, 13.75, r, 270, 360)) for i, r in ((1, 3.25), (2, 6))], pivots=[(8, 8), (1.75, 13.75), (1.75, 13.75)])
     add('airplay', 'square', bend([(3.5, 11.75), (1.75, 11.75), (1.75, 2.5), (14.25, 2.5), (14.25, 11.75), (12.5, 11.75)], [0, 1.5, 2, 2, 1.5, 0]), *plates(1, poly([(8, 8.75), (12.5, 14.75), (3.5, 14.75)], [1, .75, .75])), pivots=[(8, 8), (8, 12)])
-    face, eyelet = disc(8, 8, 7), disc(8, 8, 1.5)
+    face, eyelet = disc(8, 8, 7), disc(8, 8, 1.25)
     # Half way between hole and rim, which is further out in the solid.
-    near = [arc(8, 8, 3.5, a, a+70) for a in (10, 190)]
+    near = [arc(8, 8, 3.25, a, a+80) for a in (5, 185)]
     add('disc', 'disc', *shell(0, face), *plates(1, eyelet, *near), solid=(*plates(0, cut(face, eyelet)), *[('Q', 1, 0, circle_arc(8, 8, 4, a, a+70)) for a in (10, 190)]))
     add('waveform', 'square', *[pen((x, 8-h), (x, 8+h), part=i) for i, (x, h) in enumerate(((1.75, 1.25), (4.875, 4), (8, 6.25), (11.125, 3), (14.25, 1.25)))])
     screen, said = box(1, 2, 15, 14, 2.5), [bar((3.75, 10.5), (6.75, 10.5)), bar((8.25, 10.5), (12.25, 10.5))]
@@ -75,9 +75,11 @@ def devices(add):
     tone, pick = (fillet_chain([(x, 4.75), (x, 9), (x-1.25, 11.25)], [1.5]) for x in (11.75, 12))
     add('turntable', 'square', *shell(0, desk), *plates(1, cut(disc(6.75, 8, 3.25), disc(6.75, 8, 1))), ('Q', 0, 0, tone), pivots=[(8, 8), (6.75, 8)],
         solid=(*plates(0, cut(desk, disc(6.75, 8, 3.5), ribbon(pick, AIR))), *plates(1, ring(6.75, 8, 2.5, AIR+.5))))
-    board, wheel = box(1.75, 3, 15, 12.5, [.25, 1.5, 1.5, .25]), ring(8, 7.75, 2.25)
-    pins = pen((1.75, 2.25), (1.75, 14.25)), pen((5.5, 12), (5.5, 13.25)), pen((10.5, 12), (10.5, 13.25))  # the bracket is the left wall, carried on
-    add('graphics-card', 'square', ('A', 0, 6, [(1.75, 3), (15, 3), (15, 12.5), (1.75, 12.5)]), *plates(1, wheel), *pins, pivots=[(8, 8), (8, 7.75)], solid=(*plates(0, cut(board, wheel)), *pins))
+    # The bracket is the left wall, carried on: the board begins and ends on it. The fan is a disc and the pins are one plug, or both are crumbs.
+    # The plug lies towards the bracket: in the middle it was the neck of a sign or the foot of a camera.
+    board, contacts, fan, bracket = box(1.75, 2.5, 15, 12, [.25, 2.25, 2.25, .25]), box(4, 11, 10, 14, .75), disc(8, 7.25, 2), pen((1.75, 1.75), (1.75, 14.25))
+    add('graphics-card', 'square', ('A', 0, 9, [(2, 2.5), (15, 2.5), (15, 12), (2, 12)]), bracket, *steady(0, contacts), *steady(1, fan), pivots=[(8, 8), (8, 7.25)],
+        solid=(*plates(0, cut(ease(join(board, contacts)), disc(8, 7.25, 2.5))), bracket))
     case = box(1, 4.25, 15, 14, 1.5)
     poles = [pen((x, 2.5), (x+2, 2.5)) for x in (3, 11)]
     signs_ = [bar((3.75, 9.125), (6.5, 9.125)), ease(join(bar((7.75, 9.125), (12.25, 9.125)), bar((10, 6.875), (10, 11.375))))]

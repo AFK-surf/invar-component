@@ -8,7 +8,7 @@ from math import acos, atan2, degrees, dist, pi
 from icon_cut import (AIR, PEN, almond, apart, arc, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, rails,
                       ribbon, round_, shell, shift, turn)
 from icon_geom import chain, circle_arc, fillet_chain, line, polar, spin, valley
-from icon_parts import bend, curve, ring_, bead, lean, leaned, dome, bowl, cloud, moored, behind, engraved, wall
+from icon_parts import bead, behind, bend, bowl, cloud, curve, dome, engraved, lean, leaned, moored, ring_, steady, wall
 
 
 def food(add):
@@ -155,8 +155,10 @@ def rides(add):
     rotor = pen((6.25, 1.75), (6.25, 5)), pen((1.75, 1.75), (10.75, 1.75), part=1)
     add('helicopter', 'square', *shell(0, pod), *boom, *rotor, pivots=[(8, 8), (6.25, 1.75)], solid=(*plates(0, pod), *boom, *rotor))
     arms = [ring_(x, y, 2.5, i) for i, (x, y) in enumerate(((3.5, 3.5), (3.5, 12.5), (12.5, 3.5), (12.5, 12.5)), 1)]
-    booms = pen((4.75, 4.75), (11.25, 11.25)), pen((11.25, 4.75), (4.75, 11.25))
-    add('drone', 'square', *booms, *arms, pivots=[(8, 8), (3.5, 3.5), (3.5, 12.5), (12.5, 3.5), (12.5, 12.5)])
+    # One line there and back through the body, which covers its turns.
+    hub, ends = (8, 8), [(5, 5), (11, 5), (11, 11), (5, 11)]
+    booms = pen(ends[0], *[p for end in ends[1:] for p in (hub, end)])
+    add('drone', 'square', booms, *steady(0, box(6, 4.75, 10, 11.25, 2)), *arms, pivots=[(8, 8), (3.5, 3.5), (3.5, 12.5), (12.5, 3.5), (12.5, 12.5)])
     jet = shift(ease(join(box(6.75, .5, 9.25, 14, [1.25, 1.25, .5, .5]), *[f(w) for w in (poly([(8, 4.5), (14.75, 9.25), (14.75, 11.25), (8, 9.75)], [0, .75, .75, 0]),
                                                                    poly([(7.5, 12), (11.25, 14.5), (11.25, 16), (7.5, 15.25)], [0, .5, .5, 0])) for f in (lambda q: q, mirror)]), .5), 0, -.75)
     add('plane', 'diagonal', *plates(0, lean(jet)), solid=plates(0, lean(jet)))
@@ -299,9 +301,10 @@ def things(add):
     beads = [q for i, (x, y) in enumerate(((5.5, 5.75), (10.5, 10.25), (9.5, 5.75))) for q in plates(i, disc(x, y, 1.5))]
     add('abacus', 'square', *shell(0, rack), *rods, *beads, pivots=[(8, 8)],
         solid=(*plates(0, cut(rack, box(3.25, 3.25, 12.75, 12.75, 1))), *[pen((3, y), (13, y)) for y in (5.75, 10.25)], *beads))
-    # The beam stands in the gap of the inner ring, and takes it with it.
-    add('radar', 'disc', ring_(8, 8, 7), ('U', 1, 0, circle_arc(8, 8, 3.25, 0, 270)), leaned(1, (8, 8), (14.25, 8), angle=-45), bead(8, 8, 1.25, 1), pivots=[(8, 8)],
-        solid=(*plates(0, disc(8, 8, 7)), ('Q', 1, 0, circle_arc(8, 8, 3.5, 0, 270)), ('G', 1, 0, leaned(1, (8, 8), (17, 8), angle=-45)[3]), ('Q', 1, 0, circle_arc(8, 8, 1.25, 0, 360))))
+    # The beam stands in the gap of the inner ring, and takes it with it. The gap is as wide as the white between the rings. In the
+    # solid it ends inside the rim: through it, it left two points there.
+    add('radar', 'disc', ring_(8, 8, 7), ('U', 1, 0, circle_arc(8, 8, 3.25, 20, 250)), leaned(1, (8, 8), (14.25, 8), angle=-45), bead(8, 8, 1.25, 1), pivots=[(8, 8)],
+        solid=(*plates(0, disc(8, 8, 7)), ('Q', 1, 0, circle_arc(8, 8, 3.5, 20, 250)), ('G', 1, 0, leaned(1, (8, 8), (12.7, 8), angle=-45)[3]), ('Q', 1, 0, circle_arc(8, 8, 1.25, 0, 360))))
     # A pan is a line and not a plate: solid pans under cords run together at 12 px.
     pans = [('U', i, *p[2:]) for i, x in ((2, 3.75), (3, 12.25)) for p in shell(i, round_((x, 8.5, 2), (x, 4, .25)))]
     beam = [pen((3.75, 3.75), (12.25, 3.75), part=1), *pans]

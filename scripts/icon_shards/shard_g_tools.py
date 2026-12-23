@@ -5,19 +5,20 @@ cut out of a plate is 1, plates stand 1 apart, and every outline is cut from
 circles and lines by `icon_cut`. Tools lean on the diagonal and are drawn
 upright first, then turned as one.
 """
-from math import cos, radians, sin
+from math import cos, pi, radians, sin
 
+from icon_bodies import open_frame
 from icon_cut import (PEN, apart, bar, box, common, cut, disc, ease, fold, grow, join, mirror, pen, plates, poly, rail, rails, ribbon,
                       ring, round_, shell, shift, turn)
 from icon_geom import arrowhead, chain, circle_arc, fillet_chain, line, polar
-from icon_parts import bend, along, dome, yielding, marked
+from icon_parts import bead, bend, along, curve, dome, steady, yielding, marked
 
 
 def controls(add):
-    dx, dy = 2.58*cos(radians(53.75)), 2.58*sin(radians(53.75))
-    add('shuffle', 'square', bend([(1.75, 4.25), (4.5, 4.25), (10, 11.75), (13.5, 11.75)], [0, 1.5, 1.5, 0]),
-        bend([(1.75, 11.75), (4.5, 11.75), (7.25-dx, 8+dy)], [0, 1.5, 0]), bend([(7.25+dx, 8-dy), (10, 4.25), (13.5, 4.25)], [0, 1.5, 0]),
-        *[('L', 1, 0, arrowhead((14.25, y), 0, 2.5)) for y in (4.25, 11.75)])
+    dx, dy = 3*cos(radians(53.75)), 3*sin(radians(53.75))
+    add('shuffle', 'square', bend([(1.75, 4.25), (4.25, 4.25), (9.75, 11.75), (13.5, 11.75)], [0, 2, 2, 0]),
+        bend([(1.75, 11.75), (4.25, 11.75), (7-dx, 8+dy)], [0, 2, 0]), bend([(7+dx, 8-dy), (9.75, 4.25), (13.5, 4.25)], [0, 2, 0]),
+        *[('S', 1, 0, arrowhead((14.25, y), 0, 2.25)) for y in (4.25, 11.75)])
     add('repeat', 'square', bend([(1.75, 7.25), (1.75, 4.25), (13.5, 4.25)], [0, 2, 0]), ('L', 0, 0, arrowhead((14.25, 4.25), 0, 2.5)),
         bend([(14.25, 8.75), (14.25, 11.75), (2.5, 11.75)], [0, 2, 0], 1), ('L', 1, 0, arrowhead((1.75, 11.75), 180, 2.5)))
     tip = poly([(1.5, 1.5), (12.5, 8), (1.5, 14.5)], 1.25)
@@ -27,23 +28,26 @@ def controls(add):
         add(name, 'square', *shell(1, side(tip)), ('L', 0, 0, [(x, 3.25), (x, 12.75)]),
             solid=(*plates(1, side(tip)), ('L', 0, 0, [(x, 3.25), (x, 12.75)])))
     add('power', 'disc', ('U', 0, 0, circle_arc(8, 8.75, 5.5, -48, 228)), ('L', 1, 0, [(8, 1.75), (8, 7.5)]))
-    marked(add, 'toggle', 'strip', box(1, 3.5, 15, 12.5, 4.5), disc(10.5, 8, 2.25), pivots=[(8, 8), (10.5, 8)])
+    # The knob gives way to a bold wall. In the solid it has no wall beside it and is larger.
+    track = box(1, 3.5, 15, 12.5, 4.5)
+    add('toggle', 'strip', *shell(0, track), bead(10.5, 8, 2, 1), pivots=[(8, 8), (10.5, 8)], solid=(*plates(0, cut(track, disc(10.5, 8, 2.25))), *plates(1)))
     add('asterisk', 'square', *[('L', 0, 0, [polar(8, 8, 6.25, a), polar(8, 8, 6.25, a+180)]) for a in (30, 90, 150)])
     add('infinity', 'strip', ('U', 0, 0, rail(round_((11.5, 8, 2.75), (4.5, 8, -2.75))[0], True)))
     add('sigma', 'square', bend([(12.75, 4), (12.75, 1.75), (3.25, 1.75), (8.5, 8), (3.25, 14.25), (12.75, 14.25), (12.75, 12)], [0, .5, .75, .5, .75, .5, 0]))
     add('divide', 'square', ('L', 0, 0, [(1.75, 8), (14.25, 8)]), *plates(1, disc(8, 3.25, 1.25)), *plates(2, disc(8, 12.75, 1.25)))
     beam = [(8, 8), (8, 1.75), (4.75, 1.75)], [(8, 8), (8, 1.75), (11.25, 1.75)], [(8, 8), (8, 14.25), (4.75, 14.25)], [(8, 8), (8, 14.25), (11.25, 14.25)]
-    add('cursor-text', 'upright', *[bend(p, [0, 1.5, 0]) for p in beam])
-    arrow = poly([(6, 6), (15, 9.25), (11.25, 11.25), (9.25, 15)], [.75, .5, .5, .5])
-    add('cursor-click', 'square', *shell(1, arrow), *[('L', 0, 0, [polar(6, 6, 3, a), polar(6, 6, 4.25, a)]) for a in (180, 225, 270)],
-        solid=(*plates(1, arrow), *[('L', 0, 0, [polar(6, 6, 3, a), polar(6, 6, 4.25, a)]) for a in (180, 225, 270)]))
+    # Wide bends: the fork at its ends keeps it from being a letter.
+    add('cursor-text', 'upright', *[bend(p, [0, 2.5, 0]) for p in beam])
+    # The arrow of `mouse-pointer`, and one round the point it presses. Three rays had no room and were crumbs.
+    add('cursor-click', 'square', ('B', 1, 4, [(5.25, 5.25), (15, 9), (10.5, 10.5), (9, 15)]), curve(0, circle_arc(5.5, 5.5, 3.75, 180, 270)))
     needle = poly([(8, -.25), (15.25, 16), (8, 12.25), (.75, 16)], [1, 1, 1.5, 1])
     add('navigation', 'triangle', *shell(0, needle), solid=plates(0, needle))
     knots = [box(1, 10.5, 5.5, 15, 1), box(10.5, 1, 15, 5.5, 1)]
     path = ('U', 1, 0, fillet_chain([(3.25, 11), (3.25, 3.25), (11, 3.25)], [0, 4.5, 0]))
     add('vector', 'square', path, *shell(0, knots[0]), *shell(0, knots[1]), solid=(path, *plates(0, *knots)))
+    # Frame and window end on one line at every pen: both are given by their outside.
     screen, inset = box(1, 2, 15, 14, 2.5), box(8, 8.5, 15, 14, 1.25)
-    add('picture-in-picture', 'tray', *rails(0, yielding(screen, inset)), *plates(1, inset), pivots=[(8, 8), (15, 14)],
+    add('picture-in-picture', 'tray', *open_frame([(1, 2), (15, 2), (15, 14), (1, 14)], 10, inset), *steady(1, inset), pivots=[(8, 8), (15, 14)],
         solid=(*plates(0, ease(cut(screen, box(7, 7.5, 18, 17, [2.25, 0, 0, 0])), .5)), *plates(1, inset)))
     hexa = poly([polar(8, 8, 7.375, -90+60*i) for i in range(6)], 1.5)
     add('hexagon', 'disc', *shell(0, hexa), solid=plates(0, hexa))
@@ -75,10 +79,9 @@ def office(add):
     legs = [('L', 0, 0, [(x, 11.5), (x, 13.25)]) for x in (4, 12)]
     add('projector', 'tray', *shell(0, beamer), *plates(1, ring(10, 7.75, 2.25)), *plates(0, bar((3.75, 7.75), (5.75, 7.75))), *legs, pivots=[(8, 8), (10, 7.75)],
         solid=(*plates(0, cut(beamer, eye, bar((3.75, 7.75), (5.75, 7.75)))), *plates(1, disc(10, 7.75, 1.25)), *legs))
-    cups = [box(1, 7.5, 4.75, 12.25, 1.5), box(11.25, 7.5, 14.5, 12.25, [1.5, .25, .25, 1.5])]
-    band = ('U', 0, 0, chain(line((1.75, 9), (1.75, 8)), circle_arc(8, 8, 6.25, 180, 360), line((14.25, 8), (14.25, 9))))
-    boom = bend([(14.25, 9), (14.25, 14.25), (8.5, 14.25)], [0, 1.5, 0], 1)  # the band carried on, so the cup ends under it
-    add('headset', 'square', band, *plates(0, *cups), boom)
+    # Band, cups and boom are given by their outside and lie on one line there, whatever the pen. The band ends in the cups.
+    cup = box(1, 7.25, 4.75, 11.5, [.25, 1.25, 1.25, 1.25])
+    add('headset', 'square', ('E', 0, 0, [(8, 8), (7, 7), (pi, pi)]), *steady(0, cup, mirror(cup)), ('A', 1, 10, [(15, 10), (15, 15), (8, 15)]))
     goggles = ease(cut(box(1, 3.5, 15, 13, 3), poly([(8, 9.75), (11, 14), (5, 14)], [1.25, 0, 0])), .75)
     add('vr-headset', 'tray', *shell(0, goggles), solid=plates(0, ease(cut(goggles, bar((4.25, 6.5), (6.75, 6.5))))))
     add('rss', 'square', *plates(0, disc(2.75, 13.25, 1.75)), ('U', 1, 0, circle_arc(2.5, 13.5, 6.25, 270, 360)), ('U', 2, 0, circle_arc(2.5, 13.5, 11.75, 270, 360)), pivots=[(2.5, 13.5)])

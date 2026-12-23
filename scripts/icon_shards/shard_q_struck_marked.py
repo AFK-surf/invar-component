@@ -1,7 +1,7 @@
 """Known things with a mark on them: struck off, added to, checked, starred. The body is that of the icon they come from."""
 from math import atan2, cos, radians, sin
 
-from icon_bodies import (BESIDE, BOOKMARK, CORNER, FRAME, arrow, bang, Body, carved, cross, dot, five_star, loupe, open_frame, pencil,
+from icon_bodies import (BESIDE, BOOKMARK, CORNER, FRAME, arrow, bang, Body, carved, cross, dot, five_star, open_frame, pencil,
                          plus, seat, shield_line, sparkle)
 from icon_cut import HALO, PEN, SLASH, bar, box, common, cut, disc, ease, grow, inked, join, pen, plates, poly, rail, rails, shell, trim
 from icon_geom import belt, chain, circle_arc, clockwise_shell, fillet_chain, line, polar
@@ -21,8 +21,10 @@ def near_hill(x, y, far):
 
 def pictured(add, name, mark, room, at, bay=None):
     """A picture that is open in its upper right corner, with a mark there. `bay` is what a round mark takes out of the solid."""
-    hill = near_hill(4.75, 7.5, 6)
-    add(name, 'square', *open_frame(PICTURE, 13, room), ('U', 0, 0, hill), *mark, pivots=[(8, 8), at],
+    hill = near_hill(4.5, 8, 5.7)
+    # Its two feet are straight lines of their own: such an end goes with the axis of the wall, whatever the pen.
+    slopes = ('L', 0, 0, [(1.75, 10.75), hill[3]]), ('U', 0, 0, hill[3:-3]), ('L', 0, 0, [hill[-4], hill[-1]])
+    add(name, 'square', *open_frame(PICTURE, 13, grow(room, .5)), *slopes, *mark, pivots=[(8, 8), at],
         solid=(*plates(0, ease(cut(SHEET, bay or grow(room)), .5)), ('Q', 0, 0, hill), *mark))
 
 
@@ -34,23 +36,23 @@ def small_bolt(k):
 def struck(add):
     # ------------------------------------------------------------ Pictures
     # Lower than `image`, and the strike a little longer than elsewhere, so that both of its ends stand clear of the frame: on the full one it
-    # ran from bend to bend, and that is a box cut in two. Of the hill the outline keeps its crest, whole and clear of the strike. In the
-    # solid it goes on behind the strike.
+    # ran from bend to bend, and that is a box cut in two. It has the sun and no hill: what the strike left of one was a hook.
     frame, across = ('B', 0, 11, [(1, 2.5), (15, 2.5), (15, 13.5), (1, 13.5)]), (*SLASH[:3], [(2, 2), (14, 14)])
-    add('image-off', 'square', frame, ('U', 0, 0, near_hill(4.25, 8.25, 1.75)), ('K', 0, 0, [(11, 6.25), (1.25, 0)]), across,
-        solid=(frame, ('Q', 0, 0, near_hill(4.75, 7.5, 6)), ('K', 0, 0, [(11.25, 5.5), (1.25, 0)]), across))
+    sun = lambda x, y: ('K', 0, 0, [(x, y), (1.25, 0)])
+    add('image-off', 'square', bend([(1.75, 5.25), (1.75, 12.75), (9.25, 12.75)], 2.25), bend([(3.25, 3.25), (14.25, 3.25), (14.25, 10.75)], 2.25), sun(11, 6.5), across,
+        solid=(frame, sun(11.5, 5.75), across))
     pictured(add, 'image-plus', plus(*BESIDE), seat(plus(*BESIDE)), BESIDE)
     # A round bay that ends in the frame on a curve leaves a horn there, so it runs out straight.
     star = 12, 4.5
-    pictured(add, 'image-sparkle', plates(1, sparkle(*star)), disc(*star, 2.75), star, box(8.25, -4, 20, 8.25, 3.75))
+    pictured(add, 'image-sparkle', steady(1, sparkle(*star)), disc(*star, 2.75), star, box(8.25, -4, 20, 8.25, 3.75))
     # The glass stands over the lower right, where its handle points. Its ring is an open line that begins and ends under the handle, so it is a
-    # ring in the solid too. It leaves of the hill no more than its crest, which is a hill only under a sun. The glass swings about the end of
+    # ring in the solid too. It leaves of the hill no more than a stub, so the picture is told by its sun. The glass swings about the end of
     # its handle, so there is a quarter of a unit more air round it than round a mark that stands still.
     c, grip = 10.75, (14.25, 14.25)
-    glass = loupe(c, c, hold=grip)
-    slope = trim(near_hill(4.75, 7, 7.25), disc(c, c, 3.5+HALO))[0]
-    add('image-search', 'square', *open_frame(PICTURE, 13, disc(c, c, 3.5)), ('U', 0, 0, slope), *dot(c, 5.25, part=0), *glass,
-        pivots=[(8, 8), grip], solid=(*plates(0, ease(cut(SHEET, box(6.25, 6.25, 20, 20, 4.5)), .5)), ('Q', 0, 0, slope), *dot(c, 4, part=0), *glass))
+    glass = curve(1, circle_arc(c, c, 2.75, 45, 404)), ('S', 1, 0, [polar(c, c, 2.75, 45), grip])
+    sun = dot(5.25, 5.5, 1.25, 0)
+    add('image-search', 'square', *open_frame(PICTURE, 13, disc(c, c, 3.75)), *sun, *glass,
+        pivots=[(8, 8), grip], solid=(*plates(0, ease(cut(SHEET, disc(c, c, 4.75), box(c, c-4.75, 20, 20, 0), box(c-4.75, c, 20, 20, 0)), .75)), *sun, *glass))
     # A pile seen from the front, as in `collection`: beside a sheet that looks out at the corner the picture was too small for a hill and a sun.
     front, back = ('B', 0, 11, [(1, 4), (15, 4), (15, 14.5), (1, 14.5)]), pen((4.25, 1.75), (11.75, 1.75), part=1)
     hill, sun = near_hill(4.75, 8, 5.75), lambda y: ('K', 0, 0, [(10.75, y), (1.25, 0)])
@@ -90,12 +92,12 @@ def struck(add):
     screen = ('B', 0, 10, [(1, 1), (15, 1), (15, 11.5), (1, 11.5)]), ('L', 0, 0, [(8, 11), (8, 14.25)]), ('L', 0, 0, [(5.25, 14.25), (10.75, 14.25)])
     for name, mark in (('screen-share', arrow(8, 6.25, -90, 2, 2.25)), ('screen-share-off', cross(8, 6.25))):
         add(name, 'square', *screen, *carved(mark), pivots=[(8, 8), (8, 6.25)])
-    # A wider body than that of `video`, or the plus would touch its walls, and a plus a little smaller, or the lens would close.
-    body, middle = [(1, 3), (10.5, 3), (10.5, 13), (1, 13)], (5.75, 8)
-    lens = fillet_chain([(10, 6.25), (14.25, 3.75), (14.25, 12.25), (10, 9.75)], [0, .75, .75, 0])
-    mass = clockwise_shell(fillet_chain([(11.5, 6.25), (15, 3.5), (15, 12.5), (11.5, 9.75)], [.5, 1, 1, .5], True))
-    add('video-plus', 'strip', ('B', 0, 8, body), ('U', 0, 0, lens), *carved(plus(*middle, 1.75)), pivots=[(8, 8), middle],
-        solid=(('B', 0, 10, body), ('P', 0, 0, mass), *carved(plus(*middle, 1.75))))
+    # A wider body than that of `video`, or the plus would touch its walls, and a plus a little smaller.
+    body, middle = [(1, 3), (11, 3), (11, 13), (1, 13)], (6, 8)
+    lens = fillet_chain([(10.5, 6.75), (14.25, 4), (14.25, 12), (10.5, 9.25)], [0, .75, .75, 0])
+    mass = clockwise_shell(fillet_chain([(11.75, 5.625), (15, 2.875), (15, 13.125), (11.75, 10.375)], [.5, 1, 1, .5], True))
+    add('video-plus', 'strip', ('B', 0, 10, body), ('U', 0, 0, lens), *carved(plus(*middle, 1.5)), pivots=[(8, 8), middle],
+        solid=(('B', 0, 10, body), ('P', 0, 0, mass), *carved(plus(*middle, 1.5))))
 
 
 WINDOW = Body('tray', FRAME, (8, 9.25), 12, tuple(dot(x, 5.25, .75, 0)[0] for x in (4.25, 6.5, 8.75)))
@@ -182,14 +184,15 @@ def marked(add):
         solid=(*plates(0, ease(cut(poly(app, 3), grow(count)), .5)), *plates(1, count)))
     # The top is open as wide as the head is, or a bold wall comes near the ends of its arms. In the solid an arrow from outside
     # would part the screen, so there it is inside, in the middle.
-    screen, foot, fall = [(1, 1.5), (15, 1.5), (15, 11), (1, 11)], pen((5.25, 14.25), (10.75, 14.25)), arrow(8, 4.5, 90, reach=2.25)
-    add('install', 'square', *open_frame(screen, 10, box(6.25, 1, 9.75, 3, .5)), pen((8, 10.5), (8, 14.25)), foot, *fall, pivots=[(8, 8), (8, 4.5)],
-        solid=(('B', 0, 10, screen), pen((8, 11), (8, 14.25)), foot, *carved(arrow(8, 6.25, 90, 2.25, 2.25))))
-    # As high a hump as on `camera`, though the body is little more than half as wide: lower, it is gone at 12 pixels. The lens leaves
-    # no more than a line of the body over and under it, or the camera is a lump among the outlines.
-    lens = disc(8, 8.625, 1.75)
-    camera = ease(join(box(3.75, 5.5, 12.25, 11.75, 1.5), poly([(4.75, 6.25), (6.25, 4), (9.75, 4), (11.25, 6.25)], [0, .5, .5, 0])), .5)
-    add('screenshot', 'square', *CORNER_MARKS, *plates(1, cut(camera, lens)), pivots=[(8, 8), (8, 8.625)])
+    # Its stem begins where the frame does.
+    screen, foot, fall = [(1, 1.5), (15, 1.5), (15, 11.5), (1, 11.5)], pen((5.25, 14.25), (10.75, 14.25)), arrow(8, 4.875, 90, 2.625, 2.25)
+    add('install', 'square', *open_frame(screen, 10, box(6.25, 1, 9.75, 3, .5)), pen((8, 11), (8, 14.25)), foot, *fall, pivots=[(8, 8), (8, 4.875)],
+        solid=(('B', 0, 10, screen), pen((8, 11.5), (8, 14.25)), foot, *carved(arrow(8, 6.5, 90, 2.5, 2.25))))
+    # A small camera, a whole unit clear of the corners even when they are bold. Any larger it was a blob at 16 px; a plain disc in
+    # its place was a button to record. It keeps its size, or a thin pen takes the hump away.
+    lens = disc(8, 8.5, 1.75)
+    camera = ease(join(box(4, 5.5, 12, 11.5, 1.5), poly([(5.5, 6.5), (6.5, 4.5), (9.5, 4.5), (10.5, 6.5)], [0, .5, .5, 0])), .5)
+    add('screenshot', 'square', *CORNER_MARKS, *steady(1, cut(camera, lens)), pivots=[(8, 8), (8, 8.5)])
 
 
 def draw(add):

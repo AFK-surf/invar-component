@@ -95,6 +95,9 @@ def held(rows, hidden=()):
             for turned in (False,True):
                 run = pts[::-1] if turned else pts
                 for wall in frames:
+                    x0,y0,x1,y1 = wall.box
+                    if not (x0 < run[-1][0] < x1 and y0 < run[-1][1] < y1):
+                        continue
                     foot = first(segments(run)[-1]) if op in "UQ" else run[-2]
                     inner = all(within(p,wall.edge) for p in run[:-1])
                     now, goal = wall.deep(run[-1],inner), wall.goal(run[-1],run[-2],inner)
@@ -117,13 +120,14 @@ def held(rows, hidden=()):
                         path[-1] = (*s[:4],s[4]*lo) if s[0] == "A" else (s[0],s[1],spot(lo))
                         run = rail(path) if op in "UQ" else [first(path[0])]+[last(x) for x in path]
                         continue
-                    turn = next((k/64 for k in range(63,-1,-1) if off(k/64)*off(1) < 0),None)  # the nearest place that is right
+                    home = off(1)
+                    turn = next((k/64 for k in range(63,-1,-1) if off(k/64)*home < 0),None)  # the nearest place that is right
                     if turn is None:
                         continue
                     lo,hi = turn,1.
                     for _ in range(40):
                         mid = (lo+hi)/2
-                        lo,hi = (lo,mid) if off(mid)*off(1) > 0 else (mid,hi)
+                        lo,hi = (lo,mid) if off(mid)*home > 0 else (mid,hi)
                     if (1-lo)*_length(s) > max(1.5,1.4*(now-goal)):  # it runs along the wall, not into it
                         continue
                     path[-1] = _split(s,[lo])[0]

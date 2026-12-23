@@ -3,10 +3,10 @@ and what a phone sends."""
 from math import cos, pi, sqrt, tan
 
 from icon_bodies import FRAME, bang, dot, note, open_frame, padlock, play_mark
-from icon_cut import (HALO, apart, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, rails, ribbon, round_,
+from icon_cut import (HALO, PEN, apart, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, rail, rails, ribbon, round_,
                       shell, shift, trim, turn)
 from icon_geom import arrowhead, circle_arc, fillet_chain, line, polar, round_arrow, stadium
-from icon_parts import CORNER_MARKS, bead, bend, half, lean, leaned, marked, numeral, yielding
+from icon_parts import CORNER_MARKS, bead, bend, half, lean, leaned, marked, numeral, steady, yielding
 
 
 # The clip: a solid play triangle in the middle of what holds it. Its middle of weight stands on the middle of the square.
@@ -68,11 +68,11 @@ def controls(add):
         run, head = round_arrow(start=188, left=left)
         add(name, 'disc', *ten, ('U', 1, 0, run), ('S', 1, 0, head), pivots=[(8, 8), (8, 8)])
     # Two signs and not three marks: the bars are nearer to each other than to the triangle.
-    add('play-pause', 'strip', ('B', 0, 5, [(1, 2.75), (8.25, 8), (1, 13.25)]), *[pen((x, 3.75), (x, 12.25)) for x in (11.25, 14.25)])
+    add('play-pause', 'strip', ('B', 0, 5, [(1, 2.75), (8, 8), (1, 13.25)]), *[pen((x, 3.75), (x, 12.25)) for x in (11, 14.25)])
     # The two arrows of `repeat`. In the loop there is room for a speck, so the figure stands where the lower arrow would turn up.
     add('repeat-one', 'square', *numeral(1, 11.625, 14.25, 3, 5.25, 0),
         bend([(1.75, 7.25), (1.75, 4.25), (13.5, 4.25)], [0, 2, 0], 1), ('L', 1, 0, arrowhead((14.25, 4.25), 0, 2.5)),
-        pen((9.5, 11.75), (2.5, 11.75), part=2), ('L', 2, 0, arrowhead((1.75, 11.75), 180, 2.5)),
+        pen((9.5, 11.75), (2.5, 11.75), part=2), ('S', 2, 0, arrowhead((1.75, 11.75), 180, 2.5)),
         pivots=[(8, 8), (8, 4), (8, 12)])
     # Half of the ring runs, the other half is drawn out into a few long steps.
     runs = (-90, 90), *[(a-13.5, a+13.5) for a in (128, 180, 232)]
@@ -91,8 +91,8 @@ def clips(add):
 
 
 def lists(add):
-    add('play-next', 'square', pen((9.25, 4.25), (14.25, 4.25)), pen((1.75, 9.25), (14.25, 9.25)), pen((1.75, 13.75), (9.5, 13.75)),
-        *plates(1, play_mark(1, 4.25, 5.5, 6)), pivots=[(8, 8), (3, 4.25)])
+    add('play-next', 'square', pen((8.5, 3.75), (14.25, 3.75)), pen((1.75, 9.25), (14.25, 9.25)), pen((1.75, 13.75), (9.5, 13.75)),
+        *steady(1, play_mark(1, 3.75, 4.75, 5)), pivots=[(8, 8), (3, 3.75)])
     add('playlist', 'square', pen((1.75, 2.75), (14.25, 2.75)), pen((1.75, 7.25), (8.5, 7.25)), pen((1.75, 11.75), (6, 11.75)),
         *note(11.75, 12.75, 7, 2.25, 0))
 
@@ -151,14 +151,13 @@ def screens(add):
     run, head = round_arrow(start=98)
     add('rotation-lock', 'square', ('U', 0, 0, run), ('S', 0, 0, head), *padlock(12, 11), pivots=[(8, 8), (12, 11)])
     # The arrow leaves the small window for the corner of the large one. A slit parts them: drawn as one, they were a flag on a box.
-    screen, inset = box(1, 2, 15, 14, 2.5), box(10, 9.5, 15, 14, 1.25)
-    x, y = 4.75, 5.75
-    head = arrowhead((x, y), 225)
-    way = pen((x+.55, y+.55), (8, 9), part=1), ('L', 1, 0, head)
-    # The same arrow as air.
-    white = ease(join(ribbon(fillet_chain([head[0], (x, y), head[2]], .75)), bar((x+.25, y+.25), (8, 9))))
-    add('picture-in-picture-exit', 'tray', *rails(0, yielding(screen, inset)), *plates(0, inset), *way, pivots=[(8, 8), (6, 7)],
-        solid=plates(0, cut(ease(cut(screen, box(9, 8.5, 18, 17, [2.25, 0, 0, 0])), .5), white), inset))
+    screen, inset = box(1, 2, 15, 14, 2.5), box(10.75, 10.25, 15, 14, 1.25)
+    x, y = 5, 5.75
+    way = pen((x+.55, y+.55), (8.5, 9.25), part=1), ('L', 1, 0, arrowhead((x, y), 225, 2.25))
+    # The same arrow as air, as wide and as round as the pen draws it: its two arms and its shaft.
+    white = [('Q', 1, 0, rail(bar(p, q, PEN)[0], True)) for p, q in (((x-.75, y), (8.93, y)), ((x, y-.75), (x, 9.68)), ((x-.25, y-.25), (9, 9.75)))]
+    add('picture-in-picture-exit', 'tray', *open_frame([(1, 2), (15, 2), (15, 14), (1, 14)], 10, inset), *steady(0, inset), *way, pivots=[(8, 8), (6, 7)],
+        solid=(*plates(0, ease(cut(screen, box(9.75, 9.25, 18, 17, [2.25, 0, 0, 0])), .5)), *white, *plates(0, inset)))
     # As large as the marks leave room for: only so do the three sides of the cube keep a white of their own.
     ways = [polar(8, 8, 8, a) for a in (-150, -30, 90)]
     six = lambda r, c: poly([polar(8, 8, r, -90+60*i) for i in range(6)], c)

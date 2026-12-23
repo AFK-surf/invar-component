@@ -347,9 +347,9 @@ def devices(add):
     """Joined to the older groups: Interface and State."""
     charged(add, 'battery', 10.25, full=True)
     charged(add, 'battery-low', 5.5)
-    socket = box(3, 5, 13, 11.5, [.75, .75, 4, 4])
+    socket = box(3, 5, 13, 11.5, [1.25, 1.25, 4, 4])
     prongs = [('L', 0, 0, [(x, 1.75), (x, 5.5)]) for x in (5.75, 10.25)]
-    add('plug', 'upright', *shell(0, socket), *prongs, ('L', 0, 0, [(8, 11), (8, 14.25)]), pivots=[(8, 14)], solid=(*plates(0, socket), *prongs, ('L', 0, 0, [(8, 11), (8, 14.25)])))
+    add('plug', 'upright', *shell(0, socket), *prongs, ('L', 0, 0, [(8, 11), (8, 14.25)]), pivots=[(8, 14)])
     shell_, wheel = box(3.25, 1, 12.75, 15, 4.5), bar((8, 3.75), (8, 6.75), PEN)
     add('mouse', 'upright', *shell(0, shell_), *plates(1, wheel), pivots=[(8, 8), (8, 5)], solid=(*plates(0, cut(shell_, wheel)), *plates(1)))
     cabinet = box(2.75, 1, 13.25, 15, 1.75)

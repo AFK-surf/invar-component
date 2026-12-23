@@ -10,7 +10,7 @@ Shared skeletons, decided once and reused by every drawing below:
 - slash: the shared 45 degree slash of every -off drawing;
 - type: cap height from 2.5 to 13.5 on the centreline, one stroke throughout.
 """
-from math import asin, atan2, cos, degrees, sin, sqrt, tan, pi, radians
+from math import atan2, cos, degrees, sin, sqrt, tan, pi, radians
 
 from icon_bodies import PAGE, FOLDER, FRAME, HOUSE, cloud_line
 import icon_cut as C
@@ -18,6 +18,7 @@ from icon_cut import SLASH
 from icon_parts import numeral
 from icon_geom import (arrowhead, bearing, circle_circle_intersect, chain, circle_arc, circle_line_tangent, clockwise_shell, belt, valley,
                        fillet_chain, gear_from_circles, line, polar, stadium, two_circle_tangent)
+from icon_quality import HOLDS
 
 
 # ---------------------------------------------------------------- helpers
@@ -93,7 +94,7 @@ def _polar(cx, cy, r, deg):
     return (cx + r * cos(radians(deg)), cy + r * sin(radians(deg)))
 
 
-SPEAKER = [(1, 5), (3.5, 5), (7.25, 2), (7.25, 14), (3.5, 11), (1, 11)]
+SPEAKER = [(1, 5), (3.25, 5), (6.75, 2), (6.75, 14), (3.25, 11), (1, 11)]
 
 
 def _speaker(dx=0):
@@ -106,16 +107,15 @@ def _plus(part, cx, cy, h):
             ('G', part, 0, [(cx, cy - h), (cx, cy + h)])]
 
 
-def _wave(r, span, dx=0):
-    # An open arc about the speaker. The rail is given by its outer radius.
-    return ('E', 0, 0, [(5.25 + dx, 8), (r + 0.75, r + 0.75), (radians(-span), radians(2 * span))])
+# Sound spreads in one cone from the throat of the speaker: each ring is the one before it, further out. The second is as
+# tall as the speaker, and the white from the speaker to the first is about that from ring to ring.
+THROAT = 5.25, 8
 
 
-# The first wave stands alike in every member of the family. One more keeps a
-# full pen of air from it, two more keep two thirds each.
-# Sound spreads in one cone: each ring is the one before it, further out.
-NEAR, FAR = _wave(4.25, 36), _wave(7.25, 36)
-LOUD = NEAR, _wave(6.75, 36), _wave(9.25, 36)
+def _wave(part, x, span=31):
+    """The ring that crosses the axis at x. The rail is given by its outer radius."""
+    r = x + C.PEN/2 - THROAT[0]
+    return 'E', part, 0, [THROAT, (r, r), (radians(-span), radians(2 * span))]
 
 
 def _gear(teeth=6, outer=7.25, root=5.75, tip=15.0, base=19.0):
@@ -165,8 +165,9 @@ def _text(odd, even):
         zip((2.75, 6.25, 9.75, 13.25), (odd, even, odd, even)))]
 
 
-# A strike half a unit nearer to the upper right, for what has a joint or a corner on the diagonal itself.
-HIGHER = 'X', 0, SLASH[2], [(2.875, 1.875), (13.625, 12.625)]
+# The body of `camera`: a low hump whose sides rise at 45 degrees, with a level shoulder on either side.
+CAMERA = 'V', 0, 0, clockwise_shell(fillet_chain([(1, 3.5), (4.75, 3.5), (6.25, 2), (9.75, 2), (11.25, 3.5), (15, 3.5), (15, 14), (1, 14)],
+                                                [2.25, 1.25, 1.25, 1.25, 1.25, 2.25, 2.25, 2.25], True))
 
 
 def draw(add):
@@ -337,15 +338,18 @@ def draw(add):
     )
     # The pane a window keeps at its side, shut to a line of the pen and open. It stands free in the frame with as much
     # white around it as the frame is thick, and from one drawing to the other only the edge that faces the room moves.
+    # Shut, it is as thick as the wall at every pen (one more than `HOLDS`); open, it keeps its size and its corners.
     # (`sidebar-left` is `sidebar` by the name that goes with `sidebar-right`.)
     for name, pane, wall in (('panel-left', (4, 5, 5.5, 11), (4, 8)), *((n, (4, 5, 8.5, 11), (4, 8)) for n in ('sidebar', 'sidebar-left')),
                              ('panel-right', (10.5, 5, 12, 11), (12, 8)), ('sidebar-right', (7.5, 5, 12, 11), (12, 8)),
                              ('panel-top', (4, 5, 12, 6.5), (8, 5)), ('panel-bottom', (4, 9.5, 12, 11), (8, 11))):
-        add(name, 'tray', ('B', 0, 12, FRAME), *C.plates(1, C.box(*pane, .75)), pivots=[(8, 8), wall])
+        side = HOLDS if name.startswith('sidebar') else HOLDS+1
+        add(name, 'tray', ('B', 0, 12, FRAME), *[(k, i, side, run) for k, i, _, run in C.plates(1, C.box(*pane, .75))], pivots=[(8, 8), wall])
+    # The side of the window from wall to wall, and the chevron in the middle of the room. A bar as short as the chevron was a letter beside it.
     add('panel-close', 'tray',
         ('B', 0, 12, FRAME),
-        *C.plates(0, C.box(4, 5, 5.5, 11, .75)),
-        ('G', 1, 0, [(11, 5.75), (8.75, 8), (11, 10.25)]),
+        ('G', 0, 0, [(5.75, 3), (5.75, 13)]),
+        ('G', 1, 0, arrowhead((9, 8), 180, 2)),
     )
     # A title bar says window; the three lights alone keep it apart from a panel.
     add('window', 'tray',
@@ -493,75 +497,76 @@ def draw(add):
         solid=(*C.plates(0, C.ease(C.common(C.box(5.25, 1, 10.75, 9, [2.75, 2.75, 0, 0]), C.poly([(1.25+gap, 0), (15, 0), (15, 13.75-gap)], 0)), .25)), *held))
     add('volume', 'tray',
         _speaker(),
-        *((k, i + 1, side, pts) for i, (k, _, side, pts) in enumerate((NEAR, FAR))),
-        pivots=[(5.25, 8)],
+        _wave(1, 10.25), _wave(2, 13.75),
+        pivots=[THROAT],
     )
     # Muted is the driver with a cross where its waves were. A strike through
     # the waves leaves three crumbs.
     add('volume-mute', 'tray',
         _speaker(),
-        ('L', 1, 0, [(10.25, 6), (14.25, 10)]),
-        ('L', 1, 0, [(10.25, 10), (14.25, 6)]),
-        pivots=[(8, 8), (12.25, 8)],
+        ('S', 1, 0, [(9.75, 5.75), (14.25, 10.25)]),
+        ('S', 1, 0, [(9.75, 10.25), (14.25, 5.75)]),
+        pivots=[(8, 8), (12, 8)],
     )
-    # A short head over the bar, then a falling stroke that leaves the bar
-    # vertically and sweeps left along a tangent circle, crossed by the
-    # rising one.
-    drop, swing = 5.25, 5.5
-    bend = degrees(asin(drop / swing))
-    sweep = circle_arc(6.25 - swing, 3, swing, 0, bend)
+    # A short head and a bar, and two equal strokes that hang from it and cross: mirrored, they keep one white between them at every
+    # pen, where a sweep and a stub ran into a lump. The bar of the A ends on the axes of its legs.
+    leg = lambda y: (y - 7.75) * 3.125 / 6.5
     add('languages', 'square',
-        ('L', 0, 0, [(5, 1.25), (5, 3)]),
-        ('L', 0, 0, [(1.75, 3), (8.25, 3)]),
-        ('U', 0, 0, sweep),
-        ('L', 0, 0, [(3.5, 6), (7, 8.25)]),
-        ('L', 0, 0, [(8.25, 14.25), (11.25, 7.75), (14.25, 14.25)]),
-        ('L', 0, 0, [(9.25, 12.25), (13.25, 12.25)]),
+        ('S', 0, 0, [(4.75, 1.75), (4.75, 3.25)]),
+        ('S', 0, 0, [(1.75, 3.25), (7.75, 3.25)]),
+        *[('U', 0, 0, fillet_chain([(4.75 - 1.875*s, 3.25), (4.75 - 1.875*s, 5.125), (4.75 + 2.625*s, 9.625)], 3)) for s in (1, -1)],
+        ('S', 0, 0, [(11.125 - leg(14.25), 14.25), (11.125, 7.75), (11.125 + leg(14.25), 14.25)]),
+        ('S', 0, 0, [(11.125 - leg(12.75), 12.75), (11.125 + leg(12.75), 12.75)]),
     )
     add('play', 'triangle',
         ('B', 0, 8, [(2, 1.5), (14, 8), (2, 14.5)]),
         dx=1,
     )
     add('pause', 'upright',
-        ('B', 0, 7, [(2, 1.5), (6.5, 1.5), (6.5, 14.5), (2, 14.5)]),
-        ('B', 1, 7, [(9.5, 1.5), (14, 1.5), (14, 14.5), (9.5, 14.5)]),
-        solid=(('B', 0, 6, [(2, 1.5), (6, 1.5), (6, 14.5), (2, 14.5)]),
-               ('B', 1, 6, [(10, 1.5), (14, 1.5), (14, 14.5), (10, 14.5)])),
+        ('B', 0, 9, [(1.5, 2), (6.5, 2), (6.5, 14), (1.5, 14)]),
+        ('B', 1, 9, [(9.5, 2), (14.5, 2), (14.5, 14), (9.5, 14)]),
+        # A little slimmer when they are filled, or they are two slabs.
+        solid=(('B', 0, 9, [(1.75, 2), (6.25, 2), (6.25, 14), (1.75, 14)]),
+               ('B', 1, 9, [(9.75, 2), (14.25, 2), (14.25, 14), (9.75, 14)])),
     )
     add('camera', 'tray',
-        ('B', 0, 10, [(1, 3.5), (4.75, 3.5), (5.75, 2), (10.25, 2), (11.25, 3.5), (15, 3.5), (15, 14), (1, 14)]),
-        ('C', 1, 0, [(8, 8.25), (3.25, 0)]),
+        CAMERA,
+        ('C', 1, 0, [(8, 8.25), (3, 0)]),
         pivots=[(8, 8.25), (8, 8.25)],
     )
     # The ridge grows out of the frame at both ends, and the sun has open sky.
     # Two slopes that leave the frame on its straight walls, under a small sun.
-    ridge = fillet_chain([(2, 10.25), (5.25, 7), (9, 10.75), (11, 8.75), (14, 10.5)], [0, 1.25, 1, 1, 0])
+    ridge = fillet_chain([(1.75, 10.5), (5.25, 7), (9, 10.75), (11.75, 8), (14.25, 10.5)], [0, 1.25, 1.25, 1.25, 0])
     add('image', 'square',
-        ('B', 0, 13, [(1, 1.5), (15, 1.5), (15, 14.5), (1, 14.5)]), ('U', 0, 0, ridge), ('K', 1, 0, [(10.75, 5.75), (1.25, 0)]),
-        solid=(('B', 0, 13, [(1, 1.5), (15, 1.5), (15, 14.5), (1, 14.5)]), ('Q', 0, 0, ridge), ('K', 1, 0, [(11, 5.5), (1.25, 0)])),
+        ('B', 0, 13, [(1, 1.5), (15, 1.5), (15, 14.5), (1, 14.5)]), ('T', 0, 0, ridge), ('K', 1, 0, [(11, 5.25), (1.25, 0)]),
+        solid=(('B', 0, 13, [(1, 1.5), (15, 1.5), (15, 14.5), (1, 14.5)]), ('Q', 0, 0, ridge), ('K', 1, 0, [(11, 5), (1.25, 0)])),
     )
     # The board, and its striped arm open on a hinge at the left corner.
-    arm = C.cut(C.box(1.25, 3.5, 14.75, 6, .75), *[C.poly([(x + 1.5, 3), (x + 2.75, 3), (x + 1, 6.5), (x - .25, 6.5)], 0) for x in (4.25, 9.25)])
+    arm = C.cut(C.box(1.5, 3, 15, 6, 0), *[C.poly([(x + .5, 2), (x + 1.5, 2), (x - .5, 7), (x - 1.5, 7)], 0) for x in (5.83, 10.67)])
     add('clapperboard', 'tray',
-        ('B', 0, 8, [(1, 7.25), (15, 7.25), (15, 14.5), (1, 14.5)]),
-        *C.plates(1, *C.apart(C.ease(C.turn(arm, -10, (2, 6)), .25))),
+        ('B', 0, 9, [(1, 7), (15, 7), (15, 15), (1, 15)]),
+        *[(op, i, HOLDS, run) for op, i, _, run in C.plates(1, *C.apart(C.ease(C.turn(arm, -10, (2, 6)), .5)))],
         pivots=[(8, 11), (2, 6)],
     )
-    # The strike is the lower edge of what is left of the lens: an edge of its own
-    # would run beside it and close the white between them.
+    # The strike lies three quarters of a unit to the lower left: on the diagonal it ran through the corner where the lens leaves
+    # the body. What is left of body and lens stands open towards it, their joint half a unit higher than in `video` so that there is
+    # air before the strike at every pen, and the left wall ends straight.
+    strike = 'X', 0, SLASH[2], [(1.875, 2.625), (13.125, 13.875)]
     add('video-off', 'strip',
-        ('A', 0, 8, [(9.5, 9), (9.5, 3), (1, 3), (1, 13), (8.5, 13)]),
-        ('U', 1, 0, fillet_chain([(9, 6.25), (14.25, 3.75), (14.25, 10.75), (12.5, 12.5)], [0, 0.75, 0.75, 0])),
-        SLASH,
+        ('U', 0, 0, fillet_chain([(1.75, 6), (1.75, 12.25), (8, 12.25)], 1.5)),
+        ('U', 0, 0, fillet_chain([(3, 3.75), (8.75, 3.75), (8.75, 5.75)], 1.5)),
+        ('U', 1, 0, fillet_chain([(8.75, 5.75), (14.25, 3.75), (14.25, 11.5)], 0.75)),
+        strike,
         pivots=[(5.25, 8), (9, 8)],
         solid=(('B', 0, 10, [(1, 3), (9.5, 3), (9.5, 13), (1, 13)]),
                ('P', 1, 0, clockwise_shell(fillet_chain([(10.5, 6.25), (15, 3.25), (15, 12.75), (10.5, 9.75)], [0.5, 1, 1, 0.5], True))),
-               SLASH),
+               strike),
     )
     add('music', 'square',
-        ('K', 0, 0, [(3.25, 12.75), (2.25, 0)]),
-        ('K', 0, 0, [(12.75, 11), (2.25, 0)]),
-        ('L', 0, 0, [(4.75, 12.75), (4.75, 4), (14.25, 1.75), (14.25, 11)]),
+        ('K', 0, 0, [(3.25, 12.75), (1.5, 0)]),
+        ('K', 0, 0, [(12.75, 11), (1.5, 0)]),
+        ('U', 0, 0, chain(circle_arc(3.25, 12.75, 1.5, 359, 0), fillet_chain([(4.75, 12.75), (4.75, 4), (14.25, 1.75), (14.25, 11)], .5),
+                          circle_arc(12.75, 11, 1.5, 0, 359))),
     )
     add('headphones', 'square',
         ('E', 0, 0, [(8, 8), (6.25, 6.25), (pi, pi)]),
@@ -570,13 +575,13 @@ def draw(add):
     )
     add('volume-high', 'tray',
         _speaker(),
-        *((k, i+1, side, pts) for i, (k, _, side, pts) in enumerate(LOUD)),
-        pivots=[(5.25, 8)],
+        _wave(1, 9), _wave(2, 11.75), _wave(3, 14.5),
+        pivots=[THROAT],
     )
     add('volume-low', 'tray',
         _speaker(),
-        (NEAR[0], 1, *NEAR[2:]),
-        pivots=[(5.25, 8)],
+        _wave(1, 10.25),
+        pivots=[THROAT],
     )
     add('rewind', 'strip',
         ('B', 1, 5, [(15, 3), (8.5, 8), (15, 13)]),
@@ -666,17 +671,13 @@ def draw(add):
                           ('G', 0, 0, [(a, 3), (a, 11.25)]),
                           ('G', 0, 0, [(b, 5), (b, 13)]))
     add('map', 'square', *folds(5.75, 10.25), pivots=[(8, 8)], solid=folds(5.5, 10.5))
-    # The camera, off. The body is wider than high, so the strike lies half a unit higher than on the others: that way it
-    # ends in the bend of the lower right corner and the two run into one line. Of the lens the outline keeps the part
-    # below the strike, in the place it has on the camera and with air all round. The other half stood on the strike and
-    # left no white between them. The body is two open lines: the left wall ends straight below the strike, where the
-    # corner of a closed one left a hook. The solid has the whole body and the whole lens, each cut in two.
-    off = ('B', 0, 10, [(1, 3.5), (4.75, 3.5), (5.75, 2), (10.25, 2), (11.25, 3.5), (15, 3.5), (15, 14), (1, 14)])
+    # The camera, off. Without its lens, as `eye-off` is without its pupil: the strike runs through the middle of it and left a piece of
+    # ring on one side. The body is two open lines that end straight, each with air before the strike: a closed one left a hook on the
+    # left and ran into the end of the strike on the right.
     add('camera-off', 'square',
-        ('A', 0, 10, [(1, 4.25), (1, 14), (12.5, 14)]),
-        ('A', 0, 10, [(3.5, 3.5), *off[3][1:7], (12.5, 14)]),
-        ('E', 1, 0, [(8, 8.25), (3, 3), (radians(80), radians(110))]),
-        HIGHER,
-        pivots=[(8, 8.25), (8, 8.25)],
-        solid=(off, ('C', 1, 0, [(8, 8.25), (3.25, 0)]), HIGHER),
+        ('U', 0, 0, fillet_chain([(1.75, 5.25), (1.75, 13.25), (9.75, 13.25)], 2)),
+        ('U', 0, 0, fillet_chain([(4.5625, 4.5625), (6.375, 2.75), (9.625, 2.75), (11, 4.125), (14.25, 4.125), (14.25, 10.75)], [0, 1.25, 1.25, 1.25, 2, 0])),
+        SLASH,
+        pivots=[(8, 8.25)],
+        solid=(CAMERA, SLASH),
     )

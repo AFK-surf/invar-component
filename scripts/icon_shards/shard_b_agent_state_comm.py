@@ -10,7 +10,7 @@ from math import asin, atan2, cos, degrees, sin, sqrt, pi, radians, tan
 
 from icon_bodies import RING, BUBBLE_SHELL, person, BELL, CLAPPER, envelope, shield_line, phone_line, bang
 import icon_geom as geo
-from icon_cut import SLASH, box, common, disc, ease, plates
+from icon_cut import SLASH, box, common, cut, disc, ease, plates, poly
 from icon_quality import HEAVIEST, HOLDS, PEN
 
 # Interior symbols share one tick, one cross and one mark.
@@ -384,13 +384,17 @@ def draw(add):
     add('phone', 'square', ('V', 0, 0, phone_line()), pivots=[(7, 9)])
     add('phone-down', 'strip', ('V', 0, 0, _phone_down()), pivots=[(8, 5.75)])
     # The outline of the camera itself goes round and comes back to where it began, with the lens inside.
+    head, eye = ('S', 0, 0, geo.arrowhead((2.25, 11.75), 180, 2.25)), ('K', 1, 0, [(8.25, 7.25), (1.75, 0)])
+    body = poly([(1, 2.75), (4.75, 2.75), (6.25, 1.25), (9.75, 1.25), (11.25, 2.75), (15, 2.75), (15, 12.5), (1, 12.5)], [2.25, 1.25, 1.25, 1.25, 1.25, 2.25, 2.25, 0])
+    # The floor runs out of the body as the shaft of the arrow, with a round where they meet.
+    body = ease(cut(body, box(-4, 7.75, 6.25, 11, [0, 2, .75, 0]), box(-5, 9, 3.15, 20, 0)), .5)
     add('camera-switch', 'square',
         # The floor is the arrow. It starts at the edge, so the head has long arms and the lens has air all round.
-        ('U', 0, 0, geo.fillet_chain([(1.75, 7.75), (1.75, 3.5), (5.2, 3.5), (6.2, 2), (9.8, 2), (10.8, 3.5), (14.25, 3.5), (14.25, 11.75), (3.15, 11.75)],
-                                     [0, 2, 0.5, 0.75, 0.75, 0.5, 2, 2, 0])),
-        ('L', 0, 0, geo.arrowhead((2.25, 11.75), 180, 2.5)),
-        ('K', 1, 0, [(8.25, 7.25), (1.75, 0)]),
+        ('U', 0, 0, geo.fillet_chain([(1.75, 6.75), (1.75, 3.375), (5, 3.375), (6.375, 2), (9.625, 2), (11, 3.375), (14.25, 3.375), (14.25, 11.75), (3.15, 11.75)],
+                                     [0, 2, 1.25, 1.25, 1.25, 1.25, 2, 2, 0])),
+        head, eye,
         pivots=[(8, 8), (8.25, 7.25)],
+        solid=(*plates(0, cut(body, disc(8.25, 7.25, 1.5))), *plates(1), head),
     )
     add('video', 'strip',
         ('B', 0, 8, [(1, 3), (9.5, 3), (9.5, 13), (1, 13)]),
