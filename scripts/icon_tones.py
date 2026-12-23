@@ -3,14 +3,20 @@
 A toned icon is its outline over its own body in a paler ink. What is body is not said again by hand: the solid drawing
 says it. Every white that the outline closes in is body where the solid has ink and a hole where it has none, and a line
 goes by the whites that no line further in has. A line that is open counts where ink closes it, or where the solid
-spans its ends. Where neither says it a drawing gives its `body` itself, or none (`gen_invar_icons.drawing`).
+spans its ends.
+
+Where the lines cannot say it the drawing lies on its own solid, as long as that fits it. One that does not, whose seams
+leave white beside a line or whose edge looks out from under it, gets a bed: a white is all body or none of it is, what the
+solid has where no line closes in is body as far as it goes, and the edge of either is in the middle of the lines. A drawing
+that knows better gives its `body` itself, or none (`gen_invar_icons.drawing`).
 
 It takes shapely to see the whites, and the set is generated without it. So what is found is kept in scripts/icon_tones.txt,
-with a mark of the drawings it was found in. Run after any drawing has changed (`gen_invar_icons.py` does):
+with a mark of the drawings it was found in: a digit for each line, or the points of the bed in 64ths of a unit. Run after any drawing has changed (`gen_invar_icons.py` does):
 
     python3 scripts/icon_tones.py
 """
 from hashlib import sha1
+from math import dist
 from multiprocessing import Pool
 from pathlib import Path
 
@@ -20,6 +26,14 @@ PLAIN, BODY, HOLE = range(3)
 KEPT = Path(__file__).with_suffix(".txt")
 INKED = .62     # so much of the way round a line has to be ink, or its white is open
 SPECK = .15     # a white smaller than this has no tone to show
+FILLED = .3     # so much of a white has to be ink in the solid, or it is a window in it
+RIM = .3        # half of what is too slim to be seen as a tone, or as the white between a tone and a line
+SLIP = 6        # what is no larger, and has air on two of its five sides, is the edge of a mass behind a line
+SPOILT = .3     # what an own solid may show wrong, in square units
+SLACK = .15     # half of what is too slim to be drawn in the edge of a bed
+HIDDEN = .3     # as far as this inside the usual line an edge is hidden by a thin one as well
+SEEN = .06      # what an edge that is seen may be off, where MOST points are enough for it
+MOST = 64
 """Lines that cut a drawing or stand apart from it: a strike, a badge's room."""
 CUTS = "XZJ"
 
@@ -47,13 +61,18 @@ def loop(op, side, pts):
     return Polygon(line) if len(line) > 2 else None
 
 
+def nothing(lines):
+    """A hole in no body: the lines have it that there is none."""
+    return [HOLE, *lines[1:]]
+
+
 def tones(drawing):
     """`PLAIN`, `BODY` or `HOLE` for every line of the outline. All plain, where the lines cannot say what the solid does."""
     from shapely import LineString, Polygon
     parts = drawing["parts"]
     answer = [PLAIN]*len(parts)
     if drawing.get("body") == []:
-        return [HOLE, *answer[1:]]      # a hole in nothing: the lines have it that there is no body
+        return nothing(answer)
     if drawing.get("dark") or drawing.get("body"):
         return answer
     bare = dict(drawing, parts=[r for r in parts if r[0] not in CUTS], solid=[r for r in drawing["solid"] if r[0] not in CUTS])
@@ -107,28 +126,182 @@ def tones(drawing):
     return answer
 
 
+def pieces(area):
+    return [p for p in getattr(area, "geoms", [area]) if p.geom_type == "Polygon" and p.area > 1e-6]
+
+
+def spread(drawing):
+    """The whites that are body, what is body beside the lines that do not close, and how much of it the own solid shows wrong."""
+    from shapely import Polygon
+    from shapely.ops import unary_union
+    ink, full = drawn(drawing), drawn(drawing, solid=True)
+    whites = [Polygon(ring) for piece in pieces(ink) for ring in piece.interiors]
+    within = unary_union(whites).buffer(.01)
+    shut, spoilt = [], 0
+    for white in whites:
+        seen = white.difference(ink)
+        inked = full.intersection(seen).area
+        if full.intersection(white).area < FILLED*white.area:
+            spoilt += inked
+        else:
+            shut.append(white)
+            spoilt += seen.area-inked
+    beside = full.difference(within).difference(ink)
+    wide = beside.buffer(-RIM).buffer(RIM+.02)
+    near = ink.buffer(.06)
+    bare = lambda p: 1-p.exterior.intersection(near).length/p.exterior.length
+    # (a slip that looks out from behind a line is no body of its own)
+    open_ = unary_union([p for p in pieces(beside.intersection(wide)) if p.area > 4*SPECK and (p.area > SLIP or bare(p) < .4)])
+    spoilt += beside.area-open_.area
+    if not open_.is_empty:
+        filled = open_.union(ink).buffer(RIM).buffer(-RIM).difference(ink).difference(within)
+        hairs = unary_union([p for p in pieces(filled.difference(open_)) if p.distance(open_) < .05])
+        spoilt += hairs.area
+        open_ = open_.union(hairs)
+    return ink, shut, open_, spoilt
+
+
+def tint(drawing):
+    """The body of a drawing as an area, as far as the middle of its lines."""
+    from shapely import Polygon
+    from shapely.ops import unary_union
+    said = tones(drawing)
+    if drawing.get("body"):
+        return drawn(dict(drawing, parts=drawing["body"], solid=()), solid=True)
+    if any(said):
+        area = Polygon()
+        rows = [(loop(op, side, pts).buffer(0), tone) for (op, _, side, pts), tone in zip(drawing["parts"], said) if tone]
+        body, holes = (unary_union([a for a, tone in rows if tone == which]) for which in (BODY, HOLE))
+        return body.difference(holes)
+    return drawn(drawing, solid=True) if drawing.get("body") is not None or spread(drawing)[-1] <= SPOILT else filled(drawing)
+
+
+def filled(drawing):
+    """What a drawing goes round, by its lines first and by its solid where they do not close."""
+    from shapely.ops import unary_union
+    ink, shut, open_, _ = spread(drawing)
+    return unary_union([*(white.buffer(PEN/2) for white in shut), *(p.buffer(PEN/2).intersection(ink.union(p)) for p in pieces(open_))])
+
+
+def uncut(drawing):
+    """It without what strikes it through or makes room in it: that cuts its bed as well."""
+    return dict(drawing, parts=[r for r in drawing["parts"] if r[0] not in CUTS], solid=[r for r in drawing["solid"] if r[0] not in CUTS])
+
+
+def bed(drawing, whole=None):
+    """The body of a drawing that does not fit its own solid, as (part, points) of closed ways round, or nothing where it does.
+    `whole`: what is seen in it struck through. The body is that one's, as far as both are drawn alike."""
+    from shapely.ops import unary_union
+    if drawing.get("dark") or drawing.get("body") is not None or spread(drawing)[-1] <= SPOILT:
+        return None
+    bare = uncut(drawing)
+    ink = drawn(bare)
+    alike = whole and ink.difference(drawn(whole).buffer(.1)).area < 1
+    areas = pieces(tint(whole) if alike else filled(bare))
+    # It goes with the part that is there in the solid.
+    look = bare["solid"] or bare["parts"]
+    masses = {part: drawn(dict(bare, parts=[r for r in look if r[1] == part], solid=()), solid=True) for part in sorted({r[1] for r in look})}
+    owned = {}
+    for area in areas:
+        owned.setdefault(max(masses, key=lambda part: masses[part].intersection(area).area), []).append(area)
+    return [(part, slit(area, ink)) for part, areas in owned.items() for area in pieces(plain(unary_union(areas), ink)) if area.area > SPECK]
+
+
+def plain(area, ink):
+    """An area without what is under the lines and never seen: slim ends, nicks, and holes that ink fills."""
+    from shapely import Polygon
+    from shapely.ops import unary_union
+    shut = [Polygon(p.exterior, [r for r in p.interiors if Polygon(r).difference(ink).area > SPECK]) for p in pieces(area)]
+    return unary_union(shut).buffer(-SLACK).buffer(2*SLACK).buffer(-SLACK)
+
+
+def slit(area, ink, seen=SEEN):
+    """The edge of an area in as few points as it needs. A hole is reached by a slit no wider than nothing."""
+    from shapely import Point
+    deep = ink.buffer(-HIDDEN)
+
+    def spare(ring):
+        ring = list(ring.segmentize(.25).coords)[:-1]
+        hidden = [deep.contains(Point(p)) for p in ring]
+        turn = next((i for i in range(len(ring)) if hidden[i] != hidden[i-1]), 0)
+        ring, hidden = ring[turn:]+ring[:turn+1], hidden[turn:]+hidden[:turn+1]
+        out, at = [ring[0]], 0
+        for i in range(1, len(ring)):
+            if i == len(ring)-1 or hidden[i] != hidden[at]:
+                out += (across(ring[at:i+1], deep) if hidden[at] else thinned(ring[at:i+1], seen))[1:]
+                at = i
+        return out
+    way = spare(area.exterior)
+    for hole in area.interiors:
+        ring = spare(hole)
+        i, j = min(((i, j) for i in range(len(way)) for j in range(len(ring)-1)), key=lambda at: dist(way[at[0]], ring[at[1]]))
+        way = way[:i+1]+ring[j:-1]+ring[:j+1]+way[i:]
+    way = [(round(x*64)/64, round(y*64)/64) for x, y in way[:-1]]
+    way = [p for i, p in enumerate(way) if p != way[i-1]]
+    return way if len(way) <= MOST else slit(area, ink, seen*1.5)
+
+
+def across(line, deep):
+    """What is under a line may lie anywhere under it: from each point as far on as the way there is hidden."""
+    from shapely import LineString
+    out, i = [line[0]], 0
+    while i < len(line)-1:
+        j = i+1
+        while j+1 < len(line) and j-i < len(line)//2 and deep.contains(LineString([line[i], line[j+1]])):
+            j += 1
+        out.append(line[j])
+        i = j
+    return out
+
+
+def thinned(line, seen):
+    """An edge that is seen, in the fewest points that nobody can tell from it."""
+    from shapely import LineString
+    middle = len(line)//2
+    if len(line) > 2 and dist(line[0], line[-1]) < 1e-6:
+        return thinned(line[:middle+1], seen)[:-1]+thinned(line[middle:], seen)
+    return list(LineString(line).simplify(seen).coords)
+
+
 def mark(drawings):
-    """What the drawings are, as they are written down: another machine's last digit is no other drawing."""
+    """What the drawings are, as they are written down, and how they are looked at: another machine's last digit is no other drawing."""
     grid = lambda v: round(v*384)
     rows = [(name, bool(g["dark"]), g["body"] is None, list(g["hidden"]),
              [[(kind, part, grid(side), [(grid(x), grid(y)) for x, y in pts]) for kind, part, side, pts in g[look] or ()]
               for look in ("parts", "solid", "body")]) for name, g in drawings.items()]
-    return sha1(repr(rows).encode()).hexdigest()
+    return sha1(repr(rows).encode()+Path(__file__).read_bytes()).hexdigest()
 
 
 def kept(drawings):
-    """The tones of every drawing, by its name, or nothing where they were found in other drawings."""
-    said = dict(line.split() for line in KEPT.read_text().splitlines()) if KEPT.exists() else {}
+    """The tones and the bed of every drawing, by its name, or nothing where they were found in other drawings."""
+    said = dict(line.split(maxsplit=1) for line in KEPT.read_text().splitlines()) if KEPT.exists() else {}
     if said.pop("of", None) != mark(drawings):
         return None
-    return {name: [int(tone) for tone in said.get(name, "")] or [PLAIN]*len(g["parts"]) for name, g in drawings.items()}
+    out = {}
+    for name, g in drawings.items():
+        lines, *ways = said.get(name, "").split("|")
+        out[name] = ([int(tone) for tone in lines.strip()] or [PLAIN]*len(g["parts"]),
+                     [(int(part), [tuple(int(v)/64 for v in p.split(",")) for p in way]) for part, *way in map(str.split, ways)])
+    return out
 
 
 def keep(drawings):
     """Finds them anew."""
+    whole = [drawings.get(name.removesuffix("-off")) if name.endswith("-off") else None for name in drawings]
     with Pool() as pool:
-        found = zip(drawings, pool.map(tones, drawings.values(), 32))
-    KEPT.write_text("\n".join([f"of {mark(drawings)}", *(f"{name} {''.join(map(str, row))}" for name, row in found if any(row))])+"\n")
+        found = zip(drawings, pool.starmap(find, zip(drawings.values(), whole), 32))
+    KEPT.write_text("\n".join([f"of {mark(drawings)}", *(f"{name} {said}" for name, said in found if said)])+"\n")
+
+
+def find(drawing, whole=None):
+    """What is written down of one: the tones of its lines, or behind a bar the part and the points of every way round its bed."""
+    lines = tones(drawing)
+    if not any(lines):
+        ways = bed(drawing, whole)
+        if ways:
+            return "".join(f"| {part} "+" ".join(f"{round(x*64)},{round(y*64)}" for x, y in way) for part, way in ways)
+        lines = nothing(lines) if ways == [] else lines
+    return "".join(map(str, lines)) if any(lines) else ""
 
 
 if __name__ == "__main__":

@@ -12,7 +12,7 @@ import icon_catalog
 from gen_desktop_icons import read_map
 from icon_corners import corners
 from icon_draw import FIT
-from icon_geom import clockwise_shell
+from icon_geom import clockwise_shell, line
 from icon_place import held, placed, standing
 import icon_tones
 from icon_quality import brought, carries, carved, lines_alone, loose, owned
@@ -406,7 +406,7 @@ def dotted_frame(parts):
             and all(k in "KG" and len(pts)==2 for k,_,_,pts in marks))
 
 
-def record(name, g, tones, off=None):
+def record(name, g, tones, bed=(), off=None):
     """One drawing as it is written down. No drawing asks about another, but for `off`: what is struck through in one of the two
     is drawn alike in both, so the line can travel between them."""
     count=1+max(p[1] for p in g['parts'])
@@ -421,18 +421,19 @@ def record(name, g, tones, off=None):
     grouped=grouped and (g['dark'] or any(k in 'BCMVHF' for k,_,_,_ in g['parts']) or any(k in 'BCMVHFP' for k,_,_,_ in g['solid']))
     batch=not struck and dotted_frame(g['parts'])
     flags=int(family=='square')+2*grouped+4*clipped+8*axes+16*struck+32*batch+64*g['dark']
-    blob=one(count)+one(len(g['parts'])+len(g['solid'])+len(g['body'] or ()))+one(flags)+coord(g['dx'])
+    under=g['body'] or [('P',part,0,[way[0],*(q for a,b in zip(way,way[1:]+way[:1]) for q in line(a,b)[1:])]) for part,way in bed]
+    blob=one(count)+one(len(g['parts'])+len(g['solid'])+len(under))+one(flags)+coord(g['dx'])
     span=FIT.get(family,14)
     blob+=coord(span/2)+one(sum(1<<part for part in loose(g) if part < 6))
     pivots=g['pivots'] or [(8,8)]*count
     assert len(pivots)==count,f"{name}: {len(pivots)} pivots for {count} parts"
     for x,y in pivots:
         blob+=coord(x+2)+coord(y+2)    # it may lie outside: what the wind brings comes from there
-    under=g['body'] or ()    # (first, so that what is cut out of the drawing is cut out of it)
+    # (the bed first, so that what is cut out of the drawing is cut out of it)
     rows=[(look,when,run) for look,when in ((under,2),(g['parts'],bool(g['solid'])),(g['solid'],2)) for run in look]
     looks=[[(k,part,side,clockwise_shell(pts) if k in 'VP' else pts) for k,part,side,pts in look] for look in (g['parts'],g['solid'],under)]
     soft=g['soft'] or GROUP[name] in SOFT
-    bends=[*corners(looks[2],soft=soft),*corners(*looks[:2],soft=soft)]
+    bends=[*(corners(looks[2],soft=soft) if g['body'] else [[]]*len(under)),*corners(*looks[:2],soft=soft)]
     alone={when: lines_alone(runs) for runs,when in ((g['parts'],bool(g['solid'])),(g['solid'],2))}
     inks=[*[icon_tones.BODY]*len(under),*tones,*[icon_tones.PLAIN]*len(g['solid'])]
     for (siblings,when,(kind,part,side,pts)),bent,ink in zip(rows,bends,inks):
@@ -487,7 +488,7 @@ def compile_library():
         raise ValueError("the tones are those of other drawings, run scripts/gen_invar_icons.py")
     for name,g in drawings.items():
         offsets[name]=len(blob)
-        blob+=record(name,g,tones[name],drawings.get(name+'-off'))
+        blob+=record(name,g,*tones[name],off=drawings.get(name+'-off'))
     index=''
     for n in lookup:
         v=0 if n not in keys else 1+offsets[n.removesuffix('-filled')]
