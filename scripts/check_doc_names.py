@@ -197,8 +197,9 @@ class Docs:
                 continue
             text = read(os.path.join(root, f))
             if f.endswith("_test.pion"):
-                # (of a test, what it is called and what it declares: not a name gone from the libraries it still says)
-                here = set(re.findall(r"^(?:fn|let) (\w+)", text, re.M))
+                # (of a test, what it is called, what it declares and the `-D` it reads: not a name gone from the libraries
+                # it still says)
+                here = set(re.findall(r"^(?:fn|let) (\w+)", text, re.M)) | set(re.findall(r'build_define\("(\w+)"\)', text))
             else:
                 here = set(re.findall(r"\w+", re.sub(r"//[^\n]*", "", text) if f.endswith(".pion") else text))
             here.add(os.path.basename(f).split(".")[0])

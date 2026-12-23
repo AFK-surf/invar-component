@@ -79,8 +79,8 @@ scale, nothing laid out; with a line round it (a quiet key, a chip, a choice til
 line's colour, `lip_for_surface`, no soft shadow beside it, a chosen chip's line the chosen line, a chosen tile's ring
 going down with it; a `Surface(lip=RaisedLip)` the same at rest); `row_dividers` (whether rows in a group
 are cut apart, the room kept: `WellGroup` / `TransactionGroup`'s `dividers` say it over the look); `display_weight` (`Semibold`, `Bold`, `Black`: the display figure, Large Title, Title 1 and a commit's words
-heavier, set again once). Every choice but the faces draws without laying out (`suite_switch_test`); every combination and 24
-brand seeds read (`theme_contrast_test`, APCA's `Lc`: ink and ink2 `60`, ink3 `30`, accent `45`, the words on an
+heavier, set again once). Every choice but the faces draws without laying out (`suite_switch_test`); every choice and 24
+brand seeds read (`theme_contrast_test`, each combination with `-D THEME_EVERY_LOOK=1`, APCA's `Lc`: ink and ink2 `60`, ink3 `30`, accent `45`, the words on an
 accent's, a state's or a vivid solid ground `on_fill_least` 60, a brand's own on its vivid key `brand_declared_least` 30). A control is styled by role, never by colour
 (`ButtonStyle { tone: Tone, emphasis: Emphasis }`: `Neutral`, `Ink`, `Accent`, `Danger`, `Positive`, `Warning` ×
 `Solid`, `Tinted`, `Quiet`, `Plain`; no `Outline`), `control_paint(th, style, under)` its ground, words and pressed

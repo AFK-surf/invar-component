@@ -522,7 +522,7 @@ pub fn dot_of(face : view::View) -> Unit {
     row = "| **`Button`**<br>`button.pion` | `label`, `on_press` | `kind`, `icon` | A press. |\n"
     enum = "| Enum | Variants |\n|---|---|\n| `Kind` | `Ink` (the default) · `Tone(Int)` |\n"
     signed = "```pion\nsink_of(face : view::View, by~ : Double, still? : Bool) -> Unit\n```\n"
-    good = row + enum + signed + """`Button(label~, on_press~; kind, …)`, `sink_of(face, by~; still)`, `desktop_ui::Kind::Ink`, `their_word`
+    good = row + enum + signed + """`Button(label~, on_press~; kind, …)`, `sink_of(face, by~; still)`, `desktop_ui::Kind::Ink`, `their_word`, `-D EVERY_LOOK=1`
 
 ```pion
 let _ = desktop_ui::Button(p, label=fn() { "a, b" }, on_press=fn() { go(x=1) }, icon="x")
@@ -552,7 +552,7 @@ let _ = desktop_ui::Button(p, label=fn() { "a, b" }, on_press=fn() { go(x=1) }, 
     doc = "skills/invar-desktop/CATALOG.md"
     for text, want in cases:
         with tempfile.TemporaryDirectory() as td:
-            files = {"packages/desktop_ui/src/button.pion": code, "packages/a/pion.toml": "desktop_ui = 1", "packages/a/src/a_test.pion": "fn t() {\n  old_word()\n}\n", doc: text}
+            files = {"packages/desktop_ui/src/button.pion": code, "packages/a/pion.toml": "desktop_ui = 1", "packages/a/src/a_test.pion": "let every : Option[String] = build_define(\"EVERY_LOOK\")\nfn t() {\n  old_word()\n}\n", doc: text}
             write_tree(Path(td), files)
             found, _ = check_doc_names.faults_of(td, list(files), {doc: {"their_word"}})
             assert any(want in f for f in found) if want else not found, f"expected {want}, got {found}"
