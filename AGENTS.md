@@ -57,8 +57,9 @@ It houses two strictly isolated UI paradigms and a shared interactive playground
   (`scripts/check_followed_size.py`: `SIZE_NOT_FOLLOWED`). What the layout can work out is said to it (`grow`,
   `min_height_share`), what is made by its room is made in it (`by_room`), what is left reads `laid_size_told()`. The gate
   sees what is written straight in the followed function, not in a closure it calls: that one is yours to mind.
-- In `on_layout`, never `laid_size()` or another that lays the tree out again to answer (`SIZE_LAID_AGAIN`): a page of
-  a hundred that ask so is laid out a hundred times. Follow `laid_size_told()`, or ask the desktop's `size_laid(v)`.
+- In `on_layout`, never `laid_window_now()` or `laid_place_now()` (`SIZE_LAID_AGAIN`): each lays the tree out again to
+  answer, so a page of a hundred that ask is laid out a hundred times. How big a thing was just placed is `laid_size()`
+  there, where it stands what `on_layout` is told or `placed_window_now()`.
 - A node takes one `drawn_off` and one `ground_drawn`, the last bound: one a component binds itself says so with
   `motion_owns(v)` (its ground alone: `placed=false`), or what moves round a card takes its place
   (`scripts/check_motion_owned.py`: `MOTION_NOT_OWNED`). A shift that only adds to where a node is drawn is `moved_by`.

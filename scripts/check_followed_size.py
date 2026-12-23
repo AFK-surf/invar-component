@@ -11,10 +11,10 @@ Faulted: such a reading written straight in a followed function: `view::Live::By
 by itself (`grow`, `min_height_share`), the room given (`by_room`: `Room::width`, `Room::height`), or `laid_size_told()`.
 A reading of one moment, meant so, is said so: `signals::untracked(fn() { v.laid_size() })`.
 
-`[SIZE_LAID_AGAIN]`: `laid_size()`, `laid_window_now()` or `laid_place_now()` written straight in what `.on_layout(...)`
-is told by. Each lays the tree out as it is now, so once another's `on_layout` has set what the layout reads, each that
-asks lays the whole tree out again: a page of a hundred, a hundred layouts. `untracked` is no way round it. Say instead
-what the layout just done told: `laid_size_told()`, followed in place of `on_layout`, or the desktop's `size_laid(v)`.
+`[SIZE_LAID_AGAIN]`: `laid_window_now()` or `laid_place_now()` written straight in what `.on_layout(...)` is told by. Each
+lays the tree out as it is now, so once another's `on_layout` has set what the layout reads, each that asks lays the whole
+tree out again: a page of a hundred, a hundred layouts. `untracked` is no way round it. Say instead what the layout just
+done placed: what `on_layout` is told, `placed_window_now()`, or `laid_size()`, which there reads the size just placed.
 
 Not seen: a reading in a closure or a function that a followed one calls (nothing in the text says who calls it).
 
@@ -37,7 +37,7 @@ FOLLOWED_RE = re.compile(
 )
 READ_RE = re.compile(r"\.\s*(laid_size|rect|placed_window_now|laid_place_now)\s*\(\s*\)")
 ON_LAYOUT_RE = re.compile(r"\.\s*on_layout\s*\(\s*(?=fn\s*\()")
-LAYS_RE = re.compile(r"\.\s*(laid_size|laid_window_now|laid_place_now)\s*\(\s*\)")
+LAYS_RE = re.compile(r"\.\s*(laid_window_now|laid_place_now)\s*\(\s*\)")
 UNTRACKED_RE = re.compile(r"\buntracked\s*\(")
 PAIRS = {"(": ")", "[": "]", "{": "}"}
 
@@ -89,7 +89,7 @@ def size_faults(root=ROOT):
                 line = text.count("\n", 0, at) + 1
                 faults.append(
                     f"[SIZE_LAID_AGAIN] {rel}:{line}: `{read}()` in `on_layout` lays the whole tree out again, once for each "
-                    f"that asks: `laid_size_told()`, or the desktop's `size_laid(v)` made beside it"
+                    f"that asks: what `on_layout` is told, `placed_window_now()`, or `laid_size()` for how big"
                 )
     return faults
 
