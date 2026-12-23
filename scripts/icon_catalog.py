@@ -7,6 +7,8 @@ LIST = Path(__file__).resolve().parent/'invar_icons.txt'
 ROW = re.compile(r'([a-z0-9]+(?:-[a-z0-9]+)*)(\*?)\s+(\d{4}-(?:0[1-9]|1[0-2]))((?:\s+[a-z0-9]+)*)')
 HEAD = re.compile(r'\[([^\[\]]+)\]\s+([a-z0-9-]+)')
 SOLID = '-filled'
+# Fewer search words than this, and a person who does not know the name does not find the icon.
+WORDS_LEAST = 3
 
 # `solid`: the filled drawing can be asked for by a name of its own.
 Icon = namedtuple('Icon', 'name group solid month words')
@@ -60,6 +62,11 @@ def latest(icons):
     """What came in the last month that brought any. The set as it began is not news."""
     months = sorted({i.month for i in icons})
     return [i.name for i in icons if i.month == months[-1]] if len(months) > 1 else []
+
+
+def unsaid(icons):
+    """Icons with too few search words."""
+    return [i.name for i in icons if len(i.words) < WORDS_LEAST]
 
 
 def gone(icons, before):
