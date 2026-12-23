@@ -333,3 +333,135 @@ test "rich_composer: a plugin picked leaves the words before its @ as they were,
     t.dispose()
   }
 }
+
+test "rich_composer: handoff: sending and starting another poll while the first fades leaves the new choices intact" {
+  let h = RichComposerHost::new()
+  let t = rich_composer_test_phone(h)
+  h.start_poll()
+  let old = h.poll_draft().fields()
+  old[0].set("A")
+  old[1].set("B")
+  mobile_audit::walk_on(t, 120)
+  t.click(view::Role::Button, label="Send")
+  h.start_poll()
+  let next = h.poll_draft().fields()
+  debug_assert(h.poll_draft().choices() == [], "fresh immediately")
+  next[0].set("C")
+  next[1].set("D")
+  mobile_audit::walk_on(t, 120)
+  debug_assert(next[0].text() == "C" && old[0].text() == "A" && h.poll_draft().choices() == ["C", "D"], "still the same draft")
+  next[0].focus()
+  let _ = t.frame()
+  debug_assert(next[0].focused(), "the new fields are mounted")
+  t.click(view::Role::Button, label="Send")
+  debug_assert(rich_composer_test_sent.v.length() == 2 && rich_composer_test_sent.v[1].poll == ["C", "D"], "sent once each")
+  t.dispose()
+  debug_assert(h.poll_draft().choices() == [], "sent contents stay gone")
+}
+
+test "rich_composer: handoff: the photo stays, the closed poll is out of reach but kept" {
+  let h = RichComposerHost::new()
+  let t = rich_composer_test_phone(h)
+  h.attach_photos(rich_composer_test_photos(1))
+  h.start_poll()
+  let f = h.poll_draft().fields()[0]
+  f.set("One")
+  mobile_audit::walk_on(t, 120)
+  let r = t.all(view::Role::TextField, label="Choice 1")[0].rect
+  t.click(view::Role::Button, label="Remove poll")
+  let _ = t.frame()
+  debug_assert(t.all(view::Role::Button, label="Remove poll").length() == 0, "the closing poll is silent")
+  t.tap(r.0 + 10.0, r.1 + r.3 / 2.0)
+  let _ = t.frame()
+  debug_assert(!f.focused(), "a tap cannot edit it")
+  h.start_poll()
+  mobile_audit::walk_on(t, 120)
+  debug_assert(h.poll_draft().choices() == ["One"] && h.attached.get().length() == 1, "kept")
+  t.dispose()
+}
+
+test "rich_composer: handoff: attach each photo once in order without writing a duplicate batch" {
+  let h = RichComposerHost::new()
+  let ps = rich_composer_test_photos(512)
+  h.attach_photos([ps[2], ps[2], ps[1]])
+  h.attach_photos(ps)
+  let all = h.attached.untracked()
+  debug_assert(all.length() == 512 && all[0].id == "p2" && all[1].id == "p1" && all[2].id == "p0" && all[511].id == "p511", "first wins")
+  h.attach_photos(rich_composer_test_photos(512))
+  debug_assert(physical_equal(all, h.attached.untracked()), "no write")
+}
+
+test "rich_composer: handoff: a sketch remounted at the same height sends through the new page" {
+  let host = RichComposerHost::new()
+  let calls : Array[Int] = []
+  let make = fn(n : Int) {
+    ui::Tester::tree(fn(p) {
+      let _ = RichComposer(p, host~, today=rich_composer_test_today(), now=fn() { rich_composer_test_now }, on_send=fn(_m) { calls.push(n) }, on_take=fn() { rich_composer_test_photos(1)[0] }, children=fn(_page) { () })
+    }, w=390.0, h=844.0, platform=1)
+  }
+  let a = make(1)
+  let _ = a.frame()
+  host.open_sketch(strokes=[SketchStroke::{ ink: mobile_tokens::sketch_inks[0].1, points: [(22.0, 32.0), (75.0, 42.0)] }])
+  mobile_audit::walk_on(a, 90)
+  a.dispose()
+  debug_assert(host.anchors.add.v is None && host.anchors.card.v is None && host.anchors.head_ways.v.length() == 0, "no old anchors")
+  let b = make(2)
+  mobile_audit::walk_on(b, 90)
+  debug_assert(host.drawer.shown.target() == 1.0, "drawer came back")
+  b.click(view::Role::Button, label="Send sketch")
+  debug_assert(calls == [2], "only the new page sends")
+  b.dispose()
+}
+
+test "rich_composer: handoff: a caller's pane survives even with a built-in key and a change of height" {
+  let host = RichComposerHost::new()
+  let height = signals::signal(175.0)
+  let pane = DrawerPane::new("send-later", said=fn() { "Schedule" }, build=fn(v, _host) {
+    let _ = v.height(view::Live::By(fn() { Some(height.get()) }))
+  })
+  let a = rich_composer_test_phone(host)
+  host.drawer.open(pane)
+  mobile_audit::walk_on(a, 120)
+  let old = host.drawer.tall.untracked()
+  a.dispose()
+  height.set(230.0)
+  let b = rich_composer_test_phone(host)
+  mobile_audit::walk_on(b, 120)
+  debug_assert(host.drawer.tall.untracked() > old && host.drawer.shown.target() == 1.0, "changed height")
+  debug_assert(b.all(view::Role::Group, label="Schedule").length() == 1, "kept the caller's pane")
+  b.dispose()
+}
+
+test "rich_composer: handoff: remounting a date pane gets its words from the new page" {
+  let host = RichComposerHost::new()
+  let a = rich_composer_test_phone(host)
+  host.open_later(SendTime::new(0, 17 * 60))
+  mobile_audit::walk_on(a, 100)
+  a.dispose()
+  let b = rich_composer_test_phone(host, zh=true)
+  mobile_audit::walk_on(b, 100)
+  debug_assert(host.drawer.shown.target() == 1.0 && b.all(view::Role::Group, label=SendLaterWords::zh().label).length() == 1, "the new wheels")
+  b.dispose()
+}
+
+test "rich_composer: handoff: a prefilled mention stays quiet, and a poll begun by the send handler gets its own fields" {
+  let host = RichComposerHost::new(field=ui::Field::new(text="@"))
+  let t = ui::Tester::tree(fn(p) {
+    let _ = RichComposer(p, host~, today=rich_composer_test_today(), now=fn() { rich_composer_test_now }, on_send=fn(m) {
+      debug_assert(m.poll == ["One", "Two"], "sent the old choices")
+      host.start_poll()
+      host.poll_draft().fields()[0].set("Again")
+    }, on_take=fn() { rich_composer_test_photos(1)[0] }, children=fn(_page) { () })
+  }, w=390.0, h=844.0, platform=1)
+  mobile_audit::walk_on(t, 90)
+  debug_assert(!host.plugins.is_open() && t.focused() is None, "no menu or focus on mount")
+  host.start_poll()
+  host.poll_draft().fields()[0].set("One")
+  host.poll_draft().fields()[1].set("Two")
+  mobile_audit::walk_on(t, 90)
+  t.click(view::Role::Button, label="Send")
+  mobile_audit::walk_on(t, 90)
+  debug_assert(host.poll_on.get() && host.poll_draft().choices() == ["Again"] && !host.poll_draft().ready(), "the second poll")
+  debug_assert(t.all(view::Role::Button, label="Remove poll").length() == 1, "only the new poll")
+  t.dispose()
+}
