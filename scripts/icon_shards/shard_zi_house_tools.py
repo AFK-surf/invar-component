@@ -86,7 +86,8 @@ def openings(add):
     # `garage` with its first slat alone.
     gable, bay = poly([(8, 1), (15, 4.5), (15, 15), (1, 15), (1, 4.5)], [.75, 1, .75, .75, 1]), box(4, 6.75, 12, 17, [.5, .5, 0, 0])
     add('garage-open', 'square', ('A', 0, 4, [(1, 14.25), (1, 4.5), (8, 1), (15, 4.5), (15, 14.25)]), *plates(1, bar((4.5, 8.25), (11.5, 8.25))),
-        solid=(*plates(0, ease(cut(gable, bay))), *plates(1, box(5, 7.75, 11, 9.5, .25))))
+        solid=(*plates(0, ease(cut(gable, bay))), *plates(1, box(5, 7.75, 11, 9.5, .25))),
+        body=plates(0, ease(cut(poly([(1, 14.25), (1, 4.5), (8, 1), (15, 4.5), (15, 14.25)], [0, 1, .75, 1, 0]), box(4.5, 8.25, 11.5, 17, 0)))))
     # Two wings that meet under one arch, between posts that stand higher. More bars are a cage, and posts as broad as those of `fence` run into
     # the arch and make a black slab of each side. The arch is flat, or it leaves a needle of white beside each post.
     posts = [pen((x, 1.75), (x, 14.25)) for x in (1.75, 14.25)]

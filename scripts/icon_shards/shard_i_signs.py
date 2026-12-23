@@ -115,7 +115,8 @@ def places(add):
     panes = [box(x, y, x+2, y+2, .5) for x in (5.25, 8.75) for y in (4, 7.5)]
     add('apartment', 'upright', *shell(0, block), *steady(1, *panes), *steady(0, ease(common(door, box(0, 0, 16, 14.75, 0)), .25)), pivots=[(8, 15), (8, 6)], solid=(*plates(0, ease(cut(block, *panes, door), .25)), *plates(1)))
     steps = [(1.75, 13.75), (5, 13.75), (5, 9.75), (9, 9.75), (9, 5.75), (13, 5.75), (13, 1.75)]
-    add('stairs', 'square', bend(steps, [0, .5, .5, .5, .5, .5, 0]), solid=plates(0, poly([(1, 10.75), (5.5, 10.75), (5.5, 6.25), (10, 6.25), (10, 1.75), (15, 1.75), (15, 14.5), (1, 14.5)], [.75, .5, .75, .5, .75, .75, .75, .75])))
+    add('stairs', 'square', bend(steps, [0, .5, .5, .5, .5, .5, 0]), solid=plates(0, poly([(1, 10.75), (5.5, 10.75), (5.5, 6.25), (10, 6.25), (10, 1.75), (15, 1.75), (15, 14.5), (1, 14.5)], [.75, .5, .75, .5, .75, .75, .75, .75])),
+        body=plates(0, poly([*steps[:-1], (13, 13.75)], 0)))
     panel = poly([(3.25, 2), (12.75, 2), (15.25, 10.75), (.75, 10.75)], 1)
     stand = [pen((8, 10.5), (8, 14.25)), pen((5, 14.25), (11, 14.25))]
     add('solar-panel', 'square', *shell(0, panel), *plates(0, ease(join(bar((8, 2.75), (8, 10)), bar((2.25, 6.25), (13.75, 6.25))))), *stand, solid=(*plates(0, *apart(ease(cut(panel, bar((8, 0), (8, 9.25)), bar((0, 6.25), (16, 6.25)))))), *stand))

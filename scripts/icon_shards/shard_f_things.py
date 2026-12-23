@@ -351,9 +351,10 @@ def objects(add):
         ('U', 0, 0, fillet_chain([(8, 8), (15.5, 13.5), (.5, 13.5)], [1, 1.25, 1.25], True)), pivots=[(8, 2.5)])
     gable = poly([(8, 1), (15, 4.5), (15, 15), (1, 15), (1, 4.5)], [.75, 1, .75, .75, 1])
     bay = box(4, 6.75, 12, 17, [.5, .5, 0, 0])
+    walls = [(1.75, 14.25), (1.75, 5), (8, 1.75), (14.25, 5), (14.25, 14.25)]
     # Slats and walls are lines of one kind, so they keep one pitch and one ground at every pen.
-    add('garage', 'square', bend([(1.75, 14.25), (1.75, 5), (8, 1.75), (14.25, 5), (14.25, 14.25)], [0, 1, .75, 1, 0]), *[bend([(4.75, y), (11.25, y)], [], 1) for y in (8.25, 11.25, 14.25)],
-        solid=(*plates(0, ease(cut(gable, bay))), *plates(1, *[box(5, y, 11, y+1.75, .25) for y in (7.75, 10.5, 13.25)])))
+    add('garage', 'square', bend(walls, [0, 1, .75, 1, 0]), *[bend([(4.75, y), (11.25, y)], [], 1) for y in (8.25, 11.25, 14.25)],
+        solid=(*plates(0, ease(cut(gable, bay))), *plates(1, *[box(5, y, 11, y+1.75, .25) for y in (7.75, 10.5, 13.25)])), body=plates(0, poly(walls, [0, 1, .75, 1, 0])))
     orb = disc(8, 6.75, 5.75)
     plinth = ease(cut(box(3, 10, 13, 15, [0, 0, 1.25, 1.25]), grow(orb)), .5)
     glint = spark(8, 6.75, 2.5)

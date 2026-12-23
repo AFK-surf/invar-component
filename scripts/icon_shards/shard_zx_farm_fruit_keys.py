@@ -13,13 +13,14 @@ def buildings(add):
     # The roof that breaks says barn, and so do the braces of its door. The break stands outside of the circle through ridge and walls: on it the
     # roof was a round arch at 16 px. Open below as `garage` is, and the braces hang from a lintel: alone they were the cross of a thing refused.
     roof = [(1, 7), (2.5, 3), (8, 1), (13.5, 3), (15, 7)]
-    frame = bend([(1.75, 14.25), (1.75, 7.15), (3, 3.62), (8, 1.82), (13, 3.62), (14.25, 7.15), (14.25, 14.25)], [0, .25, .25, .25, .25, .25, 0])
+    walls = [(1.75, 14.25), (1.75, 7.15), (3, 3.62), (8, 1.82), (13, 3.62), (14.25, 7.15), (14.25, 14.25)]
+    frame = bend(walls, [0, .25, .25, .25, .25, .25, 0])
     hull = poly([*roof, (15, 15), (1, 15)], [1, 1, 1, 1, 1, .75, .75])
     # The solid is one plate with four panes: braces drawn with the pen came off its walls when it was light, and stood out below when it was bold.
     # Its roof is as round as the line's.
     panes = cut(box(3.75, 6.25, 12.25, 17, 0), *[bar((8-s*6, 4.5), (8+s*6, 16.5), PEN) for s in (1, -1)])
     add('barn', 'square', frame, pen((4.5, 6.75), (11.5, 6.75)), *[pen((8-s*3.5, 6.75), (8+s*3.5, 14.25)) for s in (1, -1)],
-        solid=plates(0, ease(cut(hull, *apart(ease(panes))))))
+        solid=plates(0, ease(cut(hull, *apart(ease(panes))))), body=plates(0, poly(walls, 0)))
     # A flag over a gable, and a low wing on either side. A clock in the gable stood over the door as a second dot at 12 px.
     house = poly([(8, 5), (12, 8.5), (15, 8.5), (15, 15), (1, 15), (1, 8.5), (4, 8.5)], [.25, .25, 1, 1.25, 1.25, 1, .25])
     gate = lambda foot, r: box(6.25, 11, 9.75, foot, [1, 1, r, r])

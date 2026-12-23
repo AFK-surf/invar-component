@@ -40,7 +40,7 @@ def seats(add):
     leg = stroke((4.5, 8.25), (3.75, 13.25))
     cushion = poly([(1.6, 1.25), (4.1, 1), (5.9, 6.5), (13.5, 6.5), (13.5, 9), (3.9, 9)], [1, 1, .5, 1, .75, .75])
     add('rocking-chair', 'square', bend([(2.5, 1.75), (4.5, 8.25), (12, 8.25), (12.5, 13.25)], [0, .75, .75, 0]), leg, ROCKER, pivots=[ROLLS],
-        solid=(leg, stroke((12, 8.25), (12.5, 13.25)), *plates(0, cushion), ROCKER))
+        solid=(leg, stroke((12, 8.25), (12.5, 13.25)), *plates(0, cushion), ROCKER), body=())
     # The seat is a mass, or its legs under one line are a trestle. A round seat seen from above was a jellyfish once it was filled.
     add('stool', 'square', *plates(0, box(2.5, 1, 13.5, 4, 1.25)), pen((4.75, 3.5), (2.75, 14.25)), pen((11.25, 3.5), (13.25, 14.25)), pen((3.75, 9.75), (12.25, 9.75)))
 

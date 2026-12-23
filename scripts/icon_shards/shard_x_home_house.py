@@ -44,7 +44,8 @@ def home(add):
     arch = bend([(3, 14.25), (3, 4.75), (13, 4.75), (13, 14.25)], [0, 4.5, 4.5, 0])
     fire, ember = [round_((8.5, y-3, .5), (8, y, 2), (6.5, y-1.5, .5), (7.4, y-1.5, -.25)) for y in (10.5, 10.25)]
     add('fireplace', 'square', shelf, hearth, arch, *steady(1, fire), pivots=[(8, 14), (8, 12.5)],
-        solid=(shelf, *plates(0, cut(box(2.25, 3.5, 13.75, 15, [.25, .25, .75, .75]), box(4.25, 5.75, 11.75, 13.25, [3.25, 3.25, .5, .5]))), *steady(1, ember)))
+        solid=(shelf, *plates(0, cut(box(2.25, 3.5, 13.75, 15, [.25, .25, .75, .75]), box(4.25, 5.75, 11.75, 13.25, [3.25, 3.25, .5, .5]))), *steady(1, ember)),
+        body=plates(0, box(3, 4.75, 13, 14.25, [4.5, 4.5, 0, 0])))
     add('home-energy', 'square', HOUSE, *steady(1, bolt(8, 8.75)), pivots=[(8, 8), (8, 9)],
         solid=(HOUSE, *[('Q', 1, 0, rail(loop, True)) for loop in bolt(8, 8.75)]))
 
