@@ -81,19 +81,53 @@ fn MenuSubs::open(self : MenuSubs, row : view::NodeId, sub : headless::Submenu, 
   }
 }
 
-///| The rows of `entries` in `opened`'s card, one `headless::menu` read out as `label`: the root menu of `panel` (Escape
-///| closes all of it), or `sub`'s menu (Escape and ← close it alone). `on_key`: what its menu leaves of a key (a
-///| menubar's ← and → going to the menu beside it).
+///| `entries` (followed) as a menu stands them, tidied, each with the number its row is known by (`follow_called`). A row its
+///| caller draws whole (`MenuEntry::face`) is never taken for another's, nor another's for it.
+fn menu_panel_rows(entries : () -> Array[MenuEntry]) -> () -> Array[(Int, MenuEntry)] {
+  follow_called(fn() { menu_entries_tidy(entries()) }, menu_panel_called, takes=fn(was, now) { was.kind == now.kind && was.face is None && now.face is None })
+}
+
+///| What `e` is known by among its menu's.
+fn menu_panel_called(e : MenuEntry) -> String {
+  let kind = match e.kind {
+    MenuAction => "a"
+    MenuCheck => "c"
+    MenuRadio => "r"
+    MenuSub => "s"
+    MenuHeader => "h"
+    MenuRule => "-"
+    MenuBlock => "b"
+  }
+  let whole = if e.face is Some(_) { "*" } else { "" }
+  "\{kind}\{whole} \{e.label}"
+}
+
+///| A slot in `list` for each of `rows` (followed), made by `row`: given the slot, its entry and how wide the column before
+///| the words is (`menu_entries_lead`), both followed.
+fn menu_panel_each(list : view::View, rows : () -> Array[(Int, MenuEntry)], row : (view::View, () -> MenuEntry, () -> Double) -> Unit) -> Unit {
+  let lead = list.memo(fn() {
+    let all : Array[MenuEntry] = []
+    for r in rows() {
+      all.push(r.1)
+    }
+    menu_entries_lead(all)
+  })
+  follow(list, rows, fn(_i, r) { r.0.to_string() }, same=fn(a, b) { physical_equal(a.1, b.1) }, fn(slot, r, _at) { row(slot, fn() { r().1 }, lead) })
+}
+
+///| The rows of `entries` (followed while it is up; on its way out as they stood when it set out) in `opened`'s card, one
+///| `headless::menu` read out as `label`: the root menu of `panel` (Escape closes all of it), or `sub`'s menu (Escape and ←
+///| close it alone). Left with nothing in it, it closes. `on_key`: what its menu leaves of a key (a menubar's ← and →
+///| going to the menu beside it).
 pub fn menu_rows(
   opened : MenuOpen,
-  entries : Array[MenuEntry],
+  entries : () -> Array[MenuEntry],
   panel : MenuPanel,
   label~ : () -> String,
   sub? : headless::Submenu,
   on_key? : (view::Key) -> Bool,
 ) -> Unit {
-  let tidy = menu_entries_tidy(entries)
-  let lead = menu_entries_lead(tidy)
+  let rows = menu_panel_rows(follow_until(entries, opened.closing))
   let subs = MenuSubs::{ last: ui::ref_new(None) }
   let look = fn(list : view::View, m : headless::Menu) -> Unit {
     let _ = list.fills_across(view::Live::Is(true))
@@ -102,9 +136,16 @@ pub fn menu_rows(
       Some(gm) => gm.bind_rows(list, opened.card)
       None => ()
     }
-    for e in tidy {
-      menu_panel_entry(list, m, e, lead, panel, opened, subs)
-    }
+    let hand : FollowHand[String] = follow_hand(list)
+    menu_panel_each(list, rows, fn(slot, now, lead) { menu_panel_entry(slot, m, now, lead, panel, opened, subs, hand) })
+    list.reacts(fn() { rows().length() == 0 }, fn(none : Bool) -> Unit {
+      if none {
+        match sub {
+          Some(s) => s.close()
+          None => (panel.close)()
+        }
+      }
+    }, at_start=false)
     if opened.by_keys && sub is None {
       // (opened by the keys: they go to its first row once it is made, at this cause's moment)
       let _ = list.at_moment(list.cause_at(), fn() { let _ = m.focus_first(visible=true) })
@@ -132,58 +173,95 @@ pub fn menu_rows(
   })
 }
 
-///| One entry of a menu `m` in `list`.
+///| The entry `now` says of a menu `m` in `list`. `hand`: which row the pointer went down on.
 fn menu_panel_entry(
   list : view::View,
   m : headless::Menu,
-  e : MenuEntry,
-  lead : Double,
+  now : () -> MenuEntry,
+  lead : () -> Double,
   panel : MenuPanel,
   opened : MenuOpen,
   subs : MenuSubs,
+  hand : FollowHand[String],
 ) -> Unit {
-  let label = fn() { e.label }
-  // (chosen: the whole menu closes, then the choice runs as it goes)
-  let act = fn(_v : view::View) -> Unit {
-    (panel.close)()
-    (e.on_press)()
-  }
-  match e.kind {
-    MenuAction => { let _ = m.item(list, label, act, fn(v, it) { menu_panel_row(v, menu_panel_state(it), fn() { e }, lead) }, disabled=e.disabled) }
-    MenuCheck => { let _ = m.check_item(list, label, e.checked, act, fn(v, it) { menu_panel_row(v, menu_panel_state(it), fn() { e }, lead) }, disabled=e.disabled) }
-    MenuRadio => {
-      let _ = m.radio_item(list, label, e.checked, act, fn(v, it) {
-        let state = menu_panel_state(it)
-        match e.face {
-          Some(draw) => {
-            menu_panel_says(v, fn() { e })
-            draw(menu_panel_in(v), state.lit, state.checked)
-          }
-          None => menu_panel_row(v, state, fn() { e }, lead)
-        }
-      }, disabled=e.disabled)
+  let label = fn() { now().label }
+  let off = fn() { (now().disabled)() }
+  let checked = fn() { (now().checked)() }
+  // (chosen: the whole menu closes, then the choice runs as it goes; not one that came under a hand already down)
+  let act = fn(v : view::View) -> Unit {
+    if menu_panel_lets(hand, v, now) {
+      let run = signals::untracked(now).on_press
+      (panel.close)()
+      run()
     }
-    MenuSub => menu_panel_sub(list, m, e, lead, panel, opened, subs)
+  }
+  let row = fn(v : view::View, it : headless::MenuItem) -> Unit {
+    let state = menu_panel_state(it)
+    match signals::untracked(now).face {
+      Some(draw) => {
+        menu_panel_says(v, now)
+        draw(menu_panel_in(v), state.lit, state.checked)
+      }
+      None => menu_panel_row(v, state, now, lead)
+    }
+  }
+  match signals::untracked(now).kind {
+    MenuAction => menu_panel_hand(hand, m.item(list, label, act, row, disabled=off), now)
+    MenuCheck => menu_panel_hand(hand, m.check_item(list, label, checked, act, row, disabled=off), now)
+    MenuRadio => menu_panel_hand(hand, m.radio_item(list, label, checked, act, row, disabled=off), now)
+    MenuSub => menu_panel_sub(list, m, now, lead, panel, opened, subs)
     MenuHeader => menu_panel_header(list, label)
     // (from side to side of the card: the rows stand in by their own margin)
     MenuRule => {
       let _ = Separator(list, above=desktop_tokens::menu_rule_room, below=desktop_tokens::menu_rule_room)
     }
-    MenuBlock => menu_panel_block(list, e)
+    MenuBlock => menu_panel_block(list, now)
   }
 }
 
-///| A block its caller draws, in `list`.
-fn menu_panel_block(list : view::View, e : MenuEntry) -> Unit {
-  match e.head {
-    Some(build) => {
-      let _ = list.box(fn(h : view::View) -> Unit {
-        let _ = menu_panel_in(h)
-        let _ = h.says(view::Live::Is(Some(view::said(view::Role::Text, label=e.label))))
+///| `v`, the row of the entry `now` says, one of `hand`'s.
+fn menu_panel_hand(hand : FollowHand[String], v : view::View, now : () -> MenuEntry) -> Unit {
+  hand.row(v, fn() { Some(now().label) })
+}
+
+///| Whether a press on `v`, the row of the entry `now` says, is its own: a pointer that went down on another's words, which
+///| turned to these before it was let go, chooses nothing.
+fn menu_panel_lets(hand : FollowHand[String], v : view::View, now : () -> MenuEntry) -> Bool {
+  hand.lets(v, fn() { Some(now().label) })
+}
+
+///| A block its caller draws, in `list`, drawn again as the entry `now` says is another.
+fn menu_panel_block(list : view::View, now : () -> MenuEntry) -> Unit {
+  list.pick(fn() { MenuPanelLook::{ entry: now(), led: false } }, at_once=true, contents=true, fn(at, look) {
+    if look.entry.head is Some(build) {
+      let _ = at.box(fn(h : view::View) -> Unit {
+        let _ = menu_panel_in(h).says(view::Live::By(fn() { Some(view::said(view::Role::Text, label=now().label)) }))
         build(h)
       })
     }
-    None => ()
+  })
+}
+
+///| What a row is made of: another lays its inside out anew, on the same node; its words alone change where they stand.
+struct MenuPanelLook {
+  entry : MenuEntry
+  led : Bool
+}
+
+///|
+impl Eq for MenuPanelLook {
+  fn equal(a : MenuPanelLook, b : MenuPanelLook) -> Bool {
+    let (x, y) = (a.entry, b.entry)
+    // (what its caller draws may say anything: drawn again with every entry anew)
+    let drawn = x.lead is Some(_) || y.lead is Some(_) || x.head is Some(_) || y.head is Some(_)
+    a.led == b.led &&
+    (physical_equal(x, y) || !drawn) &&
+    x.icon == y.icon &&
+    x.destructive == y.destructive &&
+    (x.detail != "") == (y.detail != "") &&
+    (x.note != "") == (y.note != "") &&
+    x.key == y.key &&
+    x.mods == y.mods
   }
 }
 
@@ -225,13 +303,10 @@ fn menu_panel_says(v : view::View, now : () -> MenuEntry) -> Unit {
   pressable_says_more(v, value=fn() { now().note }, description=fn() { now().detail })
 }
 
-///| The look of a row `v` of the entry `now` says standing as `it` says: lit, its lead, its words (followed), its end.
-fn menu_panel_row(v : view::View, it : MenuRowState, now : () -> MenuEntry, lead : Double) -> Unit {
-  let e = signals::untracked(now)
+///| The look of a row `v` of the entry `now` says standing as `it` says: lit, its lead (`lead` wide), its words, its end,
+///| all followed.
+fn menu_panel_row(v : view::View, it : MenuRowState, now : () -> MenuEntry, lead : () -> Double) -> Unit {
   menu_panel_says(v, now)
-  let ink = if e.destructive { Ink::Danger } else { Ink::Primary }
-  // (a second line under its words: what stands at its ends stands on the first)
-  let two = e.detail != ""
   let finger = hit_of(v)
   let _ = menu_panel_in(v)
   .row(view::Live::Is(true))
@@ -243,23 +318,32 @@ fn menu_panel_row(v : view::View, it : MenuRowState, now : () -> MenuEntry, lead
   .shrink(view::Live::Is(0.0))
   .padding(view::Live::Is((desktop_tokens::menu_row_x, desktop_tokens::menu_row_y, desktop_tokens::menu_row_x, desktop_tokens::menu_row_y)))
   .gap(view::Live::Is(desktop_tokens::menu_lead_gap))
-  .lines_up(view::Live::Is(Some(if two { view::Along::Start } else { view::Along::Middle })))
+  .lines_up(view::Live::By(fn() { Some(if now().detail != "" { view::Along::Start } else { view::Along::Middle }) }))
   .cursor(view::Live::Is(Some(view::Cursor::Arrow)))
   .group_alpha(view::Live::By(fn() { if (it.off)() { desktop_tokens::menu_off_alpha } else { 1.0 } }))
   // (a menu's own row: bold where the suite says so, every ink in it turning with it)
   let lit = menu_lit(v, by=v, lit=it.lit, off=it.off, bold=true)
+  v.pick(fn() { MenuPanelLook::{ entry: now(), led: lead() > 0.0 } }, at_once=true, contents=true, fn(at, look) { menu_panel_inside(at, it, look, now, lead, lit) })
+}
+
+///| What a row holds, in `v`, made as `look` says: its lead, its words, its end. `lit`: how far lit it is.
+fn menu_panel_inside(v : view::View, it : MenuRowState, look : MenuPanelLook, now : () -> MenuEntry, lead : () -> Double, lit : () -> Double) -> Unit {
+  let e = look.entry
+  let ink = if e.destructive { Ink::Danger } else { Ink::Primary }
+  // (a second line under its words: what stands at its ends stands on the first)
+  let two = e.detail != ""
   let fixed = fn(at : view::View, k : Ink) -> () -> Int64 { menu_ink(at, rest=k, lit_ink=k, lit~, bold=true) }
   // (a radio its caller draws the start of, as an account's avatar: ticked at its end instead)
   let ticked_end = e.kind == MenuRadio && e.lead is Some(_)
-  if lead > 0.0 {
+  if look.led {
     let _ = v.box(fn(s : view::View) -> Unit {
-      let _ = s.width(view::Live::Is(Some(lead))).shrink(view::Live::Is(0.0)).center().points(view::Live::Is(false))
+      let _ = s.width(view::Live::By(fn() { Some(lead()) })).shrink(view::Live::Is(0.0)).center().points(view::Live::Is(false))
       // (two lines: a glyph stands on the first, what its caller draws (an avatar) on both)
       let _ = s.height(
         view::Live::By(fn() {
           Some(
             if !two {
-              lead
+              lead()
             } else if e.lead is Some(_) {
               desktop_tokens::style_line_of(s, desktop_tokens::TextStyle::Body) + desktop_tokens::style_line_of(s, desktop_tokens::TextStyle::Footnote)
             } else {
@@ -350,8 +434,8 @@ fn menu_panel_row(v : view::View, it : MenuRowState, now : () -> MenuEntry, lead
 fn menu_panel_sub(
   list : view::View,
   m : headless::Menu,
-  e : MenuEntry,
-  lead : Double,
+  now : () -> MenuEntry,
+  lead : () -> Double,
   panel : MenuPanel,
   opened : MenuOpen,
   subs : MenuSubs,
@@ -364,8 +448,8 @@ fn menu_panel_sub(
     open_delay_ms=desktop_tokens::menu_sub_open_ms,
     close_delay_ms=desktop_tokens::menu_sub_close_ms,
   )
-  let label = fn() { e.label }
-  let row = m.sub_trigger(list, sub, label, fn(v, it) { menu_panel_row(v, menu_panel_state(it), fn() { e }, lead) }, disabled=e.disabled)
+  let label = fn() { now().label }
+  let row = m.sub_trigger(list, sub, label, fn(v, it) { menu_panel_row(v, menu_panel_state(it), now, lead) }, disabled=fn() { (now().disabled)() })
   // (its card comes as it opens, a sibling's gone at once, and goes as it closes, on its own way; and goes as the menu
   // starts closing)
   row.reacts(fn() { open.get() }, fn(on : Bool) -> Unit { if on { subs.open(row.id(), sub, host) } else { host.close() } }, at_start=false)
@@ -377,13 +461,13 @@ fn menu_panel_sub(
       place=fn() {
         MenuPlace::beside(row, side=view::Side::Right, offset=desktop_tokens::menu_sub_off, along_offset=-desktop_tokens::menu_pad)
       },
-      holds=fn() { menu_entries_any(e.entries) },
+      holds=fn() { menu_entries_any(now().entries) },
       motion=desktop_tokens::menu_sub_motion,
       catches=false,
       overlay=false,
       rows=fn(card : view::View, o : MenuOpen) -> Unit {
         panel.keep(card)
-        menu_rows(o, e.entries, panel, label~, sub~)
+        menu_rows(o, fn() { now().entries }, panel, label~, sub~)
       },
     )
   })

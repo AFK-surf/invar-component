@@ -235,6 +235,8 @@ bend, drawn once and at rest after) is a subtree's alone, said with `provide_mat
   in it. Its name is its title, its second line its `description`, its count or what is chosen in it its `value`, given to
   `Pressable` (or `pressable_says_more` for a menu's row), never joined into the name; a group's or a menu's own words for
   it keep them. `desktop_audit::unheard_words` finds what is shown and not said, over the whole catalog.
+- What every row has again (its check box, its actions) says which row's it is (`TableWords::act_on_row`). What the keys
+  pick up says so, and its place as it goes, as its own value (`TableWords::picked_up`).
 - A side is a start or an end (`padding_logical`, `margin_logical`, `over_logical`: top, end, bottom, start), never a left
   or a right (`LOGICAL_SIDES`); what only ever reads left to right (a figure, code, a plot, a clock) says so once, at its
   root (`reads_ltr`). `desktop_mirror_test.pion` holds each demo, what it opens and the states none shows to its mirror.
@@ -285,8 +287,11 @@ of it and fails any perceptual centre pushed past its holder's middle (`optical-
 - What a component shows of its data always follows its source; only what belongs to the design (a glyph's name, a tone, a
   size) may be read once (`ARRAYS_FOLLOW_NOT_DATA` in `check_words.py`). An array of data is `() -> Array[T]` (`ARRAYS_FOLLOW`), its items made through `follow` (`m_follow.pion`: known by
   their `id` where they have one, else by their place; `follow_eq` where they can be told apart by what they hold). It is
-  read once a change, through `follow_once` where the component asks in more than one place, and never at rest. The
-  component takes a row in `m_follow_test.pion`, which holds all of it.
+  read once a change, through `follow_once` where the component asks in more than one place, and never at rest. What has no
+  `id` and is told apart by its words is known by them, a rename or another language keeping its place (`follow_called`).
+  What opens over a page follows its source while it is up, and goes out as it stood (`follow_until`): a menu's entries
+  through `menu_rows`, tested on each component in `m_menu_follow_test.pion`. The component takes a row in
+  `m_follow_test.pion`, which holds all of it.
 - A word a component shows or says is `() -> String`, one type and no alias, so it goes on with the language
   (`WORDS_FOLLOW`); a plain `String` is what nobody reads (an id, a key, a glyph's name: `WORDS_FOLLOW_NOT_WORDS` in
   `check_words.py`). There is one way to say there is no word: `""`. It takes no room and no gap, is said to

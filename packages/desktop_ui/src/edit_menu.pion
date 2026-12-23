@@ -36,8 +36,8 @@ pub fn EditAction::new(
   EditAction::{ label, icon, on_press, destructive, disabled }
 }
 
-///| An edit menu in `parent`: its control, called `label`, drawing what `trigger` puts in it; its bar of `actions` (read
-///| as it opens) over it. `host`: its state where its caller keeps it. The control's node.
+///| An edit menu in `parent`: its control, called `label`, drawing what `trigger` puts in it; its bar of `actions`
+///| (followed while it is open) over it. `host`: its state where its caller keeps it. The control's node.
 #render_thread
 pub fn EditMenu(
   parent : view::View,
@@ -89,7 +89,7 @@ pub fn EditMenu(
       max_w=desktop_tokens::edit_menu_max_w,
       pad=desktop_tokens::edit_menu_pad,
       pad_x=desktop_tokens::edit_menu_pad,
-      rows=fn(_c, o) { edit_menu_bar(o, edit_menu_gated(signals::untracked(actions), disabled), label) },
+      rows=fn(_c, o) { edit_menu_bar(o, fn() { edit_menu_gated(actions(), disabled) }, label) },
     )
   })
   b
@@ -115,16 +115,21 @@ fn edit_menu_gated(actions : Array[EditAction], off : () -> Bool) -> Array[EditA
   out
 }
 
-///| The bar of `actions` in `o`'s card: one toolbar read out as `label`, its actions side by side.
-fn edit_menu_bar(o : MenuOpen, actions : Array[EditAction], label : () -> String) -> Unit {
+///| The bar of `actions` in `o`'s card (followed while it is up; on its way out as they stood when it set out): one toolbar
+///| read out as `label`, its actions side by side. Left with none, it closes.
+fn edit_menu_bar(o : MenuOpen, actions : () -> Array[EditAction], label : () -> String) -> Unit {
+  let rows = follow_called(follow_until(actions, o.closing), fn(a) { a.label }, takes=fn(_was, _now) { true })
   let _ = headless::toolbar(o.card, label, fn(row : view::View, tb : headless::Toolbar) -> Unit {
     let _ = row.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle)))
-    for i, a in actions {
-      if i > 0 {
-        let _ = Separator(row, upright=desktop_tokens::edit_menu_rule_h, above=desktop_tokens::edit_menu_rule_room, below=desktop_tokens::edit_menu_rule_room)
-      }
-      let _ = tb.item(row, fn(v : view::View) -> Unit { edit_menu_action(v, a, o.close) }, disabled=a.disabled)
-    }
+    let hand : FollowHand[String] = follow_hand(row)
+    follow(row, rows, fn(_i, r) { r.0.to_string() }, same=fn(a, b) { physical_equal(a.1, b.1) }, fn(slot, r, at) {
+      let now = fn() { r().1 }
+      slot.show(fn() { at() > 0 }, at_once=true, contents=true, fn(rule : view::View) -> Unit {
+        let _ = Separator(rule, upright=desktop_tokens::edit_menu_rule_h, above=desktop_tokens::edit_menu_rule_room, below=desktop_tokens::edit_menu_rule_room)
+      })
+      let _ = tb.item(slot, fn(v : view::View) -> Unit { edit_menu_action(v, now, o.close, hand) }, disabled=fn() { (now().disabled)() })
+    })
+    row.reacts(fn() { rows().length() == 0 }, fn(none : Bool) -> Unit { if none { (o.close)() } }, at_start=false)
     if o.by_keys {
       // (opened by the keys: they go to its first action once it is made, at this cause's moment)
       let _ = row.at_moment(row.cause_at(), fn() { let _ = tb.focus_stop(visible=true) })
@@ -132,25 +137,35 @@ fn edit_menu_bar(o : MenuOpen, actions : Array[EditAction], label : () -> String
   }, axis=headless::GroupAxis::Horizontal, wraps=true)
 }
 
-///| One action in `v`: lit as the pointer rests on it or the keys are on it, chosen through `pressable`, the bar closing
-///| as it runs.
-fn edit_menu_action(v : view::View, a : EditAction, close : () -> Unit) -> Unit {
-  let ink = if a.destructive { Ink::Danger } else { Ink::Primary }
-  let _ = pressable(v, label=fn() { a.label }, on_press=fn() {
-    close()
-    (a.on_press)()
-  }, feel=PressFeel::None, disabled=a.disabled, role=view::Role::MenuItem)
+///| The action `now` says in `v`: lit as the pointer rests on it or the keys are on it, chosen through `pressable`, the bar
+///| closing as it runs; not one that came under a pointer already down (`hand`).
+fn edit_menu_action(v : view::View, now : () -> EditAction, close : () -> Unit, hand : FollowHand[String]) -> Unit {
+  let label = fn() { now().label }
+  let off = fn() { (now().disabled)() }
+  let _ = pressable(v, label~, on_press=fn() {
+    if hand.lets(v, fn() { Some(label()) }) {
+      let run = signals::untracked(now).on_press
+      close()
+      run()
+    }
+  }, feel=PressFeel::None, disabled=off, role=view::Role::MenuItem)
+  hand.row(v, fn() { Some(label()) })
   let step = desktop_tokens::edit_menu_item_step
   let sizes = ControlSizes::new()
-  let _ = control_laid(v, step, sides=control_capsule(v, lead=a.icon), gap=true, sizes~)
+  let _ = control_laid(v, step, sides=fn(m) { capsule_at(v, m, now().icon, "", .Medium) }, gap=true, sizes~)
   .row(view::Live::Is(true))
   .shrink(view::Live::Is(0.0))
   .lines_up(view::Live::Is(Some(view::Along::Middle)))
-  .group_alpha(view::Live::By(fn() { if (a.disabled)() { desktop_tokens::menu_off_alpha } else { 1.0 } }))
-  let _ = menu_lit(v, by=v, lit=fn() { pressable_hovered(v) || v.focus_shown() }, off=a.disabled, inset=desktop_tokens::edit_menu_pad)
-  if a.icon != "" {
-    // (side by side, not one under another as a menu's rows: each word stands as near its own glyph as a button's)
-    let _ = glyph_leads(Glyph(v, name=a.icon, size_by=control_glyph(v, step), sizes~, ink~), a.icon, control_glyph(v, step))
-  }
-  let _ = Label(v, text=fn() { a.label }, ink~, lines=Lines::Clip)
+  .group_alpha(view::Live::By(fn() { if off() { desktop_tokens::menu_off_alpha } else { 1.0 } }))
+  let _ = menu_lit(v, by=v, lit=fn() { pressable_hovered(v) || v.focus_shown() }, off~, inset=desktop_tokens::edit_menu_pad)
+  // (another glyph or ink: its inside made anew on the same node)
+  v.pick(fn() { (now().icon, now().destructive) }, at_once=true, contents=true, fn(at, look) {
+    let (icon, destructive) = look
+    let ink = if destructive { Ink::Danger } else { Ink::Primary }
+    if icon != "" {
+      // (side by side, not one under another as a menu's rows: each word stands as near its own glyph as a button's)
+      let _ = glyph_leads(Glyph(at, name=icon, size_by=control_glyph(v, step), sizes~, ink~), icon, control_glyph(v, step))
+    }
+    let _ = Label(at, text=label, ink~, lines=Lines::Clip)
+  })
 }

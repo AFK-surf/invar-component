@@ -224,6 +224,10 @@ root at that moment:
 - everything else those boxes hold (what stands under the card, over it in a centred stage, beside it in a row) goes
   from where it was drawn to its place;
 - what the card holds and said to go with it (`Reshape::rides`) does the same.
+- where one of those is laid out another size than it stood (a page beside a sidebar that folds), what it holds goes
+  from where it was drawn too, less what carries it there, and so on inwards from each whose size is another: a button
+  at a row's end, the right columns of a table, words about the middle stay where they were or go straight to where they
+  come to, never past either. One as big as it was takes all it holds with it, and nobody looks inside.
 
 All that one change moves in a window is one act: every card it changes says so, and as it is over they set out at one
 moment on one spring, the slowest any of them asked for, taking along what still goes for the act before. So what touches
@@ -233,6 +237,19 @@ While anything of the act before is not there yet the next goes no slower than i
 What the change makes, said to go with the card and cutting what it holds (`clips`, `reshape_hides`), sets out in the
 room there is between what stands over it and under it: a row put in opens out of nothing, one in another's place takes
 that place at once. Anything else it makes stands where it is laid out.
+
+Left alone on the way inwards: what a motion of its own places (`motion_owns`), though what that holds goes; the rows a
+windowed list draws; and what stands further out of sight than the window is tall. A motion that draws only the ground
+of a node, a slider's fill, says `placed=false`, and the node still goes. What binds `drawn_off` or `ground_drawn` itself
+says one or the other (`MOTION_NOT_OWNED`); a card drawn as tall as its steps go is told how much wider it goes
+(`CardMorph::goes_wide`), a well as tall as its rows are many is `reshape_tall`. What draws something by where a thing it
+holds is laid out (a knob over a row) is told as the act sets out and goes the difference on the act's own spring from the
+same moment (`reshape_told`), so it stays on that thing on every frame, neither reading the other. How big a part is, is
+said to the layout (`width_share`, edges), never told back a frame later: that comes too late for the act. On the frame of
+the press all of it is drawn where it was (`m_reshape_still_test.pion`: a component that draws itself takes a line in its
+page). What cannot be drawn between two sizes is drawn at its new one from the first
+frame: words are wrapped as they come to be, a chart or a picture is as big as it comes to be. The way a window reads
+turned round meanwhile, all that goes is there at once.
 
 Nothing is laid out on a frame of its way, nothing is drawn at rest, a second change on its way goes on from where
 each node is drawn. This recipe compiles and passes `assert_240hz_budget` opened, folded and turned back mid-way:
