@@ -45,6 +45,8 @@ fn tooltip_root(v : view::View) -> view::View {
 pub struct TipGroup {
   shown : signals::Signal[Option[Int]]
   tips : headless::TooltipGroup[Int]
+  ///| The control pressed last, till the pointer has left it: none of its tip.
+  hushed : signals::Signal[Option[Int]]
 }
 
 ///| A group of tooltips of its own, each opening `delay_ms` after the pointer comes onto its control
@@ -54,12 +56,65 @@ pub fn TipGroup::new(delay_ms~ : Double = desktop_tokens::tooltip_delay_ms) -> T
   TipGroup::{
     shown,
     tips: headless::TooltipGroup::new(fn() { shown.get() }, fn(k) { shown.set(k) }, open_delay_ms=delay_ms),
+    hushed: signals::signal(None),
   }
 }
 
 ///| Whether the tip of `key` shows now (followed).
 fn TipGroup::is_open(self : TipGroup, key : Int) -> Bool {
   self.shown.get() == Some(key)
+}
+
+///| The pointer's own moves in a window: how many there were, when the last was and where to. A control that a menu, a
+///| page or a scroll uncovers under a pointer that stays still is not one it came to (`POINTER_STILL`).
+///|
+///| It, `TipGroup`'s `hushed` and `TipLine::over` stand in for what `headless::TooltipGroup::trigger(within=true)` does not
+///| do: a press on what its node holds is a press on it, and it opens as the pointer moves onto it alone. Once it does,
+///| they go, and `trigger` is told nothing of `hovered`.
+struct TipHand {
+  moves : signals::Signal[Int]
+  at : signals::Ref[(Double, Double)]
+  when : signals::Ref[Double]
+}
+
+///|
+let tooltip_hand_key : view::Lent[TipHand] = view::Lent::new()
+
+///| The hand of `v`'s window.
+fn tooltip_hand(v : view::View) -> TipHand {
+  let root = tooltip_root(v)
+  match root.lent(tooltip_hand_key) {
+    Some(h) => h
+    None => {
+      let h = TipHand::{ moves: signals::signal(0), at: signals::ref_new(root.tree.pointer_said()), when: signals::ref_new(-1.0) }
+      let seen = signals::ref_new(h.at.v)
+      let n = signals::ref_new(0)
+      root.reacts(fn() {
+        root.pointer_piece(fn(_x : Double, _y : Double) -> Int {
+          let now = root.tree.pointer_said()
+          if now != seen.v {
+            seen.v = now
+            n.v = n.v + 1
+          }
+          n.v
+        })
+      }, at_start=false, fn(_n : Int) {
+        let now = root.tree.pointer_said()
+        if now != h.at.v {
+          h.at.v = now
+          h.when.v = root.cause_at()
+          h.moves.set(h.moves.untracked() + 1)
+        }
+      })
+      let _ = root.lends(tooltip_hand_key, h)
+      h
+    }
+  }
+}
+
+///| Whether what is done now on `v` is done by the pointer moving.
+fn TipHand::moving(self : TipHand, v : view::View) -> Bool {
+  self.at.v != v.tree.pointer_said() || self.when.v == v.cause_at()
 }
 
 ///|
@@ -156,12 +211,26 @@ fn tip_line(owner : view::View, g : TipGroup, side : TooltipSide, layer : Option
       None => if g.shown.untracked() is Some(_) { ways.gone() } else { ways.go(owner, reach~) }
     }
   })
-  // (a press anywhere while it shows closes it, as the pointer pressing its own control does)
+  // (a press anywhere closes it, and calls off the one still waited for; on its own control, or on what that holds, it
+  // comes no more till the pointer has left it)
   owner.reacts(fn() { owner.window_downs() }, at_start=false, fn(_n : Int) {
-    if signals::untracked(shown) is Some(_) {
-      g.tips.dismiss()
+    g.tips.dismiss()
+    for k in line.told.keys() {
+      if line.told.get(k) is Some(of) && signals::untracked(fn() { of.node.pointed_in() }) {
+        g.hushed.set(Some(k))
+      }
     }
   })
+  // (left: the pointer out of its box, whatever is over it there: the menu it opened)
+  owner.reacts(fn() {
+    match g.hushed.get() {
+      Some(k) => match line.told.get(k) {
+        Some(of) => !of.node.pointer_within()
+        None => false
+      }
+      None => false
+    }
+  }, at_start=false, fn(left : Bool) { if left { g.hushed.set(None) } })
   let _ = owner.owns(fn() { ways.stop() })
   float_host(owner, layer, shows=fn() { shown() is Some(_) || ways.goes(owner) }, keeps=false, fn(slot : view::View, _comes : Bool) -> Unit {
     // (Escape while it shows is the tip's, asked before what is under it and the app's keys; said on the tip's own node,
@@ -208,7 +277,7 @@ fn TipLine::tells(
   if self.at.untracked() is None {
     self.at.set(Some(of))
   }
-  self.group.tips.trigger(node, of.key, within=true, disabled=fn() { disabled() || words() == "" })
+  self.group.tips.trigger(node, of.key, within=true, disabled=fn() { disabled() || words() == "" }, hovered=self.over(of))
   let _ = node.owns(fn() {
     self.told.remove(of.key)
     if self.group.shown.untracked() == Some(of.key) {
@@ -219,6 +288,28 @@ fn TipLine::tells(
       self.at.set(None)
     }
   })
+}
+
+///| Whether the pointer is on `of`'s control (followed), come there by its own moving, and has left it since it was pressed.
+fn TipLine::over(self : TipLine, of : TipOf) -> () -> Bool {
+  let hand = tooltip_hand(of.node)
+  // (while it is over it: how many moves there had been as it was uncovered under a still pointer, `-1` where that came)
+  let since : signals::Ref[Option[Int]] = signals::ref_new(None)
+  fn() {
+    if !of.node.pointed_in() {
+      since.v = None
+      return false
+    }
+    let n = match since.v {
+      Some(n) => n
+      None => {
+        let n = if hand.moving(of.node) { -1 } else { hand.moves.untracked() }
+        since.v = Some(n)
+        n
+      }
+    }
+    self.group.hushed.get() != Some(of.key) && (n < 0 || hand.moves.get() > n)
+  }
 }
 
 ///| The card of a tip of `trigger` (followed) saying `words`, a cap for each of `keys` after them, beside it on `side` where it has the room, drawn as `ways` say.
