@@ -488,7 +488,8 @@ fn select_list_w(v : view::View, rows : Array[SelectRow], look : SelectListLook,
 ///| whose value `chosen` holds (with a tick column on every row where `ticks`); `choose` told the row pressed; measured
 ///| and drawn as `look` says. Each row reads its own row alone (`View::keyed_by`) and whether it is active or chosen by
 ///| member (`View::selected`, `signals::Keyed`): a key typed or an active row moved tells the rows it concerns, never
-///| all of them. `lead_w`, where given, is told how wide the widest `lead` laid out stands. Shared by `Select`, `NativeSelect` and `Combobox`.
+///| all of them. `lead_w`, where given, is told how wide the widest `lead` laid out stands. The
+///| optional `descendant` tells the node holding the keys which option is active, none while that row is away.
 pub fn select_list(
   parent : view::View,
   rows~ : () -> Array[SelectRow],
@@ -500,6 +501,30 @@ pub fn select_list(
   look~ : () -> SelectListLook,
   lead? : (view::View, String) -> Unit,
   lead_w? : signals::Signal[Double],
+  descendant? : signals::Signal[Option[view::NodeId]],
+) -> view::View {
+  let picked : signals::Keyed[String] = signals::keyed()
+  let h = fn() { select_view_h(rows(), look=look()) }
+  select_list_in(parent, rows, active, choose, sc, ticks, look, lead, lead_w, h, fn(holder) {
+    holder.reacts(chosen, fn(vs : Array[String]) -> Unit { picked.set(vs) })
+    fn(_key : Int, opt : SelectOption) { picked.has(opt.value) }
+  }, descendant?=descendant)
+}
+
+///| A single choice is checked by row key. A list of choices checks membership by value.
+fn select_list_in(
+  parent : view::View,
+  rows : () -> Array[SelectRow],
+  active : signals::Signal[Int],
+  choose : (Int) -> Unit,
+  sc : view::Scroll,
+  ticks : Bool,
+  look : () -> SelectListLook,
+  lead : Option[(view::View, String) -> Unit],
+  lead_w : Option[signals::Signal[Double]],
+  view_h : () -> Double,
+  checks : (view::View) -> (Int, SelectOption) -> Bool,
+  descendant? : signals::Signal[Option[view::NodeId]],
 ) -> view::View {
   parent.box(fn(holder : view::View) -> Unit {
     let items = holder.keyed_by(rows, fn(r : SelectRow) -> Int { r.key })
@@ -519,9 +544,7 @@ pub fn select_list(
     })
     // (where any option has a glyph, every option keeps its column, so their words line up)
     let glyphs = holder.memo(fn() { select_glyphs(rows()) })
-    let picked : signals::Keyed[String] = signals::keyed()
-    holder.reacts(chosen, fn(vs : Array[String]) -> Unit { picked.set(vs) })
-    let view_h = holder.memo(fn() { select_view_h(rows(), look=look()) })
+    let picked = checks(holder)
     let _ = holder
     .height(view::Live::By(fn() { Some(view_h()) }))
     .fills_across(view::Live::Is(true))
@@ -561,7 +584,11 @@ pub fn select_list(
                 None => None
               }
             }
-            select_list_option(row, look, opt, fn() { is_active(key()) }, fn() { picked.has(opt().value) }, ticks, glyphs, lead~, lead_w~, held~, fn() {
+            let lit = fn() { is_active(key()) }
+            if descendant is Some(current) {
+              follow_highlight(row, lit, current)
+            }
+            select_list_option(row, look, opt, lit, fn() { picked(key(), opt()) }, ticks, glyphs, lead~, lead_w~, held~, fn() {
               let i = at()
               if i >= 0 && active.untracked() != i {
                 active.set(i)
@@ -1002,9 +1029,11 @@ fn select_in(
   let held : signals::Ref[Option[Dropdown]] = ui::ref_new(None)
   let typeahead = headless_core::TypeaheadMatcher::new(window_ms=desktop_tokens::select_typeahead_ms)
   let typed_at : signals::Ref[Double] = ui::ref_new(-1.0e9)
-  let shown_text = fn() { select_label_of(options(), value()).unwrap_or(placeholder()) }
-  let empty = fn() { select_label_of(options(), value()) is None }
+  let options = follow_once(options)
   parent.box(fn(root : view::View) -> Unit {
+    let selected = root.memo(fn() { select_label_of(options(), value()) })
+    let shown_text = fn() { selected().unwrap_or(placeholder()) }
+    let empty = fn() { selected() is None }
     // (a ghost trigger is as wide as its words and chevron, its control's gap apart: no least width to leave room in)
     let ghost = match style {
       Some(st) => st.variant == SelectTriggerVariant::Ghost
@@ -1032,6 +1061,16 @@ fn select_in(
       Some(st) => st.size.measures().content_pad
       None => desktop_tokens::dropdown_pad
     }
+    // (one viewport for layout, positioning, the keys and the scroll arrows)
+    let room = base_overlay_size(root.tree.root(), held=root)
+    let height = fn(rs : Array[SelectRow]) -> Double {
+      let available = (room().1 - 2.0 * (desktop_tokens::dropdown_edge + card_pad)).max(0.0)
+      let l = look()
+      let wanted = select_view_h(rs, look=l)
+      // (a short window: stop at a whole row so the arrow never cuts through the next label)
+      if wanted <= available { wanted } else if available < l.row_h { available } else { (available / l.row_h).floor() * l.row_h }
+    }
+    let viewport = root.memo(fn() { height(rows()) })
     // (how much wider than its trigger an item-aligned card stands: its words line up with the trigger's)
     let widen = fn(trigger : view::View) -> Double {
       match style {
@@ -1048,9 +1087,10 @@ fn select_in(
     let cap = fn() -> Double {
       match style {
         Some(st) => {
-          let row = signals::untracked(look).row_h
+          let row = look().row_h
           let arrow = st.size.measures().scroll_h
-          if row > arrow { row } else { arrow }
+          let spare = (viewport() - row) / 2.0
+          if spare < arrow { 0.0 } else { row.max(arrow).min(spare) }
         }
         None => 0.0
       }
@@ -1062,7 +1102,7 @@ fn select_in(
           let rs = signals::untracked(rows)
           // (where the trigger is drawn now, scrolled as what holds it is scrolled: nothing laid out to know it)
           let (ax, ay, aw, ah) = trigger.placed_window_now()
-          let (vw, vh) = trigger.tree.root().laid_size()
+          let (vw, vh) = signals::untracked(room)
           // (across, all of it counted from the window's start, as its words are)
           let from_start = fn(at : Double, w : Double) -> Double { signals::untracked(fn() { span_from_start(trigger, at, w, vw) }) }
           // (not made yet, as it is first opened: laid over again once it is laid out, its width known)
@@ -1070,7 +1110,7 @@ fn select_in(
             Some(card) => card.laid_size().0
             None => 0.0
           }
-          let view_h = select_view_h(rs, look=signals::untracked(look))
+          let view_h = signals::untracked(viewport)
           let (x, y, s) = select_item_aligned(
             (from_start(ax, aw), ay, aw, ah),
             text_x=select_text_x(trigger, st, icon),
@@ -1117,20 +1157,19 @@ fn select_in(
       } else if aligned_on {
         align(at)
       } else if at >= 0 {
-        let view_h = select_view_h(rs, look=signals::untracked(look))
+        let view_h = signals::untracked(viewport)
         sc.put(select_scroll_for(rs[at], 0.0, view_h, select_rows_h(rs), cap=cap()))
       }
     }
-    // (opened by its caller's `open` while it is off (its own say or its field's or form's): closed again)
+    // (ask only as it opens: a list temporarily empty while open keeps its place)
+    let can_open = fn() { !disabled() && options().length() > 0 }
     root.reacts(fn() { open.get() }, fn(on : Bool) -> Unit {
-      if on && signals::untracked(disabled) {
-        close()
-      } else if on {
-        prepare()
+      if on {
+        if signals::untracked(can_open) { prepare() } else { close() }
       }
-    }, at_start=false)
+    })
     let show = fn() {
-      if !signals::untracked(disabled) {
+      if signals::untracked(can_open) {
         view::transition(fn() { open.set(true) })
       }
     }
@@ -1232,7 +1271,7 @@ fn select_in(
       let rs = signals::untracked(rows)
       if to >= 0 && to < rs.length() {
         active.set(to)
-        let view_h = select_view_h(rs, look=signals::untracked(look))
+        let view_h = signals::untracked(viewport)
         let at = signals::untracked(fn() { sc.drawn_now() })
         let want = select_scroll_for(rs[to], at, view_h, select_rows_h(rs), cap=cap())
         if (want - at).abs() > 0.25 {
@@ -1247,7 +1286,7 @@ fn select_in(
       let old = was.v
       let seen = open.untracked() && had >= 0 && had < old.length() && {
         let at = signals::untracked(fn() { sc.drawn_now() })
-        let view_h = select_view_h(old, look=signals::untracked(look))
+        let view_h = signals::untracked(fn() { height(old) })
         (select_scroll_for(old[had], at, view_h, select_rows_h(old), cap=cap()) - at).abs() <= 0.25
       }
       select_active_follows(signals::untracked(options), rs, was, active)
@@ -1280,15 +1319,13 @@ fn select_in(
       aligned?=if aligned_on { Some(fn() { aligned_at.get() }) } else { None },
       // (the window or its trigger laid out otherwise while it is open: over its trigger again, the option the keys are on
       // in sight)
-      realign?=if aligned_on {
-        Some(fn() {
+      realign=fn() {
+        if aligned_on {
           // (its options may have changed under it: over the one chosen now; with none left, under its trigger)
           let at = start()
           if at >= 0 { align(at) } else { aligned_at.set(None) }
-          go(active.untracked())
-        })
-      } else {
-        None
+        }
+        go(active.untracked())
       },
       on_key=fn(k : view::Key) -> Bool {
         let os = signals::untracked(options)
@@ -1297,9 +1334,9 @@ fn select_in(
         // (a card's worth: what is read of it between its arrows where it has them, a row of it kept)
         let page = fn(up : Bool) -> Int {
           let l = signals::untracked(look)
-          let view_h = select_view_h(rs, look=l)
+          let view_h = signals::untracked(viewport)
           let ends = cap()
-          if ends > 0.0 && select_rows_h(rs) > view_h {
+          if select_rows_h(rs) > view_h {
             select_page(os, rs, cur, view_h - 2.0 * ends, up~)
           } else {
             select_step(os, rs, cur, if up { 1 - l.rows_shown } else { l.rows_shown - 1 })
@@ -1366,13 +1403,22 @@ fn select_in(
           }
         })
         let _ = card.owns(stop)
-        let list = select_list(card, rows~, active~, chosen=fn() { match value() { Some(v) => [v]; None => [] } }, choose=pick, sc~, look~, lead?=lead, lead_w~)
+        let descendant : signals::Signal[Option[view::NodeId]] = signals::signal(None)
+        let _ = card.says_over(fn(s) { view::Said::{ ..s, active_descendant: if open.get() { descendant.get() } else { None } } })
+        let list = select_list_in(card, rows, active, pick, sc, true, look, lead, Some(lead_w), viewport, fn(holder) {
+          let checked = holder.selected(fn() -> Option[Int] {
+            guard value() is Some(v) else { return None }
+            let rs = rows()
+            let at = select_row_of(options(), rs, v)
+            if at >= 0 { Some(rs[at].key) } else { None }
+          })
+          fn(k : Int, _opt : SelectOption) { checked(k) }
+        }, descendant~)
         match style {
           Some(st) =>
           select_scroll_arrows(card, list, sc, card_pad, st.size.measures(), fn() {
             let rs = rows()
-            let far = select_rows_h(rs) - select_view_h(rs, look=signals::untracked(look))
-            if far > 0.0 { far } else { 0.0 }
+            if cap() > 0.0 { select_rows_h(rs) - viewport() } else { 0.0 }
           })
           None => ()
         }

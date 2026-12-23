@@ -52,6 +52,13 @@ It houses two strictly isolated UI paradigms and a shared interactive playground
 - A visible change comes with same-size, same-data before and after pictures from Invar's offscreen renderer
   (`packages/desktop_shots` or `packages/mobile_shots`), never a browser or simulator screenshot.
 
+## Before a pin change or release
+
+Run `bash scripts/release_tests.sh` on macOS with the proposed Invar and Pion pins before merging either change
+and before publishing a release. It runs the workspace and Playground in release mode. A temporary copy keeps
+`debug_assert` checks and their arguments in test files, which a plain `pionc test --release` would erase.
+This extra run stays out of routine PR checks and CI.
+
 ## Code
 
 - Pion-JSX components: first parameter `parent : view::View`, return `view::View`, `#render_thread`, `///|` doc comments.

@@ -691,3 +691,180 @@ test "dock_window: what it holds shorter than its room never scrolls, with a foo
     t.dispose()
   }
 }
+
+test "dock_window: after a drag is closed and reopened the same window lifts the page and follows its room" {
+  for hz in [120.0, 240.0] {
+    let host = DockWindowHost::new()
+    let t = dock_window_test_phone(host, hz~)
+    let whole = dock_window_test_screen_foot(t)
+    host.open()
+    mobile_audit::walk_on(t, 180)
+    let ms = 1000.0 / hz
+    t.touch(0, 190.0, 100.0)
+    let _ = t.frame(ms~)
+    t.touch(1, 190.0, 220.0)
+    let _ = t.frame(ms~)
+    debug_assert(host.seen.v.1 > 150.0, "dragging")
+    host.close()
+    let _ = t.frame(ms~)
+    t.touch(2, 190.0, 220.0)
+    host.open()
+    host.minimize()
+    mobile_audit::walk_on(t, 180)
+    let foot = dock_window_test_screen_foot(t)
+    t.resize(320.0, 500.0)
+    mobile_audit::walk_on(t, 180)
+    debug_assert(foot < whole - 90.0 && dock_window_test_is_docked(host.seen.v, w=320.0, h=500.0), "foot \{foot} of \{whole}, top after resize \{host.seen.v.1}")
+    mobile_audit::assert_idle_quiet(t, label="resized after drag")
+    t.dispose()
+  }
+}
+
+test "dock_window: after a resize on the way up the page waits for the new landing" {
+  for hz in [120.0, 240.0] {
+    let host = DockWindowHost::new()
+    let t = dock_window_test_phone(host, hz~)
+    host.open()
+    host.minimize()
+    let ms = 1000.0 / hz
+    let _ = t.frames((hz / 8.0).to_int(), ms~)
+    t.resize(393.0, 480.0)
+    let _ = t.frames(3, ms~)
+    let whole = dock_window_test_screen_foot(t)
+    let mut lifted = false
+    for _ in 0..<180 {
+      let _ = t.frame(ms~)
+      if dock_window_test_screen_foot(t) < whole - 50.0 {
+        debug_assert(dock_window_test_is_docked(host.seen.v, h=480.0), "lifted at \{host.seen.v.1}")
+        lifted = true
+        break
+      }
+    }
+    debug_assert(lifted, "page lifted")
+    let _ = t.frame(ms~)
+    debug_assert(t.frame_perf().laid == 0, "no more layout after the lift")
+    mobile_audit::assert_idle_quiet(t, label="landed")
+    t.dispose()
+  }
+}
+
+///| A header with actions on either side of the title, and a control in each part the dock hides.
+fn dock_window_test_controls(host : DockWindowHost, h~ : Double = 640.0) -> ui::Tester {
+  let t = ui::Tester::tree(w=320.0, h~, platform=1, fn(p) {
+    mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+    let _ = DockWindow(p, host~, title=fn() { "Notes" }, subtitle=fn() { "Changes since the last time you read this document" }, actions=fn(a) {
+      let _ = IconButton(a, icon="plus", label=fn() { "Add" }, on_press=fn() { () })
+      let _ = IconButton(a, icon="share", label=fn() { "Send" }, on_press=fn() { () })
+    }, content=fn(c) {
+      let _ = Button(c, label=fn() { "Edit" }, on_press=fn() { () })
+    }, foot=fn(f) {
+      let _ = Button(f, label=fn() { "Save" }, on_press=fn() { () })
+    })
+  })
+  host.open()
+  mobile_audit::walk_on(t, 90)
+  host.minimize()
+  mobile_audit::walk_on(t, 90)
+  t
+}
+
+test "dock_window: after docking only the header takes keys and speaks" {
+  let host = DockWindowHost::new()
+  let t = dock_window_test_controls(host)
+  let spoken = fn() {
+    let names : Array[String] = []
+    for n in t.semantics() {
+      if !n.hidden { names.push(n.label) }
+    }
+    names.join(", ")
+  }
+  let title = t.all(view::Role::Button, label="Open Notes")[0].rect
+  let left = t.all(view::Role::Button, label="Close")[0].rect
+  let right = t.all(view::Role::Button, label="Add")[0].rect
+  debug_assert(title.0 >= left.0 + left.2 && title.0 + title.2 <= right.0, "title between actions")
+  let dump = spoken()
+  debug_assert(!dump.contains("Dismiss") && !dump.contains("Edit") && !dump.contains("Save") && dump.contains("Open Notes"), dump)
+  mobile_audit::assert_mobile_native(t, label="narrow dock with actions")
+  let stops : Array[String] = []
+  for _ in 0..<10 {
+    t.tab()
+    if t.focused() is Some(n) { stops.push(n.label) }
+  }
+  debug_assert(!stops.contains("Save") && !stops.contains("Edit") && stops.contains("Add") && stops.contains("Send") && stops.contains("Close"), stops.join(", "))
+  host.expand()
+  mobile_audit::walk_on(t, 90)
+  let up = spoken()
+  debug_assert(up.contains("Edit") && up.contains("Save") && !up.contains("Open Notes"), up)
+  t.dispose()
+}
+
+test "dock_window: after docking the title opens by either key without taking its neighbours' place" {
+  let host = DockWindowHost::new()
+  let t = dock_window_test_controls(host)
+  for key in [ui::key_enter, ui::key_space] {
+    host.minimize()
+    mobile_audit::walk_on(t, 90)
+    for _ in 0..<10 {
+      t.tab()
+      if t.focused() is Some(n) && n.label == "Open Notes" { break }
+    }
+    debug_assert(t.focused() is Some(n) && n.label == "Open Notes", "title takes focus")
+    let _ = t.frame(ms=16.0)
+    let faults = mobile_audit::focus_ring_faults(t)
+    debug_assert(faults.is_empty(), faults.join(", "))
+    t.key(key)
+    mobile_audit::walk_on(t, 90)
+    debug_assert(host.state() == DockWindowState::Expanded, "opened")
+    let stops : Array[String] = []
+    for _ in 0..<10 {
+      t.tab()
+      if t.focused() is Some(n) { stops.push(n.label) }
+    }
+    debug_assert(!stops.contains("Open Notes") && stops.contains("Edit") && stops.contains("Save"), stops.join(", "))
+  }
+  t.dispose()
+}
+
+test "dock_window: after docking in less than a header of room there is no scrim or negative height" {
+  let host = DockWindowHost::new()
+  let t = dock_window_test_controls(host, h=140.0)
+  for h in [140.0, 60.0, 320.0] {
+    t.resize(320.0, h)
+    mobile_audit::walk_on(t, 90)
+    debug_assert(host.seen_open.v == 0.0 && host.seen.v.1 >= 0.0 && host.seen.v.3 <= h, "at \{h}: open \{host.seen_open.v}, top \{host.seen.v.1}")
+    for node in t.semantics() {
+      debug_assert(node.rect.3 >= 0.0, "height of \{node.label}")
+    }
+  }
+  t.dispose()
+}
+
+test "dock_window: after its layer goes during dismissal the same host starts closed with the full page" {
+  let host = DockWindowHost::new()
+  let here = signals::signal(true)
+  let t = ui::Tester::tree(w=320.0, h=640.0, platform=1, fn(p) {
+    p.show(fn() { here.get() }, fn(s) {
+      let _ = s.fill()
+      let _ = DockWindow(s, host~, title=fn() { "Notes" }, under=fn(u) {
+        let _ = u.box(fn(b) { let _ = gives_way(b) })
+        let _ = Button(u, label=fn() { "Foot" }, on_press=fn() { () })
+      }, content=fn(_c) { () })
+    }, at_once=true)
+  })
+  host.open()
+  mobile_audit::walk_on(t, 90)
+  host.minimize()
+  mobile_audit::walk_on(t, 90)
+  debug_assert(dock_window_test_screen_foot(t) < 600.0, "lifted")
+  host.close()
+  let _ = t.frame(ms=8.0)
+  here.set(false)
+  let _ = t.frame(ms=8.0)
+  here.set(true)
+  mobile_audit::walk_on(t, 90)
+  debug_assert(!host.is_open() && host.state() == DockWindowState::Closed && dock_window_test_near(dock_window_test_screen_foot(t), 640.0), "closed with full page")
+  host.open()
+  mobile_audit::walk_on(t, 90)
+  debug_assert(host.is_open() && host.state() == DockWindowState::Expanded, "opens again")
+  t.dispose()
+}

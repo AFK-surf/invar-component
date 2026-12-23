@@ -163,6 +163,21 @@ def test_clean_baseline():
         assert rc_a == 0, f"expected arch pass, got {rc_a}:\n{out_a}"
 
 
+def test_overlay_release_rows():
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/desktop_ui/src/dialog.pion"] = "pub fn DialogHost::is_open(self : DialogHost) -> Bool { true }\n"
+        release_test = "packages/desktop_ui/src/overlay_release_test.pion"
+        files[release_test] = '// A comment cannot register name: "DialogHost"\n'
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 1 and "[OVERLAY_RELEASE_ROW]" in out, out
+        (root / release_test).write_text('let counted = Entry::{ name: "DialogHost" }\n', encoding="utf-8")
+        rc, out = run_arch(root)
+        assert rc == 0, out
+
+
 def test_layer_painting_and_comments():
     for fname, body in [
         ("packages/desktop_ui/src/m_bad.pion", "pub fn BadMol(v : Int) -> Int { v.shapes(0) }\n"),
@@ -1374,6 +1389,7 @@ def main():
         ("icon construction and raw similarity", test_icon_classification),
         ("icon joints, gaps, duplicate masks, G1 and reference evidence", test_icon_quality),
         ("layer painting & comments", test_layer_painting_and_comments),
+        ("overlay release table coverage", test_overlay_release_rows),
         ("layer direction (atom/molecule/tokens)", test_layer_direction),
         ("layer ratchet", test_layer_ratchet),
         ("deps, pure logic & foundation tokens", test_deps_and_pure_logic),

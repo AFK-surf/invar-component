@@ -554,3 +554,8 @@ A change to a public name adds its row here, in the pull request that makes it.
 | Icons that move in a component as they are pressed, chosen or change their state (both libraries) | they are still, their other state there at once; `desktop_tokens::provide_icon_motion(root)` or `mobile_tokens::provide_icon_motion(root)` has them move as before. A spinner runs either way |
 | `share` on a phone | the same name, drawn as a box with an arrow up out of it (`share-up` in the set); on the desktop it stays three joined dots |
 | Mobile `MdSpan` literals | Add `strike: false` for ordinary text. The reader sets `strike` for `~~deleted~~`. |
+| `lines_in(area, l, …)`, a scroller of its own | a column in the page, as tall as its lines: put it in the scroller; `chosen_shown=true` to bring the chosen line in sight, `wide=` how much wider its lines are drawn than laid out |
+| `LineColumn::brings(i, glides=, room=)` | `brings(i, glides=)`: the room is the page's |
+| `lines_past(m)` | none: how far a way goes past its end is worked out in the act |
+| A mobile overlay could still report open after its page was removed during dismissal | `is_open()` (`is_up()` for the attachment flow) returns `false` as soon as the outgoing layer is released, and any close callback runs once |
+| `tree_view_rows(nodes, open, chosen)`, `TreeRow` | none: `TreeView` keeps its rows itself |

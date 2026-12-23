@@ -40,6 +40,7 @@ pub fn Question::new(title : String, options~ : Array[String]) -> Question {
 ///| What asks a card's questions, takes it from one to another and closes it.
 pub struct QuestionHost {
   open : signals::Signal[Bool]
+  owner : OverlayOwner
   questions : signals::Ref[() -> Array[Question]]
   // (the question shown, followed)
   at : signals::Signal[Int]
@@ -53,7 +54,7 @@ pub struct QuestionHost {
 
 ///|
 pub fn QuestionHost::new() -> QuestionHost {
-  QuestionHost::{ open: signals::signal(false), questions: ui::ref_new(fn() { [] }), at: signals::signal(0), answers: ui::ref_new([]), steer: ui::ref_new(None), asked: signals::signal(0), going: ui::ref_new(None) }
+  QuestionHost::{ open: signals::signal(false), owner: OverlayOwner::new(), questions: ui::ref_new(fn() { [] }), at: signals::signal(0), answers: ui::ref_new([]), steer: ui::ref_new(None), asked: signals::signal(0), going: ui::ref_new(None) }
 }
 
 ///| Ask `questions`, from the first; on its way down too. Nothing while it is up or with none.
@@ -138,9 +139,16 @@ pub fn QuestionCard(
   parent.box(fn(layer : view::View) -> Unit {
     let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
     let room = base_overlay_size(layer)
-    layer.show(fn() { host.open.get() }, at_once=true, fn(o : view::View) -> Unit {
+    let giving_up = host.going.v is Some(_) && host.owner.mounted.untracked() is Some((_, ask)) && ask == host.asked.untracked()
+    let layer_owner = host.owner.claim()
+    host.steer.v = None
+    if giving_up {
+      host.going.v = None
+      host.open.set(false)
+    }
+    layer.show(fn() { host.owner.can_build(layer_owner) && host.open.get() }, at_once=true, fn(o : view::View) -> Unit {
       let _ = o.over(view::Live::Is(true)).points(view::Live::Is(false))
-      o.switch_by(fn() { host.asked.get() }, fn(s : view::View, mine : Int) -> Unit { question_card_up(s, host, mine, field, placeholder, room, on_done, on_close) })
+      o.switch_by(fn() { host.asked.get() }, fn(s : view::View, mine : Int) -> Unit { question_card_up(s, host, layer_owner, mine, field, placeholder, room, on_done, on_close) })
     })
   })
 }
@@ -149,6 +157,7 @@ pub fn QuestionCard(
 fn question_card_up(
   s : view::View,
   host : QuestionHost,
+  layer_owner : Int,
   mine : Int,
   field : ui::Field,
   placeholder : () -> String,
@@ -156,6 +165,15 @@ fn question_card_up(
   on_done : (Array[String]) -> Unit,
   on_close : () -> Unit,
 ) -> Unit {
+  host.owner.hold(s, layer_owner, asked=mine)
+  let owns = fn() { host.owner.owns(layer_owner) && host.asked.untracked() == mine }
+  let closed = fn() {
+    if owns() {
+      host.steer.v = None
+      host.going.v = None
+      host.open.set(false)
+    }
+  }
   let faded = signals::untracked(ui::reduced_motion)
   // (`shown`: `0` under the room's foot, `1` up; with motion reduced how opaque it is instead)
   let was = host.going.v
@@ -172,7 +190,8 @@ fn question_card_up(
   // (read once a change however many ask, and on its way down as they stood)
   let asked = host.questions.v
   let now_asked = follow_once(asked)
-  host.questions.v = follow_until(now_asked, fn() { closing.get() || now_asked().length() == 0 })
+  let questions = follow_until(now_asked, fn() { closing.get() || now_asked().length() == 0 })
+  let count = fn() { questions().length() }
   let _ = s.over(view::Live::Is(true)).points(view::Live::Is(false))
   // (how far over the room's foot it stands: on the foot's room, or over the keyboard while it is up)
   let foot = fn() {
@@ -206,13 +225,11 @@ fn question_card_up(
   let close_at = fn() {
     pending.v = Some(s.at_moment(out_at(), fn() {
       pending.v = None
-      host.steer.v = None
-      host.going.v = None
-      host.open.set(false)
+      closed()
     }))
   }
   let down = fn() {
-    if signals::untracked(fn() { closing.get() }) {
+    if !owns() || signals::untracked(fn() { closing.get() }) {
       return
     }
     closing.set(true)
@@ -241,10 +258,9 @@ fn question_card_up(
       Some(stop) => stop()
       None => ()
     }
-    if host.asked.untracked() == mine {
-      host.questions.v = asked
+    if owns() {
       host.steer.v = None
-      host.going.v = None
+      if pending.v is Some(_) { closed() }
     }
   })
   // (drawn `by` further off its foot than at `now`, then on to the foot from there as fast as it went, and `more` a
@@ -310,7 +326,7 @@ fn question_card_up(
     .presses(view::Live::By(fn() { !closing.get() }))
     .group_alpha(view::Live::By(fn() { if !drawn.get() { 0.0 } else if faded { shown.shown(c) } else { 1.0 } }))
     .takes_back(dismiss)
-    said_group(c, fn() { question_card_said(host, words_here(c).chat) })
+    said_group(c, fn() { question_card_said(host, count(), words_here(c).chat) })
     // (its ground and the cut of what it holds, as tall as it is drawn, its foot where it is laid)
     let _ = surface(c, SurfaceKind::Floating, radius=SurfaceRadius::R(mobile_tokens::r_l), drawn_by=fn() {
       morph.cut(c, 0.0, 0.0, mobile_tokens::r_l)
@@ -346,15 +362,14 @@ fn question_card_up(
         (0.0, (1.0 - shown.value_at(t)) * tall.v + lift.value_at(t) + morph.off_at(t))
       }
     }, until=fn() { Some(out_at()) }, also=[lift, morph.way()])
-    question_card_head(c, host, dismiss)
-    question_card_panes(c, host, morph, answer)
+    question_card_head(c, host, count, dismiss)
+    question_card_panes(c, host, questions, morph, answer)
     question_card_write(c, host, field, placeholder, morph, faded, answer)
   })
 }
 
 ///| What a screen reader calls the card: the question it is on, and where in them it is.
-fn question_card_said(host : QuestionHost, words : ChatWords) -> String {
-  let n = signals::untracked(fn() { host.count() })
+fn question_card_said(host : QuestionHost, n : Int, words : ChatWords) -> String {
   if n == 0 {
     return words.questions
   }
@@ -362,10 +377,9 @@ fn question_card_said(host : QuestionHost, words : ChatWords) -> String {
 }
 
 ///| The head: the step switcher at its start, the quiet `×` at its end.
-fn question_card_head(c : view::View, host : QuestionHost, dismiss : () -> Unit) -> Unit {
+fn question_card_head(c : view::View, host : QuestionHost, n : () -> Int, dismiss : () -> Unit) -> Unit {
   let _ = c.box(fn(h : view::View) -> Unit {
     let _ = h.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle))).shrink(view::Live::Is(0.0))
-    let n = fn() { host.count() }
     let _ = h.box(fn(sw : view::View) -> Unit {
       let _ = gives_way(sw).row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle)))
       let _ = IconButton(sw, icon="chevron-left", label=fn() { words_here(sw).chat.previous_question }, kind=IconButtonKind::Plain, disabled=fn() {
@@ -383,11 +397,11 @@ fn question_card_head(c : view::View, host : QuestionHost, dismiss : () -> Unit)
 ///| The questions' panes: each laid over the area, the area as tall as the one shown, the one it leaves fading out
 ///| under it where it stands as it fades in (`step_crossfade`); cut at the writing line as the card's height goes on,
 ///| so nothing leaving runs over it.
-fn question_card_panes(c : view::View, host : QuestionHost, morph : CardMorph, answer : (Int, String) -> Unit) -> Unit {
+fn question_card_panes(c : view::View, host : QuestionHost, asked : () -> Array[Question], morph : CardMorph, answer : (Int, String) -> Unit) -> Unit {
   let _ = c.box(fn(area : view::View) -> Unit {
     step_crossfade_flow(area, morph~, now=fn() { host.at.get().to_string() }, ground=SurfaceKind::Floating, pane=fn(pane : view::View, key : String, _on : () -> Bool, _crowded : () -> Bool) -> Unit {
       let mut i = -1
-      for k = 0; k < signals::untracked(fn() { host.count() }); k = k + 1 {
+      for k = 0; k < signals::untracked(asked).length(); k = k + 1 {
         if k.to_string() == key {
           i = k
         }
@@ -395,15 +409,14 @@ fn question_card_panes(c : view::View, host : QuestionHost, morph : CardMorph, a
       if i < 0 {
         return
       }
-      question_card_pane(pane, host, i, answer)
+      question_card_pane(pane, host, asked, i, answer)
     })
   })
 }
 
 ///| What question `i` holds: its words, then its answers, a rule between two.
-fn question_card_pane(pane : view::View, host : QuestionHost, i : Int, answer : (Int, String) -> Unit) -> Unit {
+fn question_card_pane(pane : view::View, host : QuestionHost, asked : () -> Array[Question], i : Int, answer : (Int, String) -> Unit) -> Unit {
   // (as asked now; as it was last asked where it is asked no more: its pane goes out as it stood)
-  let asked = host.questions.v
   let shown = signals::computed_ref(fn(was : Option[Question]) -> Question {
     let now = asked()
     if i < now.length() { now[i] } else { was.unwrap_or(Question::new("", options=[])) }

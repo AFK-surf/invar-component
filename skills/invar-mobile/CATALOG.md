@@ -114,7 +114,7 @@ What a screen shows: words, pictures, people, numbers and charts, messages and r
 
 How a screen is put together: surfaces and separators, rows, groups and lists.
 
-A disclosure or stacked menu chevron points its new way immediately. To animate those turns, opt in at the app root with `mobile_tokens::provide_icon_motion`.
+Disclosure, stacked menu and branch list chevrons, the floating action button, the camera controls button and the unit swap icon change state immediately. To animate those turns, opt in at the app root with `mobile_tokens::provide_icon_motion`.
 
 | Component | Call (required~; optional) | Use it for | Not for |
 |---|---|---|---|
@@ -334,6 +334,8 @@ and its way down into it; nothing in any other look), `pressable_hold(v, f)`, `p
 ### Overlay hosts
 
 An overlay is two things: a host you keep and call, and its layer built once, after the screen's content.
+If the layer goes away during dismissal, the host finishes closing then and delivers its close callback once.
+An open menu or popover closes with its layer. An open dialog, sheet, drawer or tray can be mounted again with the same host.
 
 | Layer (build once) | Host | Call to show |
 |---|---|---|

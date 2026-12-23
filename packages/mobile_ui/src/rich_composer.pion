@@ -36,6 +36,7 @@ pub struct RichComposerHost {
   plugins : PluginHost
   send_at : signals::Signal[Option[SendTime]]
   poll_on : signals::Signal[Bool]
+  poll_opened : signals::Signal[Int]
   poll : signals::Ref[PollDraft]
   attached : signals::Signal[Array[AttachPhoto]]
   strokes : signals::Signal[Array[SketchStroke]]
@@ -55,6 +56,7 @@ pub fn RichComposerHost::new(field? : ui::Field) -> RichComposerHost {
     plugins: PluginHost::new(),
     send_at: signals::signal(None),
     poll_on: signals::signal(false),
+    poll_opened: signals::signal(0),
     poll: ui::ref_new(PollDraft::new()),
     attached: signals::signal([]),
     strokes: signals::signal([]),
@@ -124,7 +126,10 @@ pub fn RichComposerHost::send_later(self : RichComposerHost, t : SendTime) -> Un
 
 ///| A poll's draft in the head: the one written before where it was only put away, a fresh one after a send.
 pub fn RichComposerHost::start_poll(self : RichComposerHost) -> Unit {
-  self.poll_on.set(true)
+  if !self.poll_on.untracked() {
+    self.poll_opened.set(self.poll_opened.untracked() + 1)
+    self.poll_on.set(true)
+  }
 }
 
 ///| The poll's draft now.
@@ -134,19 +139,21 @@ pub fn RichComposerHost::poll_draft(self : RichComposerHost) -> PollDraft {
 
 ///| Photographs `got` attached (after those already there, none twice).
 pub fn RichComposerHost::attach_photos(self : RichComposerHost, got : Array[AttachPhoto]) -> Unit {
-  let next = self.attached.untracked().copy()
+  let old = self.attached.untracked()
+  let seen : Map[String, Bool] = Map::new()
+  for p in old {
+    seen.set(p.id, true)
+  }
+  let next = old.copy()
   for p in got {
-    let mut there = false
-    for q in next {
-      if q.id == p.id {
-        there = true
-      }
-    }
-    if !there {
+    if !seen.contains(p.id) {
+      seen.set(p.id, true)
       next.push(p)
     }
   }
-  self.attached.set(next)
+  if next.length() != old.length() {
+    self.attached.set(next)
+  }
 }
 
 ///| The photograph `id` taken off.
@@ -212,8 +219,8 @@ pub fn RichComposer(
       on_send(ComposerMessage::{ words: "", send_at: host.send_at.untracked(), poll: [], photos: [], sketch: s })
       host.drawer.close()
     })
-    host.later_pane.v = Some(later_pane)
-    host.sketch_pane.v = Some(sketch)
+    rich_composer_pane(root, host.drawer, host.later_pane, later_pane)
+    rich_composer_pane(root, host.drawer, host.sketch_pane, sketch)
     // (the page)
     let _ = root.box(fn(page : view::View) -> Unit {
       let _ = page.fill()
@@ -231,23 +238,30 @@ pub fn RichComposer(
     })
     let send = fn(words : String) {
       let poll = if host.poll_on.untracked() { host.poll.v.choices() } else { [] }
-      on_send(ComposerMessage::{ words, send_at: host.send_at.untracked(), poll, photos: host.attached.untracked(), sketch: [] })
+      let message = ComposerMessage::{ words, send_at: host.send_at.untracked(), poll, photos: host.attached.untracked(), sketch: [] }
       host.send_at.set(None)
       if host.poll_on.untracked() {
         host.poll_on.set(false)
-        // (a fresh draft for the next poll, once this one has faded out with what it said)
-        let _ = root.at_moment(root.cause_at() + 2.0 * mobile_tokens::fade_out_ms, fn() { host.poll.v = PollDraft::new() })
+        // The card fading out keeps its own fields. Even a poll started by on_send gets a new draft.
+        host.poll.v = PollDraft::new()
       }
       host.attach.cancel_all()
       host.attached.set([])
       host.drawer.close()
+      on_send(message)
     }
     let _ = ComposerCard(
       root,
       field~,
       placeholder~,
       head_key=fn() { if host.has_head() { "head" } else { "" } },
-      head=fn(v, _key) { rich_composer_head(v, host, later_pane, today, later_words) },
+      head=fn(v, _key) {
+        let scroll = base_float_scroll(v, fn(col) { rich_composer_head(col, host, later_pane, today, later_words) })
+        let _ = scroll.shrink(view::Live::Is(0.0)).max_height(view::Live::By(fn() {
+          let room = composer_card_room(root, Some(host.drawer)) - host.anchors.words_h.get()
+          Some(room.max(0.0))
+        }))
+      },
       on_add=fn() {
         host.drawer.close()
         host.plugins.close()
@@ -255,7 +269,10 @@ pub fn RichComposer(
         host.attach.toggle()
       },
       on_send=send,
-      can_send=fn() { host.attached.get().length() > 0 || (host.poll_on.get() && host.poll.v.ready()) },
+      can_send=fn() {
+        let _ = host.poll_opened.get()
+        host.attached.get().length() > 0 || (host.poll_on.get() && host.poll.v.ready())
+      },
       drawer=host.drawer,
       anchors=host.anchors,
       flight?=flight,
@@ -291,12 +308,30 @@ pub fn RichComposer(
   })
 }
 
+///| The host may outlive this page. Keep the open key, but never keep this page's callbacks or
+///| replace a pane its caller supplied under the same key.
+fn rich_composer_pane(root : view::View, drawer : DrawerHost, slot : signals::Ref[Option[DrawerPane]], pane : DrawerPane) -> Unit {
+  if slot.v is Some(previous) {
+    drawer.forget(previous)
+  }
+  slot.v = Some(pane)
+  if drawer.key.untracked() == pane.key && drawer.pane_of(pane.key) is None {
+    drawer.open(pane)
+  }
+  let _ = root.owns(fn() {
+    drawer.forget(pane)
+    if slot.v is Some(now) && physical_equal(now, pane) {
+      slot.v = None
+    }
+  })
+}
+
 ///| One part of a head, shown while `on` says (followed): it fades in once it comes (the card opening to it), and as
 ///| it goes fades where it stands before it is let go of (the card closing over its room after).
 fn rich_composer_part(v : view::View, on : () -> Bool, build : (view::View) -> Unit) -> Unit {
   let way = mobile_tokens::way_on(v, on, spec=mobile_tokens::m_fade_out)
   v.show(fn() { on() || way.goes(v) }, at_once=true, fn(p : view::View) -> Unit {
-    let _ = p.group_alpha(view::Live::By(fn() { way.shown(p) }))
+    let _ = p.presses(view::Live::By(on)).hides(view::Live::By(fn() { !on() })).group_alpha(view::Live::By(fn() { way.shown(p) }))
     build(p)
   })
 }
@@ -314,7 +349,9 @@ fn rich_composer_head(v : view::View, host : RichComposerHost, later_pane : Draw
   })
   rich_composer_part(v, fn() { host.poll_on.get() }, fn(p) {
     // (the draft as it is when the poll comes: a poll started afresh comes as a new part)
-    let _ = PollDraftCard(p, draft=host.poll.v, on_close=fn() { host.poll_on.set(false) })
+    p.switch_by(fn() { host.poll_opened.get() }, contents=true, fn(slot, _id) {
+      let _ = PollDraftCard(slot, draft=host.poll.v, on_close=fn() { host.poll_on.set(false) })
+    })
   })
   rich_composer_part(v, fn() { host.attached.get().length() > 0 }, fn(p) {
     let _ = AttachedThumbs(p, items=fn() { host.attached.get() }, on_remove=fn(id) { host.detach(id) }, hidden=fn(id) { host.attach.flying(id) }, seats=fn(s) { host.attach.seated_in(s) })

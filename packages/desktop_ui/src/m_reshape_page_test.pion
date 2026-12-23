@@ -1,0 +1,320 @@
+import "desktop_audit"
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| What a node of a page walked at random is.
+enum ReshapeWalkKind {
+  WalkLeaf
+  WalkStack
+  WalkRow
+  WalkColumn(PageColumn)
+}
+
+///| A node of such a page: what it holds, in order, so far in from its own edges; `own`: it scrolls by itself.
+struct ReshapeWalkNode {
+  name : String
+  v : view::View
+  kind : ReshapeWalkKind
+  kids : Array[ReshapeWalkNode]
+  pad : Double
+  own : Bool
+}
+
+///| What a page is made from: the numbers it is drawn by, and what an act may turn.
+struct ReshapeWalkMade {
+  mut r : Int
+  mut n : Int
+  turns : Array[(String, () -> Unit)]
+}
+
+///| The next number under `n`.
+fn ReshapeWalkMade::next(self : ReshapeWalkMade, n : Int) -> Int {
+  self.r = (self.r * 1103 + 12345) % 1000003
+  (self.r / 7) % n
+}
+
+///| A page walked: where each node is drawn on the last frame, by its id.
+struct ReshapeWalkPage {
+  t : ui::Tester
+  tree : view::Tree
+  scroll : view::Scroll
+  card : view::View
+  root : ReshapeWalkNode
+  made : ReshapeWalkMade
+  at : Map[String, (Double, Double)]
+  was : Map[String, (Double, Double)]
+}
+
+///| A node of the page in `p`, `deep` down it.
+fn reshape_walk_node(p : view::View, m : ReshapeWalkMade, deep : Int) -> ReshapeWalkNode {
+  let kind = m.next(if deep > 2 { 5 } else { 11 })
+  m.n = m.n + 1
+  let name = "\{m.n}"
+  if kind < 3 {
+    // (a box of one height or another)
+    let talls = [20.0, 60.0, 200.0, 700.0]
+    let tall = signals::signal(talls[m.next(4)])
+    let v = lines_page_box(p, fn() { tall.get() })
+    if kind > 0 {
+      reshape_turns(v, fn() { tall.get() })
+      m.turns.push(("box \{name}", fn() { tall.set(talls[m.next(4)]) }))
+    }
+    ReshapeWalkNode::{ name: "box \{name}", v, kind: ReshapeWalkKind::WalkLeaf, kids: [], pad: 0.0, own: false }
+  } else if kind < 6 {
+    let many : Array[Int] = []
+    for _i in 0..<(1 + m.next(3)) { many.push([2, 9, 40, 1000][m.next(4)]) }
+    let c = lines_page_column(p, many)
+    guard c.lines.area.v is Some(v) else { abort("no column") }
+    for g in 0..<many.length() { m.turns.push(("column \{name}.\{g}", fn() { lines_page_turn([(c, g)]) })) }
+    ReshapeWalkNode::{ name: "column \{name}", v, kind: ReshapeWalkKind::WalkColumn(c), kids: [], pad: 0.0, own: false }
+  } else if kind == 6 {
+    // (a section that folds)
+    let open = signals::signal(m.next(2) == 0)
+    let v = Collapsible(p, title=fn() { "Section" }, open=fn() { open.get() }, on_toggle=fn(v) { open.set(v) }, children=fn(b : view::View) -> Unit { let _ = lines_page_box(b, fn() { 220.0 }) })
+    m.turns.push(("section \{name}", fn() { open.set(!open.untracked()) }))
+    ReshapeWalkNode::{ name: "section \{name}", v, kind: ReshapeWalkKind::WalkLeaf, kids: [], pad: 0.0, own: false }
+  } else if kind == 7 || kind == 8 {
+    let pad = if kind == 7 { 8.0 } else { 0.0 }
+    let kids : Array[ReshapeWalkNode] = []
+    let v = p.box(fn(b : view::View) -> Unit {
+      let _ = surface(b, SurfaceKind::Raised).padding(view::Live::Is((pad, pad, pad, pad))).shrink(view::Live::Is(0.0))
+      for _i in 0..<(1 + m.next(3)) { kids.push(reshape_walk_node(b, m, deep + 1)) }
+    })
+    ReshapeWalkNode::{ name: "card \{name}", v, kind: ReshapeWalkKind::WalkStack, kids, pad, own: false }
+  } else if kind == 9 {
+    let kids : Array[ReshapeWalkNode] = []
+    // (what is beside: from the head, or as tall as the row)
+    let starts = m.next(2) == 0
+    let v = p.box(fn(row : view::View) -> Unit {
+      let _ = row.row(view::Live::Is(true)).shrink(view::Live::Is(0.0)).ground(view::Live::By(fn() { desktop_tokens::theme(row).canvas }))
+      if starts { let _ = row.lines_up(view::Live::Is(Some(view::Along::Start))) }
+      for _i in 0..<2 {
+        let held : Array[ReshapeWalkNode] = []
+        let side = row.box(fn(side : view::View) -> Unit {
+          let _ = side.width(view::Live::Is(Some(110.0))).ground(view::Live::By(fn() { desktop_tokens::theme(side).canvas }))
+          held.push(reshape_walk_node(side, m, deep + 1))
+        })
+        kids.push(ReshapeWalkNode::{ name: "side \{name}.\{kids.length()}", v: side, kind: ReshapeWalkKind::WalkStack, kids: held, pad: if starts { 0.0 } else { -1.0 }, own: false })
+      }
+    })
+    ReshapeWalkNode::{ name: "row \{name}", v, kind: ReshapeWalkKind::WalkRow, kids, pad: 0.0, own: false }
+  } else {
+    // (one of its own height, scrolling by itself)
+    let kids : Array[ReshapeWalkNode] = []
+    let v = p.box(fn(b : view::View) -> Unit {
+      let _ = b.shrink(view::Live::Is(0.0)).height(view::Live::Is(Some(300.0))).ground(view::Live::By(fn() { desktop_tokens::theme(b).canvas }))
+      let _ = ScrollArea(b, scroll=view::Scroll::new(), children=fn(all : view::View) -> Unit { kids.push(reshape_walk_node(all, m, 3)) })
+    })
+    ReshapeWalkNode::{ name: "well \{name}", v, kind: ReshapeWalkKind::WalkStack, kids, pad: 0.0, own: true }
+  }
+}
+
+///| The page of `seed`.
+fn reshape_walk_page(seed : Int) -> ReshapeWalkPage {
+  let m = ReshapeWalkMade::{ r: (seed * 7919 + 13) % 1000003, n: 0, turns: [] }
+  let held : signals::Ref[Option[ReshapeWalkNode]] = signals::ref_new(None)
+  let s = lines_page(fn(p) {
+    let kids : Array[ReshapeWalkNode] = []
+    for _i in 0..<(2 + m.next(4)) { kids.push(reshape_walk_node(p, m, 0)) }
+    held.v = Some(ReshapeWalkNode::{ name: "page", v: p, kind: ReshapeWalkKind::WalkStack, kids, pad: 0.0, own: true })
+    []
+  }, most=90)
+  guard held.v is Some(root) else { abort("no page") }
+  let out = ReshapeWalkPage::{ t: s.t, tree: s.tree, scroll: s.scroll, card: s.card, root, made: m, at: Map::new(), was: Map::new() }
+  out.reads()
+  out
+}
+
+///| The key of `v` in `ReshapeWalkPage::at`.
+fn reshape_walk_key(v : view::View) -> String {
+  "\{v.id().at}:\{v.id().gen}"
+}
+
+///| Where all of it is drawn on the last frame.
+fn ReshapeWalkPage::reads(self : ReshapeWalkPage) -> Unit {
+  self.was.clear()
+  for k in self.at.keys() { if self.at.get(k) is Some(e) { self.was.set(k, e) } }
+  self.at.clear()
+  for d in self.t.drawn() {
+    let g = self.tree.ground_drawn_of(d.id)
+    self.at.set("\{d.id.at}:\{d.id.gen}", (d.y + g.dy, d.y + g.dy + d.h + g.dh))
+  }
+}
+
+///| Whether what `n` holds is drawn as it stands: each at the foot of the one before, in `n` from its head to its foot,
+///| none missing between; seen in `cut`.
+fn ReshapeWalkPage::holds(self : ReshapeWalkPage, n : ReshapeWalkNode, cut : (Double, Double), label : String) -> Unit {
+  let near = 1.6
+  guard self.at.get(reshape_walk_key(n.v)) is Some(e) else { return }
+  let (top, foot) = e
+  let seen = fn(y : Double) -> Bool { y > cut.0 + near && y < cut.1 - near }
+  let same = fn(what : String, y : Double, to : Double) {
+    debug_assert(!(seen(y) || seen(to)) || (y - to).abs() < near, "\{label}: \{what} at \{y}, not \{to}")
+  }
+  let inside = if n.own { ((if top > cut.0 { top } else { cut.0 }), (if foot < cut.1 { foot } else { cut.1 })) } else { cut }
+  match n.kind {
+    WalkLeaf => ()
+    WalkStack => {
+      let pad = if n.pad > 0.0 { n.pad } else { 0.0 }
+      let mut last = if n.own { None } else { Some((n.name, top + pad)) }
+      for k in n.kids {
+        guard self.at.get(reshape_walk_key(k.v)) is Some(c) else {
+          last = None
+          continue
+        }
+        if last is Some((name, y)) { same("\{k.name} under \{name}", c.0, y) }
+        last = Some((k.name, c.1))
+        self.holds(k, inside, label)
+      }
+      // (as tall as its row, it ends where that does)
+      if !n.own && last is Some((name, y)) {
+        if n.pad < 0.0 {
+          debug_assert(!(seen(y) && seen(foot)) || y < foot + near, "\{label}: \{name} at \{y}, past \{n.name} at \{foot}")
+        } else {
+          same("the foot of \{n.name} under \{name}", foot, y + pad)
+        }
+      }
+    }
+    WalkRow => {
+      for k in n.kids {
+        guard self.at.get(reshape_walk_key(k.v)) is Some(c) else { continue }
+        debug_assert(!seen(c.0) || c.0 > top - near, "\{label}: \{k.name} at \{c.0}, over \{n.name} at \{top}")
+        debug_assert(!seen(c.1) && !seen(foot) || c.1 < foot + near, "\{label}: \{k.name} to \{c.1}, past \{n.name} at \{foot}")
+        self.holds(k, inside, label)
+      }
+    }
+    WalkColumn(c) => {
+      let mut y : Option[Double] = None
+      let shown = c.lines.seen.table.shown
+      for m in c.lines.moves {
+        guard c.made.get(m.i) is Some(v) && self.at.get(reshape_walk_key(v)) is Some(l) else { continue }
+        same("line \{m.i} of \{n.name}", l.0, y.unwrap_or(if m.i == 0 || l.0 > cut.0 { top } else { l.0 }))
+        y = Some(l.1)
+      }
+      let ends = if y is Some(y) { y } else { top }
+      if ends < cut.1 - near && foot > cut.0 + near && top < cut.1 - near {
+        same("the foot of \{n.name}, its last line \{shown[shown.length() - 1]}", foot, ends)
+      }
+    }
+  }
+}
+
+///| Whether the page goes to the foot of the sight if it did on the frame before and is to (turned on its way, it may go a
+///| little over it).
+fn ReshapeWalkPage::fills(self : ReshapeWalkPage, cut : (Double, Double), label : String) -> Unit {
+  guard self.root.kids.length() > 0 else { return }
+  let last = self.root.kids[self.root.kids.length() - 1].v
+  let (_, y, _, h) = last.placed_window_now()
+  let k = reshape_walk_key(last)
+  if self.at.get(k) is Some(now) && self.was.get(k) is Some(was) {
+    debug_assert(y + h < cut.1 || was.1 < cut.1 || now.1 > cut.1 - 40.0, "\{label}: nothing under \{now.1}")
+  }
+}
+
+///| The furthest any edge of `n` or in it that was in sight went since the frame before, but one that leaves it for more
+///| than a screen away: beside a column there is no shorter way for that.
+fn ReshapeWalkPage::steps(self : ReshapeWalkPage, n : ReshapeWalkNode, cut : (Double, Double), by : Double) -> (Double, String) {
+  let mut most = (0.0, "")
+  let look = fn(name : String, v : view::View) {
+    let k = reshape_walk_key(v)
+    if self.at.get(k) is Some(now) && self.was.get(k) is Some(was) {
+      let (_, y, _, h) = v.placed_window_now()
+      for e in [(was.0 - by, now.0, y), (was.1 - by, now.1, y + h)] {
+        if e.2 < cut.0 - 800.0 || e.2 > cut.1 + 800.0 { continue }
+        // (one that was seen; out of sight it may stand anywhere)
+        if e.0 + by > cut.0 + 1.0 && e.0 + by < cut.1 - 1.0 && e.0 > cut.0 + 1.0 && e.0 < cut.1 - 1.0 && (e.1 - e.0).abs() > most.0 { most = ((e.1 - e.0).abs(), "\{name} from \{e.0} to \{e.1}") }
+      }
+    }
+  }
+  look(n.name, n.v)
+  if n.kind is WalkColumn(c) {
+    for m in c.lines.moves { if c.made.get(m.i) is Some(v) { look("line \{m.i} of \{n.name}", v) } }
+  }
+  let inside = match self.at.get(reshape_walk_key(n.v)) {
+    Some((top, foot)) if n.own => ((if top > cut.0 { top } else { cut.0 }), (if foot < cut.1 { foot } else { cut.1 }))
+    _ => cut
+  }
+  for k in n.kids {
+    let d = self.steps(k, inside, by)
+    if d.0 > most.0 { most = d }
+  }
+  most
+}
+
+///| `acts` acts on the page of `seed`, any of them on the way of the one before, wheeled between. How many went, and how
+///| many of them were there at once.
+fn reshape_walk(seed : Int, acts~ : Int = 8) -> (Int, Int) {
+  let s = reshape_walk_page(seed)
+  let m = s.made
+  guard m.turns.length() > 0 else { return (0, 0) }
+  let mut log = "page \{seed}:"
+  let cut = (24.0, 624.0)
+  let mut went = 0
+  s.holds(s.root, cut, log + " as made")
+  for _k in 0..<acts {
+    let falls = reshape_falls(s.card)
+    let mut by = 0.0
+    if m.next(3) == 0 {
+      let at = signals::untracked(fn() { s.scroll.drawn_now() })
+      s.scroll.put(at + [40.0, -40.0, 170.0, 400.0, -400.0, 3000.0][m.next(6)])
+      by = signals::untracked(fn() { s.scroll.drawn_now() }) - at
+      log = log + " wheel \{by}"
+    } else {
+      went = went + 1
+      let of : Array[Int] = []
+      for _i in 0..<(1 + m.next(2)) { of.push(m.next(m.turns.length())) }
+      log = log + " act"
+      view::transition(fn() {
+        for i in of {
+          log = log + " \{m.turns[i].0}"
+          (m.turns[i].1)()
+        }
+      })
+    }
+    let n = [1, 3, 9, 24, 200][m.next(5)]
+    log = log + " x\{n};"
+    for f in 0..<n {
+      if !s.t.frame_as_host() { continue }
+      s.reads()
+      let label = "\{log} frame \{f}"
+      s.holds(s.root, cut, label)
+      // (a page longer than the sight, that filled it till now, does on; scrolled, it may be yet to grow)
+      if f > 0 || by == 0.0 { s.fills(cut, label) }
+      if f > 0 {
+        let p = s.t.frame_perf()
+        debug_assert(p.laid == 0 && p.tree_laid < 40, "\{label}: laid out: \{p.laid} \{p.tree_laid}")
+      }
+      if reshape_falls(s.card) == falls {
+        let (d, what) = s.steps(s.root, cut, if f == 0 { by } else { 0.0 })
+        debug_assert(d < 130.0, "\{label}: \{what}")
+      }
+    }
+  }
+  desktop_audit::walk_on(s.t, 200)
+  s.reads()
+  s.holds(s.root, cut, log + " at rest")
+  debug_assert(test_support_idle(s.t) == 0, "\{log} still drawn at rest")
+  (went, reshape_falls(s.card))
+}
+
+test "reshape page: pages made at random, a few acts on each, wheeled on the way: nothing in sight over another, nor apart from it, nor gone at once" {
+  let mut went = 0
+  let mut fell = 0
+  for seed in 0..<20 {
+    let (n, f) = reshape_walk(seed)
+    went = went + n
+    fell = fell + f
+  }
+  debug_assert(fell * 5 < went, "\{fell} of \{went} acts there at once")
+}
+
+test "reshape page: a card above the sight shrinks with its last child as the column under it folds" {
+  let _ = reshape_walk(1069)
+}
+
+test "reshape page: wheeled past the end, a page growing under it takes no more of that wheel, whether it could scroll at all or only part of the way" {
+  let _ = reshape_walk(61)
+  let _ = reshape_walk(503)
+}

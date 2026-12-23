@@ -19,10 +19,13 @@ import "ui"
 import "view"
 
 ///| A page of the stack as we draw it: its route and the number its view is kept under.
+#derive(Eq)
 struct NavStackPage {
   serial : Int
   key : String
   route : String
+  is_root : Bool
+  mut saved : Option[(view::NodeId, Bool)]
 }
 
 ///| What a page is doing: in sight on top, under the one on top while that one moves, or out of sight.
@@ -40,7 +43,7 @@ struct NavStackState {
   pages : Array[NavStackPage]
   mut leaving : Option[NavStackPage]
   mut serials : Int
-  mut held : Bool
+  mut held : Option[Int]
   mut moving : Bool
   mut settle_under : Bool
   mut motion_gen : Int
@@ -65,9 +68,8 @@ fn NavStackState::top(self : NavStackState) -> Option[NavStackPage] {
   }
 }
 
-///| What page `serial` is doing (followed).
+///| What page `serial` is doing.
 fn NavStackState::role(self : NavStackState, serial : Int) -> NavStackRole {
-  let _ = self.ver.get()
   let n = self.pages.length()
   match self.top() {
     Some(p) if p.serial == serial => return NavStackRole::Top
@@ -75,7 +77,7 @@ fn NavStackState::role(self : NavStackState, serial : Int) -> NavStackRole {
   }
   let under = match self.leaving {
     Some(_) => n - 1
-    None => if self.moving || self.held { n - 2 } else { -1 }
+    None => if self.moving || self.held is Some(_) { n - 2 } else { -1 }
   }
   if under >= 0 && self.pages[under].serial == serial {
     NavStackRole::Under
@@ -84,18 +86,39 @@ fn NavStackState::role(self : NavStackState, serial : Int) -> NavStackRole {
   }
 }
 
+///| Only the pages changing roles should wake as the stack changes.
+#derive(Eq)
+struct NavStackRow {
+  page : NavStackPage
+  role : NavStackRole
+  active : Bool
+  settling : Bool
+}
+
 ///| Every page's view, in the order drawn (followed).
-fn NavStackState::serials_drawn(self : NavStackState) -> Array[Int] {
+fn NavStackState::pages_drawn(self : NavStackState) -> Array[NavStackRow] {
   let _ = self.ver.get()
-  let out : Array[Int] = []
-  for p in self.pages {
-    out.push(p.serial)
+  let out : Array[NavStackRow] = []
+  let add = fn(page : NavStackPage) {
+    let role = self.role(page.serial)
+    let active = role == NavStackRole::Top && (!self.moving || self.settle_under) && self.held is None
+    out.push(NavStackRow::{ page, role, active, settling: role == NavStackRole::Top && self.settle_under })
   }
-  match self.leaving {
-    Some(p) => out.push(p.serial)
-    None => ()
+  for p in self.pages {
+    add(p)
+  }
+  if self.leaving is Some(p) {
+    add(p)
   }
   out
+}
+
+///| Remember the control before covering its page. A field would open the keyboard again.
+fn nav_stack_save_focus(b : view::View, page : NavStackPage) -> Unit {
+  let (now, seen) = b.tree.focused_now()
+  if now is Some(id) && b.tree.holds(b.id(), id) && !(b.tree.said_of(id) is Some(s) && s.role == view::Role::TextField) {
+    page.saved = Some((id, seen))
+  }
 }
 
 ///| The stack's spring: a push's, measured in points.
@@ -186,7 +209,7 @@ pub fn NavStack(
       pages: [],
       leaving: None,
       serials: 0,
-      held: false,
+      held: None,
       moving: false,
       settle_under: false,
       motion_gen: 0,
@@ -205,42 +228,26 @@ pub fn NavStack(
       }
       out
     }
-    let first = signals::untracked(fn() { nav.entries()[0].key })
-    for e in signals::untracked(entries) {
+    for i, e in signals::untracked(entries) {
       st.serials = st.serials + 1
-      st.pages.push(NavStackPage::{ serial: st.serials, key: e.0, route: e.1 })
+      st.pages.push(NavStackPage::{ serial: st.serials, key: e.0, route: e.1, is_root: i == 0, saved: None })
     }
     nav_stack_follow(b, st, entries)
-    b.each(fn() { st.serials_drawn() }, fn(s : Int) -> Int { s }, fn(pv : view::View, sig : signals::Signal[Int]) -> Unit {
-      let serial = sig.untracked()
-      let found = signals::untracked(fn() {
-        match st.leaving {
-          Some(p) if p.serial == serial => Some(p)
-          _ => {
-            let mut hit = None
-            for p in st.pages {
-              if p.serial == serial {
-                hit = Some(p)
-              }
-            }
-            hit
-          }
-        }
-      })
-      match found {
-        Some(p) => nav_stack_page(pv, st, serial, fn(v) { if p.key == first { root(v) } else { page(v, p.route) } })
-        None => ()
-      }
+    b.each(fn() { st.pages_drawn() }, fn(r : NavStackRow) { r.page.serial }, fn(pv : view::View, row : signals::Signal[NavStackRow]) -> Unit {
+      let p = row.untracked().page
+      nav_stack_page(pv, st, row, fn(v) { if p.is_root { root(v) } else { page(v, p.route) } })
     }, at_once=true)
     // (while a page moves on its own, a finger put anywhere catches it where it is drawn)
     if mobile_tokens::edge_swipe_back(b) {
       let hold = nav_stack_hold(b, st, nav)
       let _ = b.claims(
-        fn(dx : Double, dy : Double) -> Bool { nav::claims_horizontal_swipe(dx, dy) },
+        fn(dx : Double, dy : Double) -> Bool {
+          hold.from.v is Some((_, id)) && st.top() is Some(p) && p.serial == id && st.leaving is None && !st.moving && nav::claims_horizontal_swipe(dx, dy)
+        },
         from=fn(x : Double, _y : Double) -> Bool {
           let can = st.pages.length() > 1 && st.leaving is None && !st.moving && nav::is_edge_zone(x)
           if can {
-            hold.from.v = Some(x)
+            hold.from.v = Some((x, st.pages[st.pages.length() - 1].serial))
           }
           can
         },
@@ -251,9 +258,14 @@ pub fn NavStack(
         .over(view::Live::Is(true))
         .presses(view::Live::By(fn() {
           let _ = st.ver.get()
-          (st.moving && !st.settle_under) || st.held
+          (st.moving && !st.settle_under) || st.held is Some(_)
         }))
-        .on_drag(hold.drag)
+        .on_drag(fn(d) {
+          if d.kind == view::DragIs::Down {
+            hold.from.v = None
+          }
+          (hold.drag)(d)
+        })
       })
     }
     // (the system's Back, while there is a page to pop: laid out always, so popping the last page lays nothing out)
@@ -267,18 +279,30 @@ pub fn NavStack(
   })
 }
 
-///| Page `serial` of `st` built by `make` into `pv`: laid out over the whole stack on the canvas of its own (a page
+///| Page `row` of `st` built by `make` into `pv`: laid out over the whole stack on the canvas of its own (a page
 ///| sliding in over another never shows it through, whatever `make` paints), drawn and pressed only as its role says,
 ///| moved by the host by how far the top page stands off its place, a scrim over it while it is covered.
-fn nav_stack_page(pv : view::View, st : NavStackState, serial : Int, make : (view::View) -> Unit) -> Unit {
-  let role = fn() { st.role(serial) }
+fn nav_stack_page(pv : view::View, st : NavStackState, row : signals::Signal[NavStackRow], make : (view::View) -> Unit) -> Unit {
+  let role = fn() { row.get().role }
+  let active = fn() { row.get().active }
+  pv.reacts(active, at_start=false, fn(on : Bool) {
+    let page = row.untracked().page
+    if on && page.saved is Some((id, seen)) {
+      page.saved = None
+      signals::after_flush(fn() {
+        if pv.tree.focused_now().0 is None && pv.tree.holds(pv.id(), id) && pv.tree.can_focus(id) {
+          let _ = pv.tree.focus_to(Some(id), visible=seen)
+        }
+      })
+    }
+  })
   let _ = pv
   .over(view::Live::Is(true))
   .clip()
   let _ = surface(pv, SurfaceKind::Canvas, tells=false)
   let _ = pv
   .alpha(view::Live::By(fn() { if role() == NavStackRole::Away { 0.0 } else { 1.0 } }))
-  .presses(view::Live::By(fn() { role() == NavStackRole::Top && (!st.moving || st.settle_under) && !st.held }))
+  .presses(view::Live::By(active))
   .hides(view::Live::By(fn() { role() != NavStackRole::Top }))
   let _ = mobile_tokens::moved_by_way(
     pv,
@@ -302,6 +326,7 @@ fn nav_stack_page(pv : view::View, st : NavStackState, serial : Int, make : (vie
         (x, 0.0)
       }
     },
+    active=fn() { role() != NavStackRole::Away },
     until=fn() {
       let _ = st.span.target()
       let a = st.at.end()
@@ -318,7 +343,7 @@ fn nav_stack_page(pv : view::View, st : NavStackState, serial : Int, make : (vie
     let _ = scrim_shade(
       scrim,
       ink=fn() {
-        if role() == NavStackRole::Under || (role() == NavStackRole::Top && st.settle_under) {
+        if role() == NavStackRole::Under || row.get().settling {
           nav::scrim_ink(nav::nav_scrim_max_alpha)
         } else {
           0L
@@ -350,6 +375,9 @@ fn nav_stack_follow(b : view::View, st : NavStackState, entries : () -> Array[(S
     }
     let popped = old.length() - k
     let pushed = es.length() - k
+    if pushed > 0 && popped == 0 && st.leaving is None && st.top() is Some(p) {
+      nav_stack_save_focus(b, p)
+    }
     let gone = if popped > 0 { Some(old[old.length() - 1]) } else { None }
     let was_leaving = st.leaving
     let was_settle_under = st.settle_under
@@ -366,19 +394,23 @@ fn nav_stack_follow(b : view::View, st : NavStackState, entries : () -> Array[(S
     let mut revived = false
     for i = k; i < es.length(); i = i + 1 {
       match was_leaving {
-        Some(p) if pushed == 1 && p.key == es[i].0 && p.route == es[i].1 => {
+        Some(p) if pushed == 1 && p.is_root == (i == 0) && p.key == es[i].0 && p.route == es[i].1 => {
           st.pages.push(p)
           revived = true
         }
         _ => {
           st.serials = st.serials + 1
-          st.pages.push(NavStackPage::{ serial: st.serials, key: es[i].0, route: es[i].1 })
+          st.pages.push(NavStackPage::{ serial: st.serials, key: es[i].0, route: es[i].1, is_root: i == 0, saved: None })
         }
       }
     }
     if popped == 0 && pushed == 1 {
+      // A finger may catch the same page on its way out, never a different one pushed under it.
+      if st.held is Some(id) && st.pages[k].serial != id {
+        st.held = None
+      }
       // (in from the right; one taken back from its way out comes back from where it is)
-      if !st.held {
+      if st.held is None {
         if !revived {
           let d0 = if was_leaving is Some(_) && prev_span > prev_x {
             prev_span - prev_x
@@ -400,7 +432,7 @@ fn nav_stack_follow(b : view::View, st : NavStackState, entries : () -> Array[(S
         nav_stack_go(st, b, 0.0, marks_turn=true)
         nav_stack_moves(b, st, st.at.end())
       }
-    } else if popped >= 1 && pushed == 0 && !st.held {
+    } else if popped >= 1 && pushed == 0 && st.held is None {
       if was_settle_under {
         st.at.put(0.0)
         st.span.put(st.width)
@@ -423,7 +455,7 @@ fn nav_stack_follow(b : view::View, st : NavStackState, entries : () -> Array[(S
         nav_stack_moves(b, st, nav_stack_end(st))
       }
     } else {
-      st.held = false
+      st.held = None
       nav_stack_rest(st)
     }
     st.bump()
@@ -465,13 +497,13 @@ fn nav_stack_on_resize(b : view::View, st : NavStackState, w_new : Double) -> Un
   if (w_new - w_old).abs() <= 1.0e-6 {
     return
   }
-  if !st.moving && !st.held && st.leaving is None {
+  if !st.moving && st.held is None && st.leaving is None {
     st.span.put(w_new)
     return
   }
   let now = b.cause_at()
   let reduced = signals::untracked(ui::reduced_motion)
-  if st.held {
+  if st.held is Some(_) {
     let old_span = nav_stack_span_at(st, now)
     let old_vs = st.span.speed_at(now)
     let old_x = st.at.value_at(now)
@@ -583,7 +615,7 @@ fn nav_stack_rest(st : NavStackState) -> Unit {
 ///| A finger holding the top page: what it went down at, when a swipe from the edge took it (`from`), and what each
 ///| step of it does (`drag`).
 struct NavStackHold {
-  from : signals::Ref[Option[Double]]
+  from : signals::Ref[Option[(Double, Int)]]
   drag : (view::Drag) -> Unit
 }
 
@@ -593,7 +625,7 @@ struct NavStackHold {
 ///| comes back, at the finger's speed. A page caught and let go where it was caught goes on where it was
 ///| going, as fast (`Caught`); one whose finger the system takes back (`Off`) comes back to its place.
 fn nav_stack_hold(b : view::View, st : NavStackState, nav : nav::NavController[String]) -> NavStackHold {
-  let from : signals::Ref[Option[Double]] = ui::ref_new(None)
+  let from : signals::Ref[Option[(Double, Int)]] = ui::ref_new(None)
   let grab_x = ui::ref_new(0.0)
   let grab_at = ui::ref_new(0.0)
   let last_x = ui::ref_new(0.0)
@@ -619,13 +651,15 @@ fn nav_stack_hold(b : view::View, st : NavStackState, nav : nav::NavController[S
   let drag = fn(d : view::Drag) -> Unit {
     match d.kind {
       view::DragIs::Down => {
+        let page = match st.top() { Some(p) => p; None => return }
+        nav_stack_save_focus(b, page)
         (st.settle)()
         st.settle = fn() { () }
         st.motion_gen = st.motion_gen + 1
         slid.v = false
         last_x.v = d.x
         match from.v {
-          Some(x) => {
+          Some((x, _)) => {
             grab_x.v = x
             grab_at.v = 0.0
             heading.v = None
@@ -639,7 +673,7 @@ fn nav_stack_hold(b : view::View, st : NavStackState, nav : nav::NavController[S
           }
         }
         from.v = None
-        st.held = true
+        st.held = Some(page.serial)
         st.moving = false
         held_at.v = place(d)
         st.at.put(held_at.v)
@@ -649,13 +683,13 @@ fn nav_stack_hold(b : view::View, st : NavStackState, nav : nav::NavController[S
         }
         st.bump()
       }
-      view::DragIs::Moved if st.held => {
+      view::DragIs::Moved if st.held is Some(_) => {
         last_x.v = d.x
         held_at.v = place(d)
         st.at.put(held_at.v)
       }
-      view::DragIs::Up | view::DragIs::Off if st.held => {
-        st.held = false
+      view::DragIs::Up | view::DragIs::Off if st.held is Some(_) => {
+        st.held = None
         let up = d.kind == view::DragIs::Up
         let x = if up { place(d) } else { nav_stack_clamp(held_at.v, st.width) }
         // (a tap: on as fast as it went when it was caught)

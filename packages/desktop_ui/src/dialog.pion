@@ -59,6 +59,7 @@ pub fn DialogAction::new(
 
 ///| A window's dialog: what it asks, and whether it is up.
 pub struct DialogHost {
+  owner : OverlayOwner
   open : signals::Signal[Bool]
   title : signals::Signal[() -> String]
   message : signals::Signal[() -> String]
@@ -77,6 +78,7 @@ pub struct DialogHost {
 ///|
 pub fn DialogHost::new() -> DialogHost {
   DialogHost::{
+    owner: OverlayOwner::new(),
     open: signals::signal(false),
     title: signals::signal_ref(fn() { "" }),
     message: signals::signal_ref(fn() { "" }),
@@ -136,7 +138,7 @@ pub fn DialogHost::set_detail(self : DialogHost, detail : () -> Array[(String, S
 pub fn DialogHost::close(self : DialogHost) -> Unit {
   match self.closing.v {
     Some(f) => f()
-    None => self.open.set(false)
+    None => self.let_go()
   }
 }
 
@@ -164,12 +166,8 @@ fn DialogHost::let_go(self : DialogHost) -> Unit {
 ///| `parent`, taking no room.
 #render_thread
 pub fn Dialog(parent : view::View, host~ : DialogHost, scrim? : desktop_tokens::ScrimTone, on_key? : (view::Key) -> Bool) -> view::View {
-  dialog_layer(parent, fn(layer : view::View) -> Unit {
-    layer.show(fn() { host.open.get() }, fn(o : view::View) -> Unit {
-      // (made anew as it is asked on its way out: the one before let go at once, its way carried over)
-      let _ = o.over(view::Live::Is(true))
-      o.switch_by(fn() { host.asked.get() }, fn(s : view::View, mine : Int) -> Unit { dialog_up(s, host, mine, layer, scrim, on_key) })
-    })
+  dialog_host_layer(parent, host.owner, host.open, host.asked, fn() { host.going.v is Some(_) }, fn() { host.let_go() }, fn() { host.closing.v = None }, fn(s, release, current, layer) {
+    dialog_up(s, host, release, current, layer, scrim, on_key)
   })
 }
 
@@ -184,22 +182,18 @@ fn dialog_layer(parent : view::View, make : (view::View) -> Unit) -> view::View 
   })
 }
 
-///| The dialog `host` asks, the `mine`th time it is asked, built in `s`.
-fn dialog_up(s : view::View, host : DialogHost, mine : Int, layer : view::View, scrim : Option[desktop_tokens::ScrimTone], on_key : Option[(view::Key) -> Bool]) -> Unit {
+///| The dialog `host` asks, built in `s`.
+fn dialog_up(s : view::View, host : DialogHost, release : () -> Unit, current : () -> Bool, layer : view::View, scrim : Option[desktop_tokens::ScrimTone], on_key : Option[(view::Key) -> Bool]) -> Unit {
   let actions = host.actions.v
   let body = host.body.v
   let close_label = host.close_label.v.unwrap_or(fn() { words_here(s).common.close })
   let most_w = host.size.v.most_w()
   let said = signals::untracked(fn() { host.title.get() })
-  dialog_host_held(s, host.asked, mine, fn() { host.let_go() })
   let close = dialog_present(
     s,
     host.going,
-    fn() {
-      if host.asked.untracked() == mine {
-        host.let_go()
-      }
-    },
+    release,
+    current,
     view::Role::Dialog,
     said,
     true,
@@ -231,17 +225,41 @@ fn dialog_up(s : view::View, host : DialogHost, mine : Int, layer : view::View, 
   host.closing.v = Some(close)
 }
 
-///| What a host asked the `mine`th time (counted by `asked`) let go of by `let_go` as the surface built for it in `s` is
-///| let go of: closed and out of sight, or taken away with what holds it while it is still up (its parent gone, never
-///| closed). Only while it is still the one asked last: asked again on its way out, the next one's is kept. `let_go`
-///| is the one its closing runs too, so either way the host is left alike: closed, its handles unbound, what it held
-///| released, nothing it asked run, and asked again at once it comes up anew.
-fn dialog_host_held(s : view::View, asked : signals::Signal[Int], mine : Int, let_go : () -> Unit) -> Unit {
-  let _ = s.owns(fn() {
-    if asked.untracked() == mine {
+///| The currently claimed layer alone draws the desktop dialog's card.
+fn dialog_host_layer(
+  parent : view::View,
+  owner : OverlayOwner,
+  open : signals::Signal[Bool],
+  asked : signals::Signal[Int],
+  leaving : () -> Bool,
+  let_go : () -> Unit,
+  clear_handle : () -> Unit,
+  make : (view::View, () -> Unit, () -> Bool, view::View) -> Unit,
+) -> view::View {
+  dialog_layer(parent, fn(layer : view::View) -> Unit {
+    if leaving() && owner.mounted.untracked() is Some((_, old)) && old == asked.untracked() { let_go() }
+    let mine = owner.claim()
+    clear_handle()
+    layer.show(fn() { owner.can_build(mine) && open.get() }, fn(o : view::View) -> Unit {
+      let _ = o.over(view::Live::Is(true))
+      o.switch_by(fn() { asked.get() }, fn(s : view::View, ask : Int) -> Unit {
+        owner.hold(s, mine, asked=ask)
+        let current = fn() { owner.owns(mine) && asked.untracked() == ask }
+        make(s, dialog_host_held(s, current, let_go), current, layer)
+      })
+    }, at_once=true)
+  })
+}
+
+///| When the card is let go, only the current presentation can release the host.
+fn dialog_host_held(s : view::View, current : () -> Bool, let_go : () -> Unit) -> () -> Unit {
+  let release = fn() {
+    if current() {
       let_go()
     }
-  })
+  }
+  let _ = s.owns(release)
+  release
 }
 
 ///| The floating card coming in in `s` over a scrim, modal from then till it starts out, said as `role` `said`;
@@ -259,6 +277,7 @@ fn dialog_present(
   s : view::View,
   going : signals::Ref[Option[motion::NodeWay]],
   closed : () -> Unit,
+  current : () -> Bool,
   role : view::Role,
   said : () -> String,
   scrim_cancels : Bool,
@@ -315,7 +334,6 @@ fn dialog_present(
     go(0.0)
     pending.v = Some(s.at_moment(shown.end(), fn() {
       pending.v = None
-      going.v = None
       closed()
     }))
   }
@@ -326,7 +344,7 @@ fn dialog_present(
     }
   })
   let answer = fn(run : () -> Unit) {
-    if signals::untracked(fn() { closing.get() }) {
+    if !current() || signals::untracked(fn() { closing.get() }) {
       return
     }
     down()
@@ -336,7 +354,7 @@ fn dialog_present(
   let room_size = base_overlay_size(s)
   let active = fn() { !closing.get() }
   let _ = base_overlay_modal(s.over(view::Live::Is(true)), active, on_dismiss=match escape {
-    Some(f) => f
+    Some(f) => fn() { if current() { f() } }
     None => cancel
   }, focuses=false)
   dialog_scrim(

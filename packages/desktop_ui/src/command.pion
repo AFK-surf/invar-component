@@ -119,8 +119,8 @@ struct CommandChoices {
 fn CommandChoices::of(last : Option[CommandChoices], items : Array[CommandItem]) -> CommandChoices {
   let keys : Array[String] = Array::with_capacity(items.length())
   for it in items {
-    // (parted by another mark than `FollowIds` tells the same key said again by)
-    keys.push(if it.group == "" { it.key } else { "\{it.group}\u{1}\{it.key}" })
+    // (either may contain any separator; the group's length gives the exact start of the key)
+    keys.push("\{it.group.length()}:\{it.group}\{it.key}")
   }
   let had = match last {
     Some(l) => Some(l.ids)
@@ -301,6 +301,7 @@ struct CommandState {
   field : ui::Field
   index : signals::Computed[CommandIndex]
   selected : signals::Signal[Option[Int]]
+  descendant : signals::Signal[Option[view::NodeId]]
   scroll : view::Scroll
   wraps : Bool
 }
@@ -384,6 +385,7 @@ fn command_palette(
   key_first : (view::Key) -> Bool,
   scopes : Option[CommandScopes],
   foot : Option[CommandFoot],
+  open~ : () -> Bool = fn() { true },
 ) -> view::View {
   parent.box(fn(root : view::View) -> Unit {
     let _ = surface(root, SurfaceKind::Menu, radius=SurfaceRadius::R(desktop_tokens::command_r), liquid=LiquidLook::sheet(overlay=true))
@@ -413,29 +415,20 @@ fn command_palette(
       choices,
       field,
       index,
+      descendant: signals::signal(None),
       selected: signals::signal(signals::untracked(fn() { index.get().first() })),
       scroll: view::Scroll::list(),
       wraps,
     }
-    // (what is typed changed: the highlight on the first that can be chosen, the list at its top; the choices changed
-    // else: the highlight kept on its own, or where that stood)
-    let typed = signals::ref_new(signals::untracked(fn() { field.text() }))
+    // (a change of data keeps the highlight on its own choice or where that stood)
     let before = signals::ref_new(signals::untracked(fn() { index.get() }))
     root.reacts(fn() { index.get().seq }, at_start=false, fn(_seq : Int) {
       let ix = signals::untracked(fn() { index.get() })
       let was = before.v
       before.v = ix
-      let now = signals::untracked(fn() { field.text() })
-      if now != typed.v {
-        typed.v = now
-        st.selected.set(ix.first())
-        if st.scroll.at(root.tree) > 0.0 {
-          st.scroll.put(0.0)
-        }
-      } else {
-        st.selected.set(ix.keep(was, st.selected.untracked()))
-      }
+      st.selected.set(ix.keep(was, st.selected.untracked()))
     })
+    let search = fn() { (open(), field.text(), match scopes { Some(s) => (s.selected)(); None => 0 }) }
     let choose = fn() {
       match st.chosen() {
         Some(it) => on_select(it.key)
@@ -449,7 +442,7 @@ fn command_palette(
       Some(s) => command_scopes_row(root, st, s)
       None => ()
     }
-    command_list(root, st, rows, empty, choose)
+    command_list(root, st, rows, empty, choose, search)
     match foot {
       Some(f) => {
         let _ = Separator(root, tone=SeparatorTone::RuleHair)
@@ -480,11 +473,7 @@ fn command_scopes_row(root : view::View, st : CommandState, scopes : CommandScop
         let p = desktop_tokens::command_pad + desktop_tokens::theme(row).gap(desktop_tokens::command_row_pad)
         (p, 0.0, p, 0.0)
       })).margin(view::Live::Is((-ring, 0.0, -ring, 0.0)))
-      let _ = ChoiceChips(row, labels=scopes.names, selected=scopes.selected, on_select=fn(i : Int) {
-        (scopes.on_select)(i)
-        st.scroll.put(0.0)
-        st.selected.set(signals::untracked(fn() { st.index.get().first() }))
-      }, label=scopes.label.unwrap_or(fn() { words_here(row).menu.search_in }))
+      let _ = ChoiceChips(row, labels=scopes.names, selected=scopes.selected, on_select=scopes.on_select, label=scopes.label.unwrap_or(fn() { words_here(row).menu.search_in }))
     }) }) })
   })
 }
@@ -566,6 +555,7 @@ fn command_search(
       // pointer's press; its corner a step of the ladder)
       let _ = focus_ring_round(f, by=f, r=desktop_tokens::command_input_r)
       let _ = f
+      .says_over(fn(s) { view::Said::{ ..s, active_descendant: if f.focused() { st.descendant.get() } else { None } } })
       .fills_across(view::Live::Is(true))
       .cursor(view::Live::Is(Some(view::Cursor::IBeam)))
       .on_focused_key_first(fn(k : view::Key) -> Bool {
@@ -593,7 +583,7 @@ fn command_search(
 }
 
 ///| The list of palette `st`, `rows` rows tall (followed), `empty` said where nothing matches; a row pressed chooses.
-fn command_list(root : view::View, st : CommandState, rows : () -> Int, empty : () -> String, choose : () -> Unit) -> Unit {
+fn command_list(root : view::View, st : CommandState, rows : () -> Int, empty : () -> String, choose : () -> Unit, search : () -> (Bool, String, Int)) -> Unit {
   let h = fn() { command_kind_h(root, command_kind_choice) }
   let pad = desktop_tokens::command_pad
   let vh = fn() { rows().to_double() * h() }
@@ -621,6 +611,15 @@ fn command_list(root : view::View, st : CommandState, rows : () -> Int, empty : 
         foot=end,
         at_once=true,
       )
+      // (opening, typing or choosing a scope starts a search. The first choice may be the same,
+      // past a screenful of disabled rows. Once the results are laid out, leave the wheel alone.)
+      list.reacts(search, fn(now : (Bool, String, Int)) {
+        if now.0 {
+          st.selected.set(signals::untracked(fn() { st.index.get().first() }))
+          if st.scroll.at(list.tree) > 0.0 { st.scroll.put(0.0) }
+          let _ = list.after_layout(fn() { st.keep_in_sight(list, signals::untracked(vh)) })
+        }
+      })
       // (the highlight kept in sight as the keys move it)
       list.reacts(fn() { st.selected.get() }, at_start=false, fn(_s : Option[Int]) { st.keep_in_sight(list, signals::untracked(vh)) })
     })
@@ -729,7 +728,9 @@ fn command_row(row : view::View, st : CommandState, key : () -> Int, lit : (Int)
     if kind == command_kind_choice {
       // (in from the palette's sides: its highlight concentric with its corners)
       let _ = r.margin(view::Live::Is((pad, 0.0, pad, 0.0)))
-      command_choice(r, st, rd, lit, choose)
+      let on = fn() { !(rd.off)() && lit((rd.key)()) }
+      follow_highlight(r, on, st.descendant)
+      command_choice(r, st, rd, on, choose)
     } else {
       command_head(r, rd)
     }
@@ -754,8 +755,7 @@ fn command_head(r : view::View, rd : CommandRowReads) -> Unit {
 
 ///| A choice: its glyph, its words, its shortcut's caps at its end; highlighted as the palette says, the pointer moving
 ///| over it highlighting it, a press choosing it; faded and passed over where it is disabled.
-fn command_choice(r : view::View, st : CommandState, rd : CommandRowReads, lit : (Int) -> Bool, choose : () -> Unit) -> Unit {
-  let on = fn() { !(rd.off)() && lit((rd.key)()) }
+fn command_choice(r : view::View, st : CommandState, rd : CommandRowReads, on : () -> Bool, choose : () -> Unit) -> Unit {
   let _ = pressable(r, label=rd.words, on_press=fn() {
     st.selected.set(Some(signals::untracked(rd.key)))
     choose()
@@ -968,7 +968,7 @@ fn command_dialog_layer(
               let _ = command_palette(slot, items, fn(key : String) {
                 close()
                 on_select(key)
-              }, label, placeholder, empty, field, shown_rows, wraps, close_key, scopes, foot)
+              }, label, placeholder, empty, field, shown_rows, wraps, close_key, scopes, foot, open=fn() { open.get() })
             }
           })
         })

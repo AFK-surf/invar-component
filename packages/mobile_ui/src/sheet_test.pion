@@ -1366,7 +1366,7 @@ test "sheet: opened as the screen is built, it rises from under the window's foo
   t.dispose()
 }
 
-test "sheet: unmounting mid-close cancels pending timer and leaves zero idle wakes" {
+test "sheet: unmounting mid-close completes it and leaves zero idle wakes" {
   let mounted = signals::signal(true)
   let closed = signals::ref_new(0)
   let host = SheetHost::new()
@@ -1390,7 +1390,7 @@ test "sheet: unmounting mid-close cancels pending timer and leaves zero idle wak
   mounted.set(false)
   let _ = t.frames(2, ms=16.0)
   mobile_audit::assert_idle_quiet(t, label="sheet unmounted mid-close")
-  debug_assert(closed.v == 0, "unmounted mid-close: stale pending timer must not fire on_closed (\{closed.v})")
+  debug_assert(closed.v == 1, "unmounted mid-close completes the close once (\{closed.v})")
   t.dispose()
 }
 
@@ -1939,5 +1939,124 @@ test "sheet: two heads standing in it at once, it is called by the one that came
     (if leaves[1] == 2 { second } else { first }).set(false)
     debug_assert(named() == "Sheet", "both gone: \{named()}")
     t.dispose()
+  }
+}
+
+test "sheet: a fitted empty body takes its padding alone, even after holding content" {
+  for scroll in [false, true] {
+    let host = SheetHost::new()
+    let filled = signals::signal(false)
+    let t = ui::Tester::tree(w=320.0, h=640.0, platform=1, fn(p) {
+      mobile_tokens::provide_safe_area(p, 0.0, 34.0)
+      let _ = Sheet(p, host~, scroll~, fit=fn() { true }, content=fn(c) {
+        c.show(fn() { filled.get() }, fn(row) {
+          let _ = row.height(view::Live::Is(Some(92.0)))
+        }, at_once=true)
+      })
+    })
+    sheet_test_opened(host, t)
+    for on in [false, true, false] {
+      filled.set(on)
+      mobile_audit::walk_on(t, 100)
+      let card = sheet_test_card_now(t)
+      let want = mobile_tokens::sheet_head_pad + mobile_tokens::grabber_top + mobile_tokens::sheet_head_pad + 34.0 + (if on { 92.0 } else { 0.0 })
+      debug_assert(sheet_test_near(card.h, want) && sheet_test_near(card.y + card.h, 640.0 - mobile_tokens::sheet_inset), "scroll=\{scroll} filled=\{on} top=\{card.y} h=\{card.h}, expected \{want}")
+      mobile_audit::assert_idle_quiet(t, label="fitted body")
+    }
+    t.dispose()
+  }
+}
+
+test "sheet: a fitted layer removed in layout never asks the window to build in idle" {
+  let here = signals::signal(true)
+  let kept = signals::signal(false)
+  let held = signals::signal(false)
+  let checked = signals::ref_new(0)
+  let removed = signals::ref_new(false)
+  let t = ui::Tester::tree(w=320.0, h=640.0, platform=1, fn(p) {
+    let _ = Button(p, label=fn() { "Library" }, on_press=fn() { () })
+    p.show(fn() { here.get() }, fn(layer) {
+      let _ = layer.fill()
+      let _ = layer.owns(fn() { removed.v = true })
+      sheet_build_ahead(layer, kept, Some(held), fn() {
+        if removed.v { checked.v += 1 }
+        false
+      })
+      let _ = layer.on_layout(fn(_x, _y, _w, _h) { here.set(false) })
+    }, at_once=true)
+  })
+  let _ = t.frames(6, ms=16.0)
+  debug_assert(removed.v && t.all(view::Role::Button, label="Library").length() == 1, "only the layer left, removed=\{removed.v}, checked=\{checked.v}")
+  debug_assert(checked.v == 0 && !kept.untracked() && !held.untracked(), "read after release \{checked.v}, built \{kept.untracked()}, \{held.untracked()}")
+  mobile_audit::assert_idle_quiet(t, label="no sheet")
+  t.dispose()
+}
+
+test "sheet: a fitted sheet released on the way down gives focus back and does not call the old close again" {
+  let host = SheetHost::new()
+  let here = signals::signal(true)
+  let closed : Array[Int] = []
+  let generation = signals::ref_new(0)
+  let t = ui::Tester::tree(w=320.0, h=640.0, platform=1, fn(p) {
+    let _ = Button(p, label=fn() { "Show" }, on_press=fn() { host.open() })
+    p.show(fn() { here.get() }, fn(layer) {
+      let _ = layer.fill()
+      let id = generation.v
+      let _ = Sheet(layer, host~, fit=fn() { true }, on_closed=fn() { closed.push(id) }, content=fn(c) {
+        let _ = Button(c, label=fn() { "Save" }, on_press=fn() { host.close() })
+      })
+    }, at_once=true)
+  })
+  let _ = t.frame(ms=16.0)
+  t.tab()
+  debug_assert(t.focused() is Some(n) && n.label == "Show", "at opener")
+  t.key(ui::key_enter)
+  mobile_audit::walk_on(t, 90)
+  debug_assert(host.is_open() && host.presence() == 1.0, "opened")
+  host.close()
+  let _ = t.frame(ms=8.0)
+  here.set(false)
+  let _ = t.frame(ms=8.0)
+  generation.v += 1
+  here.set(true)
+  mobile_audit::walk_on(t, 90)
+  debug_assert(!host.is_open() && host.presence() == 0.0 && closed == [0], "released once")
+  debug_assert(t.focused() is Some(n) && n.label == "Show", "opener again")
+  t.key(ui::key_enter)
+  mobile_audit::walk_on(t, 90)
+  debug_assert(host.is_open() && host.presence() == 1.0 && closed == [0] && t.focused() is Some(n) && n.label == "Save", "on the new sheet")
+  host.close()
+  mobile_audit::walk_on(t, 90)
+  debug_assert(closed == [0, 1] && !host.is_open() && host.presence() == 0.0, "one close each")
+  t.dispose()
+}
+
+test "sheet: a fitted head and foot in a short window respect the detent at large type" {
+  for h in [320.0, 640.0] {
+    for scale in [1.0, 3.1] {
+      let host = SheetHost::new()
+      let t = ui::Tester::tree(w=320.0, h~, platform=1, fn(p) {
+        mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+        let _ = Sheet(p, host~, fit=fn() { true }, head=fn(hd) {
+          let _ = SheetHead(hd, title=fn() { "Edit" }, on_close=fn() { host.close() })
+        }, foot=fn(f) {
+          let _ = PageInset(f, children=fn(x) {
+            let _ = Button(x, label=fn() { "Save" }, fill=true, on_press=fn() { host.close() })
+          })
+        }, content=fn(_c) { () })
+      })
+      t.set_font_scale(scale)
+      sheet_test_opened(host, t)
+      for stop in [Detent::Medium, Detent::Large] {
+        host.open(detent=stop)
+        mobile_audit::walk_on(t, 90)
+        let r = sheet_test_card_now(t)
+        let save = t.all(view::Role::Button, label="Save")[0].rect
+        let title = sheet_test_words(t, "Edit")
+        debug_assert(r.y >= sheet_top_of(stop, h, 59.0) - 0.5 && sheet_test_near(r.y + r.h, h - mobile_tokens::sheet_inset), "height \{h}, scale \{scale}, card \{r.y} + \{r.h}")
+        debug_assert(title.y + title.h <= save.1 + 0.5 && save.1 + save.3 <= r.y + r.h + 0.5, "height \{h}, scale \{scale}, title ends \{title.y + title.h}, Save \{save.1} + \{save.3}, bottom \{r.y + r.h}")
+      }
+      t.dispose()
+    }
   }
 }

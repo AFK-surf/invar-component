@@ -47,6 +47,7 @@ if SCRIPT_DIR not in sys.path:
 
 import check_mobile_layers as cl
 import check_words
+from check_desktop_layers import overlay_release_rows
 
 TOOL_PACKAGES = {
     "mobile_playground",
@@ -366,7 +367,7 @@ def check_window_usage(root):
         (WAY_BYPASS_RE, frozenset(), "WAY_BYPASS", "asks no feel: go through `mobile_tokens::makes_way_for`"),
         (WINDOW_KEYMAP_RE, frozenset(), "WINDOW_KEYMAP", "replaces the app's own keys: `on_focused_key`, or an overlay's `on_key_first` on its own node"),
     ]
-    faults = []
+    faults = overlay_release_rows(root, "packages/mobile_ui/src")
     sources = [(rules, s) for s in cl.sources("packages/mobile_ui/src", root=root)]
     # (a page may read its window; the app's keys are no more its to replace than a component's, and it moves in the feel)
     sources += [(rules[-2:], s) for s in cl.sources("packages/mobile_pages/src", root=root)]
