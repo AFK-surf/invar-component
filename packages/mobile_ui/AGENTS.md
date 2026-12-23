@@ -134,7 +134,9 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
   `base_overlay_focus` (`MODAL_FOCUS`). It is given back as that sets out to go. What a key's focus is on shows one
   ring (`a_focus_ring.pion`, the only file that draws it), had from `pressable` / `adjustable` / `choice_pressed` with nothing
   said; a part that draws its own look says `focus_ring_on`. None for a finger. What a finger cannot see (a tray closed,
-  a page not chosen) takes no focus.
+  a page not chosen) takes no focus, said by its holder's `View::presses`, never by `disabled`: a control turned off with
+  the keys on it keeps them, read out as off, till they go on from there (`pressable_takes`; what `headless` makes
+  through `PressableKeeps`).
 - A raised thing in a row that scrolls across has room above and below for its shadow (`mobile_audit`: `shadow:`); an
   overlay takes presses only while it is not closing (`base_overlay_modal`'s `active`).
 
