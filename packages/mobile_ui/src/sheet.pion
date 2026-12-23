@@ -301,6 +301,8 @@ pub fn Sheet(
         let low = lowest()
         foot() - (if top < low { top } else { low })
       }
+      // (how tall it is at detent `i` with nothing fitted: what its layout is held to there)
+      let room_at = fn(i : Int) -> Double { foot() - sheet_top_of(rests[i], room.v.0, room.v.1) }
       let index_of = fn(d : Detent) -> Int {
         for i, r in rests {
           if r == d {
@@ -311,12 +313,28 @@ pub fn Sheet(
       }
       let rest_at : signals::Ref[Int] = ui::ref_new(index_of(host.detent.v))
       let out_of_sight = fn() { room.v.0 + mobile_tokens::sheet_inset }
-      // (two ways: where its top is drawn, and how tall it is drawn (`size`); `laid_h` is the card's laid-out height,
+      // (two ways: where its top is drawn, and how tall it is drawn (`size`); `laid_h` is the height its layout is given,
       // expanded to `highest` on drag start / peak on spring and settled back to the resting detent once `size` lands,
-      // so drag and spring frames never re-layout while `Scroll::goes/most/reach` stays exact at rest)
+      // so drag and spring frames never re-layout while `Scroll::goes/most/reach` stays exact at rest. Fitted, it is the
+      // most it may take: its layout makes it as tall as what it holds in that one pass, told in `card_h`)
       let pos = motion::NodeWay::new(out_of_sight())
       let size = motion::NodeWay::new(height_at(tops()[rest_at.v]))
       let laid_h = signals::signal(height_at(tops()[rest_at.v]))
+      let card_h = signals::signal(0.0)
+      let fits = fn() -> Bool { fit is Some(f) && f() }
+      // (how tall the card is laid out: what it is drawn at is drawn off from there)
+      let stands_h = fn() -> Double { if fits() && card_h.get() > 0.0 { card_h.get() } else { laid_h.get() } }
+      // (its layout given `h`: not where it is fitted, shorter than it was held to and no taller than `h`: it would come
+      // out the same)
+      let give = fn(h : Double) {
+        signals::untracked(fn() {
+          let held = laid_h.get()
+          let own = card_h.get()
+          if held != h && !(fits() && own > 0.0 && own < held - 0.5 && own <= h) {
+            laid_h.set(h)
+          }
+        })
+      }
       let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
       // (on its way out, the moment it is out of sight, when it is let go: its move over then; else none)
       let gone : signals::Signal[Option[Double]] = signals::signal(None)
@@ -362,23 +380,23 @@ pub fn Sheet(
         let top = tops()[i]
         let dest_h = height_at(top)
         let cur_h = size.value_at(s.cause_at())
-        let peak_h = if dest_h > cur_h { dest_h } else { cur_h }
-        if peak_h > signals::untracked(fn() { laid_h.get() }) {
-          laid_h.set(peak_h)
+        // (fitted, what it holds is all laid out: drawn taller than that, nothing more of it is in sight)
+        let peak_h = if signals::untracked(fits) { room_at(i) } else if dest_h > cur_h { dest_h } else { cur_h }
+        // (fitted and drawn no taller than that, it is held to it at once: what it holds may grow past it on the way.
+        // Drawn taller, coming down, it is as it lands: cut now, what is still in sight would go)
+        if peak_h > signals::untracked(fn() { laid_h.get() }) || (signals::untracked(fits) && cur_h <= peak_h + 0.5) {
+          give(peak_h)
         }
         // (ways in points, a point a unit; the scrim turns by far less than a level a point)
         mobile_tokens::go_way(pos, s, top, spec, reach=1.0, tint=0.0, velocity?=speed, marks_turn=true)
         mobile_tokens::go_way(size, s, dest_h, spec, reach=1.0, tint=0.0, velocity?=grows)
-        if !holding.untracked() && !size.goes_at(s.cause_at()) && signals::untracked(fn() { laid_h.get() }) != dest_h {
-          laid_h.set(dest_h)
+        if !holding.untracked() && !size.goes_at(s.cause_at()) {
+          give(room_at(i))
         }
       }
       s.reacts(fn() { size.goes(s) }, at_start=false, fn(going : Bool) {
         if !going && !holding.untracked() {
-          let target = signals::untracked(fn() { size.target() })
-          if signals::untracked(fn() { laid_h.get() }) != target {
-            laid_h.set(target)
-          }
+          give(if signals::untracked(fits) { room_at(rest_at.v) } else { signals::untracked(fn() { size.target() }) })
         }
       })
       host.steer.v = Some(fn(to : Option[Detent]) {
@@ -392,9 +410,9 @@ pub fn Sheet(
         tell_presence(0.0)
       })
       // (fitted anew: to its detent's new top from where it is, unless it is on its way out or held: held, it goes
-      // there as it is let go, by the usual rule. Fitted for the first time (what it holds just laid out, as it opens):
-      // the height it rose at was its detent's, never what it holds, so it takes its fitted height at once, its top
-      // going on from where it is drawn: its card and its foot rise as one, the foot never climbing up after it)
+      // there as it is let go, by the usual rule. Fitted for the first time (told as the frame it opens in is laid out,
+      // before it is drawn) or while closed: it is as tall as what it holds at once and rises so. Fitted first while it
+      // stands in sight, its foot would come off the window's: it goes there too)
       if fit is Some(_) {
         s.reacts(fit_wanted, fn(h : Option[Double]) {
           fit_told.v = h
@@ -403,12 +421,12 @@ pub fn Sheet(
           }
           let first = fitted.v is None && h is Some(_)
           fitted.v = h
-          if signals::untracked(up) && pending.v is None {
-            if first {
-              let fit_h = height_at(tops()[rest_at.v])
-              size.put(fit_h)
-              laid_h.set(fit_h)
-            }
+          let on = signals::untracked(up)
+          let tall = height_at(tops()[rest_at.v])
+          if !on || (first && pos.value_at(s.cause_at()) + tall >= foot()) {
+            size.put(tall)
+          }
+          if on && pending.v is None {
             go_to(rest_at.v, sheet_present, None, None)
           }
         })
@@ -428,7 +446,7 @@ pub fn Sheet(
         } else if first && pending.v is None && !holding.untracked() {
           pos.put(out_of_sight())
           size.put(height_at(tops()[rest_at.v]))
-          laid_h.set(height_at(tops()[rest_at.v]))
+          give(room_at(rest_at.v))
           go_to(rest_at.v, sheet_present, None, None)
         } else if pending.v is Some(stop) {
           pending.v = None
@@ -449,7 +467,7 @@ pub fn Sheet(
           let h = height_at(tops()[rest_at.v])
           pos.put(tops()[rest_at.v])
           size.put(h)
-          laid_h.set(h)
+          give(room_at(rest_at.v))
         }
       })
       // (built ahead, kept while closed: drawn and read out only while it is up; up from out of sight as it opens)
@@ -467,7 +485,7 @@ pub fn Sheet(
           let rest_h = height_at(tops()[rest_at.v])
           pos.put(out_of_sight())
           size.put(rest_h)
-          laid_h.set(rest_h)
+          give(room_at(rest_at.v))
         }
       })
       if signals::untracked(up) {
@@ -477,10 +495,13 @@ pub fn Sheet(
         holding.set(true)
         cancel_close()
       }, fn(h : Double) {
-        let cur = signals::untracked(fn() { laid_h.get() })
-        let want = height_at(highest())
-        if h > cur && want > cur {
-          laid_h.set(want)
+        let cur = signals::untracked(stands_h)
+        if h > cur && height_at(highest()) > cur {
+          let mut most = 0.0
+          for i in 0..<rests.length() {
+            most = if room_at(i) > most { room_at(i) } else { most }
+          }
+          give(most)
         }
       }, fn(top : Double, speed : Double) {
         holding.set(false)
@@ -525,8 +546,11 @@ pub fn Sheet(
         moving_at=fn(t : Double) { pos.goes_at(t) },
         shown_at=fn(t : Double) {
           let wh = room.v.0
-          let low = lowest()
-          if wh > low { (wh - pos.value_at(t)) / (wh - low) } else { 1.0 }
+          // (or its height as drawn, where it is on its way up to a taller fit: all in sight, it never pales)
+          let least = wh - lowest()
+          let now = size.value_at(t) + mobile_tokens::sheet_inset
+          let whole = if now < least { now } else { least }
+          if whole > 0.0 { (wh - pos.value_at(t)) / whole } else { 1.0 }
         },
         slide=fn(v : view::View) {
           let h = holding.get()
@@ -562,7 +586,7 @@ pub fn Sheet(
         // `size`'s height while laid out at `laid_h` so drag and spring frames stay on the compositor)
         let corners = fn() { mobile_tokens::sheet_corners_for(mobile_tokens::sheet_meets_display(layer_size().0, mobile_tokens::safe_bottom(card))) }
         let _ = surface_drawn(card, SurfaceKind::Sheet, corners_by=corners, drawn_by=fn() {
-          let dh = size.shown(card) - laid_h.get()
+          let dh = size.shown(card) - stands_h()
           if dh != 0.0 {
             view::GroundShape::{ ..view::ground_as_laid, dh }
           } else {
@@ -576,7 +600,8 @@ pub fn Sheet(
           let side = mobile_tokens::sheet_side_in(layer_size().0)
           (Some(side), None, Some(side), Some(mobile_tokens::sheet_inset))
         }))
-        .height(view::Live::By(fn() { Some(laid_h.get()) }))
+        .height(view::Live::By(fn() { if fits() { None } else { Some(laid_h.get()) } }))
+        .max_height(view::Live::By(fn() { if fits() { Some(laid_h.get()) } else { None } }))
         .clip()
         .takes(fn(w : Double, _h : Double, t : Double) -> Array[(Double, Double, Double, Double)] {
           [(0.0, 0.0, w, signals::untracked(fn() { size.value_at(t) }))]
@@ -587,26 +612,17 @@ pub fn Sheet(
         // between `scroll_off` and `moved_by`; while not held and `size` is steady, `NodeWay::head_path` runs H2
         // self-driven on native hosts and cached-group looks-only on Web/Desktop; on its way out `till` ends at `gone`
         // so nothing wakes the host for the spring's invisible tail)
-        let card_laid : signals::Ref[Bool] = ui::ref_new(false)
-        let card_laid_h : signals::Ref[Double] = ui::ref_new(0.0)
-        let _ = card.on_layout(fn(_x, _y, _w, h) {
-          card_laid.v = true
-          card_laid_h.v = h
-        })
+        let _ = card.on_layout(fn(_x, _y, _w, h) { sheet_told(card_h, h) })
         let card_base = fn() -> Double {
-          let h = if card_laid.v {
-            card_laid_h.v
-          } else {
-            let lh = signals::untracked(fn() { laid_h.get() })
-            if lh > 0.0 { lh } else { 0.0 }
-          }
+          let (told, given) = signals::untracked(fn() { (card_h.get(), laid_h.get()) })
+          let h = if told > 0.0 { told } else if given > 0.0 { given } else { 0.0 }
           room.v.0 - mobile_tokens::sheet_inset - h
         }
         let card_sliding = fn() -> Bool {
           let h = holding.get()
           let sg = size.goes(card)
           let pg = pos.goes(card)
-          let lh = laid_h.get()
+          let lh = stands_h()
           let pt = pos.target()
           let base = room.v.0 - mobile_tokens::sheet_inset - lh
           h || sg || pg || (pt - base).abs() > 0.01
@@ -659,10 +675,10 @@ pub fn Sheet(
         let body_scroll = list_scroll.unwrap_or(view::Scroll::new())
         let has_scroll = scroll || list_scroll is Some(_)
         let _ = card.box(fn(b : view::View) -> Unit {
-          let _ = gives_way(b)
+          let _ = sheet_gives_way(b, fit)
           if actions is Some(_) {
             let _ = b.clips(view::Live::Is(true)).clips_past(view::Live::By(fn() {
-              let d = size.shown(b) - laid_h.get()
+              let d = size.shown(b) - stands_h()
               if d < 0.0 { d } else { 0.0 }
             }))
           }
@@ -703,7 +719,10 @@ pub fn Sheet(
             })
           }
           if scroll {
-            let _ = ui::scroll_box(b, scroll=body_scroll, build_pane)
+            let held = ui::scroll_box(b, scroll=body_scroll, fill=fit is None, build_pane)
+            if fit is Some(_) {
+              let _ = sheet_gives_way(held, fit)
+            }
           } else {
             build_pane(b)
           }
@@ -722,9 +741,9 @@ pub fn Sheet(
                 let _ = ft.on_layout(fn(_x, _y, _w, h) { sheet_told(foot_h, h) })
               }
               let _ = mobile_tokens::moved_by_way_on_pixels(ft, size, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
-                (0.0, size.value_at(t) - signals::untracked(fn() { laid_h.get() }))
+                (0.0, size.value_at(t) - signals::untracked(stands_h))
               }, until=fn() {
-                let _ = laid_h.get()
+                let _ = stands_h()
                 None
               })
               // (the foot's own box inside: what it pads or lays out never takes the room under it)
@@ -741,10 +760,21 @@ pub fn Sheet(
   })
 }
 
-///| `sig` told `h`, a height just laid out, once the frame that laid it out is over (never written while laying out).
+///| `sig` told `h`, a height just laid out (`View::on_layout`, told once all is laid out: what follows it goes on in the
+///| same frame, before that is drawn).
 fn sheet_told(sig : signals::Signal[Double], h : Double) -> Unit {
   if signals::untracked(fn() { sig.get() }) != h {
-    ui::after_frame(fn() { sig.set(h) })
+    sig.set(h)
+  }
+}
+
+///| `v` giving way in the card (`gives_way`); while the card fits what it holds (`fit`), as tall as what `v` holds
+///| itself, only shrinking, so the card's height comes of its one layout.
+fn sheet_gives_way(v : view::View, fit : Option[() -> Bool]) -> view::View {
+  let _ = gives_way(v)
+  match fit {
+    Some(f) => v.grow(view::Live::By(fn() { if f() { 0.0 } else { 1.0 } })).basis(view::Live::By(fn() { if f() { None } else { Some(0.0) } }))
+    None => v
   }
 }
 
