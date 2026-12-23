@@ -20,32 +20,32 @@ def arrows(add):
         add(f'arrow-{way}-to-line', 'square',
             *turned(90*i, pen((3.25, 1.75), (12.75, 1.75)), pen((8, 14.25), (8, 6.15), part=1), ('L', 1, 0, arrowhead((8, 5.25), -90, 3.25))))
     # `arrow-up-down`, lying: the upper one goes first, to the right.
-    add('arrow-left-right', 'square', pen((1.75, 4.75), (13.35, 4.75)), ('L', 0, 0, arrowhead((14.25, 4.75), 0)),
-        pen((14.25, 11.25), (2.65, 11.25), part=1), ('L', 1, 0, arrowhead((1.75, 11.25), 180)))
+    add('arrow-left-right', 'square', ('S', 0, 0, [(1.75, 4.75), (13.35, 4.75)]), ('S', 0, 0, arrowhead((14.25, 4.75), 0)),
+        ('S', 1, 0, [(14.25, 11.25), (2.65, 11.25)]), ('S', 1, 0, arrowhead((1.75, 11.25), 180)))
     # The very chevron of `chevron-left`, which stands beside it under a table, and a bar as tall.
     for name, side in (('chevron-first', lambda x: x), ('chevron-last', lambda x: 16-x)):
         add(name, 'square', pen((side(4.25), 3.75), (side(4.25), 12.25)), pen((side(11.75), 3.75), (side(7.75), 8), (side(11.75), 12.25), part=1))
     # The two of `chevrons-up-down` turned about. Tip to tip they need more white than back to back, or they are a cross.
-    add('chevrons-down-up', 'square', pen((5, 3.5), (8, 6), (11, 3.5)), pen((5, 12.5), (8, 10), (11, 12.5), part=1))
+    add('chevrons-down-up', 'cross', pen((5, 3), (8, 6), (11, 3)), pen((5, 13), (8, 10), (11, 13), part=1))
     # A sign: its measure is the chevron it stands in for, and not the reach of an object. It is as wide as that and much flatter than
     # `play`, and that says which of the two it is.
-    caret = round_((3.75, 6, .75), (12.25, 6, .75), (8, 10.75, .75))
+    caret = round_((3.75, 6.25, .75), (12.25, 6.25, .75), (8, 10.5, .75))
     for name, angle in (('caret-down', 0), ('caret-right', -90)):
-        add(name, 'square', *plates(0, turn(caret, angle)))
+        add(name, 'square', *steady(0, turn(caret, angle)))
     add('corner-down-right', 'tray', bend([(1.75, 2.25), (1.75, 10.5), (13.35, 10.5)], 3), ('L', 0, 0, arrowhead((14.25, 10.5), 0, 3.25)))
     # The line of `trending-up`: it begins the same, and then runs on level. One peak alone is a way round something.
     add('trending-flat', 'tray', bend([(1.75, 9.75), (4.25, 6.5), (7, 10), (8.75, 8), (13.35, 8)], .75), ('L', 0, 0, arrowhead((14.25, 8), 0, 3)))
     # The head comes down nearly as far as the line began, or the bare leg beside it is the heavier side.
-    add('u-turn', 'square', curve(0, line((12.75, 14.25), (12.75, 5.25)), circle_arc(9.25, 5.25, 3.5, 0, -180), line((5.75, 5.25), (5.75, 11.1))),
-        ('L', 0, 0, arrowhead((5.75, 12), 90, 3.25)))
+    add('u-turn', 'square', curve(0, line((13.75, 14.25), (13.75, 6)), circle_arc(9.5, 6, 4.25, 0, -180), line((5.25, 6), (5.25, 11.85))),
+        ('S', 0, 0, arrowhead((5.25, 12.75), 90, 3)))
     # `merge` the other way up, with a head on each arm in place of the one on the stem.
     arms = []
     for side, a, b, way in ((-1, 0, -45, 225), (1, 180, 225, 315)):
         fork = circle_arc(8+3*side, 9.25, 3, a, b)
         x, y = fork[-1]
         tip = x+side*(y-1.75), 1.75
-        arms += [curve(0, fork, line((x, y), (tip[0]-side*.9*sqrt(.5), tip[1]+.9*sqrt(.5)))), ('L', 0, 0, arrowhead(tip, way))]
-    add('split', 'square', pen((8, 14.25), (8, 9.25)), *arms)
+        arms += [curve(0, fork, line((x, y), (tip[0]-side*.9*sqrt(.5), tip[1]+.9*sqrt(.5)))), ('S', 0, 0, arrowhead(tip, way, 2.5))]
+    add('split', 'square', curve(0, line((8, 14.25), (8, 9.25))), *arms)
     # The arrow of `history` about a triangle in place of hands: it is wound back, what is played stands. The head takes the upper left
     # of the ring, so the middle of the white, where the triangle stands, is a little lower and to the right.
     back, head = round_arrow(left=True)

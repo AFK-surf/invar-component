@@ -140,9 +140,10 @@ def talk(add):
     add('phone-missed', 'square', handset, *cross(*call), pivots=[(8, 8), call])
     add('dial-pad', 'narrow', *[ink for y in (2, 6, 10) for x in (4, 8, 12) for ink in dot(x, y, 1.25, 0)], *dot(8, 14, 1.25, 0))
 
-    # The first head is that of `reply`. The second stands three pens behind it: any closer and the two are one hatch at 12 px.
-    add('reply-all', 'tray', *[('L', i, 0, arrowhead((x, 5.75), 180, 3.25)) for i, x in enumerate((1.75, 6.5))],
-        ('T', 1, 0, chain(line((7.4, 5.75), (9.25, 5.75)), circle_arc(9.25, 10.75, 5, -90, 0), line((14.25, 10.75), (14.25, 13.5)))))
+    # The line of `reply`, with two smaller heads two units apart. It runs straight until it is out of the second one: a bend that
+    # begins in the mouth goes along with the lower arm, and the two are a claw.
+    add('reply-all', 'tray', *[('S', i, 0, arrowhead((x, 5.75), 180, 3)) for i, x in enumerate((1.75, 6.75))],
+        ('U', 1, 0, chain(line((7.65, 5.75), (10, 5.75)), circle_arc(10, 10, 4.25, -90, 0), line((14.25, 10), (14.25, 13.5)))))
     # `reply` in a mirror.
     add('forward', 'tray', ('L', 0, 0, arrowhead((14.25, 5.75), 0, 3.25)),
         ('T', 0, 0, chain(line((13.35, 5.75), (7.25, 5.75)), circle_arc(7.25, 11.25, 5.5, -90, -180), line((1.75, 11.25), (1.75, 13.5)))))

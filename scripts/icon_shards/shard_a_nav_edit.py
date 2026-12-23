@@ -18,6 +18,7 @@ from icon_bodies import BOARD, CLIPBOARD, five_star, heart_line, pencil
 from icon_cut import HALO, SLASH, bar, box, cut, ease, grow, plates, poly, rail, rails, shell, trim
 from icon_geom import (arrowhead, belt, chain, chase, circle_arc, clockwise_shell, concentric_clip,
                        fillet_chain, fit_box, line as segment, polar, rising, round_arrow)
+from icon_parts import steady
 
 def _rot(pts, deg, cx=8.0, cy=8.0):
     a = deg * pi / 180
@@ -236,9 +237,10 @@ def draw(add):
         ('L', 1, 0, [(3.75, 4.75), (7, 8), (3.75, 11.25)]),
         ('L', 0, 0, [(9, 4.75), (12.25, 8), (9, 11.25)]),
     )
+    # The carets of `chevrons-left`, a little narrower, and three units between them: with two they are a ring at 12 px.
     add('chevrons-up-down', 'cross',
-        ('L', 0, 0, [(5, 6.25), (8, 3.75), (11, 6.25)]),
-        ('L', 1, 0, [(5, 9.75), (8, 12.25), (11, 9.75)]),
+        ('L', 0, 0, [(5, 5.75), (8, 2.75), (11, 5.75)]),
+        ('L', 1, 0, [(5, 10.25), (8, 13.25), (11, 10.25)]),
     )
     add('corner-down-left', 'tray',
         ('T', 0, 0, _corner_path((14.25, 2.25), (14.25, 10.5), (1.75, 10.5), 3)),
@@ -250,12 +252,12 @@ def draw(add):
         ('L', 1, 0, _shaft((6.75, 9.25), (14.25, 1.75))),
         ('L', 1, 0, [(9.75, 1.75), (14.25, 1.75), (14.25, 6.25)]),
     )
-    # Four arrows from one crossing, the sign everybody knows. The arms are as long as four heads leave room for: the white
-    # in a mouth is small, and the ends of two neighbours stay a unit apart.
+    # Four arrows from one crossing, the sign everybody knows. The renderer brings it to 14 units, so the arms are two in the end:
+    # half a unit of white is left in a mouth, and two neighbours stand a little more than a pen apart.
     add('move', 'square',
-        ('L', 0, 0, [(2.4, 8), (13.6, 8)]),
-        ('L', 0, 0, [(8, 2.4), (8, 13.6)]),
-        *[('L', 0, 0, arrowhead(polar(8, 8, 6.5, way), way, 2.25)) for way in (0, 90, 180, 270)],
+        ('S', 0, 0, [(1.9, 8), (14.1, 8)]),
+        ('S', 0, 0, [(8, 1.9), (8, 14.1)]),
+        *[('S', 0, 0, arrowhead(polar(8, 8, 7, way), way, 2.25)) for way in (0, 90, 180, 270)],
     )
     # Frame corners are rims: they take the suite's corner like every box does.
     add('maximize', 'square',
@@ -285,11 +287,11 @@ def draw(add):
         ('A', 0, 12, [(near+arm, far), (near, far), (near, far-arm)]),
     )
     add('redo', 'tray',
-        ('L', 0, 0, [(10.75, 3.25), (14, 6.5), (10.75, 9.75)]),
+        ('S', 0, 0, [(10.75, 3.25), (14, 6.5), (10.75, 9.75)]),
         ('Y', 0, 0, [(13.1, 6.5), (6, 10), (3.5, 3.5), (-1.5707963267948966, -3.141592653589793), (11, 13.5)]),
     )
     add('undo', 'tray',
-        ('L', 0, 0, [(5.25, 3.25), (2, 6.5), (5.25, 9.75)]),
+        ('S', 0, 0, [(5.25, 3.25), (2, 6.5), (5.25, 9.75)]),
         ('Y', 0, 0, [(2.9, 6.5), (10, 10), (3.5, 3.5), (-1.5707963267948966, 3.141592653589793), (5, 13.5)]),
     )
     add('refresh', 'disc',
@@ -298,16 +300,16 @@ def draw(add):
     )
     for name, left in (('rotate-ccw', True), ('rotate-cw', False)):
         run, head = round_arrow(left=left)
-        add(name, 'disc', ('U', 0, 0, run), ('S', 0, 0, head))
+        add(name, 'disc', ('U', 0, 0, run), ('S', 0, 0, head), pivots=[(8, 8)])  # or the ring is moved off its axle
     add('reply', 'tray',
         ('L', 0, 0, [(5.0, 2.5), (1.75, 5.75), (5.0, 9.0)]),
         ('T', 0, 0, chain(segment((2.65, 5.75), (8.75, 5.75)), circle_arc(8.75, 11.25, 5.5, -90, 0),
                           segment((14.25, 11.25), (14.25, 13.5)))),
     )
     add('sort-asc', 'tray',
-        ('L', 0, 0, [(1.75, 3.75), (5.25, 3.75)]),
-        ('L', 1, 0, [(1.75, 8.25), (9.75, 8.25)]),
-        ('L', 2, 0, [(1.75, 12.75), (14.25, 12.75)]),
+        ('S', 0, 0, [(1.75, 3.25), (5.25, 3.25)]),
+        ('S', 1, 0, [(1.75, 7.75), (9.75, 7.75)]),
+        ('S', 2, 0, [(1.75, 12.25), (14.25, 12.25)]),
     )
     add('sort-desc', 'tray',
         ('L', 0, 0, [(1.75, 3.75), (14.25, 3.75)]),
@@ -319,6 +321,7 @@ def draw(add):
         ('L', 1, 0, _shaft((8, 1.75), (8, 10.25))),
         ('L', 1, 0, [(4.75, 7), (8, 10.25), (11.25, 7)]),
     )
+    # An `S` stays where it is at every pen. Of an `L` only what lies far out is moved: the tip and not its arms, and the head loses its 45 degrees.
     add('upload', 'square',
         ('T', 0, 0, _tray(10.25, 14.25)),
         ('L', 1, 0, _shaft((8, 10.25), (8, 1.75))),
@@ -336,19 +339,20 @@ def draw(add):
     )
     # A dart on the diagonal; its fold runs from the tail notch towards the nose.
     # Its contour is exact, so the fold ends inside the very wall that is drawn.
-    dart = poly([(15.5, 0.5), (10.25, 16.25), (6.25, 9.75), (-0.25, 5.75)], [1.75, 1, 1.5, 1])
+    dart = poly([(15.25, .75), (11, 16.5), (6.5, 9.5), (-.5, 5)], [1.25, 1.25, 1.5, 1.25])
     add('send', 'triangle',
         *shell(0, dart),
-        ('G', 0, 0, [(6.5, 9.5), (10.25, 5.75)]),
+        ('G', 0, 0, [(6.75, 9.25), (9.75, 6.25)]),
         dx=1,
-        solid=(*shell(0, dart), ('Q', 0, 0, rail(bar((4.75, 11.25), (10.5, 5.5))[0], True))),
+        solid=steady(0, ease(cut(dart, bar((4, 12), (10.25, 5.75))), .5)),
     )
+    # 30 degrees to either side: any flatter and the boldest pen fills the white between the lines past the edge of the dot.
     add('share', 'square',
-        ('K', 0, 0, [(3.15, 8), (2, 0)]),
-        ('K', 0, 0, [(12.85, 3.15), (2, 0)]),
-        ('K', 0, 0, [(12.85, 12.85), (2, 0)]),
-        ('L', 0, 0, _spoke((3.15, 8), (12.85, 3.15), 1.2)),
-        ('L', 0, 0, _spoke((3.15, 8), (12.85, 12.85), 1.2)),
+        ('K', 0, 0, [(3.5, 8), (2, 0)]),
+        ('K', 0, 0, [(12.25, 3), (2, 0)]),
+        ('K', 0, 0, [(12.25, 13), (2, 0)]),
+        ('L', 0, 0, _spoke((3.5, 8), (12.25, 3), 1.2)),
+        ('L', 0, 0, _spoke((3.5, 8), (12.25, 13), 1.2)),
     )
     add('arrow-down-left', 'diagonal',
         ('L', 0, 0, _shaft((12.25, 3.75), (3.75, 12.25))),
@@ -400,19 +404,19 @@ def draw(add):
         ('L', 0, 0, [(3.75, 8), (12.25, 8)]),
     )
     add('more', 'strip',
-        ('K', 0, 0, [(3.25, 8), (1.25, 0)]),
+        ('K', 0, 0, [(3, 8), (1.25, 0)]),
         ('K', 1, 0, [(8, 8), (1.25, 0)]),
-        ('K', 2, 0, [(12.75, 8), (1.25, 0)]),
+        ('K', 2, 0, [(13, 8), (1.25, 0)]),
     )
     add('more-horizontal', 'strip',
-        ('K', 0, 0, [(3.25, 8), (1.25, 0)]),
+        ('K', 0, 0, [(3, 8), (1.25, 0)]),
         ('K', 1, 0, [(8, 8), (1.25, 0)]),
-        ('K', 2, 0, [(12.75, 8), (1.25, 0)]),
+        ('K', 2, 0, [(13, 8), (1.25, 0)]),
     )
     add('more-vertical', 'strip',
-        ('K', 0, 0, [(8, 3.25), (1.25, 0)]),
+        ('K', 0, 0, [(8, 3), (1.25, 0)]),
         ('K', 0, 0, [(8, 8), (1.25, 0)]),
-        ('K', 0, 0, [(8, 12.75), (1.25, 0)]),
+        ('K', 0, 0, [(8, 13), (1.25, 0)]),
     )
     add('menu', 'strip',
         ('L', 0, 0, [(1.75, 3.75), (14.25, 3.75)]),
@@ -585,11 +589,11 @@ def draw(add):
         ('G', 0, 0, [(7.5, 9.75), (11, 6.25)]),
     )
     # Two signs of the keyboard: an arrow with a body to it, and a line that takes the other rail.
-    up = poly([(8, 1.25), (15, 8.25), (11.25, 8.25), (11.25, 14.75), (4.75, 14.75), (4.75, 8.25), (1, 8.25)], [1, .75, .25, 1.25, 1.25, .25, .75])
+    up = poly([(8, .59), (15.91, 8.5), (11, 8.5), (11, 15), (5, 15), (5, 8.5), (.09, 8.5)], [1, 1, .25, 1, 1, .25, 1])
     add('shift', 'square', *shell(0, up))
     add('option', 'square',
-        ('U', 0, 0, fillet_chain([(1.75, 3.5), (5.25, 3.5), (10.75, 12.5), (14.25, 12.5)], [0, 1.5, 1.5, 0])),
-        ('L', 0, 0, [(10.75, 3.5), (14.25, 3.5)]),
+        ('U', 0, 0, fillet_chain([(1.75, 3.25), (5.25, 3.25), (10.75, 12.75), (14.25, 12.75)], [0, 2, 2, 0])),
+        ('S', 0, 0, [(10.75, 3.25), (14.25, 3.25)]),
     )
     add('copy-check', 'square',
         *rails(0, trim(rail(grow(back, -.75)[0], True), grow(front, HALO))), *shell(0, front),
