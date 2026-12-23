@@ -13,11 +13,15 @@
 ///| What it holds (APCA's `Lc`, `color.pion`; `palette_test`): on its own `S2`, `S11` reads `60` at least and `S12` `90`,
 ///| in light and in dark; on `S9`, white (a bright hue's: deep words) reads `60` at least.
 ///|
-///| The scales are said in OKLCH past what sRGB shows (`PaletteHue::oklch`); `palette` brings their chroma into sRGB, which
-///| is what a colour is drawn in (`0xRRGGBBAA`).
+///| The scales are said in OKLCH (`PaletteHue::oklch`); `palette` packs chromatic steps as Display P3 tagged `Int64`
+///| (10-10-10 Display P3 in the high 32 bits with bit 62 set, and the bit-exact `0xRRGGBBAA` sRGB8 fallback in the low
+///| 32 bits; rendered in Display P3 when the host enables `hostapi::set_color_gamut(DisplayP3)`), while neutral greys
+///| stay untagged `0xRRGGBBAA`. Contrast floors hold under `apca_min` across both sRGB and Display P3.
 ///|
 ///| This file is the same, byte for byte, in the desktop and the mobile tokens (`scripts/check_color.py`): the two never
 ///| import each other, and they draw one palette.
+
+import "color"
 
 ///| A hue of the palette.
 #derive(Eq)
@@ -246,41 +250,102 @@ pub fn palette(hue : PaletteHue, step : PaletteStep, dark : Bool) -> Int64 {
 ///| `palette`'s colour as the most see-through one that is drawn as it over its look's page (white in light, `S1`'s
 ///| depth of grey in dark): a wash, an edge or a chosen row that must blend into a coloured ground, a picture or glass.
 pub fn palette_alpha(hue : PaletteHue, step : PaletteStep, dark : Bool) -> Int64 {
-  see_through(palette(hue, step, dark), if dark { grey(palette_dark_l[0]) } else { 0xFFFFFFFFL })
+  let c = palette(hue, step, dark)
+  if dark {
+    palette_dark_see_through(c, grey(palette_dark_l[0]))
+  } else {
+    color::see_through(c, 0xFFFFFFFFL)
+  }
 }
 
-///| The most see-through colour drawn as the opaque `c` over the opaque `ground`. Where any channel of `c` is lighter than
-///| the ground's, only those say how opaque it is, and a channel darker than the ground's is cut to `0`: drawn a little
-///| lighter than said (never by more than the ground's own value, next to nothing on a dark page), where holding it would
-///| make a dark yellow or lime all but opaque and hide what it is laid over. A colour with no channel lighter (any colour
-///| on white) is drawn exactly.
-pub fn see_through(c : Int64, ground : Int64) -> Int64 {
-  let ch = fn(x : Int64, shift : Int) -> Double { ((x >> shift) & 0xFFL).to_double() }
-  let lighter = ch(c, 24) > ch(ground, 24) || ch(c, 16) > ch(ground, 16) || ch(c, 8) > ch(ground, 8)
-  let mut a = 0.0
-  for shift in [24, 16, 8] {
-    let g = ch(ground, shift)
-    let d = ch(c, shift) - g
-    if lighter && d < 0.0 {
-      continue
+///| Minimum 8-bit alpha level on an integer channel grid (`255L` for sRGB8, `86955L = lcm(255, 1023)` for Display P3)
+///| using the Radix dark clipping rule: when any channel is lighter than the dark page, channels darker than the page are
+///| clipped to `0` instead of driving alpha toward opaque.
+fn palette_dark_level(
+  cr : Int64,
+  cg : Int64,
+  cb : Int64,
+  gr : Int64,
+  gg : Int64,
+  gb : Int64,
+  max_v : Int64,
+) -> Int64 {
+  let lighter = cr > gr || cg > gg || cb > gb
+  let step = fn(cv : Int64, gv : Int64, cur : Int64) -> Int64 {
+    let d = cv - gv
+    if lighter && d < 0L {
+      return cur
     }
-    // (how much of a full channel, white's or black's, the way to it takes)
-    let need = if d > 0.0 { d / (255.0 - g) } else if d < 0.0 { -d / g } else { 0.0 }
-    a = if need > a { need } else { a }
+    let need = if d > 0L {
+      let den = max_v - gv
+      if den > 0L { (d * 255L + den - 1L) / den } else { 255L }
+    } else if d < 0L {
+      if gv > 0L { ((-d) * 255L + gv - 1L) / gv } else { 255L }
+    } else {
+      0L
+    }
+    if need > cur { need } else { cur }
   }
-  // (up to the next level an alpha can be said in)
-  let level = (a * 255.0).ceil()
-  if level <= 0.0 {
-    return c & 0xFFFFFF00L
+  let a = step(cr, gr, 0L)
+  let a = step(cg, gg, a)
+  let a = step(cb, gb, a)
+  if a > 255L { 255L } else { a }
+}
+
+///| Dual-gamut Radix dark see-through inversion over the neutral dark `page`: solves a shared 8-bit alpha across sRGB8
+///| and (when `c` is tagged Display P3) the exact Display P3 integer grid `lcm(255, 1023) = 86955L`, then reconstructs
+///| both sRGB8 fallback and 10-bit Display P3 channels.
+fn palette_dark_see_through(c : Int64, page : Int64) -> Int64 {
+  let cr = (c >> 24) & 0xFFL
+  let cg = (c >> 16) & 0xFFL
+  let cb = (c >> 8) & 0xFFL
+  let gr = (page >> 24) & 0xFFL
+  let gg = (page >> 16) & 0xFFL
+  let gb = (page >> 8) & 0xFFL
+  let level_srgb = palette_dark_level(cr, cg, cb, gr, gg, gb, 255L)
+  let has_p3 = color::is_p3(c)
+  let level = if has_p3 {
+    let level_p3 = palette_dark_level(
+      ((c >> 52) & 0x3FFL) * 85L,
+      ((c >> 42) & 0x3FFL) * 85L,
+      ((c >> 32) & 0x3FFL) * 85L,
+      gr * 341L,
+      gg * 341L,
+      gb * 341L,
+      86955L,
+    )
+    if level_p3 > level_srgb { level_p3 } else { level_srgb }
+  } else {
+    level_srgb
   }
-  let k = level / 255.0
-  let mut out = level.to_int64()
-  for shift in [24, 16, 8] {
-    let g = ch(ground, shift)
-    let v = (g + (ch(c, shift) - g) / k + 0.5).to_int64()
-    out = out | ((if v < 0L { 0L } else if v > 255L { 255L } else { v }) << shift)
+  if level <= 0L {
+    return color::with_alpha(c, 0.0)
   }
-  out
+  let k = level.to_double() / 255.0
+  let clamp01 = fn(x : Double) -> Double { if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x } }
+  let srgb = color::Srgba::new(
+    clamp01((gr.to_double() + (cr - gr).to_double() / k) / 255.0),
+    clamp01((gg.to_double() + (cg - gg).to_double() / k) / 255.0),
+    clamp01((gb.to_double() + (cb - gb).to_double() / k) / 255.0),
+    alpha=k,
+  )
+  if !has_p3 {
+    return color::pack_rgba8(srgb)
+  }
+  let pc = color::unpack_p3(c)
+  let pg = color::unpack_p3(page)
+  let p3 = color::P3a::new(
+    clamp01(pg.r + (pc.r - pg.r) / k),
+    clamp01(pg.g + (pc.g - pg.g) / k),
+    clamp01(pg.b + (pc.b - pg.b) / k),
+    alpha=k,
+  )
+  color::pack_p3(p3, fallback=srgb)
+}
+
+///| The most see-through colour drawn as the opaque `c` over the opaque `ground`.
+pub fn see_through(c : Int64, ground : Int64) -> Int64 {
+  color::see_through(c, ground)
 }
 
 ///| The hue (degrees) the cool greys lean to (the system's own: a switch's track, a card in dark).
@@ -298,5 +363,5 @@ pub fn grey_cast(l : Double, chroma : Double, hue : Double) -> Int64 {
 
 ///| `c` at the opacity `a` (`0 … 1`), whatever its own.
 pub fn at_alpha(c : Int64, a : Double) -> Int64 {
-  (c & 0xFFFFFF00L) | (a * 255.0 + 0.5).to_int64()
+  color::with_alpha(c, a)
 }

@@ -431,16 +431,27 @@ def test_color_gate():
         "packages/desktop_tokens/src/palette.pion": "pub let x : Int = 1\n",
         "packages/mobile_tokens/src/palette.pion": "pub let x : Int = 1\n",
         "packages/desktop_tokens/src/a.pion": (
-            "///| `0x0285FFFFL` in a comment\npub let veil : Int64 = 0x0000004DL // 0x123456FFL\n"
+            "///| `0x0285FFFFL` in a comment; `c & 0xFFFFFF00L` in a comment\n"
+            "pub let veil : Int64 = 0x0000004DL // 0x123456FFL; c & 0xFFFFFF00L\n"
+            "pub let liquid_lens_veil : Int64 = 0xFFFFFF00L\n"
             "pub let acme_seed : Int64 = 0x5B5BD6FFL\nlet pi : Int64 = 0x400921fb54442d18L\n"
         ),
-        "packages/mobile_ui/src/a_test.pion": "let c = 0x123456FFL\n",
+        "packages/mobile_ui/src/a_test.pion": "let c = 0x123456FFL\nlet d = c & 0xFFFFFF00L\n",
     }
     cases = [
         ({}, None),
         ({"packages/mobile_tokens/src/palette.pion": "pub let x : Int = 2\n"}, "COLOR_PALETTE_DRIFT"),
         ({"packages/desktop_ui/src/b.pion": "let c = 0x0285FFFFL\n"}, "COLOR_HEX packages/desktop_ui/src/b.pion:1"),
         ({"packages/mobile_tokens/src/b.pion": "let c = [0xFFFFFFFFL, 0x1C1C1EFFL]\n"}, "0x1C1C1EFFL"),
+        ({"packages/desktop_tokens/src/b.pion": "let c = (x & 0xFFFFFF00L) | a\n"}, "COLOR_TAG_STRIP packages/desktop_tokens/src/b.pion:1"),
+        ({"packages/playground/src/b.pion": "let c = (0xFFFFFF00L & x) | a\n"}, "COLOR_TAG_STRIP packages/playground/src/b.pion:1"),
+        ({"packages/desktop_ui/src/b.pion": "let c = (\n  x &\n  0xFFFFFF00L\n) | a\n"}, "COLOR_TAG_STRIP packages/desktop_ui/src/b.pion:2"),
+        ({"packages/mobile_ui/src/b.pion": "let c = (x & -256L) | a\n"}, "COLOR_ALPHA_MASK packages/mobile_ui/src/b.pion:1"),
+        ({"packages/mobile_tokens/src/b.pion": "let c = (x & ~0xFFL) | a\n"}, "COLOR_ALPHA_MASK packages/mobile_tokens/src/b.pion:1"),
+        ({"packages/desktop_ui/src/b.pion": "let c = x & 0xFFFFFFFFL\n"}, "COLOR_TAG_STRIP packages/desktop_ui/src/b.pion:1"),
+        ({"packages/playground/src/b.pion": "let r = (x >> 24) & 0xFFL\n"}, "COLOR_TAG_STRIP packages/playground/src/b.pion:1"),
+        ({"packages/desktop_tokens/src/color_picker.pion": "let r = (x >> 24) & 0xFFL\nlet y = color::with_alpha(x, 0.5)\n"}, None),
+        ({"packages/mobile_ui/src/b.pion": "let c = at_alpha(x, 0.5)\n"}, None),
     ]
     for extra, want in cases:
         with tempfile.TemporaryDirectory() as td:
@@ -810,7 +821,7 @@ def main():
         return 0
     print("=== [3/3] unified monorepo gates ===")
     unified = [
-        ("one OKLCH palette (COLOR_PALETTE_DRIFT, COLOR_HEX)", test_color_gate),
+        ("one OKLCH palette (COLOR_PALETTE_DRIFT, COLOR_HEX, COLOR_TAG_STRIP)", test_color_gate),
         ("doc colours (DOC_COLOR_STALE, _UNKNOWN, _LOST, _RATIO, --write)", test_doc_color_gate),
         ("doc names (DOC_NAME, _ARG, _ARG_LEFT, _SIGNATURE, _WORD, _FILE, _MISSING, --write)", test_doc_names_gate),
         ("cross-paradigm isolation (DEP_CROSS_PARADIGM, aliases, transitive bridge, no-.git)", test_cross_paradigm_gate),

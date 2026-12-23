@@ -24,6 +24,7 @@ for source in "$pkg"/src/*.pion; do
 done
 cat > "$stage/src/main.pion" <<'PION'
 import "host_web"
+import "hostapi"
 import "ui"
 
 extern "C" fn mb_web_playground_load() -> Ptr = "mb_web_playground_load"
@@ -43,6 +44,7 @@ fn web_take(ptr : Ptr) -> String {
 ///|
 fn main() -> Unit {
   host_web::install()
+  let _ = hostapi::set_color_gamut(hostapi::ColorGamut::DisplayP3)
   let data = web_take(mb_web_playground_load())
   clip_hook.f = Some(fn(s : String) { let _ = mb_web_clipboard_copy(str_data_ptr(s), s.length().to_int64()) })
   url_hook.f = Some(fn(u : String) { let _ = mb_web_open_url(str_data_ptr(u), u.length().to_int64()) })

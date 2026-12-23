@@ -83,7 +83,7 @@ said together with it: a canvas tone (§2.1) and, where a product's menus are da
 |---|---|---|---|---|---|---|---|---|---|
 | `Standard` (default) | light and dark | `#FFFFFF` / `#121212` | `#EFEFEF` / `#090909` | `#FFFFFF` / `#1C1C1C` | `#FFFFFF` / `#262626` | `#FFFFFF` / `#292929` | `#F6F6F6` / `#2C2C2C` | `#EFEFEF` / `#323232` | 102, 83, 67 / 103, 63, 39 |
 | `OledBlack` | dark only | `#000000` | `#000000` | `#121212` | `#181818` | `#1C1C1C` | `#242424` | `#2C2C2C` | 103, 63, 40 |
-| `ElevatedDark` | dark only | `#1E1E1E` | `#2C2C2C` | `#282828` | `#2C2C2C` | `#303030` | `#383838` | `#3E3E3E` | 101, 62, 38 |
+| `ElevatedDark` | dark only | `#1E1E1E` | `#2C2C2C` | `#282828` | `#2C2C2C` | `#303030` | `#383838` | `#3E3E3E` | 101, 63, 38 |
 | `RecessedLight` | light only | `#F0F0F0` | `#FFFFFF` | `#FFFFFF` | `#FFFFFF` | `#FFFFFF` | `#E8E8E8` | `#E2E2E2` | 93, 75, 58 |
 | `InsetLight` | light only | `#FCFCFC` (the inset page) | `#F2F2F2` (the shell) | `#FFFFFF` | `#FFFFFF` | `#FFFFFF` | `#F3F3F3` | `#EFEFEF` | 100, 82, 65 |
 | `Branded` | dark, whatever `dark` says | the brand's hue, deep: `#38023A` from the seed `#4A154B`, `#131453` from `#5865F2`, `#001F45` from the default blue | a step over it: `#48134A` | another (`#521D52`) | `#582359` | `#5C285C` | `#602D60` | `#673767` | 101, 66, 51 (aubergine) |
@@ -94,7 +94,7 @@ said together with it: a canvas tone (§2.1) and, where a product's menus are da
   - `OledBlack` is a black shell whose panels are told apart by their fill alone (`#121212`, `#181818`), each step a
     little over the one before: put content on a `Card` or a `Surface`, not on the bare shell.
   - `RecessedLight` turns the page grey and every panel, sidebar, card, menu and dialog white. The accent is held to
-    Lc 55 on the grey canvas too (the default blue is drawn `#0483FB` there).
+    Lc 55 on the grey canvas too (the default blue is drawn `#0083FB` there).
   - `Branded` takes every grey of the look into the brand's hue (the accent's where no brand is said), deep, at an
     OKLCH chroma of at most 0.11, its inks kept readable as any look's are. It is a ground for a panel far more often
     than for a window: a branded sidebar is `Sidebar(look=SidebarLook::Branded)` (§3), not a preset for the page. Its
@@ -130,12 +130,12 @@ said together with it: a canvas tone (§2.1) and, where a product's menus are da
 |---|---|---|---|---|
 | lime `#9FE870` | `#63A92D` 55 | `#9FE870`, `#163100` 76 | `#A4E67C` 80 | the same |
 | green `#1ED760` | `#00AE49` 55 | `#1ED760`, `#003310` 62 | `#42D46B` 65 | the same |
-| yellow `#FFD400` | `#B49500` 55 | `#FFD400`, `#322800` 79 | `#FBD53F` 82 | the same |
+| yellow `#FFD400` | `#B49500` 55 | `#FFD400`, `#322800` 78 | `#FBD53F` 82 | the same |
 | blue `#0D99FF` | `#0D99FF` 56 | `#0D99FF`, white 61 | `#2F9AF5` 45 | the same |
-| coral `#F2545B` | `#F2545B` 60 | `#F2545B`, white 66 | `#F46769` 45 | the same |
-| indigo `#5B5BD6` | `#5B5BD6` 76 | `#5B5BD6`, white 82 | `#838BFC` 45 | the same |
-| teal `#0F766E` | `#0F766E` 77 | `#0F766E`, white 82 | `#55A39A` 45 | the same |
-| aubergine `#4A154B` | `#4A154B` 100 | `#4A154B`, white 103 | `#BA84B8` 45 | the same |
+| coral `#F2545B` | `#F2545B` 60 | `#F2545B`, white 66 | `#F4676A` 45 | the same |
+| indigo `#5B5BD6` | `#5B5BD6` 76 | `#5B5BD6`, white 82 | `#838BFD` 45 | the same |
+| teal `#0F766E` | `#0F766E` 77 | `#0F766E`, white 82 | `#56A39A` 45 | the same |
+| aubergine `#4A154B` | `#4A154B` 100 | `#4A154B`, white 103 | `#BA84B9` 45 | the same |
 
   Read three things off it. A light brand (lime, green, yellow) keeps its own colour on every filled control and takes
   a deep ink of its own hue: never white. A brand white reads Lc 60 on (the blue, the coral and deeper) keeps white in
@@ -150,7 +150,7 @@ said together with it: a canvas tone (§2.1) and, where a product's menus are da
   `Button(kind=Ink)` stays the main action, the preset draws it.
 - Without a brand the fill is the accent's solid step (`AccentColor::fill`, `S9`, the same in light and dark): white reads
   Lc 64 to 72 on it, but on `Amber`, `Yellow` and `Lime`, whose solids are light and take a deep ink of their own hue (Lc 63 to 77). These
-  are APCA's; where a product must report WCAG 2, take its ratio with `contrast` (white on `Blue` is 3.5:1) and choose a
+  are APCA's; where a product must report WCAG 2, take its ratio with `contrast` (white on `Blue` is 3.6:1) and choose a
   deeper seed or the ink call to action if 4.5:1 is asked for.
 
   For a seed, measure it: `apca(th.on_cta, th.cta)` and `apca(th.on_accent_fill, th.accent_fill)` with
@@ -379,7 +379,7 @@ quietly fall back to the default look either.
 
 | The brief asks | Layer A holds | The nearest sound thing | Say |
 |---|---|---|---|
-| Pure brand yellow `#FFD400` on a white page | the accent as words, a link and the focus ring reads Lc 55 on a light canvas, 45 on a dark one; words on a brand's fill read Lc 60 | `with_brand(0xFFD400FFL)`: every filled control and solid card is `#FFD400` as given, with `#322800` on it (Lc 79); as a link, a chosen mark and the focus ring it is `#B49500` in light and `#FBD53F` in dark | "Your yellow is kept as it is wherever it is a fill. As a link or a focus ring on white it is deepened so it can be seen." |
+| Pure brand yellow `#FFD400` on a white page | the accent as words, a link and the focus ring reads Lc 55 on a light canvas, 45 on a dark one; words on a brand's fill read Lc 60 | `with_brand(0xFFD400FFL)`: every filled control and solid card is `#FFD400` as given, with `#322800` on it (Lc 78); as a link, a chosen mark and the focus ring it is `#B49500` in light and `#FBD53F` in dark | "Your yellow is kept as it is wherever it is a fill. As a link or a focus ring on white it is deepened so it can be seen." |
 | White words on a light brand's button (lime `#9FE870`) | words on a brand's fill read Lc 60 | white on the lime is Lc 25: the label is drawn in a deep ink of the brand's own hue (`#163100`, Lc 76). A mid brand keeps white (blue `#0D99FF` Lc 61, coral `#F2545B` Lc 66) | "White does not read on your colour. The label takes a deep ink of the colour's own hue; give your brand's own ink (`with_brand_on`) if it has one, or a deeper seed if the label must be white." |
 | 9pt type to fit more rows | no prose under 11pt; a micro step (9, 10pt) is a chrome role's alone (`TextRole`) | `Caption` (11pt) with `Mira` or `Nova`, `with_density(Density::Compact)`, tabular figures; 9–10pt only for a tag, a badge, a key cap, a ruler's tick (`Tag`, `Label(role=)`) | "Density comes from gaps and row heights, not from running words under 11pt." |
 | A status block of a fixed width with words laid over it ("Exceeded limit 329%" in a 72pt block) | words stay inside their ground, `tag_pad_min` clear, held by it (`ink_in_ground_faults`, `sibling_text_ground_faults`) | `Tag(parts=fn() { [Words("Exceeded limit"), Strong("329%")] })`: as wide as its words, a `max_width` to cut a long one | "A tag grows with its words; it is never given a width they do not fit." |
@@ -621,7 +621,7 @@ Brief: "Our brand is teal `#0F766E`. Modern SaaS. The main button is the brand. 
 | Axis | Choice | Why |
 |---|---|---|
 | 1 Canvas | default | |
-| 2 Accent | `with_brand(0x0F766EFFL)`, `CtaSource::Accent`, charts `Teal` | accent `#0F766E` light (Lc 77 on white), `#55A39A` dark (Lc 45 on the canvas); a filled button is the seed itself in both, white Lc 82 on it |
+| 2 Accent | `with_brand(0x0F766EFFL)`, `CtaSource::Accent`, charts `Teal` | accent `#0F766E` light (Lc 77 on white), `#56A39A` dark (Lc 45 on the canvas); a filled button is the seed itself in both, white Lc 82 on it |
 | 3, 4 Edge and finish | default | |
 | 5 Shape | `Vega`, the main actions capsules by `ControlShape::Capsule` | "pill buttons" without rounding every card |
 | 7 Motion | `Restrained` | |
@@ -696,7 +696,7 @@ Brief: "Raw and loud. Square corners, thick black borders, hard shadows, monospa
 | Axis | Choice | Why |
 |---|---|---|
 | 1 Canvas | `Neutral`, `Contrast::High` | |
-| 2 Accent | `Yellow`, `CtaSource::Accent` | a link and a mark `#8D6800` in light (the yellow's words step), `#FCE049` in dark; a filled button `#F5D31C` in both under `#312800`: §5 |
+| 2 Accent | `Yellow`, `CtaSource::Accent` | a link and a mark `#8D6800` in light (the yellow's words step), `#FCE049` in dark; a filled button `#F5D31C` in both under `#312900`: §5 |
 | 3 Edge | `Bold` | 2pt of the ink round everything |
 | 4 Finish | `Hard` | no blur, dropped straight down in the ink |
 | 5 Shape | `Lyra` | every corner square, capsules too |
@@ -1139,7 +1139,7 @@ titles.
 | Axis | Choice | Lands on |
 |---|---|---|
 | 1 Canvas | default for the page; the sidebar `SidebarLook::Branded` | the sidebar `#48134A`, derived from the seed (the product's own is `#3F0E40`), its words `#F9F7F9` Lc 99, its chosen row `#562658` |
-| 2 Accent | `with_brand(0x4A154BFFL)`, call to action in ink, charts `Purple` | links and the focus ring `#4A154B` on the page (Lc 100), `#BE87BC` inside the sidebar |
+| 2 Accent | `with_brand(0x4A154BFFL)`, call to action in ink, charts `Purple` | links and the focus ring `#4A154B` on the page (Lc 100), `#BE87BD` inside the sidebar |
 | 6 Type | `DisplayWeight::Black` | titles 800 |
 | Roles | `Avatar(shape=Rounded)` | faces with a corner of 8 at 32pt |
 

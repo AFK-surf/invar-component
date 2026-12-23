@@ -105,7 +105,7 @@ def work_out(pion, exprs):
     names = lambda s: re.sub(r"\bM::", "mobile_tokens::", re.sub(r"\bD::", "desktop_tokens::", s))
     body = [
         'import "desktop_tokens"', 'import "mobile_tokens"', "",
-        "fn lc(words : Int64, ground : Int64) -> Double { desktop_tokens::apca(words, ground) }",
+        "fn lc(words : Int64, ground : Int64) -> Double { desktop_tokens::apca_min(words, ground) }",
         "fn ratio(a : Int64, b : Int64) -> Double { desktop_tokens::contrast(a, b) }",
         "fn level(c : Int64) -> Double { ((c >> 24) & 0xFFL).to_double() }",
         "fn share(c : Int64) -> Double { (c & 0xFFL).to_double() / 2.55 }",

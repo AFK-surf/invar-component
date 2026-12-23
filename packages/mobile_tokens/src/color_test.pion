@@ -1,7 +1,11 @@
+import "color"
+
 test "color: OKLCH round-trips sRGB, white is L 1, black L 0, a grey has no chroma" {
   for c in [0xFFFFFFFFL, 0x000000FFL, 0x0285FFFFL, 0xDC3B3BFFL, 0x34C759FFL, 0x6B6B6BFFL, 0xE3C24DFFL, 0x5B5BD6FFL] {
     let (l, ch, h) = oklch_of(c)
-    debug_assert(from_oklch(l, ch, h) == c, "round trip \{c}: \{from_oklch(l, ch, h)}")
+    let back = from_oklch(l, ch, h)
+    debug_assert((back & 0xFFFFFFFFL) == c, "round trip \{c}: \{back}")
+    debug_assert(color::is_p3(back) == (ch > 0.0), "p3 tag matches chroma")
   }
   debug_assert((oklch_of(0xFFFFFFFFL).0 - 1.0).abs() < 0.001 && oklch_of(0x000000FFL).0.abs() < 0.001, "white 1, black 0")
   debug_assert(oklch_of(0x808080FFL).1 < 0.0005, "grey: no chroma")
@@ -46,7 +50,7 @@ test "color: pressed and hovered: a dark ground towards white, a light one towar
   debug_assert((th.pressed(0x0285FF80L) & 0xFFL) == 0x80L, "alpha kept")
 }
 
-///| Reference OKLab-to-linear-sRGB conversion for bit-exact regression checks.
+///| Reference OKLab-to-linear-sRGB conversion for bit-exact sRGB fallback regression checks.
 fn color_test_ref_oklab_linear(l : Double, a : Double, b : Double) -> (Double, Double, Double) {
   let l_ = l + 0.3963377774 * a + 0.2158037573 * b
   let m_ = l - 0.1055613458 * a - 0.0638541728 * b
@@ -68,8 +72,20 @@ fn color_test_ref_in_gamut(rgb : (Double, Double, Double)) -> Bool {
 }
 
 ///|
+fn color_test_ref_byte(x : Double) -> Int64 {
+  let c = if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }
+  let g = if c <= 0.0031308 { 12.92 * c } else { 1.055 * c.pow(1.0 / 2.4) - 0.055 }
+  let n = (g * 255.0 + 0.5).to_int64()
+  if n < 0L { 0L } else if n > 255L { 255L } else { n }
+}
+
+///|
 fn color_test_ref_from_oklch(l : Double, c : Double, h : Double) -> Int64 {
   let ll = if l < 0.0 { 0.0 } else if l > 1.0 { 1.0 } else { l }
+  if c <= 0.0 || ll <= 0.0 || ll >= 1.0 {
+    let v = color_test_ref_byte(ll * ll * ll)
+    return (v << 24) | (v << 16) | (v << 8) | 0xFFL
+  }
   let rad = h * 3.141592653589793 / 180.0
   let at = fn(chroma : Double) { color_test_ref_oklab_linear(ll, chroma * rad.cos(), chroma * rad.sin()) }
   let mut rgb = at(if c < 0.0 { 0.0 } else { c })
@@ -86,64 +102,18 @@ fn color_test_ref_from_oklch(l : Double, c : Double, h : Double) -> Int64 {
     }
     rgb = at(lo)
   }
-  (color_byte(rgb.0) << 24) | (color_byte(rgb.1) << 16) | (color_byte(rgb.2) << 8) | 0xFFL
+  (color_test_ref_byte(rgb.0) << 24) | (color_test_ref_byte(rgb.1) << 16) | (color_test_ref_byte(rgb.2) << 8) | 0xFFL
 }
 
-///|
-fn color_test_ref_ensure_lc(words : Int64, ground : Int64, least : Double) -> Int64 {
-  if apca(words, ground) >= least {
-    return words
-  }
-  let (l, c, h) = oklch_of(words)
-  let alpha = words & 0xFFL
-  let paint = fn(x : Double) -> Int64 { (color_test_ref_from_oklch(x, c, h) & 0xFFFFFF00L) | alpha }
-  let darker_first = apca(0x000000FFL, ground) >= apca(0xFFFFFFFFL, ground)
-  for darker in [darker_first, !darker_first] {
-    let end = if darker { 0.0 } else { 1.0 }
-    if apca(paint(end), ground) >= least {
-      let mut near = l
-      let mut far = end
-      for _ in 0..<24 {
-        let mid = (near + far) / 2.0
-        if apca(paint(mid), ground) >= least {
-          far = mid
-        } else {
-          near = mid
-        }
-      }
-      return paint(far)
-    }
-  }
-  paint(if darker_first { 0.0 } else { 1.0 })
-}
-
-///|
-fn color_test_ref_solid_fill(fill : Int64) -> Int64 {
-  if apca(vivid_on(fill, None), fill) >= on_fill_least {
-    return fill
-  }
-  let (l, c, h) = oklch_of(fill)
-  let mut near = l
-  let mut far = 0.0
-  for _ in 0..<24 {
-    let mid = (near + far) / 2.0
-    if apca(0xFFFFFFFFL, color_test_ref_from_oklch(mid, c, h)) >= on_fill_least {
-      far = mid
-    } else {
-      near = mid
-    }
-  }
-  color_test_ref_from_oklch(far, c, h)
-}
-
-test "color: from_oklch, ensure_lc and solid_fill match reference implementation bit-for-bit" {
+test "color: from_oklch matches sRGB fallback bit-for-bit; ensure_lc and solid_fill hold dual-gamut APCA" {
   let mut checked_oklch = 0
   for l in [-0.1, 0.0, 0.08, 0.25, 0.5, 0.72, 0.9, 0.99, 1.0, 1.15] {
     for c in [-0.05, 0.0, 0.04, 0.14, 0.28, 0.42] {
       for h in [-45.0, 0.0, 28.7, 62.6, 101.03, 147.4, 213.0, 257.4, 300.0, 339.2, 360.0, 405.0] {
         let got = from_oklch(l, c, h)
         let want = color_test_ref_from_oklch(l, c, h)
-        debug_assert(got == want, "from_oklch(\{l}, \{c}, \{h}): \{got} != \{want}")
+        debug_assert((got & 0xFFFFFFFFL) == want, "from_oklch(\{l}, \{c}, \{h}): \{got & 0xFFFFFFFFL} != \{want}")
+        debug_assert(color::is_p3(got) == (c > 1.0e-5 && l > 0.0 && l < 0.999999), "from_oklch p3 tag (\{l}, \{c}, \{h})")
         checked_oklch = checked_oklch + 1
       }
     }
@@ -165,13 +135,26 @@ test "color: from_oklch, ensure_lc and solid_fill match reference implementation
     for g in grounds {
       for least in leasts {
         let got = ensure_lc(w, g, least)
-        let want = color_test_ref_ensure_lc(w, g, least)
-        debug_assert(got == want, "ensure_lc(\{w}, \{g}, \{least}): \{got} != \{want}")
+        debug_assert((got & 0xFFL) == (w & 0xFFL), "ensure_lc preserves alpha")
+        let max_end = {
+          let b = apca(0x000000FFL, g)
+          let wh = apca(0xFFFFFFFFL, g)
+          if b > wh { b } else { wh }
+        }
+        if max_end >= least {
+          debug_assert(color::apca_signed_for(got, g, false).abs() >= least - 0.01, "ensure_lc sRGB reads (\{w}, \{g}, \{least})")
+          if color::is_p3(got) || color::is_p3(g) {
+            debug_assert(color::apca_signed_for(got, g, true).abs() >= least - 0.01, "ensure_lc P3 reads (\{w}, \{g}, \{least})")
+          }
+        }
         checked_lc = checked_lc + 1
       }
     }
   }
   debug_assert(checked_lc == words_samples.length() * grounds.length() * leasts.length(), "all ensure_lc pairs checked")
+  // Upstream ensure_lc picks minimum |ΔL| direction (darker purple on mid-grey is closer than light lavender).
+  let closer = ensure_lc(0x6200EAFFL, 0x808080FFL, lc_mark)
+  debug_assert(apca(closer, 0x808080FFL) >= lc_mark && oklch_of(closer).0 < oklch_of(0x6200EAFFL).0, "minimum |ΔL| chooses closer dark solution")
 
   let fill_samples = [
     0x000000FFL, 0xFFFFFFFFL, 0x808080FFL, 0x909090FFL, 0xA0A0A0FFL,
@@ -182,7 +165,100 @@ test "color: from_oklch, ensure_lc and solid_fill match reference implementation
   ]
   for fill in fill_samples {
     let got = solid_fill(fill)
-    let want = color_test_ref_solid_fill(fill)
-    debug_assert(got == want, "solid_fill(\{fill}): \{got} != \{want}")
+    debug_assert(apca(vivid_on(got, None), got) >= on_fill_least - 0.01, "solid_fill(\{fill}) reads: \{apca(vivid_on(got, None), got)}")
+    debug_assert((got & 0xFFL) == 0xFFL, "solid_fill stays opaque")
   }
+}
+
+test "color: Display P3 tagged chromatic colours preserve sRGB8 fallback and expand wide-gamut chroma" {
+  for g in [from_oklch(0.5, 0.0, 0.0), grey(0.159), grey(0.95)] {
+    debug_assert(!color::is_p3(g), "pure grey stays untagged sRGB")
+  }
+  for g in [0xFFFFFFFFL, 0x000000FFL, 0x808080FFL] {
+    let (lg, cg, hg) = oklch_of(g)
+    let back = from_oklch(lg, cg, hg)
+    debug_assert(back == g && !color::is_p3(back), "pure grey round-trip stays untagged sRGB")
+  }
+  let p = from_oklch(0.63, 0.245, 325.0)
+  debug_assert(color::is_p3(p), "chromatic from_oklch carries Display P3 tag")
+  debug_assert((p & 0xFFFFFFFFL) == color::pack_oklch_srgb(color::Oklch::new(0.63, 0.245, 325.0)), "low 32 bits match sRGB fallback")
+  let (lp, cp, hp) = oklch_of(p)
+  debug_assert((lp - 0.63).abs() < 0.005 && (cp - 0.245).abs() < 0.005 && (hp - 325.0).abs() < 1.0, "P3 OKLCH round-trips")
+  for hue in [PaletteHue::Orange, PaletteHue::Emerald, PaletteHue::Cyan, PaletteHue::Indigo] {
+    let solid = palette(hue, PaletteStep::S9, false)
+    debug_assert(color::is_p3(solid), "palette solid carries P3 tag")
+    let (_, c_p3, _) = oklch_of(solid)
+    let (_, c_srgb, _) = oklch_of(solid & 0xFFFFFFFFL)
+    debug_assert(c_p3 > c_srgb + 0.002, "Display P3 chroma exceeds sRGB fallback for hue \{hue.index()}: \{c_p3} vs \{c_srgb}")
+  }
+}
+
+test "color: apca_min and ensure_lc hold both sRGB and Display P3 floors including boundary fills and unreachable targets" {
+  // P3 white Lc 60.22 vs sRGB white Lc 59.22: solid_fill must darken so both gamuts reach >= 60.
+  let c1 = from_oklch(0.71, 0.30, 350.0)
+  let s1 = solid_fill(c1)
+  let i1 = vivid_on(s1, None)
+  debug_assert(color::apca_signed_for(i1, s1, false).abs() >= 60.0, "c1 sRGB >= 60")
+  debug_assert(color::apca_signed_for(i1, s1, true).abs() >= 60.0, "c1 P3 >= 60")
+  // P3 white Lc 50.08 vs sRGB white Lc 48.88: on_color must pick dark ink so both gamuts reach >= 50.
+  let c2 = from_oklch(0.77, 0.25, 340.0)
+  let ink2 = on_color(c2)
+  debug_assert(ink2 != 0xFFFFFFFFL, "c2 picks dark ink when sRGB white < 50")
+  debug_assert(color::apca_signed_for(ink2, c2, false).abs() >= 50.0 && color::apca_signed_for(ink2, c2, true).abs() >= 50.0, "c2 ink reads >= 50 in both gamuts")
+  let s2 = solid_fill(c2)
+  let i2 = vivid_on(s2, None)
+  debug_assert(color::apca_signed_for(i2, s2, false).abs() >= 60.0 && color::apca_signed_for(i2, s2, true).abs() >= 60.0, "c2 solid_fill reads >= 60 in both gamuts")
+  // Dual-gamut ensure_lc with P3 foreground, P3 background, mixed inputs, and unreachable threshold (110.0).
+  let p3_fg = palette(PaletteHue::Orange, PaletteStep::S9, false)
+  let p3_bg = palette(PaletteHue::Emerald, PaletteStep::S2, true)
+  for pair in [(p3_fg, 0xFFFFFFFFL), (0x6A8FD0FFL, p3_bg), (p3_fg, p3_bg), (c1, 0x121212FFL), (c2, 0xFFFFFFFFL)] {
+    let (w, g) = pair
+    let got = ensure_lc(w, g, lc_text)
+    debug_assert(color::apca_signed_for(got, g, false).abs() >= lc_text - 0.01, "dual ensure_lc sRGB reads")
+    debug_assert(color::apca_signed_for(got, g, true).abs() >= lc_text - 0.01, "dual ensure_lc P3 reads")
+    let unreach = ensure_lc(w, g, 110.0)
+    debug_assert((unreach & 0xFFL) == (w & 0xFFL), "unreachable target keeps alpha")
+    debug_assert(color::apca_signed_for(unreach, g, false).abs() > 0.0 && color::apca_signed_for(unreach, g, true).abs() > 0.0, "unreachable target falls back to max-contrast anchor")
+  }
+}
+
+test "color: ensure_lc with through < 1.0 preserves Display P3 and holds dual-gamut floor after blending; through=1.0 matches upstream" {
+  let p3_col = palette(PaletteHue::Blue, PaletteStep::S9, false)
+  debug_assert(color::is_p3(p3_col), "P3 fixture")
+  debug_assert(ensure_lc(p3_col, 0xFFFFFFFFL, lc_text) == color::ensure_lc(p3_col, 0xFFFFFFFFL, lc_text, both_gamuts=true), "default through=1.0 matches upstream bit-for-bit")
+  for canvas in [0xFFFFFFFFL, 0x111111FFL] {
+    let best_end = apca_min(lerp_color(canvas, 0x000000FFL, press_off_alpha), canvas).max(apca_min(lerp_color(canvas, 0xFFFFFFFFL, press_off_alpha), canvas))
+    let res = ensure_lc(p3_col, canvas, lc_mark, through=press_off_alpha)
+    debug_assert(color::is_p3(res), "through < 1.0 preserves Display P3 tag")
+    let blended = lerp_color(canvas, res, press_off_alpha)
+    let want = lc_mark.min(best_end - 0.5)
+    debug_assert(color::apca_signed_for(blended, canvas, false).abs() >= want - 0.01, "blended sRGB reads")
+    debug_assert(color::apca_signed_for(blended, canvas, true).abs() >= want - 0.01, "blended P3 reads")
+    let unreach = ensure_lc(p3_col, canvas, 110.0, through=press_off_alpha)
+    debug_assert(color::is_p3(unreach), "unreachable through < 1.0 keeps P3 tag")
+    debug_assert(apca_min(lerp_color(canvas, unreach, press_off_alpha), canvas) >= best_end - 1.0, "unreachable picks best dual-gamut end")
+  }
+  // Dual-untagged sRGB counterexamples: stay untagged sRGB and satisfy both sRGB and P3 floors.
+  for pair in [(0x0D1E03FFL, 0x00CC00FFL, 60.0), (0xC800C8FFL, 0x000000FFL, 30.0)] {
+    let (w, g, floor) = pair
+    let res = ensure_lc(w, g, floor)
+    debug_assert(!color::is_p3(res), "dual-untagged ensure_lc keeps untagged sRGB")
+    debug_assert(color::apca_signed_for(res, g, false).abs() >= floor - 0.01, "dual-untagged sRGB >= floor")
+    debug_assert(color::apca_signed_for(res, g, true).abs() >= floor - 0.01, "dual-untagged P3 >= floor")
+  }
+  // Product path: vivid_on with untagged sRGB counterexample stays untagged sRGB and passes both gamuts >= 30.
+  let v_ink = vivid_on(0x000000FFL, Some(0xC800C8FFL))
+  debug_assert(!color::is_p3(v_ink), "vivid_on keeps untagged sRGB")
+  debug_assert(color::apca_signed_for(v_ink, 0x000000FFL, false).abs() >= 30.0, "vivid_on sRGB >= 30")
+  debug_assert(color::apca_signed_for(v_ink, 0x000000FFL, true).abs() >= 30.0, "vivid_on P3 >= 30")
+  // Reversed-polarity ground (P3 black + sRGB white) with through=0.9: interior balance L* satisfies both gamuts.
+  let rev_ground = color::pack_p3(color::P3a::new(0.0, 0.0, 0.0), fallback=color::Srgba::new(1.0, 1.0, 1.0))
+  let rev30 = ensure_lc(0x000000FFL, rev_ground, 30.0, through=0.9)
+  debug_assert(color::is_p3(rev30), "reversed-polarity least=30 keeps P3 tag")
+  let rev30_blend = lerp_color(rev_ground, rev30, 0.9)
+  debug_assert(color::apca_signed_for(rev30_blend, rev_ground, false).abs() >= 30.0 - 0.01, "reversed-polarity least=30 sRGB >= 30")
+  debug_assert(color::apca_signed_for(rev30_blend, rev_ground, true).abs() >= 30.0 - 0.01, "reversed-polarity least=30 P3 >= 30")
+  let rev110 = ensure_lc(0x000000FFL, rev_ground, 110.0, through=0.9)
+  debug_assert(color::is_p3(rev110), "reversed-polarity least=110 keeps P3 tag")
+  debug_assert(apca_min(lerp_color(rev_ground, rev110, 0.9), rev_ground) >= 39.0, "reversed-polarity least=110 hits interior balance >= 39")
 }

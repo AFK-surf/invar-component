@@ -41,6 +41,8 @@ pub struct ColorPickerHost {
   open : signals::Signal[Bool]
   // (hue, saturation, brightness, opacity: a grey keeps the hue it had)
   hsba : signals::Signal[(Double, Double, Double, Double)]
+  // (the colour exactly as chosen, Display P3 tag preserved)
+  exact : signals::Signal[Int64]
   // (what it is told to be called; else the words said where it is drawn)
   title : signals::Ref[Option[() -> String]]
   on_change : signals::Ref[(Int64) -> Unit]
@@ -58,6 +60,7 @@ pub fn ColorPickerHost::new() -> ColorPickerHost {
   ColorPickerHost::{
     open: signals::signal(false),
     hsba: signals::signal((0.6, 1.0, 1.0, 1.0)),
+    exact: signals::signal(mobile_tokens::color_of_hsba(0.6, 1.0, 1.0, 1.0)),
     title: ui::ref_new(None),
     on_change: ui::ref_new(fn(_c : Int64) { () }),
     closing: ui::ref_new(None),
@@ -82,6 +85,7 @@ pub fn ColorPickerHost::show(
   self.title.v = title
   self.on_change.v = on_change
   view::transition(fn() {
+    self.exact.set(color)
     self.hsba.set(color_picker_hsba_of(color, self.hsba.untracked().0))
     self.open.set(true)
     self.asked.set(self.asked.untracked() + 1)
@@ -103,8 +107,7 @@ pub fn ColorPickerHost::is_open(self : ColorPickerHost) -> Bool {
 
 ///| The colour it holds now (followed).
 pub fn ColorPickerHost::color(self : ColorPickerHost) -> Int64 {
-  let (h, s, b, a) = self.hsba.get()
-  mobile_tokens::color_of_hsba(h, s, b, a)
+  self.exact.get()
 }
 
 ///| The way of choosing shown (followed): `color_mode_grid` or `color_mode_sliders`.
@@ -126,11 +129,10 @@ pub fn ColorPickerHost::kept(self : ColorPickerHost) -> Array[Int64] {
 
 ///| Keep the colour it holds (as `+` does): first among the kept, once, `color_kept_most` at most.
 pub fn ColorPickerHost::keep(self : ColorPickerHost) -> Unit {
-  let (h, s, b, a) = self.hsba.untracked()
-  if a <= 0.0 {
+  let c = self.exact.untracked()
+  if (c & 0xFFL) <= 0L {
     return
   }
-  let c = mobile_tokens::color_of_hsba(h, s, b, a)
   let next = [c]
   for k in self.kept.untracked() {
     if !color_picker_same_rgb(k, c) && next.length() < mobile_tokens::color_kept_most {
@@ -140,20 +142,23 @@ pub fn ColorPickerHost::keep(self : ColorPickerHost) -> Unit {
   self.kept.set(next)
 }
 
-///| `c` as hue, saturation, brightness and opacity, a grey keeping `hue`.
+///| `c` as hue, saturation, brightness and opacity in its own gamut, a grey keeping `hue`.
 fn color_picker_hsba_of(c : Int64, hue : Double) -> (Double, Double, Double, Double) {
-  let (h, s, b, a) = mobile_tokens::color_hsba(c)
+  let (h, s, b, a) = mobile_tokens::color_hsba_in_gamut(c)
   if s <= 0.0 { (hue, s, b, a) } else { (h, s, b, a) }
 }
 
-///| A new hue, saturation, brightness and opacity: the colour told.
+///| A new hue, saturation, brightness and opacity: edited in the current colour's gamut and told.
 fn ColorPickerHost::put(self : ColorPickerHost, next : (Double, Double, Double, Double)) -> Unit {
   if next == self.hsba.untracked() {
     return
   }
-  self.hsba.set(next)
+  let p3 = mobile_tokens::is_p3(self.exact.untracked())
   let (h, s, b, a) = next
-  (self.on_change.v)(mobile_tokens::color_of_hsba(h, s, b, a))
+  let c = mobile_tokens::color_of_hsba_in_gamut(h, s, b, a, p3)
+  self.exact.set(c)
+  self.hsba.set(next)
+  (self.on_change.v)(c)
 }
 
 ///| A well called `label` showing `color` (followed): pressed, it opens `host` on it, `on_change` told each colour
@@ -261,9 +266,13 @@ fn color_picker_percent(v : Double) -> String {
   "\{(v * 100.0).round().to_int()}%"
 }
 
-///| Whether `a` and `b` are the same colour, their opacity aside (a level apart a channel: what a turn through hue,
-///| saturation and brightness rounds).
+///| Whether `a` and `b` are the same colour, their opacity aside. When either carries Display P3, compares the full
+///| 64-bit payload (opacity masked opaque) so distinct P3 colours with the same sRGB8 fallback are never conflated;
+///| untagged sRGB pairs keep the 1-LSB rounding tolerance across HSB round-trips.
 fn color_picker_same_rgb(a : Int64, b : Int64) -> Bool {
+  if mobile_tokens::is_p3(a) || mobile_tokens::is_p3(b) {
+    return (a | 0xFFL) == (b | 0xFFL)
+  }
   for shift in [24, 16, 8] {
     if (((a >> shift) & 0xFFL) - ((b >> shift) & 0xFFL)).abs() > 1L {
       return false
@@ -272,11 +281,20 @@ fn color_picker_same_rgb(a : Int64, b : Int64) -> Bool {
   true
 }
 
-///| `c` made the colour `host` holds: seen, whatever the opacity was (no colour turned back to a whole one).
+///| `c` made the colour `host` holds: seen, whatever the opacity was (no colour turned back to a whole one),
+///| preserving its full 64-bit Display P3 payload when present.
 fn color_picker_take(host : ColorPickerHost, c : Int64) -> Unit {
-  let (h, _, _, a) = host.hsba.untracked()
-  let (nh, ns, nb, _) = color_picker_hsba_of(c, h)
-  host.put((nh, ns, nb, if a <= 0.0 { 1.0 } else { a }))
+  let prev = host.exact.untracked()
+  let cur_a = prev & 0xFFL
+  let a = if cur_a <= 0L { 1.0 } else { cur_a.to_double() / 255.0 }
+  let next = mobile_tokens::at_alpha(c, a)
+  let (h, _, _, _) = host.hsba.untracked()
+  let (nh, ns, nb, _) = color_picker_hsba_of(next, h)
+  host.exact.set(next)
+  host.hsba.set((nh, ns, nb, a))
+  if next != prev {
+    (host.on_change.v)(next)
+  }
 }
 
 ///| Whether `host` holds `c` (seen: no colour holds none).
@@ -345,9 +363,10 @@ fn color_picker_sliders(body : view::View, host : ColorPickerHost, words : () ->
       // (a grey taken along the hue turns that hue at its full)
       host.put((p, if s <= 0.0 { 1.0 } else { s }, if s <= 0.0 && b < 0.5 { 1.0 } else { b }, if a <= 0.0 { 1.0 } else { a }))
     }, fn(v) { "\{(v * 360.0).round().to_int()}°" }, 7, fn() {
+      let p3 = mobile_tokens::is_p3(host.exact.get())
       let out : Array[Int64] = []
       for i = 0; i <= 6; i = i + 1 {
-        out.push(mobile_tokens::color_of_hsba(i.to_double() / 6.0, 1.0, 1.0, 1.0))
+        out.push(mobile_tokens::color_of_hsba_in_gamut(i.to_double() / 6.0, 1.0, 1.0, 1.0, p3))
       }
       out
     }, host)
@@ -355,15 +374,17 @@ fn color_picker_sliders(body : view::View, host : ColorPickerHost, words : () ->
       let (h, _, b, a) = host.hsba.untracked()
       host.put((h, p, b, if a <= 0.0 { 1.0 } else { a }))
     }, color_picker_percent, 2, fn() {
+      let p3 = mobile_tokens::is_p3(host.exact.get())
       let (h, _, b, _) = hsba()
-      [mobile_tokens::color_of_hsba(h, 0.0, b, 1.0), mobile_tokens::color_of_hsba(h, 1.0, b, 1.0)]
+      [mobile_tokens::color_of_hsba_in_gamut(h, 0.0, b, 1.0, p3), mobile_tokens::color_of_hsba_in_gamut(h, 1.0, b, 1.0, p3)]
     }, host)
     color_picker_slider(tracks, fn() { words().brightness }, fn() { hsba().2 }, fn(p) {
       let (h, s, _, a) = host.hsba.untracked()
       host.put((h, s, p, if a <= 0.0 { 1.0 } else { a }))
     }, color_picker_percent, 2, fn() {
+      let p3 = mobile_tokens::is_p3(host.exact.get())
       let (h, s, _, _) = hsba()
-      [mobile_tokens::color_of_hsba(h, s, 0.0, 1.0), mobile_tokens::color_of_hsba(h, s, 1.0, 1.0)]
+      [mobile_tokens::color_of_hsba_in_gamut(h, s, 0.0, 1.0, p3), mobile_tokens::color_of_hsba_in_gamut(h, s, 1.0, 1.0, p3)]
     }, host)
   })
   color_picker_figures(body, host, words)
@@ -496,8 +517,14 @@ fn color_picker_foot(card : view::View, host : ColorPickerHost, inside : () -> D
         color_picker_mark_cell(row, fn(cell) {
           let chosen = fn() { (host.color() & 0xFFL) == 0L }
           let _ = Pressable(cell, label=fn() { words().none }, on_press=fn() {
+            let cur = host.exact.untracked()
+            let next = mobile_tokens::at_alpha(cur, 0.0)
             let (h, s, b, _) = host.hsba.untracked()
-            host.put((h, s, b, 0.0))
+            host.exact.set(next)
+            host.hsba.set((h, s, b, 0.0))
+            if next != cur {
+              (host.on_change.v)(next)
+            }
           }, haptic=Haptic::Select, role=view::Role::Radio, selected=chosen, children=fn(face) {
             let way = mobile_tokens::way_on(face, chosen)
             let _ = face.center()
