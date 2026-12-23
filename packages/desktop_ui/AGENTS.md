@@ -129,7 +129,7 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   `SurfaceTone` (`Kind`, `Tinted`, `Solid`: what it holds reads on it through `ink_on`; `Wash`: a tone fading from its
   top, the one place `View::gradient` is drawn, in `a_surface.pion`), an `EdgeStyle` said on a surface, a look said by
   name (`SidebarLook`, `AvatarShape`, `SliderLook`). A new public parameter says a role, never a colour, a width, a
-  radius or a shadow; `fill_by` / `shadow_by` are for what an atom's own motion turns (a switch's track), never for an
+  radius or a shadow; `fill_by` is for what an atom's own motion turns (a switch's track), never for an
   app to dress a component with.
 - Switching colours, corners, edges, finishes, the brand and its ink, the neutral, the contrast, the material, the
   canvas tone, the corner override, the control shape, the menus, the fields, a second brand colour or a wash (a wash's

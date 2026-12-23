@@ -504,6 +504,9 @@ pub fn Button(
 
 pub fn sink_of(face : view::View, by~ : Double, still? : Bool) -> Unit {
 }
+
+pub fn dot_of(face : view::View) -> Unit {
+}
 """
     row = "| **`Button`**<br>`button.pion` | `label`, `on_press` | `kind`, `icon` | A press. |\n"
     enum = "| Enum | Variants |\n|---|---|\n| `Kind` | `Ink` (the default) · `Tone(Int)` |\n"
@@ -533,6 +536,7 @@ let _ = desktop_ui::Button(p, label=fn() { "a, b" }, on_press=fn() { go(x=1) }, 
         (good.replace(" · `Tone(Int)`", ""), "DOC_SIGNATURE"),
         (good.replace("on_press~; kind", "kind~; icon"), "DOC_SIGNATURE"),
         (good.replace("still? : Bool", "still? : Int"), "DOC_SIGNATURE"),
+        (good + "`dot_of(face; by)`\n", "DOC_SIGNATURE"),
     ]
     doc = "skills/invar-desktop/CATALOG.md"
     for text, want in cases:
@@ -546,7 +550,7 @@ let _ = desktop_ui::Button(p, label=fn() { "a, b" }, on_press=fn() { go(x=1) }, 
                     check_doc_names.faults_of(td, list(files), {doc: {"their_word"}}, write=True)
                 check_doc_names.read.cache_clear()
                 left, _ = check_doc_names.faults_of(td, list(files), {doc: {"their_word"}})
-                assert not left, f"--write left {left}"
+                assert not left and "; )" not in (Path(td) / doc).read_text(), f"--write left {left}"
 
 
 def test_real_components_gate():

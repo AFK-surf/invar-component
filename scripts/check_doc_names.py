@@ -284,7 +284,8 @@ class Docs:
         said[1] = [n for n in said[1] if not PART.search(n)]
         by_place = [n for n in said[0] if n in fn.placed]
         said[0] = [n for n in said[0] if n not in by_place]
-        new = ", ".join(by_place + [n + "~" for n in fn.must]) + "; " + ", ".join(in_order(said[1], fn.may, part) + ["…"] * part)
+        may = ", ".join(in_order(said[1], fn.may, part) + ["…"] * part)
+        new = ", ".join(by_place + [n + "~" for n in fn.must]) + ("; " + may if may else "")
         self.lists(name, [(said[0], fn.must, False), (said[1], fn.may, part)], at, at + len(inside), new)
 
     def lists(self, name, halves, at, end, new):

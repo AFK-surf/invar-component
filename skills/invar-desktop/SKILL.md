@@ -143,7 +143,7 @@ values from `desktop_tokens`; if you need a ground, use `Surface`; a press, `Pre
 `Glyph`. A value or a look the library lacks is added to the library (token first, then an atom), not drawn in a page.
 A component is styled by role, never by value: `ButtonStyle` (a `Tone` and an `Emphasis`), `SurfaceTone`, an
 `EdgeStyle` on a surface, `SidebarLook`, `ControlShape`, `AvatarShape`, `SliderLook`. The few parameters that take
-a value (`fill_by`, `shadow_by`, `ink_by`, `ring_by`) are for what an atom's own motion turns, never for an app to
+a value (`fill_by`, `ink_by`, `ring_by`) are for what an atom's own motion turns, never for an app to
 dress a component with; a new public parameter says a role.
 
 ## 6 Calling conventions
