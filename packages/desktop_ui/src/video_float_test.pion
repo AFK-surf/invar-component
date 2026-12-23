@@ -8,7 +8,7 @@ import "view"
 // A page of videos scrolled by its app, its small picture over it. The host's player is said to stand as a test says
 // (`Tester::set_player`): what is played or paused is seen in what the host was asked (`Tester::views`).
 
-///| `opened`: how often a player was made. `rows`: which rows there are, each by its video's number, a row made anew a hundred on. `media`: the last player each row held.
+///| `opened`: how often a player was made. `rows`: which rows there are, each by its video's number, a row made anew a hundred on. `media`: the last player each row held. `goes`: whether asked back the page goes to the videos at once, or not at all.
 struct VideoFloatTest {
   t : ui::Tester
   floats : VideoFloats
@@ -16,19 +16,21 @@ struct VideoFloatTest {
   rows : signals::Signal[Array[Int]]
   opened : Array[Int]
   back : Array[Int]
+  goes : signals::Ref[Bool]
   media : Map[Int, player::Media]
   host : signals::Signal[Bool]
   clear : signals::Signal[Array[(Double, Double, Double, Double)]]
 }
 
 ///| `n` videos one under another, each in a row of its own at the page's top, room to scroll them out under them. `own`:
-///| the app opens their players itself.
-fn video_float_test_scene(n~ : Int = 1, rtl~ : Bool = false, own~ : Bool = false) -> VideoFloatTest {
+///| the app opens their players itself. `poster`: each video's.
+fn video_float_test_scene(n~ : Int = 1, rtl~ : Bool = false, own~ : Bool = false, poster~ : String = "") -> VideoFloatTest {
   let floats = VideoFloats::new()
   let scroll = view::Scroll::new()
   let rows : signals::Signal[Array[Int]] = signals::signal([])
   let (opened, back) : (Array[Int], Array[Int]) = ([], [])
   let media : Map[Int, player::Media] = Map::new()
+  let goes = signals::ref_new(true)
   let host = signals::signal(true)
   let clear : signals::Signal[Array[(Double, Double, Double, Double)]] = signals::signal([])
   let t = test_support_tester(test_support_preset(), fn(p) {
@@ -45,9 +47,9 @@ fn video_float_test_scene(n~ : Int = 1, rtl~ : Bool = false, own~ : Bool = false
         }
         let m = if own { make() } else { floats.media(row, "clip \{i}", make) }
         media.set(i, m)
-        let _ = VideoPlayer(row, media=m, label=fn() { "Clip \{i}" }, float=VideoFloat::new(floats, back=fn() {
+        let _ = VideoPlayer(row, media=m, label=fn() { "Clip \{i}" }, poster=fn() { poster }, float=VideoFloat::new(floats, back=fn() {
           back.push(i)
-          scroll.put(0.0)
+          if goes.v { scroll.put(0.0) }
         }))
       })
       let _ = c.box(fn(under : view::View) -> Unit { let _ = under.height(view::Live::Is(Some(3000.0))).shrink(view::Live::Is(0.0)) })
@@ -60,7 +62,7 @@ fn video_float_test_scene(n~ : Int = 1, rtl~ : Bool = false, own~ : Bool = false
   for i in 1..=n { all.push(i) }
   rows.set(all)
   desktop_audit::walk_on(t, 10)
-  let s = VideoFloatTest::{ t, floats, scroll, rows, opened, back, media, host, clear }
+  let s = VideoFloatTest::{ t, floats, scroll, rows, opened, back, goes, media, host, clear }
   for i in all { t.set_player(video_float_test_id(s, i), natural=(1280.0, 720.0), shown=true, duration=200000.0, position=65000.0) }
   desktop_audit::walk_on(t, 10)
   s
@@ -154,6 +156,16 @@ fn video_float_test_press(s : VideoFloatTest, label : String) -> Unit {
   surfaces_support_check(at.0 >= 0.0, "no button \{label}")
   s.t.tap(at.0, at.1)
   desktop_audit::walk_on(s.t, 60)
+}
+
+///| Whether a small picture is up: not one its whole window was opened from.
+fn video_float_test_shown(s : VideoFloatTest) -> Bool {
+  for q in s.t.semantics() {
+    if q.label.starts_with("Picture in picture: ") && !q.hidden {
+      return true
+    }
+  }
+  false
 }
 
 ///| Whether the host was told to close `i`'s player.
@@ -308,6 +320,8 @@ test "video float: sent back it plays on in its place, and may float again once 
   desktop_audit::walk_on(s.t, 60)
   video_float_test_press(s, "Back to video")
   surfaces_support_check(video_float_test_at(s, "Clip 1") is Some(_) && !video_float_test_closed(s, id), "at(s, 'Clip 1') is Some(_) && !closed(s, id)")
+  // (made far from what is on the screen: that is enough)
+  s.scroll.put(400.0)
   s.rows.set([301])
   desktop_audit::walk_on(s.t, 60)
   surfaces_support_check(video_float_test_at(s, "Clip 1") is None && !video_float_test_paused(s, id), "at(s, 'Clip 1') is None && !paused(s, id)")
@@ -429,25 +443,233 @@ test "video float: taken by a button of its bars or its timeline it stays where 
   s.t.dispose()
 }
 
-test "video float: its whole window opens over the page and closes back into the small picture, its row there or not" {
-  let s = video_float_test_scene()
+///| How wide the picture of `i` is drawn, nought where it is in none of its places.
+fn video_float_test_wide(s : VideoFloatTest, i : Int) -> Double {
+  match video_player_test_hole(s.t, video_float_test_media(s, i)) {
+    Some((_, _, w, _)) => w
+    None => 0.0
+  }
+}
+
+///| The middle of the button of the small picture read out as `label`, the pointer over it.
+fn video_float_test_mid(s : VideoFloatTest, label : String) -> (Double, Double) {
+  guard video_float_test_at(s, "Clip 1") is Some((x, y, w, h)) else { abort("no small picture") }
+  s.t.move_to(x + w / 2.0, y + h / 2.0)
+  desktop_audit::walk_on(s.t, 60)
+  for q in s.t.semantics() {
+    let (bx, by, bw, bh) = q.rect
+    if q.label == label && q.role == view::Role::Button && !q.hidden && bx >= x && by >= y && by < y + h { return (bx + bw / 2.0, by + bh / 2.0) }
+  }
+  abort("no button \{label}")
+}
+
+test "video float: called back it is in its place on the next frame, the page not there yet, the small picture going as its poster or, with none, at once, and floats no more till it was seen there" {
+  for poster in ["", "harbour.jpg"] {
+    let s = video_float_test_scene(poster~)
+    let id = video_float_test_id(s, 1)
+    video_float_test_play(s, 1)
+    video_float_test_scroll(s, 400.0)
+    s.goes.v = false
+    let (x, y) = video_float_test_mid(s, "Back to video")
+    s.t.tap(x, y)
+    let _ = s.t.frames(1, ms=4.0)
+    // (its place come into sight at once: it is in it, the small picture still on its way out)
+    s.scroll.put(250.0)
+    let _ = s.t.frames(1, ms=4.0)
+    surfaces_support_check(test_support_near(video_float_test_wide(s, 1), 556.0), "the frame after: \{video_float_test_wide(s, 1)} wide")
+    surfaces_support_check((video_float_test_at(s, "Clip 1") is Some(_)) == (poster != "") && !video_float_test_shown(s), "poster \"\{poster}\": on its way out \{video_float_test_at(s, "Clip 1") is Some(_)}")
+    s.scroll.put(400.0)
+    desktop_audit::walk_on(s.t, 60)
+    video_float_test_press(s, "Back to video")
+    surfaces_support_check(video_float_test_at(s, "Clip 1") is None, "the small picture is there, its place not in sight")
+    video_float_test_scroll(s, 380.0)
+    surfaces_support_check(video_float_test_at(s, "Clip 1") is None, "it floats again on the way")
+    video_float_test_scroll(s, 250.0)
+    surfaces_support_check(test_support_near(video_float_test_wide(s, 1), 556.0), "in its place it is \{video_float_test_wide(s, 1)} wide")
+    video_float_test_scroll(s, 400.0)
+    surfaces_support_check(video_float_test_at(s, "Clip 1") is Some(_), "seen there and left, it floats")
+    surfaces_support_check(!video_float_test_paused(s, id) && !video_float_test_closed(s, id), "paused or closed")
+    s.t.dispose()
+  }
+}
+
+test "video float: its row let go of again on the way back, it floats till there is one, playing or paused, its player kept" {
+  for plays in [true, false] {
+    let s = video_float_test_scene()
+    let id = video_float_test_id(s, 1)
+    video_float_test_play(s, 1)
+    video_float_test_scroll(s, 400.0)
+    if !plays { s.t.set_player(id, playing=false, position=70000.0) }
+    s.goes.v = false
+    video_float_test_press(s, "Back to video")
+    surfaces_support_check(video_float_test_at(s, "Clip 1") is None, "plays \{plays}: it stays in the small picture")
+    s.rows.set([])
+    desktop_audit::walk_on(s.t, 60)
+    surfaces_support_check(video_float_test_at(s, "Clip 1") is Some(_), "plays \{plays}: it is nowhere")
+    s.rows.set([301])
+    desktop_audit::walk_on(s.t, 60)
+    surfaces_support_check(video_float_test_at(s, "Clip 1") is None, "plays \{plays}: it still floats, its row there")
+    video_float_test_scroll(s, 0.0)
+    surfaces_support_check(test_support_near(video_float_test_wide(s, 1), 556.0), "plays \{plays}: in its place it is \{video_float_test_wide(s, 1)} wide")
+    surfaces_support_check(!video_float_test_closed(s, id) && s.opened.length() == 1, "plays \{plays}: its player was closed")
+    s.t.dispose()
+  }
+}
+
+test "video float: opened over the whole window it is called back, the small picture goes, and closed it is in its place, the keys on what opens it there" {
+  for how in ["its button", "a press on the picture"] {
+    let s = video_float_test_scene()
+    video_float_test_play(s, 1)
+    video_float_test_scroll(s, 400.0)
+    if how == "its button" {
+      video_float_test_press(s, "Full window")
+    } else {
+      s.t.hold_mods(ui::mod_cmd)
+      s.t.tap(1072.0, 124.0)
+      s.t.hold_mods(0)
+      desktop_audit::walk_on(s.t, 60)
+    }
+    assert_eq(s.back.length(), 1)
+    surfaces_support_check(test_support_near(video_float_test_wide(s, 1), 1120.0, tol=0.51), "\{how}: \{video_float_test_wide(s, 1)} wide")
+    surfaces_support_check(!video_float_test_shown(s), "\{how}: the small picture stands under it")
+    surfaces_support_check(!test_support_draws(s.t, "Playing in picture in picture"), "\{how}: its place says that it is in a small picture")
+    s.t.tap(20.0, 700.0)
+    let mut small = false
+    for _i in 0..<120 {
+      let _ = s.t.frames(1, ms=8.0)
+      small = small || video_float_test_shown(s)
+    }
+    surfaces_support_check(!small, "\{how}: the small picture came again")
+    surfaces_support_check(test_support_near(video_float_test_wide(s, 1), 556.0), "\{how}: closed, \{video_float_test_wide(s, 1)} wide")
+    let mut at = -1.0
+    for q in s.t.semantics() {
+      if q.focused { at = if q.label == "Full window" { q.rect.0 } else { -2.0 } }
+    }
+    surfaces_support_check(at >= 0.0 && at < 600.0, "\{how}: the keys are at \{at}")
+    assert_eq(s.back.length(), 1)
+    s.t.dispose()
+  }
+}
+
+///| The keys taken to the button read out as `label` that `there` says is the one, Enter pressed on it.
+fn video_float_test_enter(s : VideoFloatTest, label : String, there : ((Double, Double, Double, Double)) -> Bool) -> Unit {
+  for _i in 0..<24 {
+    for q in s.t.semantics() {
+      if q.focused && q.label == label && there(q.rect) {
+        s.t.key(ui::key_enter)
+        desktop_audit::walk_on(s.t, 60)
+        return
+      }
+    }
+    s.t.key(ui::key_tab)
+  }
+  abort("the keys never came to \{label}")
+}
+
+test "video float: its whole window closed by a key, the keys are on what opens it in its place, their ring as it was" {
+  // (opened by the keys, closed by Escape; the window's own button closes it by Enter)
+  for row in [(true, true), (true, false), (false, true), (false, false)] {
+    let (by_keys, escape) = row
+    let s = video_float_test_scene()
+    video_float_test_play(s, 1)
+    video_float_test_scroll(s, 400.0)
+    if by_keys {
+      video_float_test_enter(s, "Full window", fn(r) { r.0 > 880.0 && r.1 >= 0.0 })
+    } else {
+      video_float_test_press(s, "Full window")
+    }
+    surfaces_support_check(test_support_near(video_float_test_wide(s, 1), 1120.0, tol=0.51), "by keys \{by_keys}, Escape \{escape}: \{video_float_test_wide(s, 1)} wide")
+    if escape {
+      s.t.key(ui::key_escape)
+      desktop_audit::walk_on(s.t, 60)
+    } else {
+      video_float_test_enter(s, "Close preview", fn(_r) { true })
+    }
+    surfaces_support_check(test_support_near(video_float_test_wide(s, 1), 556.0), "by keys \{by_keys}, Escape \{escape}: closed, \{video_float_test_wide(s, 1)} wide")
+    let mut at = "nowhere"
+    for q in s.t.semantics() {
+      if q.focused { at = "\{q.label} at \{q.rect.0 < 600.0}" }
+    }
+    assert_eq(at, "Full window at true")
+    guard s.floats.kept[0].frames[0].opener.v is Some(b) else { abort("no button") }
+    // (its ring as it was when that opened, as every overlay leaves it)
+    surfaces_support_check(b.focus_shown() == by_keys, "by keys \{by_keys}, Escape \{escape}: seen there \{b.focus_shown()}")
+    s.t.dispose()
+  }
+}
+
+test "video float: its whole window closes back into the small picture where its place is not to be seen, and it goes home once that is" {
+  for row in [true, false] {
+    let s = video_float_test_scene()
+    video_float_test_play(s, 1)
+    video_float_test_scroll(s, 400.0)
+    s.goes.v = false
+    if !row { s.rows.set([]) }
+    desktop_audit::walk_on(s.t, 60)
+    video_float_test_press(s, "Full window")
+    surfaces_support_check(test_support_near(video_float_test_wide(s, 1), 1120.0, tol=0.51), "row \{row}: \{video_float_test_wide(s, 1)} wide")
+    s.t.tap(20.0, 700.0)
+    desktop_audit::walk_on(s.t, 60)
+    surfaces_support_check(test_support_near(video_float_test_wide(s, 1), 384.0, tol=0.51), "row \{row}: closed, \{video_float_test_wide(s, 1)} wide")
+    surfaces_support_check(video_float_test_shown(s), "row \{row}: no small picture")
+    if !row { s.rows.set([301]) }
+    video_float_test_scroll(s, 0.0)
+    surfaces_support_check(!video_float_test_shown(s) && test_support_near(video_float_test_wide(s, 1), 556.0), "row \{row}: seen, \{video_float_test_wide(s, 1)} wide")
+    s.t.dispose()
+  }
+}
+
+test "video float: what plays elsewhere on the page scrolled away under a whole window waits till that is closed" {
+  let s = video_float_test_scene(n=2)
   video_float_test_play(s, 1)
   video_float_test_scroll(s, 400.0)
-  s.rows.set([])
-  desktop_audit::walk_on(s.t, 60)
-  let wide = fn() -> Double {
-    match video_player_test_hole(s.t, video_float_test_media(s, 1)) {
-      Some((_, _, w, _)) => w
-      None => 0.0
-    }
-  }
+  video_float_test_play(s, 2)
+  s.goes.v = false
   video_float_test_press(s, "Full window")
-  surfaces_support_check(test_support_near(wide(), 1120.0, tol=0.51), "test_support_near(wide(), 1120.0, tol=0.51)")
-  s.t.tap(20.0, 700.0)
-  desktop_audit::walk_on(s.t, 60)
-  surfaces_support_check(test_support_near(wide(), 384.0, tol=0.51), "test_support_near(wide(), 384.0, tol=0.51)")
-  surfaces_support_check(video_float_test_at(s, "Clip 1") is Some(_), "at(s, 'Clip 1') is Some(_)")
+  video_float_test_scroll(s, 1000.0)
+  surfaces_support_check(test_support_near(video_float_test_wide(s, 1), 1120.0, tol=0.51), "\{video_float_test_wide(s, 1)} wide")
+  surfaces_support_check(!video_float_test_paused(s, video_float_test_id(s, 1)), "paused under the reader")
   s.t.dispose()
+}
+
+test "video float: its whole window offers what the one opened from the page does" {
+  let floats = VideoFloats::new()
+  let scroll = view::Scroll::new()
+  let media = player::Media::new()
+  media.pin(player::MediaStatus::{ state: 1, duration: 200000.0, position: 65000.0, buffered: 0.0, playing: true, buffering: false, ended: false, width: 0.0, height: 0.0 })
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = p.scroll_y(scroll~, fn(c : view::View) -> Unit {
+      let _ = VideoPlayer(c, media~, label=fn() { "Clip 1" }, download=MediaDownload::new(on_press=fn() { () }), float=VideoFloat::new(floats, back=fn() { () }))
+      let _ = c.box(fn(under : view::View) -> Unit { let _ = under.height(view::Live::Is(Some(3000.0))).shrink(view::Live::Is(0.0)) })
+    }).fill()
+    let _ = VideoFloatHost(p, floats~)
+  })
+  desktop_audit::walk_on(t, 20)
+  // (what stands in the whole window's bar, 1120 wide in the middle)
+  let offered = fn() -> Array[String] {
+    let out : Array[String] = []
+    for q in t.semantics() {
+      let (x, y, w, _) = q.rect
+      if q.role == view::Role::Button && !q.hidden && y > 600.0 && y < 730.0 && x > 80.0 && w < 60.0 { out.push(q.label) }
+    }
+    out
+  }
+  let open = fn(at : (Double, Double)) {
+    t.hold_mods(ui::mod_cmd)
+    t.tap(at.0, at.1)
+    t.hold_mods(0)
+    desktop_audit::walk_on(t, 60)
+  }
+  open((200.0, 150.0))
+  let page = offered()
+  t.key(ui::key_escape)
+  desktop_audit::walk_on(t, 60)
+  scroll.put(400.0)
+  desktop_audit::walk_on(t, 60)
+  open((1072.0, 124.0))
+  surfaces_support_check(page.length() > 3, "\{page.length()} from the page")
+  assert_eq(offered(), page)
+  t.dispose()
 }
 
 test "video float: closed with the keys on its whole window's button, that opens nothing on its way out" {
@@ -514,6 +736,13 @@ test "video float: at 240 frames a second it comes, is carried, its bars come an
   let _ = desktop_audit::assert_240hz_budget(s.t, during=fn() { s.t.tap(x, y) }, label="out")
   desktop_audit::walk_on(s.t, 60)
   rests("back in its frame")
+  video_float_test_scroll(s, 400.0)
+  let (x, y) = video_float_test_mid(s, "Full window")
+  let _ = desktop_audit::assert_240hz_budget(s.t, during=fn() { s.t.tap(x, y) }, label="over the window")
+  desktop_audit::walk_on(s.t, 60)
+  let _ = desktop_audit::assert_240hz_budget(s.t, during=fn() { s.t.tap(20.0, 700.0) }, label="closed again")
+  desktop_audit::walk_on(s.t, 60)
+  rests("back in its frame from the whole window")
   s.t.dispose()
 }
 
