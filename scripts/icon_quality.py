@@ -282,6 +282,7 @@ MANY = {
     "scan-barcode": "bars", "typewriter": "keys", "calendar-days": "days", "cpu-sparkle": "pins", "bug-off": "legs", "brain-circuit": "leads",
     "neural-network": "nodes", "voice-id": "corners and bars", "select-all": "dashes", "select-half": "dashes",
     "gradient": "dots", "film-grain": "grains", "hue": "dashes",
+    **{f"border-{side}": "dots" for side in ("inner", "top", "bottom", "left", "right", "none")},
 }
 
 
@@ -442,7 +443,7 @@ def hull(cloud):
 # Solids that are signs: as large as the chevron they stand for.
 # A caret and marks of print are as large as beside a word, and the square that stops a player as heavy as the triangle that starts it.
 # What runs round for as long as something is brought up to date turns within the box, its head too.
-SMALL = {"caret-down", "caret-right", "doc-quote", "quote-open", "stop", "status-updating"}
+SMALL = {"caret-down", "caret-right", "caret-up", "caret-left", "doc-quote", "quote-open", "stop", "status-updating"}
 
 
 def stature(name, drawing):
