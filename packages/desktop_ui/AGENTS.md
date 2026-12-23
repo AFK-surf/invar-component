@@ -132,7 +132,8 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   an `h` code written before them reads as it did); one past an `h` code's canvas tones, the default scrim, density or
   body weight a 13-character `i` code (density and body weight its most significant places); one with an icon variant
   (`IconVariant`: fill, stroke, corners) past the default a 14-character `j` code (an `i` code's places, then the
-  variant); the `d`, `e`, `f` and `g` codes' tables are frozen, and an icon library past the first four counts in a
+  variant); a finish past the first four (`Finish::Tactile`) a 15-character `k` code (a `j` code's places, then the
+  finish); the `d`, `e`, `f` and `g` codes' tables are frozen, and an icon library past the first four counts in a
   block of its own above every other place, so every code ever written reads as it did) and as Pion (`to_pion`). Nothing
   else in the repository defines a preset, a code or a style table: the playground and the create page read this one.
 - `Theme::from_preset` is the one derivation (contrast kept, dark twins, presses); a theme keeps its preset

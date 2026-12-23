@@ -97,7 +97,7 @@ the axis of `STYLES.md` §2).
 | Principle | In the default look | In every look (A) / turned by the preset (B) |
 |---|---|---|
 | Content first, chrome quiet | at least 95% neutral grey; one call to action in ink (`cta`: `#0D0D0D` light, `#F5F5F5` dark); one accent (the palette's blue, `#0E87FF` / `#4EA1FF`) only for what is chosen and what has the focus | A: one main action a view, a fill never its holder's colour, light and dark twins. B: the greys and the canvas's tone (axis 1), the accent or a brand's seed (its own colour kept wherever it is a fill, a readable twin of it wherever it is words), the action in ink or in the brand (axis 2) |
-| Depth by layers, not decoration | solid surfaces, a 0.5pt hairline (`hair_w`) and a soft shadow in three lifts; in dark each floating step is lighter (18 → 28 → 38 → 41 → 44 → 50) since a shadow does not show on black | A: what floats is told from its page. B: the edge (axis 3), the finish and the material (axis 4); the levels themselves are the canvas tone's (a black shell, lifted greys, a grey desk under white panels: axis 1) |
+| Depth by layers, not decoration | solid surfaces, a 1pt hairline (`hair_w`) and a soft shadow in three lifts; in dark each floating step is lighter (18 → 28 → 38 → 41 → 44 → 50) since a shadow does not show on black | A: what floats is told from its page. B: the edge (axis 3), the finish and the material (axis 4); the levels themselves are the canvas tone's (a black shell, lifted greys, a grey desk under white panels: axis 1) |
 | Dense, legible type | Inter Variable 4.1 on eight steps, 11 to 24pt, and two micro steps (9, 10pt) a chrome role alone takes, body 13pt as a Mac's; each step its own tracking (+0.004 to −0.025 em); tabular figures where numbers line up | A: no prose under 11pt (Micro 9 / Micro 10 for a chrome role alone: a badge, a tag, a key cap, a ruler's tick), tabular figures. B: the faces and how heavy titles and a metric's figures are (axis 6); the sizes are the library's at this revision |
 | Consistent controls | one control ladder (24, 28, 32, 36, 40pt), one glyph ladder (12, 14, 16, 20, 24pt) at one stroke (1.5pt at 16), a directional glyph alone in a control optically centred half way (`optical=.Auto`, `Balanced`) | A. B: the icon set and its optical strength |
 | The pointer | an arrow over controls, a hand only over a link; hover is a quieter press (60% of it); a press is a colour; targets at least 24pt | A (a press being a colour and not a scale is the library's at this revision) |
@@ -112,9 +112,9 @@ The atomic ladders (never a number off them, in any look):
 - Corners 0, 2, 4, 6, 8, 10, 12, 16, 20 and a capsule. In the default style a control is 8, what floats over a
   control (menu, dropdown, popover) 10, a card, a dialog, a sheet 12, a panel 16. Inner = outer − inset (`concentric`).
 - Spacing 0, 2, 4, 6, 8, 10, 12, 16, 20, 24, 32, 40, 48 … 160.
-- In the default look a field is a clean solid box (white in light) with one 0.5pt hairline; with the keys in it the
+- In the default look a field is a clean solid box (white in light) with one 1pt line, as wide as an outlined button's; with the keys in it the
   same line turns a deep grey (the ink at 50%), not the accent and not a second ring; said wrong, the danger red.
-  Under another edge the line is the look's (1pt, 2pt); under none, or where the preset says filled fields, the field
+  Under a bold edge the line is the look's (2pt); under none, or where the preset says filled fields, the field
   is filled with the well's grey; where it says an accent focus, the line turns the focus colour, 1.5pt wide. In
   every look the line is drawn inside the box, so nothing moves as the keys come and go, and rest, focus and error
   are told apart.

@@ -299,7 +299,7 @@ look's).
 |---|---|---|---|---|
 | `Canvas` | `canvas` | none | none | square |
 | `Floating` | `floating` | float | in dark | capsule |
-| `Menu` | `menu` | overlay | 0.5pt, always (`#000` 8% / `#FFF` 12%) | `r_l` 24 (the look's) |
+| `Menu` | `menu` | overlay | 1pt, always (`#000` 8% / `#FFF` 12%) | `r_l` 24 (the look's) |
 | `Sheet` | `sheet` | none | in dark | 38 at its head, 47 at its foot |
 | `Well` | `well` | none | none | `r_l` 24 (the look's) |
 | `Pill` | `pill` | none | none | capsule |

@@ -242,8 +242,8 @@ further off the canvas (`contrast_fill_times`).
 | `InsetPage` | `canvas` | `Crisp` | `inset_page_r` (`r_s` 6) | the page set into a grey shell (`CanvasTone::InsetLight`) |
 
 A `Floating`, `Raised`, `Sheet` or `Dialog` surface takes the look's edge as its rim (`Theme::edge_w`, `Theme::rim`:
-a 0.5pt hairline by default) in both looks: white on white needs an edge as black on black does. A menu takes
-`Theme::menu_rim()`: under hairlines its own quiet line (0.5pt, black 8% light, white 12% dark), under any other edge
+a 1pt hairline by default) in both looks: white on white needs an edge as black on black does. A menu takes
+`Theme::menu_rim()`: under hairlines its own quiet line (1pt, black 8% light, white 12% dark), under any other edge
 the look's. A `Well` and a `Pill` are edged only where the look's edge is a `Line` or `Bold`. An `InsetPage` takes the
 look's rule as its hairline (`Theme::edge_w`, `Theme::rule`; the rim under a `Line` or `Bold` edge). The modal
 components (`Dialog`, `Sheet`, `CommandDialog`) add their own overlay shadow and scrim.
@@ -277,6 +277,11 @@ finish alone. The other finishes (`ShadowStep::finished`), light look:
 | `Flat` | none | none | none | none | as `Keycap` | none |
 | `Soft` (each 2 times as wide, 1.5 as low, 1.2 as deep) | blur 1.5, dy 1.125 | blur 2, dy 1.5 | blur 8, dy 1.5 | blur 16, dy 6 | blur 36, dy 12 | none |
 | `Hard` (no blur, the ink at 90%: `finish_hard_drop`, `finish_hard_ink_share`) | dy 2 | dy 2 | dy 3 | dy 3 | dy 4 | none |
+| `Tactile` (a hard lip in the look's soft line: `lip_raised`, `lip_depth`) | dy 2 | dy 3 | as `Keycap` | as `Keycap` | as `Keycap` | none |
+
+A `Tactile` key stands on a lip `lip_depth` (3pt) deep, a solid one's its own colour a step darker (`lip_ink`), a lined
+one's its line's, and goes `lip_press` (2pt) down into it as it is pressed, its foot staying where it stood. Its `Bold`
+edge is a soft grey, never the ink.
 
 Read a lift from the theme, by its name or its step as above, never from the table (`ShadowStep::plain`): the finish is
 in the theme. `shadow_float_room` (22pt; `shadow_float_room_up` 10pt over its top: the largest `Lg` lift of any finish in
@@ -296,7 +301,7 @@ two more under a `Keycap` or `Soft` finish (`Elevation::of_finish`; none under `
 | Layer | Token | Light | Dark | Reach |
 |---|---|---|---|---|
 | contact | `elevation_contact_*` | dy 1, blur 2, black 6% | dy 1, blur 2, black 20% | 4pt |
-| ring | `elevation_ring_*` | no blur, spread `hair_w`, black 6% | no blur, spread `hair_w`, black 40% | 0.5pt |
+| ring | `elevation_ring_*` | no blur, spread `hair_w`, black 6% | no blur, spread `hair_w`, black 40% | 1pt |
 
 A crisp lift (`SurfaceLift::Crisp`, `Elevation::crisp(dark)`) is one layer alone, CSS's `0 1px 1px` pulled in at its
 sides so no grey halo shows past them, only under its foot: a card, a key cap or an inset page set down on its
@@ -318,16 +323,16 @@ liquid glass.
 |---|---|---|
 | `hair_w` | 0.5 | one device pixel at 2x: a table's row line, a palette's rule; the default edge |
 | `rule_w` | 1 | a rule between groups, a check box's rim, a button group's seam; the `Line` edge |
-| `Theme::edge_w` | 0.5 by default | the look's edge (`EdgeStyle::width`): `None` 0, `Hairline` 0.5 (`hair_w`), `Line` 1 (`rule_w`), `Bold` 2 (`edge_bold_w`): a floating surface's rim, a raised card's, a field's line |
-| `Theme::outline_w()` | 1 by default | a control's outline (a key cap, an outlined button, a joined group): the edge, never under `btn_outline_w` (1) where there is one, none under `EdgeStyle::None` |
-| `menu_rim_w` | 0.5 | a menu's rim under hairlines (`Theme::menu_rim()`); the look's edge otherwise |
+| `Theme::edge_w` | 0.5 by default | the look's edge (`EdgeStyle::width`): `None` 0, `Hairline` 0.5 (`hair_w`), `Line` 1 (`rule_w`), `Bold` 2 (`edge_bold_w`): a floating surface's rim, a raised card's |
+| `Theme::outline_w()` | 1 by default | a control's outline (a key cap, an outlined button, a joined group, a field's line): the edge, never under `btn_outline_w` (1) where there is one, none under `EdgeStyle::None` |
+| `menu_rim_w` | 1 | a menu's rim under hairlines (`Theme::menu_rim()`); the look's edge otherwise |
 | `chip_rim_width(th)`, `mark_rim_w(th)` | 0.5 at least | a chip's rim and the rim round a swatch: the look's edge where wider, never none |
 | `focus_w` / `focus_gap` | 2 / 2 | the keyboard focus ring: 2pt wide, 2pt out, concentric, in `Theme::focus`; a gate takes any ring from `focus_w_least` 1.5 that reads Lc 30 on its canvas |
 | `focus_ring_room` | 4 | what a holder that clips leaves round a control for its ring to be whole |
 | `tabs_underline_h` | 2 | the chosen tab's underline |
 | `glyph_stroke` | 1.5 | an open-source glyph's stroke, at every size (`glyph_stroke_semibold` 1.75, `glyph_stroke_thin` 1.25); Invar's own is 1.5 at `g_16` and grows with the root of the size |
 
-`Separator` tones: `Rule` (the 1pt rule), `RuleHair`, `Hair` (the 0.5pt full-bleed line of a table), `Cut` (between a
+`Separator` tones: `Rule` (the 1pt rule), `RuleHair`, `Hair` (the 1pt full-bleed line of a table), `Cut` (between a
 well's rows). Never two lines together, never a line on a surface's own edge.
 
 The colour of an edge (`Theme::rim`, `Theme::hair`): under `Hairline` black 8.6% / white 10.2%; under `Line` the ink
@@ -338,16 +343,16 @@ A field (`a_field.pion`, every text control and field-like trigger), in the defa
 
 | State | Fill | Edge |
 |---|---|---|
-| rest | `field_fill`: white in light; the canvas with white 2.4% over it in dark (`field_fill_dark_lift`) | `hair_w` in `Theme::hair` |
-| pointer over | the same | `hair_w`, the ink at 22% (`field_hover_share`) |
-| keys in it | the same | `hair_w`, the ink at 50% light / 45% dark: a deep grey, not the accent, not a second ring |
-| invalid | the same | `hair_w` in `Theme::danger` |
+| rest | `field_fill`: white in light; the canvas with white 2.4% over it in dark (`field_fill_dark_lift`) | `field_edge_w` (1pt) in `Theme::hair` |
+| pointer over | the same | 1pt, the ink at 22% (`field_hover_share`) |
+| keys in it | the same | 1pt, the ink at 50% light / 45% dark: a deep grey, not the accent, not a second ring |
+| invalid | the same | 1pt in `Theme::danger` |
 | disabled | the whole drawn at `press_off_alpha` 0.5 | |
 
 The edge is drawn inside its box in every state and every look, so nothing grows or jumps as the keys come and go
-(`field_line_w(th)`: the look's edge, 1pt under `Line`, 2pt under `Bold`; in the default look one width through
-every state). Under `EdgeStyle::None` a field is filled with the well's grey instead (`field_fill`), clear at rest,
-its 0.5pt line coming with the pointer and the keys.
+(`field_line_w(th)`: an outlined button's line, `Theme::outline_w`: 1pt, 2pt under `Bold`; in the default look one
+width through every state). Under `EdgeStyle::None` a field is filled with the well's grey instead (`field_fill`), clear at rest,
+its 1pt line coming with the pointer and the keys.
 
 Two choices of the preset turn a field (`with_fields`, §10.2):
 
@@ -710,8 +715,8 @@ Its code is `d0s0tkr`.
 | `brand` | `None`, or `Some(0xRRGGBBFFL)` through `with_brand(seed)` | a brand's seed said over `accent`: its light and dark accents made by `brand_pair`, its own colour kept as the accent's fill (§10.3) |
 | `brand_on` | `None`, or `Some(0xRRGGBBFFL)` through `with_brand_on(ink)` | the brand's own ink on its fill (`Theme::on_accent_fill`), held to Lc 60 on it |
 | `cta` | 2: `CtaSource::Ink`, `Accent` | where the main call to action takes its colour (`Theme::cta`, `Theme::on_cta`): the ink, or the accent's fill and what reads on it |
-| `edge` | 4: `EdgeStyle::Hairline`, `None`, `Line`, `Bold` | `Theme::edge_w` 0.5 / 0 / 1 / 2 and the colour of every rim and hairline (§4) |
-| `finish` | 4: `Finish::Keycap`, `Flat`, `Soft`, `Hard` | the three lifts, the key cap's shadow and the top light (§3) |
+| `edge` | 4: `EdgeStyle::Hairline`, `None`, `Line`, `Bold` | `Theme::edge_w` 1 / 0 / 1 / 2 and the colour of every rim and hairline (§4) |
+| `finish` | 5: `Finish::Keycap`, `Flat`, `Soft`, `Hard`, `Tactile` | the three lifts, the key cap's shadow and the top light (§3) |
 | `feel` | 3: `MotionFeel::Restrained`, `Instant`, `Lively` | how every way travels (`MOTION.md` §3) |
 | `contrast` | 2: `Contrast::Standard`, `High` | the floors of §2.4 |
 | `canvas_tone` | 7: `CanvasTone::Standard`, `OledBlack`, `ElevatedDark`, `RecessedLight`, `Branded`, `TintedLight`, `InsetLight` | how bright the canvas is and how the panels and floating steps stand over it (§10.3); a dark tone draws only a dark look, a light one only a light look, `Branded` is dark in both |
@@ -802,6 +807,8 @@ suite, not the look: light or dark is the person's.
   an `i` code written before those two were counted, `i04z8ofi80tke`, reads as it did; its colours as a `g` code's).
 - Past the default `icon_variant`, a `j` code (14 characters: the `i` code's places, then the variant, the most
   significant, its colours as a `g` code's): `j1hxrz7l7k0tkc` is the default with Invar's icons cut square.
+- A finish past the first four (`finishes_e`, frozen: `Tactile`) is said in a `k` code (15 characters: the `j` code's
+  places, then the later finish, the most significant, its colours as a `g` code's).
 - The icon set counts in every one of them: the four open-source sets in the place they always had, Invar's in a block
   above every other place, so a code written before it reads as the set it said (`d000tkb` is the default with `Lucide`).
 - Every code ever written reads as it did: a `d` code reads every later choice at its default, an `e` code every

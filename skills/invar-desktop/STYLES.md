@@ -163,8 +163,8 @@ said together with it: a canvas tone (§2.1) and, where a product's menus are da
 
 | `EdgeStyle` | Width | Colour | What changes with it |
 |---|---|---|---|
-| `Hairline` (default) | 0.5pt | black 8.6% / white 10.2% | a floating surface, a raised card and a field are edged; a well and a pill are not |
-| `None` | 0 | clear | nothing is edged; a field is filled with the well's grey instead, its line coming back at 0.5pt under the pointer and the keys; a key cap loses its outline; a chip keeps its rim (it is drawn by its rim alone) |
+| `Hairline` (default) | 1pt | black 8.6% / white 10.2% | a floating surface and a raised card are edged (a field and an outlined button too); a well and a pill are not |
+| `None` | 0 | clear | nothing is edged; a field is filled with the well's grey instead, its line coming back at 1pt under the pointer and the keys; a key cap loses its outline; a chip keeps its rim (it is drawn by its rim alone) |
 | `Line` | 1pt | the ink at 14% | everything above, and a well and a pill take the line too; a menu takes the look's rim |
 | `Bold` | 2pt | the ink | a frame round every surface, control and field; an outlined button's edge is 2pt |
 
@@ -194,6 +194,7 @@ draw filled fields do. `EdgeStyle::None` fills fields whatever `field_style` say
 | `Flat` | none | none | as `Keycap` (a dialog must stand apart) | none |
 | `Soft` | blur 1.5, down 1.1, black 6% | blur 16, down 6, black 7.5% | blur 36, down 12, black 12% | none |
 | `Hard` | no blur, down 2, the ink at 90% | no blur, down 3 | no blur, down 4 | none |
+| `Tactile` | no blur, down 2 (a key 3), a soft grey or the key's own colour a step darker; a key goes down into it as it is pressed | as `Keycap` | as `Keycap` | none |
 
 (Light look; in dark each is deeper, `TOKENS.md` §3.) A surface with neither an edge nor a lift would be lost on its
 page, so `EdgeStyle::None` with `Finish::Flat` is drawn `Soft` (`normalized`): say `Soft` yourself when that is what

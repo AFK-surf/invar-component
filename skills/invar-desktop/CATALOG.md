@@ -726,7 +726,7 @@ written leading-dot: `kind={.Outline}`.
 | `desktop_tokens::AvatarShape` | `Circle` · `Rounded` |
 | `desktop_tokens::SliderLook` | `Standard` · `Scrubber` |
 | `desktop_tokens::EdgeStyle` | `None` · `Hairline` · `Line` · `Bold` |
-| `desktop_tokens::Finish` | `Flat` · `Keycap` · `Soft` · `Hard` |
+| `desktop_tokens::Finish` | `Flat` · `Keycap` · `Soft` · `Hard` · `Tactile` |
 | `desktop_tokens::NeutralChroma` | `Whisper` · `Soft` · `Paper` |
 | `desktop_tokens::CtaSource` | `Ink` · `Accent` |
 | `desktop_tokens::MotionFeel` | `Instant` · `Restrained` · `Lively` |
