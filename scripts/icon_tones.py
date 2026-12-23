@@ -1,16 +1,17 @@
 """What lies in the paler ink when an icon is toned, and in how few letters that is written down.
 
 A toned icon is its outline over its own body. What is body is not said again by hand, the solid drawing says it (`body`):
-its ink and that of the lines on it are one mass, and the body is the mass as far as the middle of the lines round it. So
-where an outline stops short, for a badge or a hand's fingers, the body stops with the ends of its lines. A white the lines
-close in is all body or none of it is. A drawing that knows better gives its `body` itself, or none
-(`gen_invar_icons.drawing`).
+its ink and that of the lines on it are one mass, and what is seen of it between the lines is body. It goes on under them as
+far as their middle. Where an outline stops short, for a badge or a hand's fingers, the body has the edge the solid has
+there, and it stops where the lines do. A white the lines close in is all body or none of it is. A drawing that knows better
+gives its `body` itself, or none (`gen_invar_icons.drawing`).
 
 Most often it is what some of the lines go round, less what others do, and then a digit for each line says it (`tones`).
-Otherwise it is written as a bed: closed ways round, whose edge is under the lines wherever there are any.
+Otherwise it is written as a bed: closed ways round, along a line of the outline from end to end where there is one, and
+else by points that are under the lines wherever there are any.
 
 It takes shapely to see this, and the set is generated without it. So what is found is kept in scripts/icon_tones.txt, with
-a mark of the drawings it was found in: the digits, or the points of the bed in 64ths of a unit. Run after any drawing has
+a mark of the drawings it was found in: the digits, or for every way its part (and its line) and its points in 64ths. Run after any drawing has
 changed (`gen_invar_icons.py` does):
 
     python3 scripts/icon_tones.py
@@ -30,40 +31,48 @@ FILLED = .57     # so much of a white has to be ink in the solid, or it is a win
 SEAM = .3       # half of what is too slim to part two masses
 MARK = 12       # a hole no larger, with a mark of the outline in it, is only the room of that mark
 ROOM = .9       # half of the widest seam that parts one thing into plates
-SLIM = .8       # half of what is slim for a body, from middle to middle of the lines beside it
+SLIM = .3       # half of what is slim for a body, between the lines beside it
 BESIDE = .6     # so much of the way round what is slim has to be beside a line
-BOW = .9        # an edge with no line on it that lies no farther from the straight way goes straight
-ROUND = 2.      # but where ink that stands apart from the body is as near as this all along: it goes round a badge
+THIN = .75      # half of what is thin for a body beside a larger one
+HELD = .65      # and so much of the way round that has to be beside a line, or it is where the solid is fuller than its lines
+LOOSE = .3      # so much of it for a body that stands alone, unless it is as large as LARGE
+LARGE = 10
+MOUTH = 1.2     # half of the widest dent that is only the mouth of a seam
+BOW = .35       # an edge with no line on it that lies no farther from the straight way goes straight
+ROUND = 2.      # but where ink that stands apart from the body is as near as this: it goes round a badge
+TONGUE = 3.7    # a body goes no farther past the end of the line at its edge than this, and what does is left out
 OFF = .5        # what the lines may show otherwise than the body is, in square units
 SLACK = .15     # half of what is too slim to be drawn in the edge of a bed
-PAST = .12      # a bed goes a little past the middle of its lines: where a corner is cut and not rounded its line lies farther out
-HIDDEN = .14    # and that far to either side of there it is under the line, whatever pen and corner it has
+PAST = .2       # a bed goes a little past the middle of its lines: where a corner is cut and not rounded its line lies farther out
+HIDDEN = .12    # and that far to either side of there it is under the line, whatever pen and corner it has
 SEEN = .06      # what an edge that is seen may be off, where MOST points are enough for it
 MOST = 64
 # Lines that cut a drawing or stand apart from it: a strike, a badge's room.
 CUTS = "XZJ"
+# Open lines a body can go along.
+LED = "ALSUTEY"
+
+
+def middle(op, side, pts):
+    """The middle of a line's ink, from its one end to the other."""
+    half = PEN/2
+    if op in "CHBV":
+        return wall(op, side, pts, PEN)
+    if op == "M":
+        return arcs(op, pts, half, True)
+    if op == "A":
+        return rounded(pts, False, max(half, RATIO*side), half, getattr(side, "crown", 1.))
+    if op in "EY":
+        return arcs(op, pts, half, False)
+    if op in "UTQF":
+        return curve(pts)
+    return list(pts) if op in "LSG" else []
 
 
 def loop(op, side, pts):
     """The middle of a line's ink as a closed way round, or nothing where it encloses nothing."""
     from shapely import Polygon
-    half = PEN/2
-    if op in "CH":
-        line = wall(op, side, pts, PEN)
-    elif op in "BV":
-        line = wall(op, side, pts, PEN)
-    elif op == "M":
-        line = arcs(op, pts, half, True)
-    elif op == "A":
-        line = rounded(pts, False, max(half, RATIO*side), half, getattr(side, "crown", 1.))
-    elif op in "EY":
-        line = arcs(op, pts, half, False)
-    elif op in "UTQF":
-        line = curve(pts)
-    elif op in "LSG" and len(pts) > 2:
-        line = list(pts)
-    else:
-        return None
+    line = middle(op, side, pts)
     return Polygon(line) if len(line) > 2 else None
 
 
@@ -155,27 +164,100 @@ def body(drawing):
     mass = whole(drawn(dict(drawing, solid=[r for r in drawing["solid"] if not carved(r)]), solid=True), ink)
     # (a white is as far as what stands in it: the hole of a nut is a white of its own)
     lines = pieces(ink)
-    whites = [p for at, line in enumerate(lines) for ring in line.interiors
-              for p in pieces(Polygon(ring).difference(unary_union([Polygon(q.exterior) for i, q in enumerate(lines) if i != at])))]
+    whites = [p for at, line in enumerate(lines) for ring in map(Polygon, line.interiors)
+              for p in pieces(ring.difference(unary_union([Polygon(q.exterior) for i, q in enumerate(lines) if i != at and ring.contains(q)])))]
     shut = [w for w in whites if mass.intersection(w).area >= FILLED*w.area]
-    holes = unary_union(whites).buffer(PEN/2-PAST)
-    mass = mass.union(holes).buffer(SEAM).buffer(-SEAM-PEN/2+PAST).difference(holes)
-    broad = mass.buffer(-SLIM).buffer(SLIM)
+    holes = unary_union(whites)
+    # A hole with no line round it is where plates meet.
+    mass = mass.union(holes).buffer(SEAM).buffer(-SEAM)
+    mass = unary_union([mass, *(h for p in pieces(mass) for h in map(Polygon, p.interiors) if holes.intersection(h).area < SEAM*h.area)])
+    seen = mass.difference(ink).difference(holes)
+    broad = seen.buffer(-SLIM).buffer(SLIM+.02).intersection(seen)
     # (what is slim is body between two lines, and none where it stands out into the air)
     near = ink.union(broad).buffer(.06)
-    slips = [p for p in pieces(mass.difference(broad).difference(ink).buffer(-SLACK).buffer(SLACK)) if p.exterior.intersection(near).length > BESIDE*p.length]
-    mass = unary_union([broad, *(p.buffer(PEN/2).intersection(mass) for p in slips)]).buffer(SLIM).buffer(-SLIM).difference(holes)
-    mass = unary_union([levelled(p, ink) for p in pieces(mass) if p.difference(ink).area > SPECK])
-    return unary_union([mass, *(w.buffer(PEN/2+PAST) for w in shut)])
+    slips = [p for p in pieces(seen.difference(broad).buffer(-SLACK).buffer(SLACK)) if p.exterior.intersection(near).length > BESIDE*p.length]
+    seen = unary_union([edged(p, drawing, ink) for p in inside(pieces(unary_union([broad, *slips])), shut, ink)])
+    under = seen.buffer(PEN/2+PAST).intersection(ink).difference(holes)
+    return unary_union([seen, under, *(w.buffer(PEN/2+PAST) for w in shut)]).buffer(.02).buffer(-.02)
+
+
+def inside(areas, shut, ink):
+    """Those that are body, and not where the solid is a little fuller than the lines: thin, held by a line on one side, and
+    parted by it from a larger body."""
+    lines = pieces(ink)
+    by = lambda p: {i for i, q in enumerate(lines) if q.distance(p) < .1}
+    rows = [(p, by(p)) for p in areas if p.area > SPECK]
+    all_ = rows+[(w, by(w)) for w in shut]
+    out = []
+    for p, at in rows:
+        held = p.exterior.intersection(ink.buffer(.06)).length/p.exterior.length
+        thin = p.buffer(-THIN).buffer(THIN).area < .4*p.area
+        if (held > LOOSE or p.area > LARGE) and not (thin and held < HELD and any(q is not p and q.area > p.area and at & to for q, to in all_)):
+            out.append(p)
+    return out
+
+
+def edged(area, drawing, ink):
+    """A body with its edge put right where no line is on it: no mouths of seams, no tongues past the ends of the lines."""
+    from shapely.ops import unary_union
+    air = unary_union([q.buffer(q.distance(area)-.01) for q in pieces(ink) if .1 < q.distance(area) < 2*MOUTH])
+    dents = unary_union([area, ink]).buffer(MOUTH).buffer(-MOUTH).difference(unary_union([area, air, ink]))
+    area = unary_union([area, *(p.buffer(.02) for p in pieces(dents) if p.intersection(area.buffer(.05)).area > .025*p.length)]).difference(ink)
+    area = area.buffer(-SLACK).buffer(SLACK)
+    for tip, on in tips(drawing, ink):
+        area = ended(area, tip, on)
+    return unary_union([levelled(p, ink) for p in pieces(area) if p.area > SPECK])
+
+
+def tips(drawing, ink):
+    """The ends of the lines that stop in the air, each with the way it goes there."""
+    from shapely import Point
+    out = []
+    for op, _, side, pts in drawing["parts"]:
+        line = middle(op, side, pts) if op in "AEYUTQLSG" else []
+        if not line or dist(line[0], line[-1]) < 1e-6:
+            continue
+        for (x, y), rest in ((line[-1], line[-2::-1]), (line[0], line[1:])):
+            jx, jy = next((q for q in rest if dist(q, (x, y)) > .3), rest[-1])
+            far = max(dist((x, y), (jx, jy)), 1e-6)
+            u, v = (x-jx)/far, (y-jy)/far
+            if ink.distance(Point(x+u*(PEN/2+.2), y+v*(PEN/2+.2))) > .15:
+                out.append(((x+u*PEN/2, y+v*PEN/2), (u, v)))
+    return out
+
+
+def ended(area, tip, on):
+    """An area that does not go on where the line at its edge has ended. (A mark within it has it on both sides.)"""
+    from shapely import Point, Polygon
+    (x, y), (u, v) = tip, on
+    if area.distance(Point(tip)) > PEN/2+.05 or all(area.contains(Point(x-u*PEN-v*s, y-v*PEN+u*s)) for s in (PEN/2+.25, -PEN/2-.25)):
+        return area
+    a, b = (x-v*30, y+u*30), (x+v*30, y-u*30)
+    for tongue in pieces(area.intersection(Polygon([a, b, (b[0]+u*30, b[1]+v*30), (a[0]+u*30, a[1]+v*30)]))):
+        if tongue.distance(Point(tip)) < PEN/2+.1 and tongue.area < .3*area.area and max(dist(tip, p) for p in tongue.exterior.coords) < TONGUE:
+            area = area.difference(tongue.buffer(.001))
+    return area
+
+
+def struck(area, drawing):
+    """The body of a drawing that a bar strikes through: on either side of the bar it ends where the lines there do."""
+    from shapely import LineString
+    from shapely.ops import unary_union
+    bare = uncut(drawing)
+    bar = unary_union([LineString(pts).buffer(PEN/2) for op, _, _, pts in drawing["parts"] if op == "X"])
+    sides = pieces(area.difference(bar))
+    for tip, on in tips(bare, drawn(bare)):
+        sides = [ended(p, tip, on) for p in sides]
+    return unary_union([*sides, area.intersection(bar)])
 
 
 def levelled(piece, ink):
-    """An area whose edge goes straight from line to line where it has none on it."""
+    """An area whose edge goes straight from line to line where it has none on it, if it all but does."""
     from shapely import LineString, Point, Polygon
     from shapely.ops import unary_union
     apart = unary_union([p for p in pieces(ink) if p.distance(piece) > .1])
     line = list(piece.exterior.segmentize(.1).coords)[:-1]
-    free = [ink.distance(Point(p)) > .06 for p in line]
+    free = [ink.distance(Point(p)) > .03 for p in line]
     start = next((i for i in range(len(line)) if free[i-1] and not free[i]), None)
     if start is None:
         return piece
@@ -185,15 +267,13 @@ def levelled(piece, ink):
         j = i
         while j < len(line) and free[j]:
             j += 1
-        if j-i > 2:
-            edge, way = line[i:j], LineString([line[i-1], line[j%len(line)]])
-            beside = not apart.is_empty and all(apart.distance(Point(p)) < ROUND for p in edge)
-            if beside or way.length < .3 or max(way.distance(Point(p)) for p in edge) > BOW:
-                out += edge
-            i = j
-        else:
-            out += line[i:max(j, i+1)]
-            i = max(j, i+1)
+        edge, way = line[i:j], LineString([line[i-1], line[j%len(line)]])
+        beside = edge and not apart.is_empty and min(apart.distance(Point(p)) for p in edge) < ROUND
+        if beside or edge and max(way.distance(Point(p)) for p in edge) > BOW:
+            out += edge
+        if j == i:
+            out.append(line[i])
+        i = max(j, i+1)
     return Polygon(out, piece.interiors).buffer(0) if len(out) > 2 else piece
 
 
@@ -206,15 +286,52 @@ def shown(drawing, lines):
 
 
 def bed(area, drawing):
-    """An area as (part, points) of closed ways round, each with the part that is there in the solid."""
+    """An area as (part, line, points) of closed ways round, each with the part that is there in the solid. Where one line of
+    the outline is on its edge from end to end the way goes along that line, whatever corners it has in a look, and the points
+    are only the rest, from the end of the line to its start. Else `line` is nothing, and they are all of it."""
     from shapely.ops import unary_union
-    ink = drawn(drawing)
-    look = drawing["solid"] or drawing["parts"]
-    masses = {part: drawn(dict(drawing, parts=[r for r in look if r[1] == part], solid=()), solid=True) for part in sorted({r[1] for r in look})}
+    bare = uncut(drawing)
+    ink = drawn(bare)
+    look = bare["solid"] or bare["parts"]
+    masses = {part: drawn(dict(bare, parts=[r for r in look if r[1] == part], solid=()), solid=True) for part in sorted({r[1] for r in look})}
     owned = {}
     for piece in pieces(area):
         owned.setdefault(max(masses, key=lambda part: masses[part].intersection(piece).area), []).append(piece)
-    return [(part, slit(way, ink)) for part, areas in owned.items() for way in pieces(plain(unary_union(areas), ink)) if way.area > SPECK]
+    ways = [(part, way) for part, areas in owned.items() for way in pieces(plain(unary_union(areas), ink)) if way.area > SPECK]
+    return [(part, *(led(way, drawing, part, ink) or (None, slit(way, ink)))) for part, way in ways]
+
+
+def led(way, drawing, part, ink):
+    """The line that is on the edge of an area from end to end, and the rest of the way round it."""
+    from shapely import LineString, Point, Polygon
+    if way.interiors:
+        return None
+    best = None
+    for i, (op, own, side, pts) in enumerate(drawing["parts"]):
+        line = middle(op, side, pts) if op in LED and own == part and own not in (drawing.get("hidden") or ()) else []
+        if len(line) > 2 and dist(line[0], line[-1]) > 1 and (best is None or LineString(line).length > LineString(best[1]).length):
+            if LineString(line).intersection(way.exterior.buffer(.3)).length > .93*LineString(line).length:
+                best = i, line
+    if best is None:
+        return None
+    i, line = best
+    ring = list(way.exterior.segmentize(.1).coords)[:-1]
+    start, end = (min(range(len(ring)), key=lambda k: dist(ring[k], tip)) for tip in (line[0], line[-1]))
+    turned = ring[end:]+ring[:end]
+    k = (start-end) % len(ring)
+    runs = turned[:k+1], [turned[0], *turned[:k-1:-1]] if k else [turned[0]]
+    rest = max(runs, key=lambda run: sum(LineString(line).distance(Point(p)) for p in run))
+    # (what is under the ends of the line needs no points of its own)
+    out = [k for k, p in enumerate(rest) if min(dist(p, line[0]), dist(p, line[-1])) > PEN/2-.04]
+    rest = rest[out[0]:out[-1]+1] if out else []
+    if len(rest) < 2:
+        return None
+    rest = [(round(x*64)/64, round(y*64)/64) for x, y in spared(rest, way, ink, SEEN)]
+    rest = [p for j, p in enumerate(rest) if not j or p != rest[j-1]]
+    told = Polygon([*line, *rest])
+    if len(rest) < 2 or not told.is_valid or told.symmetric_difference(way).difference(ink).buffer(-SEEN).buffer(SEEN).area > SPECK:
+        return None
+    return i, rest
 
 
 def plain(area, ink):
@@ -223,6 +340,19 @@ def plain(area, ink):
     from shapely.ops import unary_union
     shut = [Polygon(p.exterior, [r for r in p.interiors if Polygon(r).difference(ink).area > SPECK]) for p in pieces(area)]
     return unary_union(shut).buffer(-SLACK).buffer(2*SLACK).buffer(-SLACK)
+
+
+def spared(run, area, ink, seen):
+    """A part of the edge of an area in as few points as it needs."""
+    from shapely import Point
+    deep = area.boundary.buffer(HIDDEN).intersection(ink.buffer(-HIDDEN))
+    hidden = [deep.contains(Point(p)) for p in run]
+    out, at = [run[0]], 0
+    for i in range(1, len(run)):
+        if i == len(run)-1 or hidden[i] != hidden[at]:
+            out += (across(run[at:i+1], deep) if hidden[at] else thinned(run[at:i+1], seen))[1:]
+            at = i
+    return out
 
 
 def slit(area, ink, seen=SEEN):
@@ -234,13 +364,7 @@ def slit(area, ink, seen=SEEN):
         ring = list(ring.segmentize(.25).coords)[:-1]
         hidden = [deep.contains(Point(p)) for p in ring]
         turn = next((i for i in range(len(ring)) if hidden[i] != hidden[i-1]), 0)
-        ring, hidden = ring[turn:]+ring[:turn+1], hidden[turn:]+hidden[:turn+1]
-        out, at = [ring[0]], 0
-        for i in range(1, len(ring)):
-            if i == len(ring)-1 or hidden[i] != hidden[at]:
-                out += (across(ring[at:i+1], deep) if hidden[at] else thinned(ring[at:i+1], seen))[1:]
-                at = i
-        return out
+        return spared(ring[turn:]+ring[:turn+1], area, ink, seen)
     way = spare(area.exterior)
     for hole in area.interiors:
         ring = spare(hole)
@@ -291,7 +415,8 @@ def kept(drawings):
     for name, g in drawings.items():
         lines, *ways = said.get(name, "").split("|")
         out[name] = ([int(tone) for tone in lines.strip()] or [PLAIN]*len(g["parts"]),
-                     [(int(part), [tuple(int(v)/64 for v in p.split(",")) for p in way]) for part, *way in map(str.split, ways)])
+                     [(int(at.split(":")[0]), int(at.split(":")[1]) if ":" in at else None, [tuple(int(v)/64 for v in p.split(",")) for p in way])
+                      for at, *way in map(str.split, ways)])
     return out
 
 
@@ -312,12 +437,14 @@ def find(drawing, whole=None):
     ink = drawn(bare)
     if whole and ink.difference(drawn(whole).buffer(.1)).area < 1:
         area = body(whole) if whole["body"] is None else drawn(dict(whole, parts=whole["body"], solid=()), solid=True)
+        area = struck(area, drawing)
     else:
         area = body(bare)
     lines = tones(drawing)
     if shown(drawing, lines).symmetric_difference(area).difference(ink).buffer(-.1).buffer(.1).area <= OFF:
         return "".join(map(str, lines)) if any(lines) else ""
-    return "".join(f"| {part} "+" ".join(f"{round(x*64)},{round(y*64)}" for x, y in way) for part, way in bed(area, bare))
+    return "".join(f"| {part}{'' if line is None else f':{line}'} "+" ".join(f"{round(x*64)},{round(y*64)}" for x, y in way)
+                   for part, line, way in bed(area, drawing))
 
 
 if __name__ == "__main__":

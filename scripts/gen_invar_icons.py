@@ -239,7 +239,9 @@ KINDS = dict(B=("Poly","shell"), L=("Poly","axis"), A=("Poly","rim"),
              M=("Arc","shell"), X=("Cut","strike"), Z=("Cut","axis"), J=("Cut","break"),
              # Open cubic centreline. Only the filled silhouette spans its ends.
              F=("Cubic","open-outline-closed-fill"),
-             I=("Poly","inset-mark"), O=("Circle","inset-dot"))
+             I=("Poly","inset-mark"), O=("Circle","inset-dot"),
+             # The rest of the way round a body, from the end of the line before it to its start (`icon_tones.bed`).
+             N=("Poly","rail"))
 
 
 class Side(float):
@@ -427,8 +429,9 @@ def record(name, g, tones, bed=(), off=None):
     grouped=grouped and (g['dark'] or any(k in 'BCMVHF' for k,_,_,_ in g['parts']) or any(k in 'BCMVHFP' for k,_,_,_ in g['solid']))
     batch=not struck and dotted_frame(g['parts'])
     flags=int(family=='square')+2*grouped+4*clipped+8*axes+16*struck+32*batch+64*g['dark']
-    under=g['body'] or [('P',part,0,[way[0],*(q for a,b in zip(way,way[1:]+way[:1]) for q in line(a,b)[1:])]) for part,way in bed]
-    blob=one(count)+one(len(g['parts'])+len(g['solid'])+len(under))+one(flags)+coord(g['dx'])
+    under=g['body'] or [('P',part,0,[way[0],*(q for a,b in zip(way,way[1:]+way[:1]) for q in line(a,b)[1:])]) for part,at,way in bed if at is None]
+    led={at: ('N',part,0,way) for part,at,way in bed if at is not None}
+    blob=one(count)+one(len(g['parts'])+len(g['solid'])+len(under)+len(led))+one(flags)+coord(g['dx'])
     span=FIT.get(family,14)
     blob+=coord(span/2)+one(sum(1<<part for part in loose(g) if part < 6))
     pivots=g['pivots'] or [(8,8)]*count
@@ -442,8 +445,13 @@ def record(name, g, tones, bed=(), off=None):
     bends=[*(corners(looks[2],soft=soft) if g['body'] else [[]]*len(under)),*corners(*looks[:2],soft=soft)]
     alone={when: lines_alone(runs) for runs,when in ((g['parts'],bool(g['solid'])),(g['solid'],2))}
     inks=[*[icon_tones.BODY]*len(under),*tones,*[icon_tones.PLAIN]*len(g['solid'])]
-    for (siblings,when,(kind,part,side,pts)),bent,ink in zip(rows,bends,inks):
-        if alone[when]:    # every line of such a sign keeps to the box by one rule, wherever it lies
+    drawn=[(*row,bent,ink) for row,bent,ink in zip(rows,bends,inks)]
+    for at in sorted(led,reverse=True):    # (a body that goes along a line is told right after it)
+        i=len(under)+at
+        drawn[i]=(*drawn[i][:4],icon_tones.BODY)
+        drawn.insert(i+1,(under,2,led[at],[],icon_tones.BODY))
+    for siblings,when,(kind,part,side,pts),bent,ink in drawn:
+        if alone[when] and kind!='N':    # every line of such a sign keeps to the box by one rule, wherever it lies
             kind={'S':'L','U':'T'}.get(kind,kind)
         primitive,role=KINDS[kind]
         internal=interior_run((kind,part,side,pts),siblings)
