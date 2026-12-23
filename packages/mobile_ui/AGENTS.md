@@ -141,7 +141,10 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
   said; a part that draws its own look says `focus_ring_on`. None for a finger. What a finger cannot see (a tray closed,
   a page not chosen) takes no focus, said by its holder's `View::presses`, never by `disabled`: a control turned off with
   the keys on it keeps them, read out as off, till they go on from there (`pressable_takes`; what `headless` makes
-  through `PressableKeeps`).
+  through `PressableKeeps`). What a caller puts in a control or a row is off with it: a slot says so once, before it is
+  filled (`pressable_holds`), and a control asks what holds it (`pressable_off_in`), so it is inert, read out off and
+  keeps the keys, drawn off once. What is public and takes `disabled` has a row in `turned_off_test.pion`, or its reason
+  in `TURNED_OFF_NO_ROW` (`scripts/check_mobile_arch.py`: `TURNED_OFF_ROW`).
 - A raised thing in a row that scrolls across has room above and below for its shadow (`mobile_audit`: `shadow:`); an
   overlay takes presses only while it is not closing (`base_overlay_modal`'s `active`).
 

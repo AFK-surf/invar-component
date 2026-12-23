@@ -25,6 +25,9 @@ Enforces zero-tolerance rules (no baseline waiver file):
      `pointed()`, true too for what is scrolled under a pointer that stays still (`POINTER_STILL`).
   9. Focus: what is modal says where the focus goes as it opens: `base_overlay_modal`, or a `.modal(` of its own with a
      `base_overlay_focus` in the same file for each (`MODAL_FOCUS`).
+  11. Turned off: what is public and can be turned off (`disabled`, or an `x_disabled`, followed or not) has a row in
+     `turned_off_test.pion`, which holds each to telling nothing, keeping the keys and being read out off
+     (`TURNED_OFF_ROW`), or its reason in `TURNED_OFF_NO_ROW`.
   10. Words: what is shown or said is given `() -> String`, data `() -> Array[T]`, and what a component says of its own is
      in `words.pion` in every language (`check_words.py`, held on the desktop alike, each library with its own list of
      what follows nothing: `WORDS_FOLLOW`, `ARRAYS_FOLLOW`, `WORDS_NONE_ONCE`, `WORDS_TABLE`).
@@ -798,8 +801,61 @@ def check_radius_static(root):
     return faults
 
 
+# What can be turned off and has no row in `turned_off_test.pion`: why not.
+TURNED_OFF_NO_ROW = {
+    "slider_hand": "a finger's hand on a track another control made: held through Slider, RangeSlider and the colour tracks",
+    "Tooltip": "turns off the tip alone, never what it stands on: held in tooltip_test.pion",
+}
+TURNED_OFF_PARAM_RE = re.compile(r"\b(?:\w+_)?disabled\s*[~?]?\s*:\s*(?:\(\s*\)\s*->\s*)?Bool\b")
+TURNED_OFF_SAID_RE = re.compile(r"\b(?:\w+_)?disabled\s*(?:=(?!=)|~)")
+PUB_FN_RE = re.compile(r"^pub\s+fn\s+([A-Za-z_]\w*(?:::\w+)?)\s*(?:\[[^\]]*\])?\s*\(", re.M)
+
+
+def turned_off_has_row(fn, held):
+    """Whether `held` calls `fn` with a `disabled` of its own: one called on, as a part of another's row, is no row."""
+    for m in re.finditer(rf"(?<![\w.:]){re.escape(fn)}\s*\(", held):
+        args = _balanced_call(held, m.end() - 1)[1:-1]
+        while (own := re.sub(r"\([^()]*\)|\{[^{}]*\}|\[[^\[\]]*\]", " ", args)) != args:
+            args = own
+        if TURNED_OFF_SAID_RE.search(args):
+            return True
+    return False
+
+
+def check_turned_off(root):
+    test = os.path.join(root, "packages/mobile_ui/src/turned_off_test.pion")
+    held = ""
+    if os.path.exists(test):
+        with open(test, encoding="utf-8") as f:
+            held = cl.strip_pion_source(f.read())
+    faults = []
+    seen = set()
+    for name, rel, path in cl.sources("packages/mobile_ui/src", root=root):
+        if name.endswith("_test.pion"):
+            continue
+        with open(path, encoding="utf-8") as f:
+            stripped = cl.strip_pion_source(f.read())
+        for m in PUB_FN_RE.finditer(stripped):
+            fn = m.group(1)
+            if not TURNED_OFF_PARAM_RE.search(_balanced_call(stripped, m.end() - 1)):
+                continue
+            seen.add(fn)
+            if fn in TURNED_OFF_NO_ROW or turned_off_has_row(fn, held):
+                continue
+            lineno = stripped[: m.start()].count("\n") + 1
+            faults.append(
+                f"[TURNED_OFF_ROW] {rel}:{lineno}: `{fn}` can be turned off and has no row in `turned_off_test.pion`; "
+                f"give it one, or its reason in `TURNED_OFF_NO_ROW`"
+            )
+    if held:
+        for fn in sorted(set(TURNED_OFF_NO_ROW) - seen):
+            faults.append(f"[TURNED_OFF_ROW] `{fn}` in `TURNED_OFF_NO_ROW` is nothing public that can be turned off: take it out")
+    return faults
+
+
 def check_arch(root=cl.ROOT):
     faults = []
+    faults.extend(check_turned_off(root))
     faults.extend(check_package_deps(root))
     faults.extend(check_foundation_tokens(root))
     faults.extend(check_atom_ui_calls(root))
