@@ -281,6 +281,7 @@ And what blind readers found in the components, where an icon stands beside word
 | One of three views in a switch is the bold one | its marks were bars and the others were lines | the pen for all three; compare the ink of neighbours, not of icons alone |
 | The marks of a state end in two needles | half a disc, excused by name in `CORNERS` | `ease` by half a unit; a name is excused only for a corner that is meant |
 | An animal is a dark knot | a solid head, front legs and body meet in one place | the head as an arch on the shell, legs that spread as they go out. Without the head, and with feelers, it was a tick |
+| A plus, a tick or an arrow head beside a wall goes lopsided under a thin or a heavy pen | in a sign of open lines, those near the edge moved with the pen and the others stood | `lines_alone`: the generator lets the whole sign go as one; the test "a sign of lines keeps its shape at every pen" |
 | Leaning lines shrink with sharp corners | square ends were measured against the family's keyline | `invar_draw`; the test "square ends leave a drawing its size" |
 
 ## 7 Icons in the interface

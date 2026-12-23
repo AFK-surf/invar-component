@@ -732,6 +732,12 @@ def struck(drawing):
     return errors
 
 
+def lines_alone(runs):
+    """A sign that is nothing but open pen lines. As the pen changes the whole sign gets a little larger or smaller about the
+    middle, so that its round ends keep the box and no line moves against another: an arrow's head stays even on its shaft."""
+    return all(k in "LSUT" and not (k == "U" and side) for k,_,side,_ in runs)
+
+
 def brought(drawing):
     """Whether the renderer brings the lines to the reach of the frame as one: a sign of lines alone, in one part. A
     disc with a hinge turns about it, so it stays where it is drawn."""

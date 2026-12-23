@@ -9,7 +9,7 @@ overview picture (needs numpy and OpenCV too) and names the icons that differ.
 import math
 
 from icon_geom import clockwise_shell
-from icon_quality import HEAVIEST, HOLDS, PEN, brought, cubic, heavier, segment, strike_air, within
+from icon_quality import HEAVIEST, HOLDS, PEN, brought, cubic, heavier, lines_alone, segment, strike_air, within
 
 LIGHTEST = 1.
 RATIO, RUNG = .25, .25  # corner radius of a frame against its side, one step of the radius ladder
@@ -114,12 +114,13 @@ class Wall:
         return min(HEAVIEST/2,PEN-PEN/2*slant) if inner else max(LIGHTEST/2,PEN/2*slant)
 
 
-def reached(op, side, pts, pen, family):
-    """An `L`, `T` or `F` line at one pen: what lies far out moves so that its round end keeps the edge of the box."""
-    if op not in "LTF":
+def reached(op, side, pts, pen, family, whole=False):
+    """An `L`, `T` or `F` line at one pen: what lies far out moves so that its round end keeps the edge of the box. In a
+    sign of lines alone (`whole`) every line moves by the same rule, wherever it lies."""
+    if op not in "LTF" and not whole:
         return pts
     half, span = pen/2, FIT.get(family, 14)
-    side = side if op == "F" and side else 0 if family in FIT else span*.32
+    side = side if op == "F" and side else 0 if whole or family in FIT else span*.32
     k = (span/2-half)/(span/2-PEN/2)
     return [tuple(8+(v-8)*k if abs(v-8) >= side else v for v in p) for p in pts]
 
@@ -200,7 +201,7 @@ def drawn(drawing, solid=False, pen=PEN):
     solid = solid or bool(drawing.get("dark"))
     runs = drawing["solid"] if solid and replaced else drawing["parts"]
     hidden, turns, pivots = drawing.get("hidden") or (), drawing.get("rotation") or (), drawing.get("pivots") or ()
-    span = FIT.get(drawing["family"], 14)
+    span, whole = FIT.get(drawing["family"], 14), lines_alone(runs)
     plates, strokes, cuts, body = Polygon(), [], [], any(op in "BCVHM" for op, *_ in runs) and solid
 
     def fill(area):
@@ -216,7 +217,7 @@ def drawn(drawing, solid=False, pen=PEN):
         if part in hidden:
             continue
         inner = interior_run((op, part, side, pts), runs) or getattr(side, "crown", 1) == 0
-        pts = reached(op, side, pts, pen, drawing["family"])
+        pts = reached(op, side, pts, pen, drawing["family"], whole)
         if op in "KD":
             r = pts[1][0]
             if pen < PEN and not (solid and body) and not plates.contains(Point(pts[0])):  # a disc gives up what a line does

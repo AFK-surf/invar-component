@@ -12,7 +12,7 @@ import icon_catalog
 from gen_desktop_icons import read_map
 from icon_geom import clockwise_shell
 from icon_place import held, placed
-from icon_quality import brought, carries, carved, loose, owned
+from icon_quality import brought, carries, carved, lines_alone, loose, owned
 
 from icon_shards import (
     shard_a_nav_edit,
@@ -306,14 +306,17 @@ def compile_library():
             angle=g['rotation'][i] if g['rotation'] else 0.
             blob+=coord(x+2)+coord(y+2)+word(round(angle*1024)+4096)    # it may lie outside: what the wind brings comes from there
         rows=[(g['parts'],bool(g['solid']),run) for run in g['parts']]+[(g['solid'],2,run) for run in g['solid']]
+        alone={when: lines_alone(runs) for runs,when in ((g['parts'],bool(g['solid'])),(g['solid'],2))}
         for siblings,when,(kind,part,side,pts) in rows:
+            if alone[when]:    # every line of such a sign keeps to the box by one rule, wherever it lies
+                kind={'S':'L','U':'T'}.get(kind,kind)
             primitive,role=KINDS[kind]
             if kind in ('V', 'P'):
                 pts = clockwise_shell(pts)
             if kind=='A' and any(r[0]=='J' and r[1]==part for r in g['parts']):
                 role='ring'
             if (role=='axis' and primitive!='Cut') or kind=='F' and not side:
-                side=0 if fitted(family) else span*.32
+                side=0 if alone[when] or fitted(family) else span*.32
             legs = kind=='Y'
             if kind=='F' and (len(pts)<4 or (len(pts)-1)%3 or pts[0]==pts[-1]):
                 raise ValueError(f"{name}: expected an open chain of cubic segments")
