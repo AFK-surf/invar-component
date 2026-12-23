@@ -132,10 +132,10 @@ struct DockWindowRoom {
 }
 
 ///| How open the card is drawn with its top at `top` (`0` docked, `1` the window), kept within them.
-fn dock_window_open_at(g : DockWindowRoom, top : Double) -> Double {
+fn dock_window_open_at(g : DockWindowRoom, top : Double, state : DockWindowState) -> Double {
   let span = g.bar_top - g.open_top
   if span <= 0.0 {
-    return 1.0
+    return if state == DockWindowState::Expanded { 1.0 } else { 0.0 }
   }
   let p = (g.bar_top - top) / span
   if p < 0.0 { 0.0 } else if p > 1.0 { 1.0 } else { p }
@@ -210,7 +210,8 @@ pub fn DockWindow(
           .height(view::Live::By(fn() {
             let (_, _, _, h) = laid()
             if lifted.get() {
-              Some(h - mobile_tokens::safe_bottom(screen) - head_h.get() - mobile_tokens::dock_seam)
+              let left = h - mobile_tokens::safe_bottom(screen) - head_h.get() - mobile_tokens::dock_seam
+              Some(if left > 0.0 { left } else { 0.0 })
             } else {
               Some(h)
             }
@@ -261,8 +262,11 @@ fn dock_window_up(
   // (the room and where the window's and the docked head's tops stand in it, followed)
   let room = fn() -> DockWindowRoom {
     let (_, _, w, h) = laid()
-    let bar_top = h - mobile_tokens::safe_bottom(s) - head_h.get()
-    DockWindowRoom::{ w, h, open_top: mobile_tokens::safe_top(s) + mobile_tokens::dock_open_gap, bar_top }
+    // When even the head barely fits, keep it reachable at one stop. The state still tells the two apart.
+    let left = h - mobile_tokens::safe_bottom(s) - head_h.get()
+    let bar_top = if left > 0.0 { left } else { 0.0 }
+    let inset = mobile_tokens::safe_top(s) + mobile_tokens::dock_open_gap
+    DockWindowRoom::{ w, h, open_top: if inset < bar_top { inset } else { bar_top }, bar_top }
   }
   let geo = fn() { signals::untracked(room) }
   let out_of_sight = fn() { geo().h + mobile_tokens::dock_open_gap }
@@ -369,6 +373,8 @@ fn dock_window_up(
     }
     stop_ref(pending)
     stop_ref(rose)
+    // Turning off presses cancels the drag, without settling it at another stop.
+    holding.v = false
     closing.set(true)
     host.state.set(DockWindowState::Closed)
     // (the screen under it whole again as it starts away: its foot still under the card)
@@ -412,10 +418,11 @@ fn dock_window_up(
     } else {
       top.put(to)
     }
+    lift_when_up()
   })
   // (how open it is drawn on node `v`, followed frame by frame on the compositor; at a moment `t`)
-  let open_on = fn(v : view::View) -> Double { dock_window_open_at(room(), top.shown(v)) }
-  let open_at = fn(t : Double) -> Double { dock_window_open_at(geo(), top.value_at(t)) }
+  let open_on = fn(v : view::View) -> Double { dock_window_open_at(room(), top.shown(v), host.state.get()) }
+  let open_at = fn(t : Double) -> Double { dock_window_open_at(geo(), top.value_at(t), host.state.untracked()) }
   let up_now = fn() { !closing.get() }
   let expanded = fn() { host.state.get() == DockWindowState::Expanded && up_now() }
   let docked = fn() { host.state.get() == DockWindowState::Docked && up_now() }
@@ -428,7 +435,7 @@ fn dock_window_up(
     let (lx, ly, _, _) = signals::untracked(laid)
     let side = mobile_tokens::dock_side_in(g.w)
     host.seen.v = (lx + side, ly + t, g.w - 2.0 * side, tall)
-    host.seen_open.v = dock_window_open_at(g, t)
+    host.seen_open.v = dock_window_open_at(g, t, host.state.get())
     view::GroundShape::{ dx: side, dy: t, dw: -2.0 * side, dh: tall - g.h, corners: Some(corners) }
   }
   // (a finger moving the card: taken from where it is drawn, its top following the finger; let go, on to the one it
@@ -508,7 +515,7 @@ fn dock_window_up(
     }, at_once=true)
     // (the scrim: as opaque as the card is open, taking a press only while it is open)
     let _ = win.box(fn(sc : view::View) -> Unit {
-      let _ = sc.over(view::Live::Is(true)).points(view::Live::Is(false)).presses(view::Live::By(expanded))
+      let _ = sc.over(view::Live::Is(true)).points(view::Live::Is(false)).presses(view::Live::By(expanded)).hides(view::Live::By(docked))
       let _ = Scrim(sc, on_dismiss=back, shown_at=fn(t : Double) {
         shown.value_at(t) * open_at(t) * (if faded { swap.value_at(t) } else { 1.0 })
       }, moving_at=fn(t : Double) { top.goes_at(t) || shown.goes_at(t) || swap.goes_at(t) })
@@ -578,14 +585,6 @@ fn dock_window_pane(
     }))
     .gap(view::Live::Is(mobile_tokens::dock_head_gap))
     .lines_up(view::Live::Is(Some(view::Along::Middle)))
-    .says(view::Live::By(fn() {
-      if docked() {
-        Some(view::said(view::Role::Button, label=(words_here(hd).common.open_named)(title()), description=pressable_word(subtitle)))
-      } else {
-        // (open, the window is called so)
-        None
-      }
-    }))
     .on_press(fn() {
       if docked() {
         on_open()
@@ -601,7 +600,26 @@ fn dock_window_pane(
     let _ = hd.owns(told)
     let _ = IconButton(hd, icon="close", label=fn() { words_here(hd).common.close }, on_press=on_close, kind=IconButtonKind::Quiet)
     let _ = hd.box(fn(mid : view::View) -> Unit {
-      let _ = gives_way(mid).lines_up(view::Live::Is(Some(view::Along::Middle))).points(view::Live::Is(false))
+      // Only the title takes the keys to open. Close and the app's actions remain its siblings.
+      // As on the close button, a larger touch target extends into the padding.
+      let reach = hit_of(mid)
+      let out = (reach - mobile_tokens::round_btn) / 2.0
+      let _ = gives_way(mid).center()
+      .min_height(view::Live::Is(Some(reach)))
+      .padding(view::Live::Is((0.0, out, 0.0, out)))
+      .margin(view::Live::Is((0.0, -out, 0.0, -out)))
+      .points(view::Live::Is(false))
+      .focusable(view::Live::By(docked))
+      .on_press(fn() { if docked() { on_open() } })
+      .says(view::Live::By(fn() {
+        if docked() {
+          Some(view::said(view::Role::Button, label=(words_here(mid).common.open_named)(title()), description=pressable_word(subtitle)))
+        } else {
+          // (open, the window is called so)
+          None
+        }
+      }))
+      focus_ring_on(mid, by=mid)
       let _ = Label(mid, text=title, style=mobile_tokens::TextStyle::Headline, centered=true, shrinks=true)
       match subtitle {
         Some(sub) => { let _ = stands_while_said(Label(mid, text=sub, style=mobile_tokens::TextStyle::Footnote, ink=Ink::Secondary, centered=true, shrinks=true), sub) }
@@ -631,9 +649,10 @@ fn dock_window_pane(
       let _ = Grabber(g)
     })
   })
+  let body_up = fn() { !docked() }
   let body_scroll = view::Scroll::new()
   let _ = pane.box(fn(b : view::View) -> Unit {
-    let _ = gives_way(b).group_alpha(view::Live::By(fn() { seen(b) }))
+    let _ = gives_way(b).presses(view::Live::By(body_up)).hides(view::Live::By(docked)).group_alpha(view::Live::By(fn() { seen(b) }))
     let _ = ui::scroll_box(b, scroll=body_scroll, fn(holder : view::View) -> Unit {
       let _ = holder.box(fn(col : view::View) -> Unit {
         // (flush with the card's sides, as a sheet's body: a grey group lays itself `group_x` in, a row straight in it
@@ -650,6 +669,7 @@ fn dock_window_pane(
   let _ = pane.box(fn(ft : view::View) -> Unit {
     let _ = ft
     .shrink(view::Live::Is(0.0))
+    .presses(view::Live::By(body_up)).hides(view::Live::By(docked))
     .group_alpha(view::Live::By(fn() { seen(ft) }))
     .padding(view::Live::By(fn() {
       let under = mobile_tokens::safe_bottom(ft)
