@@ -2,7 +2,7 @@
 from math import sqrt
 
 from icon_bodies import RING, carved, little_heart
-from icon_cut import (HALO, PEN, arc, bar, box, common, cut, disc, ease, grow, mirror, pen, plates, poly, rails, ribbon, round_, trim, turn)
+from icon_cut import (PEN, arc, bar, box, common, cut, disc, ease, grow, mirror, pen, plates, poly, rails, ribbon, round_, trim, turn)
 from icon_geom import circle_arc, fillet_chain
 from icon_parts import bead
 

@@ -1,7 +1,7 @@
 """Things of the house, clothes and food: the second third of the fourth round."""
 from math import atan2, degrees, sqrt
 
-from icon_cut import AIR, PEN, apart, arc, bar, box, common, cut, disc, ease, grow, join, pen, plates, poly, rail, round_, shell, shift, solid
+from icon_cut import AIR, PEN, apart, arc, bar, box, cut, disc, ease, grow, join, pen, plates, poly, rail, round_, shell, shift, solid
 from icon_geom import chain, circle_arc, circle_line_tangent, fillet_chain, line, valley
 from icon_parts import behind, bend, curve, drop, lean, marked, steady, wall, wisp
 
@@ -89,15 +89,6 @@ def clothes(add):
 def food(add):
     lemon = lean(ease(join(disc(8, 8, 6.5), round_((8, 0, 1), (8, 6, 4.5)), round_((8, 16, 1), (8, 10, 4.5))), .75))
     marked(add, 'lemon', 'diagonal', lemon, arc(8, 8, 3.25, 180, 270))
-    # Rows of kernels in a husk that comes up both sides to a point.
-    def husk(y, r, foot, bow):
-        rise = foot-5
-        off = sqrt(bow*bow-rise*rise)
-        return ease(cut(disc(8, y, r), common(disc(8-off, 5, bow), disc(8+off, 5, bow))), .25)
-
-    def kernels(leaf):
-        rows = join(bar((8, 0), (8, 16), AIR, False), join(bar((0, 4.5), (16, 4.5), AIR, False), bar((0, 7.5), (16, 7.5), AIR, False)))
-        return apart(ease(cut(box(4.5, 1, 11.5, 14, 3.5), rows, grow(leaf)), .25))
     # Three circles and a wide hollow between each two. Tight ones were dents.
     lobes = (6.25, 6, 5), (11.25, 9.25, 3.75), (5.75, 11.25, 3.75)
     white = round_(*[w for a, b in zip(lobes, lobes[1:]+lobes[:1]) for w in (a, (*valley(a[:2], a[2], b[:2], b[2], 3, -1), -3))])

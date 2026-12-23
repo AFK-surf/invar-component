@@ -1,7 +1,7 @@
 """Far off in space, on the land, and three more skies."""
 from math import atan2, degrees, sqrt
 
-from icon_cut import HALO, PEN, apart, bar, box, common, cut, disc, ease, grow, pen, plates, poly, rail, rails, ribbon, shell, solid, trim
+from icon_cut import HALO, PEN, apart, box, common, cut, disc, ease, grow, pen, plates, poly, rail, rails, ribbon, shell, solid, trim
 from icon_geom import chain, circle_arc, line, polar, spin
 from icon_parts import bead, behind, bend, cloud, moored, sickle, steady, wisp
 from icon_shards.shard_e_world import swell

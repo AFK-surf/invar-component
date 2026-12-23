@@ -1,9 +1,9 @@
 """The gear and the grounds of sport."""
-from math import asin, degrees, sqrt
+from math import sqrt
 
 from icon_bodies import carved, cross
 from icon_cut import (PEN, bar, box, cut, ease, grow, mirror, oval, pen, plates, poly, rail, rails, round_, shell, trim, turn)
-from icon_geom import arrowhead, bearing, circle_arc, circle_line_tangent, line, polar, spin
+from icon_geom import arrowhead, bearing, circle_arc, circle_line_tangent, line, spin
 from icon_parts import bead, bend, curve, lean, leaned, numeral, wall
 
 
@@ -73,13 +73,6 @@ def kit(add):
                key=lambda run: min(y for _, y in run))
     rest = pen((7, 9.25), (9, 9.25)), *rails(0, [back])
     add('swim-goggles', 'square', wall(0, lens), wall(0, mirror(lens)), *rest, solid=(*plates(0, lens, mirror(lens)), *rest))
-
-    # One line: from the nose over the top, down the spine, round the foot and up the gate, which a thumb holds open. Shut, between two gaps, the
-    # gate was a break in a ring at 16 px.
-    top, foot, r, small, push = (8, 5.25), (8, 12), 4.25, 2.25, 12
-    slope = 180-degrees(asin((r-small)/(foot[1]-top[1])))
-    over, under = circle_arc(*top, r, 15, slope-360), circle_arc(*foot, small, slope, -push)
-    gate = line(under[-1], polar(*under[-1], 5, -90-push))
 
     bat, ball = lean(round_((8, 1, 2.25), (8, 11.5, 1.25))), bead(13, 13, 1.75)
     haft = leaned(0, (8, 12), (8, 15.5)), leaned(0, (6.25, 15.5), (9.75, 15.5))
