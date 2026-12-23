@@ -4,12 +4,20 @@ A toned icon is its outline over its own body in a paler ink. What is body is no
 says it. Every white that the outline closes in is body where the solid has ink and a hole where it has none, and a line
 goes by the whites that no line further in has. A line that is open counts where ink closes it, or where the solid
 spans its ends. Where neither says it a drawing gives its `body` itself, or none (`gen_invar_icons.drawing`).
+
+It takes shapely to see the whites, and the set is generated without it. So what is found is kept in scripts/icon_tones.txt,
+with a mark of the drawings it was found in. Run after any drawing has changed (`gen_invar_icons.py` does):
+
+    python3 scripts/icon_tones.py
 """
-from shapely import LineString, Polygon
+from hashlib import sha1
+from multiprocessing import Pool
+from pathlib import Path
 
 from icon_draw import PEN, RATIO, arcs, curve, drawn, rounded, wall
 
 PLAIN, BODY, HOLE = range(3)
+KEPT = Path(__file__).with_suffix(".txt")
 INKED = .62     # so much of the way round a line has to be ink, or its white is open
 SPECK = .15     # a white smaller than this has no tone to show
 """Lines that cut a drawing or stand apart from it: a strike, a badge's room."""
@@ -18,6 +26,7 @@ CUTS = "XZJ"
 
 def loop(op, side, pts):
     """The middle of a line's ink as a closed way round, or nothing where it encloses nothing."""
+    from shapely import Polygon
     half = PEN/2
     if op in "CH":
         line = wall(op, side, pts, PEN)
@@ -40,6 +49,7 @@ def loop(op, side, pts):
 
 def tones(drawing):
     """`PLAIN`, `BODY` or `HOLE` for every line of the outline. All plain, where the lines cannot say what the solid does."""
+    from shapely import LineString, Polygon
     parts = drawing["parts"]
     answer = [PLAIN]*len(parts)
     if drawing.get("body") == []:
@@ -95,3 +105,32 @@ def tones(drawing):
     if any(painted(white) < .9 if solid >= .5 else painted(white) > .1 for white, solid in whites if not .3 <= solid < .5):
         return [PLAIN]*len(parts)
     return answer
+
+
+def mark(drawings):
+    """What the drawings are, as they are written down: another machine's last digit is no other drawing."""
+    grid = lambda v: round(v*384)
+    rows = [(name, bool(g["dark"]), g["body"] is None, list(g["hidden"]),
+             [[(kind, part, grid(side), [(grid(x), grid(y)) for x, y in pts]) for kind, part, side, pts in g[look] or ()]
+              for look in ("parts", "solid", "body")]) for name, g in drawings.items()]
+    return sha1(repr(rows).encode()).hexdigest()
+
+
+def kept(drawings):
+    """The tones of every drawing, by its name, or nothing where they were found in other drawings."""
+    said = dict(line.split() for line in KEPT.read_text().splitlines()) if KEPT.exists() else {}
+    if said.pop("of", None) != mark(drawings):
+        return None
+    return {name: [int(tone) for tone in said.get(name, "")] or [PLAIN]*len(g["parts"]) for name, g in drawings.items()}
+
+
+def keep(drawings):
+    """Finds them anew."""
+    with Pool() as pool:
+        found = zip(drawings, pool.map(tones, drawings.values(), 32))
+    KEPT.write_text("\n".join([f"of {mark(drawings)}", *(f"{name} {''.join(map(str, row))}" for name, row in found if any(row))])+"\n")
+
+
+if __name__ == "__main__":
+    from gen_invar_icons import masters
+    keep(masters())

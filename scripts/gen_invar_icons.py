@@ -6,7 +6,6 @@ No input artwork, geometry library or network access is required.
 """
 from functools import cache
 from math import dist, pi
-from multiprocessing import Pool
 from pathlib import Path
 import json
 import icon_catalog
@@ -15,7 +14,7 @@ from icon_corners import corners
 from icon_draw import FIT
 from icon_geom import clockwise_shell
 from icon_place import held, placed, standing
-from icon_tones import BODY, PLAIN, tones
+import icon_tones
 from icon_quality import brought, carries, carved, lines_alone, loose, owned
 
 from icon_shards import (
@@ -400,7 +399,7 @@ def dotted_frame(parts):
             and all(k in "KG" and len(pts)==2 for k,_,_,pts in marks))
 
 
-def record(name, g, off=None):
+def record(name, g, tones, off=None):
     """One drawing as it is written down. No drawing asks about another, but for `off`: what is struck through in one of the two
     is drawn alike in both, so the line can travel between them."""
     count=1+max(p[1] for p in g['parts'])
@@ -428,7 +427,7 @@ def record(name, g, off=None):
     soft=g['soft'] or GROUP[name] in SOFT
     bends=[*corners(looks[2],(),soft),*corners(looks[0],looks[1],soft),*corners(looks[1],looks[0],soft)]
     alone={when: lines_alone(runs) for runs,when in ((g['parts'],bool(g['solid'])),(g['solid'],2))}
-    inks=[*[BODY]*len(under),*tones(g),*[PLAIN]*len(g['solid'])]
+    inks=[*[icon_tones.BODY]*len(under),*tones,*[icon_tones.PLAIN]*len(g['solid'])]
     for (siblings,when,(kind,part,side,pts)),bent,ink in zip(rows,bends,inks):
         if alone[when]:    # every line of such a sign keeps to the box by one rule, wherever it lies
             kind={'S':'L','U':'T'}.get(kind,kind)
@@ -476,11 +475,12 @@ def compile_library():
     blob=''
     offsets={}
     drawings = masters()
-    with Pool() as pool:    # (no drawing asks about another, so every core takes some of them)
-        records=pool.starmap(record,((name,g,drawings.get(name+'-off')) for name,g in drawings.items()),32)
-    for name,said in zip(drawings,records):
+    tones = icon_tones.kept(drawings)
+    if tones is None:
+        raise ValueError("the tones are those of other drawings, run scripts/gen_invar_icons.py")
+    for name,g in drawings.items():
         offsets[name]=len(blob)
-        blob+=said
+        blob+=record(name,g,tones[name],drawings.get(name+'-off'))
     index=''
     for n in lookup:
         v=0 if n not in keys else 1+offsets[n.removesuffix('-filled')]
@@ -534,6 +534,8 @@ FILES = {ROOT/'packages/invar_icons/src'/name: make
          for name,make in (('data.pion',source),('list.pion',browsing))}
 
 if __name__=='__main__':
+    if icon_tones.kept(masters()) is None:
+        icon_tones.keep(masters())
     for path,make in FILES.items():
         path.write_text(make())
     print(f"{len(CATALOG)} icons and {len(PAIRS)} solid names, {len(icon_catalog.latest(CATALOG))} of them new")

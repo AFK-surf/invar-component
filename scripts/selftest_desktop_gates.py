@@ -1303,7 +1303,7 @@ def test_circle_construction():
     assert len(shell)==73 and geom.clockwise_shell(shell[::-1])==shell
     settings = gen.master("settings")
     for kind in ("V", "P"):
-        one, other = (gen.record("settings", {**settings, "parts": [(kind,0,0,way)]}) for way in (shell, shell[::-1]))
+        one, other = (gen.record("settings", {**settings, "parts": [(kind,0,0,way)]}, [0]) for way in (shell, shell[::-1]))
         assert one == other
     for angle in (0,90,180,270):
         symmetric = geom.ellipse_arc(8,8,6,2,angle-45,angle+45)
