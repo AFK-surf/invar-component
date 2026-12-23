@@ -1567,7 +1567,7 @@ What it proves and what it cannot:
   `Theme::from_preset` is the one derivation.
 - A hex, a width, a radius or a shadow in a screen: `RAW_COLOR`, `RAW_RADIUS`, `RAW_SPACING` fail the same in an
   adapted look. The brand seed in the preset function is the one exception.
-- `fill_by=` or `shadow_by=` on a `Surface` to dress it: those are for what an atom's own motion turns. Use `tone=`.
+- `fill_by=` on a `Surface` to dress it: that is for what an atom's own motion turns. Use `tone=`.
 - An ink passed to words on a coloured card (`ink_by=`): `SurfaceTone::Solid` already draws them readable.
 - A box with `on_press` drawn to look like the brand's button: it has no hover, focus ring, name or target.
   `Button(style=…)`.
