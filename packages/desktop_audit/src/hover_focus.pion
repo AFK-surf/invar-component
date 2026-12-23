@@ -462,15 +462,15 @@ pub fn assert_tab_focus_ring(
 ///| How far apart the pointer's stops are across a window swept for its shape.
 let pointer_sweep_step : Double = 16.0
 
-///| Whether node `id`, which takes the pointer at (x, y) of the window, is a link there: said to be one, or words a
-///| paragraph's link stands in at that very place, on the line it is drawn on (never the box round all of a link's lines,
-///| which holds other words where it wraps).
-fn pointer_on_link(tree : view::Tree, id : view::NodeId, x : Double, y : Double) -> Bool {
+///| Where node `id`, which takes the pointer, is a link: all of it (`true`), said to be one; else the boxes in the window
+///| of the words of the links a paragraph holds, each on the line it is drawn on (never the box round all of a link's
+///| lines, which holds other words where it wraps).
+fn pointer_links(tree : view::Tree, id : view::NodeId) -> (Bool, Array[(Double, Double, Double, Double)]) {
   match tree.said_of(id) {
-    Some(s) => if s.role == view::Role::Link { return true }
+    Some(s) => if s.role == view::Role::Link { return (true, []) }
     None => ()
   }
-  guard tree.view_of(id) is Some(v) else { return false }
+  guard tree.view_of(id) is Some(v) else { return (false, []) }
   let (runs, look, _) = v.runs_set_now()
   let parts : Array[(Int, Int)] = []
   let mut from = 0
@@ -483,49 +483,110 @@ fn pointer_on_link(tree : view::Tree, id : view::NodeId, x : Double, y : Double)
     }
     from = to
   }
+  let out : Array[(Double, Double, Double, Double)] = []
   if parts.is_empty() {
-    return false
+    return (false, out)
   }
   let (vx, vy, vw, _) = v.rect()
   let (_, _, lw, lh) = v.placed_now()
   let scale = if lw > 0.0 { vw / lw } else { 1.0 }
-  let (px, py) = ((x - vx) / scale, (y - vy) / scale)
   for b in ui::runs_pieces(v, parts)(lw, lh) {
     match b {
       Some((bx, by, bw, bh)) => {
         let half = (if look.line > bh { look.line } else { bh }) / 2.0 + 1.0
-        if px >= bx - 1.0 && px <= bx + bw + 1.0 && (py - by - bh / 2.0).abs() <= half {
-          return true
-        }
+        let mid = by + bh / 2.0
+        out.push((vx + (bx - 1.0) * scale, vy + (mid - half) * scale, vx + (bx + bw + 1.0) * scale, vy + (mid + half) * scale))
       }
       None => ()
+    }
+  }
+  (false, out)
+}
+
+///| Whether (x, y) of the window is on a link of what `pointer_links` told.
+fn pointer_on_link(links : (Bool, Array[(Double, Double, Double, Double)]), x : Double, y : Double) -> Bool {
+  if links.0 {
+    return true
+  }
+  for b in links.1 {
+    if x >= b.0 && x <= b.2 && y >= b.1 && y <= b.3 {
+      return true
     }
   }
   false
 }
 
+///| The node that takes the pointer at (x, y) of the window, where one does.
+fn pointer_taker(tree : view::Tree, x : Double, y : Double) -> Option[view::NodeId] {
+  match tree.target_at(x, y) {
+    view::Target::Pressed(id) | view::Target::Dragged(id) => Some(id)
+    _ => None
+  }
+}
+
 ///| The pointer's shape wrong anywhere on the window as it stands, swept `pointer_sweep_step` apart and over the middle of
 ///| all that is drawn: a hand where no link is; the I-beam of words over what is pressed or carried (a menu's row, a
 ///| day, the scrim round a card), a field and what says a shape of its own aside.
+///|
+///| The shape is one all over what is told apart here: what takes the pointer, what is drawn topmost, a link's words or
+///| not. So of the points swept the pointer goes only to the first of each: a move draws a frame, asking what is there none.
 pub fn pointer_shape_faults(t : ui::Tester) -> Array[String] {
   let out : Array[String] = []
   guard ui::view_tree() is Some(tree) else { return out }
   let (w, h) = t.size()
-  let at : Array[(Double, Double)] = []
-  let mut y = pointer_sweep_step / 2.0
-  while y < h {
-    let mut x = pointer_sweep_step / 2.0
-    while x < w {
-      at.push((x, y))
-      x += pointer_sweep_step
+  let links : Map[Int, (Bool, Array[(Double, Double, Double, Double)])] = Map::new()
+  let links_of = fn(id : view::NodeId) -> (Bool, Array[(Double, Double, Double, Double)]) {
+    match links.get(id.at) {
+      Some(l) => l
+      None => {
+        let l = pointer_links(tree, id)
+        links.set(id.at, l)
+        l
+      }
     }
-    y += pointer_sweep_step
   }
+  let step = pointer_sweep_step
+  let (cols, rows) = ((w / step + 0.5).floor().to_int(), (h / step + 0.5).floor().to_int())
+  // (what is drawn topmost at each point: each thing drawn put over what was drawn before it)
+  let top : Array[Int] = Array::make(cols * rows, -1)
+  let mids : Array[(Double, Double)] = []
   for d in t.drawn() {
+    let least = fn(from : Double) -> Int {
+      let k = (from / step - 0.5).ceil().to_int()
+      if k > 0 { k } else { 0 }
+    }
+    let past = fn(to : Double, most : Int) -> Int {
+      let k = (to / step - 0.5).ceil().to_int()
+      if k < most { k } else { most }
+    }
+    let (c0, c1) = (least(d.x), past(d.x + d.w, cols))
+    for r in least(d.y)..<past(d.y + d.h, rows) {
+      for c in c0..<c1 {
+        top[r * cols + c] = d.id.at
+      }
+    }
     let (x, y) = (d.x + d.w / 2.0, d.y + d.h / 2.0)
     if x > 0.0 && y > 0.0 && x < w && y < h {
-      at.push((x, y))
+      mids.push((x, y))
     }
+  }
+  let at : Array[(Double, Double)] = []
+  let asked : Map[(Int, Int, Bool), Bool] = Map::new()
+  for r in 0..<rows {
+    for c in 0..<cols {
+      let (x, y) = ((c.to_double() + 0.5) * step, (r.to_double() + 0.5) * step)
+      let key = match pointer_taker(tree, x, y) {
+        Some(id) => (id.at, top[r * cols + c], pointer_on_link(links_of(id), x, y))
+        None => (-1, top[r * cols + c], false)
+      }
+      if !asked.contains(key) {
+        asked.set(key, true)
+        at.push((x, y))
+      }
+    }
+  }
+  for p in mids {
+    at.push(p)
   }
   let told : Array[String] = []
   let mut stops = 0
@@ -538,14 +599,11 @@ pub fn pointer_shape_faults(t : ui::Tester) -> Array[String] {
     }
     t.move_to(x, y)
     let shape = t.cursor()
-    let pressed : Option[view::NodeId] = match tree.target_at(x, y) {
-      view::Target::Pressed(id) | view::Target::Dragged(id) => Some(id)
-      _ => None
-    }
+    let pressed = pointer_taker(tree, x, y)
     let wrong = match shape {
       view::Cursor::Hand =>
       match pressed {
-        Some(id) if pointer_on_link(tree, id, x, y) => ""
+        Some(id) if pointer_on_link(pointer_links(tree, id), x, y) => ""
         _ => "a hand where no link is"
       }
       view::Cursor::IBeam =>
