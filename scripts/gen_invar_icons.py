@@ -14,6 +14,7 @@ from icon_corners import corners
 from icon_draw import FIT
 from icon_geom import clockwise_shell
 from icon_place import held, placed, standing
+from icon_tones import told
 from icon_quality import brought, carries, carved, lines_alone, loose, owned
 
 from icon_shards import (
@@ -249,6 +250,9 @@ class Side(float):
         value.crown = crown
         return value
 
+    def __getnewargs__(self):
+        return float(self), self.crown
+
 
 def fitted(family):
     return family in FIT
@@ -397,6 +401,7 @@ def compile_library():
     blob=''
     offsets={}
     drawings = masters()
+    tones = told(drawings)
     for name,g in drawings.items():
         offsets[name]=len(blob)
         count=1+max(p[1] for p in g['parts'])
@@ -424,7 +429,7 @@ def compile_library():
         soft=g['soft'] or GROUP[name] in SOFT
         bends=[*corners(looks[0],looks[1],soft),*corners(looks[1],looks[0],soft)]
         alone={when: lines_alone(runs) for runs,when in ((g['parts'],bool(g['solid'])),(g['solid'],2))}
-        for (siblings,when,(kind,part,side,pts)),bent in zip(rows,bends):
+        for (siblings,when,(kind,part,side,pts)),bent,tone in zip(rows,bends,[*tones[name],*[0]*len(g['solid'])]):
             if alone[when]:    # every line of such a sign keeps to the box by one rule, wherever it lies
                 kind={'S':'L','U':'T'}.get(kind,kind)
             primitive,role=KINDS[kind]
@@ -443,7 +448,7 @@ def compile_library():
             crown = getattr(side,'crown',1)
             legs = legs or crown==.5
             internal = internal or crown==0
-            blob+=one(PRIMITIVES.index(primitive)+8*legs+16*(part in g["hidden"])+32*internal)+one(ROLES.index(role)+16*when)+one(part+16*(len(pts)//89))+one(len(pts)%89)+coord(side)
+            blob+=one(PRIMITIVES.index(primitive)+8*legs+16*(part in g["hidden"])+32*internal)+one(ROLES.index(role)+12*(tone+3*when))+one(part+16*(len(pts)//89))+one(len(pts)%89)+coord(side)
             straight=straights(primitive,pts)
             if straight:
                 blob+=one(sum(straight))

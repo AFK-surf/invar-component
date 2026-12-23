@@ -112,7 +112,7 @@ fn invar_spread(id : Int,part : Int,pen : Double,solid : Bool) -> Double {
   let mut i=slot+8+4*(b[slot]-35)
   for _ in 0..<(b[slot+1]-35) {
     // (what is there in the other look alone says nothing about this one)
-    if (b[i+2]-35)%16==part && (b[i+1]-35)/16!=(if solid {1}else{2}) && ((b[i+1]-35)%16!=5 || invar_word(b,i+4)!=0) {return 1.0}
+    if (b[i+2]-35)%16==part && invar_when(b[i+1]-35)!=(if solid {1}else{2}) && ((b[i+1]-35)%12!=5 || invar_word(b,i+4)!=0) {return 1.0}
     i=invar_after(b,i)
   }
   (span-pen*0.5)/(span-1.125)
@@ -184,7 +184,7 @@ pub fn InvarCache::template(self : InvarCache,id : Int,size : Double) -> Option[
   if slot<0 { return None }
   let index=3*id+slot
   if self.slots[index] is Some(_) { return self.slots[index] }
-  let value=invar_draw(id,size/24.0,255L,invar_pen(2.25,size),true,-1,3,false,false)
+  let value=invar_draw(id,size/24.0,255L,invar_pen(2.25,size),InvarLook::usual(),optical=true)
   self.slots[index]=Some(value)
   self.slots[index]
 }
@@ -806,10 +806,43 @@ fn invar_clip(strokes : Array[(Array[Double],Bool)], fills : Array[(Array[Double
   if !corner {strokes.push((pts,false))}
 }
 
+///| How a line ends and how a corner turns: round, square, or with one straight edge across it.
+#derive(Eq)
+pub enum InvarEdge { Round; Hard; Bevel }
+
+///| What stands for a body: the line round it, all of it, or the line and all of it in a paler ink.
+#derive(Eq)
+pub enum InvarMass { Outline; Solid; Toned }
+
+///| What may be asked of every drawing alike. No drawing says any of it, and nothing here says what is drawn. `level`: how
+///| large corners are, 0 to 3. `lean`: how far the top goes over the foot, in the height of the glyph.
+#derive(Eq)
+pub struct InvarLook {
+  pub level : Int
+  pub edge : InvarEdge
+  pub mass : InvarMass
+  pub lean : Double
+}
+
+///| The look every drawing is made in.
+pub fn InvarLook::usual() -> InvarLook {
+  InvarLook::{ level: 3, edge: Round, mass: Outline, lean: 0.0 }
+}
+
+///| A look of square or round corners, solid or in outline.
+pub fn InvarLook::of(level : Int, hard~ : Bool=false, solid~ : Bool=false) -> InvarLook {
+  InvarLook::{ level, edge: if hard {Hard} else {Round}, mass: if solid {Solid} else {Outline}, lean: 0.0 }
+}
+
 #derive(Eq)
 enum InvarPrimitive { Poly; Cubic; Arc; Circle; Cut }
 #derive(Eq)
 enum InvarRole { Shell; Rail; Symbol; Spot; Rim; Axis; Strike; BreakAt; Ring; InsetMark; InsetDot; OpenOutlineClosedFill }
+
+///| When a record is drawn: always, in an outline alone, in a solid alone.
+fn invar_when(said : Int) -> Int {
+  if said<36 {0}else if said<72 {1}else{2}
+}
 
 fn invar_primitive(tag : Int) -> InvarPrimitive {
   match tag%8 {0=>Poly;1=>Cubic;2=>Arc;3=>Circle;_=>Cut}
@@ -1410,7 +1443,7 @@ fn invar_has_body(b : String, slot : Int) -> Bool {
   let mut i=slot+8+4*(b[slot]-35)
   for _ in 0..<(b[slot+1]-35) {
     let kind=b[i+1]-35
-    if kind/16==2 || kind%16==0 {return true}
+    if invar_when(kind)==2 || kind%12==0 {return true}
     i=invar_after(b,i)
   }
   false
@@ -1420,8 +1453,10 @@ fn invar_has_body(b : String, slot : Int) -> Bool {
 ///| A solid request without a dedicated partner fills closed components. A mark that is cut out of a plate cannot be a
 ///| layer of its own. While it moves the plate is cut anew each time: `placed` says where a run of a part is now, given
 ///| the part, the run and whether it is closed, in how many pieces it is seen, and what share of the pen it has.
-pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, optical : Bool, part : Int, radius : Int, sharp : Bool, solid : Bool, rails~ : Bool=false, cut~ : Bool=false,
+pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, look : InvarLook, optical~ : Bool=false, part~ : Int= -1, rails~ : Bool=false,
   placed? : (Int,Array[Double],Bool) -> (Array[Array[Double]],Double)) -> Array[paint::Shape] {
+  let sharp=look.edge!=Round
+  let solid=look.mass==Solid
   if scale <= 0.0 || !scale.is_finite() || !width.is_finite() || width < 0.0 { return [] }
   let slot = invar_pos(id)
   if slot < 0 { return [] }
@@ -1431,20 +1466,25 @@ pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, optical
   let filled=solid || frame>=invar_dark || invar_solid(id)
   // The stream stores the full correction. Bake the default half of it into the points.
   let dx=if optical && filled { 0.5*invar_word(b,slot+3).to_double()/256.0 } else { 0.0 }
-  let level=if sharp { 0 } else { radius }
-  let ratio=match (if cut {radius}else{level}) { 0=>0.0;1=>0.10;2=>0.17;_=>0.25 }
-  let nick=if cut {invar_cut_least*scale}else{0.0}
+  let level=if look.edge==Hard { 0 } else { look.level }
+  let ratio=match level { 0=>0.0;1=>0.10;2=>0.17;_=>0.25 }
+  let nick=if look.edge==Bevel {invar_cut_least*scale}else{0.0}
   let compensate=invar_grid_ratio(square,level)
   let strokes : Array[(Array[Double],Bool)]=[]
   // Dividers that join a frame. They are drawn as wide as they are cut.
   let fills : Array[(Array[Double],Bool)]=[]
   let cuts : Array[Array[Double]]=[]
+  // What lies in the paler ink: the bodies the outline goes round, less their holes. A drawing whose lines close no body
+  // lies on its own solid.
+  let bed : Array[(Array[Double],Bool)]=[]
+  let toned=look.mass==Toned && !filled
+  let mut told=false
   let half=width*0.5
   // A solid with a body of its own is struck clear on both sides.
   let mut body=false
   // Disjoint fixed frames, dots and straight dividers share one winding mask.
   // Keep the source rails for cuts, parts that move and sharp expansion.
-  let batch=frame/32%2==1 && part<0 && placed is None && !filled && !sharp && !rails && width>0.0 && width<=3.0*scale
+  let batch=frame/32%2==1 && part<0 && placed is None && !filled && !sharp && !rails && look.mass!=Toned && width>0.0 && width<=3.0*scale
   let grid=scale*compensate
   let unit=invar_rung*grid
   let normal=grid*2.25/2.0
@@ -1458,8 +1498,10 @@ pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, optical
     let crown=if primitive!=Poly {1.0}else if tag%16>=8 {0.5}else if tag>=32 {0.0}else{1.0}
     // A drawing may be built differently when it is solid: 1 marks a part of
     // the outline alone, 2 a part of the solid alone.
-    let when=(b[i+1]-35)/16
-    let role : InvarRole=match (b[i+1]-35)%16 {0=>Shell;1=>Rail;2=>Symbol;3=>Spot;4=>Rim;5=>Axis;6=>Strike;7=>BreakAt;8=>Ring;9=>InsetMark;10=>InsetDot;_=>OpenOutlineClosedFill}
+    let when=invar_when(b[i+1]-35)
+    let tone=if toned && when<2 {(b[i+1]-35)/12%3}else{0}
+    if tone>0 {told=true}
+    let role : InvarRole=match (b[i+1]-35)%12 {0=>Shell;1=>Rail;2=>Symbol;3=>Spot;4=>Rim;5=>Axis;6=>Strike;7=>BreakAt;8=>Ring;9=>InsetMark;10=>InsetDot;_=>OpenOutlineClosedFill}
     let component=(b[i+2]-35)%16
     let n=invar_points(b,i)
     let side=invar_word(b,i+4).to_double()/256.0*grid
@@ -1490,7 +1532,7 @@ pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, optical
       }
     }
     // A corner that is drawn, and not declared by its side, answers to the setting as well.
-    let pts=if primitive==Cubic && level<3 {invar_cornered(pts,b,bends,ratio,role==Shell || role==Spot,if sharp || role==Spot {0.0}else{half},if sharp {0.0}else{half},!sharp,cut=nick)}else{pts}
+    let pts=if primitive==Cubic && (level<3 || nick>0.0) {invar_cornered(pts,b,bends,ratio,role==Shell || role==Spot,if sharp || role==Spot {0.0}else{half},if sharp {0.0}else{half},!sharp,cut=nick)}else{pts}
     let n=pts.length()/2
     // A solid dot carries weight like a stroke does. It never shrinks as the
     // pen grows, and it is never narrower than the pen. Beside a thin pen a
@@ -1598,6 +1640,7 @@ pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, optical
     }
     if primitive==Circle {
       let r=pts[2]
+      if tone>0 {bed.push((invar_wound(invar_circle(pts[0],pts[1],if r>half {r-half}else{r}),tone==2),true))}
       // When the inside radius is non-positive a round stroke covers
       // the entire disk. Coalesce it with the other rails of that width.
       // A strike clips ink, not the substitute centreline of a small disk.
@@ -1625,6 +1668,7 @@ pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, optical
     if primitive==Cut {
       invar_union(cuts,fills)
       cuts.clear()
+      if !bed.is_empty() {invar_clip([],bed,pts,role==BreakAt,width,side,sharp,scale,solid=false)}
       invar_clip(strokes,fills,pts,role==BreakAt,width,side,sharp,scale,solid=body)
       continue
     }
@@ -1662,6 +1706,7 @@ pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, optical
       }
     }
     if path.length()<4 { continue }
+    if tone>0 {bed.push((invar_wound(path,tone==2),true))}
     if role==Spot {
       let hole=slim>0.0 && invar_within(fills,path[0],path[1])
       // Its side may say what the pen does to it: so many of what each edge of a line gains or loses, and none at all
@@ -1740,5 +1785,36 @@ pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, optical
   if frame/8%2==1 {invar_fit_axes(strokes,span*2.0,scale,width,sharp)}
   if !fills.is_empty() { out.push(paint::shape_of(fills,fill=ink,even_odd=!batch)) }
   if !strokes.is_empty() { out.push(paint::shape_of(strokes,stroke=ink,width~)) }
-  if sharp && !rails { invar_sharp(out) } else { out }
+  let drawn=if look.lean==0.0 || rails {out}else{invar_leant(out,24.0*scale,look.lean)}
+  let drawn=if sharp && !rails {invar_sharp(drawn)}else{drawn}
+  if !toned {return drawn}
+  let pale=(ink|0xFFL)-0xFFL+((ink&0xFFL).to_double()*invar_pale).to_int64()
+  let under=if told {
+    let body=if bed.is_empty() {[]}else{[paint::shape_of(bed,fill=pale,even_odd=false)]}
+    if look.lean==0.0 || rails {body}else{invar_leant(body,24.0*scale,look.lean)}
+  } else {
+    invar_draw(id,scale,pale,width,InvarLook::{ ..look,mass: Solid },part~,rails~,placed?=placed)
+  }
+  for sh in drawn {under.push(sh)}
+  under
+}
+
+///| How much ink the body of a toned drawing has beside its lines.
+let invar_pale : Double = 0.3
+
+///| The way round `p` as a body goes (turning the way the hands of a clock do), or the other way as a hole.
+fn invar_wound(p : Array[Double],hole : Bool) -> Array[Double] {
+  let n=p.length()/2
+  let mut area=0.0
+  for i in 0..<n {
+    let j=if i+1==n {0}else{i+1}
+    area=area+p[2*i]*p[2*j+1]-p[2*j]*p[2*i+1]
+  }
+  if (area<0.0)==hole {return p.copy()}
+  let out : Array[Double]=[]
+  for i in 0..<n {
+    out.push(p[2*(n-1-i)])
+    out.push(p[2*(n-1-i)+1])
+  }
+  out
 }

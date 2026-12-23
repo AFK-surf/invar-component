@@ -5,8 +5,9 @@ says it. Every white that the outline closes in is body where the solid has ink 
 goes by the whites that no line further in has. A line that is open counts where ink closes it, or where the solid
 spans its ends.
 """
+from multiprocessing import Pool
+
 from shapely import LineString, Polygon
-from shapely.ops import unary_union
 
 from icon_draw import PEN, RATIO, arcs, curve, drawn, rounded, wall
 
@@ -40,11 +41,11 @@ def loop(op, side, pts):
 
 
 def tones(drawing):
-    """`PLAIN`, `BODY` or `HOLE` for every line of the outline, and the whites that ought to be toned and are not."""
+    """`PLAIN`, `BODY` or `HOLE` for every line of the outline. All plain, where the lines cannot say what the solid does."""
     parts = drawing["parts"]
     answer = [PLAIN]*len(parts)
     if drawing.get("dark"):
-        return answer, []
+        return answer
     bare = dict(drawing, parts=[r for r in parts if r[0] not in CUTS], solid=[r for r in drawing["solid"] if r[0] not in CUTS])
     ink, full = drawn(bare), drawn(bare, solid=True)
     near = ink.buffer(.06)
@@ -82,7 +83,21 @@ def tones(drawing):
     for _, i, _, area, _ in loops:
         if answer[i] == HOLE and not any(area.representative_point().within(b[3]) for b in bodies):
             answer[i] = PLAIN
-    tone = unary_union([b[3] for b in bodies]).difference(unary_union([row[3] for row in loops if answer[row[1]] == HOLE]))
-    missed = [w for w, s in whites if s >= .5 and tone.intersection(w).area < .8*w.area]
-    over = [w for w, s in whites if s < .3 and tone.intersection(w).area > .3*w.area]
-    return answer, missed+over
+    def painted(white):
+        """How much of a white gets the paler ink: a body adds one turn, a hole takes one."""
+        turns = [(white, 0)]
+        for row in loops:
+            if answer[row[1]]:
+                by = 1 if answer[row[1]] == BODY else -1
+                turns = [(piece, n+m) for area, n in turns
+                         for piece, m in ((area.intersection(row[3]), by), (area.difference(row[3]), 0)) if piece.area > .01]
+        return sum(area.area for area, n in turns if n)/white.area
+    if any(painted(white) < .9 if solid >= .5 else painted(white) > .1 for white, solid in whites if not .3 <= solid < .5):
+        return [PLAIN]*len(parts)
+    return answer
+
+
+def told(drawings):
+    """The tones of every drawing, by its name. None at all: it lies on its own solid."""
+    with Pool() as pool:
+        return dict(zip(drawings, pool.map(tones, drawings.values(), 32)))
