@@ -85,7 +85,7 @@ check("--shell puts home's pictures in the release served and in its boot page, 
     fs.writeFileSync(path.join(shots, f), raw);
     files.push({ f, k, d, w, ...(l ? { l } : {}) });
   }
-  fs.writeFileSync(path.join(shots, "shots.json"), JSON.stringify({ bar: 80, files }));
+  fs.writeFileSync(path.join(shots, "shots.json"), JSON.stringify({ bar: 80, high: 1600, files }));
   execFileSync("python3", [path.join(here, "deploy.py"), "--shell", shots], { env: { ...process.env, PG_DEPLOY_ROOT: root }, encoding: "utf8" });
   const d = path.join(root, "current"), m = JSON.parse(fs.readFileSync(path.join(d, "manifest.json"), "utf8"));
   for (const x of files) {
@@ -96,6 +96,7 @@ check("--shell puts home's pictures in the release served and in its boot page, 
   const html = fs.readFileSync(path.join(d, "index.html"), "utf8");
   new (require("vm").Script)([...html.matchAll(/<script(?:[^>]*)>([\s\S]*?)<\/script>/g)].map(x => x[1]).filter(x => x.trim())[0]);
   assert.ok(html.includes(m.shell.wall.light[1440]) && html.includes('class="pg-hb"'));
+  assert.strictEqual(m.shell.high, 1600, "how high the wall's pictures are is told");
   assert.strictEqual(require("zlib").gunzipSync(fs.readFileSync(path.join(d, "index.html.gz"))).toString(), html, "its .gz is of the page as it is now");
 });
 check("never recursive: release 1's own wasm is not carried into release 4", () => {
