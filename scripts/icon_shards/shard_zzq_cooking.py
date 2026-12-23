@@ -48,7 +48,7 @@ def on_the_table(add):
     add('grater', 'upright', *shell(0, side), hold, *[seam((x-.25, y+.5), (x+.25, y-.5)) for y in (7.75, 11.25) for x in (6.5, 9.5)])
     jug = poly([(1, 2), (12, 2), (11.5, 15), (3.5, 15), (3, 6.5)], [1, 1, 2, 2, 1])
     ear = bend([(11.25, 5.25), (14.25, 5.25), (14.25, 10.75), (11, 10.75)], [0, 1.5, 1.5, 0])
-    scale = seam((3.85, 7.75), (7, 7.75)), seam((4, 10.75), (7, 10.75))
+    scale = seam((4.1, 7.75), (7, 7.75)), seam((4.25, 10.75), (7, 10.75))
     add('measuring-cup', 'square', *shell(0, jug), ear, *scale, solid=(*plates(0, jug), ear, *scale))
     # Its cup is off and full. A cap alone made a bottle of it, and a handle a jar.
     flask, cup = box(1.25, 1, 7.75, 15, [2.25, 2.25, 1.75, 1.75]), box(9, 9, 15, 15, [.5, .5, 2.25, 2.25])

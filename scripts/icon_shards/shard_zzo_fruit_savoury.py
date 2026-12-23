@@ -67,7 +67,7 @@ def vegetables(add):
     # A head with a frill, and in it the rib of a leaf that bends and has one more on its hollow side: an upright one with a pair was a tree.
     head = lobed(*[(*polar(8, 8, 4.75, 360/7*i-90), 2.25, 4) for i in range(7)])
     rib, twig = lambda y: chain(line((8, y), (8, 9)), circle_arc(12, 9, 4, 180, 238)), circle_arc(8, 6, 4.5, 90, 135)
-    add('cabbage', 'disc', *shell(0, head), curve(0, rib(14)), curve(0, twig), solid=(*shell(0, head), *[('Q', 0, (0, 0), run) for run in (rib(12.75), twig)]))
+    add('cabbage', 'disc', *shell(0, head), curve(0, rib(14)), curve(0, twig), solid=(*shell(0, head), *[('Q', 0, (0, 0), run) for run in (rib(12.75), twig)]), soft=True)
     # Three peas, and a stalk that bends: without the stalk the pod was `leaf`.
     pod = ease(almond(7.25, 8.75, 8, 10, -45), 1)
     add('pea-pod', 'square', *shell(0, pod), *[bead(7.25+d*sqrt(.5), 8.75-d*sqrt(.5), r) for d, r in ((-3, 1), (0, 1.25), (3, 1))], curve(0, circle_arc(14, 4.25, 2.5, 180, 270)))

@@ -67,7 +67,7 @@ def chance(add):
     rim = [polar(8, 8, 7, a) for a in range(-90, 270, 60)]
     sides = apart(ease(cut(poly(rim, 1), poly(face(5), 0), *[bar(polar(8, 8, 4, a), polar(8, 8, 9, a), None, False) for a in ways]), .5))
     add('dice-20', 'upright', wall(0, poly(rim, 1)), seam(*closed(face(4))), *[seam(polar(8, 8, 4, a), polar(8, 8, 6, a)) for a in ways], pivots=[(8, 8)],
-        solid=(*plates(0, *sides), pen((8, 8), *face(1.5), face(1.5)[0], (8, 8))))
+        solid=plates(0, *sides, poly(face(3), .75)))
     # Four blocks under the rim, on the diagonals, where the suit leaves them room. In the solid they are what is cut.
     pip = plates(0, poly([(8, 5), (10.25, 8), (8, 11), (5.75, 8)], .5))
     spot = lambda a, r, half: polar(*polar(8, 8, r, a), half, a+90)

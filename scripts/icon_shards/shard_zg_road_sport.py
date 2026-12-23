@@ -38,11 +38,11 @@ def car_parts(add):
     head, glint = poly([(1, 3), (9, 3), (11.25, 11.5), (1, 11.5)], [4, 1.75, 1.5, 3]), bar((4, 8.75), (6.75, 6))
     arm = pen((11.75, 4.75), (14.25, 14.25)), pen((10, 9.75), (12.9, 9.75))
     add('side-mirror', 'square', *shell(0, head), *arm, *plates(0, glint), solid=(*plates(0, cut(head, glint)), *arm))
-    # The frame of `alert-triangle`, in it the triangle that goes on and off. The plate reaches as far as that frame once its corners are round.
+    # The frame of `alert-triangle`, in it the triangle that goes on and off.
     plate = poly([(8, -.75), (16, 14.5), (0, 14.5)], 1.5)
     lamp = ease(grow(plate, -3.25), .75)
-    add('hazard-lights', 'triangle', ('B', 0, 6, [(8, 1), (15, 14.5), (1, 14.5)]), *plates(1, lamp), pivots=[(8, 8), (8, 10)],
-        solid=(*plates(0, cut(plate, ease(grow(plate, -2), .5))), *plates(1, lamp)))
+    frame = 'B', 0, 6, [(8, 1), (15, 14.5), (1, 14.5)]
+    add('hazard-lights', 'triangle', frame, *plates(1, lamp), pivots=[(8, 8), (8, 10)], solid=(frame, *plates(0, ease(grow(plate, -2), .5)), *plates(1, lamp)))
 
 
 def gripped(x, y, r, reach, a):

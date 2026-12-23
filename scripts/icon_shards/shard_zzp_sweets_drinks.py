@@ -47,7 +47,7 @@ def coil(x, y, start, count, out=0.):
 def baked(add):
     # Eight lobes round the square and four grooves right through: with straight sides it was a table, with a butter pat on it a keyboard.
     iron = lobed(*[(x, y, 2.5, 1) for x, y in ((4, 4), (8, 4), (12, 4), (12, 8), (12, 12), (8, 12), (4, 12), (4, 8))])
-    add('waffle', 'square', *shell(0, iron), *[('G', 0, 0, [(x, 2.5), (x, 13.5)]) for x in (6, 10)], *[('G', 0, 0, [(2.5, y), (13.5, y)]) for y in (6, 10)])
+    add('waffle', 'square', *shell(0, iron), *[('G', 0, 0, [(x, 2.5), (x, 13.5)]) for x in (6, 10)], *[('G', 0, 0, [(2.5, y), (13.5, y)]) for y in (6, 10)], soft=True)
 
     # Each cake hangs on the line of the one above, so three make a stack and no pile of coins. The butter is a low square pat: a round one
     # was the knob of a lid. The syrup is a tongue of the upper cake that hangs before the next one: as a line of the pen it was a hook.

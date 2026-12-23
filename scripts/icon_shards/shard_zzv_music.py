@@ -27,10 +27,11 @@ def winds(add):
 
 
 def strings(add):
-    # The pillar, the neck in its one long curve and the soundboard are one closed line, and the foot says that it stands.
+    # The pillar, the neck in its one long curve and the soundboard are one line. Both its ends stand in the foot, which says that the harp
+    # stands: closed, their sharp corner came out under it where corners are hard.
     left, right = (4.75, 3.75, 2), (12.75, 4.75, 1.5)
-    frame = belt(left, (*valley(left[:2], 2, right[:2], 1.5, 8, -1), -8), right, (3.25, 13.75, .5))
-    add('harp', 'square', ('U', 0, 0, frame), pen((6.25, 2.5), (6.25, 11.75)), pen((9.75, 3.5), (9.75, 9)), pen((1.75, 14.25), (8, 14.25)))
+    frame = belt((2.75, 14.25, 0), left, (*valley(left[:2], 2, right[:2], 1.5, 8, -1), -8), right, (3.5, 14, 0), closed=False)
+    add('harp', 'square', curve(0, frame), pen((6.25, 2.9), (6.25, 11.45)), pen((9.75, 3.75), (9.75, 8.7)), pen((1.75, 14.25), (8, 14.25)), soft=True)
     # A drum on a long neck. The strings run on over the skin to a wide bridge: without them it was a pan or a key, and with a short one a tick.
     drum, y, head = disc(8, 11, 5), 12.25, plates(0, lean(box(6.25, -1.25, 9.75, 1.5, .5)))
     slot = ease(join(bar((8, 8), (8, y)), bar((5.5, y), (10.5, y))), .25)
@@ -41,7 +42,7 @@ def strings(add):
     bay = box(6.5, -4, 9.5, 7.75, [0, 0, 1, 1])
     body = ease(cut(join(round_((4.25, 6.75, 2), (11.75, 7.5, 1.75), (8, 11, 3.5)), disc(8, 12, 4.5)), bay), 1)
     head = plates(0, lean(box(6.25, -1, 9.75, 1.75, [.5, 1.25, .5, .5])))
-    add('electric-guitar', 'diagonal', skin(0, lean(body)), leaned(0, (8, .25), (8, 8.25)), *head, leaned(0, (7, 12.25), (9, 12.25), kind='G'))
+    add('electric-guitar', 'diagonal', skin(0, lean(body)), leaned(0, (8, .25), (8, 8.25)), *head, leaned(0, (7, 12.25), (9, 12.25), kind='G'), soft=True)
     # A pick is a triangle all of whose sides are full. The note says what it is for: with a dot it was a pin, with a bar a shield.
     left, right, tip = (4.25, 5, 3.25), (11.75, 5, 3.25), (8, 12.75, 2)
     flank = lambda p, q, r: (*min((circle_circle_intersect(p[:2], r-p[2], q[:2], r-q[2], s)[0] for s in (1, -1)), key=lambda c: abs(c[0]-8)+abs(c[1]-7)), r)

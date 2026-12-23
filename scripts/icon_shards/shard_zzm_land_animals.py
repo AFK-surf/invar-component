@@ -1,7 +1,7 @@
 """Animals on land and birds, each by one feature."""
 from math import sqrt
 
-from icon_cut import box, disc, mirror, pen, plates, poly, round_, shell
+from icon_cut import PEN, box, cut, disc, ease, grow, mirror, pen, plates, poly, round_, shell
 from icon_geom import bearing, belt, chain, circle_arc, fillet_chain, line, polar, valley
 from icon_parts import bead, bend, curve, lobed, skin, steady
 
@@ -40,14 +40,20 @@ def draw_heads(add):
     brow, ear = (10.25, 5.75, 1.5), (12.5, 3.75, 1.5)
     horn = (11, 9, 10), (3, y, 1), (3+sqrt(3.75**2-(4.5-y)**2), 4.5, -2.75)
     head = round_(*horn, (7.6, 6.25, -1), brow, dip(brow, ear, .5), ear, (12.75, 7, 2.25), (14, 14, 1), (10, 14, 1), (8, 14, -1), (3.25, 10.75, 2.25))
-    add('rhino', 'square', skin(0, head), *plates(0, disc(10.75, 8.75, .75)), pen((7.25, 8), (2.25, 8), (2.6, 5.75), (3.25, 7.25), (4.5, 8)))
+    face = skin(0, head), *plates(0, disc(10.75, 8.75, .75))
+    # The horn is full, and its lower edge slopes into the line of the muzzle, so there is no step between them at any pen.
+    mass = poly([(2.6, 4.5), (4, 7), (7.5, 7.9), (1.75, 9)], [.5, 2.5, .25, .25])
+    add('rhino', 'square', *face, *steady(0, mass), solid=face)
 
     # One line from the tip of the lower jaw round the whole head and back to that jaw. Two teeth are the edge of the upper one. The nostril
     # and the eye stand up from a long flat snout: with a high skull it was a dinosaur, and with the mouth as a line in a closed head a wallet.
     head = [(1.75, 12.5), (14.25, 12.5), (14.25, 3.5), (9.5, 3.5), (8.5, 6), (4.25, 6), (3.75, 5), (1.75, 5), (1.75, 8.25), (3.5, 10), (5.5, 8.25), (7.5, 10),
             (9.25, 8.25), (10.25, 8.25), (10.25, 12.5)]
     bends = [0, .75, 2.25, 1.25, .75, .5, .5, .75, .5, .5, .5, .5, .5, .75, 0]
-    add('crocodile', 'strip', ('F', 0, 0, fillet_chain(head, bends)), *plates(0, disc(11.5, 6, .75)))
+    eye = disc(11.5, 6, .75)
+    skull, mouth = poly(head[:8], [.01, *bends[1:8]]), [(-1, 12.5), (10.25, 12.5), (10.25, 7.5), (7.5, 10), (5.5, 8.25), (3.5, 10), (-1, 6)]
+    whole = ease(cut(grow(skull, PEN/2), grow(poly(mouth, 0), -PEN/2)), .5)
+    add('crocodile', 'strip', curve(0, fillet_chain(head, bends)), *plates(0, eye), solid=plates(0, cut(whole, eye)))
 
 
 def draw_bodies(add):
@@ -59,7 +65,7 @@ def draw_bodies(add):
 
     # Two humps with sides so steep that the white between them stays open, over a straight belly that runs on into the neck.
     y = 10.25
-    back = belt((5, y, 0), (2.75, y-1, 1), (3.9, 4.25, 1.5), (6.2, 5, -.5), (8.5, 4.25, 1.5), (10.5, y, 0), closed=False)
+    back = belt((5, y, 0), (2.75, y-1, 1), (3.75, 4.25, 1.5), (6.25, 5.75, -.75), (8.75, 4.25, 1.5), (10.5, y, 0), closed=False)
     add('camel', 'square', ('F', 0, 0, back), bend([(5, y), (13, y), (13, 3.25)], [0, 2.5, 0]), *plates(0, round_((13.25, 3.25, 1.5), (14.25, 4, 1))),
         *[pen((x, y), (x, 14.25)) for x in (3.25, 8.75)])
 
