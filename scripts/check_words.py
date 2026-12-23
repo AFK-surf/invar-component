@@ -152,8 +152,8 @@ def words_follow_faults(root, side):
 # (English in a literal: a word with a capital, or two words and more, holes and all)
 WORDS_TABLE_RE = re.compile(r"^\W*(?:[A-Z][a-z]+|OK\b)|[a-z]{2,} [a-z]{2,}|\x01,? [a-z]{2,}|[A-Za-z]{2,}:? \x01")
 WORDS_TABLE_FILE = "words.pion"
-# (alike in every language, whole files: a programming language and its keywords)
-WORDS_TABLE_SAME = {"code_core.pion", "markdown_model.pion", "doc_model.pion"}
+# (alike in every language, whole files: a programming language and its keywords, a file format and its tags)
+WORDS_TABLE_SAME = {"code_core.pion", "markdown_model.pion", "doc_model.pion", "glyph_svg.pion", "glyph_svg_motion.pion"}
 # (a letter that shows a typeface)
 WORDS_TABLE_SAMPLES = {"Aa"}
 # (a group of words is defined in the table alone)

@@ -1,0 +1,344 @@
+///| An Invar glyph as an SVG file of its own (`glyph_svg`): what `Glyph` draws 24 points large, as paths a person can go
+///| on working with. A stroke stays a stroke, a round is an arc of its circle, and the colour is `currentColor` unless
+///| one is said, so on a page it takes the colour of the words round it. The one that moves is `animated_glyph_svg`
+///| (`glyph_svg_motion.pion`).
+
+import "desktop_icon_pack"
+import "desktop_tokens"
+import "icons"
+import "paint"
+
+///| The square it is drawn in: the grid the set is drawn on.
+let glyph_svg_size : Double = desktop_tokens::g_24
+
+///| `x` as short as it can be written with `digits` decimals.
+fn glyph_svg_num(x : Double, digits~ : Int = 2) -> String {
+  let mut unit = 1
+  for _ in 0..<digits {
+    unit = unit * 10
+  }
+  let whole = (x.abs() * unit.to_double() + 0.5).floor().to_int()
+  if whole == 0 {
+    return "0"
+  }
+  let out = StringBuilder::new()
+  if x < 0.0 {
+    out.write_string("-")
+  }
+  if whole >= unit {
+    out.write_string((whole / unit).to_string())
+  }
+  let mut rest = whole % unit
+  if rest > 0 {
+    out.write_string(".")
+    let mut place = unit / 10
+    while rest > 0 {
+      out.write_string((rest / place).to_string())
+      rest = rest % place
+      place = place / 10
+    }
+  }
+  out.to_string()
+}
+
+///| Numbers one after another, with no more between them than it takes to tell them apart.
+struct GlyphSvgText {
+  out : StringBuilder
+  mut tight : Bool
+}
+
+///|
+fn GlyphSvgText::new() -> GlyphSvgText {
+  GlyphSvgText::{ out: StringBuilder::new(), tight: true }
+}
+
+///|
+fn GlyphSvgText::letter(self : GlyphSvgText, s : String) -> Unit {
+  self.out.write_string(s)
+  self.tight = true
+}
+
+///|
+fn GlyphSvgText::num(self : GlyphSvgText, x : Double, digits~ : Int = 2) -> Unit {
+  let s = glyph_svg_num(x, digits~)
+  if !self.tight && !s.starts_with("-") {
+    self.out.write_string(" ")
+  }
+  self.out.write_string(s)
+  self.tight = false
+}
+
+///| `all` one after another.
+fn glyph_svg_nums(all : Array[Double], digits~ : Int = 2) -> String {
+  let to = GlyphSvgText::new()
+  for x in all {
+    to.num(x, digits~)
+  }
+  to.out.to_string()
+}
+
+///| A piece of an outline: straight to its last point, or along a circle about `(x, y)`, `r` from it.
+enum GlyphSvgPiece {
+  Straight
+  Arc(Double, Double, Double)
+}
+
+///| The circle through three points (none through three of a line).
+fn glyph_svg_circle(a : (Double, Double), b : (Double, Double), c : (Double, Double)) -> Option[(Double, Double, Double)] {
+  let (bx, by) = (b.0 - a.0, b.1 - a.1)
+  let (cx, cy) = (c.0 - a.0, c.1 - a.1)
+  let d = 2.0 * (bx * cy - by * cx)
+  if d.abs() < 0.000001 {
+    return None
+  }
+  let (bb, cc) = (bx * bx + by * by, cx * cx + cy * cy)
+  let (x, y) = ((cy * bb - by * cc) / d, (bx * cc - cx * bb) / d)
+  Some((a.0 + x, a.1 + y, (x * x + y * y).sqrt()))
+}
+
+///| Whether the points from `i` to `j` lie on one arc, a chord of it from each to the next: the arc, and how far they are
+///| from it.
+fn glyph_svg_arc(p : Array[(Double, Double)], i : Int, j : Int) -> Option[(GlyphSvgPiece, Double)] {
+  let n = j - i
+  guard glyph_svg_circle(p[i], p[i + n / 3], p[i + 2 * n / 3]) is Some((x, y, r)) else { return None }
+  if r > 40.0 * glyph_svg_size {
+    return None
+  }
+  let mut off = 0.0
+  let mut way = 0.0
+  for k in i..=j {
+    let (dx, dy) = (p[k].0 - x, p[k].1 - y)
+    let far = ((dx * dx + dy * dy).sqrt() - r).abs()
+    if far > desktop_tokens::svg_near {
+      return None
+    }
+    if far > off {
+      off = far
+    }
+    if k < j {
+      let (ex, ey) = (p[k + 1].0 - x, p[k + 1].1 - y)
+      let (cross, along) = (dx * ey - dy * ex, dx * ex + dy * ey)
+      let (cx, cy) = (ex - dx, ey - dy)
+      // (corners of a square and the ends of a side lie on a circle too: a chord of a round goes round little of it, always
+      // the same way, and the round stands hardly off it)
+      if along < 0.9 * r * r || cx * cx + cy * cy > 8.0 * desktop_tokens::svg_bow * r || (k > i && cross * way <= 0.0) {
+        return None
+      }
+      way = cross
+    }
+  }
+  Some((GlyphSvgPiece::Arc(x, y, r), off))
+}
+
+///| The point of a circle at the angle `a`.
+fn glyph_svg_on(x : Double, y : Double, r : Double, a : Double) -> (Double, Double) {
+  (x + r * a.cos(), y + r * a.sin())
+}
+
+///| How far round `(x, y)` it is from `i` to `j`, step by step.
+fn glyph_svg_round(p : Array[(Double, Double)], i : Int, j : Int, x : Double, y : Double) -> Double {
+  let mut out = 0.0
+  for k in i..<j {
+    let (dx, dy, ex, ey) = (p[k].0 - x, p[k].1 - y, p[k + 1].0 - x, p[k + 1].1 - y)
+    out = out + (dx * ey - dy * ex).atan2(dx * ex + dy * ey)
+  }
+  out
+}
+
+///| Whether every point between `i` and `j` lies on the line from one to the other, in this order.
+fn glyph_svg_straight(p : Array[(Double, Double)], i : Int, j : Int) -> Bool {
+  let (dx, dy) = (p[j].0 - p[i].0, p[j].1 - p[i].1)
+  let l = (dx * dx + dy * dy).sqrt()
+  if l < desktop_tokens::svg_near {
+    return false
+  }
+  let mut far = 0.0
+  for k in (i + 1)..<j {
+    let (ex, ey) = (p[k].0 - p[i].0, p[k].1 - p[i].1)
+    let along = (ex * dx + ey * dy) / l
+    if ((ex * dy - ey * dx) / l).abs() > desktop_tokens::svg_near * 0.5 || along < far || along > l {
+      return false
+    }
+    far = along
+  }
+  true
+}
+
+///| A line of points as the fewest straight lines and arcs that lie on it, and of as few the nearest, each with the point
+///| it ends at.
+fn glyph_svg_pieces(p : Array[(Double, Double)]) -> Array[(GlyphSvgPiece, Int)] {
+  let n = p.length()
+  // (the best way to the end from each point, the last first)
+  let cost : Array[Double] = Array::make(n, 0.0)
+  let next : Array[(GlyphSvgPiece, Int)] = Array::make(n, (GlyphSvgPiece::Straight, n))
+  for back in 1..<n {
+    let i = n - 1 - back
+    cost[i] = cost[i + 1] + 1.0
+    next[i] = (GlyphSvgPiece::Straight, i + 1)
+    let mut j = i + 2
+    while j < n && glyph_svg_straight(p, i, j) {
+      if cost[j] + 1.0 <= cost[i] {
+        cost[i] = cost[j] + 1.0
+        next[i] = (GlyphSvgPiece::Straight, j)
+      }
+      j = j + 1
+    }
+    let mut j = i + 3
+    while j < n {
+      guard glyph_svg_arc(p, i, j) is Some((arc, off)) else { break }
+      let whole = cost[j] + 1.0 + 0.3 * off / desktop_tokens::svg_near
+      if whole < cost[i] {
+        cost[i] = whole
+        next[i] = (arc, j)
+      }
+      j = j + 1
+    }
+  }
+  let out : Array[(GlyphSvgPiece, Int)] = []
+  let mut i = 0
+  while i < n - 1 {
+    out.push(next[i])
+    i = next[i].1
+  }
+  out
+}
+
+///| An outline's points in pairs, one that lies on the last left out; a closed one comes back to its first.
+fn glyph_svg_points(line : (Array[Double], Bool)) -> Array[(Double, Double)] {
+  let out : Array[(Double, Double)] = []
+  let put = fn(q : (Double, Double)) {
+    if out.is_empty() || icon_morph_dist(out[out.length() - 1], q) > 0.0005 {
+      out.push(q)
+    }
+  }
+  for i in 0..<(line.0.length() / 2) {
+    put((line.0[2 * i], line.0[2 * i + 1]))
+  }
+  if line.1 && !out.is_empty() {
+    put(out[0])
+  }
+  out
+}
+
+///| One outline written into a path.
+fn glyph_svg_outline(to : GlyphSvgText, line : (Array[Double], Bool)) -> Unit {
+  let mut p = glyph_svg_points(line)
+  if p.is_empty() {
+    return
+  }
+  let mut pieces = glyph_svg_pieces(p)
+  // (a closed one may have been begun in the middle of a round: begun again where a piece ends)
+  if line.1 && pieces.length() > 1 {
+    let from = pieces[0].1
+    let q : Array[(Double, Double)] = []
+    for k in 0..<p.length() {
+      q.push(p[(from + k) % (p.length() - 1)])
+    }
+    p = q
+    pieces = glyph_svg_pieces(p)
+  }
+  to.letter("M")
+  to.num(p[0].0)
+  to.num(p[0].1)
+  let mut at = p[0]
+  let mut begun = 0
+  for k, piece in pieces {
+    let end = p[piece.1]
+    match piece.0 {
+      Straight => if !(line.1 && k == pieces.length() - 1) {
+        if (end.1 - at.1).abs() < 0.005 {
+          to.letter("H")
+          to.num(end.0)
+        } else if (end.0 - at.0).abs() < 0.005 {
+          to.letter("V")
+          to.num(end.1)
+        } else {
+          to.letter("L")
+          to.num(end.0)
+          to.num(end.1)
+        }
+      }
+      Arc(x, y, r) => {
+        let sweep = glyph_svg_round(p, begun, piece.1, x, y)
+        let parts = (sweep.abs() / desktop_tokens::svg_sweep).ceil().to_int()
+        let from = (at.1 - y).atan2(at.0 - x)
+        for i in 1..=parts {
+          let a = from + sweep * i.to_double() / parts.to_double()
+          let q = if i == parts { end } else { glyph_svg_on(x, y, r, a) }
+          to.letter("A")
+          to.num(r, digits=3)
+          to.num(r, digits=3)
+          to.num(0.0)
+          to.num(0.0)
+          to.num(if sweep > 0.0 { 1.0 } else { 0.0 })
+          to.num(q.0)
+          to.num(q.1)
+        }
+      }
+    }
+    at = end
+    begun = piece.1
+  }
+  if line.1 {
+    to.letter("Z")
+  }
+}
+
+///| `lines` as the `d` of one path.
+fn glyph_svg_d(lines : Array[(Array[Double], Bool)]) -> String {
+  let to = GlyphSvgText::new()
+  for line in lines {
+    glyph_svg_outline(to, line)
+  }
+  to.out.to_string()
+}
+
+///| What a shape is drawn with, as far as it is not what the file says for all of them.
+fn glyph_svg_pen(solid : Bool, even_odd : Bool, alpha : Double, colour : String) -> String {
+  let out = StringBuilder::new()
+  if solid {
+    out.write_string(" fill=\"\{colour}\" stroke=\"none\"")
+    if even_odd {
+      out.write_string(" fill-rule=\"evenodd\"")
+    }
+  }
+  if alpha < 0.998 {
+    out.write_string(" opacity=\"\{glyph_svg_num(alpha)}\"")
+  }
+  out.to_string()
+}
+
+///| The colour as it is written.
+fn glyph_svg_colour(ink : Option[Int64]) -> String {
+  match ink {
+    Some(c) => "#" + desktop_tokens::color_hex(c)
+    None => "currentColor"
+  }
+}
+
+///| The file round `body`: the pen every stroke of it is drawn with, said once. A corner without a round is the pen's own.
+fn glyph_svg_file(body : String, pen : Double, colour : String, sharp : Bool, more~ : String = "") -> String {
+  let ends = if sharp { "stroke-linecap=\"square\"" } else { "stroke-linecap=\"round\" stroke-linejoin=\"round\"" }
+  "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"\{colour}\" stroke-width=\"\{glyph_svg_num(pen)}\" \{ends}\{more}>\n\{body}</svg>\n"
+}
+
+///| Its pen.
+fn glyph_svg_width(variant : desktop_tokens::IconVariant) -> Double {
+  text_invar_pen(glyph_svg_size, icons::IconWeight::Medium, variant)
+}
+
+///| The glyph `name` as an SVG file, drawn as `variant` says, in `ink` (`currentColor` unless said). `""` where the set
+///| has none of that name.
+pub fn glyph_svg(name : String, variant~ : desktop_tokens::IconVariant = desktop_tokens::IconVariant::default(), ink? : Int64) -> String {
+  let shapes = text_invar_shapes(name, glyph_svg_size, icons::IconWeight::Medium, desktop_tokens::Optical::Off, desktop_tokens::OpticalStrength::Balanced, variant~, rails=true).unwrap_or([])
+  if shapes.is_empty() {
+    return ""
+  }
+  let colour = glyph_svg_colour(ink)
+  let body = StringBuilder::new()
+  for sh in shapes {
+    let solid = sh.stroke == 0L
+    body.write_string("  <path\{glyph_svg_pen(solid, sh.even_odd, animated_glyph_share(sh), colour)} d=\"\{glyph_svg_d(sh.outlines)}\"/>\n")
+  }
+  glyph_svg_file(body.to_string(), glyph_svg_width(variant), colour, variant.corner == desktop_tokens::IconCorner::R0Sharp)
+}

@@ -92,7 +92,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles) · [Selection and sliders]
 | Component | Required | Optional | Use for | Not for |
 |---|---|---|---|---|
 | **`AmountDisplay`**<br>`amount_display.pion` | `text` | `prefix`, `placeholder`, `refused`, `label`, `fill`, `group` | A large amount, its whole digits grouped by three, that shrinks as it grows and shakes off a refused key. | A figure in running text (`FigureLabel`). |
-| **`ColorPicker`**<br>`color_picker.pion` | `color`, `on_change` | `mode`, `presets`, `label`, `copy_text`, `on_copied` | Choosing a colour by sliders or grid, with presets and a copyable hex. `ColorWell` is its trigger. | Picking among a few brand colours (`Swatch` in a `RadioGroup`-like row). |
+| **`ColorPicker`**<br>`color_picker.pion` | `color`, `on_change` | `mode`, `presets`, `label`, `copy_text`, `on_copied`, `card` | Choosing a colour by sliders or grid, with presets and a copyable hex. `ColorWell` is its trigger. | Picking among a few brand colours (`Swatch` in a `RadioGroup`-like row). |
 | **`MediaPickerField`**<br>`dropzone.pion` | `items`, `on_remove`, `on_add` | `on_files`, `label`, `add_label`, `disabled` | Attachment tiles with progress, remove and a drop target. `Dropzone` is the bare drop area. | A chat's attachments (`ChatComposer(attachments=…)`). |
 | **`Select`**<br>`select.pion` | `label`, `options`, `value`, `on_change` | `placeholder`, `icon`, `disabled`, `size`, `variant`, `content_variant`, `position`, `radius`, `high_contrast`, `open`, `lead` | One of a known list, 5–50 options, grouped. Opens with no animation; `ItemAligned` lays the chosen option over the trigger. | Fewer than 5 visible choices (`RadioGroup`, `Segmented`); searching (`Combobox`). |
 | **`Combobox`**<br>`combobox.pion` | `label`, `options`, `value`, `on_change` | `multiple`, `placeholder`, `search`, `empty`, `icon`, `disabled`, `open`, `query` | A long list filtered by typing, single or multiple. | A short list (`Select`); free entries (`TokenField`). |
@@ -264,7 +264,7 @@ app may call directly. Each takes `parent` first and returns `view::View`.
 
 | File | Components (required arguments) |
 |---|---|
-| `a_animated_glyph.pion` | `AnimatedGlyph`(name) — a glyph with an act of its own (`act`, `done`) or another state to turn into (`active`: a struck bell, a solid star); told nothing, as still as `Glyph`. It acts when what it stands for happens, never because a pointer passes |
+| `a_animated_glyph.pion` | `AnimatedGlyph`(name) — a glyph with an act of its own (`act`, `done`) or another state to turn into (`active`: a struck bell, a solid star); told nothing, as still as `Glyph`. It acts when what it stands for happens, never because a pointer passes. As a file to use outside an app: `glyph_svg`, and `animated_glyph_svg` for one that plays by itself |
 | `a_chart_canvas.pion` | `ChartCanvas`(spec) |
 | `a_day.pion` | `DayMark`(number, state, by) |
 | `a_drop_well.pion` | `DropDisc`(over, children) · `MediaThumb`(src, children) |

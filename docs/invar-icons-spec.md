@@ -4,7 +4,19 @@ Use `IconStyle::Invar` on the suite to select the drawings. It is the default of
 
 ## Browser
 
-Open **Icons** in the Playground, or `#/icons`. A category on the left, the icons in the middle, the chosen one on the right with its motion on a time line, its sizes and the code that draws it. A search looks in the names and in the search words. `#/icons/<name>` opens one icon. The page reads the list above and holds nothing of its own, so a new icon is there as soon as it is generated.
+Open **Icons** in the Playground, or `#/icons`. A category on the left, the icons in the middle, the chosen one on the right with its motion on a time line, its sizes and the code that draws it. Stroke, corners, fill and colour are chosen above the icons, for all of them. The name, an SVG, an SVG that moves and the Pion are copied as the page draws the icon at that moment. A search looks in the names and in the search words. `#/icons/<name>` opens one icon. The page reads the list above and holds nothing of its own, so a new icon is there as soon as it is generated.
+
+## Outside an app
+
+`glyph_svg(name, variant~, ink?)` writes an icon as an SVG file, `animated_glyph_svg(name, ms~, progress~, variant~, ink?)` one that plays its motion. Both are whole files: paste one into a page, save it, or open it in a drawing tool. Neither needs a script, a style sheet or an id, so the same one may stand on a page many times.
+
+- Colour is `currentColor`, so an icon pasted into a page takes the colour of the words round it. In an `<img>` there are none: say `ink`.
+- A stroke stays a stroke and a round an arc of its circle. Nothing is flattened into an outline.
+- The one that moves plays once as it appears. Where it is pasted into the page it plays again as a pointer comes over it. What stands for work going on repeats for ever.
+- The motion is the engine's own. The exporter looks at what `AnimatedGlyph` draws 120 times a second and keeps the moments a straight way between two others would miss by more than 0.02 of the 24 units. A part that keeps its form is moved and turned, one that does not has its outline drawn over. A new gesture needs nothing here.
+- A file cannot ask whether motion is to be reduced. Give the still one to who asks for less: `<picture><source srcset="bell.svg" media="(prefers-reduced-motion: reduce)"><img src="bell-moves.svg" alt=""></picture>`.
+- React does not take a written-out `onmouseenter`. Pasted into JSX the icon plays once; use the file as an image, or give the element an `onMouseEnter` that calls `setCurrentTime(0)`.
+- Most are 1 to 5 KB. A filled plate cut by something that turns (`radar`, `disc`) has no simpler telling and takes 100 to 150 KB.
 
 ## Coverage
 
