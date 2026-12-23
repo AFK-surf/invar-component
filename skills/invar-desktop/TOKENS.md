@@ -277,6 +277,11 @@ finish alone. The other finishes (`ShadowStep::finished`), light look:
 | `Flat` | none | none | none | none | as `Keycap` | none |
 | `Soft` (each 2 times as wide, 1.5 as low, 1.2 as deep) | blur 1.5, dy 1.125 | blur 2, dy 1.5 | blur 8, dy 1.5 | blur 16, dy 6 | blur 36, dy 12 | none |
 | `Hard` (no blur, the ink at 90%: `finish_hard_drop`, `finish_hard_ink_share`) | dy 2 | dy 2 | dy 3 | dy 3 | dy 4 | none |
+| `Tactile` (a hard lip in the look's soft line: `lip_raised`, `lip_depth`) | dy 2 | dy 3 | as `Keycap` | as `Keycap` | as `Keycap` | none |
+
+A `Tactile` key stands on a lip `lip_depth` (3pt) deep, a solid one's its own colour a step darker (`lip_ink`), a lined
+one's its line's, and goes `lip_press` (2pt) down into it as it is pressed, its foot staying where it stood. Its `Bold`
+edge is a soft grey, never the ink.
 
 Read a lift from the theme, by its name or its step as above, never from the table (`ShadowStep::plain`): the finish is
 in the theme. `shadow_float_room` (22pt; `shadow_float_room_up` 10pt over its top: the largest `Lg` lift of any finish in
@@ -711,7 +716,7 @@ Its code is `d0s0tkr`.
 | `brand_on` | `None`, or `Some(0xRRGGBBFFL)` through `with_brand_on(ink)` | the brand's own ink on its fill (`Theme::on_accent_fill`), held to Lc 60 on it |
 | `cta` | 2: `CtaSource::Ink`, `Accent` | where the main call to action takes its colour (`Theme::cta`, `Theme::on_cta`): the ink, or the accent's fill and what reads on it |
 | `edge` | 4: `EdgeStyle::Hairline`, `None`, `Line`, `Bold` | `Theme::edge_w` 1 / 0 / 1 / 2 and the colour of every rim and hairline (§4) |
-| `finish` | 4: `Finish::Keycap`, `Flat`, `Soft`, `Hard` | the three lifts, the key cap's shadow and the top light (§3) |
+| `finish` | 5: `Finish::Keycap`, `Flat`, `Soft`, `Hard`, `Tactile` | the three lifts, the key cap's shadow and the top light (§3) |
 | `feel` | 3: `MotionFeel::Restrained`, `Instant`, `Lively` | how every way travels (`MOTION.md` §3) |
 | `contrast` | 2: `Contrast::Standard`, `High` | the floors of §2.4 |
 | `canvas_tone` | 7: `CanvasTone::Standard`, `OledBlack`, `ElevatedDark`, `RecessedLight`, `Branded`, `TintedLight`, `InsetLight` | how bright the canvas is and how the panels and floating steps stand over it (§10.3); a dark tone draws only a dark look, a light one only a light look, `Branded` is dark in both |
@@ -802,6 +807,8 @@ suite, not the look: light or dark is the person's.
   an `i` code written before those two were counted, `i04z8ofi80tke`, reads as it did; its colours as a `g` code's).
 - Past the default `icon_variant`, a `j` code (14 characters: the `i` code's places, then the variant, the most
   significant, its colours as a `g` code's): `j1hxrz7l7k0tkc` is the default with Invar's icons cut square.
+- A finish past the first four (`finishes_e`, frozen: `Tactile`) is said in a `k` code (15 characters: the `j` code's
+  places, then the later finish, the most significant, its colours as a `g` code's).
 - The icon set counts in every one of them: the four open-source sets in the place they always had, Invar's in a block
   above every other place, so a code written before it reads as the set it said (`d000tkb` is the default with `Lucide`).
 - Every code ever written reads as it did: a `d` code reads every later choice at its default, an `e` code every
