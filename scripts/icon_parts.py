@@ -262,6 +262,6 @@ def marked(add, name, family, plate, *marks, pivots=()):
     add(name, family, *shell(0, plate), *plates(1, *marks), pivots=pivots, solid=plates(0, cut(plate, *marks)) + plates(1))
 
 
-def clear_of(shape, room):
-    """The body of what makes room for a mark, as far as the lines of it go with any end."""
-    return plates(0, cut(shape, grow(room, HALO-.375)))
+def clear_of(shape, *room):
+    """The body of a silhouette that makes room for a mark: as far as the lines of it go, with whatever ends."""
+    return plates(0, cut(grow(shape, -.375), *[grow(r, HALO-.375) for r in room]))

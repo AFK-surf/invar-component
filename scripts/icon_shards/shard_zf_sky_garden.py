@@ -111,7 +111,7 @@ def globes(add):
     far = disc(8+hub, 8, bow)
     land = [p for half in (cut(BALL, grow(far, .5)), common(BALL, grow(far, -.5))) for p in apart(cut(half, grow(clock), bar((-2, 8), (9, 8))))]
     add('globe-clock', 'disc', *rails(0, trim(circle_arc(8, 8, 6.25, 0, 360), room)), *rails(0, [left]), *hours(10.75, 10.75),
-        pivots=[(8, 8), (10.75, 10.75)], solid=(*plates(0, *[ease(p, .5) for p in land if area(p[0]) > 8]), *hours(10.75, 10.75)), body=(*clear_of(disc(8, 8, 6.625), clock), *plates(0, disc(10.75, 10.75, 3.875))))
+        pivots=[(8, 8), (10.75, 10.75)], solid=(*plates(0, *[ease(p, .5) for p in land if area(p[0]) > 8]), *hours(10.75, 10.75)), body=(*clear_of(BALL, clock), *plates(0, disc(10.75, 10.75, 3.875))))
 
 
 def draw_weather(add):

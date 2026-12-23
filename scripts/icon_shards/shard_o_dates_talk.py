@@ -6,7 +6,7 @@ from icon_bodies import (BUBBLE_SHELL, CHAT, CORNER, SEAL, arrow, bang, calendar
 from icon_cut import (PEN, apart, area, bar, box, cut, disc, ease, grow, join, pen, plates, poly, rail, rails, ribbon, round_,
                       shell, solid)
 from icon_geom import arrowhead, belt, chain, circle_arc, fillet_chain, line, polar
-from icon_parts import star, steady, yielding
+from icon_parts import clear_of, star, steady, yielding
 from icon_quality import HOLDS
 from icon_shards.shard_b_agent_state_comm import CLAPPER, handset
 
@@ -62,7 +62,8 @@ def dates(add):
     sheet = ease(cut(box(1.5, 6.75, 11, 15, [.25, .25, .25, 2.75]), grow(dial)), .75)
     add('calendar-clock', 'square', *open_frame([(1.5, 3), (14.5, 3), (14.5, 15), (1.5, 15)], 11, grow(dial, .125)), ('P', 0, HOLDS, rail(band(6, 2.75)[0], True)), pegs,
         ('U', 0, 0, circle_arc(x, y, 3.75, -90, 270)), *hands, pivots=[(8, 8), (x, y)],
-        solid=(*plates(0, band(5.75, 2.25), sheet), pegs, ('C', 0, 0, [(x, y), (4.5, 0)]), *hands))
+        solid=(*plates(0, band(5.75, 2.25), sheet), pegs, ('C', 0, 0, [(x, y), (4.5, 0)]), *hands),
+        body=(*clear_of(box(1.5, 3, 14.5, 15, 2.75), dial), *plates(0, disc(x, y, 4.125))))
 
     small, crease, slit = (1, 1.5, 14.5, 12), (4.25, 7.5), (4, 7)
     # A round bite that runs out level to the right: round there too, it left a spur on the wall.

@@ -54,7 +54,8 @@ def map_with(add, name, mark, at, room, short=False):
     a, b = 5.5-.25*short, 10.5
     plate = poly(sheet(a, b), [1.25, 0, 0, 1.25]*2)
     add(name, 'square', *walls, crease, *mark, pivots=[(8, 8), at],
-        solid=(*plates(0, *apart(ease(cut(plate, grow(room), *[box(x-AIR/2, -2, x+AIR/2, 18, 0) for x in (a, b)])))), *mark))
+        solid=(*plates(0, *apart(ease(cut(plate, grow(room), *[box(x-AIR/2, -2, x+AIR/2, 18, 0) for x in (a, b)])))), *mark),
+        body=clear_of(poly(sheet(5.75, 10.25), [1.25, .25, .25, 1.25]*2), grow(room, .25*short)))
 
 
 def globe_with(add, name, mark, at, room, *bay):
@@ -71,7 +72,7 @@ def globe_with(add, name, mark, at, room, *bay):
     sides, middle, north = cut(ball, grow(far, .5)), grow(far, -.5), box(0, 0, 16, 7.5, 0)
     parts = common(sides, north), common(middle, north), common(sides, box(0, 8.5, 8, 16, 0)), cut(middle, box(0, 0, 16, 8.5, 0), *bay)
     add(name, 'disc', *rails(0, [run for way in lines for run in trim(way, grow(room, HALO))]), *mark, pivots=[(8, 8), at],
-        solid=(*plates(0, *[ease(part, .5) for part in parts]), *mark), body=clear_of(disc(8, 8, 6.625), room))
+        solid=(*plates(0, *[ease(part, .5) for part in parts]), *mark), body=clear_of(ball, room))
 
 
 def meridians(bow, high, *sides):
