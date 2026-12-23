@@ -142,7 +142,7 @@ gate() {
     fi
   done
   local reach=off
-  if [ "$1" = test ] && [ "$only_pkg" = 0 ] && [ -n "${REACH_PREFIX:-}" ] && [ -n "${RUNNER_TEMP:-}" ]; then
+  if [ "$1" = test ] && { [ "$only_pkg" = 0 ] || [ "$native_only" = 1 ]; } && [ -n "${REACH_PREFIX:-}" ] && [ -n "${RUNNER_TEMP:-}" ]; then
     local base
     base="$(python3 -B scripts/ci_reach.py)"
     set -- "$@" --affected-from "${base:-$tmpdir/missing}"
