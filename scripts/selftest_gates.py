@@ -23,6 +23,7 @@ Runs:
      - `check_followed_size.py`: a size read straight in a followed function is RED in either library; in a handler, a
        reaction's body, `untracked` or told GREEN
      - `check_followed_size.py`: a size that lays the tree out again to answer, in `on_layout`, is RED; one told GREEN
+     - `upgrade.py`: an app of the old way is put right, and no more than that, by what the compiler itself says of it
      - `gates.sh`: the playground's own tests run in every scope of `--native-only` on macOS, once and alone, and
        a red one there is RED; elsewhere they are said to be skipped
      - `gates.sh`: `--scope` / `--changed-from` CLI validation + `derive_scope` (including `--no-renames` cross-paradigm `git mv`)
@@ -52,6 +53,7 @@ import check_motion_owned
 import check_invar_rev
 import check_playground_waits
 import check_real_components
+import upgrade
 import selftest_desktop_gates
 import selftest_mobile_gates
 
@@ -892,6 +894,129 @@ esac
     assert rc == 0 and asked == [] and "playground tests: skipped on Linux" in out, (rc, asked, out)
 
 
+UPGRADE_LIBRARY = """///|
+struct Row {
+  name : () -> String
+  n : Int
+}
+
+///|
+enum Lead {
+  Unit(() -> String)
+}
+
+///|
+fn button(_n : Int, label~ : () -> String, items? : () -> Array[String]) -> Int {
+  label().length() + items.unwrap_or(fn() { [] })().length()
+}
+
+///|
+fn picked(label~ : () -> String) -> Int {
+  label().length()
+}
+
+///|
+fn card(subtitle? : () -> String) -> Int {
+  subtitle.unwrap_or(fn() { "" })().length()
+}
+
+///|
+fn menu(action~ : (() -> String, Int), _more : () -> String) -> Int {
+  action.0().length()
+}
+
+"""
+
+# (a line as it was, as it is to be)
+UPGRADE_LINES = [
+    ("""let a = button(1, label="Save, \\{if on { "now" } else { "later, (or not" }}", items=["a", "b"])""",
+     """let a = button(1, label=fn() { "Save, \\{if on { "now" } else { "later, (or not" }}" }, items=fn() { ["a", "b"] })"""),
+    ("let b = button(2, label~)", "let b = button(2, label=fn() { label })"),
+    ("""let c = button(3, label="été") + button(4, label=if on { "x" } else { label }) // "a, (b\"""",
+     """let c = button(3, label=fn() { "été" }) + button(4, label=fn() { if on { "x" } else { label } }) // "a, (b\""""),
+    ("""let d = menu(action=("Undo", 3), "more, (")""", """let d = menu(action=(fn() { "Undo" }, 3), fn() { "more, (" })"""),
+    ("let e = Row::{ name, n: 1 }", "let e = Row::{ name: fn() { name }, n: 1 }"),
+    ("""let f = Row::{ name: "q", n: button(5, label="in", cancel_label="no") }""",
+     """let f = Row::{ name: fn() { "q" }, n: button(5, label=fn() { "in" }) }"""),
+    ("""let g = Lead::Unit("kg")""", """let g = Lead::Unit(fn() { "kg" })"""),
+    ("""let h = button(6, cancel_label="no", label=fn() { "y" })""", """let h = button(6, label=fn() { "y" })"""),
+    # A `match` wrong in every arm, whole; an argument that may be left out
+    ("""let i = picked(label=match a { 0 => { "a" }; 1 => if on { "b" } else { "c" }; _ => name })""",
+     """let i = picked(label=fn() { match a { 0 => { "a" }; 1 => if on { "b" } else { "c" }; _ => name } })"""),
+    ("let j = card(subtitle=name)", "let j = card(subtitle=fn() { name })"),
+    # Brackets and quotes in a string of many lines
+    ("""let k =\n    #| (unclosed "and {\n    #| more\n  let l = picked(label="x")""",
+     """let k =\n    #| (unclosed "and {\n    #| more\n  let l = picked(label=fn() { "x" })"""),
+]
+
+# What only a hand can put right: of these nothing is written
+UPGRADE_BY_HAND = """
+///|
+struct Asked {
+  name : Option[() -> String]
+}
+
+///|
+fn asks(name~ : Option[() -> String]) -> Int {
+  match name { Some(f) => f().length(); None => 0 }
+}
+
+///|
+fn told(name : Option[() -> String]) -> Int {
+  asks(name~)
+}
+
+///|
+fn number(n~ : Int) -> Int {
+  n
+}
+
+///|
+fn by_hand(label? : () -> String, on : Bool, n : Int, s : Option[String]) -> Int {
+  let _ = (Asked::{ name: s }, Asked::{ name: Some("a") })
+  let some = told(s) + told(Some("a")) + asks(name=s) + asks(name=Some("a")) + card(subtitle=Some("a"))
+  let half = picked(label=match n { 0 => fn() { "a" }; _ => "b" }) + picked(label=if on { fn() { "a" } } else { "b" })
+  let far = number(n=if on { let f : () -> String = "a"; f().length() } else { 0 })
+  some + half + far + button(7, label?) + button("8", label=fn() { "z" })
+}
+"""
+
+
+def test_upgrade_puts_right():
+    def app(root, lines, more=""):
+        body = "".join(f"  {line}\n" for line in lines)
+        write_tree(root, {
+            "pion.toml": '[package]\nname = "old_app"\nversion = "0.1.0"\n',
+            "src/app.pion": UPGRADE_LIBRARY + "///|\nfn page(label : String, on : Bool, name : String) -> Int {\n" + body
+            + "  let _ = (e, f, g, k)\n  a + b + c + d + h + i + j + l\n}\n" + more
+            + '\ntest "page" {\n  debug_assert(page("a", true, "b") > 0)\n}\n',
+        })
+        return root / "src/app.pion"
+
+    was, now = zip(*UPGRADE_LINES)
+    with tempfile.TemporaryDirectory() as td:
+        done = app(Path(td) / "now", now).read_text(encoding="utf-8")
+        old = app(Path(td) / "old", was)
+        before = old.read_text(encoding="utf-8")
+        # Said only: nothing is written
+        count, _ = upgrade.upgrade(old.parent.parent, ["cancel_label"], dry=True)
+        assert count > 0 and old.read_text(encoding="utf-8") == before, count
+        # An argument nobody named to take out stays, and is said to be left
+        _, left = upgrade.upgrade(old.parent.parent)
+        assert [e["message"].split("`")[1] for e in left] == ["cancel_label"] * 2, left
+        assert old.read_text(encoding="utf-8").count("cancel_label") == 2, old.read_text(encoding="utf-8")
+        # All of it put right: it builds, and is what a hand would write
+        _, left = upgrade.upgrade(old.parent.parent, ["cancel_label"])
+        assert left == [] and old.read_text(encoding="utf-8") == done, (left, old.read_text(encoding="utf-8"))
+        # Once more: nothing to do
+        assert upgrade.upgrade(old.parent.parent, ["cancel_label"]) == (0, [])
+        # What wants an eye is left as it stands (an `Option` tried and put back)
+        eye = app(Path(td) / "eye", now, UPGRADE_BY_HAND)
+        before = eye.read_text(encoding="utf-8")
+        count, left = upgrade.upgrade(eye.parent.parent)
+        assert len(left) >= 12 and eye.read_text(encoding="utf-8") == before, (count, left, eye.read_text(encoding="utf-8"))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
@@ -930,6 +1055,7 @@ def main():
         ("the playground's tests wait as a host does (EVERY_FRAME)", test_playground_waits_gate),
         ("a size read where only what is followed may be (SIZE_NOT_FOLLOWED)", test_followed_size_gate),
         ("a node drawn by a motion of its own that does not say so (MOTION_NOT_OWNED)", test_motion_owned_gate),
+        ("upgrade.py puts words and lists in functions where the compiler asks for one", test_upgrade_puts_right),
         ("gates.sh --native-only runs the playground's own tests in every scope on macOS and no others, red where one is", test_gates_run_the_playground_tests),
     ]
     for name, fn in unified:
