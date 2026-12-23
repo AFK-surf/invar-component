@@ -20,8 +20,6 @@ from math import dist
 from multiprocessing import Pool
 from pathlib import Path
 
-from shapely import Polygon
-
 from icon_draw import PEN, RATIO, arcs, curve, drawn, rounded, wall
 
 PLAIN, BODY, HOLE = range(3)
@@ -34,6 +32,8 @@ MARK = 12       # a hole no larger, with a mark of the outline in it, is only th
 ROOM = .9       # half of the widest seam that parts one thing into plates
 SLIM = .8       # half of what is slim for a body, from middle to middle of the lines beside it
 BESIDE = .6     # so much of the way round what is slim has to be beside a line
+BOW = .9        # an edge with no line on it that lies no farther from the straight way goes straight
+ROUND = 2.      # but where ink that stands apart from the body is as near as this all along: it goes round a badge
 OFF = .5        # what the lines may show otherwise than the body is, in square units
 SLACK = .15     # half of what is too slim to be drawn in the edge of a bed
 PAST = .12      # a bed goes a little past the middle of its lines: where a corner is cut and not rounded its line lies farther out
@@ -130,6 +130,7 @@ def carved(run):
 def whole(full, ink):
     """The masses of a solid, those of one thing joined. What hangs together in the outline is one thing, however many plates
     it is cut into; a badge is another, and keeps the room round it."""
+    from shapely import Polygon
     from shapely.ops import unary_union
     full = unary_union([full, *(hole for p in pieces(full) for hole in map(Polygon, p.interiors) if hole.area < MARK and ink.intersection(hole).area > SPECK)])
     things = []
@@ -148,6 +149,7 @@ def whole(full, ink):
 
 def body(drawing):
     """What is body, as an area as far as the middle of its lines."""
+    from shapely import Polygon
     from shapely.ops import unary_union
     ink = drawn(drawing)
     mass = whole(drawn(dict(drawing, solid=[r for r in drawing["solid"] if not carved(r)]), solid=True), ink)
@@ -160,8 +162,36 @@ def body(drawing):
     near = ink.union(broad).buffer(.06)
     slips = [p for p in pieces(mass.difference(broad).difference(ink).buffer(-SLACK).buffer(SLACK)) if p.exterior.intersection(near).length > BESIDE*p.length]
     mass = unary_union([broad, *(p.buffer(PEN/2).intersection(mass) for p in slips)]).buffer(SLIM).buffer(-SLIM).difference(holes)
-    mass = unary_union([p for p in pieces(mass) if p.difference(ink).area > SPECK])
+    mass = unary_union([levelled(p, ink) for p in pieces(mass) if p.difference(ink).area > SPECK])
     return unary_union([mass, *(w.buffer(PEN/2+PAST) for w in shut)])
+
+
+def levelled(piece, ink):
+    """An area whose edge goes straight from line to line where it has none on it."""
+    from shapely import LineString, Point, Polygon
+    from shapely.ops import unary_union
+    apart = unary_union([p for p in pieces(ink) if p.distance(piece) > .1])
+    line = list(piece.exterior.segmentize(.1).coords)[:-1]
+    free = [ink.distance(Point(p)) > .06 for p in line]
+    start = next((i for i in range(len(line)) if free[i-1] and not free[i]), None)
+    if start is None:
+        return piece
+    line, free = line[start:]+line[:start], free[start:]+free[:start]
+    out, i = [], 0
+    while i < len(line):
+        j = i
+        while j < len(line) and free[j]:
+            j += 1
+        if j-i > 2:
+            edge, way = line[i:j], LineString([line[i-1], line[j%len(line)]])
+            beside = not apart.is_empty and all(apart.distance(Point(p)) < ROUND for p in edge)
+            if beside or way.length < .3 or max(way.distance(Point(p)) for p in edge) > BOW:
+                out += edge
+            i = j
+        else:
+            out += line[i:max(j, i+1)]
+            i = max(j, i+1)
+    return Polygon(out, piece.interiors).buffer(0) if len(out) > 2 else piece
 
 
 def shown(drawing, lines):
