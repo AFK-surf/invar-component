@@ -856,10 +856,87 @@ fn invar_within(plate : Array[(Array[Double],Bool)],x : Double,y : Double) -> Bo
   inside
 }
 
-///| Construct the union of the expanded cuts, then subtract it once from
-///| the shell. A cut that leaves the shell is clipped to it. Between successive vertices and intersections, active edges
-///| have fixed vertical order. Their nonzero winding intervals are disjoint
-///| trapezoids. Shared sides cancel inside a single even-odd paint operation.
+///| The outline of an area that is gone over from left to right: its corners, and the two others each is joined to.
+struct InvarTrace {
+  at : Array[Double]
+  joined : Array[Int]
+  ends : Array[(Double,Int)]
+}
+
+fn InvarTrace::corner(self : InvarTrace,x : Double,y : Double) -> Int {
+  self.at.push(x)
+  self.at.push(y)
+  self.joined.push(-1)
+  self.joined.push(-1)
+  self.joined.length()/2-1
+}
+
+fn InvarTrace::join(self : InvarTrace,a : Int,b : Int) -> Unit {
+  let to=self.joined
+  to[if to[2*a]<0 {2*a}else{2*a+1}]=b
+  to[if to[2*b]<0 {2*b}else{2*b+1}]=a
+}
+
+///| Goes past the upright at `x`. `open` has the sides of the area left of it, `next` those right of it, each as slope,
+///| intercept, number and the corner it comes from (-1: it begins here). A side that goes on gets no corner. The ends
+///| that are left, taken in twos from the top down, bound the stretches with the area on one side alone: those are
+///| outline, and what has it on both sides is not.
+fn InvarTrace::pass(self : InvarTrace,x : Double,open : Array[(Double,Double,Int,Int)],next : Array[(Double,Double,Int,Int)]) -> Unit {
+  // Height, and the place in `open` or, counted down from -1, in `next`.
+  let ends=self.ends
+  ends.clear()
+  let put=fn(y : Double,k : Int){
+    let mut j=ends.length()
+    ends.push((y,k))
+    while j>0 && ends[j-1].0>y {ends[j]=ends[j-1];j=j-1}
+    ends[j]=(y,k)
+  }
+  for i,side in open {
+    let mut j=0
+    while j<next.length() && next[j].2!=side.2 {j=j+1}
+    if j<next.length() {next[j]=side}else{put(side.0*x+side.1,i)}
+  }
+  for j,side in next {
+    if side.3<0 {put(side.0*x+side.1,-1-j)}
+  }
+  for i in 0..<(ends.length()/2) {
+    let (top,foot)=(ends[2*i],ends[2*i+1])
+    let a=self.corner(x,top.0)
+    let b=if foot.0-top.0>1.0e-8 {self.corner(x,foot.0)}else{a}
+    if a!=b {self.join(a,b)}
+    for it in [(top.1,a),(foot.1,b)] {
+      if it.0>=0 {self.join(open[it.0].3,it.1)}
+      else {let side=next[-1-it.0];next[-1-it.0]=(side.0,side.1,side.2,it.1)}
+    }
+  }
+}
+
+///| Every corner has its two others by now, so each walk comes back to where it began.
+fn InvarTrace::outlines(self : InvarTrace,out : Array[(Array[Double],Bool)]) -> Unit {
+  let n=self.joined.length()/2
+  let seen=Array::make(n,false)
+  for start in 0..<n {
+    if seen[start] {continue}
+    let run : Array[Double]=[]
+    let mut last= -1
+    let mut k=start
+    while !seen[k] {
+      seen[k]=true
+      run.push(self.at[2*k])
+      run.push(self.at[2*k+1])
+      let to=self.joined[if self.joined[2*k]!=last {2*k}else{2*k+1}]
+      last=k
+      k=to
+    }
+    if run.length()>=6 {out.push((run,true))}
+  }
+}
+
+///| Construct the union of the expanded cuts, then subtract it once from the shell: a cut that stays within it is a hole,
+///| and where one leaves it the shell is drawn again as what is left. Between successive vertices and intersections,
+///| active edges have fixed vertical order, so what is kept there is a pile of trapezoids. Only the outline round them
+///| all is handed on. Their uprights would cancel in a single even-odd paint operation, but the renderer walks every side
+///| it gets, a shape's sides are what it takes time over, and a mark that moves is cut anew each frame.
 fn invar_union(cuts : Array[Array[Double]], fills : Array[(Array[Double],Bool)]) -> Unit {
   if cuts.is_empty() {return}
   let mut spill=false
@@ -873,16 +950,16 @@ fn invar_union(cuts : Array[Array[Double]], fills : Array[(Array[Double],Bool)])
   if spill {for run in fills {cuts.push(run.0)}}
   let xs : Array[Double]=[]
   let insert=fn(x : Double) {
-    let mut j=xs.length()
-    while j>0 && xs[j-1]>x {j=j-1}
-    if j<xs.length() && (xs[j]-x).abs()<1.0e-8 {return}
-    if j>0 && (x-xs[j-1]).abs()<1.0e-8 {return}
-    xs.push(x)
-    let mut k=xs.length()-1
-    while k>j {xs[k]=xs[k-1];k=k-1}
-    xs[j]=x
+    let mut lo=0
+    let mut hi=xs.length()
+    while lo<hi {
+      let mid=(lo+hi)/2
+      if xs[mid]<x {lo=mid+1}else{hi=mid}
+    }
+    if (lo<xs.length() && xs[lo]-x<1.0e-8) || (lo>0 && x-xs[lo-1]<1.0e-8) {return}
+    xs.insert(lo,x)
   }
-  // x range, slope, intercept, winding. Normalize each cut separately.
+  // x range, slope, intercept, winding (0: a side of the shell). Normalize each cut separately.
   let edges : Array[(Double,Double,Double,Double,Int)]=[]
   for c,path in cuts {
     let n=path.length()/2
@@ -902,48 +979,70 @@ fn invar_union(cuts : Array[Array[Double]], fills : Array[(Array[Double],Bool)])
       let b=path[i*2+1]-m*x
       insert(lo)
       insert(hi)
-      for e in edges {
-        if e.1<=lo || e.0>=hi || (m-e.2).abs()<1.0e-8 {continue}
-        let cross=(e.3-b)/(m-e.2)
-        if cross>lo && cross<hi && cross>e.0 && cross<e.1 {insert(cross)}
+      let mut k=0
+      let mut most=edges.length()
+      while k<most {
+        let mid=(k+most)/2
+        if edges[mid].0<lo {k=mid+1}else{most=mid}
       }
-      edges.push((lo,hi,m,b,if c>=cut_count {0}else if (x<u)==(area>0.0){1}else{-1}))
+      edges.insert(k,(lo,hi,m,b,if c>=cut_count {0}else if (x<u)==(area>0.0){1}else{-1}))
     }
   }
+  for i,e in edges {
+    let mut j=i+1
+    while j<edges.length() && edges[j].0<e.1 {
+      let f=edges[j]
+      j=j+1
+      if (f.2-e.2).abs()<1.0e-8 {continue}
+      let cross=(e.3-f.3)/(f.2-e.2)
+      if cross>f.0 && cross<e.1 && cross<f.1 {insert(cross)}
+    }
+  }
+  if spill {fills.clear()}
+  // The edges over the strip in hand, from the top down. The next strip has all but the same.
   let order : Array[Int]=[]
+  let mut begun=0
+  let trace=InvarTrace::{ at:[],joined:[],ends:[] }
+  let mut sides : Array[(Double,Double,Int,Int)]=[]
+  let mut next : Array[(Double,Double,Int,Int)]=[]
   for i in 1..<xs.length() {
     let x=xs[i-1]
     let u=xs[i]
     let mid=(x+u)*0.5
-    order.clear()
-    for j,e in edges {
-      if mid<=e.0 || mid>=e.1 {continue}
-      let y=e.2*mid+e.3
-      let mut k=order.length()
-      order.push(j)
-      while k>0 {
-        let prev=edges[order[k-1]]
-        if prev.2*mid+prev.3<=y {break}
-        order[k]=order[k-1]
-        k=k-1
-      }
+    let mut kept=0
+    for j in order {
+      if edges[j].1>mid {order[kept]=j;kept=kept+1}
+    }
+    order.truncate(kept)
+    while begun<edges.length() && edges[begun].0<mid {
+      if edges[begun].1>mid {order.push(begun)}
+      begun=begun+1
+    }
+    for at in 1..<order.length() {
+      let j=order[at]
+      let y=edges[j].2*mid+edges[j].3
+      let mut k=at
+      while k>0 && edges[order[k-1]].2*mid+edges[order[k-1]].3>y {order[k]=order[k-1];k=k-1}
       order[k]=j
     }
     let mut winding=0
     let mut inside= !spill
-    let mut top=0
+    next.clear()
     for j in order {
       let e=edges[j]
-      let open=winding!=0 && inside
+      let open=inside && (winding!=0)!=spill
       if e.4==0 {inside= !inside}else{winding=winding+e.4}
-      let next=winding!=0 && inside
-      if !open && next {top=j}
-      if open && !next {
-        let a=edges[top]
-        fills.push(([x,a.2*x+a.3,u,a.2*u+a.3,u,e.2*u+e.3,x,e.2*x+e.3],true))
-      }
+      if open!=(inside && (winding!=0)!=spill) {next.push((e.2,e.3,j,-1))}
     }
+    // (a side too steep to be counted can leave one without its other, over next to no width)
+    if next.length()%2==1 {next.truncate(next.length()-1)}
+    trace.pass(x,sides,next)
+    let past=sides
+    sides=next
+    next=past
   }
+  if !xs.is_empty() {trace.pass(xs[xs.length()-1],sides,[])}
+  trace.outlines(fills)
 }
 
 ///| A wider centred stroke gains half the extra width on either side.
