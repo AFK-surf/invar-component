@@ -27,7 +27,8 @@ Reuses `scripts/check_layers.py`'s comment/string stripper and its layer names (
   6. Curves drawn round, never in a fixed count of pieces (`POLYLINE_ARC`, `COARSE_CURVE_TOL`, `PEN_FIXED_TOL`,
      `FIXED_STEP_CURVE`), one line of words trimmed to cap and baseline (`NO_OPTICAL_INK`).
   7. Presses and pointers: a press shown reads `press_shown()` (`VISUAL_PRESSED`, `HELD_GATES_PRESS_SHOWN`), a hover's
-     look shows under a finger too (`HOVER_WITHOUT_PRESS`), what a hover fades in takes presses only while it is seen
+     look shows under a finger too (`HOVER_WITHOUT_PRESS`) and is kept by no focus nobody sees (`HOVER_FOCUS_UNSEEN`:
+     `focused()` or `focus_within()` asked beside the pointer), what a hover fades in takes presses only while it is seen
      (`HOVER_CLICK_THROUGH`: no transparent control that still catches the click), a hand pointer only on what presses
      (`CURSOR_ON_STATIC`); the focus goes into an overlay and back by `headless::overlay` alone, never handed over in an
      overlay's file (`OVERLAY_FOCUS`); the window's keymap is the app's: no component calls `View::keymap`, which
@@ -911,6 +912,10 @@ BEZIER_RE = re.compile(r"\bu\s*\*\s*u\s*\*|\(1\.0\s*-\s*t\)\s*\*\s*\(1\.0\s*-\s*
 OPTICAL_INK_RE = re.compile(r"\bwords_optical_ink\s*\(")
 PRESSED_RE = re.compile(r"\.pressed\s*\(\s*\)")
 HOVERED_RE = re.compile(r"\.(?:hovered|pointed|pointed_in|pointer_within)\s*\(\s*\)")
+# (the pointer asked for, and the keyboard's focus asked for whether or not it is seen)
+POINTER_ASKED_RE = re.compile(r"\.(?:hovered|pointed|pointed_in|pointer_within)\s*\(\s*\)|\bpressable_(?:hovered|lit)\s*\(")
+FOCUS_RAW_RE = re.compile(r"\.(?:focused|focus_within|has_focus_within)\s*\(\s*\)")
+CLOSURE_RE = re.compile(r"\bfn\s*\(\s*\)\s*(?:->\s*[\w:\[\], ]+\s*)?\{")
 HELD_RE = re.compile(r"\bwindow_held\s*\(\s*\)")
 FADE_CALL_RE = re.compile(r"\.(alpha|alpha_is|group_alpha|group_alpha_is)\s*\(")
 GATE_CALL_RE = re.compile(r"\.(presses|show|shows|shown_is|shown_by|takes|in_use)\s*\(")
@@ -971,10 +976,24 @@ def check_curves_and_presses(root):
                 faults.append(f"[VISUAL_PRESSED] {rel}:{at(m.start())}: a press shown reads `.press_shown()`, not `.pressed()`")
         for m in HOVERED_RE.finditer(stripped):
             call = _visual_call(stripped, m.start())
-            if call is not None and not re.search(r"\.(?:press_shown|pressed|focused)\s*\(", call):
+            if call is not None and not re.search(r"\.(?:press_shown|pressed|focus_shown)\s*\(|\bfocus_seen_in\s*\(", call):
                 faults.append(
                     f"[HOVER_WITHOUT_PRESS] {rel}:{at(m.start())}: a look only a pointer's hover reaches; show it under a "
-                    f"finger and to the keyboard too (`press_shown()`, `focused()`)"
+                    f"finger and to the keyboard too (`press_shown()`, `focus_shown()`, `focus_seen_in(v)`)"
+                )
+        # (asked beside the pointer, a focus nobody sees, as a closed menu gives it back, keeps what the pointer brought in)
+        for m in CLOSURE_RE.finditer(stripped):
+            body = _balanced_block(stripped, m.end() - 1)
+            # (what a closure in it asks is that one's own)
+            for inner in CLOSURE_RE.finditer(body, 1):
+                b = _balanced_block(body, inner.end() - 1)
+                body = body[: inner.end()] + " " * (len(b) - 2) + body[inner.end() + len(b) - 2 :]
+            f = FOCUS_RAW_RE.search(body)
+            if f and POINTER_ASKED_RE.search(body):
+                faults.append(
+                    f"[HOVER_FOCUS_UNSEEN] {rel}:{at(m.end() - 1 + f.start())}: `{f.group(0)}` beside the pointer is true too of a "
+                    f"focus nobody sees, so what the pointer brought in stays as it goes; ask `focus_seen_in(v)` (or "
+                    f"`v.focus_shown()` of the thing alone)"
                 )
         for m in HELD_RE.finditer(stripped):
             call = _visual_call(stripped, m.start())

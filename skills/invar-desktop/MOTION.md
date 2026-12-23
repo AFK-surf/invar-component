@@ -359,7 +359,12 @@ out. In each case the room is reserved first, and only an opacity, a turn or a p
   it should be seen, at once, but a moment late inside what scrolls, so a scroll flashes nothing. Gating it by
   `window_held()` swallows a quick tap's pulse (`HELD_GATES_PRESS_SHOWN`).
 - A look only a hover reaches is a fault: show it under a finger and to the keyboard too
-  (`hovered() || press_shown() || focused()`: `HOVER_WITHOUT_PRESS`).
+  (`hovered() || press_shown() || focus_shown()`: `HOVER_WITHOUT_PRESS`).
+- What a hover brings in over a thing (a row's actions, a message's, a video's bar) the keys bring in too, at once and to
+  be pressed at once, while their focus is on it or in it and seen: `focus_seen_in(v)` in the library, never `focused()`
+  or `focus_within()` beside the pointer (`HOVER_FOCUS_UNSEEN`). Those are true too of a focus nobody sees, as a menu
+  the pointer opened gives it back, and what the pointer brought in would never go. Gone, it takes no press and no
+  key, though the focus is still in it.
 - A control a hover fades in must not take presses while it is unseen: gate `.presses(` or `.show(` by the same state
   (`HOVER_CLICK_THROUGH`).
 - A press that turns into a scroll (past the touch slop) is called off. A pointer slid off the target lets the wash
