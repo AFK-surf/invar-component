@@ -281,7 +281,7 @@ MANY = {
     "view-in-ar": "faces and corners", "keyboard-hide": "keys", "git-pull-request-closed": "nodes", "git-pull-request-plus": "nodes",
     "scan-barcode": "bars", "typewriter": "keys", "calendar-days": "days", "cpu-sparkle": "pins", "bug-off": "legs", "brain-circuit": "leads",
     "neural-network": "nodes", "voice-id": "corners and bars", "select-all": "dashes", "select-half": "dashes",
-    "gradient": "dots", "film-grain": "grains", "hue": "dashes", "space-rover": "wheels", "puzzle-cube": "fields",
+    "gradient": "dots", "film-grain": "grains", "hue": "dashes", "molecule": "atoms and bonds", "space-rover": "wheels", "puzzle-cube": "fields",
     **{f"border-{side}": "dots" for side in ("inner", "top", "bottom", "left", "right", "none")},
 }
 
