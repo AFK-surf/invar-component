@@ -22,8 +22,8 @@ Reuses `scripts/check_layers.py`'s comment/string stripper and its layer names (
   4. Glass in one place: only `desktop_ui/src/a_liquid_glass.pion` calls `View::glass` / `Glass::` (`GLASS_OUTSIDE_ATOM`),
      nothing imports Invar's `lg` or `glass` (`GLASS_PACKAGE`).
   5. Motion: the next step never waits for the one it leaves to be gone (`STEP_FADE_GAP`: a delay of `tray_out_ms`);
-     every way set going goes through `go_way` / `go_way_from` / `put_way_at`, where its landing and the suite's feel
-     are said (`WAY_BYPASS`).
+     every way set going goes through `go_way` / `go_way_from` / `put_way_at`, and what moves for a cause through
+     `makes_way_for`, where its landing and the suite's feel are said (`WAY_BYPASS`).
   6. Curves drawn round, never in a fixed count of pieces (`POLYLINE_ARC`, `COARSE_CURVE_TOL`, `PEN_FIXED_TOL`,
      `FIXED_STEP_CURVE`), one line of words trimmed to cap and baseline (`NO_OPTICAL_INK`).
   7. Presses and pointers: a press shown reads `press_shown()` (`VISUAL_PRESSED`, `HELD_GATES_PRESS_SHOWN`), a hover's
@@ -656,6 +656,8 @@ def check_step_fade_gaps(root):
 # `NodeWay::go_from` / `put_at` more: a method of two (a mark's, a page stack's) is another's own)
 WAY_GO_RE = re.compile(r"\.(go|go_from|put_at)\s*\(")
 WAY_HOME = os.path.join(TOKENS_SRC, "motion.pion")
+# (`motion::moves_for` asks no feel: what makes way for a cause goes through `makes_way_for`, which does)
+MOVES_FOR_RE = re.compile(r"\bmotion::moves_for\s*(?:\[[^\]]*\])?\s*\(")
 
 
 def _positional_args(call):
@@ -694,6 +696,11 @@ def check_way_bypass(root):
                         f"go through `desktop_tokens::go_way` / `go_way_from` / `put_way_at`, where its landing and the suite's "
                         f"motion feel are said"
                     )
+            for m in MOVES_FOR_RE.finditer(stripped):
+                faults.append(
+                    f"[WAY_BYPASS] {rel}:{_line_at(stripped, m.start())}: `motion::moves_for` asks no feel; go through "
+                    f"`desktop_tokens::makes_way_for`"
+                )
     return faults
 
 

@@ -530,6 +530,7 @@ def test_motion_and_curves():
         ("WAY_BYPASS", "packages/desktop_ui/src/a_way.pion", "pub fn W(w : Int, n : Int) -> Unit { w.go(n, 1.0, m_choose, velocity=2.0) }\n"),
         ("WAY_BYPASS", "packages/desktop_ui/src/a_way.pion", "pub fn W(w : Int, n : Int) -> Unit { w.put_at(n, 0.0, 1.0, m_choose, 3.0) }\n"),
         ("WAY_BYPASS", "packages/desktop_ui/src/a_way.pion", "pub fn W(w : Int, n : Int) -> Unit { w.go_from(n, 0.0, 1.0, m_choose) }\n"),
+        ("WAY_BYPASS", "packages/desktop_ui/src/a_way.pion", "pub fn W(v : Int, on : () -> Bool) -> Unit { let _ = motion::moves_for(v, on, spec=m_choose) }\n"),
         ("OVERLAY_FOCUS", "packages/desktop_ui/src/card.pion", "pub fn C(v : Int) -> Unit { headless::overlay(v)\n v.ask_focus(visible=true) }\n"),
         ("OVERLAY_FOCUS", "packages/desktop_ui/src/card.pion", "pub fn C(v : Int) -> Bool { overlay_layer(v)\n v.tree.focused_now().1 }\n"),
         ("OVERLAY_FOCUS", "packages/desktop_ui/src/card.pion", "pub fn C(v : Int, f : Int) -> Unit { base_overlay_modal(v)\n f.focus() }\n"),
