@@ -5,7 +5,7 @@ name (`desktop_tokens::sp_8`, `desktop_tokens::theme(v).ink2`); a number or a `0
 gate failure (`RAW_COLOR`, `RAW_RADIUS`, `RAW_SPACING`, `WEIGHT_LITERAL`, `UI_LOCAL_VALUE` in `scripts/check_arch.py`).
 Contrast ratios, the styled corner and gap values and every preset's colours and code below were measured by running
 the library's own functions (`Theme::from_preset`, `contrast`, `brand_pair`, `Theme::corner`, `Theme::gap`,
-`field_fill`, `surface_wash`, `SuitePreset::encode`) at the pinned revision (`780b254`, Invar `f07ad4c7`).
+`field_fill`, `surface_wash`, `SuitePreset::encode`).
 
 The numbers of §2 to §9 are the default look's (`SuitePreset::default()`), value for value
 (`desktop_tokens/src/theme_test.pion`). They are a default, not a law: a preset turns the greys and the canvas's
@@ -185,7 +185,8 @@ A control or a surface is coloured by role (`buttons.pion`), never by a colour:
 - `Emphasis`: `Solid` (the tone's fill, what reads on it, the key cap's shadow and top light), `Tinted` (a wash of
   it, `tinted`: 12% light / 22% dark, its words in it), `Outline` (a key cap edged in it: 48% / 56% of a coloured
   tone, the hairline for a neutral one, `Theme::outline_w` wide), `Quiet` (the well's grey, or a
-  step further where that would not show: on a well, a dark floating surface, a coloured wash), `Plain` (no ground).
+  step further where that would not show: on a well, a dark floating surface, a coloured wash), `Plain` (no ground), `Dashed` (no ground
+  till the pointer comes, a dashed hairline round it, its words a step quieter: "add one").
 - `ButtonStyle::new(tone, emphasis)` is a control's whole look; `control_paint(th, style, under)` turns it into
   colours, its words kept at least `control_words_least` (Lc 45) on its ground in every look.
 - `desktop_ui::SurfaceTone`: `Kind` (the surface's own fill), `Tinted(tone)` (its fill washed with the tone),
@@ -392,7 +393,7 @@ below hold in every face; the tracking column is Inter's own and is zero in any 
   `btn_weight` (500: a button's words are medium in every look at this revision), `heading_weight` (600).
 - The display words (`TextStyle::display`: `Title1`, `Title2`, `Title3`, where no weight is said for them) and a
   metric's figures take the preset's `DisplayWeight`: `Semibold` (default) titles 600, figures 700; `Bold` 700 and
-  800; `Black` 800 and 900 (`DisplayWeight::title`, `DisplayWeight::figure`). A `Headline` and every smaller style
+  800; `Black` 800 and 900; `Regular` 400 and 500; `Light` 300 and 400 (`DisplayWeight::title`, `DisplayWeight::figure`). A `Headline` and every smaller style
   keep their own weight in every look.
 - Tracking is a share of the size as drawn, so it survives Dynamic Type (`ui::font_scale`) and a subtree's own scale
   (`provide_type_scale(v, fn() { 0.92 })`, never under `t_min`). `tracking_at(size)` gives it for a size off the ladder.
@@ -409,7 +410,7 @@ below hold in every face; the tracking column is Inter's own and is zero in any 
 - Atoms: `Label` (any style), `Title(level=1…4)` (24, 20, 18, 16), `Body`, `Footnote`, `Caption`. `Heading(level=1…9)`
   is 12, 14, 16, 18, 20, 24, then the display sizes 28, 35, 60 (Title1 set larger by a type scale).
 - Figures that line up or change: `tabular=true`. Lines: `Lines::One` (cut with an ellipsis, gives way first),
-  `Clip`, `Max(n)`, `Wrap`.
+  `NoCut`, `Clip`, `Max(n)`, `Wrap`.
 - A row's title is `row_title_style` (Body), its second line `row_sub_style` (Footnote).
 
 ## 6 Spacing
@@ -543,7 +544,7 @@ inside the box.
 |---|---|
 | Menu | card 200–320 wide, corner 10, padding 4; rows 28 tall, words 8 in, lead column 16, glyph 14, shortcut in Footnote at least 24 after the words; group title 24 tall in Caption 500; `menu_gap` 4 off its control, `menu_edge` 8 inside the window; a submenu opens after 120 ms, closes after 150 ms |
 | Dropdown (select, combobox, pickers) | card 180–320 wide, corner 10, padding 4; rows 28; 8 rows shown (`Select`: 10) |
-| Select | `SelectSize::S1` / `S2` / `S3`: 24 / 32 / 40 tall; typeahead resets after 500 ms |
+| Select | `SelectSize::S1` / `S2` / `S3`: 24 / 32 / 40 tall, `Compact` 28; typeahead resets after 500 ms |
 | Popover | 288 wide, padding 16, corner 10, 6 off its control |
 | Hover card | 320 wide, padding 16, 8 off; opens after 500 ms, closes after 200 ms |
 | Tooltip | line 24 tall, Footnote 500, 8 side padding, corner 6, at most 240 wide, 6 off; delay 500 ms |
@@ -709,7 +710,7 @@ Its code is `d000tkb`.
 | `control_shape` | 2: `ControlShape::Auto`, `Capsule` | every button, icon button and toggle round-ended, whatever the corners |
 | `menu_look` | 3: `MenuLook::Default`, `Inverted`, `Translucent` | a menu in the look of what opens it, in the other look, or of liquid glass (`SuitePreset::menu_preset`) |
 | `menu_accent` | 2: `MenuAccent::Subtle`, `Bold` | a menu's lit row a quiet wash, or the accent's fill with what reads on it |
-| `display_weight` | 3: `DisplayWeight::Semibold`, `Bold`, `Black` | how heavy titles and a metric's figures are (§5) |
+| `display_weight` | 5: `DisplayWeight::Semibold`, `Bold`, `Black`, `Regular`, `Light` | how heavy titles and a metric's figures are (§5) |
 | `field_style` | 2: `FieldStyle::Outlined`, `Filled` | a text field at rest (§4) |
 | `focus_style` | 2: `FocusRingStyle::Ink`, `Accent` | how a text field shows the keys are in it (§4) |
 | `heading`, `body` | 4 each: `FontChoice::Inter`, `System`, `Mono`, `Brand` | the faces (§5) |

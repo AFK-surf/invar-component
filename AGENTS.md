@@ -29,7 +29,9 @@ It houses two strictly isolated UI paradigms and a shared interactive playground
 - `bash scripts/gates.sh` passes: format, native and `wasm32` checks, single Invar rev, cross-paradigm isolation,
   four-layer direction and atom-only painting (`scripts/check_layers.py`), architecture and design-language gates
   (`scripts/check_arch.py`), one OKLCH palette (`scripts/check_color.py`), every colour and `Lc` the docs quote worked out from
-  the code (`scripts/check_doc_colors.py`; after a colour changes, `--write` puts the new figures in), no control drawn by
+  the code (`scripts/check_doc_colors.py`; after a colour changes, `--write` puts the new figures in), every
+  public name and argument the docs say held to the declarations (`scripts/check_doc_names.py`; after a signature or an enum
+  changes, `--write` puts it right in the catalogs, and a new component takes its row there), no control drawn by
   hand in the playground (`scripts/check_real_components.py`, whose list `scripts/playground_hand_drawn.txt` only shrinks),
   no playground test that waits by drawing every frame (`scripts/check_playground_waits.py`),
   showcase reach (`scripts/check_showcase.py`), hygiene (`scripts/check_hygiene.py`),

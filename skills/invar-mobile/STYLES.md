@@ -78,7 +78,7 @@ What each choice works out to (measured at this revision):
 
 **What mobile still does not open, on purpose.** There is no density axis: a phone's targets are 44pt / 48dp, its
 rows 48 / 52 / 64, its body text 17pt. That is the Human Interface Guidelines' floor for a finger and an eye at
-arm's length, not a style. There is no free edge style: `MobileEdge::Crisp` is one fixed line in one fixed grey
+arm's length, not a style. There is no free edge style: `MobileEdge::Subtle` and `Crisp` are two fixed lines
 round what stands on the page, and that is all of it; no `Outline` emphasis, no bordered button, no stroke in a
 brand's colour, no offset shadow. There is no free chrome: the tab bar is the floating capsule or the system's
 docked bar and nothing else; content still leaves on a soft edge; no header is a full-width colour bar. There is no
@@ -98,16 +98,16 @@ back as its literal).
 | `MobilePreset::warm_editorial()` | a magazine, a journal, a reading list | `Orange` | `Paper` | `Ink` | `Native` | `Flat` | `Native` | Brand / Inter |
 | `MobilePreset::minimal_flat()` | notes, a to-do list, settings, a utility | `Graphite` | `Whisper` | `Ink` | `Native` | `Flat` | `Native` | Inter / Inter |
 | `MobilePreset::oled_banking()` | a card or a bank that lives in dark | `Blue` | `Whisper` | `Accent` | `Native` | `Soft` | `Snappy` | Inter / Inter |
-| `MobilePreset::vivid_money(seed, on?)` | a money transfer led by a bright brand colour | the seed | `Whisper` | `Accent` | `Native` | `Soft` | `Native` | Inter / Inter |
-| `MobilePreset::playful_tactile(seed)` | a playful learning app, a game's menus | the seed | `Whisper` | `Accent` | `Native` | `Tactile3D` | `Lively` | Inter / Inter |
+| `MobilePreset::vivid_money(seed, on?, ink?)` | a money transfer led by a bright brand colour | the seed | `Whisper` | `Accent` | `Native` | `Soft` | `Native` | Inter / Inter |
+| `MobilePreset::playful_tactile(seed, on~)` | a playful learning app, a game's menus | the seed | `Whisper` | `Accent` | `Native` | `Tactile3D` | `Lively` | Inter / Inter |
 
 The first five leave every opt-in at the library's own. The last three are what the opt-ins are for:
 
 | Preset | Fill | Canvas tone | Tab bar | Button shape | Edge | Display weight | Also |
 |---|---|---|---|---|---|---|---|
 | `oled_banking()` | `Readable` | `OledBlack` | `Floating` | `Capsule` | `None` | `Bold` | `dark: true` as it is made |
-| `vivid_money(seed, on?)` | `Vivid`, words `on` | `Tinted` | `Floating` | `Capsule` | `Crisp` | `Black` | |
-| `playful_tactile(seed)` | `Vivid` | `Standard` | `Floating` | `Rounded` | `Crisp` | `Black` | |
+| `vivid_money(seed, on?, ink?)` | `Vivid`, words `on` | `Tinted` | `Floating` | `Capsule` | `Subtle` | `Black` | `ink` (light, dark): the accent as words; a switch in the fill (`SwitchTint::AccentFill`), no rules between rows |
+| `playful_tactile(seed, on~)` | `Vivid`, words `on` (white unless said) | `Standard` | `Floating` | `Rounded` | `Crisp` | `Black` | the tones' keys with the same words, a switch in the fill (`SwitchTint::AccentFill`) |
 
 No preset docks the tab bar: the floating capsule stays in every look. A product whose brief asks for the system's bar
 across the foot adds `with_tab_bar(.Docked, labels=true)`.
@@ -641,7 +641,7 @@ The shell has no action here: a docked bar's action is an accent disc, and this 
 Reference, as measured: the main button `#9FE870` with words `#163300`; in light a page of faint grey under pure
 white cards, each card and field with a clean line round it; the amount in the heaviest weight. The lime reads
 Lc 22 on white, so it cannot be an accent as words: the fill is `Vivid` and the brand's ink is its `on` (Lc 76).
-Choices: brand `#9FE870`, fill `Vivid` with `on` `#163300`; canvas tone `Tinted`; edge `Crisp`; display weight
+Choices: brand `#9FE870`, fill `Vivid` with `on` `#163300`; canvas tone `Tinted`; edge `Subtle`; display weight
 `Black`; tab bar `Docked` with names. That is
 `vivid_money(seed, on=…).with_tab_bar(.Docked, labels=true)`.
 
@@ -687,16 +687,16 @@ pub fn MySendMoney(parent : view::View) -> view::View {
 ```
 
 What the preset did: `Continue` is the lime itself with the brand's dark green words, in light and in dark;
-`Guaranteed rate` is the accent as words, `#599D1D` on the grey page's white card and `#A4E67C` in dark, never a
-second literal; the card, the grey group and the field each keep one 2pt line, and the rows inside the group have
+"Guaranteed rate" is the accent as words, `#599D1D` on the grey page's white card and `#A4E67C` in dark, never a
+second literal; the card, the grey group and the field each keep one hairline, and the rows inside the group have
 none; the amount and the card's figure are 900.
 
 ## Recipe 7: a playful learning app (`playful_tactile`)
 
 Reference, as measured: buttons in the brand's bright green `#58CC02` as it is, each a rounded key about 16 round
 standing on a darker band of its own colour that it sinks into when pressed; answer boxes with a clean line round
-them; titles in the heaviest weight; things land with a little give. Choices: brand `#58CC02`, fill `Vivid` (no ink
-of the brand's said: the library works out a deep green, `#0B2900`, Lc 60); finish `Tactile3D`; button shape
+them; titles in the heaviest weight; things land with a little give. Choices: brand `#58CC02`, fill `Vivid` (its
+words white, the preset's own `on`, as the reference's keys); finish `Tactile3D`; button shape
 `Rounded`; edge `Crisp`; display weight `Black`; feel `Lively`. That is `playful_tactile(seed)`. (Recipe 2 is the
 same green in the consumer preset, darkened to read as an accent: take that one where the brief is "friendly, our
 green", and this one where the brief shows the green itself on the keys.)
@@ -741,7 +741,7 @@ pub fn MyQuiz(parent : view::View) -> view::View {
 }
 ```
 
-What the preset did: `Check` is `#58CC02` with deep green words, its corners 16, a 4pt lip of `#4AAE00` under it;
+What the preset did: `Check` is `#58CC02` with white words, its corners 16, a 4pt lip of `#4AAE00` under it;
 pressed, it goes 3pt down into the lip and does not shrink. `Skip` is the same key in the pill's grey on a grey
 lip. The answers' group keeps its line; the question is 900. The page said none of it, and in the default look
 the same page is a blue capsule on a white page.
@@ -861,7 +861,7 @@ test "the four looks: each preset drew what the brief asked, by role" {
     let hero = my_look_holder(t, "Total balance")
     debug_assert(hero.ground == mobile_tokens::Theme::from_preset(look.with_dark(true)).well, "the hero is dark in both looks")
     debug_assert(hero.radius == mobile_tokens::r_l - mobile_tokens::roundness_step, "a crisp card: \{hero.radius}")
-    debug_assert(my_look_words(t, "Freeze card").ink == th.danger, "a quiet danger's words")
+    debug_assert(my_look_words(t, "Freeze card").ink == mobile_tokens::tone_ink(th, mobile_tokens::Tone::Danger), "a quiet danger's words")
     t.dispose()
   }
   debug_assert(mobile_tokens::Theme::from_preset(my_bank_look()).accent == 0x1A7F5AFFL, "a seed that reads is drawn as given")
@@ -948,7 +948,7 @@ test "the three matched looks: what was measured off each reference is read back
     debug_assert(my_look_words(t, "Guaranteed rate for 24 hours").ink == th.accent && th.accent != th.accent_fill, "as words, the accent worked out")
     debug_assert(mobile_tokens::apca(th.accent, th.canvas) >= mobile_tokens::accent_least - 0.005, "and it reads on the page")
     let (ew, ec) = mobile_tokens::edge_crisp(th)
-    debug_assert(ew == mobile_tokens::edge_crisp_w, "a crisp look")
+    debug_assert(ew == mobile_tokens::edge_subtle_w, "a hairline look")
     for words in ["Lin gets", "Fee"] {
       let box = my_look_holder(t, words)
       debug_assert(box.ground == th.well && box.edge.0 == ew && box.edge.1 == ec, "one line round \{words}: \{box.edge.0}")
@@ -974,7 +974,7 @@ test "the three matched looks: what was measured off each reference is read back
   let _ = t.frames(30, ms=16.0)
   let key = my_look_holder(t, "Check")
   debug_assert(key.ground == 0x58CC02FFL && my_look_words(t, "Check").ink == th.on_accent_fill, "the key in the green itself")
-  debug_assert(mobile_tokens::apca(th.on_accent_fill, 0x58CC02FFL) >= mobile_tokens::on_fill_least, "its words worked out to read")
+  debug_assert(th.on_accent_fill == 0xFFFFFFFFL && mobile_tokens::apca(th.on_accent_fill, 0x58CC02FFL) >= mobile_tokens::brand_declared_least, "its words white, as said")
   debug_assert(key.radius == mobile_tokens::r_m && key.h == mobile_tokens::btn_l, "a rounded key: \{key.radius}")
   let tree = match ui::view_tree() { Some(tr) => tr; None => abort("no tree") }
   let lips = tree.shadows_of(key.id)
@@ -1064,12 +1064,12 @@ Accent fill           Vivid           buttons and solid cards are #9FE870 itself
 Canvas tone           Tinted          light: page #F5F6F7 under #FFFFFF cards; dark: the standard page
 Tab bar               Docked, names   the system's bar, as the reference
 Button shape          Capsule         as measured
-Edge                  Crisp           one 2pt line round cards, groups and fields on the page
+Edge                  Subtle          one hairline round cards, groups and fields on the page
 Display weight        Black           the amount and the two largest titles 900, buttons 700
 
 Held by the native floor, and what the library keeps its own:
 - #9FE870 reads Lc 22 on white. As words and glyphs it is drawn #599D1D in light and #A4E67C in dark.
-- The reference's card border is 1pt. Drawn 2pt in the well's grey: the library's one crisp line.
+- The reference's card border is a grey of its own. Drawn in the library's hairline, worked out of the well.
 - The reference's rows are 44pt. Drawn 48 / 52: a finger's reach.
 - The reference's amount is in its own face. Drawn in the library's numeral face at 900.
 

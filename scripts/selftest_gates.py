@@ -14,6 +14,8 @@ Runs:
      - `check_color.py`: a palette kept two ways and a hex colour in the libraries are RED; black, white, seeds GREEN
      - `check_doc_colors.py`: a stale, an unplaced and a lost figure and a WCAG ratio on an `Lc` floor are RED; `--write`
        puts a stale one right
+     - `check_doc_names.py`: a name, an argument, a file or a row that is not the code's is RED, and a component the
+       catalog leaves out; `--write` puts the rows right
      - `check_real_components.py`: a control drawn by hand in the playground is RED, waived with a reason GREEN, its list
        only shrinks
      - `check_playground_waits.py`: a playground test that draws every frame is RED, waived with a reason GREEN
@@ -42,6 +44,7 @@ import check_arch
 import check_color
 import check_cross_paradigm
 import check_doc_colors
+import check_doc_names
 import check_followed_size
 import check_motion_owned
 import check_invar_rev
@@ -463,6 +466,69 @@ def test_doc_color_gate():
         check_doc_colors.ROOT = root
 
 
+def test_doc_names_gate():
+    code = """
+pub enum Kind {
+  Ink
+  Tone(Int)
+}
+
+pub fn Button(
+  parent : view::View,
+  label~ : () -> String,
+  on_press~ : () -> Unit, // (told, once)
+  kind~ : Kind = Kind::Ink,
+  icon? : String,
+) -> view::View {
+}
+
+pub fn sink_of(face : view::View, by~ : Double, still? : Bool) -> Unit {
+}
+"""
+    row = "| **`Button`**<br>`button.pion` | `label`, `on_press` | `kind`, `icon` | A press. |\n"
+    enum = "| Enum | Variants |\n|---|---|\n| `Kind` | `Ink` (the default) · `Tone(Int)` |\n"
+    signed = "```pion\nsink_of(face : view::View, by~ : Double, still? : Bool) -> Unit\n```\n"
+    good = row + enum + signed + """`Button(label~, on_press~; kind, …)`, `sink_of(face, by~; still)`, `desktop_ui::Kind::Ink`, `their_word`
+
+```pion
+let _ = desktop_ui::Button(p, label=fn() { "a, b" }, on_press=fn() { go(x=1) }, icon="x")
+<desktop_ui::Button in={p} label=>{"Save"} on_press=>{} kind={pick(1, 2,)} icon={"x"} />
+```
+"""
+    block = "```pion\nlet _ = desktop_ui::Button(p, {})\n```\n"
+    cases = [
+        (good, None),
+        (good + "`desktop_ui::Knob`\n", "DOC_NAME"),
+        (good + "`Kind::Gone`\n", "DOC_NAME"),
+        (good + "`Button(tint=1)`\n", "DOC_ARG "),
+        (good + block.replace("{}", "label=l, on_press=f, size=1"), "DOC_ARG "),
+        (good + block.replace("{}", "label=l"), "DOC_ARG_LEFT"),
+        (good + '```pion\n<desktop_ui::Button in={p} label=>{"a"} />\n```\n', "DOC_ARG_LEFT"),
+        (good + "`old_word`\n", "DOC_WORD"),
+        (good + "`gone.pion`\n", "DOC_FILE"),
+        (good.replace("Button", "Knob"), "DOC_NAME"),
+        ("nothing named\n", "DOC_MISSING"),
+        (good.replace("`kind`, `icon`", "`kind`, `size`"), "DOC_SIGNATURE"),
+        (good.replace("`label`, `on_press`", "`label`"), "DOC_SIGNATURE"),
+        (good.replace(" · `Tone(Int)`", ""), "DOC_SIGNATURE"),
+        (good.replace("on_press~; kind", "kind~; icon"), "DOC_SIGNATURE"),
+        (good.replace("still? : Bool", "still? : Int"), "DOC_SIGNATURE"),
+    ]
+    doc = "skills/invar-desktop/CATALOG.md"
+    for text, want in cases:
+        with tempfile.TemporaryDirectory() as td:
+            files = {"packages/desktop_ui/src/button.pion": code, "packages/a/pion.toml": "desktop_ui = 1", "packages/a/src/a_test.pion": "fn t() {\n  old_word()\n}\n", doc: text}
+            write_tree(Path(td), files)
+            found, _ = check_doc_names.faults_of(td, list(files), {doc: {"their_word"}})
+            assert any(want in f for f in found) if want else not found, f"expected {want}, got {found}"
+            if want == "DOC_SIGNATURE":
+                with contextlib.redirect_stdout(io.StringIO()):
+                    check_doc_names.faults_of(td, list(files), {doc: {"their_word"}}, write=True)
+                check_doc_names.read.cache_clear()
+                left, _ = check_doc_names.faults_of(td, list(files), {doc: {"their_word"}})
+                assert not left, f"--write left {left}"
+
+
 def test_real_components_gate():
     src = "packages/playground/src"
 
@@ -722,6 +788,7 @@ def main():
     unified = [
         ("one OKLCH palette (COLOR_PALETTE_DRIFT, COLOR_HEX)", test_color_gate),
         ("doc colours (DOC_COLOR_STALE, _UNKNOWN, _LOST, _RATIO, --write)", test_doc_color_gate),
+        ("doc names (DOC_NAME, _ARG, _ARG_LEFT, _SIGNATURE, _WORD, _FILE, _MISSING, --write)", test_doc_names_gate),
         ("cross-paradigm isolation (DEP_CROSS_PARADIGM, aliases, transitive bridge, no-.git)", test_cross_paradigm_gate),
         ("the system read in one file of each library (PLATFORM_READ)", test_platform_read_gate),
         ("unified hygiene merge history (legacy tip, refs/pull/N/merge RED, iconists RED)", test_unified_hygiene_merge_history),

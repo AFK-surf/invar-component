@@ -151,7 +151,7 @@ field is.
 | `display_weight` | `DisplayWeight` | `Semibold` | `Semibold`, `Bold`, `Black` |
 
 Built with `MobilePreset::default()`, `warm_editorial()`, `brand_consumer(seed)`, `fintech_crisp()`,
-`minimal_flat()`, `oled_banking()`, `vivid_money(seed, on?)`, `playful_tactile(seed)`; turned with `with_accent`,
+`minimal_flat()`, `oled_banking()`, `vivid_money(seed, on?, ink?)`, `playful_tactile(seed, on~)`; turned with `with_accent`,
 `with_brand`, `with_brand_ink(light, dark)`, `with_tones`, `with_switch_tint`, `with_brand_lip(lip)`, `with_neutral`, `with_cta`,
 `with_roundness`, `with_finish`, `with_feel`, `with_faces(heading~, body~)`, `with_material`, `with_dark`,
 `inverted()`, `with_fill(fill, on?)`, `with_canvas`, `with_tab_bar(style, labels~)`, `with_docked_tab`,

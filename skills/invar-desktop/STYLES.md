@@ -4,7 +4,7 @@ How to dress the Desktop library for a product: turning what a person says about
 into one `SuitePreset` and a few role parameters, without touching what keeps a desktop screen sound. Read this as soon
 as a request names a look ("warm and bookish", "our brand is teal", "a trading terminal", "brutalist"). Every code
 block below is a complete source file, type-checked and formatted, and every screen in one was run under
-`desktop_audit`'s gates in light and dark, against `invar-component` `780b254`
+`desktop_audit`'s gates in light and dark, against the library
 with the compiler its CI pins; every hex, ratio and code was measured by running the library's own functions there
 (`Theme::from_preset`, `contrast`, `brand_pair`, `field_fill`, `surface_wash`, `SuitePreset::encode`).
 
@@ -47,7 +47,7 @@ corrects the combinations that cannot stand.
 | 3 Edges and fields | borderless, hairlines, outlined, heavy black borders; grey filled inputs, a blue frame round the field being typed in | `edge`, `field_style`, `focus_style` | `EdgeStyle` `Hairline` · `None` · `Line` · `Bold`; `FieldStyle` `Outlined` · `Filled`; `FocusRingStyle` `Ink` · `Accent` |
 | 4 Finish, lift and menus | flat, soft shadows, hard shadows, glass; dark menus on a light window, a solid highlight on the lit row | `finish`, `material`, `menu_look`, `menu_accent` | `Finish` `Keycap` · `Flat` · `Soft` · `Hard`; `SurfaceMaterial` `Solid` · `LiquidGlass`; `MenuLook` `Default` · `Inverted` · `Translucent`; `MenuAccent` `Subtle` · `Bold` |
 | 5 Shape | square, sharp, round, pill buttons, "round cards but compact rows" | `style`, `radius_override`, `control_shape` | `DesktopStyle` `Vega` · `Nova` · `Maia` · `Lyra` · `Mira` · `Luma` · `Sera` · `Rhea`; `RadiusOverride` `Auto` · `None` · `Small` · `Medium` · `Large`; `ControlShape` `Auto` · `Capsule` |
-| 6 Density and type | compact, airy, serif headings, monospace, our typeface, heavy headlines and figures | `style`, `heading`, `body`, `icons`, `display_weight` | the same eight styles; `FontChoice` `Inter` · `System` · `Mono` · `Brand`; `IconStyle` `Lucide` · `Tabler` · `Phosphor` · `Remix`; `DisplayWeight` `Semibold` · `Bold` · `Black` |
+| 6 Density and type | compact, airy, serif headings, monospace, our typeface, heavy headlines and figures | `style`, `heading`, `body`, `icons`, `display_weight` | the same eight styles; `FontChoice` `Inter` · `System` · `Mono` · `Brand`; `IconStyle` `Lucide` · `Tabler` · `Phosphor` · `Remix`; `DisplayWeight` `Semibold` · `Bold` · `Black` · `Regular` · `Light` |
 | 7 Motion character | calm, snappy, no animation, playful | `feel` | `MotionFeel` `Restrained` · `Instant` · `Lively` |
 
 Light or dark is not an axis: it is the person's (`with_dark(ui::system_dark())`), unless the product is one look by
@@ -200,10 +200,8 @@ page, so `EdgeStyle::None` with `Finish::Flat` is drawn `Soft` (`normalized`): s
 you mean. `material` stays `Solid` unless the brief asks for glass; `LiquidGlass` turns floating chrome only, and the
 system's "less transparency" draws it solid again.
 
-Look for the finish in your pictures before you promise it. Measured in offscreen pictures on macOS since Invar
-`e7ee456b`: the `Keycap`, `Soft` and `Hard` lifts are all drawn (a `Hard` one, no blur, as its outline filled in the
-ink and dropped straight down under a button and a card; before that revision Invar drew no shadow without a
-blur).
+Look for the finish in your pictures before you promise it. Measured in offscreen pictures on macOS: the `Keycap`, `Soft` and `Hard` lifts are all drawn (a `Hard` one, no blur, as its outline filled in the
+ink and dropped straight down under a button and a card).
 
 A menu (a `DropdownMenu`'s, a `ContextMenu`, a `Menubar`'s, an `EditMenu`'s, a `NavigationMenu`'s panel) has two
 choices of its own, said together with `with_menus(menu_look, menu_accent)`:
@@ -335,7 +333,7 @@ role into colours. An app passes no colour, width, radius or shadow to a compone
 
 | Need | Say | What is drawn |
 |---|---|---|
-| A button that is not one of the seven kinds: a tinted accent, an outlined danger, a solid positive | `Button(style=ButtonStyle::new(Tone::…, Emphasis::…))` | `Tone`: `Neutral` · `Ink` · `Accent` · `Danger` · `Positive` · `Warning`. `Emphasis`: `Solid` (the tone's ground, what reads on it) · `Tinted` (a wash of it, 12% light / 22% dark, its words in it) · `Outline` (a key cap edged in it) · `Quiet` (the well's grey) · `Plain` (no ground till the pointer comes). Its words keep Lc 45 on its ground in every look. `kind` still says its role and haptic; a style a kind already has is drawn as that kind |
+| A button that is not one of the eight kinds: a tinted accent, an outlined danger, a solid positive | `Button(style=ButtonStyle::new(Tone::…, Emphasis::…))` | `Tone`: `Neutral` · `Ink` · `Accent` · `Danger` · `Positive` · `Warning`. `Emphasis`: `Solid` (the tone's ground, what reads on it) · `Tinted` (a wash of it, 12% light / 22% dark, its words in it) · `Outline` (a key cap edged in it) · `Quiet` (the well's grey) · `Plain` (no ground till the pointer comes) · `Dashed` (a dashed hairline, no ground till the pointer comes, its words a step quieter). Its words keep Lc 45 on its ground in every look. `kind` still says its role and haptic; a style a kind already has is drawn as that kind |
 | The same for a dialog's answer | `DialogAction::new(label, on_press=…, kind=…, style=…)` | as above |
 | One round control in a look whose controls are not | `Button(shape=ControlShape::Capsule)` | round ends |
 | A surface in a colour: a brand's card, a warning strip, a tinted note | `Surface(tone=…)`, `Card(tone=…)` with `SurfaceTone::Tinted(tone)` or `Solid(tone)` | `Tinted`: its kind's fill washed with the tone, its words in the theme's inks. `Solid`: the tone's fill (for `Tone::Accent` the brand's own colour, `Theme::accent_fill`); every `Label`, `Glyph`, tab, ghost button and link inside reads in what reads on it (`ink_on`), a control with a ground of its own keeps the theme's inks. Pass no ink to what it holds |
@@ -384,7 +382,7 @@ quietly fall back to the default look either.
 | Pure brand yellow `#FFD400` on a white page | the accent as words, a link and the focus ring reads Lc 55 on a light canvas, 45 on a dark one; words on a brand's fill read Lc 60 | `with_brand(0xFFD400FFL)`: every filled control and solid card is `#FFD400` as given, with `#322800` on it (Lc 79); as a link, a chosen mark and the focus ring it is `#B49500` in light and `#FBD53F` in dark | "Your yellow is kept as it is wherever it is a fill. As a link or a focus ring on white it is deepened so it can be seen." |
 | White words on a light brand's button (lime `#9FE870`) | words on a brand's fill read Lc 60 | white on the lime is Lc 25: the label is drawn in a deep ink of the brand's own hue (`#163100`, Lc 76). A mid brand keeps white (blue `#0D99FF` Lc 61, coral `#F2545B` Lc 66) | "White does not read on your colour. The label takes a deep ink of the colour's own hue; give your brand's own ink (`with_brand_on`) if it has one, or a deeper seed if the label must be white." |
 | 9pt type to fit more rows | no prose under 11pt; a micro step (9, 10pt) is a chrome role's alone (`TextRole`) | `Caption` (11pt) with `Mira` or `Nova`, `with_density(Density::Compact)`, tabular figures; 9–10pt only for a tag, a badge, a key cap, a ruler's tick (`Tag`, `Label(role=)`) | "Density comes from gaps and row heights, not from running words under 11pt." |
-| A status block of a fixed width with words laid over it (`Exceeded limit 329%` in a 72pt block) | words stay inside their ground, `tag_pad_min` clear, held by it (`ink_in_ground_faults`, `sibling_text_ground_faults`) | `Tag(parts=fn() { [Words("Exceeded limit"), Strong("329%")] })`: as wide as its words, a `max_width` to cut a long one | "A tag grows with its words; it is never given a width they do not fit." |
+| A status block of a fixed width with words laid over it ("Exceeded limit 329%" in a 72pt block) | words stay inside their ground, `tag_pad_min` clear, held by it (`ink_in_ground_faults`, `sibling_text_ground_faults`) | `Tag(parts=fn() { [Words("Exceeded limit"), Strong("329%")] })`: as wide as its words, a `max_width` to cut a long one | "A tag grows with its words; it is never given a width they do not fit." |
 | 20pt icon buttons, edge to edge | a pointer target is at least 24pt | `IconButtonSize::Compact` (24pt) | |
 | No focus rings, they spoil the look | the keyboard's focus is always seen: at least 1.5pt, Lc 30 | the ring in the look's accent | "Focus rings stay; they take your accent." |
 | Everything animates, menus and the palette too | what a key calls up or a pointer sweeps is answered on the next frame | `MotionFeel::Lively` for what travels; the palette, solid menus and highlights stay at once | |

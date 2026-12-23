@@ -210,7 +210,7 @@ bend, drawn once and at rest after) is a subtree's alone, said with `provide_mat
   press under `press_seen_least`, what is drawn there does. The hand alone is kept from it (`View::takes`, never
   `View::presses`, which lets go of the keys): the keys go to it, and stay in it, on its way.
 - A key kept down takes one thing away, never one after another (`taken_row_kept`, `m_taken_row.pion`): known by its going
-  up, as a host counts each time it is told again as another going down (`ui::non_mod_key_down_seq`).
+  up (`ui::on_window_key_up`), as a host counts each time it is told again as another going down.
 - What holds nothing is not shown: a menu with nothing in it does not open (`MenuCard`'s `holds`), a card with nothing to
   say is not laid out.
 - A control's own keys are `on_focused_key`: `on_key` is the whole window's, whatever has the focus. The window's
