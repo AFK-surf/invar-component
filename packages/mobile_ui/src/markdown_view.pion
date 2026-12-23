@@ -1,7 +1,7 @@
 ///| A block of rich text written in Markdown (`MarkdownView`): a reply, a note, release notes. A small parser of its
 ///| own reads it a line at a time (no patterns): `#` … `####` headings, paragraphs (lines run together until a blank
 ///| one), `-` / `*` / `+` bullets and `1.` numbered items, `>` quotes, and ```` ``` ```` code blocks (an optional
-///| language after the fence); inside a line, `**bold**`, `*italic*` / `_italic_`, `` `code` `` and `[words](link)`,
+///| language after the fence); inside a line, `**bold**`, `*italic*` / `_italic_`, `~~struck~~`, `` `code` `` and `[words](link)`,
 ///| a backslash keeping the mark after it as it is. How lines run together and break is `markdown_lines.pion`'s. What it
 ///| cannot read is shown as written.
 ///|
@@ -18,14 +18,17 @@ import "mobile_tokens"
 import "signals"
 import "text"
 import "ui"
+import "unicode_props"
+import "utf16"
 import "view"
 
-///| A run of words inside a block, as written: bold, italic, inline code, or a link (where it leads; `""`: none).
+///| A run of words inside a block, as written: bold, italic, struck through, inline code, or a link (where it leads; `""`: none).
 #derive(Eq)
 pub struct MdSpan {
   pub text : String
   pub bold : Bool
   pub italic : Bool
+  pub strike : Bool
   pub code : Bool
   pub link : String
 }
@@ -81,17 +84,45 @@ fn markdown_view_letter(c : Int) -> Bool {
   (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c >= 128
 }
 
-///| A line's runs of words as written (`**`, `*`, `_`, `` ` ``, `[…](…)`, `\`), a mark with no partner shown as it is.
+///| A mark can touch either end of a UTF-8 character.
+fn markdown_view_scalar(s : String, i : Int) -> Int {
+  let mut start = i
+  while start > 0 && (s.code_unit_at(start).to_int() & 0xC0) == 0x80 {
+    start = start - 1
+  }
+  utf16::cursor_step(s, start).0.to_int()
+}
+
+///| A mark touches its words on the inside. On the outside of an underscore, a letter,
+///| number, combining mark or another underscore keeps it in the name.
+fn markdown_view_touches(s : String, mark : String, inside : Int, outside : Int) -> Bool {
+  if inside < 0 || inside >= s.length() {
+    return false
+  }
+  let c = markdown_view_scalar(s, inside)
+  if c == 32 || (c >= 9 && c <= 13) || c == 0x85 || (c >= 128 && unicode_props::is_separator(unicode_props::general_category(c))) {
+    return false
+  }
+  if mark != "_" || outside < 0 || outside >= s.length() {
+    return true
+  }
+  let neighbor = markdown_view_scalar(s, outside)
+  let cat = unicode_props::general_category(neighbor)
+  neighbor != 95 && !unicode_props::is_letter(cat) && !unicode_props::is_number(cat) && !unicode_props::is_mark(cat)
+}
+
+///| A line's runs of words as written (`**`, `*`, `_`, `~~`, `` ` ``, `[…](…)`, `\`), a mark with no partner shown as it is.
 pub fn markdown_spans(line : String) -> Array[MdSpan] {
   let out : Array[MdSpan] = []
   let n = line.length()
   let buf : Array[String] = []
-  let mut bold = false
-  let mut italic = false
-  let flush = fn(bold : Bool, italic : Bool) {
+  // Keep a possible opener as text until its own mark closes it. Escapes, links and code are read only once.
+  let starts : Map[String, Int] = Map::new()
+  let mut empty = false
+  let flush = fn() {
     let t = buf.join("")
     if t != "" {
-      out.push(MdSpan::{ text: t, bold, italic, code: false, link: "" })
+      out.push(MdSpan::{ text: t, bold: false, italic: false, strike: false, code: false, link: "" })
     }
     buf.clear()
   }
@@ -112,8 +143,8 @@ pub fn markdown_spans(line : String) -> Array[MdSpan] {
         i = i + k
         continue
       }
-      flush(bold, italic)
-      out.push(MdSpan::{ text: line.slice(i + k, end).to_string(), bold, italic, code: true, link: "" })
+      flush()
+      out.push(MdSpan::{ text: line.slice(i + k, end).to_string(), bold: false, italic: false, strike: false, code: true, link: "" })
       i = end + k
       continue
     }
@@ -122,44 +153,66 @@ pub fn markdown_spans(line : String) -> Array[MdSpan] {
       let close = markdown_view_find(line, "](", i + 1)
       let end = if close > i { markdown_view_find(line, ")", close + 2) } else { -1 }
       if close > i && end > close {
-        flush(bold, italic)
+        flush()
         let href = line.slice(close + 2, end).to_string()
         for s in markdown_spans(line.slice(i + 1, close).to_string()) {
-          out.push(MdSpan::{ ..s, bold: s.bold || bold, italic: s.italic || italic, link: href })
+          out.push(MdSpan::{ ..s, link: href })
         }
         i = end + 1
         continue
       }
     }
-    // (`**`: bold, where it is closed later on the line or is the close)
-    if markdown_view_at(line, "**", i) && (bold || markdown_view_find(line, "**", i + 2) > i) {
-      flush(bold, italic)
-      bold = !bold
-      i = i + 2
-      continue
-    }
-    // (a `**` that opens nothing: as written)
-    if markdown_view_at(line, "**", i) {
-      buf.push("**")
-      i = i + 2
-      continue
-    }
-    // (`*` or `_`: italic, likewise; `_` inside a word (snake_case) is a letter)
-    if c == 42 || c == 95 {
-      let mark = line.slice(i, i + 1).to_string()
-      let inside = c == 95 && i > 0 && !markdown_lines_blank(line.code_unit_at(i - 1).to_int()) && line.code_unit_at(i - 1).to_int() != 10 && !italic
-      if !inside && (italic || markdown_view_find(line, mark, i + 1) > i) {
-        flush(bold, italic)
-        italic = !italic
-        i = i + 1
-        continue
+    if c == 42 || c == 95 || (c == 126 && markdown_view_at(line, "~~", i)) {
+      let mark = if c == 126 { "~~" } else if c == 95 { "_" } else if markdown_view_at(line, "**", i) { "**" } else { "*" }
+      let before = i - 1
+      let after = i + mark.length()
+      let start = starts.get(mark).unwrap_or(-1)
+      if start >= 0 && markdown_view_touches(line, mark, before, after) && (out.length() > start || buf.length() > 1) {
+        flush()
+        // Each kind has at most one open pair. A run is visited at most once per kind.
+        for j in start..<out.length() {
+          let run = out[j]
+          let words = if j == start { run.text.slice(mark.length(), run.text.length()).to_string() } else { run.text }
+          if words == "" { empty = true }
+          out[j] = match mark {
+            "**" => MdSpan::{ ..run, text: words, bold: true }
+            "~~" => MdSpan::{ ..run, text: words, strike: true }
+            _ => MdSpan::{ ..run, text: words, italic: true }
+          }
+        }
+        starts.remove(mark)
+      } else {
+        if start < 0 && markdown_view_touches(line, mark, after, before) {
+          flush()
+          starts.set(mark, out.length())
+        }
+        buf.push(mark)
       }
+      i = after
+      continue
     }
     buf.push(line.slice(i, i + 1).to_string())
     i = i + 1
   }
-  flush(bold, italic)
-  out
+  flush()
+  if !empty && starts.length() == 0 { return out }
+  // Drop a mark that stood alone before code or a link. Join an unmatched opener back to its words.
+  let unmatched : Array[Int] = []
+  for mark in starts.keys() { unmatched.push(starts.get(mark).unwrap_or(-1)) }
+  let kept : Array[MdSpan] = []
+  for i, run in out {
+    if run.text == "" { continue }
+    if kept.length() > 0 && unmatched.contains(i) {
+      let last = kept.length() - 1
+      let prev = kept[last]
+      if MdSpan::{ ..prev, text: run.text } == run {
+        kept[last] = MdSpan::{ ..prev, text: prev.text + run.text }
+        continue
+      }
+    }
+    kept.push(run)
+  }
+  kept
 }
 
 ///| `src`'s blocks, in order.
@@ -204,7 +257,7 @@ fn markdown_view_runs(spans : Array[MdSpan], heading : Bool) -> Array[text::Run]
   let out : Array[text::Run] = []
   for s in spans {
     let weight = if s.bold { if heading { mobile_tokens::w_bold } else { mobile_tokens::w_semibold } } else if heading { mobile_tokens::w_semibold } else { mobile_tokens::w_regular }
-    out.push(text::span(s.text, weight~, italic=s.italic, code=s.code, link=s.link))
+    out.push(text::span(s.text, weight~, italic=s.italic, code=s.code, link=s.link, strike=s.strike))
   }
   out
 }

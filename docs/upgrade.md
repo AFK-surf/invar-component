@@ -553,3 +553,4 @@ A change to a public name adds its row here, in the pull request that makes it.
 | `mobile_ui::Button` | the same, and `turned`, the glyph its own turns into, so its words stand clear of either |
 | Icons that move in a component as they are pressed, chosen or change their state (both libraries) | they are still, their other state there at once; `desktop_tokens::provide_icon_motion(root)` or `mobile_tokens::provide_icon_motion(root)` has them move as before. A spinner runs either way |
 | `share` on a phone | the same name, drawn as a box with an arrow up out of it (`share-up` in the set); on the desktop it stays three joined dots |
+| Mobile `MdSpan` literals | Add `strike: false` for ordinary text. The reader sets `strike` for `~~deleted~~`. |
