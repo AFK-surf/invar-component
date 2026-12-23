@@ -55,6 +55,8 @@ windows and [skills/invar-mobile](skills/invar-mobile/SKILL.md) for phone screen
 
 ## Use
 
+Raising a pin: [docs/upgrade.md](docs/upgrade.md) says what to change, the old way beside the new.
+
 ### Desktop
 
 ```toml
