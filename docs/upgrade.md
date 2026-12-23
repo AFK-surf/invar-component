@@ -558,3 +558,4 @@ A change to a public name adds its row here, in the pull request that makes it.
 | `LineColumn::brings(i, glides=, room=)` | `brings(i, glides=)`: the room is the page's |
 | `lines_past(m)` | none: how far a way goes past its end is worked out in the act |
 | A mobile overlay could still report open after its page was removed during dismissal | `is_open()` (`is_up()` for the attachment flow) returns `false` as soon as the outgoing layer is released, and any close callback runs once |
+| `tree_view_rows(nodes, open, chosen)`, `TreeRow` | none: `TreeView` keeps its rows itself |
