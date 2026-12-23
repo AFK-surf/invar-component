@@ -4,12 +4,13 @@ Use `IconStyle::Invar` on the suite to select the drawings. It is the default of
 
 ## Browser
 
-Open **Icons** in the Playground, or `#/icons`. A category on the left, the icons in the middle, the chosen one on the right with its motion on a time line, its sizes and the code that draws it. Stroke, corners, fill and colour are chosen above the icons, for all of them. The name, an SVG, an SVG that moves and the Pion are copied as the page draws the icon at that moment. A search looks in the names and in the search words. `#/icons/<name>` opens one icon. The page reads the list above and holds nothing of its own, so a new icon is there as soon as it is generated.
+Open **Icons** in the Playground, or `#/icons`. A category on the left, the icons in the middle, the chosen one on the right with its motion on a time line, its sizes and the code that draws it. Size (16, 20, 24), stroke, fill, corners and colour are chosen above the icons, for all of them; on a phone in the card its button opens. The name, an SVG, an SVG that moves and the Pion are copied as the page draws the icon at that moment, and the line is as wide as an app draws it at that size (`glyph_pen`, said beside the icon). `1×`, `2×` and `3×` only look closer. Autoplay lets the icons in sight act one after another, a few at a time. A search looks in the names and in the search words. `#/icons/<name>` opens one icon. The page reads the list above and holds nothing of its own, so a new icon is there as soon as it is generated.
 
 ## Outside an app
 
-`glyph_svg(name, variant~, ink?)` writes an icon as an SVG file, `animated_glyph_svg(name, ms~, progress~, variant~, ink?)` one that plays its motion. Both are whole files: paste one into a page, save it, or open it in a drawing tool. Neither needs a script, a style sheet or an id, so the same one may stand on a page many times.
+`glyph_svg(name, size~, variant~, ink?)` writes an icon as an SVG file, `animated_glyph_svg(name, size~, ms~, progress~, variant~, ink?)` one that plays its motion. Both are whole files: paste one into a page, save it, or open it in a drawing tool. Neither needs a script, a style sheet or an id, so the same one may stand on a page many times.
 
+- Write it at the `size` it is shown at (24 unless said). The line grows slower than the icon: 1.5 at 16, 1.68 at 20, 1.84 at 24. A file of 24 scaled down to 16 has a line of 1.22, thinner than the app's.
 - Colour is `currentColor`, so an icon pasted into a page takes the colour of the words round it. In an `<img>` there are none: say `ink`.
 - A stroke stays a stroke and a round an arc of its circle. Nothing is flattened into an outline.
 - The one that moves plays once as it appears. Where it is pasted into the page it plays again as a pointer comes over it. What stands for work going on repeats for ever.
