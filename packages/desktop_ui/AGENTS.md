@@ -25,11 +25,14 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   on one ladder of radii, tangent joints, a real silhouette, full and shared corners, flowing lines, few marks, no crumbs.
   A new icon moves only as the thing it shows moves in life (`icon_gesture`, on the beats of `icon_beat`); otherwise it
   rests. `python3 scripts/check_icon_ir.py --strict` must pass.
-- An icon in a component moves when what it stands for happens, never because a pointer passes: `AnimatedGlyph` with
+- An icon in a component is still: its other state is there at once and nothing acts, unless an app says icons move
+  (`desktop_tokens::provide_icon_motion`); no component says it for itself. Only what runs while work does goes on (a
+  spinner, a `loader`). Ask `icons_move`, or set out on `icon_way_on`, never `reduced_motion` alone.
+- Where icons move, one moves when what it stands for happens, never because a pointer passes: `AnimatedGlyph` with
   `active` for another state, `done` for an act that is done again and again, `act` with `brisk` and `place` where a place
   is chosen (only what turns or opens acts there), `WorkMark` for the state of a piece of work. See "When an icon moves"
   in the spec. `INVAR_UI_FILM=1 DESKTOP_SHOTS_ONLY=icons-ui` films all of them in one window.
-- `packages/desktop_icon_pack` holds the original Invar drawings and four imported open-source packs (Lucide ISC, Tabler MIT, Phosphor MIT, Remix
+- `packages/invar_icons` holds the original Invar drawings; `packages/desktop_icon_pack` four imported open-source packs (Lucide ISC, Tabler MIT, Phosphor MIT, Remix
   Icon 4.8.0 Apache-2.0) and precomputed mathematical optical offsets (`icon_pack`, `pack_shapes_in`,
   `optical_offset_in`). See `THIRD_PARTY_NOTICES.md`.
 
@@ -76,7 +79,7 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
     `shadow(Md)` and `Step(Md)` turn with it.
   - glyphs `g_12` … `g_24`, stroked `glyph_stroke` (1.5pt) at every size in the imported packs; Invar's own are drawn on
     a 24-unit grid with a 2.25-unit line, 1.5pt at `g_16`, and the pen grows with the root of the size
-    (`desktop_icon_pack::invar_pen`); the suite's `IconVariant` turns fill, stroke and corners. A control is a step of the one
+    (`invar_icons::invar_pen`); the suite's `IconVariant` turns fill, stroke and corners. A control is a step of the one
     table `ControlStep` (`controls.pion`: 24 … 40, its words, glyph, padding `(h - 8) / 2`, gap and corner), read through
     `Theme::control`; a row a `row_*` step through `Theme::row_h`; what is neither (an avatar, a media app's 48 / 56
     round button) a `mark_*`. No component keeps a size table of its own; the ladder's own names never leave

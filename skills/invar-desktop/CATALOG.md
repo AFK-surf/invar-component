@@ -284,7 +284,7 @@ app may call directly. Each takes `parent` first and returns `view::View`.
 | `a_outgoing_flight.pion` | `OutgoingFlightOverlay`(host) — sent messages on their way from the composer to the conversation, once over both; it takes no press |
 | `a_photo.pion` | `Photo`(source, label) |
 | `a_pressable.pion` | `Pressable`(label, on_press, children) |
-| `a_priority.pion` | `PriorityIcon`(priority) — a work item's priority as bars |
+| `a_priority.pion` | `PriorityIcon`(priority) — a work item's priority, a glyph of the icon set (`Priority::icon`) |
 | `a_progress.pion` | `ProgressRing`(value) |
 | `a_select_face.pion` | `ThemeSwatchChip`(dark) — a theme's swatch, light or dark: the `lead` of a theme picker's option |
 | `a_selection.pion` | `Selection`(selected, children) |

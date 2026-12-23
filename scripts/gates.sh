@@ -281,7 +281,7 @@ check_glass_and_blur() {
 }
 
 desktop_test_pkgs() {
-  local args=(-p desktop_tokens -p desktop_icon_pack -p desktop_ui -p desktop_audit)
+  local args=(-p invar_icons -p desktop_tokens -p desktop_icon_pack -p desktop_ui -p desktop_audit)
   if [ -d packages/desktop_pages ]; then
     args+=(-p desktop_pages)
   fi
@@ -290,7 +290,7 @@ desktop_test_pkgs() {
 
 task_desktop_wasm_and_tools() {
   local package
-  for package in desktop_tokens desktop_icon_pack desktop_ui desktop_audit; do
+  for package in invar_icons desktop_tokens desktop_icon_pack desktop_ui desktop_audit; do
     gate check --target wasm32 --json "packages/$package"
   done
   if [ -d packages/desktop_pages ]; then
@@ -302,7 +302,7 @@ task_desktop_wasm_and_tools() {
 
 task_mobile_wasm_and_tools() {
   local package
-  for package in mobile_tokens mobile_icon_pack mobile_ui mobile_audit mobile_pages; do
+  for package in invar_icons mobile_tokens mobile_icon_pack mobile_ui mobile_audit mobile_pages; do
     gate check --target wasm32 --json "packages/$package"
   done
   gate check --json packages/mobile_shots
@@ -506,7 +506,7 @@ case "$scope" in
     desktop_test_pkgs
     ;;
   mobile)
-    gate test --json --timings -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages
+    gate test --json --timings -p invar_icons -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages
     ;;
   playground)
     ;;

@@ -43,7 +43,7 @@ WORDS_FOLLOW_NOT_WORDS = {
         "id", "loc", "AttachHost::choose.ids", "InlinePhotoGrid.chosen", "NavStack.nav", "MarkdownEditorHost::set_lang.lang",
         "StackedMenuHost::push.label",
         # (a glyph's name)
-        "icon", "trailing_icon", "active_icon", "Glyph.name", "DocGlyph.name", "glyph_shapes_here.name", "Slider.leading",
+        "icon", "trailing_icon", "active_icon", "Button.turned", "Glyph.name", "glyph_shapes_here.name", "Slider.leading",
         "Slider.trailing", "TextField.leading", "SelectField.leading",
         # (a place's decimal point: the same in every language)
         "separator", "NumberPad.mark",

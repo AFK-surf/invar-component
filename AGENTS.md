@@ -10,6 +10,8 @@ It houses two strictly isolated UI paradigms and a shared interactive playground
 - **Mobile** (`packages/mobile_{tokens,icon_pack,ui,audit,pages,shots,films,bench}`): detailed iOS/Android HIG, gesture,
   motion, preset, and audit rules live in [`packages/mobile_ui/AGENTS.md`](packages/mobile_ui/AGENTS.md) and
   [`docs/mobile/`](docs/mobile/CATALOG.md).
+- **Shared** (`packages/invar_icons`): Invar's own icons, drawn by the rules of
+  [`docs/invar-icons-spec.md`](docs/invar-icons-spec.md). Both paradigms draw from it; it imports neither.
 - **Playground** (`packages/playground`): the sole package allowed to depend on both `desktop_*` and `mobile_*`.
 
 ## Paradigm isolation (zero waivers)
