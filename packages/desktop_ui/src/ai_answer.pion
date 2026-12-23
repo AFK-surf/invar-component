@@ -99,22 +99,22 @@ fn ai_answer_caret(c : view::View, s : AnswerStream, at : Int, p : view::View, w
   let back = motion::NodeWay::new(0.0)
   let shows = motion::NodeWay::new(1.0)
   let spots = a_answer_spots()
-  // (the middle of the caret, on the words laid out `w` wide and `h` tall)
-  let end = fn(w : Double, h : Double) -> (Double, Double) {
+  // (the middle of the caret, on the words laid out `w` wide and `h` tall, and the side those begin at)
+  let end = fn(w : Double, h : Double) -> (Double, Double, Double) {
     let said = signals::untracked(fn() { para.said.get() })
-    spots.of(words, said, w, fn() {
-      let (x, y) = a_answer_end_at(words, para.text, w, h)
-      let lead = if para.text == "" { 0.0 } else { desktop_tokens::answer_word_gap } + d / 2.0
-      [(if words.words_rtl_now() { x - lead } else { x + lead }, y)]
-    })[0]
+    let at = spots.of(words, said, w, fn() {
+      let (x, y, side) = a_answer_caret_at(words, para.text, w, h)
+      [(x, y), (side, 0.0)]
+    })
+    (at[0].0, at[0].1, at[1].0)
   }
-  // (where it stood, which way the words read and what they were: turned round it is there at once)
-  let was : signals::Ref[Option[(Double, Double, Bool, Int)]] = ui::ref_new(None)
+  // (where it stood, the side the words began at and what they were: turned round it is there at once)
+  let was : signals::Ref[Option[(Double, Double, Double, Int)]] = ui::ref_new(None)
   let settles = fn(w : Double, h : Double) {
-    let (x, y) = end(w, h + a_answer_leading(words))
-    let now = (x, y, words.words_rtl_now(), para.said.get())
+    let (x, y, side) = end(w, h + a_answer_leading(words))
+    let now = (x, y, side, para.said.get())
     match was.v {
-      Some((x0, y0, rtl0, said0)) if said0 != now.3 && rtl0 == now.2 => {
+      Some((x0, y0, side0, said0)) if said0 != now.3 && side0 == now.2 => {
         let t = c.cause_at()
         if y != y0 {
           back.put(0.0)
@@ -123,14 +123,19 @@ fn ai_answer_caret(c : view::View, s : AnswerStream, at : Int, p : view::View, w
           desktop_tokens::put_way_at(back, c, back.value_at(t) + x0 - x, 0.0, desktop_tokens::m_answer_caret, t, reach=1.0, tint=0.0)
         }
       }
-      Some((_, _, rtl0, _)) if rtl0 != now.2 => back.put(0.0)
+      Some((_, _, side0, _)) if side0 != now.2 => back.put(0.0)
       _ => ()
     }
     was.v = Some(now)
   }
   let _ = a_answer_over(c).points(view::Live::Is(false)).group_alpha(view::Live::By(fn() { shows.shown(c) }))
-  let _ = a_answer_placed(c, words, fn(w : Double, h : Double) -> (Double, Double) { end(w, h) }, fn() { let _ = para.said.get() })
+  let _ = a_answer_placed(c, words, fn(w : Double, h : Double) -> (Double, Double) {
+    let (x, y, _) = end(w, h)
+    (x, y)
+  }, fn() { let _ = para.said.get() })
   let _ = c.owns(p.on_layout(fn(_x, _y, w, h) { signals::untracked(fn() { settles(w, h) }) }))
+  // (turned round on its way, it goes on from nowhere: it is where its words end)
+  c.reacts(fn() { start_side(words) }, at_start=false, fn(_side : Double) -> Unit { back.put(0.0) })
   c.reacts(fn() { para.said.get() }, at_start=false, fn(_n : Int) -> Unit {
     signals::after_flush(fn() {
       if c.alive() {
@@ -243,29 +248,20 @@ fn ai_answer_cited(parts : Array[AnswerPart], wide : (Int) -> Double) -> Array[A
   out
 }
 
-///| How wide the citation of the number `n` is laid out in `v` (followed).
+///| How wide the capsule of the number `n` is in `v` (followed).
 fn ai_answer_cite_w(v : view::View, n : Int) -> Double {
   let w = words_width(v, n.to_string(), desktop_tokens::cite_style, desktop_tokens::cite_weight, tabular=true) + 2.0 * desktop_tokens::cite_pad
-  if n < 10 { return desktop_tokens::cite_w }
-  // (a wide one's target is never under a press's reach across: `pressable_extend`)
-  let reach = hit_of(v)
-  if w > reach { w } else { reach }
+  if w > desktop_tokens::cite_w { w } else { desktop_tokens::cite_w }
 }
 
-///| A citation's small capsule (`cite_h` tall, at least `cite_w` wide): its number `n` in the second ink on the pill grey (the accent's tint
+///| A citation's small capsule (`cite_h` tall, `wide` across, followed: `ai_answer_cite_w`): its number `n` in the second ink on the pill grey (the accent's tint
 ///| and ink while `lit`, followed), said as the source it cites; under the pointer or the keyboard's focus `on_lit` told it (`None` as it is left), pressed `on_press`.
-fn ai_answer_cite(parent : view::View, n : Int, said : () -> String, lit : () -> Bool, on_lit : (Option[Int]) -> Unit, on_press : () -> Unit) -> view::View {
+fn ai_answer_cite(parent : view::View, n : Int, wide : () -> Double, said : () -> String, lit : () -> Bool, on_lit : (Option[Int]) -> Unit, on_press : () -> Unit) -> view::View {
   let h = desktop_tokens::cite_h
   let b = Pressable(parent, label=said, on_press~, feel=PressFeel::None, haptic=Haptic::Tap, hit=h, children=fn(hit : view::View) -> Unit {
-    // (laid out as its square alone, the finger's reach past it pushing nothing: a word's line keeps its height and
-    // the citation stands on its word; a number of one figure a square, of more a wider one reaching past above and
-    // below)
-    if n >= 10 {
-      pressable_extend(hit, visual=h, wide=true)
-    } else {
-      pressable_extend(hit, visual=desktop_tokens::cite_w)
-    }
-    let _ = hit.center()
+    // (laid out as what is seen of it alone, the reach of a press past it pushing nothing: a word's line keeps its
+    // height, the citation stands on its word and the stop on it)
+    pressable_extend_rect(hit, fn() { (wide(), h) })
     let _ = hit.box(fn(face : view::View) -> Unit {
       let way = desktop_tokens::way_on(face, lit, spec=desktop_tokens::m_cite_in, back=desktop_tokens::m_cite_out, tint_by=fn() {
         let th = desktop_tokens::theme(face)
@@ -358,6 +354,7 @@ pub fn CitedAnswer(
 ) -> view::View {
   let lit : signals::Signal[Option[Int]] = signals::signal(None)
   let all = follow_once(sources)
+  let pieces = follow_once(parts)
   let source_of = fn(n : Int) -> AnswerSource {
     if n >= 1 && n <= all().length() {
       all()[n - 1]
@@ -377,7 +374,7 @@ pub fn CitedAnswer(
       .shrink(view::Live::Is(0.0))
       .gap(view::Live::By(fn() { desktop_tokens::theme(run).gap(desktop_tokens::answer_para_gap) }))
       reads_as_written(run, fn() {
-        for p in parts() {
+        for p in pieces() {
           if p is Words(w) {
             let way = direction_of_words(w)
             if way is Some(_) { return way }
@@ -385,7 +382,7 @@ pub fn CitedAnswer(
         }
         None
       })
-      let paras = follow_once(fn() { ai_answer_cited(parts(), fn(n) { ai_answer_cite_w(run, n) }) })
+      let paras = follow_once(fn() { ai_answer_cited(pieces(), fn(n) { ai_answer_cite_w(run, n) }) })
       follow_eq(run, paras, fn(i : Int, _p : AnswerCited) -> String { i.to_string() }, fn(slot, para, _at) {
         a_answer_paragraph(slot, fn(v) { para().runs(v) }, fn(p, words) {
           let spots = a_answer_spots()
@@ -408,7 +405,7 @@ pub fn CitedAnswer(
               // (what is seen of it in the middle of the room left for it, a finger's reach past that)
               let _ = at.box(fn(room : view::View) -> Unit {
                 let _ = room.width(view::Live::By(fn() { Some(cite().wide) })).height(view::Live::Is(Some(desktop_tokens::cite_h))).center()
-                let _ = ai_answer_cite(room, n, fn() { (words_here(room).chat.source)(n, source_of(n).title) }, fn() { lit.get() == Some(n) }, fn(o) {
+                let _ = ai_answer_cite(room, n, fn() { cite().wide }, fn() { (words_here(room).chat.source)(n, source_of(n).title) }, fn() { lit.get() == Some(n) }, fn(o) {
                   match o {
                     Some(_) => lit.set(o)
                     None => if lit.untracked() == Some(n) { lit.set(None) }
