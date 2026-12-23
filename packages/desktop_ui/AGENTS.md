@@ -178,7 +178,10 @@ bend, drawn once and at rest after) is a subtree's alone, said with `provide_mat
   a press shows reads `press_shown()`, a keyboard focus ring (`focus_w`, `focus_gap`, `Theme::focus`; a gate takes any
   width from `focus_w_least`, always at least `focus_contrast_least` on its canvas), the pointer an
   arrow over a control and a hand over a link only (`pressable_cursor`), nothing pressed through a control faded under
-  `press_seen_least`, a disabled control takes no press and no focus. Targets are at least `hit` (24pt).
+  `press_seen_least`, a disabled control takes no press and no focus but what it has: turned off with the keys on it, it
+  keeps them, read out as off, till they go on from there (`pressable_takes`; what `headless` makes through
+  `PressableKeeps`; one of a group gives them to the one beside it). `disabled` never says that a thing is not seen: that
+  is `shown`, or its holder's `View::presses`, and lets go of them. Targets are at least `hit` (24pt).
 - Hover and press are two steps, both from `a_pressable.pion` (`pressable_wash`, `pressable_lift`, `pressable_lit`), never
   `pointed() || press_shown()` written by hand. What is chosen and cannot be chosen again (a radio, a tab, a list's row)
   shows neither.
@@ -228,7 +231,10 @@ bend, drawn once and at rest after) is a subtree's alone, said with `provide_mat
 - Every slider goes through `m_slide.pion`: it answers on the press, not past a slop, a press on its knob moves nothing,
   the knob is carried by the point it was taken at; the arrows a step (or `slider_key_share`), Page Up / Down a tenth,
   Home and End its ends.
-- Anything pressable has a name.
+- Anything pressable has a name, and says all it shows: a screen reader reads a control as one thing, never the words drawn
+  in it. Its name is its title, its second line its `description`, its count or what is chosen in it its `value`, given to
+  `Pressable` (or `pressable_says_more` for a menu's row), never joined into the name; a group's or a menu's own words for
+  it keep them. `desktop_audit::unheard_words` finds what is shown and not said, over the whole catalog.
 - A side is a start or an end (`padding_logical`, `margin_logical`, `over_logical`: top, end, bottom, start), never a left
   or a right (`LOGICAL_SIDES`); what only ever reads left to right (a figure, code, a plot, a clock) says so once, at its
   root (`reads_ltr`). `desktop_mirror_test.pion` holds each demo, what it opens and the states none shows to its mirror.
