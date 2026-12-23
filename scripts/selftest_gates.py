@@ -694,8 +694,8 @@ def test_followed_size_gate():
     assert faults == [], faults
     # RED: laid out again to answer what `on_layout` tells, `untracked` or not, in either library
     for call in (
-        "let told = v.on_layout(fn(_x : Double, _y : Double, _w : Double, _h : Double) { tell(v.laid_size().0) })",
-        "let _ = b.on_layout(fn(_x, _y, _w, _h) {\n    let (w, _) = signals::untracked(fn() { b.laid_size() })\n    wide.set(w)\n  })",
+        "let told = v.on_layout(fn(_x : Double, _y : Double, _w : Double, _h : Double) { tell(v.laid_place_now().2) })",
+        "let _ = b.on_layout(fn(_x, _y, _w, _h) {\n    let (_, _, w, _) = signals::untracked(fn() { b.laid_window_now() })\n    wide.set(w)\n  })",
         "let _ = b.on_layout(fn(_x, _y, _w, _h) { at.set(b.laid_window_now()) })",
     ):
         for package in ("mobile_ui", "desktop_ui"):
@@ -703,7 +703,7 @@ def test_followed_size_gate():
             assert len(faults) == 1 and "[SIZE_LAID_AGAIN]" in faults[0] and f"{package}/src/card.pion:" in faults[0], (call, faults)
     # GREEN: what the layout just done told, where it was placed, a reading outside
     faults = run("\n".join([
-        "let size = size_laid(v)\n  let _ = v.on_layout(fn(_x, _y, _w, _h) { tell(size().0) })",
+        "let _ = v.on_layout(fn(_x, _y, _w, _h) { tell(v.laid_size().0) })",
         "let _ = v.on_layout(fn(_x, _y, _w, _h) { tell(signals::untracked(fn() { v.laid_size_told() })) })",
         "let _ = v.on_layout(fn(_x, _y, _w, _h) { tell(v.placed_window_now(), v.rect()) })\n  go(v.laid_size())",
         "let _ = v.on_layout(tell)",
