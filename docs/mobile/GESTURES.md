@@ -166,7 +166,7 @@ Everything a finger does, a keyboard and a screen reader do too, from the shared
 - **A menu** has it with no row lit yet: up and down (left and right in a capsule) go round its rows, Home and End to the
   first and last, a letter to the next row beginning with it, Return and Space press; right opens a row's own menu, left
   goes back.
-- **A swipe row**: the arrow the row moves along opens a side, its first action focused; `Escape`, the arrow back or an
+- **A swipe row**: one that holds nothing the keys stop on is a stop itself (else what it holds is); the arrow the row moves along opens a side, its first action focused; `Escape`, the arrow back or an
   action closes it, the focus back on the row. A screen reader has a button a side, named by its actions.
 
 A component hears its keys only while the focus is in it (`on_focused_key`): with the focus on what stands beside it, an
