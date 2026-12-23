@@ -114,7 +114,7 @@ What a screen shows: words, pictures, people, numbers and charts, messages and r
 
 How a screen is put together: surfaces and separators, rows, groups and lists.
 
-A disclosure or stacked menu chevron points its new way immediately. To animate those turns, opt in at the app root with `mobile_tokens::provide_icon_motion`.
+Disclosure, stacked menu and branch list chevrons, the floating action button, the camera controls button and the unit swap icon change state immediately. To animate those turns, opt in at the app root with `mobile_tokens::provide_icon_motion`.
 
 | Component | Call (required~; optional) | Use it for | Not for |
 |---|---|---|---|
