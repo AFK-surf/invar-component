@@ -199,6 +199,9 @@ under a regular sheet blurred, no bend, drawn once and at rest after) is a subtr
 - What the pointer chooses (a highlight, a panel, the focus) is `on_pointer_moved`; `pointed()` says only whether a thing
   itself is lit: it turns true too as a list scrolls or narrows a row under a pointer that stays still, which would take
   the choice from the keys (`POINTER_STILL`).
+- What the pointer over a thing brings in, the keys bring in while their focus is on it or in it and seen:
+  `focus_seen_in(v)` (`a_focus_ring.pion`), never `focused()` or `focus_within()` beside the pointer
+  (`HOVER_FOCUS_UNSEEN`), true too of the focus a menu the pointer opened gives back.
 - The focus ring is always whole. A row filling what holds it (`PressFeel::RowWash`) is ringed inside its own box; any
   other control outside, and what clips round it leaves it `focus_ring_room` (or the ring goes on the part that is seen,
   `focus_ring_on`). In a menu or a listbox the active row's ground is the mark; in a text field the caret and its edge.

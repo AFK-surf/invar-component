@@ -644,6 +644,17 @@ def test_press_hover_cursor():
             "pub fn H(p : Int, v : Int) -> Int { <ui::Box in={p} alpha={if v.pointed() || v.focused() { 1.0 } else { 0.0 }} on_press={fn() { () }} /> }\n",
         ),
     ]
+    for i, cond in enumerate((
+        "v.pointer_within() || v.focused()",
+        "v.pointed_in() || v.focus_within()",
+        "pressable_hovered(v) || v.has_focus_within()",
+        "if v.press_shown() { return true }\n v.hovered() || v.focused()",
+    )):
+        cases_fail.append((
+            "HOVER_FOCUS_UNSEEN",
+            f"packages/desktop_ui/src/m_reveal_{i}.pion",
+            f"pub fn R(v : Int) -> Int {{ let on = fn() {{ {cond} }}\n v }}\n",
+        ))
     for code, fname, body in cases_fail:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -653,15 +664,31 @@ def test_press_hover_cursor():
             rc, out = run_arch(root)
             assert rc == 1 and f"[{code}]" in out, f"expected [{code}] for {fname}:\n{out}"
 
+    # The focus asked on its own, or in a closure of its own, is not beside the pointer.
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        files = base_fixture()
+        files["packages/desktop_ui/src/m_reveal_ok.pion"] = (
+            "pub fn R(v : Int) -> Int {\n"
+            "  let on = fn() { v.pointer_within() || focus_seen_in(v) }\n"
+            "  let all = fn() { let caret = fn() { v.focused() }\n v.pointed() && caret() }\n"
+            "  let held = fn() { v.focus_within() }\n"
+            "  v\n"
+            "}\n"
+        )
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 0, f"expected a focus asked apart from the pointer to pass:\n{out}"
+
     # Properly gated hover action + pressable hand cursor must pass.
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         files = base_fixture()
         files["packages/desktop_ui/src/a_hover_ok.pion"] = (
             "pub fn H(v : Int, act : Int) -> Int {\n"
-            "  let _ = v.ground(view::Live::By(fn() { if v.hovered() || v.press_shown() || v.focused() { 1 } else { 0 } }))\n"
-            "  let _ = act.alpha(view::Live::By(fn() { if v.hovered() || v.focused() { 1.0 } else { 0.0 } }))\n"
-            "  let _ = act.presses(view::Live::By(fn() { v.hovered() || v.focused() }))\n"
+            "  let _ = v.ground(view::Live::By(fn() { if v.hovered() || v.press_shown() || v.focus_shown() { 1 } else { 0 } }))\n"
+            "  let _ = act.alpha(view::Live::By(fn() { if v.hovered() || v.focus_shown() { 1.0 } else { 0.0 } }))\n"
+            "  let _ = act.presses(view::Live::By(fn() { v.hovered() || v.focus_shown() }))\n"
             "  let _ = act.cursor(view::Live::Is(view::Cursor::Hand))\n"
             "  act.on_press(fn() { () })\n"
             "}\n"

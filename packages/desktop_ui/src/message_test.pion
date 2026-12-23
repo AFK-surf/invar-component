@@ -26,6 +26,19 @@ fn message_test_seen(d : view::Drawn) -> Double {
   a[0]
 }
 
+///| How much is drawn of the glyph standing in `box`: by the alpha of its nodes and every holder's.
+fn message_test_mark(t : ui::Tester, box : (Double, Double, Double, Double)) -> Double {
+  let (x, y, w, h) = box
+  let mut most = 0.0
+  for d in t.drawn() {
+    if d.shapes.length() > 0 && d.x >= x - 0.5 && d.x + d.w <= x + w + 0.5 && d.y >= y - 0.5 && d.y + d.h <= y + h + 0.5 {
+      let a = message_test_seen(d)
+      most = if a > most { a } else { most }
+    }
+  }
+  most
+}
+
 ///| `during` sets something going: laid out at most on its first frame, every frame after composited (at least
 ///| four), then rest.
 fn message_test_comes(t : ui::Tester, during : () -> Unit, label~ : String) -> Unit {
@@ -132,6 +145,22 @@ test "message: one's own bubble takes at most its share of the row; its time a q
   t.move_to(1.0, 1.0)
   desktop_audit::walk_on(t, 60)
   debug_assert(message_test_seen(test_support_words(t, "09:40")) < 0.01, "gone again")
+}
+
+test "message: the focus given back unseen to one's own bubble brings no time in; the keys on it do" {
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = Bubble(p, role=MessageRole::User, text=fn() { "On my way." }, note=fn() { "09:40" })
+    .focusable(view::Live::Is(true))
+    .says(view::Live::Is(Some(view::said(view::Role::Group, label="On my way."))))
+    .on_press(fn() { () })
+  })
+  let seen = fn() { message_test_seen(test_support_words(t, "09:40")) }
+  t.tab()
+  desktop_audit::walk_on(t, 60)
+  debug_assert(seen() > 0.99, "there for the keys: \{seen()}")
+  test_support_focus_unseen(t)
+  desktop_audit::walk_on(t, 60)
+  debug_assert(seen() < 0.01, "kept by a focus nobody sees: \{seen()}")
 }
 
 test "message: one sent just now rises and fades in on the compositor (laid out once as it is made, never on a frame of its way), then rests" {
@@ -521,17 +550,7 @@ test "message_actions: revealed on hover they are unseen and take no press at re
   t.set_frame_period(1000.0 / 240.0)
   let words = test_support_words(t, "An older answer.")
   let (x, y, w, h) = t.all(view::Role::Button, label="Copy")[0].rect
-  // (how much of its copy mark is drawn: by the alpha of its nodes and every holder's)
-  let seen = fn() -> Double {
-    let mut most = 0.0
-    for d in t.drawn() {
-      if d.shapes.length() > 0 && d.x >= x - 0.5 && d.x + d.w <= x + w + 0.5 && d.y >= y - 0.5 && d.y + d.h <= y + h + 0.5 {
-        let a = message_test_seen(d)
-        most = if a > most { a } else { most }
-      }
-    }
-    most
-  }
+  let seen = fn() { message_test_mark(t, (x, y, w, h)) }
   debug_assert(seen() < 0.01, "unseen at rest: \{seen()}")
   t.assert_unseen_press(label="at rest")
   t.tap(x + w / 2.0, y + h / 2.0)
@@ -581,6 +600,65 @@ test "message_actions: revealed on hover they are unseen and take no press at re
   t.key(ui::key_space)
   desktop_audit::walk_on(t, 30)
   debug_assert(copied.v == 2, "pressed by the keys")
+}
+
+test "message_actions: revealed on hover, the focus given back unseen, to the message or to one of them, keeps none of them; Space and Enter press none unseen; Tab brings them in at once, to be pressed" {
+  let copied = signals::ref_new(0)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = Message(p, role=MessageRole::Assistant, text=fn() { "An older answer." }, on_copy=fn() { copied.v = copied.v + 1 }, reveal_on_hover=true)
+  })
+  t.set_frame_period(1000.0 / 240.0)
+  let (x, y, w, h) = t.all(view::Role::Button, label="Copy")[0].rect
+  let gone = fn(on : String) {
+    test_support_focus_unseen(t)
+    desktop_audit::walk_on(t, 60)
+    t.assert_unseen_press(label=on)
+    t.key(ui::key_space)
+    t.key(headless_core::key_enter)
+    t.tap(x + w / 2.0, y + h / 2.0)
+    desktop_audit::walk_on(t, 60)
+    debug_assert(copied.v == 0, "\{on}: pressed though not seen")
+    t.move_to(1.0, 1.0)
+    desktop_audit::walk_on(t, 60)
+  }
+  // (the message first, then its copy)
+  t.tab()
+  gone("the message")
+  debug_assert(test_support_tabs_to(t, "Copy", 3), "Tab comes to its copy")
+  gone("its copy")
+  debug_assert(test_support_tabs_to(t, "Copy", 3), "Tab comes to its copy again")
+  t.key(ui::key_space)
+  desktop_audit::walk_on(t, 30)
+  assert_eq(copied.v, 1)
+}
+
+test "message_actions: revealed on hover, their menu opened and put away by the keys, they stay with the focus given back; by the pointer, they go with it" {
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = Message(p, role=MessageRole::Assistant, text=fn() { "An older answer." }, on_copy=fn() { () }, more=fn() { [MenuEntry::item("Read Aloud", on_press=fn() { () })] }, reveal_on_hover=true)
+  })
+  let up = fn() { t.all(view::Role::MenuItem, label="Read Aloud").length() == 1 }
+  let copy = t.all(view::Role::Button, label="Copy")[0].rect
+  let there = fn() { message_test_mark(t, copy) > 0.99 }
+  t.tab()
+  debug_assert(test_support_tabs_to(t, "Copy", 3), "Tab comes to its copy")
+  // (at once, the row not drawn in yet)
+  t.key(ui::key_code_right)
+  t.key(ui::key_code_enter)
+  desktop_audit::walk_on(t, 60)
+  debug_assert(up(), "opened by the keys")
+  t.key(ui::key_escape)
+  desktop_audit::walk_on(t, 90)
+  debug_assert(!up() && there(), "gone though the keys are on it")
+  guard t.focused() is Some(on) else { abort("the keys on nothing") }
+  let (x, y, w, h) = on.rect
+  t.move_to(x + w / 2.0, y + h / 2.0)
+  t.tap(x + w / 2.0, y + h / 2.0)
+  desktop_audit::walk_on(t, 60)
+  debug_assert(up(), "opened by the pointer")
+  t.key(ui::key_escape)
+  t.move_to(1200.0, 780.0)
+  desktop_audit::walk_on(t, 90)
+  debug_assert(!up() && message_test_mark(t, copy) < 0.01, "kept by a focus nobody sees")
 }
 
 test "message_actions: revealed on hover, two quick Tabs land on its first action, never past it; faded out by what holds it, the keys take none of it" {
