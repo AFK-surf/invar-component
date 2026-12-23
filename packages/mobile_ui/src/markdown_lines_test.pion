@@ -134,6 +134,8 @@ test "markdown_lines: a line's end is a space, a backslash or two spaces before 
     ("- ---\\\n  b", "b:---/b", "- --- b"),
     ("- ***\\\n  b", "b:***/b", "- *** b"),
     ("- |a|\\\n  |-|", "b:|a|/|-|", "- |a| |-|"),
+    ("- *\\\n  a*", "b:*/a*", "- \\* a*"),
+    ("- \\\n  [ ] a", "b:/[ ] a", "- \\[ ] a"),
     ("- a\n\nb", "b:a|p:b", "- a\n\nb"),
     ("1. a\nb\n2. c\\\nd", "n:a b|n:c/d", "1. a b\n2. c\\\nd"),
     ("> a\nb\n> c\\\n> d", "q:a b c/d", "> a b c\\\n> d"),
@@ -171,4 +173,105 @@ test "markdown_lines: a line's end is a space, a backslash or two spaces before 
   // (a table and a number kept in a paragraph stay as they are written)
   let kept = "x\\\ny\n1. a\n  2. b\n| a | b |\n|---|--:|\n| c\\ | d |\nz"
   debug_assert(DocModel::from_markdown(kept).to_markdown() == kept, "kept: \{DocModel::from_markdown(kept).to_markdown()}")
+}
+
+///|
+test "markdown_lines: escapes in source, in the editor and on screen" {
+  for c in [
+    ("\\- a", "- a", "- a", false),
+    ("\\\\- a", "\\- a", "\\- a", false),
+    ("\\    \\- a", "    \\- a", "- a", false),
+    ("\\    a", "    a", "a", false),
+    ("\\\ta", "\ta", "a", false),
+    ("\\    中文", "    中文", "中文", false),
+    ("\\    **bold**", "    **bold**", "bold", true),
+    ("\\* a*", "* a*", "* a*", false),
+    ("\\    * a*", "    * a*", "* a*", false),
+    ("> 1. a\\\n> 2. b", "1. a\\\n2. b", "1. a\\\n2. b", false),
+    ("> ```js\n> let x = 1\n> ```", "```js\nlet x = 1\n```", "```js\nlet x = 1\n```", false),
+  ] {
+    let doc = DocModel::from_markdown(c.0)
+    debug_assert(doc.blocks.length() == 1 && doc.blocks[0].text == c.1, "read '\{c.0}': '\{doc.blocks[0].text}'")
+    let blocks = markdown_blocks(c.0)
+    let spans = match blocks[0] {
+      Para(s) | Quote(s) => s
+      _ => []
+    }
+    debug_assert(blocks.length() == 1 && markdown_view_plain(spans) == c.2, "shown '\{c.0}': '\{markdown_view_plain(spans)}'")
+    for span in spans {
+      debug_assert(span.bold == c.3 && !span.italic && !span.code, "set: '\{c.0}'")
+    }
+  }
+}
+
+///|
+test "markdown_lines: a block made in the editor keeps its words and shows their inline marks, however indented" {
+  let blanks = ["", " ", "    ", "\t"]
+  let leads = ["", "- ", "* ", "> ", "# ", "[ ] "]
+  let ends = ["", "#", "-", "\\", "\\\\"]
+  let parts = [("a", "a", false), ("中文", "中文", false), ("😀", "😀", false), ("**bold**", "bold", true)]
+  let mut r = 41
+  let pick = fn(n : Int) -> Int {
+    r = (r * 1103 + 12345) % 1000003
+    (r / 7) % n
+  }
+  for kind in [DocKind::DocPara, DocKind::DocQuote, DocKind::DocHeading(1), DocKind::DocBullet(0), DocKind::DocTask(true, 0), DocKind::DocCode("")] {
+    for i in 0..<256 {
+      let lines : Array[String] = []
+      let visible = StringBuilder::new()
+      let heavy = StringBuilder::new()
+      if kind is DocTask(_, _) { visible.write_string("[x] ") }
+      for j in 0..<(if kind.multiline() && i % 2 == 1 { 2 } else { 1 }) {
+        let lead = leads[pick(leads.length())]
+        // (a star that could pair with a bold mark in a heading belongs to the inline reader's tests)
+        let body = parts[pick(if lead == "* " && kind is DocHeading(_) { 3 } else { parts.length() })]
+        let end = ends[pick(ends.length())]
+        lines.push(blanks[pick(blanks.length())] + lead + body.0 + end + blanks[pick(blanks.length())])
+        if j > 0 {
+          visible.write_string("\n")
+        }
+        visible.write_string(lead + body.1 + end)
+        if body.2 {
+          heavy.write_string(body.1)
+        }
+      }
+      let words = lines.join("\n")
+      let doc = DocModel::of([(kind, words)])
+      let md = doc.to_markdown()
+      debug_assert(DocModel::from_markdown(md) == doc, "read back: '\{words}' via '\{md}'")
+      let shown = markdown_blocks(md)
+      debug_assert(shown.length() == 1, "blocks: '\{md}'")
+      match shown[0] {
+        Code(_, code) => debug_assert(code == words, "code: '\{md}'")
+        Para(spans) | Quote(spans) | Bullet(spans) | Heading(_, spans) => {
+          let bold = StringBuilder::new()
+          for span in spans {
+            if span.bold {
+              bold.write_string(span.text)
+            }
+          }
+          debug_assert(markdown_view_plain(spans) == visible.to_string() && bold.to_string() == heavy.to_string(), "show: '\{md}' got '\{markdown_view_plain(spans)}' wanted '\{visible.to_string()}'")
+        }
+        _ => debug_assert(false, "block: '\{md}'")
+      }
+    }
+  }
+}
+
+///|
+test "markdown_lines: writing and reading a line are inverses at every place" {
+  let parts = [" ", "    ", "\t", "\\", "\\\\", "# ", "- ", "*", "**", "_", "> ", "[ ] ", "1. ", "```", "a", "中文", "😀"]
+  let mut r = 79
+  for _i in 0..<2000 {
+    let line = StringBuilder::new()
+    for _j in 0..<(r % 8 + 1) {
+      r = (r * 1103 + 12345) % 1000003
+      line.write_string(parts[(r / 7) % parts.length()])
+    }
+    let s = line.to_string()
+    for at in [InPara, InQuote, InBullet, InItem, InHeading] {
+      let written = markdown_lines_written(s, at)
+      debug_assert(markdown_lines_read(written, at) == s, "read: '\{s}' via '\{written}'")
+    }
+  }
 }
