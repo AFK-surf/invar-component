@@ -210,6 +210,40 @@ def test_platform_read_gate():
                 assert rc == 1 and "[PLATFORM_READ]" in buf.getvalue(), f"expected check_arch to fail:\n{buf.getvalue()}"
 
 
+def test_byte_as_char_gate():
+    left = "packages/mobile_ui/src/markdown_editor.pion"
+    for side in ("desktop", "mobile"):
+        rel = f"packages/{side}_ui/src/names.pion"
+        ok = (
+            "// (never `s.slice(0, 1)`)\n"
+            "fn first(s : String) -> String { s.slice(0, text::next_grapheme_utf8(s, 0)) }\n"
+            "fn is_space(s : String, i : Int) -> Bool { s.code_unit_at(i).to_int() == 32 }\n"
+            "fn rest(s : String, at : Int) -> String { s.slice(0, at) + s.slice(0, 10) }\n"
+        )
+        green = {rel: ok, f"packages/{side}_ui/src/names_test.pion": "fn t(s : String) -> String { s.slice(0, 1) }\n"}
+        for extra, n in (
+            ("", 0),
+            ("fn a(s : String) -> String { s.slice(0, 1).to_string() }\n", 1),
+            ("fn b(s : String, i : Int) -> Char { s.code_unit_at(i).unsafe_to_char() }\n", 1),
+            ("fn c(s : String) -> Char { s.code_unit_at(at(s, (0))).unsafe_to_char() }\nfn d(s : String) -> String { s.slice( 0, 1 ) }\n", 2),
+        ):
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                write_tree(root, {**green, rel: ok + extra})
+                faults = check_arch.byte_as_char_faults(str(root), side)
+                assert len(faults) == n and all(f"[BYTE_AS_CHAR] {rel}:" in f for f in faults), f"expected {n} of {extra!r}:\n{faults}"
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc = check_arch.check_arch(root=str(root), scope=side)
+                assert ("[BYTE_AS_CHAR]" in buf.getvalue()) == (n > 0) and (n == 0 or rc == 1), f"check_arch:\n{buf.getvalue()}"
+    one = "fn a(s : String) -> String { s.slice(0, 1) }\n"
+    for body, n in ((one, 0), (one + one, 2)):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            write_tree(root, {left: body})
+            assert len(check_arch.byte_as_char_faults(str(root), "mobile")) == n, "what is left is allowed, one more is not"
+
+
 def test_unified_hygiene_merge_history():
     hygiene = os.path.join(SCRIPT_DIR, "check_hygiene.py")
     mpack = "packages/mobile_icon_pack/src/pack.pion"
@@ -833,6 +867,7 @@ def main():
         ("doc names (DOC_NAME, _ARG, _ARG_LEFT, _SIGNATURE, _WORD, _FILE, _MISSING, --write)", test_doc_names_gate),
         ("cross-paradigm isolation (DEP_CROSS_PARADIGM, aliases, transitive bridge, no-.git)", test_cross_paradigm_gate),
         ("the system read in one file of each library (PLATFORM_READ)", test_platform_read_gate),
+        ("a byte of a word taken for a letter of it (BYTE_AS_CHAR)", test_byte_as_char_gate),
         ("unified hygiene merge history (legacy tip, refs/pull/N/merge RED, iconists RED)", test_unified_hygiene_merge_history),
         ("invar_rev forbids retired invar-mobile (with and without .git)", test_invar_rev_forbids_retired_mobile_git),
         ("invar_rev wants one Pion compiler in every workflow and the playground's tools", test_invar_rev_wants_one_compiler),

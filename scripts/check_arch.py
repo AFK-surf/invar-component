@@ -6,7 +6,9 @@ Always runs `scripts/check_cross_paradigm.py` (zero-waiver Desktop/Mobile isolat
 (a node drawn by a motion of its own says so), then dispatches to
 `scripts/check_desktop_arch.py` and/or `scripts/check_mobile_arch.py` according to `--scope`. What both libraries are
 held to alike is here, once: the system is read in one file of each, `platform.pion` of its tokens (`PLATFORM_READ`: any
-other `ui::platform` or `ui::keys_system` in tokens, components or pages; a component asks `platform_now`).
+other `ui::platform` or `ui::keys_system` in tokens, components or pages; a component asks `platform_now`), and no byte
+of a word is taken for a letter of it (`BYTE_AS_CHAR`: a `String` counts bytes of UTF-8, so in a component
+`code_unit_at(i).unsafe_to_char()` and `.slice(0, 1)` break every letter past ASCII).
 
 usage: python3 scripts/check_arch.py [--scope all|desktop|mobile] [--part all|desktop|mobile] [--root DIR]
 """
@@ -27,6 +29,30 @@ import check_motion_owned as owned
 
 ROOT = os.path.dirname(SCRIPT_DIR)
 PLATFORM_READ_RE = re.compile(r"\bui::(?:platform|keys_system)\b")
+
+# (a byte written back as a letter, or cut off a word as one)
+BYTE_AS_CHAR_RE = re.compile(
+    r"\bcode_unit_at\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)\s*\.\s*unsafe_to_char\(\)|\.\s*slice\(\s*0\s*,\s*1\s*\)"
+)
+# (file: how many are left in it, till what else is changing it is merged; none is ever added)
+BYTE_AS_CHAR_LEFT = {"packages/mobile_ui/src/markdown_editor.pion": 1}
+
+
+def byte_as_char_faults(root, side):
+    faults = []
+    for name, rel, path in d_arch.cl.sources(f"packages/{side}_ui/src", root=root):
+        stripped = d_arch.cl.read_stripped(path)
+        found = list(BYTE_AS_CHAR_RE.finditer(stripped))
+        left = BYTE_AS_CHAR_LEFT.get(rel, 0)
+        if len(found) <= left:
+            continue
+        for m in found:
+            lineno = stripped[: m.start()].count("\n") + 1
+            faults.append(
+                f"[BYTE_AS_CHAR] {rel}:{lineno}: `{m.group(0)}` takes a byte for a letter; cut the text where it is "
+                f"(`slice`), a letter whole by `text::next_grapheme_utf8`, small letters by `headless_core::ascii_lower`"
+            )
+    return faults
 
 
 def platform_read_faults(root, side):
@@ -63,7 +89,7 @@ def check_arch(root=ROOT, scope="all", part="all"):
             rc = 1
     for side in ("desktop", "mobile"):
         if part in ("all", side) and scope in ("all", side):
-            for f in platform_read_faults(root, side):
+            for f in platform_read_faults(root, side) + byte_as_char_faults(root, side):
                 print("check_arch: " + f)
                 rc = 1
     return rc
