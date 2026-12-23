@@ -170,8 +170,11 @@ Where it grows from (`about=` on `View::scale`):
 | `view::Pivot::At(1.0, 1.0)` / `At(0.0, 1.0)` | one's own bubble (the foot's end) / an answer (the foot's start) |
 
 A floating card also starts a little nearer its control (`tooltip_rise` 4pt, `dialog_rise` 8pt for a morphing tray,
-`msg_rise` 12pt for a message, `field_error_rise` 4pt for an error). It is made with its control and laid out once,
-out of sight, so opening lays nothing out.
+`msg_rise` 12pt for a message, `field_error_rise` 4pt for an error). It is made as it first
+opens (`float_host`): that frame lays out the card alone, every one after it nothing. A popover, a hover card and a
+player's volume are kept from then on, what was written in them there the next time; a tooltip holds nothing of
+anyone's, and is let go once it has faded out. A page of controls has no node for what none of them has opened, and a
+pointer going over them makes none.
 
 Delays before a hover opens anything: a tooltip 500 ms (`tooltip_delay_ms`), a hover card 500 ms to open and 200 ms to
 close, a submenu 120 ms to open and 150 ms to close. A pointer passing over a toolbar opens nothing.

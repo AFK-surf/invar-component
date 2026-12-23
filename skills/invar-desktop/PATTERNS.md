@@ -375,7 +375,7 @@ What the library does for you, and what you must not undo:
   title and the answers stay where they are, and a control the keys reach comes into sight. Put no scroll of your own
   round a panel's body.
 - Stacking. A menu, a dropdown and the modal layers draw over the whole window. Floating cards (`Popover`,
-  `HoverCard`, `Tooltip`, a reaction picker) are drawn in the order they are made; where a hover card must stay under
+  `HoverCard`, `Tooltip`, a reaction picker) are drawn in the order they first open; where a hover card must stay under
   a menu, give each kind a `FloatLayer` (`FloatLayerHost(page, layer~)`, the lower first) and pass it as `layer=`.
 - Escape closes the innermost first. With the sheet above open and its select open, Escape closes the select and the
   keys are back on the select; Escape again closes the sheet and the keys are back on the button that opened it
