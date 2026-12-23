@@ -126,7 +126,10 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
 - The keyboard and the screen reader come from the shared pieces, never a component's own (`docs/mobile/GESTURES.md`):
   `adjustable` a value along a range, `choice_group` one of a few, `menu_keys` / `menu_item` a menu (its keys, not its look: the
   attach menu's rows and an edit menu's actions are drawn their own way), `TabPage` a tab's
-  page. A component's own keys are `on_focused_key` (its keys only while the focus is in it); `on_key` is the whole
+  page. What is drawn in a target is not told by itself: its name is its title alone, a second line its description
+  (`description`), a count or what is chosen its value (`value`), said to `pressable`, `menu_item` or a row, never joined into the
+  name (`mobile_audit::told_faults` fails any left out). Two controls on one screen never have one name.
+  A component's own keys are `on_focused_key` (its keys only while the focus is in it); `on_key` is the whole
   window's (`scripts/check_mobile_arch.py`: `WINDOW_KEY`): an overlay's Escape (`base.pion`), a docked window's, an
   open action button's and a showing tip's (`tooltip.pion`), no other. The window's keymap is the app's: `View::keymap`
   replaces all of it, so no component calls it (`WINDOW_KEYMAP`). What a pointer chooses is `on_pointer_moved`, never a
