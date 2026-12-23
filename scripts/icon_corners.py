@@ -171,11 +171,16 @@ def _alone(line, at, mass):
 
 
 def _body(line, kinds):
-    """A contour with a round of its own keeps every one that is wider than the pen."""
+    """A contour with a round of its own keeps every one that is wider than the pen, but where two long sides meet: the
+    shoulders of a shield are corners, whatever its foot is."""
     side = 1 if line.inside >= 0 else -1
     if not any(k == "form" and (not line.closed or b.turn*side > 0) and TIGHT < b.r < BOWED and abs(b.turn) > 60 for k, b in zip(kinds, line.bends)):
         return kinds
-    return ["form" if k == "corner" and b.r > TIGHT and (not line.closed or b.turn*side > 0) else k for k, b in zip(kinds, line.bends)]
+    def meets(at):
+        beside = [_next(line, at, way) for way in (-1, 1)]
+        return all(i is not None and not line.bends[i].r and line.bends[i].long >= 2*line.bends[at].r for i in beside)
+    return ["form" if k == "corner" and b.r > TIGHT and (not line.closed or b.turn*side > 0) and not meets(i) else k
+            for i, (k, b) in enumerate(zip(kinds, line.bends))]
 
 
 def _out(bend):

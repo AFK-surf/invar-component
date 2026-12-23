@@ -114,7 +114,7 @@ def body(add):
     skull = round_((7.75, 7.75, 6.75), (13.25, 12.25, 1.75), (4.25, 12.5, 1.5))
     pane = ease(common(grow(skull, -PEN), box(7.75, 5, 20, 9.5, [2.25, 0, 0, 2.25])), .5)
     add('helmet', 'square', *shell(0, skull), bend([(13.75, 5.25), (8, 5.25), (8, 9.25), (14.5, 9.25)], [0, 2, 2, 0]),
-        solid=plates(0, cut(skull, pane)))
+        solid=plates(0, cut(skull, pane)), soft=True)
     # The outline runs round the sleeves, the collar is a V in it, and a short line under each arm parts sleeve and body. In the solid the
     # collar, the seam and the arms are the same even gap.
     half = [(4.5, 1.75), (2.25, 3.5), (1.75, 12.25), (4.75, 12.25), (4.75, 14.25)]

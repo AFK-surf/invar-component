@@ -203,7 +203,7 @@ def clothes(add):
     add('pants', 'upright', wall(0, jeans), curve(0, line((3.5, 4.75), (12.5, 4.75))), solid=plates(0, *apart(ease(cut(jeans, bar((0, 4.5), (16, 4.5)))))))
     # A tube of one width: a round heel, a wide bend over the instep, half a circle at the toes.
     knit = round_((8.5, 2, 1), (12.5, 2, 1), (10, 9.75, 3.5), (4.25, 11.5, 3), (6, 6.5, -1.5))
-    add('sock', 'square', wall(0, knit), bend([(8.25, 4.75), (12.75, 4.75)], 0), solid=plates(0, ease(cut(knit, bar((0, 4.75), (16, 4.75))))))
+    add('sock', 'square', wall(0, knit), bend([(8.25, 4.75), (12.75, 4.75)], 0), solid=plates(0, ease(cut(knit, bar((0, 4.75), (16, 4.75))))), soft=True)
 
 
 def draw(add):

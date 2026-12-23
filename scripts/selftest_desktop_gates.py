@@ -933,6 +933,13 @@ def test_icon_corners():
         circle_arc(5*c,5*d,1,degrees(atan2(d,c))-90,degrees(atan2(d,c))+90),
         line((5*c-d,5*d+c),(5*e+f,5*f-e)))])
     assert len(set(kinds("P",gear))) == 1 and len({c[2] for c in corners([("P",0,0,gear)])[0]}) <= 1
+    # The shoulders of a shield are corners, whatever its foot is; where one runs into a round it is of that round.
+    foot = circle_arc(8,8,4,0,180)
+    shield = chain(line((12,3.5),(12,8)),foot,line((4,8),(4,3.5)),circle_arc(5.5,3.5,1.5,180,270),line((5.5,2),(10.5,2)),
+                   circle_arc(10.5,3.5,1.5,270,360))
+    cup = chain(line((12,6.5),(12,8)),foot,line((4,8),(4,6.5)),circle_arc(5.5,6.5,1.5,180,270),line((5.5,5),(10.5,5)),
+                circle_arc(10.5,6.5,1.5,270,360))
+    assert kinds("V",shield).count("corner") == 2 and "corner" not in kinds("V",cup)
     # A corner stops before what stands in front of it, and alike ones stop alike.
     free, near = corners([("P",0,0,box)])[0], corners([("P",0,0,box),("P",0,0,[tuple(v+12.5 if i == 0 else v-3.5 for i,v in enumerate(p)) for p in plate(3,3,1)])])[0]
     assert [c[:2] for c in free] == [c[:2] for c in near] and len({c[2] for c in near}) == 1
