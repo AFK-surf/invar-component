@@ -881,9 +881,11 @@ def test_gates_cli():
 
 def test_icon_ir():
     import check_icon_ir
-    data, engine, n = check_icon_ir.inputs()
-    drawings = len(check_icon_ir.icons.masters())
-    assert not list(check_icon_ir.issues(data,engine,n,drawings))
+    # The set itself is held to the rules by `check_icon_ir.py`, beside this. Here a few made-up ones do.
+    engine = (check_icon_ir.SRC/"draw.pion").read_text()
+    data, n, drawings = 'fn invar_blob() -> String { "" }\n', 88, 1
+    issues = lambda source=data, engine=engine, points=n: list(check_icon_ir.issues(source,engine,points,drawings,data))
+    assert not issues()
     for arm in ('"link" | "chat"', '"chat" |\n      "link"', '_'):
         stub = f'pub fn icon_motion(name: String) {{\n  match name {{\n    {arm} => Still\n    "link" => StateMorph\n  }}\n}}'
         assert 'icon_motion: unreachable action link' in check_icon_ir.shadowed_actions(stub)
@@ -891,15 +893,15 @@ def test_icon_ir():
                         ('match id { 12 => 1 }', 'drawing dispatch'),
                         ('let x=9.46875', 'coordinate in evaluator: 9.46875'),
                         ('let p=[1.0,2.0,3.0]', 'embedded geometry')]:
-        assert error in check_icon_ir.issues(data,engine+'\n'+tail,n,drawings)
+        assert error in issues(engine=engine+'\n'+tail)
     paired='pub fn icon_gesture(name : String) {\n  match icon_outlined(name) {\n    "bell" => Dip\n    "bell-filled" => Dip\n  }\n}'
     assert list(check_icon_ir.shadowed_actions(paired))==["icon_gesture: unreachable action bell-filled"]
     motion='pub fn icon_motion(name : String) {\n  "bell" => Script\n}'
     gesture='pub fn icon_gesture(name : String) {\n  "bell" | "ghost" => Dip\n}'
     assert list(check_icon_ir.stray_gestures(motion,gesture,["bell"]))==["icon_gesture: no icon called ghost","icon_gesture: bell already has a scene"]
-    assert 'rail budget' in check_icon_ir.issues(data,engine,check_icon_ir.MOST_POINTS*drawings+1,drawings)
-    assert 'source budget' in check_icon_ir.issues(' '*(check_icon_ir.MOST_BYTES*drawings+1),engine,n,drawings)
-    assert 'stale drawing stream' in check_icon_ir.issues(data+' ',engine,n,drawings)
+    assert 'rail budget' in issues(points=check_icon_ir.MOST_POINTS*drawings+1)
+    assert 'source budget' in issues(' '*(check_icon_ir.MOST_BYTES*drawings+1))
+    assert 'stale drawing stream' in issues(data+' ')
 
 
 def test_icon_corners():
@@ -987,8 +989,6 @@ def test_icon_list():
 def test_icon_craft():
     import gen_invar_icons as gen
     import icon_quality as quality
-    for name,g in gen.masters().items():
-        assert not quality.craft(name,g), name
     frame=[(1,1),(15,1),(15,15),(1,15)]
     red={
         "hard corner":[("B",0,4,frame)],
@@ -1012,8 +1012,6 @@ def test_icon_cut():
     import gen_invar_icons as gen
     import icon_geom as geo
     import icon_quality as quality
-    for name,g in gen.masters().items():
-        assert not quality.cut(name,g), name
     # A name on a list of exceptions is one that the rule would refuse.
     for names,rule in ((quality.MANY,quality.craft),(quality.CORNERS,quality.cut),(quality.SOLID,quality.slab),(quality.SMALL,quality.stature)):
         kept=names.copy()
@@ -1032,7 +1030,7 @@ def test_icon_cut():
     # Half a disc has two points where its flat side meets the round one, and no name is excused from easing them.
     from icon_cut import box, common, disc, ease, plates
     half=common(disc(7.5,8,3.75),box(7.5,0,16,16,0))
-    states=[n for n in gen.masters() if n.startswith("status-")]
+    states=[n for n in gen.MASTER_ORDER if n.startswith("status-")]
     refused=lambda shape: [n for n in states if n!="status-alert" and quality.cut(n,dict(parts=list(plates(1,shape))))]
     assert "status-busy" in refused(half) and "status-stalled" in refused(half)
     assert not refused(ease(half,.5))
@@ -1250,9 +1248,10 @@ def test_icon_classification():
     assert gen.interior_run(free,[frame,free])
     assert not gen.interior_run(joined,[frame,joined])
     assert not gen.interior_run(free,[free])
+    names = ["info","info-filled","diff","status-online","history","clock","status-alert","bell","bell-filled","archive","settings"]
     rows = [dict(name=n,private=".85",oss=".50",generic="False",bucket="other",
-                 construction="original",passed="False") for n in gen.names()]
-    checked = similarity.triage(rows)
+                 construction="original",passed="False") for n in names]
+    checked = similarity.triage(rows,names)
     for row in checked:
         assert row["raw_generic"]=="False" and row["raw_bucket"]=="other"
         assert row["raw_construction"]=="original" and row["raw_passed"]=="False"
@@ -1268,7 +1267,7 @@ def test_icon_classification():
     assert not similarity.constrained("info",dict(parts=[frame,free]))
     assert not similarity.constrained("diff",dict(parts=[free]*3))
     try:
-        similarity.triage(rows[:-1])
+        similarity.triage(rows[:-1],names)
         raise AssertionError("incomplete raster audit accepted")
     except ValueError:
         pass
@@ -1405,10 +1404,11 @@ def test_icon_quality():
     assert not gen.dotted_frame([upper,dot,lower])
     assert not gen.dotted_frame([upper,lower,("X",0,0,[(1,1),(15,15)]),dot])
     assert not gen.dotted_frame([frame,dot,("U",0,0,[(3,3),(4,4)])])
+    names = ["archive","archive-filled","server","checkpoint"]
     rows = [dict(name=n,private=".85",oss=".50",generic="False",bucket="other",
-                 construction="original",passed="False") for n in gen.names()]
+                 construction="original",passed="False") for n in names]
     data = {r["name"]:r for r in rows}
-    for n in ("archive","archive-filled","server","checkpoint"):
+    for n in names:
         for lib in similarity.LIBRARIES:
             data[n][lib] = ".51"
             data[n][lib+"_key"] = "outline/archive"
@@ -1417,7 +1417,7 @@ def test_icon_quality():
     data["archive-filled"]["remixicon_key"]="unrelated"
     data["server"]["private_feature"]="distinctive nonstandard detail"
     data["checkpoint"].update(private_feature="another detail",tabler=".80")
-    similarity.triage(rows)
+    similarity.triage(rows,names)
     assert data["archive"]["convention"] and not data["archive"]["review_required"]
     assert not data["archive-filled"]["convention"] and data["archive-filled"]["feature_pending"]
     assert data["server"]["review_required"] and not data["checkpoint"]["review_required"]

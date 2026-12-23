@@ -98,13 +98,13 @@ def convention(name, row):
     return "", []
 
 
-def triage(rows):
-    drawings = gen.masters()
-    if [r["name"] for r in rows] != gen.names():
+def triage(rows, names=None):
+    """`rows`: one for each of `names`, those of the whole set where nothing is said."""
+    if [r["name"] for r in rows] != (names or gen.names()):
         raise ValueError("Missing, duplicate or out-of-order names")
     for row in rows:
         name = row["name"].removesuffix("-filled")
-        reason = constrained(name, drawings[name])
+        reason = constrained(name, gen.master(name))
         score = float(row["private"])
         values = [float(row[k]) for k in LIBRARIES if k in row]
         if values and len(values)!=len(LIBRARIES):

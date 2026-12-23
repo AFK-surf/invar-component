@@ -280,20 +280,35 @@ check_glass_and_blur() {
   fi
 }
 
-desktop_test_pkgs() {
-  local args=(-p invar_icons -p desktop_tokens -p desktop_icon_pack -p desktop_ui -p desktop_audit)
-  if [ -d packages/desktop_pages ]; then
-    args+=(-p desktop_pages)
-  fi
-  gate test --json --timings "${args[@]}"
+# The packages whose tests a scope runs, for `pionc`: nothing is all of them.
+tested=()
+case "$scope" in
+  desktop)
+    tested=(-p invar_icons -p desktop_tokens -p desktop_icon_pack -p desktop_ui -p desktop_audit)
+    if [ -d packages/desktop_pages ]; then
+      tested+=(-p desktop_pages)
+    fi
+    ;;
+  mobile)
+    tested=(-p invar_icons -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages)
+    ;;
+esac
+
+# The tests' programs and what each test reaches, made and not run. The snapshot is unverified and dies with the
+# temporary directory.
+build_tests() {
+  local started
+  started="$(date +%s)"
+  set -- test -D "INVAR_LOOKS_EVERY=$looks_every" --no-run --write-reach "$tmpdir/dry.json" ${tested[@]+"${tested[@]}"}
+  echo "+ pionc $*"
+  local rc=0
+  "$compiler" "$@" || rc=$?
+  echo "[gates] test build: $(( $(date +%s) - started ))s"
+  return "$rc"
 }
 
 task_desktop_wasm() {
-  local args=(-p invar_icons -p desktop_tokens -p desktop_icon_pack -p desktop_ui -p desktop_audit)
-  if [ -d packages/desktop_pages ]; then
-    args+=(-p desktop_pages)
-  fi
-  gate check --target wasm32 --json "${args[@]}"
+  gate check --target wasm32 --json "${tested[@]}"
 }
 
 task_desktop_tools() {
@@ -302,7 +317,7 @@ task_desktop_tools() {
 }
 
 task_mobile_wasm() {
-  gate check --target wasm32 --json -p invar_icons -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages
+  gate check --target wasm32 --json "${tested[@]}"
 }
 
 task_mobile_tools() {
@@ -441,6 +456,12 @@ echo "[gates] batch-1 (preflight, scope=${scope}): $(( $(date +%s) - t1 ))s"
 
 # --- Batch 2: parallel read-only gates (full static python gates + scoped wasm32/tool/playground checks) ---
 t2="$(date +%s)"
+# The tests are built here, where the longest of the checks leave cores idle, and run after them. The build is the longest
+# line of work that no second core can take over, so the checks give way to it.
+if [ "$scope" != playground ]; then
+  spawn_task "test_build" build_tests
+fi
+renice -n 5 -p "$$" > /dev/null
 spawn_task "doc_colors" task_doc_colors
 spawn_task "selftest_desktop" python3 scripts/selftest_gates.py --suite desktop
 spawn_task "icon_ir" python3 scripts/check_icon_ir.py --strict ${hygiene[@]+"${hygiene[@]}"}
@@ -489,33 +510,16 @@ if [ -d packages/playground ] && { [ "$scope" = "all" ] || [ "$scope" = "desktop
   python3 scripts/check_snippets.py
 fi
 
-# Build the same objects and reach sidecars before the cache save. This dry run's
-# snapshot is unverified and dies with the temporary directory.
+# The cache is saved here, with what the tests are made of.
 if [ "$ci_phase" = --ci-prepare ]; then
-  started="$(date +%s)"
-  set -- test -D "INVAR_LOOKS_EVERY=$looks_every" --no-run --write-reach "$tmpdir/dry.json"
-  echo "+ pionc $*"
-  rc=0
-  "$compiler" "$@" || rc=$?
-  echo "[gates] test build: $(( $(date +%s) - started ))s"
-  exit "$rc"
+  exit 0
 fi
 
 # --- Batch 3: workspace unit tests (scoped) ---
 t3="$(date +%s)"
-case "$scope" in
-  all)
-    gate test --json --timings
-    ;;
-  desktop)
-    desktop_test_pkgs
-    ;;
-  mobile)
-    gate test --json --timings -p invar_icons -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages
-    ;;
-  playground)
-    ;;
-esac
+if [ "$scope" != playground ]; then
+  gate test --json --timings ${tested[@]+"${tested[@]}"}
+fi
 task_playground_tests
 echo "[gates] batch-3 (tests, scope=${scope}): $(( $(date +%s) - t3 ))s"
 echo "[gates] total (scope=${scope}): $(( $(date +%s) - TOTAL_START ))s"
