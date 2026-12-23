@@ -907,7 +907,7 @@ def test_icon_ir():
 def test_icon_corners():
     """What is a corner of a drawn curve and what is a round, and that the record of a drawing says it."""
     from icon_corners import SQUARE, STEPS, corners, verdicts
-    from icon_geom import chain, circle_arc, line
+    from icon_geom import chain, circle_arc, fillet_chain, line
     from math import atan2, cos, degrees, radians, sin
 
     def plate(w, h, r):
@@ -939,9 +939,23 @@ def test_icon_corners():
     foot = circle_arc(8,8,4,0,180)
     shield = chain(line((12,3.5),(12,8)),foot,line((4,8),(4,3.5)),circle_arc(5.5,3.5,1.5,180,270),line((5.5,2),(10.5,2)),
                    circle_arc(10.5,3.5,1.5,270,360))
-    cup = chain(line((12,6.5),(12,8)),foot,line((4,8),(4,6.5)),circle_arc(5.5,6.5,1.5,180,270),line((5.5,5),(10.5,5)),
-                circle_arc(10.5,6.5,1.5,270,360))
+    cup = chain(line((12,7),(12,8)),foot,line((4,8),(4,7)),circle_arc(5.5,7,1.5,180,270),line((5.5,5.5),(10.5,5.5)),
+                circle_arc(10.5,7,1.5,270,360))
     assert kinds("V",shield).count("corner") == 2 and "corner" not in kinds("V",cup)
+    # An even wave of a wide line keeps its rounds, a sign that goes up and down with tight ones has corners.
+    zigzag = lambda r: fillet_chain([(4*i, 4*(i%2)) for i in range(5)], [0,r,r,r,0])
+    assert set(kinds("U",zigzag(1.75))) == {"form"} and set(kinds("U",zigzag(.75))) == {"corner"}
+    # Two corners with next to nothing between them end a bar as one round does, and are cut as one.
+    blunt = chain(line((1,0),(8,0)),circle_arc(8,1,1,-90,0),line((9,1),(9,1.2)),circle_arc(8,1.2,1,0,90),line((8,2.2),(1,2.2)),
+                  circle_arc(1,1.2,1,90,180),line((0,1.2),(0,1)),circle_arc(1,1,1,180,270))
+    assert [c[2] for c in corners([("P",0,0,blunt)])[0]] == [SQUARE]*2
+    # What is soft may be one part of a drawing and not the other.
+    here, there = verdicts([("P",0,0,box),("P",1,0,[(x+20,y) for x,y in box])],soft=(1,))
+    assert "corner" in here[1] and "corner" not in there[1]
+    # The band in a frame has the frame's own corner behind it, which is no thing that stands before it.
+    page, band = [(0,0),(12,0),(12,9),(0,9)], chain(circle_arc(9.5,2.5,2.5,-90,0),line((12,2.5),(12,3)),line((12,3),(0,3)),line((0,3),(0,2.5)),
+                                                    circle_arc(2.5,2.5,2.5,180,270),line((2.5,0),(9.5,0)))
+    assert {c[2] for c in corners([("B",0,10,page),("P",0,0,band)])[1]} == {c[2] for c in corners([("P",0,0,band)])[0]}
     # A corner stops before what stands in front of it, and alike ones stop alike.
     free, near = corners([("P",0,0,box)])[0], corners([("P",0,0,box),("P",0,0,[tuple(v+12.5 if i == 0 else v-3.5 for i,v in enumerate(p)) for p in plate(3,3,1)])])[0]
     assert [c[:2] for c in free] == [c[:2] for c in near] and len({c[2] for c in near}) == 1
