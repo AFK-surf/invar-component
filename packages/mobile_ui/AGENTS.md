@@ -142,12 +142,13 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
   `base_overlay_focus` (`MODAL_FOCUS`). It is given back as that sets out to go. What a key's focus is on shows one
   ring (`a_focus_ring.pion`, the only file that draws it), had from `pressable` / `adjustable` / `choice_pressed` with nothing
   said; a part that draws its own look says `focus_ring_on`. None for a finger. What a finger cannot see (a tray closed,
-  a page not chosen) takes no focus, said by its holder's `View::presses`, never by `disabled`: a control turned off with
-  the keys on it keeps them, read out as off, till they go on from there (`pressable_takes`; what `headless` makes
-  through `PressableKeeps`). What a caller puts in a control or a row is off with it: a slot says so once, before it is
-  filled (`pressable_holds`), and a control asks what holds it (`pressable_off_in`), so it is inert, read out off and
-  keeps the keys, drawn off once. What is public and takes `disabled` has a row in `turned_off_test.pion`, or its reason
-  in `TURNED_OFF_NO_ROW` (`scripts/check_mobile_arch.py`: `TURNED_OFF_ROW`).
+  a page not chosen) takes no focus, said by its holder's `View::presses`, never by `disabled`: a control turned off
+  with the keys on it keeps them, read out as off, till they go on from there (`View::focusable` and `View::presses`
+  with `keeps`, what `headless` makes doing so by itself; a field through `m_field_keeps`, its phone's keyboard let go
+  of), never a component's own reading of `focused()`. What a caller puts in a control or a row is off with it: a slot
+  says so once, before it is filled (`pressable_holds`), and a control asks what holds it (`pressable_off_in`), so it
+  is inert, read out off and keeps the keys, drawn off once. What is public and takes `disabled` has a row in
+  `turned_off_test.pion`, or its reason in `TURNED_OFF_NO_ROW` (`scripts/check_mobile_arch.py`: `TURNED_OFF_ROW`).
 - A raised thing in a row that scrolls across has room above and below for its shadow (`mobile_audit`: `shadow:`); an
   overlay takes presses only while it is not closing (`base_overlay_modal`'s `active`).
 

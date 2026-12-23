@@ -175,8 +175,9 @@ under a regular sheet blurred, no bend, drawn once and at rest after) is a subtr
   width from `focus_w_least`, always at least `focus_contrast_least` on its canvas), the pointer an
   arrow over a control and a hand over a link only (`pressable_cursor`), nothing pressed through a control faded under
   `press_seen_least`, a disabled control takes no press and no focus but what it has: turned off with the keys on it, it
-  keeps them, read out as off, till they go on from there (`pressable_takes`; what `headless` makes through
-  `PressableKeeps`; one of a group gives them to the one beside it). `disabled` never says that a thing is not seen: that
+  keeps them, read out as off, till they go on from there (`View::focusable` and `View::presses` with `keeps`,
+  what `headless` makes doing so by itself; a field through `entry_keeps`; one of a group gives them to the one beside
+  it): never a component's own reading of `focused()`. `disabled` never says that a thing is not seen: that
   is `shown`, or its holder's `View::presses`, and lets go of them. Targets are at least `hit` (24pt).
 - What takes `disabled` hands it to all it holds that can be pressed or written in, and says itself off: it takes a row in
   `turned_off_test.pion`, which holds each to telling nothing, being no stop of Tab and being read out off.
