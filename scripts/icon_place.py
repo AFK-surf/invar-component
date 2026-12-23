@@ -77,18 +77,19 @@ def walls(rows):
     return [Wall(op,side,pts) for op,_,side,pts in rows if op in "VBC"]
 
 
-def held(rows):
+def held(rows, hidden=()):
     """Lines end in the wall they meet, neither short of it nor through it.
 
     A frame keeps its outer edge when the pen grows, and its wall is as thick as
     the pen, so there is one depth at which a round end is covered from 1 to 2.
     One that touches the wall but stops shallower comes off it in the light
     setting, and the solid cannot tell whether it parts the plate: it goes on.
-    One from outside that runs through and looks out as a round nub goes back."""
+    One from outside that runs through and looks out as a round nub goes back.
+    What is not there at rest (`hidden`) meets nothing."""
     frames = walls(rows)
     out = []
     for op,part,side,pts in rows:
-        if op in "LGUQA" and pts[0] != pts[-1]:
+        if op in "LGUQA" and pts[0] != pts[-1] and part not in hidden:
             tick = sum(map(_length,segments(pts))) if op in "UQ" else sum(math.dist(a,b) for a,b in zip(pts,pts[1:]))
             tick = tick < THROUGH+.01  # it crosses the wall on purpose, like the marks of a sight
             for turned in (False,True):

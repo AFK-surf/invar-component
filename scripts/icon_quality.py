@@ -144,7 +144,7 @@ def continuity(name, rails):
 
 
 # Only meridians and perspective faces may be axis-aligned ellipses.
-ELLIPSES = {"database", "globe"}
+ELLIPSES = {"database", "globe", "cylinder", "cone", "oval"}
 
 
 def _sub(p, q):
@@ -270,19 +270,22 @@ MARKS = 6           # separate marks a reader can still count as one object
 DOT = .75           # smallest solid dot, in the 16-unit em
 CORNER = .30        # least softness: corner reach as a part of a frame's short edge
 # Objects that are a set of equal things, or a letter form built from strokes.
-MANY = {"baseball": "stitches", "soccer": "seams", "volleyball": "seams", "loader": "spokes", "helicopter": "rotor, tail and skid", "corn": "kernels", "laurel": "leaves", "comb": "teeth", "blinds": "slats", "octopus": "arms", "bee": "wings and feelers", "crab": "limbs", "fire-hydrant": "caps", "status-waiting": "dashes", "status-stalled": "dashes",
+MANY = {"keyboard-light-low": "keys and dots", "keyboard-light-high": "keys and rays", "keyboard-off": "keys and cross", "number-pad": "keys",
+        "double-decker-bus": "decks", "bacteria": "hairs", "baseball": "stitches", "soccer": "seams", "volleyball": "seams", "loader": "spokes", "helicopter": "rotor, tail and skid", "corn": "kernels", "laurel": "leaves", "comb": "teeth", "blinds": "slats", "octopus": "arms", "bee": "wings and feelers", "crab": "limbs", "fire-hydrant": "caps", "status-waiting": "dashes", "status-stalled": "dashes",
         "backlog": "dashes", "sun": "rays", "bug": "legs", "cpu": "pins",
         "grip-vertical": "grip", "move": "four heads", "keyboard": "keys",
         "workspace": "windows", "smile-plus": "face", "airdrop": "waves",
         "target": "ticks", "doc-list-ordered": "numerals", "languages": "glyphs",
         "network": "nodes", "list": "bullets", "team": "people", "git-pull-request": "nodes",
-        "git-pr": "nodes", "branch-plus": "nodes", "library": "books", "command": "loops",
+        "git-pr": "nodes", "branch-plus": "nodes", "library": "books", "forklift": "mast and fork", "watch": "straps and hands", "command": "loops",
         "qr-code": "modules", "snowflake": "branches",
         "bike": "frame", "scale": "pans", "face-id": "face", "dice": "pips", "party": "confetti",
         "bank": "columns", "lifebuoy": "bands", "cloud-sun": "rays", "dog": "face",
         "donut": "sprinkles", "masked": "face", "bus": "mirrors", "taxi": "sign", "bandage": "holes", "calculator": "keys", "bricks": "bricks",
         "grapes": "berries", "virus": "spikes", "ferris-wheel": "spokes",
-        "bounding-box": "handles", "abacus": "beads", "ladybug": "spots", "spider": "legs"}
+        "bounding-box": "handles", "abacus": "beads", "ladybug": "spots", "spider": "legs",
+        "square-dashed": "dashes", "dial-pad": "keys", "apps": "tiles", "brightness-low": "dots", "view-in-ar": "faces and corners",
+        "keyboard-hide": "keys", "git-pull-request-closed": "nodes", "scan-barcode": "bars"}
 
 
 def frame_radius(points, side, ratio=.25):
@@ -317,10 +320,9 @@ def craft(name, drawing):
 # and a round leaves its neighbour on a tangent. These corners are drawn on purpose.
 RUNG = .25
 CORNERS = {
-    "home": "door sill", "save": "slot sill", "trash": "handle on its lid", "clipboard": "clip seat",
+    "home": "door sill", "save": "slot sill", "trash": "handle on its lid", "clipboard": "clip seat", "medical-record": "clip seat",
     "status-alert": "crossing bars", "calendar": "header edge", "credit-card": "stripe",
-    "sidebar-left": "pane edge",
-    "sidebar-right": "pane edge", "chart-pie": "centre of the disc", "braces": "point",
+    "chart-pie": "centre of the disc", "braces": "point",
     "doc-quote": "point", "doc-list-ordered": "foot of the numeral", "circle-user": "shoulders on the rim", "square-user": "shoulders on the rim",
     "tent": "open door", "pill": "two halves", "backpack": "pocket on the floor", "calendar-plus": "header edge",
     "calendar-check": "header edge", "gift": "knot of the ribbon", "calendar-minus": "header edge",
@@ -439,13 +441,17 @@ def hull(cloud):
     return abs(sum(a[0]*b[1]-b[0]*a[1] for a,b in zip(chain,chain[1:]+chain[:1])))/2
 
 
+# Solids that are signs: as large as the chevron they stand for.
+SMALL = {"caret-down", "caret-right", "doc-quote", "quote-open"}    # a caret, and marks of print: as large as beside a word
+
+
 def stature(name, drawing):
     """An object reaches 12.5 to 14.75 units on its long side, and a full square
     frame stops at 13, since four corners weigh more than a circle as wide.
     Signs (arrows, letters, levels) take the size of the sign beside them, and
     a frame drawn with fitted rails is measured on the render instead."""
     runs = drawing["parts"]
-    if any(op not in "BVPCKLGUQ" for op,*_ in runs) or all(op in "LGK" for op,*_ in runs):
+    if name in SMALL or any(op not in "BVPCKLGUQ" for op,*_ in runs) or all(op in "LGK" for op,*_ in runs):
         return []
     size = lambda cloud: [max(axis)-min(axis) for axis in zip(*cloud)]
     errors = []
@@ -463,7 +469,7 @@ def stature(name, drawing):
 
 # Outlines that hold a large solid because the solid is what they say.
 SOLID = {"stop": "a filled key", "status-alert": "a lit lamp", "pill": "the full half", "eclipse": "the shadow", "sunglasses": "dark glass",
-         "status-online": "a lit lamp", "picture-in-picture": "the window on top"}
+         "status-online": "a lit lamp", "picture-in-picture": "the window on top", "contrast": "the dark half"}
 SLAB = 2.75
 
 
@@ -845,7 +851,7 @@ def owned(drawing):
 def carries(drawing):
     """Whether the filled icon has marks of one part on a plate of another, so that they are cuts in it and all is one piece."""
     rows = drawing["solid"] or drawing["parts"]
-    plates = [(part,trace(op,pts)) for op,part,_,pts in rows if op in "BACVMPKHD"]
+    plates = [(part,trace(op,pts)) for op,part,_,pts in rows if op in "BACVMPKHDF"]
     return any(part and any(part != other and any(_within(p,rim) for p in trace(op,pts)) for other,rim in plates)
                for op,part,_,pts in rows if op in "GQPKDOC")
 
@@ -1077,3 +1083,16 @@ def specks(name, drawing):
             if size < PEN-.02:
                 small.append(f"{op}{index} is a dot of {size:.2f}, at least {PEN:g}")
     return small
+
+
+def faults(name, drawing):
+    """Everything a drawing is held to, one line for each fault. The gate and the proof of a draft ask the same."""
+    # How a run is built is asked of every one. What the eye says is asked of what is there at rest.
+    gone = drawing.get("hidden") or ()
+    seen = dict(drawing, **{key: [run for run in drawing.get(key) or () if run[1] not in gone] for key in ("parts", "solid")}) if gone else drawing
+    for rule in (craft, cut):
+        yield from (f"{rule.__name__}: {fault}" for fault in rule(name, drawing))
+    for rule in (badges, slab, stature, specks):
+        yield from (f"{rule.__name__}: {fault}" for fault in rule(name, seen))
+    for rule in (air, stand, seam, tips, weight, pokes, clash, struck, thicker, heads):
+        yield from (f"{rule.__name__}: {fault}" for fault in rule(seen))

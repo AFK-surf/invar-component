@@ -12,8 +12,10 @@ Shared skeletons, decided once and reused by every drawing below:
 """
 from math import asin, atan2, cos, degrees, sin, sqrt, tan, pi, radians
 
+from icon_bodies import PAGE, FOLDER, FRAME, HOUSE, cloud_line
 import icon_cut as C
 from icon_cut import SLASH
+from icon_parts import numeral
 from icon_geom import (arrowhead, bearing, circle_circle_intersect, chain, circle_arc, circle_line_tangent, clockwise_shell, belt, valley,
                        fillet_chain, gear_from_circles, line, polar, stadium, two_circle_tangent)
 
@@ -87,30 +89,10 @@ def _meet(c1, r1, c2, r2):
     return [degrees(atan2(y - c[1], x - c[0])) % 360 for c in (c1, c2)]
 
 
-# A cloud: a small left lobe, a full crown and a right lobe over a flat base.
-CLOUD = (((4.5, 10), 3.5), ((9, 7), 4.5), ((12, 10.5), 3))
-
-
-def _cloud(inset=0, ends=()):
-    """Three circles on one base line. Each cleft is a circle that touches
-    both lobes. An inset gives the centreline of the same cloud."""
-    lobes = [(*c, r - inset) for c, r in CLOUD]
-    cleft = 0.75 + inset
-    out = []
-    for a, b in zip(lobes, lobes[1:]):
-        out += [a, (*valley(a[:2], a[2], b[:2], b[2], cleft, -1), -cleft)]
-    out.append(lobes[-1])
-    return belt(ends[0], *out, ends[1], closed=False) if ends else belt(*out)
-
-
 def _polar(cx, cy, r, deg):
     return (cx + r * cos(radians(deg)), cy + r * sin(radians(deg)))
 
 
-# Shared skeleton values.
-PAGE = [(2, 1), (9.5, 1), (14, 5.5), (14, 15), (2, 15)]
-FOLDER = [(1, 2), (6, 2), (8, 4), (15, 4), (15, 14), (1, 14)]
-FRAME = [(1, 2), (15, 2), (15, 14), (1, 14)]
 SPEAKER = [(1, 5), (3.5, 5), (7.25, 2), (7.25, 14), (3.5, 11), (1, 11)]
 
 
@@ -131,23 +113,9 @@ def _wave(r, span, dx=0):
 
 # The first wave stands alike in every member of the family. One more keeps a
 # full pen of air from it, two more keep two thirds each.
-NEAR, FAR = _wave(4.25, 32), _wave(7.25, 42)
-LOUD = NEAR, _wave(6.75, 41), _wave(9.25, 43)
-
-
-def _pane(x0, x1, left):
-    """A solid side pane, round on the frame's side. It runs under the frame's line nearly to its outer edge: a mass
-    slims with a lighter pen, and one that stopped on the centreline would part from the frame. Its corner is a little
-    tighter than the frame's, so that a square frame is filled to its corner too."""
-    r = 2.5
-    top, bottom = 2.25, 13.75
-    if left:
-        p = _Pen(x1, top).line(x1, bottom).line(x0 + r, bottom)
-        p.arc(x0 + r, bottom - r, r, 90, 180).line(x0, top + r).arc(x0 + r, top + r, r, 180, 270)
-    else:
-        p = _Pen(x0, bottom).line(x0, top).line(x1 - r, top)
-        p.arc(x1 - r, top + r, r, -90, 0).line(x1, bottom - r).arc(x1 - r, bottom - r, r, 0, 90)
-    return _r(p.close())
+# Sound spreads in one cone: each ring is the one before it, further out.
+NEAR, FAR = _wave(4.25, 36), _wave(7.25, 36)
+LOUD = NEAR, _wave(6.75, 36), _wave(9.25, 36)
 
 
 def _gear(teeth=6, outer=7.25, root=5.75, tip=15.0, base=19.0):
@@ -157,6 +125,9 @@ def _gear(teeth=6, outer=7.25, root=5.75, tip=15.0, base=19.0):
         pts += [_polar(8, 8, root, phi - base), _polar(8, 8, outer, phi - tip),
                 _polar(8, 8, outer, phi + tip), _polar(8, 8, root, phi + base)]
     return _r(pts)
+
+
+MARKS = 4.625, 11.375    # the two discs of a pair of quotes: near enough to be one sign, and still two at 12 px
 
 
 def _quote(cx, cy=7, r=2, back=4, end=75):
@@ -220,10 +191,10 @@ def draw(add):
         pivots=[(8, 8), (8, 8.25)],
     )
     add('folder', 'tray',
-        ('B', 0, 11, FOLDER),
-        # Its legs are short, so that they are still on straight walls when the flap has slid down.
-        ('A', 1, 6, [(1, 9), (1, 7.5), (15, 7.5), (15, 9)]),
-        pivots=[(8, 8), (8, 13.25)],
+        # The front leaf opens about its foot, and bares the sides of the back as far as it goes. Solid, it lies in the plate.
+        ('A', 0, 11, [(1, 9), *FOLDER[:4], (15, 9)]), *[('L', 1, 0, [(x, 8.25), (x, 13.25)]) for x in (1.75, 14.25)],
+        ('B', 2, (11, .5), [(1, 7.5), (15, 7.5), (15, 14), (1, 14)]),
+        pivots=[(8, 8), (8, 8), (8, 13.25)], hidden=(1,), solid=(('B', 0, 11, FOLDER),),
     )
     add('folder-plus', 'tray',
         ('B', 0, 11, FOLDER),
@@ -232,9 +203,9 @@ def draw(add):
     )
     door = chain(line((6, 14), (6, 11.5)), circle_arc(8, 11.5, 2, 180, 360), line((10, 11.5), (10, 14)))
     add('home', 'square',
-        ('B', 0, 9, [(1, 8), (8, 1), (15, 8), (15, 15), (1, 15)]),
+        HOUSE,
         ('Q', 0, 0, door),
-        solid=(('B', 0, 9, [(1, 8), (8, 1), (15, 8), (15, 15), (1, 15)]),
+        solid=(HOUSE,
                ('Q', 0, 0, fillet_chain([(6.25, 9.75), (9.75, 9.75), (9.75, 16), (6.25, 16)], [1.5, 1.5, 0, 0], True))),
     )
     # Two pages: each top edge is a shallow hollow between the corner and the spine.
@@ -246,6 +217,11 @@ def draw(add):
     add('book-open', 'tray',
         ('V', 0, 0, clockwise_shell(book)),
         ('G', 1, 0, [(8, 3.5), (8, 12)]),
+        # The page that is turned lies on the right one before and on the left one after. It is a little narrower than the book, or its edge
+        # would be a second wall, and it is seen from the foot, so that it rises over the top as it stands up. In the plate only that edge is seen.
+        ('Q', 2, 0, fillet_chain([(8, 3.5), (12.75, 3.75), (12.75, 12.75), (8, 12.75)], [0, .5, .5, 0])),
+        pivots=[(8, 8), (8, 8), (8, 12.75)], hidden=(2,),
+        solid=(('V', 0, 0, clockwise_shell(book)), ('G', 1, 0, [(8, 3.5), (8, 12)]), ('G', 2, 0, [(12.75, 2), (12.75, 14)])),
     )
     parcel = [('V', 0, 0, C.shell(0, C.poly([(4, 1.5), (12, 1.5), (15, 6), (15, 14.5), (1, 14.5), (1, 6)], [1, 1, .75, 2, 2, .75]))[0][3])]
     add('package', 'square', *parcel, ('G', 0, 0, [(2, 6.75), (14, 6.75)]), ('G', 0, 0, [(8, 2.5), (8, 9.5)]))
@@ -267,41 +243,31 @@ def draw(add):
         *[('K', i, 0, [(4.5, y), (.75, 0)]) for i, y in ((1, 4), (2, 12))],
     )
     add('cloud', 'tray',
-        ('V', 0, 0, _cloud()),
+        ('V', 0, 0, cloud_line()),
     )
     # A 6-unit mouth in the base; the arrow rises through it into the cloud, so far that its head is as large as any other
     # and still clear of the two ends of the mouth.
-    up = _cloud(0.75, ((5, 12.75, 0), (11, 12.75, 0)))
+    up = cloud_line(0.75, ((5, 12.75, 0), (11, 12.75, 0)))
     add('cloud-upload', 'tray',
         ('T', 0, 0, [(x, y - 1.25) for x, y in up]),
         ('L', 1, 0, [(8, 14.25), (8, 7.25)]),
         ('L', 1, 0, arrowhead((8, 6.5), -90, 2.5)),
         pivots=[(8, 8), (8, 11)],
-        solid=(('V', 0, 0, _cloud()),
+        solid=(('V', 0, 0, cloud_line()),
                # A free arrow: a shaft that leaves the cloud would be a hairline under a bold head.
                ('G', 1, 0, [(8, 11), (8, 6.5)]),
                ('G', 1, 0, arrowhead((8, 5.75), -90, 2.5))),
     )
-    # One meridian: two equal circle arcs make a lens whose tips meet the
-    # poles at an open angle, so no sliver forms against the rim at any stroke.
-    pole, lens_r = 6.25, 10.25
-    sag = lens_r - (lens_r ** 2 - pole ** 2) ** 0.5
-    tip = degrees(atan2(pole, lens_r - sag))
-    add('globe', 'disc',
-        ('C', 0, 0, [(8, 8), (7, 0)]),
-        ('G', 0, 0, [(2.5, 8), (13.5, 8)]),
-        # The left one, then the right one: when the ball turns, one takes the place of the other.
-        ('Q', 1, 0, circle_arc(8 + lens_r - sag, 8, lens_r, 180 + tip, 180 - tip)),
-        ('Q', 2, 0, circle_arc(8 - lens_r + sag, 8, lens_r, -tip, tip)),
-        # The one that comes round from behind and takes the left place. At rest it is not there.
-        ('Q', 3, 0, circle_arc(8 + lens_r - sag, 8, lens_r, 180 + tip, 180 - tip)), hidden=(3,), pivots=[(8, 8)]*4,
-        # Solid, the meridians meet just outside the poles, so no crumb is left there.
-        solid=(('C', 0, 0, [(8, 8), (7, 0)]),
-               ('G', 0, 0, [(2.5, 8), (13.5, 8)]),
-               ('Q', 3, 0, circle_arc(8 + 7.5, 8, 10.5, 224.41, 135.59)),
-               ('Q', 2, 0, circle_arc(8 - 7.5, 8, 10.5, -44.41, 44.41)),
-               ('Q', 1, 0, circle_arc(8 + 7.5, 8, 10.5, 224.41, 135.59))),
-    )
+    # A meridian is a circle on the ball, so it is seen as half an ellipse from pole to pole, as wide as it has turned.
+    # Turned to the rim it is the rim. The left one is the first part and the right one the second: when the ball turns,
+    # one takes the place of the other. The third comes round from behind and takes the left place: at rest it is not there.
+    def meridians(wide, high):
+        half = lambda side: [(8 + side*wide/high*(x - 8), y) for x, y in circle_arc(8, 8, high, -90, 90)]
+        return [('Q', 3, 0, half(-1)), ('Q', 2, 0, half(1)), ('Q', 1, 0, half(-1))]
+    ball, equator = ('C', 0, 0, [(8, 8), (7, 0)]), ('G', 0, 0, [(2.5, 8), (13.5, 8)])
+    # In the outline they end in the middle of the rim's line, and in the solid on its edge.
+    add('globe', 'disc', ball, equator, *meridians(2.75, 6.25), hidden=(3,), pivots=[(8, 8)]*4,
+        solid=(ball, equator, *meridians(3, 7)))
     pin_c, pin_r, tip = (8, 6.75), 5.75, (8, 15.5)
     left, right = sorted((circle_line_tangent(pin_c, pin_r, tip, k) for k in (-1, 1)))
     flank = fillet_chain([left, tip, right], [0, 1, 0])
@@ -340,15 +306,17 @@ def draw(add):
     tilted = _tilt(_bar(9.5, 2.75, 14.5, 14.75, 1.25), (12, 15), -9)
     add('library', 'square',
         ('V', 0, 0, row), ('V', 1, 0, tilted),
-        pivots=[(3.75, 15), (12.75, 15)],
+        pivots=[(3.75, 15), (10.5, 15)],
     )
     # The flap leaves the wall at half a right angle, so no needle of white runs down between them.
-    flap = ('B', 1, 7, [(1, 14), (1, 11), (4.75, 7.75), (15, 7.75), (11.75, 14)])
+    flap = ('B', 2, 7, [(1, 14), (1, 11), (4.75, 7.75), (15, 7.75), (11.75, 14)])
     back = C.poly([(1, 2), (6, 2), (8, 4), (13, 4), (13, 8), (1, 12.25)], [2.5, 2.5, 2.5, 2, 0, 0])
     clear = C.grow(C.poly([(1, 15), (1, 11), (4.75, 7.75), (17, 7.75), (17, 15)], [0, .25, 1.25, 0, 0]))
     add('folder-open', 'tray',
-        ('A', 0, 10, [(1, 11.5), (1, 2), (6, 2), (8, 4), (13, 4), (13, 8.25)]), flap,
-        solid=(*C.plates(0, C.ease(C.cut(back, clear), .5)), flap),
+        ('A', 0, 10, [(1, 11.5), (1, 2), (6, 2), (8, 4), (13, 4), (13, 8)]), flap,
+        # The sides of the back that the leaf bares as it is pushed on. It is seen from its left, so its free end goes to the right.
+        ('L', 1, 0, [(1.75, 11.25), (1.75, 13.25)]), ('L', 1, 0, [(12.25, 8.5), (12.25, 13.25)]),
+        pivots=[(8, 8), (8, 8), (0, 13.25)], hidden=(1,), solid=(*C.plates(0, C.ease(C.cut(back, clear), .5)), flap),
     )
 
     # -------------------------------------------------------- Interface
@@ -367,30 +335,23 @@ def draw(add):
         ('L', 0, 0, [(1.75, 10.375), (8, 13.5), (14.25, 10.375)]),
         pivots=[(8, 12), (8, 5.75)],
     )
-    add('panel-left', 'tray',
+    # The pane a window keeps at its side, shut to a line of the pen and open. It stands free in the frame with as much
+    # white around it as the frame is thick, and from one drawing to the other only the edge that faces the room moves.
+    # (`sidebar-left` is `sidebar` by the name that goes with `sidebar-right`.)
+    for name, pane, wall in (('panel-left', (4, 5, 5.5, 11), (4, 8)), *((n, (4, 5, 8.5, 11), (4, 8)) for n in ('sidebar', 'sidebar-left')),
+                             ('panel-right', (10.5, 5, 12, 11), (12, 8)), ('sidebar-right', (7.5, 5, 12, 11), (12, 8)),
+                             ('panel-top', (4, 5, 12, 6.5), (8, 5)), ('panel-bottom', (4, 9.5, 12, 11), (8, 11))):
+        add(name, 'tray', ('B', 0, 12, FRAME), *C.plates(1, C.box(*pane, .75)), pivots=[(8, 8), wall])
+    add('panel-close', 'tray',
         ('B', 0, 12, FRAME),
-        ('G', 1, 0, [(5.75, 3), (5.75, 13)]),
-    )
-    add('panel-right', 'tray',
-        ('B', 0, 12, FRAME),
-        ('G', 1, 0, [(10.25, 3), (10.25, 13)]),
-    )
-    add('sidebar', 'tray',
-        ('B', 0, 12, FRAME),
-        # The wall pushes the rows along.
-        ('G', 1, 0, [(9, 6.5), (11, 6.5)]),
-        ('G', 1, 0, [(9, 9.5), (11, 9.5)]),
-        ('G', 1, 0, [(5.75, 3), (5.75, 13)]),
-        # Without its wall the pane is wider, and the rows stand in the middle of it.
-        solid=(('B', 0, 12, FRAME),
-               ('G', 1, 0, [(9.5, 6.5), (11.5, 6.5)]),
-               ('G', 1, 0, [(9.5, 9.5), (11.5, 9.5)]),
-               ('G', 1, 0, [(5.75, 3), (5.75, 13)])),
+        *C.plates(0, C.box(4, 5, 5.5, 11, .75)),
+        ('G', 1, 0, [(11, 5.75), (8.75, 8), (11, 10.25)]),
     )
     # A title bar says window; the three lights alone keep it apart from a panel.
     add('window', 'tray',
         ('B', 0, 12, FRAME),
-        *[('K', 0, 0, [(x, 5.25), (0.75, 0)]) for x in (4.25, 6.5, 8.75)],
+        *[('K', i, 0, [(x, 5.25), (0.75, 0)]) for i, x in ((1, 4.25), (2, 6.75), (3, 9.25))],
+        pivots=[(8, 8), *[(x, 5.25) for x in (4.25, 6.75, 9.25)]],
     )
     add('table', 'tray',
         ('B', 0, 12, FRAME),
@@ -424,8 +385,9 @@ def draw(add):
         ('L', 0, 0, [(5.25, 14.25), (10.75, 14.25)]),
     )
     add('laptop', 'tray',
-        ('B', 0, 9, [(2.5, 2), (13.5, 2), (13.5, 11), (2.5, 11)]),
+        ('B', 1, 9, [(2.5, 2), (13.5, 2), (13.5, 11), (2.5, 11)]),
         ('L', 0, 0, [(1.75, 13.25), (14.25, 13.25)]),
+        pivots=[(8, 8), (8, 10.25)],
     )
     add('smartphone', 'narrow',
         ('B', 0, 10, [(3, 1), (13, 1), (13, 15), (3, 15)]),
@@ -485,37 +447,9 @@ def draw(add):
         ('L', 1, 0, [(11.75, 9.375), (11.75, 14.125)]),
         pivots=[(8, 8), (11.75, 11.75)],
     )
-    add('sidebar-right', 'tray',
-        ('B', 0, 12, FRAME),
-        ('P', 1, 0, _pane(10, 14.75, False)),
-        pivots=[(8, 8), (14.75, 8)],
-        solid=(('B', 0, 12, FRAME), ('Q', 1, 0, fillet_chain([(2.5, 3.5), (8.75, 3.5), (8.75, 12.5), (2.5, 12.5)], [1.5, 0, 0, 1.5], True))),
-    )
     add('split-view', 'tray',
         ('B', 0, 12, FRAME),
         ('G', 1, 0, [(8, 3), (8, 13)]),
-    )
-    add('sidebar-left', 'tray',
-        ('B', 0, 12, FRAME),
-        ('P', 1, 0, _pane(1.25, 6, True)),
-        pivots=[(8, 8), (1.25, 8)],
-        solid=(('B', 0, 12, FRAME), ('Q', 1, 0, fillet_chain([(7.25, 3.5), (13.5, 3.5), (13.5, 12.5), (7.25, 12.5)], [0, 1.5, 1.5, 0], True))),
-    )
-    add('panel-top', 'tray',
-        ('B', 0, 12, FRAME),
-        ('G', 1, 0, [(2, 5.75), (14, 5.75)]),
-    )
-    add('panel-bottom', 'tray',
-        ('B', 0, 12, FRAME),
-        ('G', 1, 0, [(2, 10.25), (14, 10.25)]),
-    )
-    add('panel-close', 'tray',
-        ('B', 0, 12, FRAME),
-        ('G', 1, 0, [(5.75, 3), (5.75, 13)]),
-        ('G', 1, 0, [(11.25, 5.25), (8.5, 8), (11.25, 10.75)]),
-        solid=(('B', 0, 12, FRAME),
-               ('G', 1, 0, [(5.75, 3), (5.75, 13)]),
-               ('G', 1, 0, [(11.75, 5.25), (9, 8), (11.75, 10.75)])),
     )
     add('grid-rows', 'tray',
         ('B', 0, 12, FRAME),
@@ -560,6 +494,7 @@ def draw(add):
     add('volume', 'tray',
         _speaker(),
         *((k, i + 1, side, pts) for i, (k, _, side, pts) in enumerate((NEAR, FAR))),
+        pivots=[(5.25, 8)],
     )
     # Muted is the driver with a cross where its waves were. A strike through
     # the waves leaves three crumbs.
@@ -636,10 +571,12 @@ def draw(add):
     add('volume-high', 'tray',
         _speaker(),
         *((k, i+1, side, pts) for i, (k, _, side, pts) in enumerate(LOUD)),
+        pivots=[(5.25, 8)],
     )
     add('volume-low', 'tray',
         _speaker(),
         (NEAR[0], 1, *NEAR[2:]),
+        pivots=[(5.25, 8)],
     )
     add('rewind', 'strip',
         ('B', 1, 5, [(15, 3), (8.5, 8), (15, 13)]),
@@ -688,9 +625,8 @@ def draw(add):
         ('S', 0, 0, [(4.25, 7.75), (11.75, 7.75)]),
     )
     add('doc-quote', 'upright',
-        ('P', 0, 0, _quote(3.875)),
-        ('P', 1, 0, _quote(12.125)),
-        pivots=[(4, 7), (12, 7)],
+        *[('P', i, 0, _quote(x)) for i, x in enumerate(MARKS)],
+        pivots=[(x, 7) for x in MARKS],
     )
     add('doc-checklist', 'upright',
         ('L', 0, 0, [(9, 4.25), (14.25, 4.25)]),
@@ -698,16 +634,10 @@ def draw(add):
         ('L', 0, 0, [(9, 11.75), (14.25, 11.75)]),
         ('L', 2, 0, [(1.75, 11.75), (3.25, 13.25), (6, 10)]),
     )
-    # A circular bowl, the tangent to the baseline's left end, then the base.
-    two_c, two_r, foot = (3.75, 11), 1.5, (2, 14.25)
-    touch = max((circle_line_tangent(two_c, two_r, foot, k) for k in (-1, 1)))
-    two = chain(circle_arc(*two_c, two_r, 215, 360 + bearing(two_c, touch) % 360),
-                line(touch, foot), line(foot, (5.5, 14.25)))
     add('doc-list-ordered', 'upright',
-        ('S', 1, 0, [(9.25, 4.25), (14.25, 4.25)]),
-        ('S', 2, 0, [(9.25, 11.75), (14.25, 11.75)]),
-        ('S', 0, 0, [(1.75, 3.25), (3.75, 1.75), (3.75, 6.5)]),
-        ('U', 0, 0, two),
+        ('S', 1, 0, [(8.75, 4.25), (14.25, 4.25)]),
+        ('S', 2, 0, [(8.75, 11.75), (14.25, 11.75)]),
+        *numeral(1, 2, 6.75, 3, 5, 0, column=True), *numeral(2, 2, 14.25, 3, 5, 0),
     )
     add('doc-indent', 'upright',
         ('L', 0, 0, [(1.75, 2.75), (14.25, 2.75)]),
@@ -735,7 +665,7 @@ def draw(add):
     folds = lambda a, b: (('B', 0, 5, [(1, 3.75), (a, 1.5), (b, 3.75), (15, 1.5), (15, 12.25), (b, 14.5), (a, 12.25), (1, 14.5)]),
                           ('G', 0, 0, [(a, 3), (a, 11.25)]),
                           ('G', 0, 0, [(b, 5), (b, 13)]))
-    add('map', 'square', *folds(5.75, 10.25), solid=folds(5.5, 10.5))
+    add('map', 'square', *folds(5.75, 10.25), pivots=[(8, 8)], solid=folds(5.5, 10.5))
     # The camera, off. The body is wider than high, so the strike lies half a unit higher than on the others: that way it
     # ends in the bend of the lower right corner and the two run into one line. Of the lens the outline keeps the part
     # below the strike, in the place it has on the camera and with air all round. The other half stood on the strike and

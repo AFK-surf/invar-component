@@ -4,76 +4,16 @@ The measures are those of Commerce and Nature: a pen of 1.5 for every
 line and 1 of air, between two plates or cut out of one. Vehicles
 face the reader and tools lean on the diagonal.
 """
-from math import acos, degrees, dist, sin
+from math import acos, degrees, sin
 
-from icon_cut import (AIR, HALO, PEN, almond, apart, arc, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, rail, ring,
+from icon_bodies import calendar, charged, heart_line
+from icon_cut import (AIR, HALO, PEN, almond, apart, arc, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, ring,
                       rails, ribbon, round_, shell, shift, solid, trim, turn)
 from icon_geom import belt, chain, circle_arc, fillet_chain, line, polar, valley
+from icon_parts import TAU, CORNER_MARKS, bend, dome, bowl, drop, star, spark, moored, rim
 
-from .shard_a_nav_edit import _heart
-from .shard_e_world import TAU, bend, bowl, dome, drop, spark, star
 
-CORNER_MARKS = [('A', 0, 11, c) for c in (
-    [(1, 5), (1, 1), (5, 1)], [(11, 1), (15, 1), (15, 5)], [(15, 11), (15, 15), (11, 15)], [(5, 15), (1, 15), (1, 11)])]
 FOOT = [(5, 14.25), (11, 14.25)]
-
-
-def yielding(shape, *tools):
-    """The pen line of a silhouette, stopped one unit short of other plates."""
-    runs = [rail(loop, True) for loop in ease(grow(shape, -PEN/2), .5)]
-    for tool in tools:
-        runs = [r for run in runs for r in trim(run, grow(tool, HALO))]
-    # A run shorter than the pen is wide would be left as a stray dot.
-    return [r for r in runs if dist(r[0], r[-1]) > PEN or len(r) > 7]
-
-
-def moored(shape, *bodies):
-    """The pen line of a part that is fixed to another: it ends inside the
-    other's wall, so the two are one object. A gap says they are not. Half the
-    lightest pen deep, or its round end looks out on the inside."""
-    runs = [rail(loop, True) for loop in ease(grow(shape, -PEN/2), .5)]
-    for body in bodies:
-        runs = [r for run in runs for r in trim(run, grow(body, -.5))]
-    return runs
-
-
-def behind(shape, *fronts):
-    """The filled part that others stand before: a slit keeps the two readable."""
-    return apart(ease(cut(shape, *[grow(f) for f in fronts]), .25))
-
-
-def engraved(plate, *marks, w=AIR):
-    """A filled plate with the lines and dots of its outline cut out of it."""
-    tools = []
-    for kind, _, _, pts in marks:
-        if kind in 'KC':
-            tools.append(disc(*pts[0], pts[1][0]))
-        elif kind in 'LG':
-            for p, q in zip(pts, pts[1:]):
-                u = (q[0]-p[0])/dist(p, q)*w/2, (q[1]-p[1])/dist(p, q)*w/2
-                tools.append(bar((p[0]-u[0], p[1]-u[1]), (q[0]+u[0], q[1]+u[1]), w))
-        else:
-            tools.append(ribbon(pts, w))
-    return apart(ease(cut(plate, *tools), .25))
-
-
-def rim(part, pts, radii):
-    """The pen line along the inside of a polygon, as one closed line. The wall of
-    a shell swings round a hollow corner in an arc wider than the pen, which reads
-    as a hump; here the line turns there as sharply as it does anywhere else."""
-    w, n, edges = PEN/2, len(pts), []
-    for (x, y), (u, v) in zip(pts, pts[1:]+pts[:1]):
-        d = dist((x, y), (u, v))
-        u, v = (u-x)/d, (v-y)/d
-        edges.append((u, v, x-w*v, y+w*u))
-    axis, bends = [], []
-    for i, r in enumerate(radii):
-        (a, b, x, y), (c, d, u, v) = edges[i-1], edges[i]
-        cross = a*d-b*c
-        t = ((u-x)*d-(v-y)*c)/cross
-        axis.append((x+t*a, y+t*b))
-        bends.append(max(.25, r-w) if cross > 0 else r)
-    return 'U', part, 0, fillet_chain(axis, bends, True)
 
 
 def feet(*xs, y0=12.25, y1=14.25):
@@ -112,16 +52,16 @@ def travel(add):
         solid=(*plates(0, cut(box(3, 3.5, 13, 13, 2), box(4.5, 5, 7.5, 8.75, .5), box(8.5, 5, 11.5, 8.75, .5), disc(8, 11, .75)), wire[1]), *plates(1), *splay))
     sheets = [poly([(8.5, 1), (14, 9), (8.5, 9)], [.5, .75, .5]), poly([(7.5, 3), (7.5, 9), (2.75, 9)], [.5, .5, .75])]
     keel = poly([(1, 10), (15, 10), (12.75, 15), (3.25, 15)], [.5, .5, 2, 2])
-    add('sailboat', 'square', *plates(1, *sheets), *shell(0, keel), pivots=[(8, 15), (8, 15)], solid=(*plates(1, *sheets), *plates(0, keel)))
+    add('sailboat', 'square', *plates(1, *sheets), *shell(0, keel), pivots=[(8, 13.5)] * 2, solid=(*plates(1, *sheets), *plates(0, keel)))
     needle = turn(poly([(8, 2.75), (10.25, 8), (8, 13.25), (5.75, 8)], [.75, .75, .75, .75]), 45)
-    add('compass', 'disc', ('C', 0, 0, [(8, 8), (7, 0)]), *plates(1, cut(needle, disc(8, 8, .75))),
+    add('compass', 'disc', ('C', 0, 0, [(8, 8), (7, 0)]), *plates(1, cut(needle, disc(8, 8, .75))), pivots=[(8, 8)] * 2,
         solid=(*plates(0, cut(disc(8, 8, 7), needle)), *plates(1, disc(8, 8, .75))))
     add('anchor', 'square', ('C', 0, 0, [(8, 3.5), (2.5, 0)]), pen((8, 5.25), (8, 14.25)), ('U', 0, 0, circle_arc(8, 8.25, 6, 0, 180)),
         pen((2, 8.25), (4, 8.25)), pen((12, 8.25), (14, 8.25)), pivots=[(8, 3.5)], solid=(('E', 0, 0, [(8, 3.5), (2.5, 2.5), (0, TAU)]), pen((8, 5.25), (8, 14.25)),
         ('U', 0, 0, circle_arc(8, 8.25, 6, 0, 180)), pen((2, 8.25), (4, 8.25)), pen((12, 8.25), (14, 8.25))))
     add('traffic-light', 'upright', *shell(0, box(3.5, 1, 12.5, 15, 3)),
-        *[('K', i, 0, [(8, y), (1.25, 0)]) for i, y in enumerate((4.625, 8, 11.375), 1)],
-        pivots=[(8, 8), (8, 4.625), (8, 8), (8, 11.375)])
+        *[('K', i, 0, [(8, y), (1.25, 0)]) for i, y in enumerate((11.375, 8, 4.625), 1)],
+        pivots=[(8, 8), (8, 11.375), (8, 8), (8, 4.625)])  # from green up, as they come on
     cone = poly([(6.25, 1), (9.75, 1), (12.75, 12.5), (3.25, 12.5)], [.75, .75, .25, .25])
     bands = [bar((0, 4.75), (16, 4.75), AIR, False), bar((0, 8.75), (16, 8.75), AIR, False)]
     add('traffic-cone', 'square', *shell(0, cone), *plates(0, poly([(5.5, 5.75), (10.5, 5.75), (11.25, 8.75), (4.75, 8.75)], .25)),
@@ -157,10 +97,10 @@ def travel(add):
 
 
 def health(add):
-    heart = solid(_heart())
+    heart = solid(heart_line())
     split = fillet_chain([(-1, 7.25), (5.25, 7.25), (6.5, 3.5), (8.75, 11.5), (10, 7.25), (17, 7.25)], [0, .5, 1, 1, .5, 0])
     trace = ribbon(fillet_chain([(4.25, 7.25), (5.5, 7.25), (6.5, 5.5), (8.75, 10.25), (9.75, 7.25), (11.75, 7.25)], [0, .5, .5, .5, .5, 0]))
-    add('heart-pulse', 'square', ('V', 0, 0, _heart()), *plates(1, trace), pivots=[(8, 8), (8, 7.5)],
+    add('heart-pulse', 'square', ('V', 0, 0, heart_line()), *plates(1, trace), pivots=[(8, 8), (8, 7.5)],
         solid=(*plates(0, heart), ('Q', 1, 0, split)))
     capsule = turn(bar((8, -.75), (8, 16.75), 7.5), 45)
     half = lambda y0, y1: turn(ease(common(bar((8, -.75), (8, 16.75), 7.5), box(0, y0, 16, y1, 0))), 45)
@@ -267,9 +207,10 @@ def play(add):
     ends = [bar((x, 5.25), (x, 10.75), PEN) for x in (1.75, 14.25)]
     add('dumbbell', 'strip', ('L', 0, 0, [(6, 8), (10, 8)]), *plates(1, *disks, *ends))
     horn = poly([(5.25, 4), (12, 10.75), (1, 15)], [.75, .75, .75])
-    # In the order in which they leave the mouth: the streamer, the two beside it, the one ahead.
-    burst = ('L', 1, 0, [(10, 6), (11.75, 4.25)]), *plates(2, disc(8.5, 2.25, 1), disc(13.75, 7.5, 1)), *plates(3, disc(13.75, 2.25, 1))
-    add('party', 'square', *shell(0, horn), *burst, pivots=[(2, 14)], solid=(*plates(0, horn), *burst))
+    # In the order in which they leave the mouth: the streamer with the one ahead of it, and the two beside them. Each comes
+    # out of the line of the mouth on its own way from the point of the horn.
+    burst = ('L', 1, 0, [(10, 6), (11.75, 4.25)]), *plates(1, disc(13.75, 2.25, 1)), *plates(2, disc(8.5, 2.25, 1)), *plates(3, disc(13.75, 7.5, 1))
+    add('party', 'square', *shell(0, horn), *burst, pivots=[(2, 14), (8.1, 7.9), (6.5, 6.3), (9.7, 9.5)], solid=(*plates(0, horn), *burst))
     pent = poly([polar(8, 8, 2.75, -90+72*i) for i in range(5)], .25)
     seams = [bar(polar(8, 8, .5, -90+72*i), polar(8, 8, 6.5, -90+72*i)) for i in range(5)]
     panels = ease(cut(ball, grow(pent), *[bar(polar(8, 8, 2.5, -90+72*i), polar(8, 8, 9, -90+72*i)) for i in range(5)]))
@@ -344,7 +285,7 @@ def objects(add):
         solid=(*plates(0, cut(wireless, cone_, *slots), disc(5.25, 10.25, 1)), aerial))
     whole = poly([(1, 4.75), (6.75, 4.75), (12, 1.5), (12, 13), (6.75, 9.75), (1, 9.75)], [2, .25, .75, .75, .25, 2])
     grip, voice = bend([(2.75, 9.5), (2.75, 14.25), (6.25, 14.25), (6.25, 9.5)], [0, 1.5, 1.5, 0]), pen((14.25, 6), (14.25, 8.5), part=1)
-    add('megaphone', 'square', *shell(0, whole), grip, voice, pivots=[(4, 8), (12, 7.25)], solid=(*plates(0, whole), grip, voice))
+    add('megaphone', 'square', *shell(0, whole), grip, voice, pivots=[(4, 8), (8, 7.25)], solid=(*plates(0, whole), grip, voice))
     # The board is a line as well, so the cap ends on its axis and the tassel hangs from its corner.
     rhomb = [(8, 2.5), (14.25, 5.5), (8, 8.5), (1.75, 5.5)]
     board = grow(poly(rhomb, 0), PEN/2)
@@ -391,8 +332,12 @@ def objects(add):
     wax = box(5, 6.75, 11, 12.5, [1, 1, .25, .25])
     add('candle', 'upright', *plates(1, drop(8, 4, 1.75, 1, .25)), *shell(0, box(4.75, 6.75, 11.25, 15, [1, 1, .25, .25])), ('L', 0, 0, [(2.75, 14.25), (13.25, 14.25)]), pivots=[(8, 14), (8, 6)],
         solid=(*plates(1, drop(8, 4, 1.75, 1, .25)), *plates(0, wax), ('L', 0, 0, [(2.75, 14.25), (13.25, 14.25)])))
-    add('door', 'upright', *rails(1, [fillet_chain([(3.75, 14.25), (3.75, 1.75), (12.25, 1.75), (12.25, 14.25)], [0, 1, 1, 0])]), ('L', 0, 0, [(1.75, 14.25), (14.25, 14.25)]), *plates(1, disc(9.5, 8, 1)), pivots=[(8, 8), (3.75, 8)],
-        solid=(*plates(1, cut(box(3, 1, 13, 12.5, [1.75, 1.75, .25, .25]), disc(10.25, 7.5, 1))), *plates(1), ('L', 0, 0, [(1.75, 14.25), (14.25, 14.25)])))
+    # The leaf lies in its frame. That is seen once the leaf is open, and is not there while it is shut.
+    frame = lambda foot: fillet_chain([(3.75, foot), (3.75, 1.75), (12.25, 1.75), (12.25, foot)], [0, 1, 1, 0])
+    sill = pen((1.75, 14.25), (14.25, 14.25))
+    leaf = cut(box(3, 1, 13, 12.5, [1.75, 1.75, .25, .25]), disc(10.25, 7.5, 1))
+    add('door', 'upright', *rails(2, [frame(14.25)]), *rails(1, [frame(14.25)]), sill, *plates(2, disc(9.5, 8, 1)), pivots=[(8, 8), (8, 8), (3.75, 14.25)], hidden=(1,),
+        solid=(('U', 1, 0, frame(11.75)), *plates(2, leaf), sill))
     gong = dome(8, 12.25, 6.5, .5)
     press = lambda foot: (pen((1.75, 14), (14.25, 14)), pen((8, 3.25), (8, foot), part=1), pen((6.5, 2.75), (9.5, 2.75), part=1))
     add('service-bell', 'tray', *shell(0, gong), *press(5.5), pivots=[(8, 13), (8, 5)], solid=(*plates(0, gong), *press(8)))
@@ -400,13 +345,8 @@ def objects(add):
 
 def devices(add):
     """Joined to the older groups: Interface and State."""
-    cell, pole = box(1, 3.75, 12.75, 12.25, 2), pen((14.25, 6.75), (14.25, 9.25))
-    def charge(name, x1):
-        level = box(3.5, 6.25, x1, 9.75, .5)
-        add(name, 'strip', *shell(0, cell), pole, *plates(1, level), pivots=[(8, 8), (3.5, 8)],
-            solid=(*plates(0, cell if x1 > 8 else cut(cell, box(3, 5.75, x1, 10.25, .5))), pole, *plates(1)))
-    charge('battery', 10.25)
-    charge('battery-low', 5.5)
+    charged(add, 'battery', 10.25, full=True)
+    charged(add, 'battery-low', 5.5)
     socket = box(3, 5, 13, 11.5, [.75, .75, 4, 4])
     prongs = [('L', 0, 0, [(x, 1.75), (x, 5.5)]) for x in (5.75, 10.25)]
     add('plug', 'upright', *shell(0, socket), *prongs, ('L', 0, 0, [(8, 11), (8, 14.25)]), pivots=[(8, 14)], solid=(*plates(0, socket), *prongs, ('L', 0, 0, [(8, 11), (8, 14.25)])))
@@ -420,19 +360,11 @@ def devices(add):
     add('scan', 'square', *CORNER_MARKS, ('L', 1, 0, [(4.25, 8), (11.75, 8)]))
     add('face-id', 'square', *CORNER_MARKS, ('K', 1, 0, [(5.5, 5.5), (1, 0)]), ('K', 2, 0, [(10.5, 5.5), (1, 0)]), *plates(0, arc(8, 7.5, 3.25, 145, 35, PEN)), pivots=[(8, 8), (5.5, 5.5), (10.5, 5.5)])
     add('password', 'strip', *shell(0, box(1, 3.5, 15, 12.5, 2)), *[('K', i, 0, [(x, 8), (1, 0)]) for i, x in ((1, 4.75), (2, 8), (3, 11.25))])
-    page = box(1.5, 3, 14.5, 15, 2.75)
-    pegs = [('L', 0, 0, [(x, 1.75), (x, 4)]) for x in (5.25, 10.75)]
-    # The mark stands in the middle of the white under the band, not of the page.
-    sheet = box(1.5, 6.75, 14.5, 15, [.25, .25, 2.75, 2.75])
-    head = box(1.5, 3, 14.5, 5.75, [2.25, 2.25, .25, .25])
     plus = ease(join(bar((5.75, 9.75), (10.25, 9.75), PEN, False), bar((8, 7.5), (8, 12), PEN, False)))
     tick = fillet_chain([(5.75, 9.75), (7.25, 11.25), (10.25, 8.25)], [0, .75, 0])
-    marks = {'calendar-plus': plus, 'calendar-check': ribbon(tick, PEN),
-             'calendar-minus': bar((5.5, 9.75), (10.5, 9.75), PEN)}
-    for name, mark in marks.items():
-        add(name, 'square', *shell(0, page), *plates(0, box(1.5, 3, 14.5, 6, [2.75, 2.75, .25, .25])), *pegs, *plates(1, mark), pivots=[(8, 8), (8, 9.75)],
-            solid=(*plates(0, head, sheet), ('Q', 1, 0, [(x, y+.75) for x, y in tick]), *pegs) if name == 'calendar-check' else
-                  (*plates(0, head, cut(sheet, shift(mark, 0, .75))), *pegs, *plates(1)))
+    calendar(add, 'calendar-plus', plus)
+    calendar(add, 'calendar-check', ribbon(tick, PEN), [('Q', 1, 0, [(x, y+1) for x, y in tick])])
+    calendar(add, 'calendar-minus', bar((5.5, 9.75), (10.5, 9.75), PEN))
 
 
 def draw(add):

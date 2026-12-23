@@ -28,6 +28,28 @@ from icon_shards import (
     shard_k_wild,
     shard_l_joined,
     shard_m_named,
+    shard_n_files_stores,
+    shard_o_dates_talk,
+    shard_p_people_body,
+    shard_q_struck_marked,
+    shard_r_arrows_shapes,
+    shard_s_signs_letters,
+    shard_t_craft_layout,
+    shard_u_media_devices,
+    shard_v_code,
+    shard_w_goods,
+    shard_x_home_house,
+    shard_y_outdoors,
+    shard_z_traffic,
+    shard_za_phones_screens,
+    shard_zb_sound_power,
+    shard_zc_text_math,
+    shard_zd_folders_editing,
+    shard_ze_people_hands,
+    shard_zf_sky_garden,
+    shard_zg_road_sport,
+    shard_zh_devices_care,
+    shard_zi_house_tools,
 )
 
 SHARDS = (
@@ -44,11 +66,47 @@ SHARDS = (
     shard_k_wild,
     shard_l_joined,
     shard_m_named,
+    shard_n_files_stores,
+    shard_o_dates_talk,
+    shard_p_people_body,
+    shard_q_struck_marked,
+    shard_r_arrows_shapes,
+    shard_s_signs_letters,
+    shard_t_craft_layout,
+    shard_u_media_devices,
+    shard_v_code,
+    shard_w_goods,
+    shard_x_home_house,
+    shard_y_outdoors,
+    shard_z_traffic,
+    shard_za_phones_screens,
+    shard_zb_sound_power,
+    shard_zc_text_math,
+    shard_zd_folders_editing,
+    shard_ze_people_hands,
+    shard_zf_sky_garden,
+    shard_zg_road_sport,
+    shard_zh_devices_care,
+    shard_zi_house_tools,
 )
 
-# Objects stand where the eye finds their middle; the generator seats them. The
-# signs of the first four files keep the box their neighbours in a toolbar have.
-SEATED = SHARDS[4:]
+# Objects stand where the eye finds their middle; the generator seats them. The signs
+# of a toolbar, a menu or a text keep the box or the line their neighbours have. A
+# drawing says `seated=` when it is the other kind than the rest of its file.
+SIGNS = {
+    shard_a_nav_edit,
+    shard_b_agent_state_comm,
+    shard_c_files_ui_media_type,
+    shard_d_dev_workspace,
+    shard_n_files_stores,
+    shard_o_dates_talk,
+    shard_q_struck_marked,
+    shard_r_arrows_shapes,
+    shard_s_signs_letters,
+    shard_t_craft_layout,
+    shard_u_media_devices,
+    shard_v_code,
+}
 
 ROOT = Path(__file__).resolve().parents[1]
 # Thirteen construction frames. The short edge determines the corner family.
@@ -95,31 +153,40 @@ def masters():
     return {name: dict(g) for name,g in _drawn().items()}
 
 
+def drawing(name, family, *parts, pivots=(), dx=0, rotation=(), hidden=(), solid=(), seated=True, dark=False):
+    """What a call of `add` in a shard comes to: the lines end in the walls they meet, and an object is on its seat.
+    What is `dark` is a plate in the outline too, and what is cut out of it is cut out of both."""
+    if not parts or family not in FRAMES:
+        raise ValueError(name)
+    # `solid` replaces the parts when the icon is filled. A closed Q in it
+    # is a hole of its own shape.
+    parts,solid = ([(k,p,Side(*side) if isinstance(side,tuple) else side,pts) for k,p,side,pts in rows]
+                   for rows in (parts,solid))
+    assert all(k=="B" for k,_,side,_ in parts+solid if isinstance(side,Side)), name
+    filled = carved(solid or parts)
+    if filled != (solid or parts):
+        solid = filled
+    parts = held(parts, hidden)
+    # One hinge holds every part, so an object turns as one piece.
+    if len(pivots) == 1:
+        pivots = list(pivots)*(1+max(p for _,p,*_ in parts))
+    assert {p for _,p,*_ in solid} <= {p for _,p,*_ in parts}, name
+    # A sign of lines alone is fitted to the size of its frame; an object keeps the size it is drawn at.
+    assert not (seated and fitted(family) and all(k in "LSEUT" for k,*_ in parts+solid)), f"{name}: draw it in a square frame"
+    assert not dark or not solid and all(k in "PGQ" for k,*_ in parts), name
+    g = dict(family=family, parts=parts, pivots=pivots, dx=dx, rotation=rotation, hidden=hidden, solid=solid, dark=dark)
+    g['solid'] = owned(g)
+    return placed(g) if seated else g
+
+
 @cache
 def _drawn():
     art = {}
 
-    def add(name, family, *parts, pivots=(), dx=0, rotation=(), hidden=(), solid=()):
-        if name in art or not parts or family not in FRAMES:
+    def add(name, family, *parts, **more):
+        if name in art:
             raise ValueError(name)
-        # `solid` replaces the parts when the icon is filled. A closed Q in it
-        # is a hole of its own shape.
-        parts,solid = ([(k,p,Side(*side) if isinstance(side,tuple) else side,pts) for k,p,side,pts in rows]
-                       for rows in (parts,solid))
-        assert all(k=="B" for k,_,side,_ in parts+solid if isinstance(side,Side)), name
-        filled = carved(solid or parts)
-        if filled != (solid or parts):
-            solid = filled
-        parts = held(parts)
-        # One hinge holds every part, so an object turns as one piece.
-        if len(pivots) == 1:
-            pivots = list(pivots)*(1+max(p for _,p,*_ in parts))
-        assert {p for _,p,*_ in solid} <= {p for _,p,*_ in parts}, name
-        # A sign of lines alone is fitted to the size of its frame; an object keeps the size it is drawn at.
-        assert not (shard in SEATED and fitted(family) and all(k in "LSEUT" for k,*_ in parts+solid)), f"{name}: draw it in a square frame"
-        drawing = dict(family=family, parts=parts, pivots=pivots, dx=dx, rotation=rotation, hidden=hidden, solid=solid)
-        drawing['solid'] = owned(drawing)
-        art[name] = placed(drawing) if shard in SEATED or name == "bug" else drawing
+        art[name] = drawing(name, family, *parts, **{'seated': shard not in SIGNS, **more})
 
     for shard in SHARDS:
         shard.draw(add)
@@ -227,9 +294,9 @@ def compile_library():
         # Keep dots as true disks on both sides of a travelling cut.
         strike_pair = drawings.get(name+'-off',g)
         struck=any(k in 'XZ' for drawing in (g,strike_pair) for k,_,_,_ in drawing['parts'])
-        grouped=grouped and (any(k in 'BCMVHF' for k,_,_,_ in g['parts']) or any(k in 'BCMVHFP' for k,_,_,_ in g['solid']))
-        batch=count==1 and not struck and not g['rotation'] and dotted_frame(g['parts'])
-        flags=int(family=='square')+2*grouped+4*clipped+8*axes+16*struck+32*batch
+        grouped=grouped and (g['dark'] or any(k in 'BCMVHF' for k,_,_,_ in g['parts']) or any(k in 'BCMVHFP' for k,_,_,_ in g['solid']))
+        batch=not struck and not g['rotation'] and dotted_frame(g['parts'])
+        flags=int(family=='square')+2*grouped+4*clipped+8*axes+16*struck+32*batch+64*g['dark']
         blob+=one(count)+one(len(g['parts'])+len(g['solid']))+one(flags)+coord(g['dx'])
         span=max(FRAMES[family]) if family in ('arrow','tick','cross','chevron','letter') else 10 if family=='diagonal' else 14
         blob+=coord(span/2)+one(sum(1<<part for part in loose(g) if part < 6))

@@ -5,24 +5,12 @@ cut out of a plate is 1, plates stand 1 apart, and every outline is cut from
 circles and lines by `icon_cut`. Tools lean on the diagonal and are drawn
 upright first, then turned as one.
 """
-from math import cos, radians, sin, sqrt
+from math import cos, radians, sin
 
-from icon_cut import (PEN, apart, bar, box, common, cut, disc, ease, fold, grow, join, mirror, pen, plates, poly, rail, rails, ribbon, ring, round_,
-                      shell, shift, turn)
+from icon_cut import (PEN, apart, bar, box, common, cut, disc, ease, fold, grow, join, mirror, pen, plates, poly, rail, rails, ribbon,
+                      ring, round_, shell, shift, turn)
 from icon_geom import arrowhead, chain, circle_arc, fillet_chain, line, polar
-
-from .shard_e_world import bend, dome
-from .shard_f_things import yielding
-
-
-def marked(add, name, family, plate, *marks, pivots=()):
-    """A plate and the marks on it, inked in the outline and cut from the solid."""
-    add(name, family, *shell(0, plate), *plates(1, *marks), pivots=pivots, solid=plates(0, cut(plate, *marks)) + plates(1))
-
-
-def along(d):
-    """A point d down the axis of a drawing that leans at 45 degrees."""
-    return 8-d*sqrt(.5), 8+d*sqrt(.5)
+from icon_parts import bend, along, dome, yielding, marked
 
 
 def controls(add):
@@ -71,9 +59,9 @@ def office(add):
     masts = [('L', 0, 0, [(3.25, 2), (4, 8.75)]), ('L', 0, 0, [(12.75, 2), (12, 8.75)])]
     hub = box(1, 8, 15, 14.5, 2)
     lights = [disc(4.5, 11.25, .75), disc(7, 11.25, .75)]
-    add('router', 'square', *masts, *shell(0, hub), *plates(1, *lights), solid=(*masts, *plates(0, cut(hub, *lights)), *plates(1)))
+    add('router', 'square', *masts, *shell(0, hub), *plates(0, lights[0]), *plates(1, lights[1]), solid=(*masts, *plates(0, cut(hub, *lights)), *plates(1)))
     drive = poly([(3.75, 2), (12.25, 2), (15, 7.75), (15, 14), (1, 14), (1, 7.75)], [1.5, 1.5, 1, 2, 2, 1])
-    add('hard-drive', 'tray', *shell(0, drive), pen((1.75, 8.25), (14.25, 8.25)), *plates(1, disc(11.25, 10.75, .75)),
+    add('hard-drive', 'tray', *shell(0, drive), pen((1.75, 8.25), (14.25, 8.25)), *plates(1, disc(11.25, 10.75, 1)),
         solid=(*plates(0, ease(cut(drive, bar((0, 7.75), (16, 7.75)), disc(11.25, 11, 1)))), *plates(1)))
     plug, stick = box(5.25, 1, 10.75, 5.5, [.75, .75, 0, 0]), box(3.5, 5.5, 12.5, 15, [.75, .75, 2, 2])
     add('usb-drive', 'upright', ('A', 1, 3, [(5.25, 6), (5.25, 1), (10.75, 1), (10.75, 6)]), *shell(0, stick), pivots=[(8, 10), (8, 6)],
@@ -93,7 +81,7 @@ def office(add):
     add('headset', 'square', band, *plates(0, *cups), boom)
     goggles = ease(cut(box(1, 3.5, 15, 13, 3), poly([(8, 9.75), (11, 14), (5, 14)], [1.25, 0, 0])), .75)
     add('vr-headset', 'tray', *shell(0, goggles), solid=plates(0, ease(cut(goggles, bar((4.25, 6.5), (6.75, 6.5))))))
-    add('rss', 'square', *plates(0, disc(2.75, 13.25, 1.75)), ('U', 1, 0, circle_arc(2.5, 13.5, 6.25, 270, 360)), ('U', 2, 0, circle_arc(2.5, 13.5, 11.75, 270, 360)))
+    add('rss', 'square', *plates(0, disc(2.75, 13.25, 1.75)), ('U', 1, 0, circle_arc(2.5, 13.5, 6.25, 270, 360)), ('U', 2, 0, circle_arc(2.5, 13.5, 11.75, 270, 360)), pivots=[(2.5, 13.5)])
     sheet = box(1, 2, 15, 14, 2)
     rows = [bar((8.75, 5.25), (12.5, 5.25)), bar((8.75, 8), (12.5, 8)), bar((3.5, 10.75), (12.5, 10.75))]
     # The picture is as high as the two rows beside it, in either weight of line.
@@ -118,7 +106,7 @@ def office(add):
     mallet = ease(join(box(4, 2.5, 12, 7.5, 1), box(7.25, 5, 8.75, 16.75, [0, 0, .75, .75])), .25)
     gavel = turn(shift(mallet, 0, -1), 45)
     head = turn(box(4, 1.5, 12, 6.5, 1), 45)
-    add('gavel', 'square', *shell(1, head), ('L', 1, 0, [along(-2.25), along(7)]), ('L', 0, 0, [(8.5, 14.25), (14.25, 14.25)]), pivots=[along(7)],
+    add('gavel', 'square', *shell(1, head), ('L', 1, 0, [along(-2.25), along(7)]), ('L', 0, 0, [(8.5, 14.25), (14.25, 14.25)]), pivots=[(6.5, 9.8)],
         solid=(*plates(1, gavel), ('L', 0, 0, [(8.5, 14.25), (14.25, 14.25)])))
     axis = ('U', 0, 0, fillet_chain([(1.75, 1.75), (1.75, 14.25), (14.25, 14.25)], [0, 1.5, 0]))
     add('chart-scatter', 'square', axis, *[r for i, (x, y) in enumerate(((5.5, 10.25), (7.5, 5.75), (10.5, 9), (12.75, 3.5))) for r in plates(1+i, disc(x, y, 1.25))])
@@ -138,7 +126,7 @@ def tools(add):
         solid=plates(0, turn(ease(join(scoop, stem)), 45)))
     steel, hilt = diagonal(poly([(5.75, .5), (8, -1.75), (10.25, .5), (10.25, 10), (5.75, 10)], [.75, .5, .75, .25, .25]),
                            ease(join(bar((4.5, 11.75), (11.5, 11.75), PEN), box(7.25, 11.5, 8.75, 16, 0), disc(8, 15.75, 1.25))))
-    add('sword', 'diagonal', *shell(0, steel), *plates(1, hilt), pivots=[(4, 12), (4, 12)], solid=(*plates(0, cut(steel, turn(bar((8, 1.5), (8, 7.5)), 45))), *plates(1, hilt)))
+    add('sword', 'diagonal', *shell(0, steel), *plates(0, hilt), pivots=[(4, 12)], solid=plates(0, cut(steel, turn(bar((8, 1.5), (8, 7.5)), 45)), hilt))
     iron = poly([(1, 3), (15, 3), (15, 6.5), (11, 7.75), (11, 14), (6, 14), (6, 7.75), (3.5, 7)], [.5, .75, 1, .75, .25, .25, .75, 1.5])
     foot = bar((3.5, 13.25), (13.5, 13.25))
     add('anvil', 'tray', *shell(0, iron), *plates(0, foot), solid=plates(0, ease(join(cut(iron, box(0, 13.25, 16, 15, 0)), foot), .5)))
@@ -172,12 +160,17 @@ def house(add):
     pipe = bend([(1.75, 14.25), (1.75, 1.75), (9.25, 1.75), (9.25, 4)], [0, 2, 2, 0])
     rose = dome(9.25, 8.5, 4.75, .25)
     jets = [('L', i, 0, [(9.25+k, 10.75), (9.25+1.35*k, 14.25)]) for i, k in ((1, -3), (2, 0), (3, 3))]
-    add('shower', 'square', pipe, *shell(0, rose), *jets, solid=(pipe, *plates(0, rose), *jets))
-    stone = poly([(5, 1), (11, 1), (13, 3.25), (8, 7.75), (3, 3.25)], [.5, .5, .5, .5, .5])
-    band = [('U', 0, 0, r) for r in [run for run in yielding(disc(8, 10, 5), stone)]]
-    add('diamond-ring', 'upright', *band, *shell(1, stone), pivots=[(8, 14), (8, 4)], solid=(*band, *plates(1, stone)))
+    add('shower', 'square', pipe, *shell(0, rose), *jets, pivots=[(8, 6), (7.65, 7.75), (9.75, 7.75), (11.85, 7.75)], solid=(pipe, *plates(0, rose), *jets))
+    # The stone is narrower than its band is wide, so there is room at its sides for the rays that it throws.
+    stone = poly([(5.5, 1), (10.5, 1), (12.25, 3.5), (8, 7.5), (3.75, 3.5)], .75)
+    band = rails(0, yielding(disc(8, 10, 5), stone))
+    rays = [('L', i, 0, [(8+s*x, y), (8+s*u, v)]) for i, x, y, u, v in ((1, 5.25, 1.75, 6.95, 1.05), (2, 5.5, 5, 7.1, 5.4)) for s in (-1, 1)]
+    add('diamond-ring', 'upright', *band, *shell(0, stone), *rays, hidden=(1, 2), pivots=[(8, 14), (8, 4), (8, 4)], solid=(*band, *plates(0, stone), *rays))
     gem = poly([(4, 1.75), (12, 1.75), (15.25, 6.25), (8, 15.25), (.75, 6.25)], [1, 1, 1, 1, 1])
-    add('gem', 'square', *shell(0, gem), *plates(0, bar((2, 6.25), (14, 6.25))), solid=plates(0, poly([(4, 1.75), (12, 1.75), (14.25, 5.25), (1.75, 5.25)], [1, 1, .5, .5]), poly([(1, 6.25), (15, 6.25), (8, 15.25)], [.5, .5, 1])))
+    # Two edges of the cut, drawn where they are on the rim: on the axis of the wall, which hides them there.
+    edges = lambda kind: [(kind, i, 0, [(11.62, 2.5), (14.23, 6.1), (8, 14.05)]) for i in (1, 2)]
+    add('gem', 'square', *shell(0, gem), *plates(0, bar((2, 6.25), (14, 6.25))), *edges('L'), hidden=(1, 2), pivots=[(8, 8)]*3,
+        solid=(*plates(0, poly([(4, 1.75), (12, 1.75), (14.25, 5.25), (1.75, 5.25)], [1, 1, .5, .5]), poly([(1, 6.25), (15, 6.25), (8, 15.25)], [.5, .5, 1])), *edges('G')))
 
 
 def clothes(add):

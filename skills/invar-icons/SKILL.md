@@ -89,6 +89,8 @@ add('sushi', 'square', *plates(0, cut(roll, rice)), *plates(1, oval(8, 6, 2, 3, 
 
 `add(name, family, *parts, pivots=, solid=, hidden=, rotation=)`. Every part carries the number of the piece it moves
 with. `solid=` is the filled drawing; without it the shells are filled and the `G` and `Q` lines are carved out of them.
+`hidden=` names parts that are only there while the icon moves. `dark=True` is a thing that is a plate in the outline too, such as
+sunglasses: its `G` and `Q` lines are cut out of it in both looks.
 
 `bar`, `arc`, `ribbon` and `ring` are lines. The same line is 1.5 wide where `plates` inks it and 1 wide where `cut` takes it
 out of a body. Give no width: a width in a call is a second weight.
@@ -103,6 +105,7 @@ out of a body. Give no width: a width in a call is a second weight.
 | A part fixed to another | `rails(part, moored(shape, body))`: its line ends inside the body's wall. A gap says "two things" |
 | A part behind another | `behind(shape, front)` in the solid: an even slit keeps both readable |
 | Lines on a solid | `engraved(body, *lines)` |
+| One more of a family (a page, a folder, a cloud, a screen that is checked, locked, in trouble) | a `Body` of `icon_bodies.py` that `holds` a mark in its white or `yields` a corner to it, and the marks there: `tick`, `plus`, `minus`, `cross`, `bang`, `arrow`, `padlock`, `hours`, `loupe`, `play_mark`, `sparkle`. A mark has one size everywhere |
 | Something off or missing | `SLASH` behind the parts; for a drawing along that diagonal, the whole drawing and a small cross |
 | A leaning object | draw it upright, then `lean(shape)` and `leaned(part, ...)` |
 
@@ -124,7 +127,8 @@ python3 scripts/check_icon_ir.py --strict
 ```
 
 Objects are seated by `icon_place`: the mean of the box's middle and the silhouette's middle goes to the centre of the
-square, by at most what the margin allows. Do not nudge by hand; if a drawing sits badly, find out which of the two
+square, by at most what the margin allows. The signs of a toolbar or a text keep the box their neighbours have: a file of
+those is listed in `SIGNS` of the generator, and a drawing of the other kind says `seated=`. Do not nudge by hand; if a drawing sits badly, find out which of the two
 middles misleads the rule. An object made of lines alone takes the family `square`: in the families of signs
 (`arrow`, `tick`, `cross`, `chevron`, `diagonal`) lines are fitted to the size of an arrow.
 
@@ -155,19 +159,40 @@ another one (a floppy is not a download), it is a new icon beside the old one.
 ## 5 Motion
 
 First ask whether the thing moves at all in life. If not, or if its few lines cannot tell it, it rests: no motion is
-better than a doubtful one. Otherwise a gesture is one idea taken from what the thing does. Pick a word in
-`packages/desktop_tokens/src/icon_gesture.pion`; a new icon needs a word, not a curve. The words, the laws they keep and
-the beats are in `docs/invar-icons-spec.md`, Animation.
+better than a doubtful one. Otherwise look at the real thing and answer three questions, and do not start from a word:
+
+1. What holds it? A hook, a foot, a rail, a hinge, an axle, nothing. That is the gesture (`IconGesture`).
+2. Who moves it, and what is there after that? A hand stops, a weight hits, a hook lets it swing out, a motor holds and
+   brings it back. That is the drive (`IconDrive`), said inside the gesture.
+3. Where is the hinge, the source or the end of the rail? That is the pivot, and it is part of the drawing.
+
+A new icon needs a word, not a curve. If no drive has the law, add one more drive with its walk to
+`packages/desktop_tokens/src/icon_drive.pion`; everything on that law then has it. The words and the laws they keep are in
+`docs/invar-icons-spec.md`, Animation.
 
 | The thing | Words |
 |---|---|
 | a sign, a letter, a state, a building, furniture | `Rest`: a status that stirs looks changed |
-| hangs, or is swung by a handle | `Rock`, `Dangle`, `Ring`, `Sway`: exactly one pivot, on the hinge |
-| sits on an axle | `Spin` by an angle at which it lands on itself, `Round`, `Globe`, `Sweep` |
-| opens and shuts | `Lid`, `Open`, `Flap`, `Slide`, `Widen`, `Gape` for a box and its lid: stops where it is shut |
-| goes the way it points | `Lean` for the whole, `Nudge` for the last part, `Pass` for two that go opposite ways |
-| flows or sends | `Flow`, `Spray`, `Emit`: from the source outwards, never back |
-| is written, or stands in rows and bars | `Draw`, `Mark` with its pen, `Write`, `Grow`, `Rise` |
+| goes the way it points | `Carry(Sign,..)` for the whole, `Go(Sign,..)` for the last part, `Pair` for two that go opposite ways |
+| hangs | `Rock(Hook(ms),..)`, `Hinge(Hook(ms),..)` for a part: one pivot, on the hook; long things swing slowly |
+| is swung or worked by hand | `Rock(Swung,..)`, `Hinge(Scribbles,..)`, `Carry(Rubs,..)`: the pivot is where the hand holds it |
+| is lifted and falls, or is driven into something | `Go(Weight,..)`, `Hinge(Weight,..)`, `Hinge(Blow(..),..)`: fastest where it hits |
+| sits on an axle | `Spin` by an angle at which it lands on itself, `Hinge(Axle,..)`, `Rotor`, `Globe`, and `Facets` for what is cut: the outline stands, its edges come round |
+| opens and shuts | `Open(drive, from, to, lean)` out of the plane, with the angle it is drawn at and the angle it goes to; `Hinge(Hand,..)` in the plane; `Stretch` for what grows out of an edge. What a leaf bares is drawn too, as a part in `hidden`, from the leaf's free edge towards its hinge |
+| is turned over | `Open(Over, 0, 180, lean)`: the page is a hidden part a little narrower than what it lies on |
+| flows | `Flow` with a law: an open line runs along its own way, a drop goes whole. The pivot is where it comes from, on the line of the body. A gleam or a ray that is only seen for a moment is a `hidden` part and `Gleams` |
+| sends | `Wave`, all parts about the source |
+| is written, or stands in rows and bars | `Draw`, `Mark` with its pen, `Write`, `Grow`, `Rise`, `Laid` |
+
+What a review of every act against the real thing found, and the rule it left behind:
+
+- What is let go is fastest where it hits. A lid that eases into its box is set down by a ghost.
+- What hangs swings widest the first time. A second swing that is wider needs a second push.
+- In the air nothing pushes. A ball does not change its spin there, and nothing tossed stops at the top for longer than a stone does.
+- Rain, steam and light do not shrink to a dot half way. A line keeps its pen and runs out of its source, as long as it is drawn;
+  only thin air makes smoke thinner. A drop, a flake and a coin keep their size while they fall.
+- What turns must be able to: a beam keeps its pans plumb, a hand of a clock its length, a wheel its axle.
+- What is poured in stays level when the glass is tilted.
 
 Three checks that measurements do not replace, each on frames 33 ms apart and once at 16 px:
 
@@ -245,6 +270,7 @@ And what blind readers found in the components, where an icon stands beside word
 | A mark of running work wobbles, or its arrow is cut off | the head of the arrow lay outside its ring and swung out of the box | the drawing: a smaller ring; `orbit` measures every mark that goes round |
 | Heads of arrows are wedges, brackets or solid corners, first at 12 px and in the bold setting | arms of 2.25 to 3.5 units drawn by eye; on an arc the line was still bending in the head and came close to one arm | `arrowhead`, `round_arrow` in `icon_geom`; `heads` measures the white at the mouth |
 | A dash lies loose between the strike and the foot of a struck microphone | the strike took the end of the arm where it met the post square | the strike a little nearer to the upper right, so it passes the joint. Bending the arm down into the post kept the air too, and was a swan |
+| A chain parts from its ring, a tank from its bowl, or both make a lump, but only at some pens | a closed body keeps its outer edge and grows inwards, a line keeps its middle: laid along each other they agree at one pen | the drawing: both by their middle line (`wall`, `bend`), so that one ends on the axis of the other; or one outline for both (`join`) |
 | A dark corner where the strike of an "off" icon ends | strike, wall and rim met there | the drawing: the wall ends free beside the strike, or the strike ends in the bend of the corner |
 | A small hook at the end of a struck wall | the strike cut a closed body in the middle of a rounded corner | the drawing: open lines, the wall straight to its end (`camera-off`) |
 | Two small corners beside the point of an arrow in the sharp setting, a bump on it in the bold one | the line ran up to the tip, and its end was as wide as the pen there | the line ends 0.9 before the tip; `heads` measures it |

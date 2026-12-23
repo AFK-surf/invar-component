@@ -1,12 +1,10 @@
 """Things of the house, clothes and food: the second third of the fourth round."""
 from math import sqrt
 
-from icon_cut import AIR, apart, arc, bar, box, common, cut, disc, ease, grow, join, pen, plates, poly, rail, rails, round_, shell, shift, trim
+from icon_cut import (AIR, apart, arc, bar, box, common, cut, disc, ease, grow, join, pen, plates, poly, rail, rails, round_, shell, shift,
+                      trim)
 from icon_geom import chain, circle_arc, fillet_chain
-
-from .shard_e_world import bend
-from .shard_g_tools import marked
-from .shard_h_life import lean
+from icon_parts import bend, lean, marked
 
 
 def house(add):
@@ -15,8 +13,8 @@ def house(add):
         solid=(*plates(1, cut(glass, arc(8, 6.5, 3, 190, 260))), pen((8, 12), (8, 14.25)), pen((4.5, 14.25), (11.5, 14.25))))
 
     dish, haft = box(1, 8, 10.75, 13.5, [.25, .25, 3, 3]), pen((10.5, 8.75), (14.25, 8.75))
-    heat = [('U', i, 0, circle_arc(x-1.5, 4.5, 1.5, -60, 0)+circle_arc(x+1.5, 4.5, 1.5, 180, 120)[1:]) for i, x in ((1, 3.75), (2, 8))]
-    add('frying-pan', 'square', *shell(0, dish), haft, *heat, pivots=[(8, 13), (4, 7), (8, 7)], solid=(*plates(0, dish), haft, *heat))
+    heat = [('U', i, 0, circle_arc(x+1.5, 4.5, 1.5, 120, 180)+circle_arc(x-1.5, 4.5, 1.5, 0, -60)[1:]) for i, x in ((1, 3.75), (2, 8))]
+    add('frying-pan', 'square', *shell(0, dish), haft, *heat, pivots=[(8, 13), (3.75, 8.75), (8, 8.75)], solid=(*plates(0, dish), haft, *heat))
 
     blade, haft = lean(poly([(6.25, -1.5), (10.5, 3.5), (10.5, 9), (6.25, 9)], [.5, 4, .25, .25])), lean(box(6.25, 10, 9.25, 17.25, [.25, .25, 1.25, 1.25]))
     add('knife', 'diagonal', *shell(0, blade), *plates(0, haft), pivots=[(4, 12)], solid=plates(0, blade, haft))
@@ -27,7 +25,7 @@ def house(add):
     flask = box(1.5, 6, 10.5, 15, [2.5, 2.5, 1.5, 1.5])
     pump = [pen((6, 1.75), (6, 6)), bend([(3.5, 1.75), (13.25, 1.75), (13.25, 4)], [0, 1, 0])]
     bead = plates(1, round_((13.25, 7, .5), (13.25, 9.25, 1.25)))  # it falls from the spout
-    add('soap', 'upright', *shell(0, flask), *pump, *bead, pivots=[(6, 15), (13.25, 9)], solid=(*plates(0, cut(flask, bar((3.75, 10.5), (8.25, 10.5)))), *pump, *bead))
+    add('soap', 'upright', *shell(0, flask), *pump, *bead, pivots=[(6, 15), (13.25, 5)], solid=(*plates(0, cut(flask, bar((3.75, 10.5), (8.25, 10.5)))), *pump, *bead))
     # The sheet leaves the roll on its tangent: both ends run on inside the round wall.
     sheet = fillet_chain([(4.25, 1.75), (14.25, 1.75), (14.25, 14.25), (8.5, 14.25), (8.5, 10.25), (4.25, 10.25)], [0, 4, .5, .5, .5, 0])
     core, tail = lens_box(4.25, 1, 3.25, 10), rails(0, [chain(circle_arc(4.25, 4.25, 2.5, 225, 270), sheet, circle_arc(4.25, 7.75, 2.5, 90, 135))])
@@ -54,11 +52,6 @@ def house(add):
     add('tape-measure', 'square', *shell(0, reel), *plates(0, disc(6.25, 7.75, 1.75)), pen((7.75, 12.25), (14.25, 12.25), part=1), pen((14.25, 12.25), (14.25, 14.25), part=1), pivots=[(8, 8), (8, 12.25)], solid=(*plates(0, cut(reel, disc(6.25, 7.75, 1.75))), pen((8.25, 12.25), (14.25, 12.25), part=1), pen((14.25, 12.25), (14.25, 14.25), part=1)))
 
 
-def half_down(x, brim, r):
-    """The lower half of a circle, its two corners left hard."""
-    return common(disc(x, brim, r), box(x-r-1, brim, x+r+1, brim+r+1, 0))
-
-
 def lens_box(x, top, half_width, height):
     """A capsule on end: the near face of a roll."""
     return box(x-half_width, top, x+half_width, top+height, half_width)
@@ -67,9 +60,10 @@ def lens_box(x, top, half_width, height):
 def clothes(add):
     trunks = poly([(2.25, 2), (13.75, 2), (15.25, 13.5), (9.5, 13.5), (8, 8.5), (6.5, 13.5), (.75, 13.5)], [.75, .75, .75, .75, .5, .75, .75])
     add('shorts', 'square', *shell(0, trunks), *plates(0, ease(common(trunks, box(0, 0, 16, 4.75, 0)))), solid=plates(0, *apart(ease(cut(trunks, bar((0, 5.25), (16, 5.25)))))))
-    add('sunglasses', 'strip', *plates(0, poly([(1, 5), (15, 5), (15, 11), (8.75, 11), (8.75, 6.75), (7.25, 6.75), (7.25, 11), (1, 11)], [.75, .75, 2.75, 2.75, .5, .5, 2.75, 2.75])))
-
-
+    # Light runs over the one glass and then over the other.
+    glints = [('G', i, 0, [(x, 9.25), (x+2.25, 6.75)]) for i, x in ((1, 2.75), (2, 11))]
+    add('sunglasses', 'strip', *plates(0, poly([(1, 5), (15, 5), (15, 11), (8.75, 11), (8.75, 6.75), (7.25, 6.75), (7.25, 11), (1, 11)], [.75, .75, 2.75, 2.75, .5, .5, 2.75, 2.75])),
+        *glints, hidden=(1, 2), pivots=[(8, 8)]*3, dark=True)
 
 
 def food(add):

@@ -136,7 +136,7 @@ def draw(add):
     limbs = [('L', part, 0, [(8 + s * a, y), (8 + s * 6.25, z)]) for part, s in ((1, -1), (2, 1))
              for a, y, z in ((3.5, 7.75, 5.75), (3.75, 10.25, 10.25), (3.5, 12.75, 14.25))]
     face = ('U', 0, 0, G.circle_arc(8, 5, 2.25, 158, 382))
-    add('bug', 'square', *C.shell(0, back), face, *limbs,
+    add('bug', 'square', *C.shell(0, back), face, *limbs, seated=True,
         solid=(*C.plates(0, C.ease(C.cut(back, C.bar((8, 8.5), (8, 16))), .25)), face, *limbs))
     # Git family: rings of one size at the corners of a square, every
     # connector welded into the rings it joins, so nothing hangs loose. The
@@ -222,7 +222,7 @@ def draw(add):
         u = 1 / sqrt(2)
         return G.belt(*[(10 + (x + y) * u, 6 + (y - x) * u, r) for x, y, r in wheels])
     # It turns about its head, which holds the nut.
-    add('wrench', 'square', ('V', 0, 0, wrench()), pivots=[(10, 6)])
+    add('wrench', 'square', ('V', 0, 0, wrench()), pivots=[(11.75, 4.25)])
     # One square piece, left and bottom edges straight, a round tab from
     # the middle of the top and of the right edge, each standing a little
     # proud so its neck reads; corners all on one radius. The tabs sit left of and below the middle of their edges, so
@@ -262,6 +262,7 @@ def draw(add):
         ('E', 2, 0, [(8, 8), (7, 7), (0.75 * pi, 1.5 * pi)]),
         ('K', 0, 0, [(8, 8), (1.25, 0)]),
         ('P', 0, 0, shell(G.belt((8, 12, 0.5), (10, 14.5, 0.5), (6, 14.5, 0.5)))),
+        pivots=[(8, 8)],
     )
     # One trunk between two commits; the branch leaves the upper commit at
     # 45 degrees and turns on a circle into the commit on the right.
@@ -369,14 +370,15 @@ def draw(add):
     ])
     # A centre dot tells the cycle from refresh.
     add('cycle', 'disc',
-        *[('U', 0, 0, arc) for arc in G.chase()[0]],
-        *[('S', 0, 0, head) for head in G.chase()[1]],
+        *[('U', 1, 0, arc) for arc in G.chase()[0]],
+        *[('S', 1, 0, head) for head in G.chase()[1]],
         ('K', 0, 0, [(8, 8), (1.0, 0)]),
     )
     # A funnel narrowing to a spout, and what passes through below it.
     add('triage', 'tray',
         ('B', 0, 5, [(1, 1.5), (15, 1.5), (9.1, 8), (9.1, 10.5), (6.9, 10.5), (6.9, 8)]),
         ('K', 1, 0, [(8, 13.5), (1.0, 0)]),
+        pivots=[(8, 8), (8, 11.25)],
     )
     # A ticket: notched at both ends, a punched hole at its centre.
     def ticket(corner=2.5, notch=1.75, lip=0.75, top=2.25):
@@ -464,10 +466,11 @@ def draw(add):
         ('L', 0, 0, [(14.25, 8), (12.75, 8)]),
     )
     add('sprint', 'tray',
-        ('L', 1, 0, [(5.75, 8), (13.35, 8)]),
-        ('L', 1, 0, G.arrowhead((14.25, 8), 0, 3)),
-        ('L', 0, 0, [(1.75, 5.25), (5.25, 5.25)]),
-        ('L', 0, 0, [(2.75, 10.75), (6.5, 10.75)]),
+        ('L', 0, 0, [(5.75, 8), (13.35, 8)]),
+        ('L', 0, 0, G.arrowhead((14.25, 8), 0, 3)),
+        # Air that is left behind, from the arrow backwards.
+        ('L', 1, 0, [(5.25, 5.25), (1.75, 5.25)]),
+        ('L', 2, 0, [(6.5, 10.75), (2.75, 10.75)]),
     )
     # A diamond with the tick centred inside it, a clear gap all round.
     add('checkpoint', 'square',

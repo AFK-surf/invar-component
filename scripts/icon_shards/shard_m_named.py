@@ -1,17 +1,13 @@
 """Objects that a reader took for something else, drawn again round the one part
 that names them: the peel of a banana, the stitches of a ball, the teeth of a saw.
 """
-from math import atan2, degrees, pi, sqrt
+from math import atan2, degrees, pi
 
-from icon_cut import (PEN, apart, arc, bar, box, common, cut, disc, ease, grow, join, oval, pen, plates, poly, rails,
-                      ribbon, round_, shell, turn)
+from icon_cut import (PEN, apart, arc, bar, box, common, cut, disc, ease, grow, join, mirror, oval, pen, plates, poly, rails, ribbon, round_,
+                      shell, turn)
 from icon_geom import chain, circle_arc, fillet_chain, line, polar, spin
+from icon_parts import bend, curve, ring_, lean, leaned, cloud, mercury, moored, behind, engraved, tube
 from icon_quality import BAR
-
-from .shard_e_world import bend, cloud
-from .shard_f_things import behind, engraved, moored
-from .shard_h_life import lean
-from .shard_l_joined import curve, leaned, ring_
 
 # The slope of a wave made of two arcs of 2.5 whose centres are 4 apart.
 LEVEL = degrees(atan2(3, 4))
@@ -69,7 +65,7 @@ def gear(add):
     bus, link = lean(box(5.75, 4.25, 10.25, 8.25, 1)), leaned(0, (4, 6.25), (12, 6.25))
     wings = [lean(box(x, 3.5, x+3.25, 9, .5)) for x in (1, 11.75)]
     waves = [('U', i, 0, spin(circle_arc(8, 8.25, r, 50, 130), 45)) for i, r in ((1, 3), (2, 5.5))]
-    add('satellite', 'diagonal', *plates(0, bus, *wings), link, *waves, pivots=[(8, 8)])
+    add('satellite', 'diagonal', *plates(0, bus, *wings), link, *waves, pivots=[spin([(8, 8.25)], 45)[0]])
     jug = poly([(1, 3), (10.75, 3), (11.75, 12.5), (2.75, 12.5), (3.5, 6)], [.5, .75, 1, 1, .75])
     grip, plate, knob = bend([(11, 5), (14.25, 5), (14.25, 10.5), (11.5, 10.5)], [0, 1.75, 1.75, 0], 1), pen((2.25, 14.25), (12.25, 14.25)), pen((7.25, 1.75), (7.25, 3.5), part=1)
     add('kettle', 'square', plate, *shell(1, jug), grip, knob, pivots=[(8, 14.25), (8, 8)], solid=(plate, *plates(1, jug), grip, knob))
@@ -77,7 +73,8 @@ def gear(add):
     level = pen((8, 5.5), (10.75, 5.5))
     add('blender', 'upright', *shell(0, jug), *plates(0, cut(motor, dial)), level, solid=plates(0, *engraved(jug, pen((8, 5.5), (13, 5.5))), cut(motor, dial)))
     head = common(poly([(9, 4), (2.75, 4), (2.75, -1), (0, -1), (0, 14), (2.75, 14), (2.75, 9), (9, 9)], [0, 3.5, 0, 0, 0, 0, 3.5, 0]), disc(9.5, 6.5, 7))
-    add('axe', 'diagonal', *plates(0, lean(ease(head, .5))), leaned(0, (9, 2), (9, 15.75)), pivots=[(4.25, 13.25)])
+    # Its edge is on the side to which it falls.
+    add('axe', 'diagonal', *plates(0, lean(ease(mirror(head), .5))), leaned(0, (7, 2), (7, 15.75)), pivots=[(3, 11.5)])
     hairs, stick = [turn(bar((8.75+2.5*i, 5.25), (8.75+2.5*i, 8.5)), -45) for i in range(3)], leaned(0, (.5, 10.25), (15.5, 10.25), angle=-45)
     add('toothbrush', 'square', stick, *plates(0, *hairs))
 
@@ -143,8 +140,8 @@ def around(add):
     trunk = pen((8, 4), (8, 12))
     add('butterfly', 'square', trunk, *shell(1, wings), pivots=[(8, 8)], solid=plates(1, *apart(ease(cut(wings, bar((8, -2), (8, 18))), .25))))
     hood, wheel = box(7.5, 7.5, 15, 15, [3.5, 3.5, 1, 1]), disc(11.25, 11.25, 1)
-    wand = bend([(3, 14), (4.25, 1.75), (11.25, 1.75), (11.25, 8)], [0, 2.75, 2.75, 0]), pen((1.75, 14.25), (4.25, 14.25))
-    add('vacuum', 'square', *shell(0, hood), *plates(0, wheel), *wand, solid=(*plates(0, cut(hood, wheel)), *wand))
+    wand = bend([(3, 14), (4.25, 1.75), (11.25, 1.75), (11.25, 8)], [0, 2.75, 2.75, 0], 1), pen((1.75, 14.25), (4.25, 14.25), part=1)
+    add('vacuum', 'square', *shell(0, hood), *plates(0, wheel), *wand, pivots=[(11.25, 11.25), (11.25, 8)], solid=(*plates(0, cut(hood, wheel)), *wand))
 
 
 def small(add):
@@ -220,7 +217,7 @@ def roomy(add):
     add('calculator', 'upright', *shell(0, desk), *plates(0, screen), *plates(1, *keys), pivots=[(8, 8)], solid=(*plates(0, cut(desk, screen, *keys)), *plates(1)))
     vessel, grip = box(2.5, 5, 13.5, 14.75, [.25, .25, 3, 3]), bend([(5.75, 5), (5.75, 2), (10.25, 2), (10.25, 5)], [0, 1.25, 1.25, 0], 1)
     brim = pen((1.75, 5.75), (14.25, 5.75), part=1)
-    add('pot', 'square', *rails(0, moored(vessel, box(1, 4, 15, 6.75, 0))), brim, grip, pivots=[(8, 15), (1.75, 5.75)], solid=(*plates(0, box(2.5, 7.5, 13.5, 14.75, [.25, .25, 3, 3])), brim, grip))
+    add('pot', 'square', *rails(0, moored(vessel, box(1, 4, 15, 7, 0))), brim, grip, pivots=[(8, 15), (1.75, 5.75)], solid=(*plates(0, box(2.5, 7.5, 13.5, 14.75, [.25, .25, 3, 3])), brim, grip))
     cover, ribbon_ = box(2.25, 1, 13.75, 15, [2.25, .75, .75, 2.25]), poly([(8, 1.25), (11, 1.25), (11, 8), (9.5, 6.75), (8, 8)], .25)
     pages = box(2.25, 10.5, 13.75, 15, [2.25, .75, .75, 2.25])
     add('book', 'upright', *shell(0, cover), *shell(0, pages), *plates(0, ribbon_), solid=plates(0, *engraved(cover, pen((3.5, 11.5), (15, 11.5)))))
@@ -255,8 +252,8 @@ def sparse(add):
     add('remote', 'upright', *shell(0, keys), *plates(1, *marks), pivots=[(8, 8)], solid=plates(0, cut(keys, *marks)))
     tower, lamp = poly([(5, 6), (11, 6), (12.5, 15), (3.5, 15)], [.25, .25, .75, .75]), box(5.5, 1, 10.5, 9, [2.5, 2.5, 0, 0])
     deck, band = pen((3.75, 6.75), (12.25, 6.75)), pen((5.25, 10.5), (10.75, 10.5))
-    beams = [pen((x, 3.75), (x+1.5, 3.75), part=i) for i, x in ((1, 1.75), (2, 12.75))]
-    add('lighthouse', 'upright', *rails(0, [*moored(tower, box(2, 5, 14, 7.75, 0)), *moored(lamp, tower)]), deck, band, *beams, pivots=[(8, 15), (8, 3.75), (8, 3.75)],
+    beams = [pen((8+s*4.75, 3.75), (8+s*6.25, 3.75), part=1) for s in (-1, 1)]
+    add('lighthouse', 'upright', *rails(0, [*moored(tower, box(2, 5, 14, 7.75, 0)), *moored(lamp, tower)]), deck, band, *beams, pivots=[(8, 15), (8, 3.75)],
         solid=(*plates(0, *apart(ease(cut(tower, box(0, 0, 16, 8.5, 0), bar((0, 11.75), (16, 11.75)))))), deck, *plates(0, ease(cut(lamp, box(0, 5, 16, 16, 0)))), *beams))
     urn, slip, (tick, slot) = box(1, 9, 15, 15, 1.75), box(3.25, 1, 12.75, 11, 1.25), [curve(1, fillet_chain([(6.5, y+1), (7.5, y+2), (9.5, y)], .75)) for y in (5, 3.75)]
     add('ballot', 'square', *shell(0, urn), *rails(0, moored(slip, urn)), tick, pivots=[(8, 15), (8, 5)], solid=(*plates(0, urn, *[p for q in behind(slip, urn) for p in engraved(q, slot)]), *plates(1)))
@@ -264,14 +261,12 @@ def sparse(add):
     add('blinds', 'square', *plates(0, box(1, 1, 15, 4, .75)), *slats, pen((13.5, 3.5), (13.5, 9.75), part=1), *plates(1, disc(13.5, 11, 1.5)), pivots=[(8, 2), (13.5, 3)])
     gems = [poly([(x, y-3.25), (x+3.25, y), (x, y+3.25), (x-3.25, y)], .75) for x, y in ((8, 3.75), (12.25, 8), (8, 12.25), (3.75, 8))]
     add('component', 'diagonal', *[r for i, p in enumerate(gems) for r in plates(i, p)])
-    dy = sqrt(4.5**2-3**2)
-    tube = round_((6, 3.25, 2.25), (9, 11.25-dy, -.75), (6, 11.25, 3.75), (3, 11.25-dy, -.75))
     marks = [pen((11.5, y), (13.75, y)) for y in (2.75, 6)]
-    add('thermometer', 'square', *shell(0, tube), *plates(1, disc(6, 11.25, 1.25)), *marks, pivots=[(8, 8), (6, 11.25)],
-        solid=(*plates(0, cut(tube, ease(join(disc(6, 11.25, 1.75), bar((6, 4), (6, 11)))))), *plates(1), *marks))
+    add('thermometer', 'square', *shell(0, tube(6)), *plates(1, disc(6, 11.25, 1.25)), *marks, pivots=[(8, 8), (6, 11.25)],
+        solid=(*plates(0, cut(tube(6), mercury(6))), *plates(1), *marks))
     case = poly([(5, 1), (11, 1), (13.75, 15), (2.25, 15)], [1.25, 1.25, 1, 1])
-    add('metronome', 'upright', *shell(0, case), pen((3.75, 11.25), (12.25, 11.25)), pen((7.285, 11.12), (8.75, 5.75), part=1), pivots=[(8, 15), (7.25, 11.25)],
-        solid=(*plates(0, case), ('G', 0, 0, [(0, 11.25), (16, 11.25)]), ('G', 1, 0, [(7.25, 11.25), (8.75, 5.75)])))
+    add('metronome', 'upright', *shell(0, case), pen((3.75, 11.25), (12.25, 11.25)), pen((8, 11.12), (9.12, 6.4), part=1), pivots=[(8, 15), (8, 11.25)],
+        solid=(*plates(0, case), ('G', 0, 0, [(0, 11.25), (16, 11.25)]), ('G', 1, 0, [(8, 11.25), (9.12, 6.4)])))
     carton = poly([(5, 1), (11, 1), (11, 2.5), (13.25, 5), (13.25, 15), (2.75, 15), (2.75, 5), (5, 2.5)], [.25, .25, .5, .75, 1.5, 1.5, .75, .5])
     add('milk', 'upright', *shell(0, carton), *plates(0, ease(cut(carton, box(0, 6.5, 16, 16, 0)))), solid=plates(0, *apart(ease(cut(carton, bar((0, 6.25), (16, 6.25))), .25))))
     tub, stem = poly([(3.5, 9.5), (12.5, 9.5), (11.5, 15), (4.5, 15)], [.5, .5, 1, 1]), pen((8, 9.5), (8, 5.75), part=1)

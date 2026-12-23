@@ -197,6 +197,7 @@ def drawn(drawing, solid=False, pen=PEN):
 
     from gen_invar_icons import interior_run
     half, replaced = pen/2, bool(drawing["solid"])
+    solid = solid or bool(drawing.get("dark"))
     runs = drawing["solid"] if solid and replaced else drawing["parts"]
     hidden, turns, pivots = drawing.get("hidden") or (), drawing.get("rotation") or (), drawing.get("pivots") or ()
     span = FIT.get(drawing["family"], 14)

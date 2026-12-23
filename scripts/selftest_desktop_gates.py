@@ -825,7 +825,8 @@ def test_gates_cli():
 def test_icon_ir():
     import check_icon_ir
     data, engine, n = check_icon_ir.inputs()
-    assert not list(check_icon_ir.issues(data,engine,n))
+    drawings = len(check_icon_ir.icons.masters())
+    assert not list(check_icon_ir.issues(data,engine,n,drawings))
     for arm in ('"link" | "chat"', '"chat" |\n      "link"', '_'):
         stub = f'pub fn icon_motion(name: String) {{\n  match name {{\n    {arm} => Still\n    "link" => StateMorph\n  }}\n}}'
         assert 'icon_motion: unreachable action link' in check_icon_ir.shadowed_actions(stub)
@@ -833,15 +834,15 @@ def test_icon_ir():
                         ('match id { 12 => 1 }', 'drawing dispatch'),
                         ('let x=9.46875', 'coordinate in evaluator: 9.46875'),
                         ('let p=[1.0,2.0,3.0]', 'embedded geometry')]:
-        assert error in check_icon_ir.issues(data,engine+'\n'+tail,n)
+        assert error in check_icon_ir.issues(data,engine+'\n'+tail,n,drawings)
     paired='pub fn icon_gesture(name : String) {\n  match icon_outlined(name) {\n    "bell" => Dip\n    "bell-filled" => Dip\n  }\n}'
     assert list(check_icon_ir.shadowed_actions(paired))==["icon_gesture: unreachable action bell-filled"]
     motion='pub fn icon_motion(name : String) {\n  "bell" => Script\n}'
     gesture='pub fn icon_gesture(name : String) {\n  "bell" | "ghost" => Dip\n}'
     assert list(check_icon_ir.stray_gestures(motion,gesture,["bell"]))==["icon_gesture: no icon called ghost","icon_gesture: bell already has a scene"]
-    assert 'rail budget' in check_icon_ir.issues(data,engine,check_icon_ir.LIMIT_POINTS+1)
-    assert 'source budget' in check_icon_ir.issues(' '*(check_icon_ir.LIMIT_BYTES+1),engine,n)
-    assert 'stale drawing stream' in check_icon_ir.issues(data+' ',engine,n)
+    assert 'rail budget' in check_icon_ir.issues(data,engine,check_icon_ir.MOST_POINTS*drawings+1,drawings)
+    assert 'source budget' in check_icon_ir.issues(' '*(check_icon_ir.MOST_BYTES*drawings+1),engine,n,drawings)
+    assert 'stale drawing stream' in check_icon_ir.issues(data+' ',engine,n,drawings)
 
 
 def test_icon_list():
@@ -1086,9 +1087,9 @@ def test_icon_ends():
     # What rocks has one hinge, what moves a mark has a mark, and a mark that swells has room.
     said=lambda word,drawing: list(loose_hinges(f'pub fn icon_gesture(name) {{\n    "probe" => {word}\n}}',{"probe":drawing}))
     body,mark=ic.shell(0,ic.box(2,2,14,14)),lambda r: ic.plates(1,ic.disc(8,8,r))
-    assert said("Rock",drawn(*body,pivots=[(8,2),(8,14)])) and not said("Rock",drawn(*body,pivots=[(8,2)]))
-    assert "without a hinge" in said("Rock",drawn(*body,pivots=()))[0]
-    assert said("Slosh",drawn(*body)) and not said("Slosh",drawn(*body,*mark(2)))
+    assert said("Rock(Swung,11.0)",drawn(*body,pivots=[(8,2),(8,14)])) and not said("Rock(Swung,11.0)",drawn(*body,pivots=[(8,2)]))
+    assert "without a hinge" in said("Rock(Swung,11.0)",drawn(*body,pivots=()))[0]
+    assert said("Slosh(20.0)",drawn(*body)) and not said("Slosh(20.0)",drawn(*body,*mark(2)))
     # What turns once and stays turned looks as it did, or the last frame is another drawing.
     long=ic.shell(0,ic.box(2,4,14,12))
     assert "beside itself" in said("Twist",drawn(*long))[0] and not said("Twist",drawn(*body))
@@ -1097,7 +1098,7 @@ def test_icon_ends():
     teeth=[p for a in range(0,360,60) for p in geo.spin(((6,2.75),(6,1),(10,1),(10,2.75)),a)]
     assert "beside itself" in said("Spin(120.0)",drawn(("B",0,3,teeth)))[0] and not said("Spin(120.0)",drawn(("B",0,3,geo.reaching(teeth,3))))
     assert "its hinge" in said("Spin(180.0)",drawn(*long,pivots=[(8,8.04)]))[0]
-    assert said("Pulse",drawn(*body,*mark(3.75))) and not said("Pulse",drawn(*body,*mark(2.5)))
+    assert said("Pulse(Quick,0.15)",drawn(*body,*mark(3.75))) and not said("Pulse(Quick,0.15)",drawn(*body,*mark(2.5)))
     # A line on an object is carved out of the body, and drawn with the pen where there is none.
     kinds=[op for op,*_ in quality.carved([*body,("G",0,0,[(5,8),(11,8)]),("G",0,0,[(0,1),(0,15)])])]
     assert kinds==["V","G","L"]

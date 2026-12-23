@@ -316,6 +316,28 @@ def spin(points, angle, about=(8, 8)):
     return [(about[0]+(x-about[0])*c-(y-about[1])*s, about[1]+(x-about[0])*s+(y-about[1])*c) for x, y in points]
 
 
+def rising(points):
+    """A drawing told along the rising diagonal, about the middle: u runs to the top right, v to the lower right."""
+    return [(8+(u+v)/sqrt(2), 8+(v-u)/sqrt(2)) for u, v in points]
+
+
+def fit_box(shells, rails=(), box=(1.0, 1.0, 15.0, 15.0), anchor=(0.5, 0.5)):
+    """Scale outer boundaries and centrelines into a box by their ink, keeping proportions:
+    a round cap stays half a stroke past its centreline whatever the scale. `anchor` places
+    the drawing where the box has room to spare."""
+    for _ in range(4):
+        xs = [x for q in shells for x, _ in q] + [x + d for q in rails for x, _ in q for d in (-0.75, 0.75)]
+        ys = [y for q in shells for _, y in q] + [y + d for q in rails for _, y in q for d in (-0.75, 0.75)]
+        w, h = max(xs) - min(xs), max(ys) - min(ys)
+        k = min((box[2] - box[0]) / w, (box[3] - box[1]) / h)
+        ox = box[0] + (box[2] - box[0] - w * k) * anchor[0]
+        oy = box[1] + (box[3] - box[1] - h * k) * anchor[1]
+        x0, y0 = min(xs), min(ys)
+        shells = [[(ox + (x - x0) * k, oy + (y - y0) * k) for x, y in q] for q in shells]
+        rails = [[(ox + (x - x0) * k, oy + (y - y0) * k) for x, y in q] for q in rails]
+    return shells, rails
+
+
 def arrowhead(tip, way, reach=2.75):
     """The head of an arrow whose line arrives at `tip` in the direction `way`, in degrees (0 right, 90 down).
 

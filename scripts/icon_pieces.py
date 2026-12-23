@@ -45,21 +45,21 @@ def main():
     parser.add_argument("dir", type=Path)
     parser.add_argument("--narrow", type=float, default=.75, help="of the usual pen")
     args = parser.parse_args()
-    sheets = {}
+    names, sheets = list(icons.masters()), {}
     for pen in ("light", "hairline", "heavy"):
         sheets[pen] = cv.imread(str(args.dir/f"overview-{pen}.png"), 0)
         if sheets[pen] is None:
             parser.error(f"no overview-{pen}.png in {args.dir}")
-    usual = [parts(sheets["light"], i) for i in range(len(icons.MASTER_ORDER))]
+    usual = [parts(sheets["light"], i) for i in range(len(names))]
     changed = False
     for pen in ("hairline", "heavy"):
         found = [parts(sheets[pen], i) for i in range(len(usual))]
         for k, what in enumerate(("pieces", "holes")):
-            odd = [f"{name} {a[k]}->{b[k]}" for name, a, b in zip(icons.MASTER_ORDER, usual, found) if a[k] != b[k]]
+            odd = [f"{name} {a[k]}->{b[k]}" for name, a, b in zip(names, usual, found) if a[k] != b[k]]
             changed = changed or bool(odd)
             print(f"{pen}: {what}: {', '.join(odd) or 'as at the usual pen'}")
         if pen == "heavy":
-            tight = sorted((b[2], name) for name, b in zip(icons.MASTER_ORDER, found) if b[2] < args.narrow*1.5)
+            tight = sorted((b[2], name) for name, b in zip(names, found) if b[2] < args.narrow*1.5)
             print(f"heavy: narrow: {len(tight)}: "+", ".join(f"{name} {w:.2f}" for w, name in tight))
     return int(changed)
 

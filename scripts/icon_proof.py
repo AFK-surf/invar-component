@@ -1,13 +1,13 @@
 """Look at drawings before anything is built, and at a whole set without its names.
 
     python3 scripts/icon_proof.py anchor kettle --out proof.png
-    python3 scripts/icon_proof.py --trial draft.py --out proof.png
+    python3 scripts/icon_proof.py --trial draft.py --out proof.png [names]
     python3 scripts/icon_proof.py --crowded
     python3 scripts/icon_proof.py --render overview-light.png --blind DIR [names]
 
 The first form draws masters from their geometry, outline and solid side by side
 and once at 16 px. `--trial` takes a file with a `draw(add)` of its own, so a new
-drawing can be judged beside others before it enters a shard. Both print what the
+drawing can be judged before it enters a shard, beside the masters that are named. Both print what the
 gates would say, whites too small to survive (`holes`), and how far each drawing
 sits from its optical middle. `--crowded` goes through the whole set and names the
 outlines with more small whites than 12 px can show. The last form cuts a native overview into numbered
@@ -82,11 +82,7 @@ def picture(area, size):
 
 def judge(name, drawing):
     """What the gates and the eye would say of one drawing."""
-    out = []
-    for rule in ("craft", "cut", "stature", "slab", "specks"):
-        out += [f"{rule}: {e}" for e in getattr(quality, rule)(name, drawing)]
-    for rule in ("air", "stand", "seam", "tips"):
-        out += [f"{rule}: {e}" for e in getattr(quality, rule)(drawing)]
+    out = list(quality.faults(name, drawing))
     area = ink(drawing)
     out += [f"holes: a white under {HOLE:g} wide at {x:.1f},{y:.1f}" for x, y in holes(area)]
     if small := crowded(area):
@@ -109,14 +105,14 @@ def trial(path):
     spec.loader.exec_module(module)
     art = {}
 
-    def add(name, family, *parts, pivots=(), solid=(), hidden=(), **_):
-        art[name] = dict(family=family, parts=list(parts), solid=list(solid), pivots=list(pivots), hidden=hidden, dx=0, rotation=())
+    def add(name, *parts, **more):
+        art[name] = gen.drawing(name, *parts, **more)
     # Statement by statement, so one drawing that cannot be built hides no other.
     body, scope = ast.parse(textwrap.dedent(inspect.getsource(module.draw))).body[0].body, {**vars(module), "add": add}
     for step in body:
         try:
             exec(compile(ast.Module([step], []), str(path), "exec"), scope)
-        except (ValueError, NameError, IndexError, ZeroDivisionError) as error:
+        except (AssertionError, ValueError, NameError, IndexError, ZeroDivisionError) as error:
             print(f"line {module.draw.__code__.co_firstlineno-1+step.lineno}: {error}")
     return art
 
@@ -137,7 +133,7 @@ def sheet(art, columns=8):
 
 def blind(render, folder, names, columns=10, rows=6, seed=1):
     """Numbered sheets of a native overview, shuffled, with the names kept apart."""
-    order = gen.MASTER_ORDER
+    order = list(gen.masters())
     image = cv.imread(str(render))
     pitch = image.shape[1]*48//1000
     names = list(names or order)
@@ -178,8 +174,8 @@ if __name__ == "__main__":
             parser.error("--blind needs --render")
         blind(args.render, args.blind, args.names)
         raise SystemExit
-    masters = trial(args.trial) if args.trial else gen.masters()
-    chosen = {n: masters[n] for n in (args.names or masters)}
+    masters = gen.masters() if args.names or not args.trial else {}
+    chosen = {n: masters[n] for n in (args.names or masters)} | (trial(args.trial) if args.trial else {})
     for name, drawing in chosen.items():
         for line in judge(name, drawing):
             print(f"{name}: {line}")

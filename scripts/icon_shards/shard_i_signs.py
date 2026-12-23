@@ -3,14 +3,10 @@
 Everything is cut from circles and lines. A sign that is only a line has one
 drawing for both fills; a thing with a face fills it and cuts its marks out.
 """
-from icon_cut import (AIR, PEN, apart, arc, bar, box, common, cut, disc, ease, grow, join, pen, plates, poly, rails, ribbon, ring, round_, shell,
-                      turn)
+from icon_cut import (AIR, PEN, apart, arc, bar, box, common, cut, disc, ease, grow, join, pen, plates, poly, rails, ribbon, ring, round_,
+                      shell, turn)
 from icon_geom import arrowhead, circle_arc, fillet_chain, polar
-
-from .shard_e_world import bend
-from .shard_f_things import yielding
-from .shard_g_tools import marked
-from .shard_h_life import half, lean
+from icon_parts import bend, lean, half, numeral, yielding, marked
 
 
 def plain(add, name, family, shape, **more):
@@ -36,9 +32,8 @@ def signs(add):
     bowl_, loop = box(1.75, 1, 8.5, 9.5, [4.25, .25, .25, 4.25]), bend([(14.25, 1.75), (2.5, 1.75), (2.5, 8.75), (8.5, 8.75)], [0, 3.5, 3.5, 0])
     stems = [pen((x, 1.75), (x, 14.25)) for x in (8.5, 12.25)]
     add('pilcrow', 'square', loop, *stems, solid=(*plates(0, bowl_), *stems, pen((8.5, 1.75), (14.25, 1.75))))
-    for name, y, up in (('superscript', 6, 0), ('subscript', 2.25, 6.5)):
-        add(name, 'square', pen((1.75, y), (8.25, y+7.75)), pen((8.25, y), (1.75, y+7.75)), ('U', 1, 0, circle_arc(12.25, 3.5+up, 1.75, 190, 405)),
-            pen((13.49, 4.74+up), (10.75, 7.48+up), (14.25, 7.48+up), part=1), pivots=[(5, y+4), (12.5, 5+up)])
+    for name, y, foot in (('superscript', 6.5, 7.75), ('subscript', 1.75, 14.25)):
+        add(name, 'square', pen((1.75, y), (8.25, y+7.75)), pen((8.25, y), (1.75, y+7.75)), *numeral(2, 11.25, foot, 3, 6), pivots=[(5, y+4), (12.75, foot-3)])
     add('axis', 'square', pen((6, 10), (6, 2.65)), ('L', 0, 0, arrowhead((6, 1.75), -90, 2.5)), pen((6, 10), (13.35, 10)), ('L', 0, 0, arrowhead((14.25, 10), 0, 2.5)), pen((6, 10), (1.75, 14.25)))
     # A grip is two pens wide and round, a knot in the line: larger squares made the frame the darkest of a row of tools.
     grips = [box(x, y, x+3, y+3, 1) for x in (1, 12) for y in (1, 12)]
@@ -54,7 +49,7 @@ def signs(add):
 
 
 def devices(add):
-    add('podcast', 'disc', ('U', 2, 0, circle_arc(8, 7.75, 6, 128, 412)), ('U', 1, 0, circle_arc(8, 7.75, 3.25, 145, 395)), *plates(0, disc(8, 7.75, 1.25), round_((8, 11.25, 1.25), (8, 14.25, .75))), pivots=[(8, 8), (8, 7.75), (8, 7.75)])
+    add('podcast', 'disc', *[('U', i, 0, circle_arc(8, 7.75, r, 137, 403)) for i, r in ((2, 6), (1, 3.25))], *plates(0, disc(8, 7.75, 1.25), round_((8, 11.25, 1.25), (8, 14.25, .75))), pivots=[(8, 8), (8, 7.75), (8, 7.75)])
     add('antenna', 'square', *plates(0, disc(8, 6.5, 1.5)), pen((8, 6.5), (8, 14.25)), *[('U', i, 0, circle_arc(8, 6.5, r, a-45, a+45)) for i, r in ((1, 3.5), (2, 6.25)) for a in (0, 180)], pivots=[(8, 14), (8, 6.5), (8, 6.5)])
     axle, eye = (7.5, 6.75), disc(11.5, 2.75, 1.75)
     dish, feed = ease(turn(half(*axle, 5.5), 225, axle), .5), pen(axle, (11.5, 2.75), part=1)
@@ -66,7 +61,7 @@ def devices(add):
     arm = [bend([(7.75, 7.5), (9, 12), (14.25, 12)], [0, 1, 0]), pen((14.25, 9.75), (14.25, 14.25))]
     add('cctv', 'square', *shell(1, eye), *plates(1, lens), *arm, pivots=[(14, 12), (7.75, 7.5)], solid=(*plates(1, cut(eye, lens)), *arm))
     add('cast', 'square', bend([(1.75, 4.75), (1.75, 2.75), (14.25, 2.75), (14.25, 13.25), (10.25, 13.25)], [0, 2, 2, 2, 0]), *plates(0, disc(2, 13, 1)),
-        *[('U', i, 0, circle_arc(1.75, 13.25, r, 270, 360)) for i, r in ((1, 3.25), (2, 6))], pivots=[(8, 8), (2, 13), (2, 13)])
+        *[('U', i, 0, circle_arc(1.75, 13.25, r, 270, 360)) for i, r in ((1, 3.25), (2, 6))], pivots=[(8, 8), (1.75, 13.25), (1.75, 13.25)])
     add('airplay', 'square', bend([(3.5, 11.75), (1.75, 11.75), (1.75, 2.5), (14.25, 2.5), (14.25, 11.75), (12.5, 11.75)], [0, 1.5, 2, 2, 1.5, 0]), *plates(1, poly([(8, 8.75), (12.5, 14.75), (3.5, 14.75)], [1, .75, .75])), pivots=[(8, 8), (8, 12)])
     face, eyelet = disc(8, 8, 7), disc(8, 8, 1.5)
     # Half way between hole and rim, which is further out in the solid.
@@ -98,9 +93,6 @@ def places(add):
     panel = poly([(3.25, 2), (12.75, 2), (15.25, 10.75), (.75, 10.75)], 1)
     stand = [pen((8, 10.5), (8, 14.25)), pen((5, 14.25), (11, 14.25))]
     add('solar-panel', 'square', *shell(0, panel), *plates(0, ease(join(bar((8, 2.75), (8, 10)), bar((2.25, 6.25), (13.75, 6.25))))), *stand, solid=(*plates(0, *apart(ease(cut(panel, bar((8, 0), (8, 9.25)), bar((0, 6.25), (16, 6.25)))))), *stand))
-
-
-
 
 
 def draw(add):

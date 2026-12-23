@@ -13,19 +13,19 @@ import icon_quality
 
 import gen_invar_icons as icons
 
-# Totals for the whole catalog, raised when it grew to 768 drawings and the
-# everyday ones were cut as plates. The first 288 average 22 points a drawing;
-# the rest 150, because both variants carry every corner as a real arc and the
-# outline of an object is never its solid.
-LIMIT_BYTES = 380928
-LIMIT_POINTS = 71680
+# What a drawing may cost, on the average of the catalogue: a set may have as many
+# as it needs, and none of them pays for it by getting fatter. A sign of the first
+# 288 has 22 points; an object about 100, because both variants carry every corner
+# as a real arc and the outline of an object is never its solid.
+MOST_BYTES = 460
+MOST_POINTS = 88
 SRC = icons.ROOT / "packages/desktop_icon_pack/src"
 
 
-def issues(source, engine, points):
-    if len(source.encode()) > LIMIT_BYTES:
+def issues(source, engine, points, drawings):
+    if len(source.encode()) > MOST_BYTES*drawings:
         yield "source budget"
-    if points > LIMIT_POINTS:
+    if points > MOST_POINTS*drawings:
         yield "rail budget"
     if source != icons.source():
         yield "stale drawing stream"
@@ -108,19 +108,26 @@ def stray_gestures(motion, gesture, catalog):
 
 
 def gestures(gesture):
-    """Which gesture each icon names."""
+    """Which gesture each icon names, and what it says about it: `Hinge(Axle,360.0)` is ("Hinge", ["Axle", "360.0"])."""
     table = gesture.split("pub fn icon_gesture(",1)[1].split("\n}",1)[0]
-    # What floats without rolling has no hinge to speak of: it only goes up and down.
-    table = re.sub(r"Float\(([^)]*),\s*0(?:\.0)?\)", "Drift", table)
-    return {name: word for names,word in re.findall(r'((?:"[^"]+"\s*\|?\s*)+)=>\s*(\w+)',table) for name in re.findall(r'"([^"]+)"',names)}
+    return {name: (word,said.replace("(",",").replace(")","").split(",") if said else [])
+            for names,word,said in re.findall(r'((?:"[^"]+"\s*\|?\s*)+)=>\s*(\w+)(?:\((.*)\))?',table) for name in re.findall(r'"([^"]+)"',names)}
 
 
 # How many parts an act needs before it has anything to move against the rest.
-PARTS = {"Apart": 2, "Pass": 2, "Gape": 2, "Mark": 2, "Snip": 2, "Catch": 2, "Round": 2, "Globe": 4, "Knobs": 6, "Fold": 2, "Slosh": 2, "Breathe": 2, "Widen": 2, "Press": 2, "Scan": 2, "Signal": 3, "Twirl": 3, "Banks": 3}
+PARTS = {"Catch": 2, "Slosh": 2, "Weigh": 4, "Go": 2, "Pair": 2, "Stretch": 2, "Rotor": 2, "Globe": 4, "Snip": 2, "Knobs": 6, "Twirl": 3,
+         "Iris": 2, "Signal": 3, "Wave": 2, "Rays": 2, "Mark": 2}
 # Acts of marks one after the other: only these ask whether part zero is a frame.
-STAGGERED = {"Twinkle", "Emit", "Write", "Rise", "Grow", "Flow", "Shake", "Spray"}
+STAGGERED = {"Twinkle", "Laid", "Write", "Rise", "Grow", "Sound", "Flow"}
 # What swings or tilts does it about a point that is written down. The middle of the box is nobody's hinge.
-HINGED = {"Talk", "Rock", "Slosh", "Sway", "Ring", "Dangle", "Tap", "Lid", "Strike", "Open", "Widen"}
+HINGED = {"Talk", "Rock", "Slosh", "Ring", "Weigh", "Hinge", "Open", "Stretch", "Fold", "Wave", "Rays"}
+
+
+def turned(word, said):
+    """By how many degrees something is turned that stays turned, or nothing."""
+    if word == "Twist":
+        return 90.
+    return float(said[-1]) if word == "Spin" or word == "Hinge" and said[0] == "Axle" else None
 
 
 def pen_lines(drawing, part):
@@ -136,35 +143,43 @@ def loose_hinges(gesture, masters):
     """What rocks turns about one point. Two hinges tear the object apart, and an
     act of the marks needs marks to move."""
     words = gestures(gesture)
-    turns = {name: angle for names,angle in re.findall(r'((?:"[^"]+"\s*\|?\s*)+)=>\s*Spin\(([-0-9.]+)\)',gesture) for name in re.findall(r'"([^"]+)"',names)}
-    for name,word in words.items():
+    for name,(word,said) in words.items():
         if name not in masters:
             continue
         drawing = masters[name]
         count = 1+max(part for _,part,*_ in drawing["parts"])
-        if word in ("Rock","Sway","Ring","Rattle","Float") and len(set(map(tuple,drawing["pivots"]))) > 1:
+        hinges = drawing["pivots"] or [(8,8)]*count
+        angle = turned(word,said)
+        # What is carried without rolling has no hinge to speak of: it only goes there and back.
+        whole = word in ("Rock","Ring") or word == "Carry" and float(said[-1])
+        if whole and len(set(map(tuple,drawing["pivots"]))) > 1:
             yield f"{name}: {word} about {len(set(map(tuple,drawing['pivots'])))} hinges"
-        if count < PARTS.get(word,1):
+        if count < PARTS.get(word,1)+(word == "Pair" and int(said[-1])):
             yield f"{name}: {word} needs {PARTS[word]} parts, not {count}"
-        elif word in HINGED and not drawing["pivots"]:
+        elif angle is None and word in HINGED and not drawing["pivots"]:
             yield f"{name}: {word} without a hinge"
-        elif word in ("Twist","Spin"):
+        elif angle is not None:
             # What turns back onto itself must lie on itself.
-            angle = 90.0 if word == "Twist" else float(turns[name])
-            for part in range(1 if count > 1 else 0,count):
-                off,miss = icon_geom.wheel(pen_lines(drawing,part),(drawing["pivots"] or [(8,8)]*count)[part],angle)
+            for part in range(count-1 if word == "Hinge" else 1 if count > 1 else 0,count):
+                off,miss = icon_geom.wheel(pen_lines(drawing,part),(hinges*count)[part],angle)
                 if miss > .1:
                     yield f"{name}: turned by {angle:g} it is {miss:.2f} beside itself"
                 elif off > .02 and angle % 360:
                     yield f"{name}: its hinge is {off:.2f} beside the middle of what turns"
         elif word == "Pulse":
             yield from (f"{name}: {e}" for e in icon_quality.swells(drawing))
+        elif word == "Facets" or word == "Flow" and said[0] == "Gleams":
+            if shown := set(range(1,count))-set(drawing["hidden"]):
+                yield f"{name}: parts {sorted(shown)} are there at rest, and {said[0] if word == 'Flow' else word} are not"
+        elif word == "Flow" and icons.carries(drawing):
+            yield f"{name}: what flows is cut out of a plate, and a cut cannot come in two pieces"
     if "pub fn icon_framed(" not in gesture:
         return
     framed = re.findall(r'"([^"]+)"',gesture.split("pub fn icon_framed(",1)[1].split("=> true",1)[0])
     for name in framed:
-        if words.get(name) not in STAGGERED:
-            yield f"{name}: a frame for {words.get(name,'Rest')}, which does not ask for one"
+        word = words.get(name,("Rest",))[0]
+        if word not in STAGGERED:
+            yield f"{name}: a frame for {word}, which does not ask for one"
         elif name in masters and max(part for _,part,*_ in masters[name]["parts"]) == 0:
             yield f"{name}: a frame with nothing in it"
 
@@ -201,7 +216,8 @@ if __name__ == "__main__":
             table.writeheader()
             table.writerows(records)
     data, engine, points = inputs()
-    errors=list(issues(data,engine,points))
+    drawings = len(icons.masters())
+    errors=list(issues(data,engine,points,drawings))
     errors.extend(listed((SRC/"data_invar_list.pion").read_text(),list_at(args.commits) if args.commits else None))
     tokens = SRC.parents[1]/"desktop_tokens/src"
     errors.extend(shadowed_actions("\n".join((tokens/f"{f}.pion").read_text() for f in ("icon_motion","icon_gesture"))))
@@ -211,22 +227,7 @@ if __name__ == "__main__":
     if args.strict:
         errors.extend(r["name"]+": "+r["details"] for r in records if r["violations"])
         for name,g in icons.masters().items():
-            errors.extend(f"{name}: craft: {e}" for e in icon_quality.craft(name,g))
-            errors.extend(f"{name}: cut: {e}" for e in icon_quality.cut(name,g))
-            errors.extend(f"{name}: air: {e}" for e in icon_quality.air(g))
-            errors.extend(f"{name}: stand: {e}" for e in icon_quality.stand(g))
-            errors.extend(f"{name}: seam: {e}" for e in icon_quality.seam(g))
-            errors.extend(f"{name}: tips: {e}" for e in icon_quality.tips(g))
-            errors.extend(f"{name}: specks: {e}" for e in icon_quality.specks(name,g))
-            errors.extend(f"{name}: badges: {e}" for e in icon_quality.badges(name,g))
-            errors.extend(f"{name}: weight: {e}" for e in icon_quality.weight(g))
-            errors.extend(f"{name}: pokes: {e}" for e in icon_quality.pokes(g))
-            errors.extend(f"{name}: clash: {e}" for e in icon_quality.clash(g))
-            errors.extend(f"{name}: slab: {e}" for e in icon_quality.slab(name,g))
-            errors.extend(f"{name}: stature: {e}" for e in icon_quality.stature(name,g))
-            errors.extend(f"{name}: strike: {e}" for e in icon_quality.struck(g))
-            errors.extend(f"{name}: pen: {e}" for e in icon_quality.thicker(g))
-            errors.extend(f"{name}: arrow: {e}" for e in icon_quality.heads(g))
+            errors.extend(f"{name}: {fault}" for fault in icon_quality.faults(name,g))
     if errors:
         raise SystemExit("check_icon_ir: "+", ".join(errors))
-    print(f"check_icon_ir: {len(data.encode())}/{LIMIT_BYTES} bytes, {points}/{LIMIT_POINTS} points")
+    print(f"check_icon_ir: {drawings} drawings, {len(data.encode())/drawings:.0f} of {MOST_BYTES} bytes and {points/drawings:.0f} of {MOST_POINTS} points each")

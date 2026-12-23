@@ -1,0 +1,331 @@
+"""The bodies that a family of icons shares, and the marks that say which one of the family is meant.
+
+A page with a plus, a cloud with a tick, a person with a cross: the body is drawn once, the mark is drawn once, and an icon
+of the family is one row. A mark has one size wherever it stands, and there are three places to stand in:
+
+- in the middle of the white of the body (`Body.holds`). In the solid it is cut out;
+- over the lower right of the body, which gives way to it by one unit of air (`Body.yields`);
+- free in the upper right, where the body itself leaves the room (`person` beside its plus).
+
+A mark is a list of parts in ink, so the same one can be drawn, cut out of a body and stood clear of.
+"""
+from dataclasses import dataclass
+from math import atan2, degrees, dist, radians, sin, sqrt
+
+from icon_cut import HALO, PEN, box, cut, disc, ease, first, grow, last, plates, poly, rail, rails, round_, segments, shell, shift, solid, trim
+from icon_geom import (arrowhead, belt, chain, circle_arc, circle_circle_intersect, clockwise_shell, fillet_chain, fit_box, gear_from_circles, line, polar,
+                       reaching, rising, valley)
+from icon_parts import curve, spark, yielding
+from icon_quality import HEAVIEST
+
+# ---------------------------------------------------------------- bodies
+# The ring every status sits in. Its outside is the 14-unit keyline.
+RING = ('C', 0, 0, [(8, 8), (7, 0)])
+# Frames, by their outside corners: they follow the corner of the look.
+PAGE = [(2, 1), (9.5, 1), (14, 5.5), (14, 15), (2, 15)]
+FOLDER = [(1, 2), (6, 2), (8, 4), (15, 4), (15, 14), (1, 14)]
+FRAME = [(1, 2), (15, 2), (15, 14), (1, 14)]
+HOUSE = 'B', 0, 9, [(1, 8), (8, 1), (15, 8), (15, 15), (1, 15)]
+# A clipboard: its wall and its clip, and the board of the solid, which gives way to the clip.
+CLIPBOARD = (('A', 0, 10, [(5.5, 2.5), (2, 2.5), (2, 15), (14, 15), (14, 2.5), (10.5, 2.5)]),
+             ('P', 0, 0, clockwise_shell(fillet_chain([(5, 1), (11, 1), (11, 5), (5, 5)], 1.25, True))))
+BOARD = clockwise_shell(fillet_chain([(2, 2.5), (4, 2.5), (4, 6), (12, 6), (12, 2.5), (14, 2.5), (14, 15), (2, 15)],
+                                     [1.5, 0, 1.5, 1.5, 0, 1.5, 2.5, 2.5], True))
+# The speech bubble: a 14 x 11.5 body with 3.25-unit corners; its lower left
+# corner is drawn out into a tail by two straight sides meeting at a small
+# round tip, the foot entering the tail through a concave fillet.
+BUBBLE_OUTLINE = fillet_chain([(1, 1), (15, 1), (15, 12.5), (5, 12.5), (1, 15)], [3.25, 3.25, 3.25, 1, 0.75], closed=True)
+BUBBLE_SHELL = ('V', 0, 0, BUBBLE_OUTLINE)
+# A cloud: a small left lobe, a full crown and a right lobe over a flat base.
+CLOUD = (((4.5, 10), 3.5), ((9, 7), 4.5), ((12, 10.5), 3))
+
+
+def cloud_line(inset=0, ends=()):
+    """Three circles on one base line. Each cleft is a circle that touches
+    both lobes. An inset gives the centreline of the same cloud."""
+    lobes = [(*c, r - inset) for c, r in CLOUD]
+    cleft = 0.75 + inset
+    out = []
+    for a, b in zip(lobes, lobes[1:]):
+        out += [a, (*valley(a[:2], a[2], b[:2], b[2], cleft, -1), -cleft)]
+    out.append(lobes[-1])
+    return belt(ends[0], *out, ends[1], closed=False) if ends else belt(*out)
+
+
+def person(cx, head, left, right, base=14.25, legs=0, nod=0):
+    """A solid head over open shoulders, one stroke of air between them. The
+    head is the one mass of the drawing. Filled, the shoulders close. `nod` is
+    the part of the head, where the head nods over still shoulders."""
+    r = (right - left) / 2
+    top = base - legs
+    arch = circle_arc((left + right) / 2, top, r, 180, 360)
+    if legs:
+        arch = chain(line((left, base), (left, top)), arch, line((right, top), (right, base)))
+    return (('K', nod, 0, [(cx, top - r - 2.25 - head), (head, 0)]), ('F', 0, 0, arch))
+
+
+def _bell():
+    """A dome with vertical sides, a concave flare and a rolled lip, every
+    round a true circle and every joint a tangent."""
+    right = [(8, 5.5, 4.5), (15, 7.5, -2.5), (12.9, 10.65, 1.25)]
+    left = [(16 - x, y, r) for x, y, r in reversed(right[1:])]
+    return ('V', 0, 0, belt(*right, *left))
+
+
+BELL = _bell()
+# A flat arc: a deep one turns its ends up into the lip.
+CLAPPER = ('E', 1, 0, [(8, 11.25), (3.75, 3.75), (radians(59), radians(62))])
+
+
+def envelope(top=2.5, bottom=13.5):
+    return ('B', 0, 12, [(1, top), (15, top), (15, bottom), (1, bottom)])
+
+
+def shield_line(R=8, shoulder=1.5, tip=1, crest=2, drop=1.75):
+    """A crest in the middle, two straight slopes down to round shoulders, then two equal circles that leave the
+    sides on a tangent and close in a round point."""
+    side = 15 - tip - sqrt((R - tip) ** 2 - (R - 6) ** 2)
+    top = 1 + drop + shoulder
+    return belt((2 + shoulder, top, shoulder), (8, 1 + crest, crest), (14 - shoulder, top, shoulder),
+                (14 - R, side, R), (8, 15 - tip, tip), (2 + R, side, R))
+
+
+def phone_line(bump=1, hollow=1):
+    """A handset about one centre in the far corner: its back and its grip are
+    two circles there, and small rounds carry them into ear and mouth."""
+    c = (13, 3)
+    def half(a, r, R):
+        return polar(*c, R - r, a)
+    turned = lambda w: (16 - w[1], 16 - w[0], w[2])
+    ear = [(*half(183, 1.25, 12), 1.25), (4.75, 2, 1), (5.5, 4.25, 1), (*half(150, hollow, 8), -hollow)]
+    return belt((*c, 12), *ear, (*c, -8), *[turned(w) for w in reversed(ear)])
+
+
+def heart_line(r=3.75, top=2, bottom=14.5, side=20, cleft=.5, tip=1.25):
+    """Two equal circles for its shoulders and one much larger for each side, that leaves the shoulder and runs into the
+    round tip on a tangent: full all the way down, where a straight side makes a cone of it."""
+    left, right, foot = (1 + r, top + r, r), (15 - r, top + r, r), (8, bottom - tip, tip)
+    notch = valley(left[:2], r, right[:2], r, cleft, -1)
+    x, y = min((circle_circle_intersect(right[:2], side - r, foot[:2], side - tip, s)[0] for s in (1, -1)), key=lambda p: p[0])
+    return clockwise_shell(belt(left, (*notch, -cleft), right, (x, y, side), foot, (16 - x, y, side)))
+
+
+def five_star(hollow=.5, side=4):
+    """A star of five equal points, 14 across, and the middle it is turned about.
+
+    Its hollows lie half way between the middle and the points. The points are then rounded by one unit and get shorter,
+    so in the end a hollow lies three fifths of the way out. Any fuller and the star is a flower at 12 points.
+    """
+    r = 7.
+    for _ in range(12):
+        edge = reaching([polar(8, 8, r * (hollow if i % 2 else 1), 36 * i - 90) for i in range(10)], side)
+        xs, ys = zip(*edge)
+        r *= 14 / (max(xs) - min(xs))
+    up = 8 - (min(ys) + max(ys)) / 2
+    return ('B', 0, side, [(x, y + up) for x, y in edge]), (8, 8 + up)
+
+
+def pencil(tail=6.6, tip=-9.8, half=2.95, cone=5.0, band=3.5, box=(1.0, 1.0, 15.0, 15.0), anchor=(0.5, 0.5)):
+    """One-piece pencil on the diagonal: a sharpened point welded to the barrel, and a single
+    band where the barrel meets its end."""
+    shell = rising([(tip, 0.0), (tip + cone, -half), (tail, -half), (tail, half), (tip + cone, half)])
+    mark = rising([(band, 1.0 - half), (band, half - 1.0)])
+    (shell,), (mark,) = fit_box([shell], [mark], box, anchor)
+    return shell, mark
+
+
+# ---------------------------------------------------------------- marks
+# Each about its own middle. What is free or lies in the open has 5.5 units of ink, the least that is still a sign at 12 px.
+CORNER = 12.25, 12.25   # where a mark stands over a body
+BESIDE = 12.25, 4.25    # where it stands free
+
+
+def minus(x, y, h=2, part=1):
+    return [('L', part, 0, [(x-h, y), (x+h, y)])]
+
+
+def plus(x, y, h=2, part=1):
+    return [*minus(x, y, h, part), ('L', part, 0, [(x, y-h), (x, y+h)])]
+
+
+def cross(x, y, h=1.75, part=1):
+    return [('L', part, 0, [(x-h, y-h), (x+h, y+h)]), ('L', part, 0, [(x-h, y+h), (x+h, y-h)])]
+
+
+def tick(x, y, part=1):
+    return [('L', part, 0, [(x-2.375, y+.125), (x-.5, y+1.875), (x+2.375, y-1.625)])]
+
+
+def arrow(x, y, way, half=2.5, reach=2.5, part=1):
+    """An arrow about its middle, `way` in degrees: 0 right, 90 down."""
+    tail, tip = polar(x, y, half, way+180), polar(x, y, half, way)
+    return [('L', part, 0, [tail, polar(*tip, -.75, way)]), ('L', part, 0, arrowhead(tip, way, reach))]
+
+
+def dot(x, y, r=1, part=1):
+    return [('K', part, 0, [(x, y), (r, 0)])]
+
+
+def query(x, y, r=2, part=1):
+    """A question mark as a mark, 5.5 wide and as high as the chevrons of `user-switch`: `y` is the middle of its hook. The hook ends on
+    the axis of the dot, without the turn into a stem. Under the cut corner of a page it takes the hook of `help-circle`, of 1.75."""
+    hook = circle_arc(x, y, r, -155, 60)
+    end = x, y+r/sin(radians(60))
+    return [curve(part, hook, line(hook[-1], end)), *dot(x, end[1]+2.7, part=part)]
+
+
+def small_cog(x, y, part=1):
+    """A small `settings`: six teeth, 8 across, and solid as the small padlock is. The hole is as wide as a dot is."""
+    return plates(part, cut(solid(gear_from_circles(x, y, 6, 4, 3, .5, 1)), disc(x, y, 1.25)))
+
+
+def hours(x, y):
+    """A small clock. Its two hands are lines of their own, so the quick one can go round as it does in `clock`."""
+    return [('C', 0, 0, [(x, y), (4.25, 0)]), ('G', 0, 0, [(x, y), polar(x, y, 1.25, 30)]), ('G', 1, 0, [(x, y), (x, y-1.25)])]
+
+
+def padlock(x, y, part=1):
+    """A small lock, 6 x 8: a solid body and an open bow. The white in the bow is two units, or it is a weight."""
+    bow = curve(part, line((x-1.75, y+.75), (x-1.75, y-1.5)), circle_arc(x, y-1.5, 1.75, 180, 360), line((x+1.75, y-1.5), (x+1.75, y+.75)))
+    return [*plates(part, box(x-3, y-.25, x+3, y+4, 1.25)), bow]
+
+
+def loupe(x, y, r=2.5, hold=(14.25, 14.25), part=1):
+    """A small magnifying glass that swings about the end of its handle. Its ring is an open line that begins and ends under
+    the handle, so in the solid it is a ring too: shut, it is a second head or a dot."""
+    return [curve(part, circle_arc(x, y, r, 45, 404)), ('L', part, 0, [polar(x, y, r, 45), hold])]
+
+
+def note(x, foot, high=5.5, fall=2.5, part=1):
+    """One note: `x` is its stem, `foot` the middle of its head, `fall` how far its flag hangs down. The stem runs on round the
+    head, so that the two are one line at every pen: a stem that only ends in a disc looks out beside it under the bold one."""
+    head = x-1.25, foot
+    return [curve(part, fillet_chain([(x+2.5, foot-high+fall), (x, foot-high), (x, foot)], [0, .5, 0]), circle_arc(*head, 1.25, 0, 359)),
+            *dot(*head, 1.25, part)]
+
+
+def play_mark(x, y, wide=4.25, high=5):
+    """The triangle of `play` as a mark, solid in both. `x` is its flat side, `y` its axis."""
+    return round_((x+.75, y-high/2+.75, .75), (x+wide-.75, y, .75), (x+.75, y+high/2-.75, .75))
+
+
+def sparkle(x=12.25, y=3.75):
+    """The mark of what a model does. It has one size, that of `sparkle-wand`, and stands free in the upper right."""
+    return spark(x, y, 2.5)
+
+
+def bang(top, bottom, dot, part=0, x=8):
+    """An exclamation mark: one tall stroke and a dot, with air between them.
+    The stroke is as thick as the pen, so it gets shorter as the pen grows."""
+    tight = [(x, top + 0.5), (x, bottom - 0.375)]
+    return (('I', part, HEAVIEST, [(x, top), (x, bottom), (x, top), (x, bottom)] + tight),
+            ('K', part, 0, [(x, dot), (1, 0)]))
+
+
+def carved(mark):
+    """The same mark inside a body: ink in the outline, a cut in the solid."""
+    return [({'L': 'G', 'U': 'Q'}.get(kind, kind), *rest) for kind, *rest in mark]
+
+
+def seat(mark):
+    """The plain shape a mark takes up, for a body to stand clear of: the disc of a round one, the box of any other. A wall
+    that followed the arms of a plus would have a fringe. A box that reaches the edge of the square runs on past it, or its
+    round corner leaves a hook on the wall of a solid."""
+    if mark[0][0] == 'C' or mark[0][0] == 'K' and len(mark) == 1:
+        (x, y), (r, _) = mark[0][3]
+        return disc(x, y, r)
+    reach = [(p, pts[1][0] if kind == 'K' else 0 if kind in 'PVB' else PEN/2)
+             for kind, _, _, pts in mark for p in (pts[:1] if kind == 'K' else pts)]
+    low, high = [min(p[i]-r for p, r in reach) for i in (0, 1)], [max(p[i]+r for p, r in reach) for i in (0, 1)]
+    return box(*[-2 if v < 2 else v for v in low], *[18 if v > 14 else v for v in high], .75)
+
+
+# ---------------------------------------------------------------- how a body carries a mark
+def _way(p, q):
+    return degrees(atan2(q[1]-p[1], q[0]-p[0]))
+
+
+def open_frame(points, side, *tools, part=0):
+    """The walls of a frame, stopped one unit short of what stands before it. Its corners follow the look, as those of the
+    whole frame do. A wall that would end in the bend of a corner ends before it."""
+    walls = [rail(grow(poly(points, 0), -PEN/2)[0], True)]
+    for tool in tools:
+        walls = [run for wall in walls for run in trim(wall, grow(tool, HALO))]
+    out = []
+    for wall in walls:
+        spots = [first(s) for s in segments(wall)]+[last(segments(wall)[-1])]
+        for end in (0, -1):
+            if len(spots) > 2 and dist(spots[end], spots[1 if end == 0 else -2]) < side/4+.25:
+                spots.pop(end)
+                near = spots[1 if end == 0 else -2]
+                spots[end] = polar(*spots[end], side/4, _way(spots[end], near))
+        out_at = lambda p, a, b: polar(*p, PEN/2, _way(a, b)-90)
+        # A hollow corner leaves an arc when it is moved inwards: two spots of one corner.
+        corners = list(dict.fromkeys(min(points, key=lambda c: dist(c, p)) for p in spots[1:-1]))
+        if dist(spots[0], spots[-1]) > PEN or corners:
+            out.append(('A', part, side, [out_at(spots[0], *spots[:2]), *corners, out_at(spots[-1], *spots[-2:])]))
+    return out
+
+
+@dataclass(frozen=True)
+class Body:
+    """A thing that carries marks. Its outline is the corners of a frame with the side its corners are made for, or a closed
+    curve; `middle` is the middle of its white; `rest` is what else is seen of it and stays."""
+    family: str
+    outline: tuple
+    middle: tuple = (8, 8)
+    side: float = 0
+    rest: tuple = ()
+    pivot: tuple = (8, 8)
+
+    def wall(self):
+        return ('B', 0, self.side, list(self.outline)) if self.side else ('V', 0, 0, list(self.outline))
+
+    def shape(self):
+        return poly(list(self.outline), self.side/4) if self.side else solid(list(self.outline))
+
+    def holds(self, add, name, *mark, turn=None, **more):
+        """The mark in the middle of the white."""
+        add(name, self.family, self.wall(), *self.rest, *carved(mark), pivots=[self.pivot, turn or self.middle], **more)
+
+    def yields(self, add, name, *mark, turn=CORNER, room=(), **more):
+        """The mark over a corner, and the body stopped short of it. `room` is what the mark needs besides its own seat."""
+        tools = [seat(mark), *room]
+        walls = open_frame(self.outline, self.side, *tools) if self.side else rails(0, yielding(self.shape(), *tools))
+        add(name, self.family, *walls, *self.rest, *mark, pivots=[self.pivot, turn],
+            solid=(*plates(0, ease(cut(self.shape(), *[grow(t) for t in tools]), .5)), *self.rest, *mark), **more)
+
+
+def calendar(add, name, mark, engraved=None):
+    """A calendar with a shape on its page. The mark stands in the middle of the white under the band, not of the page, and
+    in the solid, where the band is parted by a slit, that is three quarters lower. `engraved` is a mark of lines for the
+    solid, in place of the shape."""
+    page, band = box(1.5, 3, 14.5, 15, 2.75), box(1.5, 3, 14.5, 6, [2.75, 2.75, .25, .25])
+    head, sheet = box(1.5, 3, 14.5, 5.75, [2.25, 2.25, .25, .25]), box(1.5, 6.75, 14.5, 15, [.25, .25, 2.75, 2.75])
+    pegs = [('L', 0, 0, [(x, 1.75), (x, 4)]) for x in (5.25, 10.75)]
+    add(name, 'square', *shell(0, page), *plates(0, band), *pegs, *plates(1, mark), pivots=[(8, 8), (8, 9.75)],
+        solid=(*plates(0, head, sheet), *engraved, *pegs) if engraved else
+              (*plates(0, head, cut(sheet, shift(mark, 0, .75))), *pegs, *plates(1)))
+
+
+FILE = Body('upright', PAGE, (8, 8.25), 10)
+DIRECTORY = Body('tray', FOLDER, (8, 8.75), 11)
+CLOUD_BODY = Body('tray', cloud_line(), (8.25, 8.25))
+CHAT = Body('tray', BUBBLE_OUTLINE, (8, 6.875), pivot=(2, 14))
+SHIELD = Body('upright', shield_line(), (8, 7.625))
+BOOKMARK = Body('upright', [(3, 1), (13, 1), (13, 15), (8, 12.67), (3, 15)], (8, 6.75), 8)
+# The body of `smartphone`. It is known by the bar at its lower end, which is no part of this.
+PHONE = Body('narrow', [(3, 1), (13, 1), (13, 15), (3, 15)], side=10)
+# Screens for marks. The monitor stands one unit higher than `monitor`, so that a mark has white all round. That of the laptop is as
+# high, and stops a whole unit short of its keys on either side: with half a unit it was a picture on a shelf.
+MONITOR = Body('square', [(1, 1), (15, 1), (15, 11.5), (1, 11.5)], (8, 6.25), 10,
+               (('L', 0, 0, [(8, 11), (8, 14.25)]), ('L', 0, 0, [(5.25, 14.25), (10.75, 14.25)])))
+LAPTOP = Body('square', [(2, 1), (14, 1), (14, 11.5), (2, 11.5)], (8, 6.25), 9, (('L', 0, 0, [(1.75, 13.75), (14.25, 13.75)]),))
+# The case of a battery and its pole.
+CELL, POLE = box(1, 3.75, 12.75, 12.25, 2), ('L', 0, 0, [(14.25, 6.75), (14.25, 9.25)])
+
+
+def charged(add, name, x1, full=False):
+    """A battery filled up to `x1`. In the solid the charge is the window, and a full one has none."""
+    add(name, 'strip', *shell(0, CELL), POLE, *plates(1, box(3.5, 6.25, x1, 9.75, .5)), pivots=[(8, 8), (3.5, 8)],
+        solid=(*plates(0, CELL if full else cut(CELL, box(3, 5.75, x1, 10.25, .5))), POLE, *plates(1)))

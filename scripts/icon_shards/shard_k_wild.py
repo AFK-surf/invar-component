@@ -2,12 +2,7 @@
 from icon_cut import (PEN, almond, apart, arc, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, rails, shell,
                       shift, turn)
 from icon_geom import chain, circle_arc, fillet_chain, line, polar
-
-from .shard_e_world import bend
-from .shard_f_things import yielding
-from .shard_g_tools import marked
-from .shard_h_life import lean
-from .shard_j_goods import half_down
+from icon_parts import bend, lean, half_down, yielding, marked
 
 
 def nature(add):
@@ -32,9 +27,8 @@ def nature(add):
     look = [disc(6, 6.25, .75), disc(10, 6.25, .75)]
     add('pig', 'square', *shell(0, face), *plates(0, snout), *plates(1, *look), pivots=[(8, 14), (8, 6.25)], solid=(*plates(0, cut(face, snout, *look)), *plates(1)))
     rock = disc(5.25, 10.75, 4.25)
-    tails = [pen((9.5, 6.5), (14.25, 1.75), part=1), pen((6.5, 4.5), (9.25, 1.75), part=1), pen((11.5, 9.5), (14.25, 6.75), part=1)]
-    add('comet', 'diagonal', *shell(0, rock), *tails, pivots=[(8, 8), (8, 8)], solid=(*plates(0, rock), *tails))
-
+    tails = [pen((9.5, 6.5), (14.25, 1.75), part=1), pen((6.5, 4.5), (9.25, 1.75), part=2), pen((11.5, 9.5), (14.25, 6.75), part=3)]
+    add('comet', 'diagonal', *shell(0, rock), *tails, pivots=[(8, 8), (7.72, 8.28), (2.75, 8.25), (7.75, 13.25)], solid=(*plates(0, rock), *tails))
 
 
 def street(add):
@@ -46,10 +40,10 @@ def street(add):
     beams = [pen((x, 12), (y, 14.25), part=1) for x, y in ((8, 8), (4.25, 3.25), (11.75, 12.75))]
     arch = circle_arc(8, 6.5, 3.75, 180, 360)  # with two short legs: a round end on the saucer leaves a nick
     pod = 'U', 0, 0, chain(line((4.25, 7.25), arch[0]), arch, line(arch[-1], (11.75, 7.25)), closed=False)
-    add('ufo', 'square', *shell(0, saucer), pod, *beams, pivots=[(8, 7), (8, 7)], solid=(*plates(0, saucer), pod, *beams))
+    add('ufo', 'square', *shell(0, saucer), pod, *beams, pivots=[(8, 7), (8, 10.3)], solid=(*plates(0, saucer), pod, *beams))
     rim = disc(8, 8, 7)
     spokes = ease(join(bar((1.5, 8), (14.5, 8), PEN), bar((8, 8), (8, 14.5), PEN), disc(8, 8, 2)), .5)
-    add('steering-wheel', 'disc', *shell(0, rim), *plates(0, spokes), solid=plates(0, cut(rim, *apart(ease(cut(disc(8, 8, 5), grow(spokes, .25)), .5)))))
+    add('steering-wheel', 'disc', *shell(0, rim), *plates(0, spokes), pivots=[(8, 8)], solid=plates(0, cut(rim, *apart(ease(cut(disc(8, 8, 5), grow(spokes, .25)), .5)))))
     lamp, bulb = box(3.25, 4.75, 12.75, 12.5, [4.75, 4.75, .25, .25]), bar((8, 7.5), (8, 9.75))
     rays = [pen(polar(8, 9.5, 7, a), polar(8, 9.5, 7.75, a), part=1) for a in (-90, -42, -138)]
     add('siren', 'square', *shell(0, lamp), pen((2.25, 14.25), (13.75, 14.25)), *rays, *plates(0, bulb), pivots=[(8, 14), (8, 9)], solid=(*plates(0, cut(lamp, bulb)), pen((2.25, 14.25), (13.75, 14.25)), *rays))
@@ -63,7 +57,7 @@ def street(add):
 
 def health(add):
     lobe = poly([(6.25, 3.75), (6.25, 14), (1.25, 15), (.75, 10), (2.5, 3.75)], [1, 1.75, 1.75, 4, 1.5])
-    add('lungs', 'square', *shell(1, lobe), *shell(1, mirror(lobe)), pen((8, 1.75), (8, 7)), pivots=[(8, 7), (8, 9)], solid=(*plates(1, lobe, mirror(lobe)), pen((8, 1.75), (8, 7))))
+    add('lungs', 'square', *shell(1, lobe), *shell(1, mirror(lobe)), pen((8, 1.75), (8, 7)), pivots=[(8, 7), (8, 3.75)], solid=(*plates(1, lobe, mirror(lobe)), pen((8, 1.75), (8, 7))))
     body, dial = box(1.5, 1.5, 14.5, 14.5, 3), [arc(8, 9.25, 3.25, 195, 345), bar((7.75, 10.75), (9, 8.25))]
     add('weight-scale', 'square', *shell(0, body), *plates(0, dial[0]), *plates(1, dial[1]), pivots=[(8, 8), (7.75, 10.75)], solid=(*plates(0, cut(body, *dial)), *plates(1)))
 

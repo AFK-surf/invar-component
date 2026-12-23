@@ -153,43 +153,58 @@ Every frame is drawn from the points of the drawing, turned, moved or cut, with 
 
 An icon acts only if the thing it shows does so in life, and only if its few lines can tell it. About half of the names have an act of their own, some two dozen change with the state of their owner and a few run while something is at work. The rest stand still on purpose: signs and letters, priorities and states, buildings, furniture, and everything whose motion was drawn, looked at and said nothing about the thing. A status that stirs under the pointer looks as if it had changed. No motion is better than a doubtful one, so a name that is not in the table of `icon_gesture` rests. A `-filled` name does what its outline does.
 
-Each act is one word of `IconGesture`, and the word keeps the law of the thing:
+What stands in the world acts as it does there: by what holds it, by who moves it and by what comes after. So an act is said in two words. `IconGesture` is the joint, that is how the thing is held and which part of it goes, and `IconDrive` is who or what moves it. `Hinge(Weight,...)` is a lid that is lifted and falls, `Hinge(Motor,...)` a barrier that is driven and held. A law that is missing is one more drive with its walk in `icon_drive.pion`, never another gesture and never a curve for one icon.
 
-| The thing | Words | Law |
+| How it is held | Words | What stays true |
 | --- | --- | --- |
-| hangs, or is swung by a handle | `Rock`, `Dangle`, `Ring`, `Sway`, `Slosh` | turns about its hinge; the far end goes 2.3 units at most, so a long arm swings through fewer degrees |
-| sits on an axle | `Spin`, `Round`, `Rotor`, `Globe`, `Sweep` | sets off slowly, runs, runs out; never swings back, and ends where it lands on itself |
-| opens and shuts | `Lid`, `Gape`, `Open`, `Flap`, `Slide`, `Widen`, `Snip`, `Iris` | keeps its hinge or its rail, and stops where it is shut |
-| is pressed, hit or thrown | `Press`, `Strike`, `Tap`, `Toss`, `Hop`, `Catch` | falls faster than it rises; bounces off, never goes through |
-| is carried or drives | `Float`, `Drive`, `Lean`, `Nudge`, `Pass`, `Banks` | goes the way it points and comes back |
-| flows, sends, glows | `Flow`, `Spray`, `Emit`, `Flicker`, `Twinkle`, `Flash`, `Signal`, `Bolt` | one after the other from the source outwards; never flows back, and never all gone at once |
-| is written or counted | `Draw`, `Mark`, `Write`, `Grow`, `Rise`, `Scan` | one piece all the way; the edge it stands on stays, and a pen goes with the end of its line |
-| is soft or alive | `Dip`, `Talk`, `Beat`, `Breathe`, `Blink`, `Pulse`, `Fold` | what it loses in height it gains in width |
+| free, whole | `Carry`, `Hop`, `Toss`, `Turn`, `Swell`, `Dip`, `Talk` | goes the way it points; in the air nothing pushes it, so it rises and falls in a parabola and keeps its spin |
+| on a hook, a foot or a grip | `Rock`, `Ring`, `Weigh`, `Slosh` | one hinge, that of the drawing; the far end goes 2.3 units at most, so a long arm swings through fewer degrees; what is poured in stays level, and what hangs from a beam stays plumb |
+| a part on a rail | `Go`, `Pair`, `Knobs`, `Catch` | keeps its rail and stops at its end |
+| a part on a hinge | `Hinge`, `Open`, `Snip`, `Fold` | in the plane, or out of it; what comes nearer is seen larger. A leaf that is drawn open is turned on from there, not from shut (`Open` takes both angles), and what it hides is drawn in the picture as a hidden part and seen as far as the leaf has bared it |
+| an edge that is fixed | `Stretch`, `Grow`, `Write`, `Draw`, `Mark` | the edge it stands on is there all the time, and a pen goes with the end of its line |
+| on an axle | `Spin`, `Rotor`, `Globe`, `Facets`, `Twist`, `Twirl`, `Iris` | never swings back, and ends where it lands on itself |
+| not at all: it flows | `Flow` with an `IconLaw` | runs along its own line and comes out of the thing it comes from, never back and never all gone at once |
+| not at all: it sends or glows | `Wave`, `Rays`, `Flicker`, `Twinkle`, `Signal`, `Flash`, `Bolt`, `Laid`, `Sound`, `Pulse`, `Rise`, `Blink` | from the source outwards, one after the other |
+
+| Who moves it | Drives | What comes after |
+| --- | --- | --- |
+| nobody, it is a sign | `Sign`, `Quick` | a little too far home, and there |
+| a hand | `Hand`, `Leaf`, `Over`, `Swung`, `Rubs`, `Scribbles`, `Stab`, `Button` | what slides stops where it was; what stands open is opened, pressed a little past its place and let go; a page is turned right over; what is swung is taken back first; what is worked to and fro keeps its stroke until it stops |
+| a machine | `Motor`, `Axle`, `Beam`, `Buzz` | as fast all the way, and nothing after |
+| its own weight | `Weight`, `Latch`, `Blow`, `Stick` | fastest where it hits, and off again by what the thing gives back |
+| a spring | `Coil`, `Springs` | in at once and drawn out by hand, or bobbing until it is at rest |
+| a push, and then nobody | `Hook`, `Gust` | swings out, each time less, in its own time: 133 ms for a few centimetres, 183 for more than a man |
+| air, water, a body | `Air`, `Water`, `Thrust`, `Lungs`, `Heart`, `Wings`, `No` | off at once and slowly home |
+
+What flows keeps one of nine laws: `Falls` (faster and faster until something stops it, the next one forms where it hung), `Pours`, `Drifts`, `Passes` (always as fast), `Climbs` (at once, slower the higher it is, and thinner), `Bursts` (fast out and soon slower), `Throws` (fast up, slow over the crown), `Traces` (as fast all the way, wiping the old line in front of it), `Gleams` (light on a polished thing: not there at rest, drawn along its line and taken in from its start). A line keeps its full pen while it is a line and is never cut in two. A drop keeps its size while it falls.
 
 ### Beats
 
-The rhythm was measured frame by frame, at 60 frames a second, on the icon animations of Telegram for macOS. Only timing and technique are taken from there. No drawing, path or animation file of theirs is an input to this set. The values live in `icon_beat.pion`:
+The rhythm was measured frame by frame, at 60 frames a second, on the icon animations of Telegram for macOS. Only timing and technique are taken from there. No drawing, path or animation file of theirs is an input to this set. The walks of the drives live in `icon_drive.pion`, everything else in `icon_beat.pion`:
 
 | Beat | Times in ms | For |
 | --- | --- | --- |
-| `icon_act` | gather 150, crest 333, counter 467, rest 600 | what has a body |
-| `icon_go` | 83, 250, 383, 517 | arrows, parts that go a little way |
-| `icon_quick` | crest 167, counter 283, rest 400 | marks that answer at once |
-| `icon_shut` | out 267, shut 533 | doors, drawers, lids |
-| `icon_axle` | 717, cubic (.28, 0, .43, 1) | wheels, gears, hands |
+| `Sign`, `Quick` | 83, 250, 383, 517; crest 167, counter 283, rest 400 | arrows, marks that answer at once |
+| `Swung` | gather 150, crest 333, counter 467, rest 600 | what has a body and is swung |
+| `Hand`, `Motor` | out 267, shut 533; out 250, held to 383, home 667 | doors, drawers, lids; barriers, arms |
+| `Leaf`, `Over` | open 267, past its place 533, rest 700; over in 667 | doors, flaps and lids that are drawn open; pages |
+| `Weight`, `Latch` | up 250, down 417, a jump of an eighth to 533 | what is lifted and let go |
+| `Blow` | raised 200, down 300 | hammers, axes, knives |
+| `Hook`, `Gust` | 3.5 to 4 swings of 133 to 183 | what hangs, what is rooted |
+| `icon_axle` | 717 for a whole turn, less for less | wheels, gears, hands |
 | `icon_quarter_turn` | 67 to 433, cubic (.69, 0, .68, 1) | a plus or a cross |
 | `icon_lift`, `icon_write` | 0 to 133, 133 to 350, cubic (.4, 0, .3, 1) | strokes written anew; rows keep 45 % of their length, a single stroke 30 % |
 | `icon_next_wisp` | 66 apart | rain, steam, confetti |
 
-Parts answer 33 to 100 ms apart, never the whole drawing at once. There are at most three swings, each smaller than the last. Only what has a body goes past its place; strokes and changes of state stop dead. The first and the last frame are the drawing at rest, the pen has its width in every frame, and an act that has begun is played to its end. A thicker pen leaves less white between the parts, so a part that goes a way goes that much less far (`IconTrack::spared`). Nothing that stood clear of its neighbour touches it on the way, except what is meant to: a stamp, a hammer, a letter in its tray.
+Parts answer 33 to 100 ms apart, never the whole drawing at once. What was pushed once swings at most three times, each smaller than the last; what is driven or worked by hand keeps its stroke until it stops. Only what has a body goes past its place; strokes and changes of state stop dead. The first and the last frame are the drawing at rest, the pen has its width in every frame, and an act that has begun is played to its end. A thicker pen leaves less white between the parts, so a part that goes a way goes that much less far (`IconTrack::spared`). Nothing that stood clear of its neighbour touches it on the way, except what is meant to: a stamp, a hammer, a letter in its tray.
 
 ### Changes of state
 
-A change is made of the parts of both drawings and never fades one into the other. A strike is drawn in 217 ms, is taken off in 183, and what it passes makes room for it as it passes. A mark that is given to a thing (a star, a heart, a bookmark, a pin, a thumb) gets its body: its line grows inwards, everywhere at once, until the hollow is closed, in 200 ms, and it stops dead there; taken back, the hollow opens from its middle in 183. (A plate that grew in the middle of its line was a star in a star.) Play and pause, sun and moon and network take 317 ms, copy and check 267: a triangle is divided by one line and its halves become the bars, the rays go in before the sun is bitten, the sheet behind is drawn in to its corner on its way under the front one, and a corner of that turns into the tick. Two solid halves are one body for the last seventh of the way together and go on taking their form as one: if they met only at the end, a hair of ground would stand between them for a tenth of a second; much sooner, and the one body has a dent in its sides. The pupil of an eye shuts as the strike runs through it, not before. A line is drawn slowly at first and wiped off fastest at its end, so that no last crumb of it stands about. The rays of the sun grow from their own feet, clear of the disc. A tick is written in 233 ms and leaves in 133. A lock opens in 317 ms and snaps shut in 217. There and back are told separately, and a change that is interrupted runs back the way it came. The clock is linear and each step has an ease of its own.
+A change is made of the parts of both drawings and never fades one into the other. A strike is drawn in 217 ms, is taken off in 183, and what it passes makes room for it as it passes. A mark that is given to a thing (a star, a heart, a bookmark, a pin, a thumb) gets its body: its line grows inwards, everywhere at once, until the hollow is closed, in 200 ms, and it stops dead there; taken back, the hollow opens from its middle in 183. (A plate that grew in the middle of its line was a star in a star.) Play and pause, sun and moon and network take 317 ms, copy 300 and check 267: a triangle is divided by one line and its halves become the bars, the rays go in before the sun is bitten, the sheet behind is drawn in to its corner on its way under the front one, and a corner of that turns into the tick. Two solid halves are one body for the last seventh of the way together and go on taking their form as one: if they met only at the end, a hair of ground would stand between them for a tenth of a second; much sooner, and the one body has a dent in its sides. The pupil of an eye shuts as the strike runs through it, not before. A line is drawn slowly at first and wiped off fastest at its end, so that no last crumb of it stands about. The rays of the sun grow from their own feet, clear of the disc. A tick is written in 233 ms and leaves in 133. A lock opens in 317 ms and snaps shut in 217. There and back are told separately, and a change that is interrupted runs back the way it came. The clock is linear and each step has an ease of its own.
 
 ### Filled icons
 
-In a solid the marks are cuts in one plate. A cut moves exactly as the same part of the line drawing does, and the plate is drawn anew around it in every frame (`a_glyph_cut.pion`), so the eyes of a filled face shut and the hands of a filled clock turn. Only ink can turn pale: where a line would dim, a dot closes and a word gets shorter. A part of the plate that lies apart, such as an arrow under a cloud, moves as a layer of its own. In the generator a cut that is baked into the plate belongs to the part whose line mark lies in it (`owned` in `icon_quality.py`). The flap of a filled folder and the level of a filled battery cannot be seen and do not move.
+In a solid the marks are cuts in one plate. A cut moves exactly as the same part of the line drawing does, and the plate is drawn anew around it in every frame (`a_glyph_cut.pion`), so the eyes of a filled face shut and the hands of a filled clock turn. Only ink can turn pale: where a line would dim, a dot closes. A part of the plate that lies apart, such as an arrow under a cloud, moves as a layer of its own. In the generator a cut that is baked into the plate belongs to the part whose line mark lies in it (`owned` in `icon_quality.py`). The flap of a filled folder and the level of a filled battery cannot be seen and do not move.
 
 ### The rest
 

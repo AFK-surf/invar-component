@@ -165,7 +165,7 @@ def main():
     args = parser.parse_args()
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import gen_invar_icons as gen
-    names = list(gen.MASTER_ORDER)
+    names = list(gen.masters())
     bar = bars(np.load(args.reference)) if args.reference else BARS
     if args.panel:
         rng = np.random.default_rng(args.seed)
