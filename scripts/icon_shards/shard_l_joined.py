@@ -69,7 +69,7 @@ def kitchen(add):
     rim_, foot = [(1.75, 6.75), (8, 9.5), (14.25, 6.75)], [(14.25, 11.5), (8, 14.25), (1.75, 11.5)]
     flaps = bend([rim_[0], (4.75, 2.5), (8, 4), (11.25, 2.5), rim_[2]], [0, .75, .25, .75, 0], 1)
     add('box-open', 'square', bend([rim_[2], *foot, rim_[0]], [0, 1, .75, 1, 0]), bend(rim_, .25), bend([rim_[1], foot[1]], []), flaps, pivots=[(8, 8), (8, 6.75)],
-        solid=(*plates(0, *engraved(grow(poly(rim_+foot, [0, 0, 0, 1, 0, 1]), PEN/2), pen((8, 5), (8, 18)))), bend([(2.25, 6.75), (4.75, 2.5), (8, 4), (11.25, 2.5), (13.75, 6.75)], [0, .75, .25, .75, 0], 1)))
+        solid=(*plates(0, *engraved(grow(poly(rim_+foot, [0, 0, 0, 1, 0, 1]), PEN/2), pen((8, 5), (8, 18)))), flaps))
 
 
 def house(add):
