@@ -64,10 +64,10 @@ def office(add):
     # As curves, for the renderer moves the end of a straight line with the pen, and these would lean another way at each.
     masts = [curve(0, line((x, 2), (u, 8))) for x, u in ((2.5, 4.75), (13.5, 11.25))]
     hub = ('B', 0, 10, [(1, 7.5), (15, 7.5), (15, 14.5), (1, 14.5)])
-    add('router', 'square', *masts, hub, ('O', 1, 0, [(4.75, 11), (1, 0)]*2), solid=(*masts, hub, ('Q', 1, 0, rail(disc(4.75, 11, 1)[0], True))))
+    add('router', 'square', *masts, hub, ('O', 1, 0, [(4.75, 11), (1, 0)]*2), pivots=[(8, 8), (4.75, 11)], solid=(*masts, hub, ('Q', 1, 0, rail(disc(4.75, 11, 1)[0], True))))
     drive = poly([(3.5, 2.5), (12.5, 2.5), (15, 6.25), (15, 13.5), (1, 13.5), (1, 6.25)], [1.5, 1.5, 1, 2.5, 2.5, 1])
     add('hard-drive', 'tray', *shell(0, drive), pen((1.75, 7.75), (14.25, 7.75)), ('O', 1, 0, [(11.5, 10.25), (1, 0)]*2),
-        solid=plates(0, ease(cut(drive, bar((0, 7.5), (16, 7.5)), disc(11.5, 10.75, 1)), .5)))
+        pivots=[(8, 8), (11.5, 10.25)], solid=plates(0, ease(cut(drive, bar((0, 7.5), (16, 7.5)), disc(11.5, 10.75, 1)), .5)))
     # The plug is a mass with its two contacts. As an outline it was the neck of a bottle.
     stick, contacts = box(3, 5.75, 13, 15, 1.5), [box(x, 2.25, x+1.5, 4, .25) for x in (5.75, 8.75)]
     plug = lambda foot, r: cut(box(4.5, 1, 11.5, foot, [.75, .75, r, r]), *contacts)

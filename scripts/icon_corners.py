@@ -213,6 +213,14 @@ def _declared(points, r, closed):
             yield Bend(i, 1, (a,b), (on,(q[0]+b[0]*far,q[1]+b[1]*far)), degrees(turn), r, r*abs(turn), (on[0]-side*a[1]*r, on[1]+side*a[0]*r))
 
 
+def _notch(line, kind, i):
+    """The valley between two teeth: what cuts into a body and runs from one corner straight into the next is as hard."""
+    bend = line.bends[i]
+    if not line.closed or kind[i] != "form" or bend.r > ARM or not 95 < abs(bend.turn) < 150 or (bend.turn > 0) == (line.inside > 0):
+        return False
+    return all(kind[j % len(kind)] == "corner" and line.bends[j % len(kind)].turn*bend.turn < 0 for j in (i-1, i+1))
+
+
 def verdicts(rows, soft=False):
     """For every row the contour and what each of its bends is, or None where the row is no chain of cubics.
     `rows`: those of the outline and of the solid together, since one says what the other has lost."""
@@ -241,7 +249,8 @@ def verdicts(rows, soft=False):
         now = [settled(line,b,k) for b,k in zip(line.bends,kind)]
         # (what a gap has left of a corner is as round as those of the same plate that it has left whole)
         rounds = [b.r for b,k in zip(line.bends,now) if k == "corner" and b.r > TIGHT]
-        return ["corner" if k == "cut" and abs(b.turn) < 91 and any(abs(r-b.r) < .1 for r in rounds) else j for b,k,j in zip(line.bends,kind,now)]
+        now = ["corner" if k == "cut" and abs(b.turn) < 91 and any(abs(r-b.r) < .1 for r in rounds) else j for b,k,j in zip(line.bends,kind,now)]
+        return ["corner" if _notch(line,now,i) else k for i,k in enumerate(now)]
     return [(line, whole(line,kind)) if line else None for line,kind in zip(lines,kinds)]
 
 
