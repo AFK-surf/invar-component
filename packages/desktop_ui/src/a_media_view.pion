@@ -1,0 +1,156 @@
+///| A video's picture (atom): the system's own player (`player::Media`'s native view, under the canvas, shown through a
+///| hole in it) whole inside the box that holds it at the video's own proportions; its poster over it
+///| till its first frame is drawn, and for as long as the picture is shown elsewhere. It takes no press and is never
+///| said: what holds it does, and says what is played.
+///|
+///| The box is laid out as the picture is, never the picture stretched to the box: the system fills the rect it is given.
+///| Nothing of it follows where the video is, so a playing one lays nothing out.
+
+import "desktop_tokens"
+import "player"
+import "signals"
+import "ui"
+import "view"
+
+///| How wide for how tall `media`'s picture is, once its player has said (followed).
+fn media_view_own_ratio(media : player::Media) -> Option[Double] {
+  let s = media.status()
+  if s.width > 0.0 && s.height > 0.0 { Some(s.width / s.height) } else { None }
+}
+
+///| How wide for how tall `media`'s frame is to be (told only as that changes, not as it plays): its player's own word,
+///| else what its app says (`ratio`), else its `poster`'s, else `video_ratio`; kept between the narrowest and the widest
+///| of `frame`.
+fn media_view_ratio(media : player::Media, frame : desktop_tokens::VideoFrame, ratio : () -> Option[Double], poster : () -> String) -> signals::Computed[Double] {
+  signals::computed(fn(_was : Option[Double]) -> Double {
+    desktop_tokens::video_ratio_held(
+      frame,
+      match media_view_own_ratio(media) {
+        Some(r) => Some(r)
+        None =>
+        match ratio() {
+          Some(r) => Some(r)
+          None =>
+          match poster() {
+            "" => None
+            p => match ui::image_natural(p) { Some((w, h)) if h > 0.0 => Some(w / h); _ => None }
+          }
+        }
+      },
+    )
+  })
+}
+
+///| Where a player's picture is: the system shows it in one place at a time, so a place takes it once the one that had it
+///| has let go, whichever of the two is told first.
+struct MediaSeat {
+  taken : signals::Signal[Int]
+  mut places : Int
+}
+
+///|
+fn MediaSeat::new() -> MediaSeat {
+  MediaSeat::{ taken: signals::signal(0), places: 0 }
+}
+
+///| How a picture's box looks: its corners, how far in from its sides the picture stands, how it stands off what is under
+///| it, and whether it is `solid` (black where the picture is not, edged as a player's bar is) or lets the page through.
+struct MediaLook {
+  r : Double
+  edge_w : Double
+  lift : desktop_tokens::ShadowStep
+  solid : Bool
+}
+
+///| `v`, a box of `frame`'s proportions (followed), drawn as `media`'s picture while it is `here` (followed) and
+///| `seat` is free, as its `poster` (followed, `""`: none) till its first frame is drawn
+///| and while it is not; as `look` says.
+fn media_view(
+  v : view::View,
+  media : player::Media,
+  poster~ : () -> String,
+  frame~ : () -> Double,
+  here~ : () -> Bool,
+  seat~ : MediaSeat,
+  look~ : MediaLook,
+) -> view::View {
+  let _ = surface(v, SurfaceKind::Canvas, radius=SurfaceRadius::R(look.r), lift=SurfaceLift::Step(look.lift), tells=false, fill_by=fn() { if look.solid { desktop_tokens::video_ground } else { 0L } })
+  // (what it casts goes round it: with no ground it would be seen through it)
+  let _ = v.shadow_outside(view::Live::Is(true))
+  if look.solid {
+    let _ = v.edge(view::Live::By(fn() { (desktop_tokens::media_edge_w, desktop_tokens::media_paint(desktop_tokens::theme(v), desktop_tokens::MediaKind::Video).edge) }))
+  } else if look.edge_w > 0.0 {
+    let _ = v.edge(view::Live::By(fn() { (look.edge_w, desktop_tokens::theme(v).rim) }))
+  }
+  // (the picture's corners lie along its box's)
+  let round = fn() { desktop_tokens::concentric(desktop_tokens::theme(v).corner(look.r), look.edge_w) }
+  let inside = (Some(look.edge_w), Some(look.edge_w), Some(look.edge_w), Some(look.edge_w))
+  // (the share of the box the picture takes: all of it unless its proportions are past what a frame may be)
+  let shares = signals::computed(fn(_was : Option[(Double, Double)]) -> (Double, Double) {
+    let f = frame()
+    desktop_tokens::video_picture_shares(media_view_own_ratio(media).unwrap_or(f), f)
+  })
+  seat.places = seat.places + 1
+  let mine = seat.places
+  // (which player's view stands here: `0` none)
+  let which = signals::computed(fn(_was : Option[Int]) -> Int {
+    match media.native() {
+      Some(n) if here() => {
+        let by = seat.taken.get()
+        if by == 0 || by == mine { n.id() } else { 0 }
+      }
+      _ => 0
+    }
+  })
+  let _ = v.box(fn(stage : view::View) -> Unit {
+    let _ = stage.over(view::Live::Is(true), edges=inside).center().points(view::Live::Is(false))
+    stage.pick(fn() { which.get() }, at_once=true, contents=true, fn(slot : view::View, id : Int) -> Unit {
+      match signals::untracked(fn() { media.native() }) {
+        Some(n) if id != 0 => {
+          seat.taken.set(mine)
+          let _ = slot.owns(fn() { if seat.taken.untracked() == mine { seat.taken.set(0) } })
+          let corner = fn() {
+            let r = if shares.get() == (1.0, 1.0) { round() } else { 0.0 }
+            (r, r, r, r)
+          }
+          let _ = ui::native(slot, n, corners=corner, kept=true)
+          .width_share(view::Live::By(fn() { shares.get().0 }))
+          .height_share(view::Live::By(fn() { shares.get().1 }))
+          .shrink(view::Live::Is(0.0))
+          .points(view::Live::Is(false))
+        }
+        _ => ()
+      }
+    })
+  })
+  // (over it, whole till the first frame is there: a view's hole is cut as soon as it is laid out)
+  let waits = signals::computed(fn(_was : Option[Bool]) -> Bool {
+    poster() != "" && !(which.get() != 0 && media.native() is Some(n) && n.shown())
+  })
+  v.show(fn() { waits.get() }, at_once=true, contents=true, fn(slot : view::View) -> Unit {
+    let _ = slot.box(fn(still : view::View) -> Unit {
+      let _ = still.over(view::Live::Is(true), edges=inside).clips(view::Live::Is(true)).radius(view::Live::By(round))
+      // (a picture of its own in it: where it does not fill the box, the box's corners are not its own)
+      let _ = still.box(fn(pic : view::View) -> Unit {
+        let _ = photo(pic.over(view::Live::Is(true)), source=poster, label=fn() { "" }, whole=true).hides(view::Live::Is(true))
+      })
+    })
+  })
+  v
+}
+
+///| The scrim round a picture over the whole window, on `v`.
+fn media_view_scrim(v : view::View) -> view::View {
+  let fill = fn() { desktop_tokens::video_scrim(desktop_tokens::theme(v).dark) }
+  media_glass(v, blur=desktop_tokens::video_scrim_blur, fill~, solid=fill)
+}
+
+///| The round face of a button standing over a picture, on `v`, as a player's bar is painted and lit as `v` is pointed at
+///| and pressed: `icon` in its middle.
+fn media_view_round(v : view::View, icon : String) -> Unit {
+  let paint = fn() { desktop_tokens::media_paint(desktop_tokens::theme(v), desktop_tokens::MediaKind::Video) }
+  let _ = surface(v, SurfaceKind::Canvas, tells=false, fill_by=fn() { desktop_tokens::with_alpha(paint().press, pressable_lit(v)) })
+  liquid_media_ground(v.center(), paint, r=desktop_tokens::media_bar_r)
+  surface_corners(v, SurfaceKind::Canvas, SurfaceRadius::Capsule)
+  let _ = media_glyph(v, fn() { icon }, ink_by=fn() { paint().glyph })
+}
