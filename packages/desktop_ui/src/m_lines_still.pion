@@ -1,0 +1,158 @@
+///| What of a scrolled page stands still on the screen as columns of lines in it (`LineColumn`) fold, open or change over
+///| what is in sight: once the change is laid out, what scrolls them is put as much further down as that moved in it, once,
+///| however many of them changed. How much a column alone grew says nothing of that: a block beside it may be the taller,
+///| two may stand side by side, a box may be so tall whatever it holds.
+
+import "signals"
+import "view"
+
+///| What stands still: the node it stands in, or is; the line it is, by its column and its key; and how far down what is
+///| scrolled it stood.
+struct LinesAnchor {
+  v : view::View
+  line : Option[(LineColumn, String)]
+  y : Double
+}
+
+///| What scrolls to be put where it is to stand once all is laid out: how far down it was as the change came; what of it
+///| stands still, the first of `on` there is by then; how good a choice that is (`rank`, the best said wins: a line said,
+///| a line in sight, what else is in sight); the columns waiting for it; and
+///| whether it was put there, all to be placed so.
+struct LinesStill {
+  scroll : view::Scroll
+  mut from : Double
+  mut rank : Int
+  mut on : Array[LinesAnchor]
+  lines : Array[LineColumn]
+  mut placed : Bool
+}
+
+///| How far down the window what `u` scrolls begins, for `v` in it: its first box as it is scrolled; in a windowed list,
+///| where only the rows in sight are, `v`'s own row.
+fn lines_still_from(u : view::View, v : view::View) -> Double {
+  if v.row_named() is Some((row, _, _)) && row.scroll_holding() is Some(s) && s.shown_by() is Some(on) && on.id() == u.id() {
+    return row.placed_window_now().1
+  }
+  let held : Array[view::View] = []
+  m_reshape_boxes_of(u, held)
+  if held.length() > 0 { held[0].placed_window_now().1 } else { u.placed_window_now().1 }
+}
+
+///| The first in `v` that ends under `top`, into `out`, what holds it after it.
+fn lines_still_seen(v : view::View, top : Double, out : Array[view::View]) -> Unit {
+  let held : Array[view::View] = []
+  m_reshape_boxes_of(v, held)
+  for k in held {
+    guard k.was_placed() else { continue }
+    let (_, y, _, h) = k.placed_window_now()
+    if h > 0.0 && y + h > top + sight_near {
+      // (one scrolled by itself is where it is, whatever of it is in sight)
+      if y < top && !(k.tree.laid_facts(k.id()) is Some(f) && f.scrolls == 1) { lines_still_seen(k, top, out) }
+      out.push(k)
+      return
+    }
+  }
+}
+
+///| Line `was` of `l`, `i` now that it changed (`-1`: none, what else is in sight), stands still as the change under way is
+///| laid out. `said`: by the person's own act.
+fn LineColumn::keeps_still(self : LineColumn, area : view::View, was : LineTable, still : (Int, Int), down : Double, said~ : Bool) -> Unit {
+  guard self.scroller() is Some(s) && s.shown_by() is Some(u) else { return }
+  self.by = Some(self.by.unwrap_or(0.0) + down)
+  let act = m_reshape_act_of(area)
+  let k = node_key(u)
+  let rank = if still.0 < 0 || still.1 < 0 { 0 } else if said { 2 } else { 1 }
+  let held = act.stills.get(k)
+  let of = match held {
+    Some(of) => of
+    None => {
+      let of = LinesStill::{ scroll: s, from: signals::untracked(fn() { s.drawn_now() }), rank: -1, on: [], lines: [], placed: false }
+      act.stills.set(k, of)
+      act.steadies_alone(area)
+      of
+    }
+  }
+  if !of.waits(self) { of.lines.push(self) }
+  guard rank > of.rank else { return }
+  of.rank = rank
+  let on : Array[LinesAnchor] = []
+  if rank > 0 {
+    let key = signals::untracked(fn() { (self.keys.key)(still.1) })
+    on.push(LinesAnchor::{ v: area, line: Some((self, key)), y: area.placed_window_now().1 + was.tops[still.0] - lines_still_from(u, area) })
+  } else {
+    let seen : Array[view::View] = []
+    let top = u.placed_window_now().1
+    let over = u.tree.seen_bounds(u.id()).1
+    lines_still_seen(u, if over > top { over } else { top }, seen)
+    for v in seen { on.push(LinesAnchor::{ v, line: None, y: v.placed_window_now().1 - lines_still_from(u, v) }) }
+  }
+  of.on = on
+}
+
+///| Whether `l` waits for it.
+fn LinesStill::waits(self : LinesStill, l : LineColumn) -> Bool {
+  for one in self.lines { if physical_equal(one, l) { return true } }
+  false
+}
+
+///| How far down what `u` scrolls it stands now (none: it is gone).
+fn LinesAnchor::now(self : LinesAnchor, u : view::View) -> Option[Double] {
+  guard self.v.alive() && !self.v.leaving_now() && self.v.was_placed() else { return None }
+  let y = self.v.placed_window_now().1 - lines_still_from(u, self.v)
+  match self.line {
+    None => Some(y)
+    Some((l, key)) => {
+      let i = signals::untracked(fn() { (l.keys.find)(key) })
+      if i >= 0 && i < l.seen.table.length() { Some(y + l.seen.table.tops[i]) } else { None }
+    }
+  }
+}
+
+///| Each that waits for the change to be laid out put where what stands still in it is where it was; and as all is placed
+///| so, what its columns have to do after that done. Whether any was scrolled: all is to be placed again first, and this
+///| asked again.
+fn ReshapeAct::steadies(self : ReshapeAct) -> Bool {
+  let mut moved = false
+  for k in self.stills.keys() {
+    guard self.stills.get(k) is Some(of) else { continue }
+    let now = of.at()
+    if !of.placed && of.scroll.shown_by() is Some(u) && of.goes(u) is Some(to) && (to - now).abs() > sight_near {
+      of.placed = true
+      signals::batch(fn() {
+        of.scroll.put(to)
+        self.scrolled.set(self.scrolled.untracked() + 1)
+      })
+      moved = true
+      continue
+    }
+    self.stills.remove(k)
+    for l in of.lines {
+      l.by = None
+      l.applies()
+      l.looks()
+    }
+    moved = moved || of.at() != now
+  }
+  moved
+}
+
+///| `steadies` where no act is to set out: that asks it itself.
+fn ReshapeAct::steadies_alone(self : ReshapeAct, v : view::View) -> Unit {
+  self.stilled.once(v, fn() { if self.settle.does is None && self.steadies() { self.steadies_alone(v) } })
+}
+
+///| How far down it is scrolled.
+fn LinesStill::at(self : LinesStill) -> Double {
+  signals::untracked(fn() { self.scroll.drawn_now() })
+}
+
+///| How far down it is to be for what stands still to be where it was.
+fn LinesStill::goes(self : LinesStill, u : view::View) -> Option[Double] {
+  for a in self.on {
+    guard a.now(u) is Some(y) else { continue }
+    let to = self.from + y - a.y
+    let to = if to > self.scroll.most() { self.scroll.most() } else { to }
+    return Some(if to > 0.0 { to } else { 0.0 })
+  }
+  None
+}
