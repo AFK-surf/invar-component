@@ -579,6 +579,7 @@ inside the box.
 | Skeleton | line 12 tall, corner 4, breathing to 55% over 1600 ms |
 | Scroll bar | thumb 6 wide, 2 in, at least 24 long; holds 900 ms, fades in 200 ms |
 | Split view | sidebar 240 wide, 180 to 400, detail at least 320 |
+| Video | its frame (`video_frame`) on a page at most 556 × 560, 9:16 to 21:9, corner 12, no edge; in a message at most 480 × 384, 3:4 to 21:9, corner 8, a 0.5 edge its picture and its bar stand in from; both at least 288 wide where there is the room, 16:9 till anyone knows, no ground of their own; its bar 12 in from the sides and the foot, 12 lower while out of sight. Over the whole window: at most 1120 wide, 48 clear all round, grown from 0.94 on `Motion::Large`; corner 12, black behind the picture; close button 32 round, 40 in from the top end; scrim 80%, blurred 8 (`video.pion`) |
 
 ### 9.1 The suite's metrics (`SuiteMetrics`, `suite_metrics.pion`)
 
@@ -882,6 +883,7 @@ pub fn PresetWindow(root : view::View, code~ : String) -> view::View {
   floating chrome (a menu, a popover, a sheet's head, a held knob) to liquid glass; every other surface stays solid,
   and where the system asks for less transparency glass is drawn as `Solid`. Glass is drawn by the one atom
   `a_liquid_glass.pion` from `liquid_glass.pion`'s numbers. Ask for it with `provide_material` or the preset, never by
-  calling a glass primitive (`GLASS_OUTSIDE_ATOM`, `GLASS_PACKAGE`). No blur at rest, but under a player's bar over
-  its picture (`liquid_media_ground`), there while it is used and gone after. Menus alone of glass, the rest
+  calling a glass primitive (`GLASS_OUTSIDE_ATOM`, `GLASS_PACKAGE`). No blur at rest, but
+  where a video shows through what stands over it (its bar, its close button, its scrim: `media_glass`), and those are
+  there only while they are used. Menus alone of glass, the rest
   of the suite solid: `MenuLook::Translucent`.
