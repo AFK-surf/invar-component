@@ -58,12 +58,12 @@ def draw(add):
 
 
 def weather(add):
-    # The wind carries the dust along: each grain comes from the place of the one before it. From nearer by, the old and the new are
-    # one lump on the way. The gust stays, or nothing is there halfway. The grains stand in
-    # step, one row before the other: strewn about, they were dirt.
+    # The wind carries the dust along: each grain comes from the place of the one before it, or the old and the new are one lump on
+    # the way.
+    # The gust stays, or nothing is there halfway. The grains stand in step, one row before the other: strewn about, they were dirt.
     dust = (2.5, 4), (6.5, 4), (4.5, 11.5), (8.5, 11.5), (12.5, 11.5)
     add('air-quality', 'square', ('U', 0, 0, gust(1.75, 7.75, 11.5, 2.75, True)), *[bead(x, y, 1, i) for i, (x, y) in enumerate(dust, 1)],
-        pivots=[(8, 8), *[(max(x-4, 0), y) for x, y in dust]])
+        pivots=[(8, 8), *[(x-4, y) for x, y in dust]])
 
     # Half of the sun looks out, as in `cloud-sun`. Less of it is a leaf in the solid.
     low, sun = cloud((3.25, 8.75, 2.25), (6.25, 7.5, 3), (9.5, 8.75, 2.25)), disc(9.75, 5.25, 3)

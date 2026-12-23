@@ -304,7 +304,7 @@ def compile_library():
         assert len(pivots)==count,f"{name}: {len(pivots)} pivots for {count} parts"
         for i,(x,y) in enumerate(pivots):
             angle=g['rotation'][i] if g['rotation'] else 0.
-            blob+=coord(x)+coord(y)+word(round(angle*1024)+4096)
+            blob+=coord(x+2)+coord(y+2)+word(round(angle*1024)+4096)    # it may lie outside: what the wind brings comes from there
         rows=[(g['parts'],bool(g['solid']),run) for run in g['parts']]+[(g['solid'],2,run) for run in g['solid']]
         for siblings,when,(kind,part,side,pts) in rows:
             primitive,role=KINDS[kind]

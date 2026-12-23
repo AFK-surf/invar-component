@@ -90,7 +90,7 @@ def skies(add):
     # from the place of the one before it.
     grains = (2, 7.75), (5.75, 7.75), (3.875, 11.25)
     add('dust', 'square', ('U', 0, 0, gust(9.25, 7.75, 11.5, 2.75, True)), ('U', 0, 0, gust(7.5, 11.25, 9.5, 1.75, False)),
-        *[bead(x, y, 1, i) for i, (x, y) in enumerate(grains, 1)], pivots=[(8, 8), *[(max(x-3.75, 0), y) for x, y in grains]])
+        *[bead(x, y, 1, i) for i, (x, y) in enumerate(grains, 1)], pivots=[(8, 8), *[(x-3.75, y) for x, y in grains]])
 
 
 def globes(add):
