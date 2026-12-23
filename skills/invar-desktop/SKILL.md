@@ -102,7 +102,7 @@ the axis of `STYLES.md` §2).
 | Consistent controls | one control ladder (24, 28, 32, 36, 40pt), one glyph ladder (12, 14, 16, 20, 24pt) at a constant 1.5pt stroke, a directional glyph alone in a control optically centred half way (`optical=.Auto`, `Balanced`) | A. B: the icon set and its optical strength |
 | The pointer | an arrow over controls, a hand only over a link; hover is a quieter press (60% of it); a press is a colour; targets at least 24pt | A (a press being a colour and not a scale is the library's at this revision) |
 | The keyboard reaches everything | a 2pt focus ring 2pt out, in the accent; one Tab stop per group with arrow keys inside; `⌘K` palette, `⌘B` sidebar, `⌘Return` submits a form; shortcuts written as the platform writes them | A: a ring never under 1.5pt or Lc 30 on its canvas |
-| Menus | groups set off by rules, shortcuts at the row's end, "…" on a row that asks for more, destructive rows marked (`destructive=true`); a solid menu opens with no animation | A. B: a menu in its opener's look, the other one or glass, its lit row a quiet wash or the accent's fill (axis 4) |
+| Menus | groups set off by rules, shortcuts at the row's end, "…" on a row that asks for more, destructive rows marked (`destructive=true`); a menu the pointer opens grows out of its control, one a key opens is there at once | A. B: a menu in its opener's look, the other one or glass, its lit row a quiet wash or the accent's fill (axis 4) |
 | Alerts only for decisions | `AlertDialog` for what cannot be undone: focus starts on Cancel, the scrim does nothing; everything else is a `Dialog`, a `Sheet`, or a toast with Undo | A |
 | Sidebars navigate, sheets and popovers scope | `Sidebar` for places, `Tabs` for views, `Sheet` for a longer task beside the page, `Popover` for a little content beside its control | A. B: how the sidebar stands (`SidebarLook`: its own grey, the page's canvas, the other look, the brand's deep colour) |
 | Respect the person's settings | light and dark twins of every colour; Reduce Motion arrives at once or fades; less transparency draws glass as solid; Dynamic Type scales size and line together | A |
@@ -168,7 +168,7 @@ dress a component with; a new public parameter says a role.
   pops over), `Medium` 0.22 s (what moves or reshapes in a panel), `Large` 0.26 s (dialog, sheet). Critically damped
   in the default feel (`MotionFeel::Restrained`); a preset may say `Lively` (15% slower, a touch of give on what
   moves) or `Instant` (`MOTION.md` §3). The feel changes how a way travels, never this contract.
-- No animation for what a key calls up or a pointer sweeps a hundred times a day: the `⌘K` palette, solid menus, a
+- No animation for what a key calls up or a pointer sweeps a hundred times a day: the `⌘K` palette, a menu by its key, a
   select's list, the highlighted row, a check box, a radio.
 - Never from nothing: entrances start at 0.96 (0.90 at the least) with a fade, grown from the side they stand off
   their control (`Pivot::FromBeside`). Exits give presses and keys back on their first frame.
