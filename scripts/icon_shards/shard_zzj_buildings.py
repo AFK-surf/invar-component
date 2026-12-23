@@ -60,9 +60,9 @@ def faiths(add):
 def towers(add):
     # Slim, on a wide ground: that it is tall is told by what lies beside it. The panes are those of `building`. Its wall is a line that ends on
     # the ground's own: a closed one looked out under it at a thin pen.
-    block = [(4.25, FOOT), (4.25, 6.25), (6.25, 6.25), (6.25, 3.75)]
-    block = 'F', 0, 0, fillet_chain([*block, *[(16-x, y) for x, y in block[::-1]]], [0, .25, 1, .25, .25, 1, .25, 0])
-    add('skyscraper', 'upright', block, pen((8, 1.75), (8, 3.75)), GROUND, *steady(0, *[box(7, y, 9, y+2, .5) for y in (7.25, 10.25)]))
+    block = lambda foot: [(4.25, foot), (4.25, 6.25), (6.25, 6.25), (6.25, 3.75), (9.75, 3.75), (9.75, 6.25), (11.75, 6.25), (11.75, foot)]
+    add('skyscraper', 'upright', ('F', 0, 0, fillet_chain(block(FOOT), [0, .25, 1, .25, .25, 1, .25, 0])), pen((8, 1.75), (8, 3.75)), GROUND,
+        *steady(0, *[box(7, y, 9, y+2, .5) for y in (7.25, 10.25)]), body=plates(0, poly(block(14.25), 0)))
     # Two steps and a stone. The stone of the solid stands clear of them, as wide as its line is. The lines of the outline are bends, which stay
     # where they are at every pen: the stone looked out under its step.
     steps = bend([(3.75, 11.25), (12.25, 11.25)], []), bend([(1.75, 14.25), (14.25, 14.25)], [])

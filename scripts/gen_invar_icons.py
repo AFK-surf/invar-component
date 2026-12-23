@@ -455,7 +455,11 @@ def record(name, g, tones, bed=(), off=None):
         if alone[when] and kind!='N':    # every line of such a sign keeps to the box by one rule, wherever it lies
             kind={'S':'L','U':'T'}.get(kind,kind)
         primitive,role=KINDS[kind]
-        internal=interior_run((kind,part,side,pts),siblings)
+        run=(kind,part,side,pts)
+        internal=interior_run(run,siblings)
+        held=held_end(next(r for r in siblings if r[3] is pts),siblings) if internal and primitive!='Circle' else None
+        if held==-1:
+            pts,bent=pts[::-1],[(len(pts)//3-at-n,n,least) for at,n,least in reversed(bent)]
         if kind in ('V', 'P'):
             pts = clockwise_shell(pts)
         if kind=='A' and any(r[0]=='J' and r[1]==part for r in g['parts']):
@@ -468,7 +472,7 @@ def record(name, g, tones, bed=(), off=None):
         if primitive=='Arc':
             assert len(pts)>=3+2*legs and (len(pts)-2*legs)%3==0
         crown = getattr(side,'crown',1)
-        legs = legs or crown==.5
+        legs = legs or crown==.5 or held is not None
         internal = internal or crown==0
         blob+=one(PRIMITIVES.index(primitive)+8*legs+16*(part in g["hidden"])+32*internal)+one(ROLES.index(role)+12*(ink+3*when))+one(part+16*(len(pts)//89))+one(len(pts)%89)+coord(side)
         straight=straights(primitive,pts)
@@ -487,6 +491,14 @@ def record(name, g, tones, bed=(), off=None):
         if primitive=='Cubic':
             blob+=one(len(bent))+''.join(one(v) for corner in bent for v in corner)
     return blob
+
+
+def held_end(run, siblings):
+    """Of a free mark that begins or ends where another does, as one hand of a clock: which end that is, 0 or -1. It stays
+    there as the mark draws in, or the two part under a bold pen. None: neither does, or both."""
+    marks = [r for r in siblings if r is not run and r[0] in "GQSULT" and interior_run(r,siblings)]
+    shared = [end for end in (0,-1) if any(min(dist(run[3][end],r[3][k]) for k in (0,-1)) < .02 for r in marks)]
+    return shared[0] if len(shared) == 1 and dist(run[3][0],run[3][-1]) > .02 else None
 
 
 def compile_library():

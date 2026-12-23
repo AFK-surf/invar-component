@@ -99,7 +99,7 @@ def dates(add):
     # one, as high as that is.
     hub = 6.75, 8
     add('clock-alert', 'disc', ('C', 0, 0, [hub, (5.75, 0)]), ('G', 0, 0, [hub, polar(*hub, 2, 150)]), ('G', 0, 0, [hub, (6.75, 5.5)]),
-        ('G', 0, 0, [hub, (6.75, 7.95)]), *bang(3, 9.5, 12.75, 1, 14.25), pivots=[hub, (14.25, 8)])
+        *bang(3, 9.5, 12.75, 1, 14.25), pivots=[hub, (14.25, 8)])
 
     # The body of `alarm-clock` with the letter of `sleep` in the place of its hands: a ring alone would be a letter in a circle.
     dial, lugs = disc(8, 9, 6), [('L', 0, 0, [(1.75, 4), (4, 1.75)]), ('L', 0, 0, [(14.25, 4), (12, 1.75)])]

@@ -102,7 +102,8 @@ def written(add):
     front = poly([(3.75, roll+1.75), (12.25, roll+1.75), (14.5, 15), (1.5, 15)], [.25, .25, 1.75, 1.75])
     add('typewriter', 'square', *roller, bend([(4.5, roll), (2.25, 14.25), (13.75, 14.25), (11.5, roll)], [0, 1.5, 1.5, 0]),
         *[('O', 0, 0, [key, (.75, 0)]*2) for key in keys], sheet, pivots=[(8, 8), (8, roll)],
-        solid=(*plates(0, cut(front, *[disc(x, y+1, .75) for x, y in keys])), *roller, sheet))
+        solid=(*plates(0, cut(front, *[disc(x, y+1, .75) for x, y in keys])), *roller, sheet),
+        body=plates(0, poly([(4.5, roll), (11.5, roll), (13.75, 14.25), (2.25, 14.25)], [0, 0, 1.5, 1.5])))
     # The stamp in its corner, and what is written beside and under it. With the line down its middle, as it is printed, it was `dashboard`.
     add('postcard', 'square', ('B', 0, 9, [(1, 2), (15, 2), (15, 14), (1, 14)]), *plates(0, box(9, 4.5, 12.5, 8, .5)),
         *[('G', 0, 0, [(4.25, y), (end, y)]) for end, y in ((6.5, 7.25), (9.5, 10.75))])

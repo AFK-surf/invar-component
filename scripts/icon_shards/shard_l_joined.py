@@ -240,8 +240,8 @@ def town(add):
     # No stays: the wedges between them and the jib close up at 12 px.
     mast, jib = [pen((6, 1.75), (6, 14.25)), pen((3.25, 14.25), (8.75, 14.25))], curve(0, line((1.75, 4), (14.25, 4)))
     # The weight at its short end is a line shut on itself, so that it is as wide as the end of the jib at every pen.
-    weight = 'U', 0, 0, fillet_chain([(1.75, 4), (2.75, 4), (2.75, 6), (1.75, 6)], .25, True)
-    add('crane', 'square', *mast, jib, weight, curve(1, line((12.25, 4), (12.25, 8.75)), circle_arc(10.75, 8.75, 1.5, 0, 180)), pivots=[(6, 14), (12.25, 4)])
+    weight = ('U', 0, 0, fillet_chain([(1.75, 4), (2.75, 4), (2.75, 6), (1.75, 6)], .25, True)), pen((2.25, 4.5), (2.25, 5.5))
+    add('crane', 'square', *mast, jib, *weight, curve(1, line((12.25, 4), (12.25, 8.75)), circle_arc(10.75, 8.75, 1.5, 0, 180)), pivots=[(6, 14), (12.25, 4)])
     add('utility-pole', 'square', pen((8, 1.75), (8, 14.25)), pen((1.75, 5.5), (14.25, 5.5)), pen((3.25, 5.5), (3.25, 2.75)), pen((12.75, 5.5), (12.75, 2.75)), pen((4, 9.25), (12, 9.25)))
     boards = [poly([(2.5, 1), (12.25, 1), (14.5, 3.5), (12.25, 6), (2.5, 6)], 1.), poly([(13.5, 7.25), (3.75, 7.25), (1.5, 9.75), (3.75, 12.25), (13.5, 12.25)], 1.)]
     pole = bend([(8, 5.5), (8, 7.75)], [0, 0]), bend([(8, 11.75), (8, 14.25)], [0, 0])

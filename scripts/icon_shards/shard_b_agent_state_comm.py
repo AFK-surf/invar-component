@@ -310,8 +310,6 @@ def draw(add):
     add('clock', 'disc', RING,
         ('G', 1, 0, [(8, 8), (9.95, 9.125)]),
         ('G', 2, 0, [(8, 8), (8, 4.5)]),
-        # Under a bold pen both hands draw in, from the middle too. This stays there and keeps their elbow round.
-        ('G', 0, 0, [(8, 8), (8, 7.95)]),
     )
     add('timer', 'upright',
         ('C', 0, 0, [(8, 9.5), (5.5, 0)]),
