@@ -10,7 +10,8 @@ Runs:
        in a comment, in a test GREEN
      - `check_hygiene.py`: index/HEAD rejects "open", legacy-mobile-tip ancestor allows "open", GitHub refs/pull/N/merge
        PR commit with "open" is RED, all history rejects "iconists"
-     - `check_invar_rev.py`: residual external `AFK-surf/invar-mobile` (with or without `.git`) in manifest or lock is RED
+     - `check_invar_rev.py`: residual external `AFK-surf/invar-mobile` (with or without `.git`) in manifest or lock is RED;
+       a CI workflow or the playground's tools on another Pion compiler RED, all on one GREEN
      - `check_color.py`: a palette kept two ways and a hex colour in the libraries are RED; black, white, seeds GREEN
      - `check_doc_colors.py`: a stale, an unplaced and a lost figure and a WCAG ratio on an `Lc` floor are RED; `--write`
        puts a stale one right
@@ -339,6 +340,25 @@ def test_invar_rev_forbids_retired_mobile_git():
             finally:
                 sys.stderr = old
             assert rc == 1 and "invar-mobile" in buf.getvalue(), f"expected retired {url} RED:\n{buf.getvalue()}"
+
+
+def test_invar_rev_wants_one_compiler():
+    rev = "a" * 40
+    for shas, want in ((("b", "b", "b"), 0), (("b", "c", "b"), 1), (("b", "b", "c"), 1)):
+        ci, macos, tools = (s * 40 for s in shas)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            write_tree(root, {
+                "pion.toml": f'[workspace.dependencies]\nview = {{ git = "https://github.com/AFK-surf/invar.git", rev = "{rev}", subdir = "packages/view" }}\n',
+                "pion.lock": f'[[package]]\nname = "view"\ngit = "https://github.com/AFK-surf/invar.git"\nref = "rev:{rev}"\nrev = "{rev}"\n',
+                ".github/workflows/ci.yml": f"env:\n  PION_SHA: {ci}\n",
+                ".github/workflows/macos.yml": f"env:\n  PION_SHA: {macos}\n",
+                "packages/playground/pion-env.sh": f"export PION_SHA=${{PION_SHA:-{tools}}}\n",
+            })
+            out = io.StringIO()
+            with contextlib.redirect_stderr(out), contextlib.redirect_stdout(out):
+                rc = check_invar_rev.check_invar_rev(root=str(root))
+            assert rc == want and ("More than one Pion compiler" in out.getvalue()) == (want == 1), (shas, out.getvalue())
 
 
 def test_gates_scope_cli_and_derive_scope():
@@ -793,6 +813,7 @@ def main():
         ("the system read in one file of each library (PLATFORM_READ)", test_platform_read_gate),
         ("unified hygiene merge history (legacy tip, refs/pull/N/merge RED, iconists RED)", test_unified_hygiene_merge_history),
         ("invar_rev forbids retired invar-mobile (with and without .git)", test_invar_rev_forbids_retired_mobile_git),
+        ("invar_rev wants one Pion compiler in every workflow and the playground's tools", test_invar_rev_wants_one_compiler),
         ("gates.sh --scope / --changed-from CLI & derive_scope (--no-renames)", test_gates_scope_cli_and_derive_scope),
         ("real components in the playground (press*, .on_press, headless::*; a list that only shrinks)", test_real_components_gate),
         ("the playground's tests wait as a host does (EVERY_FRAME)", test_playground_waits_gate),

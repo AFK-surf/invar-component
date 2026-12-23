@@ -37,10 +37,11 @@ bash packages/playground/verify.sh [out_dir]   # macOS arm64: every gate below, 
 ```
 
 `verify.sh` runs the format check, native and `wasm32` checks, every test of the playground's own (CI's macOS job runs
-these too), `storage_test.cjs`, `test_deploy.cjs`, `test_deploy_webgpu.py`, the WebGPU build (`web.sh`), a release by
-`deploy.py`, then real Chrome on WebGPU against it: `webgpu_smoke.mjs` (WebGPU backend, no console error, a picture that
-is not blank) and `r17_verify.mjs` (a reload's first paint against the GPU's first frame, at most 1 of 255 apart). Node
-and Chrome for Testing are fetched into `~/.cache/invar-component-tools` when the machine has none.
+these too, on `main` and on a pull request that changes the playground), `storage_test.cjs`, `test_deploy.cjs`,
+`test_deploy_webgpu.py`, the WebGPU build (`web.sh`), a release by `deploy.py`, then real Chrome on WebGPU against it:
+`webgpu_smoke.mjs` (WebGPU backend, no console error, a picture that is not blank) and `r17_verify.mjs` (a reload's
+first paint against the GPU's first frame, at most 1 of 255 apart). Node and Chrome for Testing are fetched into
+`~/.cache/invar-component-tools` when the machine has none.
 
 ## Publishing
 
