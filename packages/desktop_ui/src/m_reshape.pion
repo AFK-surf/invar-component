@@ -535,7 +535,7 @@ fn m_reshape_settles(row : view::View, wide : Double, at : Double) -> Unit {
   n.settles = true
   row.reacts(fn() { row.laid_size_told().unwrap_or((n.to.0, 0.0)).0 }, at_start=false, fn(to : Double) -> Unit {
     // (turned by an act yet to set out: its to move)
-    guard !m_reshape_act_of(row).due && m_reshape_apart(to, n.to.0) else { return }
+    guard m_reshape_act_of(row).cards.length() == 0 && m_reshape_apart(to, n.to.0) else { return }
     n.to = (to, 0.0)
     for v in m_reshape_held(row) {
       if m_reshape_nodes.get(node_key(v)) is Some(n) {
@@ -1016,7 +1016,7 @@ fn m_reshape_round(card : view::View, walked : Map[NodeKey, Bool]) -> (Array[vie
 ///| it stood as the act came).
 fn m_reshape_stands(card : view::View, inside : Array[view::View], lines : Array[view::View], stood : ReshapeStood) -> Unit {
   let (all, parts) = m_reshape_round(card, stood.walked)
-  let (_, _, _, tall) = m_reshape_root(card).placed_window_now()
+  let (_, _, _, tall) = card.tree.root().placed_window_now()
   for v in parts {
     if v.was_placed() && m_reshape_free(v) {
       let at = v.placed_window_now()
@@ -1123,20 +1123,21 @@ fn ReshapeHeld::inwards(self : ReshapeHeld, now : (Double, Double, Double, Doubl
 
 ///| A card that changes shape in an act, the nodes in it that go with it and the wrapping rows whose own go along their
 ///| lines, and the tempo it asks for, each asked as the change is over (no tempo: it is as tall as it was, nothing goes).
+///| `source`: what tells of it (`m_reshape_source`), told again before then in place of what it told.
 struct ReshapeCard {
+  source : signals::Ref[Unit]
   v : view::View
   inside : () -> Array[view::View]
   lines : () -> Array[view::View]
   spec : () -> Option[motion::Spec]
 }
 
-///| What moves in a window for the changes since the last frame (`at`: the first's moment): the cards that change shape by it, where all that goes
-///| for them stood as it came, and the nodes on their way, whichever act sent them. `due`: yet to set out; `spec`: what it
-///| goes on, `before` what the act before it went on, where anything of it was not there yet.
+///| What moves in a window for the changes since the last frame (`at`: the last's moment): the cards that change shape by
+///| it, where all that goes for them stood as it came (both let go of once it has set out), and the nodes on their way,
+///| whichever act sent them. `settle`: its setting out, yet to come; `spec`: what it goes on.
 struct ReshapeAct {
   mut at : Double
   mut spec : Option[motion::Spec]
-  mut before : Option[motion::Spec]
   // (what draws itself by where it is laid out, told as the act sends it: `reshape_told`)
   told : Map[NodeKey, (motion::Spec, Double) -> Unit]
   // (what floats beside a control, in a layer of its own, with whether it is up: `reshape_hangs`)
@@ -1146,7 +1147,12 @@ struct ReshapeAct {
   mut sent : Array[ReshapeNode]
   // (those it has kept as it found them: `ReshapeNode::comes_to`)
   met : Array[ReshapeNode]
-  mut due : Bool
+  settle : Settle
+}
+
+///| One that tells of a card: told twice in one change, what it says last is what goes (`ReshapeCard`).
+fn m_reshape_source() -> signals::Ref[Unit] {
+  signals::ref_new(())
 }
 
 ///| Each window's act.
@@ -1159,9 +1165,9 @@ fn m_reshape_act_of(v : view::View) -> ReshapeAct {
     Some(a) => return a
     None => ()
   }
-  let act = ReshapeAct::{ at: -1.0, spec: None, before: None, told: Map::new(), hung: Map::new(), cards: [], stood: ReshapeStood::{ at: Map::new(), read: Map::new(), made: Map::new(), walked: Map::new(), held: [] }, sent: [], met: [], due: false }
+  let act = ReshapeAct::{ at: -1.0, spec: None, told: Map::new(), hung: Map::new(), cards: [], stood: ReshapeStood::{ at: Map::new(), read: Map::new(), made: Map::new(), walked: Map::new(), held: [] }, sent: [], met: [], settle: settle_new() }
   m_reshape_acts.set(k, act)
-  let root = m_reshape_root(v)
+  let root = v.tree.root()
   let _ = root.owns(fn() { m_reshape_acts.remove(k) })
   // (turned round to read the other way, all that goes is there at once)
   direction_turns(root, fn() {
@@ -1185,43 +1191,19 @@ fn reshape_jumps(row : view::View) -> Unit {
   }
 }
 
-///| The root of the window `v` is in.
-fn m_reshape_root(v : view::View) -> view::View {
-  let mut top = v
-  while top.parent() is Some(up) {
-    top = up
-  }
-  top
-}
-
 ///| `card` changing shape by the change under way (`ReshapeCard`), one of its act's: where all that goes for it stands is
 ///| read now, once a node, and it goes with the rest as the change is over (`ReshapeAct::goes`). Outside a transition
 ///| where only one moves it, in a list that moves its rows itself, or with motion reduced, it is where it is laid out at
-///| once.
-fn m_reshape_says(card : view::View, inside : () -> Array[view::View], lines : () -> Array[view::View], spec : () -> Option[motion::Spec]) -> Unit {
-  guard card.alive() && card.transition_gate() && !m_reshape_listed(card) else { return }
+///| once. Whether it goes with the act. `source`: who tells of it (`ReshapeCard`).
+fn m_reshape_says(source : signals::Ref[Unit], card : view::View, inside : () -> Array[view::View], lines : () -> Array[view::View], spec : () -> Option[motion::Spec]) -> Bool {
+  guard card.alive() && card.transition_gate() && !m_reshape_listed(card) else { return false }
   if signals::untracked(ui::reduced_motion) {
-    return
+    return false
   }
   let act = m_reshape_act_of(card)
   let at = card.cause_at()
-  if !act.due {
-    act.at = at
-    // (its tempo, while any it sent is not there yet)
-    act.before = None
-    if act.spec is Some(was) {
-      for n in act.sent {
-        if n.v.alive() && signals::untracked(fn() { m_reshape_far(n, was, at) }) {
-          act.before = act.spec
-          break
-        }
-      }
-    }
-    act.cards.clear()
-    act.stood.at.clear()
-    act.stood.read.clear()
-    act.stood.walked.clear()
-    act.stood.held.clear()
+  if act.cards.length() == 0 || at > act.at { act.at = at }
+  if act.cards.length() == 0 {
     // (what hangs on a control is held by none of the cards' boxes: read for itself)
     for k in act.hung.keys() {
       if act.hung.get(k) is Some((v, up)) && v.was_placed() && m_reshape_free(v) && signals::untracked(up) {
@@ -1230,15 +1212,38 @@ fn m_reshape_says(card : view::View, inside : () -> Array[view::View], lines : (
     }
   }
   m_reshape_stands(card, inside(), lines(), act.stood)
-  act.cards.push(ReshapeCard::{ v: card, inside, lines, spec })
-  if !act.due {
-    act.due = true
-    // (all that the change makes laid out by then, and what is known only of what is laid out told: read as it is drawn)
-    let _ = m_reshape_root(card).after_layout(fn() {
-      act.due = false
-      act.goes()
-    })
+  let told = ReshapeCard::{ source, v: card, inside, lines, spec }
+  let mut again = false
+  for i, c in act.cards {
+    if physical_equal(c.source, source) {
+      act.cards[i] = told
+      again = true
+      break
+    }
   }
+  if !again { act.cards.push(told) }
+  // (all that the change makes laid out by then, and what is known only of what is laid out told: read as it is drawn)
+  act.settle.once(card, fn() {
+    act.goes()
+    act.over()
+  })
+  true
+}
+
+///| What it kept only till it set out let go of: its cards, where all stood, and how it found what it sent (told again at
+///| the same moment, an act goes on from what this one made of them).
+fn ReshapeAct::over(self : ReshapeAct) -> Unit {
+  self.cards.clear()
+  self.stood.at.clear()
+  self.stood.read.clear()
+  self.stood.made.clear()
+  self.stood.walked.clear()
+  self.stood.held.clear()
+  for n in self.met {
+    n.at = -1.0
+    n.from_at = -1.0
+  }
+  self.met.clear()
 }
 
 ///| All of the act setting out, from its moment: each card, every box holding it up to the window's root (that root
@@ -1293,12 +1298,16 @@ fn ReshapeAct::goes(self : ReshapeAct) -> Unit {
     }
   }
   guard asked is Some(spec) else { return }
-  // (told again at the same moment, once this has set out: from what it made of them)
-  for n in self.met {
-    n.at = -1.0
-    n.from_at = -1.0
+  // (the tempo of the act before it, while any it sent is not there yet)
+  let mut before : Option[motion::Spec] = None
+  if self.spec is Some(was) {
+    for n in self.sent {
+      if n.v.alive() && m_reshape_far(n, was, at) {
+        before = Some(was)
+        break
+      }
+    }
   }
-  self.met.clear()
   // (those there since let go of)
   let sent : Array[ReshapeNode] = []
   for n in self.sent {
@@ -1312,13 +1321,12 @@ fn ReshapeAct::goes(self : ReshapeAct) -> Unit {
   }
   self.sent = sent
   // (what is not there yet, told to go slower than it does, would go past its end)
-  let spec = match self.before {
+  let spec = match before {
     Some(was) if m_reshape_slower(was, spec) != was => was
     _ => spec
   }.over(far)
   self.spec = Some(spec)
   let rooms : Map[NodeKey, ReshapeMade] = Map::new()
-  self.stood.made.clear()
   for v in inside {
     // (what a line holds goes with the line)
     if v.box_holder() is Some(h) && wraps.contains(node_key(h)) {
@@ -1412,7 +1420,7 @@ fn m_reshape_slower(a : motion::Spec, b : motion::Spec) -> motion::Spec {
 ///| `card` changing shape by the change under way, on `spec`, with the nodes `inside` it, the wrapping rows `lines` and what
 ///| those hold: it goes with all that change moves (`ReshapeAct`).
 pub fn reshape_go(card : view::View, inside : Array[view::View], spec : motion::Spec, lines~ : Array[view::View] = []) -> Unit {
-  m_reshape_says(card, fn() { inside }, fn() { lines }, fn() { Some(spec) })
+  let _ = m_reshape_says(m_reshape_source(), card, fn() { inside }, fn() { lines }, fn() { Some(spec) })
 }
 
 ///| How much wider than it is laid out `v`'s ground is drawn as it goes for an act, on the frame of the node asked for:
@@ -1450,10 +1458,16 @@ pub fn reshape_tall[T : Eq](v : view::View, by : () -> T, spec : motion::Spec) -
   let wide = reshape_wide(motion_owns(v, placed=false))
   let way = motion::NodeWay::new(0.0)
   v.laid_before_moves()
+  // (how tall it was as the change came, however often `by` is told otherwise before it is laid out)
+  let stood : signals::Ref[Option[Double]] = signals::ref_new(None)
+  let settle = settle_new()
   v.reacts(by, at_start=false, fn(_now : T) {
     guard v.transition_gate() && v.was_placed() else { return }
-    let (at, was) = (v.cause_at(), v.placed_window_now().3)
-    let _ = v.after_layout(fn() {
+    let at = v.cause_at()
+    if stood.v is None { stood.v = Some(v.placed_window_now().3) }
+    settle.once(v, fn() {
+      guard v.alive() && stood.v is Some(was) else { return }
+      stood.v = None
       if signals::untracked(ui::reduced_motion) {
         way.put(0.0)
       } else {
@@ -1461,7 +1475,10 @@ pub fn reshape_tall[T : Eq](v : view::View, by : () -> T, spec : motion::Spec) -
       }
     })
   })
-  let _ = v.owns(fn() { way.stop() })
+  let _ = v.owns(fn() {
+    settle.off()
+    way.stop()
+  })
   let _ = v.ground_drawn(view::Live::By(fn() {
     let w = wide(v)
     view::GroundShape::{ dx: 0.0 - m_reshape_side(v) * w, dy: 0.0, dw: w, dh: way.shown(v), corners: None }
@@ -1473,9 +1490,10 @@ pub fn reshape_tall[T : Eq](v : view::View, by : () -> T, spec : motion::Spec) -
 ///| it to where its words now start and end, whatever changed them: after the act that changes the card it stands in,
 ///| which moves what they both hold.
 fn reshape_worded(v : view::View, said : () -> String, glyphs~ : Array[view::View] = []) -> Unit {
+  let source = m_reshape_source()
   v.reacts(base_once_made(v, said), fn(_now : String) -> Unit {
     if v.was_placed() && (glyphs.length() > 0 || m_reshape_apart(v.placed_now().2, v.laid_window_now().2)) {
-      view::transition(fn() { reshape_go(v, glyphs, desktop_tokens::Motion::Small.enter()) }, within=v)
+      view::transition(fn() { let _ = m_reshape_says(source, v, fn() { glyphs }, fn() { [] }, fn() { Some(desktop_tokens::Motion::Small.enter()) }) }, within=v)
     }
   }, at_start=false)
 }
@@ -1499,10 +1517,17 @@ pub fn reshape_follows[T : Eq](card : view::View, by : () -> T, spec_of : (T, T)
   // (where each stands as a change comes laid out and placed then)
   card.laid_before_moves()
   let was : signals::Ref[Option[T]] = signals::ref_new(None)
+  // (what it was as the act yet to set out came: told otherwise and back before then, nothing changed)
+  let first : signals::Ref[Option[T]] = signals::ref_new(None)
+  let source = m_reshape_source()
   card.reacts(by, fn(now : T) {
-    match was.v {
-      Some(w) => if !m_reshape_tells_list(card) { m_reshape_says(card, inside, lines, fn() { Some(spec_of(w, now)) }) }
-      None => ()
+    if was.v is Some(w) && !m_reshape_tells_list(card) {
+      let from = first.v.unwrap_or(w)
+      let goes = m_reshape_says(source, card, inside, lines, fn() {
+        first.v = None
+        if from == now { None } else { Some(spec_of(from, now)) }
+      })
+      first.v = if goes { Some(from) } else { None }
     }
     was.v = Some(now)
   })
@@ -1560,6 +1585,7 @@ pub fn reshape_cuts(v : view::View) -> Unit {
 ///| list is told instead (`reshape_list`).
 pub fn reshape_turns[T : Eq](card : view::View, by : () -> T, inside~ : () -> Array[view::View] = fn() { card.kids() }, lines~ : () -> Array[view::View] = fn() { [] }, spec~ : motion::Spec = desktop_tokens::Motion::Small.enter(), closes? : motion::Spec) -> Unit {
   card.laid_before_moves()
+  let source = m_reshape_source()
   card.reacts(by, at_start=false, fn(_now : T) {
     if m_reshape_tells_list(card) {
       return
@@ -1570,7 +1596,7 @@ pub fn reshape_turns[T : Eq](card : view::View, by : () -> T, inside~ : () -> Ar
       return
     }
     view::transition(fn() {
-      m_reshape_says(card, inside, lines, fn() {
+      let _ = m_reshape_says(source, card, inside, lines, fn() {
         guard closes is Some(closes) && had is Some(was) else { return Some(spec) }
         let now = card.placed_window_now().3
         if m_reshape_apart(was, now) {

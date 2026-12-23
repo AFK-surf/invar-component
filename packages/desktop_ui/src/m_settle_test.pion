@@ -1,0 +1,224 @@
+import "desktop_audit"
+import "desktop_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| `steps` each done at a moment of its own, all due by the next frame: a change that comes in several before it is laid out.
+fn m_settle_test_steps(t : ui::Tester, on : signals::Ref[Option[view::View]], steps : Array[() -> Unit]) -> Unit {
+  let v = test_support_node(on)
+  for i, step in steps {
+    let _ = v.at_moment(t.time() + 0.5 * (i + 1).to_double(), fn() { view::transition(step) })
+  }
+  let _ = t.frame(ms=test_support_240)
+}
+
+test "m_settle: asked for more than once it is done once, what was said last; called off it is not; one whose node is gone is done all the same" {
+  let at : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let there = signals::signal(true)
+  let gone : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    at.v = Some(p)
+    let _ = p.show(fn() { there.get() }, fn(b) { gone.v = Some(b.height(view::Live::Is(Some(20.0)))) }, at_once=true)
+  })
+  let did : Array[String] = []
+  let (one, two, three) = (settle_new(), settle_new(), settle_new())
+  m_settle_test_steps(t, at, [
+    fn() {
+      one.once(test_support_node(at), fn() { did.push("first") })
+      two.once(test_support_node(at), fn() { did.push("off") })
+    },
+    fn() {
+      one.once(test_support_node(at), fn() { did.push("last") })
+      two.off()
+      three.once(test_support_node(gone), fn() { did.push("gone") })
+      there.set(false)
+    },
+  ])
+  let said = did.join(",")
+  debug_assert(said == "last,gone", said)
+  // (and may be asked for again, as it is done too: another time)
+  m_settle_test_steps(t, at, [fn() {
+    two.once(test_support_node(at), fn() {
+      did.push("again")
+      two.once(test_support_node(at), fn() { did.push("within") })
+    })
+  }])
+  debug_assert(did.join(",") == "last,gone,again,within", did.join(","))
+  t.dispose()
+}
+
+test "m_settle: a well told twice before it is laid out goes once from as tall as it was" {
+  let n = signals::signal(2)
+  let well : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = p.box(fn(b) {
+      let _ = b.width(view::Live::Is(Some(200.0))).height(view::Live::By(fn() { Some(n.get().to_double() * 40.0) })).ground(view::Live::By(fn() { desktop_tokens::theme(b).canvas }))
+      reshape_tall(b, fn() { n.get() }, desktop_tokens::m_reorder)
+      well.v = Some(b)
+    })
+  })
+  guard ui::view_tree() is Some(tree) else { abort("no tree") }
+  let tall = fn() { test_support_drawn(t, test_support_node(well)).h + tree.ground_drawn_of(test_support_node(well).id()).dh }
+  let mut was = tall()
+  debug_assert(was == 80.0, "\{was}")
+  m_settle_test_steps(t, well, [fn() { n.set(3) }, fn() { n.set(5) }])
+  for f in 0..<120 {
+    let now = tall()
+    debug_assert(now >= was - 0.01 && now <= 200.01, "frame \{f}: \{now} after \{was}")
+    was = now
+    let _ = t.frame(ms=test_support_240)
+  }
+  debug_assert(test_support_near(was, 200.0, tol=0.5), "\{was}")
+  t.dispose()
+}
+
+///| A row of three choices 80 wide each and its mark (at the first), in it a node that comes and goes with `there`.
+fn m_settle_test_mark(mark : SlideMark, row_of : signals::Ref[Option[view::View]], gone : signals::Ref[Option[view::View]], there : signals::Signal[Bool]) -> ui::Tester {
+  test_support_tester(test_support_preset(), fn(p) {
+    let _ = p.show(fn() { there.get() }, fn(b) { gone.v = Some(b.height(view::Live::Is(Some(20.0)))) }, at_once=true)
+    let _ = p.box(fn(row : view::View) -> Unit {
+      row_of.v = Some(row)
+      let _ = row.row(view::Live::Is(true)).height(view::Live::Is(Some(28.0))).width(view::Live::Is(Some(240.0)))
+      mark.row(row)
+      let _ = slide_mark_layer(row, mark, fit=fn(r) { r }, corner=fn(_v, _w, _h) { 0.0 }, draw=fn(layer, shape) {
+        let _ = surface(layer, SurfaceKind::Pill, radius=SurfaceRadius::Keep, drawn_by=shape)
+      })
+      for i in 0..<3 {
+        let _ = row.box(fn(item : view::View) -> Unit {
+          let _ = item.width(view::Live::Is(Some(80.0)))
+          mark.item(item, fn() { i })
+        })
+      }
+    })
+  })
+}
+
+test "m_settle: a mark sent to a choice and back before it is laid out stays, sent on goes to the last; sent by what is gone by then it goes all the same, and is sent on after" {
+  let there = signals::signal(true)
+  let mark = SlideMark::new(0)
+  let row : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let gone : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = m_settle_test_mark(mark, row, gone, there)
+  let x = fn() { mark.drawn_at(t.time()).0 }
+  let go = fn(i : Int) -> () -> Unit { fn() { mark.go(test_support_node(row), i) } }
+  m_settle_test_steps(t, row, [go(1), go(0)])
+  for f in 0..<40 {
+    debug_assert(x() == 0.0, "frame \{f}: at \{x()}")
+    let _ = t.frame(ms=test_support_240)
+  }
+  m_settle_test_steps(t, row, [go(1), go(2)])
+  debug_assert(x() < 20.0, "at \{x()} on the first frame")
+  desktop_audit::walk_on(t, 60)
+  debug_assert(test_support_near(x(), 160.0, tol=0.5), "at \{x()}")
+  m_settle_test_steps(t, row, [fn() {
+    mark.go(test_support_node(gone), 1)
+    there.set(false)
+  }])
+  desktop_audit::walk_on(t, 60)
+  debug_assert(test_support_near(x(), 80.0, tol=0.5), "sent by what is gone: at \{x()}")
+  m_settle_test_steps(t, row, [go(0)])
+  desktop_audit::walk_on(t, 60)
+  debug_assert(test_support_near(x(), 0.0, tol=0.5), "sent on after: at \{x()}")
+  t.dispose()
+}
+
+///| Where the mark is drawn on each frame as a fold beside its row opens slowly and the row is laid out narrower: told so in
+///| one pass of the layout, or (`twice`) by what is first laid out.
+fn m_settle_test_along(twice : Bool) -> Array[Double] {
+  let open = signals::signal(false)
+  let wide = signals::signal(300.0)
+  let mark = SlideMark::new(2)
+  let on : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = p.box(fn(line) {
+      let _ = line.row(view::Live::Is(true)).width(view::Live::Is(Some(500.0))).height(view::Live::Is(Some(60.0)))
+      let _ = line.box(fn(side) {
+        let _ = side.shrink(view::Live::Is(0.0)).width(view::Live::By(fn() { Some(if open.get() { 200.0 } else { 80.0 }) }))
+        reshape_follows(side, fn() { open.get() }, fn(_was, _now) { desktop_tokens::Motion::Large.enter() })
+        let _ = side.on_layout(fn(_x, _y, w, _h) { wide.set(if w > 100.0 { 180.0 } else { 300.0 }) })
+      })
+      let _ = line.box(fn(page) { let _ = page.box(fn(row : view::View) -> Unit {
+        on.v = Some(row)
+        let _ = row.row(view::Live::Is(true)).height(view::Live::Is(Some(28.0)))
+        .width(view::Live::By(fn() { Some(if open.get() { if twice && wide.get() > 200.0 { 240.0 } else { 180.0 } } else { 300.0 }) }))
+        mark.row(row)
+        let _ = slide_mark_layer(row, mark, fit=fn(r) { r }, corner=fn(_v, _w, _h) { 0.0 }, draw=fn(layer, shape) {
+          let _ = surface(layer, SurfaceKind::Pill, radius=SurfaceRadius::Keep, drawn_by=shape)
+        })
+        for i in 0..<3 {
+          let _ = row.box(fn(item : view::View) -> Unit {
+            let _ = item.grow(view::Live::Is(1.0))
+            mark.item(item, fn() { i })
+          })
+        }
+      }) })
+    })
+  })
+  let out : Array[Double] = []
+  m_settle_test_steps(t, on, [fn() { open.set(true) }])
+  for _f in 0..<60 {
+    out.push(mark.drawn_at(t.time()).0)
+    let _ = t.frame(ms=test_support_240)
+  }
+  t.dispose()
+  out
+}
+
+test "m_settle: a mark whose row is laid out twice in one change goes as one laid out once" {
+  let (once, twice) = (m_settle_test_along(false), m_settle_test_along(true))
+  debug_assert(once[0] > once[59] + 50.0, "never went: \{once[0]} to \{once[59]}")
+  for f, x in once {
+    debug_assert((x - twice[f]).abs() < 0.5, "frame \{f}: \{twice[f]}, laid out once \{x}")
+  }
+}
+
+///| Where the foot of a card is drawn on each frame as it is told each of `to` in turn before it is laid out: `40` tall and
+///| as many times `80` more, slowly to `1` and quickly to any other.
+fn m_settle_test_card(to : Array[Int]) -> (Array[Double], Int, Bool) {
+  let n = signals::signal(0)
+  let card : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let said = signals::ref_new(0)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = p.box(fn(b) {
+      let _ = b.width(view::Live::Is(Some(200.0))).height(view::Live::By(fn() { Some(40.0 + 80.0 * n.get().to_double()) })).ground(view::Live::By(fn() { desktop_tokens::theme(b).canvas }))
+      reshape_follows(b, fn() { n.get() }, fn(_was, now) {
+        said.v = said.v + 1
+        (if now == 1 { desktop_tokens::Motion::Large } else { desktop_tokens::Motion::Micro }).enter()
+      })
+      card.v = Some(b)
+    })
+  })
+  guard ui::view_tree() is Some(tree) else { abort("no tree") }
+  let steps : Array[() -> Unit] = []
+  // (as many steps each time: the last at the same moment)
+  for _i in to.length()..<3 { steps.push(fn() { () }) }
+  for x in to { steps.push(fn() { n.set(x) }) }
+  m_settle_test_steps(t, card, steps)
+  let out : Array[Double] = []
+  for _f in 0..<60 {
+    let d = test_support_drawn(t, test_support_node(card))
+    out.push(d.h + tree.ground_drawn_of(d.id).dh)
+    let _ = t.frame(ms=test_support_240)
+  }
+  guard m_reshape_acts.get(test_support_node(card).tree_id()) is Some(act) else { abort("no act") }
+  let kept = !(act.cards.length() == 0 && act.met.length() == 0 && act.stood.held.length() == 0 && act.stood.at.length() == 0 && act.stood.walked.length() == 0)
+  t.dispose()
+  (out, said.v, kept)
+}
+
+test "m_settle: a card told twice before it is laid out goes as the last says, from as it was; told back, nothing goes; and nothing is kept of it after" {
+  let (once, _, kept) = m_settle_test_card([2])
+  let (twice, _, _) = m_settle_test_card([1, 2])
+  debug_assert(once[0] < 100.0 && once[59] > 199.0, "went from \{once[0]} to \{once[59]}")
+  for f, x in once {
+    debug_assert((x - twice[f]).abs() < 0.01, "frame \{f}: \{twice[f]}, told once \{x}")
+  }
+  let (back, said, _) = m_settle_test_card([1, 0])
+  for f, x in back {
+    debug_assert(x == 40.0, "told back, frame \{f}: \{x}")
+  }
+  debug_assert(!kept, "kept after it set out")
+  debug_assert(said == 0, "told back, a tempo was asked \{said} times")
+}
