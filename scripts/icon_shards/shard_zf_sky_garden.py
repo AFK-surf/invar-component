@@ -1,11 +1,11 @@
 """Weather, the moon and the earth, plants and animals."""
 from math import asin, degrees, radians, sqrt
+
 from icon_bodies import CORNER, cross, hours, sparkle
 from icon_cut import (
-    almond, bar, box, common, cut, disc, ease, grow, HALO, join, mirror, oval, PEN, pen, plates, poly, rail, rails, round_, shell,
-    trim, turn)
+    HALO, PEN, almond, apart, area, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, rail, rails, round_, shell, trim, turn)
 from icon_geom import arrowhead, chain, circle_arc, line, polar, round_arrow, spin, valley
-from icon_parts import along, bead, behind, bend, cloud, curve, drop, gust, lean, leaned, mercury, moored, steady, tube
+from icon_parts import along, bead, behind, bend, cloud, curve, drop, gust, lean, leaned, mercury, moored, sickle, steady, tube
 
 # The sky of `cloud-rain`, and a lower one where what falls needs the room.
 SKY, LOW = cloud((4, 6.5, 3), (8, 5, 4), (12, 6.5, 3)), cloud((3.75, 5.75, 2.75), (8, 4.75, 3.75), (12.25, 5.75, 2.75))
@@ -37,11 +37,6 @@ def flake(x, y, part=0, r=2.875):
 
 
 BALL = disc(8, 8, 7)
-
-
-def sickle(x, y, r, hollow, off):
-    """A moon that opens to the upper right: a disc, and a second one, `off` units further that way, taken out of it."""
-    return ease(cut(disc(x, y, r), disc(x+off*sqrt(.5), y-off*sqrt(.5), hollow)), .5)
 
 
 def phase(add, name, lit, east):
@@ -106,17 +101,17 @@ def globes(add):
     ball = disc(7.5, 5.5, 4.25)
     hold = curve(0, circle_arc(7.5, 5.5, 6.25, -35, 145)), pen((7.5, 11.75), (7.5, 14.25)), pen((4.5, 14.25), (10.5, 14.25))
     add('desk-globe', 'square', *shell(0, ball), *hold, pivots=[(8, 8)], solid=(*plates(0, ball), *hold))
-    # The meridians and the equator of `globe`. The left one turns into the equator where the two meet: beyond that the clock left a stub of it.
+    # Of the meridians of `globe` the left one alone, as in `vpn`: of the right one the clock leaves a thorn under the rim. It turns into the equator
+    # where the two meet, for beyond that there is a stub of it.
     clock, bow = disc(10.75, 10.75, 4.25), 8.5
     room, hub, pole = grow(clock, HALO), sqrt(bow**2-6.25**2), degrees(asin(6.25/bow))
     knee, off = 8+hub-sqrt((bow+.5)**2-.25), degrees(asin(.5/(bow+.5)))
     left = chain(line((2.5, 8), (knee, 8)), circle_arc(knee, 7.5, .5, 90, off), circle_arc(8+hub, 8, bow, 180+off, 180+pole))
-    lines = circle_arc(8, 8, 6.25, 0, 360), circle_arc(8-hub, 8, bow, -pole, 0), left
-    far = turn(oval(8, 8, 7, 9.5, 1.5), 90)
-    # In the solid the middle ends on the equator: what is left of it between that and the clock is a crumb.
-    sides, middle = cut(BALL, grow(far, .5), bar((-2, 8), (9, 8))), common(grow(far, -.5), box(0, 0, 16, 7.5, 0))
-    add('globe-clock', 'disc', *rails(0, [run for way in lines for run in trim(way, room)]), *hours(10.75, 10.75),
-        pivots=[(8, 8), (10.75, 10.75)], solid=(*plates(0, *[ease(cut(half, grow(clock)), .5) for half in (sides, middle)]), *hours(10.75, 10.75)))
+    # In the solid the right of the meridian ends on the equator: what is left of it between that and the clock is a crumb.
+    far = disc(8+hub, 8, bow)
+    land = [p for half in (cut(BALL, grow(far, .5)), common(BALL, grow(far, -.5))) for p in apart(cut(half, grow(clock), bar((-2, 8), (9, 8))))]
+    add('globe-clock', 'disc', *rails(0, trim(circle_arc(8, 8, 6.25, 0, 360), room)), *rails(0, [left]), *hours(10.75, 10.75),
+        pivots=[(8, 8), (10.75, 10.75)], solid=(*plates(0, *[ease(p, .5) for p in land if area(p[0]) > 8]), *hours(10.75, 10.75)))
 
 
 def lobed(*run):
@@ -152,27 +147,30 @@ def draw_weather(add):
     rain = fall(3.25, 11.75, 14.25, 0), fall(12.75, 11.75, 14.25, 0)
     add('cloud-thunderstorm', 'square', *open_, *rain, *plates(1, bolt), pivots=[(8, 5), (8, 11)], solid=(*plate, *rain, *plates(1, bolt)))
 
-    # The half sun of `cloud-sun-rain` behind a cloud a little wider: in the narrow one the bolt closed its mouth, and with a larger bolt so did this.
-    low, sun = cloud((3.5, 9, 2.5), (6.75, 7.5, 3.25), (10.25, 9, 2.5)), disc(10, 5, 3)
-    glow = [pen(polar(10, 5, 4.75, a), polar(10, 5, 5, a)) for a in (-55, -5)]
-    bolt, open_, plate = bolted(low, 6.75, 11.5, .8, .25)
-    add('cloud-sun-lightning', 'square', *open_, *rails(0, moored(sun, low)), *glow, *plates(1, bolt), pivots=[(6.5, 8), (6.75, 11.5)],
-        solid=(*plate, *plates(0, *behind(sun, low)), *glow, *plates(1, bolt)))
+    # The half sun of `cloud-sun-rain` behind a cloud a little wider, and the bolt of `cloud-lightning`, shorter, so that there is air over it. The
+    # cloud opens along its first stroke, and on the other side as far as the bend needs.
+    low, sun = cloud((3.5, 8.75, 2.5), (6.75, 7.25, 3.25), (10.25, 8.75, 2.5)), disc(9.5, 5.25, 3)
+    glow = [pen(polar(9.5, 5.25, 4.75, a), polar(9.5, 5.25, 5, a)) for a in (-45, 5)]
+    bolt = pen((7.25, 9), (5.5, 12), (8, 12), (6.75, 14.25), part=1)
+    mouth = grow(poly([(7.25, 9), (1.75, 18.5), (10.25, 18.5)], 0), PEN/2)
+    skin = trim(rail(grow(low, -PEN/2)[0], True), grow(mouth, HALO))
+    add('cloud-sun-lightning', 'square', *rails(0, skin), *rails(0, moored(sun, low)), *glow, bolt,
+        pivots=[(6.5, 8), (6.75, 11.5)], solid=(*plates(0, ease(cut(low, grow(mouth)), .5), *behind(sun, low)), *glow, bolt))
 
-    # A cloud smaller than that of `cloud-sun-rain`, or it takes the belly of the moon and leaves two horns.
-    low = cloud((3.25, 9.25, 2.25), (5.75, 8.5, 2.75), (8.25, 9.25, 2.25))
-    moon = ease(cut(disc(11.25, 4.75, 3.75), disc(13.75, 2.25, 3.5), grow(low)), .5)
-    drops = [pen((x+.3, 13.25), (x-.3, 14.25), part=i) for i, x in ((1, 3.75), (2, 7.25))]
-    add('cloud-moon-rain', 'square', *plates(0, moon), *shell(0, low), *drops, pivots=[(6.5, 8), (5.55, 10.75), (9.5, 10)],
+    # The cloud and the rain of `cloud-sun-rain`. The moon is whole and stands clear of the cloud: with its belly cut away, two horns are left.
+    low, moon = cloud((3.25, 8.75, 2.25), (6.25, 7.5, 3), (9.5, 8.75, 2.25)), sickle(12.5, 3.25, 2.75, 2.5, 2.25)
+    drops = [pen((x+.5, 12.75), (x-.375, 14.25), part=i) for i, x in ((1, 4.5), (2, 8))]
+    add('cloud-moon-rain', 'square', *plates(0, moon), *shell(0, low), *drops, pivots=[(6.5, 8), (6.3, 10.5), (9.8, 10.5)],
         solid=(*plates(0, moon, low), *drops))
 
     # The front one is that of `cloud-sun`.
     front, back = cloud((3.75, 11.75, 2.75), (7.5, 10, 3.75), (11, 11.75, 2.75)), cloud((6.5, 5.75, 2.5), (9.75, 4.5, 3.5), (12.5, 7.75, 2.5))
     add('cloudy', 'square', *shell(0, front), *rails(0, moored(back, front)), pivots=[(8, 8)], solid=plates(0, front, *behind(back, front)))
 
-    # Two bands: the third had no room beside the cloud and was a grey patch at 12 px.
+    # The two bands of `rainbow`: the third had no room beside the cloud and was a grey patch at 12 px. Their feet end over the side of the cloud,
+    # or the inner one touches it.
     near = cloud((8.5, 12.75, 2.25), (11, 11.5, 2.75), (13, 13, 2))
-    bands = [run for r in (6.25, 3.75) for run in trim(chain(line((8-r, 10.75), (8-r, 8)), circle_arc(8, 8, r, 180, 360), line((8+r, 8), (8+r, 11))),
+    bands = [run for r in (6.25, 3) for run in trim(chain(line((8-r, 10), (8-r, 8)), circle_arc(8, 8, r, 180, 360), line((8+r, 8), (8+r, 11))),
                                                       grow(near, HALO))]
     add('cloud-rainbow', 'square', *shell(0, near), *rails(0, bands), pivots=[(8, 8)], solid=(*plates(0, near), *rails(0, bands)))
 
@@ -192,16 +190,18 @@ def draw_weather(add):
     for name, mark in (('sun', sun), ('snowflake', flake(11.75, 5.25))):
         add(f'thermometer-{name}', 'square', *shell(0, glass), *bulb, *mark, pivots=[(8, 8), (4.75, 11.25)], solid=(*filled, *mark))
 
-    tear, eye = drop(8, 9.5, 5.5, 1), (8, 9.5)
-    share = bar(polar(*eye, 3, -50), polar(*eye, 3, 130)), disc(*polar(*eye, 2.375, 220), .75), disc(*polar(*eye, 2.375, 40), .75)
+    # As wide as the sign needs and no more: its dots stand clear of the stroke and of the wall at every pen, and the drop keeps its slope.
+    tear, eye = drop(8, 9.25, 5.75, 1), (8, 9.25)
+    share = bar(polar(*eye, 3, -57), polar(*eye, 3, 123)), disc(*polar(*eye, 2.5, 215), 1), disc(*polar(*eye, 2.5, 35), 1)
     add('humidity', 'upright', *shell(0, tear), *plates(1, *share), pivots=[(8, 8), eye], solid=(*plates(0, cut(tear, *share)), *plates(1)))
 
     # One arm lies along the strike, and struck it was a star with a bent arm. So the flake stays whole, a little smaller, and carries the cross,
-    # as `pin-off` and `zap-off` do. The arm that points at the cross ends before it, and the lower barb has no room.
+    # as `pin-off` and `zap-off` do. Its upright alone ends in the forks of `snowflake`: with a fork on every arm it is a
+    # blot at 12 px, and with none it is `asterisk`. The arm that points at the cross ends before it.
     c = 6.25, 7
-    arms = [pen(polar(*c, 5.25, a), polar(*c, r, a+180)) for a, r in ((90, 5.25), (150, 5.25), (210, 2.75))]
-    barb = pen(polar(6.25, 3.5, 2.25, -150), (6.25, 3.5), polar(6.25, 3.5, 2.25, -30))
-    add('snowflake-off', 'square', *arms, barb, *cross(*CORNER), pivots=[(8, 8), CORNER])
+    arms = [pen(polar(*c, 5.25, a), polar(*c, r, a+180)) for a, r in ((150, 5.25), (210, 2.75))]
+    arms += [pen(polar(6.25, 3.5, 2.25, -90+s), (6.25, 3.5), (6.25, 10.5), polar(6.25, 10.5, 2.25, 90-s)) for s in (45, -45)]
+    add('snowflake-off', 'square', *arms, *cross(*CORNER), pivots=[(8, 8), CORNER])
 
 
 def draw_sky(add):
@@ -219,13 +219,13 @@ def draw_living_things(add):
     legs = [leg(s, y, t) for s in (1, -1) for y, t in ((5.75, -1), (8.75, 1))]
     add('lizard', 'upright', *plates(0, trunk), *legs, bend([(8, 9), (8, 14.25), (13, 14.25)], [0, 2.75, 0], 1), pivots=[(8, 8), (8, 9)])
 
-    # From the side. From above it is `spider` or `bug`. The waist is a line, and all legs come from one place on it. They stand wide: with
-    # the feet under the body it was a horse, and at 12 px the white between them was gone.
-    rump = turn(oval(4.5, 5.25, 3.5, 4.25, 2.5), 20, (4.5, 5.25))
-    waist, middle = pen((6.5, 6.5), (8.75, 7.75), (12.25, 6)), pen((8.75, 7.75), (8.75, 14))
-    knees = bend([(3.5, 14), (5, 10.75), (8.75, 7.75), (12.5, 10.75), (14, 14)], .75)
-    rest = waist, knees, middle, bead(12.25, 6, 2), bend([(11.75, 5), (11.75, 1.75), (14, 1.75)], 1.5, 1)
-    add('ant', 'square', *shell(0, rump), *rest, pivots=[(8, 14), (11.75, 5.5)], solid=(*plates(0, rump), *rest))
+    # Seen from above, as `spider` is: a head, a waist that is a line, and a round rump. From the side, a hollow rump over legs that fan out
+    # from one point is a tied bow. Its legs cross on the waist, away from the rump, which tells it from the spider: the first pair reaches
+    # out straight, and the hind pair bends. With the feelers these are six limbs: a third pair leaves no white at the waist.
+    rump, feelers = disc(8, 11.75, 3.25), pen((5.75, 1.75), (8, 3.75), (10.25, 1.75), part=1)
+    legs = pen((1.75, 4.5), (8, 6.75), (14.25, 4.5)), bend([(1.75, 13), (3.25, 7.75), (8, 6.75), (12.75, 7.75), (14.25, 13)], [0, 1.25, 1, 1.25, 0])
+    rest = pen((8, 3.75), (8, 9)), *legs, bead(8, 3.75, 1.75), feelers
+    add('ant', 'square', *shell(0, rump), *rest, pivots=[(8, 14), (8, 3.75)], solid=(*plates(0, rump), *rest))
 
     # The head of `bear`, smaller, stands before a body that is no more than its four paws. Drawn round in one line, the two were a
     # gingerbread man with ears.

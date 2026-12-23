@@ -13,8 +13,9 @@ from icon_quality import HEAVIEST, HOLDS, PEN, box, brought, cubic, heavier, lin
 
 LIGHTEST = 1.
 RATIO, RUNG = .25, .25  # corner radius of a frame against its side, one step of the radius ladder
-FIT = dict(arrow=10, tick=10, cross=10, chevron=10, diagonal=10)
+FIT = dict(arrow=10, tick=10, cross=10, chevron=10, diagonal=10, letter=12)
 WALL, OVERRUN, SEAM, SOFT = 2.25, 4., 2/3, .9  # invar_wall and its neighbours, in units of 16
+SLIM = .125  # invar_slim_share: what a slim plate gives up of its width on either side
 
 
 def curve(pts, n=16):
@@ -134,12 +135,12 @@ class Wall:
 
 
 def reached(op, side, pts, pen, family, whole=False):
-    """An `L`, `T` or `F` line at one pen: what lies far out moves so that its round end keeps the edge of the box. In a
-    sign of lines alone (`whole`) every line moves by the same rule, wherever it lies."""
-    if op not in "LTF" and not whole:
+    """An `L` at one pen: what lies far out moves so that its round end keeps the edge of the box. In a sign of lines alone
+    (`whole`) every line moves by the same rule, wherever it lies."""
+    if not whole and op not in ("LTF" if family in FIT else "L"):
         return pts
     half, span = pen/2, FIT.get(family, 14)
-    side = side if op == "F" and side else 0 if whole or family in FIT else span*.32
+    side = 0 if whole or family in FIT else span*.32
     k = (span/2-half)/(span/2-PEN/2)
     return [tuple(8+(v-8)*k if abs(v-8) >= side else v for v in p) for p in pts]
 
@@ -205,9 +206,8 @@ def slimmed(area, side, pen, solid):
         return barred(area, (side-HOLDS)*thin)
     if thin <= 0 or solid:
         return area
-    # A mass beside a hairline gives up twice what a line does, a slim one little of its own width.
-    across = 4*area.area/area.length
-    return area.buffer(-min(2*thin, across*(.2 if across > 2.5 else .125)), join_style="mitre")
+    # Its edge goes in as that of a line does, and by less where it is slim itself.
+    return area.buffer(-min(thin, SLIM*4*area.area/area.length), join_style="mitre")
 
 
 def drawn(drawing, solid=False, pen=PEN):
@@ -219,7 +219,7 @@ def drawn(drawing, solid=False, pen=PEN):
     half, replaced = pen/2, bool(drawing["solid"])
     solid = solid or bool(drawing.get("dark"))
     runs = drawing["solid"] if solid and replaced else drawing["parts"]
-    hidden, turns, pivots = drawing.get("hidden") or (), drawing.get("rotation") or (), drawing.get("pivots") or ()
+    hidden = drawing.get("hidden") or ()
     span, whole = FIT.get(drawing["family"], 14), lines_alone(runs)
     plates, strokes, cuts, body = Polygon(), [], [], any(op in "BCVHM" for op, *_ in runs) and solid
 
@@ -240,10 +240,10 @@ def drawn(drawing, solid=False, pen=PEN):
         if op in "KD":
             r = pts[1][0]
             if pen < PEN and not (solid and body) and not plates.contains(Point(pts[0])):  # a disc gives up what a line does
-                r = max(r-(PEN-pen)/2, min(r, 1.))
-            fill(Point(pts[0]).buffer(max(r, half*1.25 if pen > PEN and r > PEN/2 else half), 64))
+                r = max(r-(PEN-pen)/2, min(r, .875))
+            fill(Point(pts[0]).buffer(max(r, half*1.25 if pen > PEN and r > PEN/2 and not inner else half), 64))
             continue
-        if op == "C" and not inner and not solid and pen > PEN and pts[1][0] <= 2.75:  # a small ring grows, or its hole closes
+        if op == "C" and not inner and not solid and pen > PEN and pts[1][0] <= 4.25:  # a small ring grows, or its hole closes
             pts = [pts[0], (pts[1][0]+(pen-PEN)/2, 0)]
         if inner and op not in "BCVHMP":  # a line draws in as it gets thicker, a mass keeps its size
             pts = shrunk(op, pts, half-PEN/2)
@@ -270,11 +270,6 @@ def drawn(drawing, solid=False, pen=PEN):
             strokes.append(line+line[:1] if ring else line)
         elif op in "EY":
             line = arcs(op, pts, half, False)
-            if op == "Y" and side:
-                line = [line[0], *((x, y+half-PEN/2) for x, y in line[1:-1]), line[-1]]
-            if any(turns) and turns[part]:
-                (a, b), c, d = pivots[part], math.cos(turns[part]), math.sin(turns[part])
-                line = [(a+(x-a)*c-(y-b)*d, b+(x-a)*d+(y-b)*c) for x, y in line]
             strokes += fitted([line], side, pen, True) if op == "E" and side else [line]
         elif op in "IO":  # a mark with a second place for the bolder pens
             way = 0 if solid else heavier(pen)
@@ -351,23 +346,22 @@ def struck(op, pts, side, pen, solid, body, strokes, plates):
 if __name__ == "__main__":
     import argparse
 
-    import cv2 as cv
     import numpy as np
 
     import gen_invar_icons as gen
     from icon_proof import picture
+    from icon_sheet import cells
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("render")
     parser.add_argument("pen", nargs="?", type=float, default=PEN)
     parser.add_argument("--filled", action="store_true")
     parser.add_argument("--least", type=float, default=.06, help="share of the ink that may differ")
     args = parser.parse_args()
-    image, off = cv.imread(args.render, 0).astype(float), []
-    assert image.shape[1] == 4000, "a native overview at 24 pt is 4000 pixels wide"
-    for i, (name, drawing) in enumerate(gen.masters().items()):
-        x, y = 80+i % 20*192+48, 80+i//20*192+48
+    sheet, off = cells(args.render).astype(float), []
+    assert sheet.shape[1] == 192, "a native overview at 24 pt has 4 pixels to a point"
+    for (name, drawing), cell in zip(gen.masters().items(), sheet):
         ours = (255-picture(drawn(drawing, args.filled, args.pen), 96).astype(float))/235
-        theirs = (255-image[y:y+96, x:x+96])/(255-22)
+        theirs = (255-cell[48:144, 48:144])/(255-22)
         gap = np.abs(ours-theirs)
         gap[gap < .25] = 0
         off.append((gap.sum()/max(ours.sum(), 1), name))

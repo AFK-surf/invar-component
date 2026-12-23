@@ -3,7 +3,8 @@ from math import acos, degrees, radians, sin, sqrt, tan
 
 from icon_cut import AIR, apart, bar, box, cut, disc, ease, pen, plates, rails, ribbon, round_, shell, solid, turn
 from icon_geom import arrowhead, chain, circle_arc, fillet_chain, line, polar, spin
-from icon_parts import bead, behind, bend, cloud, curve, gust, lean, leaned, moored, ring_, wave, wisp
+from icon_parts import bead, behind, bend, cloud, curve, gust, lean, leaned, moored, wisp
+from icon_shards.shard_e_world import swell
 
 
 def canoe(end, sheer, low, bilge):
@@ -59,11 +60,11 @@ def draw(add):
 
 def weather(add):
     # The wind carries the dust along: each grain comes from the place of the one before it, or the old and the new are one lump on
-    # the way.
-    # The gust stays, or nothing is there halfway. The grains stand in step, one row before the other: strewn about, they were dirt.
-    dust = (2.5, 4), (6.5, 4), (4.5, 11.5), (8.5, 11.5), (12.5, 11.5)
-    add('air-quality', 'square', ('U', 0, 0, gust(1.75, 7.75, 11.5, 2.75, True)), *[bead(x, y, 1, i) for i, (x, y) in enumerate(dust, 1)],
-        pivots=[(8, 8), *[(x-4, y) for x, y in dust]])
+    # the way. The gust stays, or nothing is there halfway. The grains stand in one row: strewn about, they were dirt, and above the
+    # line the end of the gust was one more of them.
+    dust = (3.5, 12.5), (8, 12.5), (12.5, 12.5)
+    add('air-quality', 'square', ('U', 0, 0, gust(1.75, 8.25, 11.25, 3, True)), *[bead(x, y, 1.25, i) for i, (x, y) in enumerate(dust, 1)],
+        pivots=[(8, 8), *[(x-4.5, y) for x, y in dust]])
 
     # Half of the sun looks out, as in `cloud-sun`. Less of it is a leaf in the solid.
     low, sun = cloud((3.25, 8.75, 2.25), (6.25, 7.5, 3), (9.5, 8.75, 2.25)), disc(9.75, 5.25, 3)
@@ -72,21 +73,25 @@ def weather(add):
     add('cloud-sun-rain', 'square', *shell(0, low), *rails(0, moored(sun, low)), *glow, *fall, pivots=[(6.5, 8), (6.3, 10.5), (9.8, 10.5)],
         solid=(*plates(0, low), *plates(0, *behind(sun, low)), *glow, *fall))
 
-    # The whole sun, for half of it would be sunrise. The banks drift past each other: one under the other they were a horizon.
+    # The sun goes down behind the first bank. The banks drift past each other: one under the other they were a horizon. The rays are
+    # `U` lines: an `L` moves its far end as the pen changes, and they turned.
     banks = pen((1.75, 11.25), (11.5, 11.25), part=1), pen((4.5, 14.25), (14.25, 14.25), part=2)
-    beams = [pen(polar(8, 6.5, 4.75, a), polar(8, 6.5, 5.25, a)) for a in (-150, -90, -30)]
-    add('haze', 'square', ring_(8, 6.5, 3), *beams, *banks, solid=(bead(8, 6.5, 3), *beams, *banks))
+    beams = [curve(0, line(polar(8, 7.75, 5.5, a), polar(8, 7.75, 6.25, a))) for a in (-150, -90, -30)]
+    add('haze', 'square', curve(0, circle_arc(8, 7.75, 3, 175, 365)), *beams, *banks,
+        solid=(*plates(0, ease(cut(disc(8, 7.75, 3.75), box(0, 8.75, 16, 16, 0)))), *beams, *banks))
 
     # The plate it rises from parts it from `waves` on its side. The wisps are slow, so that they keep a line and more of air where they lean.
-    add('heat', 'square', pen((1.75, 14.25), (14.25, 14.25)), *[wisp(x, 6.07, i, 3, 46) for i, x in enumerate((3.5, 8, 12.5), 1)],
+    add('heat', 'square', pen((1.75, 14.25), (14.25, 14.25)), *[wisp(x, 6.07, i, 3.5, 38.5) for i, x in enumerate((3.5, 8, 12.5), 1)],
         pivots=[(8, 8), *[(x, 14.25) for x in (3.5, 8, 12.5)]])
 
     # The arms leave the ring on its tangent and trail behind as it turns against the clock, as in the northern half of the world.
-    arm = spin(circle_arc(11, 8, 6.25, 180, 290), 10)
+    # The ring is a line like them: a closed body keeps its outer edge and not its middle, and the arms came through its wall.
+    eye = curve(0, circle_arc(8, 8, 3, 190, 550))
+    arm = spin(circle_arc(11.75, 8, 6.75, 180, 278), 14)
     arms = [('U', 0, 0, arm), ('U', 0, 0, [(16-x, 16-y) for x, y in arm])]
-    add('hurricane', 'square', ring_(8, 8, 4), *arms, pivots=[(8, 8)], solid=(*plates(0, cut(disc(8, 8, 4), disc(8, 8, 1.5))), *arms))
+    add('hurricane', 'square', eye, *arms, pivots=[(8, 8)], solid=(eye, *plates(0, cut(disc(8, 8, 3), disc(8, 8, 1.5))), *arms))
 
-    # The waves are a little flatter than those of `waves` and lie closer, so that the arrow has its full head.
-    for name, way, tail, head in (('tide-high', -90, 6.75, 1.75), ('tide-low', 90, 1.75, 6.75)):
+    # The water of `waves`, a little closer. Its trough lies under the arrow.
+    for name, way, tail, head in (('tide-high', -90, 7, 1.75), ('tide-low', 90, 1.75, 7)):
         sign = pen((8, tail), polar(8, head, -.9, way)), pen(*arrowhead((8, head), way))
-        add(name, 'square', *[('U', 0, 0, wave(y, rise=1.5)) for y in (9.25, 12.75)], *sign, pivots=[(8, 8)])
+        add(name, 'square', *[('U', 0, 0, swell(y)) for y in (9, 12.75)], *sign, pivots=[(8, 8)])

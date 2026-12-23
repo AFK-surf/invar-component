@@ -3,7 +3,7 @@
 
     python3 scripts/icon_space.py [names] [--shard shard_e_world] [--only nub,tip]
 
-Six things a drawing can get wrong without breaking any rule of the strict check:
+Seven things a drawing can get wrong without breaking any rule of the strict check:
 
     nub    a line runs through a wall and its round end looks out on the other side
     tip    two edges meet at a sharp angle and pinch the white between them
@@ -11,6 +11,8 @@ Six things a drawing can get wrong without breaking any rule of the strict check
     seat   one mark, or one group, that does not stand in the middle of its white
     row    marks in a row that stand nearer to the wall than to each other, or the reverse
     wall   a long straight edge between two rows of pixels: at 16 pt on a 2x screen a pixel is half a unit
+    step   an edge that is one straight line with the usual pen and breaks in two with another: a closed body keeps its
+           outer edge, an open line its middle, and a plate gives way, so what lies flush there may not stay so
 
 Each line gives the place in units of 16 and how large the fault is. A finding is a
 question: a phone's home bar belongs at the bottom, a car's lamps at the corners, and
@@ -36,7 +38,9 @@ LONG = 1.25
 SEAT = .4    # off the middle by more than this and the eye sees it
 ROW = .55, 1.8  # space between marks against the space to the wall
 LEVEL = 4       # a straight edge this long is a wall
-KINDS = "nub", "tip", "slit", "seat", "row", "wall"
+STEP = .06, .5  # two edges further apart are a shoulder, and meant; so is one that the usual pen has, up to twice as far
+PENS = 1, 1.22, 1.75, 2
+KINDS = "nub", "tip", "slit", "seat", "row", "wall", "step"
 
 
 def pieces(area):
@@ -157,6 +161,31 @@ def walls(drawing, solid=False):
     return sorted(found)
 
 
+def breaks(area, most=STEP[1]):
+    """Where two straight edges, one after the other and level with each other, are not one line."""
+    found = []
+    for piece in pieces(area):
+        for ring in (piece.exterior, *piece.interiors):
+            edges = []
+            for a, b in zip(ring.coords, ring.coords[1:]):
+                way = math.atan2(b[1]-a[1], b[0]-a[0])
+                if edges and abs(math.remainder(way-edges[-1][2], math.tau)) < .004:
+                    a = edges.pop()[0]
+                    way = math.atan2(b[1]-a[1], b[0]-a[0])
+                edges.append((a, b, way))
+            edges = [e for e in edges if math.dist(e[0], e[1]) >= 1]
+            for (_, a, way), (b, _, other) in zip(edges, edges[1:]+edges[:1]):
+                off = abs((b[1]-a[1])*math.cos(way)-(b[0]-a[0])*math.sin(way))
+                if abs(math.remainder(way-other, math.tau)) < .05 and math.dist(a, b) < 1.6 and STEP[0] < off < most:
+                    found.append((a, round(off, 2)))
+    return found
+
+
+def steps(drawing, solid=False):
+    usual = [at for at, _ in breaks(drawn(drawing, solid), 2*STEP[1])]
+    return [(pen, off, at) for pen in PENS for at, off in breaks(drawn(drawing, solid, pen)) if all(math.dist(at, p) > 1 for p in usual)]
+
+
 def report(drawing, only=KINDS):
     out = []
     for face, solid in (("outline", False), ("solid", True)):
@@ -173,6 +202,8 @@ def report(drawing, only=KINDS):
             out += [f"{face} row: {a} between marks, {b} to the wall, {way}" for a, b, way in rows(area)]
         if "wall" in only and (drawing["solid"] or not solid):
             out += [f"{face} wall: {way} at {at}, off the half unit" for way, at in walls(drawing, solid)]
+        if "step" in only:
+            out += [f"{face} step: {off} at {x:.1f},{y:.1f} with a pen of {pen}" for pen, off, (x, y) in steps(drawing, solid)]
     return out
 
 

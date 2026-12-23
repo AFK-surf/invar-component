@@ -1,8 +1,8 @@
 """Newer devices, keys, and what helps the body."""
-from icon_bodies import CORNER, cross, dot, LAPTOP, loupe, MONITOR, open_frame, padlock, play_mark, seat, sparkle
-from icon_cut import bar, box, common, cut, disc, ease, grow, inked, join, mirror, PEN, pen, plates, poly, rails, round_, shell, shift, turn
+from icon_bodies import CORNER, LAPTOP, MONITOR, cross, dot, loupe, minus, open_frame, padlock, play_mark, plus, seat, sparkle
+from icon_cut import PEN, bar, box, common, cut, disc, ease, grow, inked, join, mirror, pen, plates, poly, rails, round_, shell, shift, turn
 from icon_geom import belt, chain, circle_arc, circle_circle_intersect, fillet_chain, line, polar, stadium
-from icon_parts import bead, behind, bend, CORNER_MARKS, engraved, lean, leaned, moored, yielding
+from icon_parts import CORNER_MARKS, bead, behind, bend, lean, leaned, moored, steady, yielding
 
 SHEET = [(1, 1.5), (15, 1.5), (15, 14.5), (1, 14.5)]   # the frame of `image`
 
@@ -49,7 +49,7 @@ def screens(add):
     LAPTOP.holds(add, 'laptop-clean', *[pen(*run, part=1) for run in ([(5.5, 7.25), (8.25, 4.5)], [(9, 8), (10.5, 6.5)])])
     # As far from each other as from the walls.
     tiles = [box(x, 9.75, x+2, 11.75, .5) for x in (3.75, 7, 10.25)]
-    add('dock', 'square', ('B', 0, 12, SHEET), *plates(0, *tiles), solid=plates(0, cut(poly(SHEET, 3.25), *tiles)))
+    add('dock', 'square', ('B', 0, 12, SHEET), *steady(0, *tiles), solid=plates(0, cut(poly(SHEET, 3.25), *tiles)))
     # What is opened stands under the point where the pointer is, so the menu gives way to it at that corner.
     pointer = poly([(1, 1), (7.75, 3.5), (4.875, 4.875), (3.5, 7.75)], [.75, .5, .5, .5])
     menu, rows = box(5, 5, 15, 15, 2.25), [bar((7.5, y), (12.5, y)) for y in (8.5, 11.5)]
@@ -85,10 +85,12 @@ def finders(add):
 
 
 def controls(add):
-    # Two keys. In a frame there is no room for both marks and the line between them, and free of one they are a sum.
+    # What stands on its two keys, and the line between them, as in `before-after` and as high as the keys. In a frame there is no room for all
+    # three, and without the line the marks are a sum, or `car-battery`. The solid is the two keys.
     key, less = box(1, 3.5, 7.5, 12.5, [3, .5, .5, 3]), box(2, 7.25, 6.5, 8.75, .75)
     more = ease(join(mirror(less), box(11, 5.75, 12.5, 10.25, .75)), .25)
-    add('stepper', 'square', *plates(0, cut(key, less)), *plates(1, cut(mirror(key), more)), pivots=[(8, 8), (11.75, 8)])
+    add('stepper', 'square', pen((8, 4.25), (8, 11.75)), *minus(3.5, 8, 1.75, 0), *plus(12.5, 8, 1.75), pivots=[(8, 8), (12.5, 8)],
+        solid=(*plates(0, cut(key, less)), *plates(1, cut(mirror(key), more))))
     # The scale is a line, as that of `gauge` is: with dots round it the knob was `brightness-low`. The knob is a mass, and its mark is cut out
     # of it as wide as the pen, for the usual cut is lost between so much ink.
     knob = cut(disc(8, 8, 4), inked(bar(polar(8, 8, .25, -45), polar(8, 8, 3, -45))))
@@ -96,8 +98,8 @@ def controls(add):
 
 
 def keys(y):
-    """The keys of `keyboard-hide` in its case, whose top is at `y`: four and the long one."""
-    return *[bead(x, y+3.25) for x in (4.25, 6.75, 9.25, 11.75)], ('G', 0, 0, [(5.25, y+5.75), (10.75, y+5.75)])
+    """The keys of `keyboard` in its case, whose top is at `y`: four and the long one, and none grows with the pen."""
+    return *[('O', 0, 0, [(x, y+3.25), (.75, 0)]*2) for x in (4.25, 6.75, 9.25, 11.75)], ('I', 0, PEN, [(5.25, y+5.75), (10.75, y+5.75)]*3)
 
 
 def caret(y):
@@ -130,20 +132,22 @@ def ward(add):
     case, button = mirrored([(11, -1.5), (11, 9), (9, 11.5), (9, 17.5)], [3, 1.5, 1.5, 1]), disc(8, 1.5, 1)
     whole, shut = [lean(cut(case, button, box(8-w, 3.75, 8+w, foot, .5))) for w, foot in ((1.5, 8.75), (1.25, 8.5))]
     add('clinical-thermometer', 'square', *plates(0, whole), solid=plates(0, shut))
-    # Upright, or the two are a pair of drumsticks. They are filled to two heights: two that are alike are a pause. The solid is that of
+    # Upright, or the two are a pair of drumsticks. One is empty and one is filled: two that are alike are a pause. A little in the first was
+    # only a thick floor. Each is one line that hangs from its lip, for a wall under the lip was a second one. The solid is that of
     # `test-tube`, its light as long as the glass is empty. Parted at the level, as `blood-bag` is, they were two lipsticks.
-    vials, lips = [box(x, 1.75, x+5.5, 15, [.25, .25, 2.75, 2.75]) for x in (1.25, 9.25)], [pen((x, 1.75), (x+4.5, 1.75)) for x in (1.75, 9.75)]
-    tops = 11.75, 9
-    fluid = [box(x, y, x+5, 14.75, [.25, .25, 2.5, 2.5]) for x, y in zip((1.5, 9.5), tops)]
-    full = [cut(box(x, 1.25, x+5.5, 15, [.25, .25, 2.75, 2.75]), box(x+2, 4.25, x+3.5, y+.5, .75)) for x, y in zip((1.25, 9.25), tops)]
-    add('test-tubes', 'square', *[run for v in vials for run in shell(0, v)], *lips, *plates(0, *fluid), solid=(*plates(0, *full), *lips))
+    vials = [bend([(x, 2), (x, 14.25), (x+4, 14.25), (x+4, 2)], [0, 2, 2, 0]) for x in (2.25, 9.75)]
+    lips = [pen((x, 1.75), (x+5, 1.75)) for x in (1.75, 9.25)]
+    full = [cut(box(x, 1.25, x+5.5, 15, [.25, .25, 2.75, 2.75]), box(x+2, 4.25, x+3.5, y, .75)) for x, y in ((1.5, 12.5), (9, 9.25))]
+    add('test-tubes', 'square', *vials, *lips, *plates(0, box(9.75, 9.75, 13.75, 14.25, [.25, .25, 2, 2])), solid=(*plates(0, *full), *lips))
 
 
 def senses(add):
-    # The ear of `hearing-aid`, half a unit narrower, and beside it the tone it is tested with.
-    add('hearing', 'square', ('T', 0, 0, belt((1.75, 6.25, 0), (5.25, 6, 3.5), (5.25, 11.5, 2.25), (2.5, 12.25, 0), closed=False)),
-        ('U', 0, 0, circle_arc(5.25, 6.5, 1.25, 180, 360)), *[pen((x, 8-h), (x, 8+h), part=i) for i, x, h in ((1, 11.5, 2), (2, 14.25, 4.25))],
-        pivots=[(8, 8), (11.5, 8), (14.25, 8)])
+    # The ear of `hearing-aid`, half a unit narrower, and the tone it is tested with, on the side where it is open: behind it the two bars were a
+    # wall. There is no room for the whole fold of `ear`: half a ring in the middle of the rim was a lid under it at 12 px. So it is a hook, and
+    # it hangs lower than the rim's own middle.
+    add('hearing', 'square', ('T', 0, 0, belt((7.25, 6.25, 0), (10.75, 6, 3.5), (10.75, 11.5, 2.25), (8, 12.25, 0), closed=False)),
+        ('U', 0, 0, circle_arc(10.75, 7.5, 1.5, 180, 300)), *[pen((x, 8-h), (x, 8+h), part=i) for i, x, h in ((1, 1.75, 3), (2, 4.5, 1.25))],
+        pivots=[(8, 8), (1.75, 8), (4.5, 8)])
     # The voice of `message-voice`, on the screen of `monitor-check`. Not `holds`: each bar has a middle of its own.
     x, y = MONITOR.middle
     said = [('G', i, 0, [(x+d, y-h), (x+d, y+h)]) for i, d, h in ((1, -3, .75), (2, 0, 2), (3, 3, 1.25))]
@@ -162,17 +166,19 @@ def safe(add):
                   circle_arc(9.25, 11.25, 4, 270, 360), line((13.25, 11.25), (13.25, 14.25)))
     add('seatbelt', 'upright', head, ('F', 0, 0, build), pen((4.5, 8.25), (10.25, 14.25), part=1), pivots=[(8, 8), (4.5, 8.25)],
         solid=(head, ('F', 0, 0, build), ('G', 1, 0, [(2.75, 6.42), (12.5, 16.6)])))
-    # A child is a large head over short legs, and its lock stands on the same ground. `user-lock` is the grown one behind its lock.
-    kid = (bead(4.5, 4, 2.5), bend([(1.75, 9.75), (3.25, 8.25), (5.75, 8.25), (7.25, 9.75)], [0, .75, .75, 0]), pen((4.5, 8.25), (4.5, 11.25)),
-           bend([(2.75, 14.25), (3, 11.25), (6, 11.25), (6.25, 14.25)], [0, 1.25, 1.25, 0]))
+    # A child is a large head over a body no higher than that, and its lock stands on the same ground. `user-lock` is the grown one behind its
+    # lock. The arms are held out: hanging, they ran into the legs at 12 px, and higher up it was someone who cheers.
+    kid = (bead(4.5, 4.75, 2.75), bend([(1.75, 9.5), (4.5, 10), (7.25, 9.5)], [0, 4, 0]), pen((4.5, 10), (4.5, 12)),
+           bend([(2.75, 14.25), (4.5, 12), (6.25, 14.25)], [0, .5, 0]))
     add('child-lock', 'square', *kid, *padlock(12, 11), pivots=[(8, 8), (12, 11)])
 
 
 def day(add):
-    # A case with a grip, as `first-aid` is, and whose it is on its side. A grille of three bars in it is a suitcase.
-    case, grip = box(1, 4, 15, 15, 2.5), bend([(5.25, 4.5), (5.25, 1.75), (10.75, 1.75), (10.75, 4.5)], [0, 1, 1, 0])
-    paw = round_((8, 10.5, 1), (9, 11.5, 1.25), (7, 11.5, 1.25)), *[disc(x, y, 1) for x, y in ((5, 8.75), (8, 7.25), (11, 8.75))]
-    add('pet-carrier', 'square', *shell(0, case), grip, *plates(0, *paw), pivots=[(8, 1.75)], solid=(*plates(0, cut(case, *paw)), grip))
+    # A case with a grip and a round back, or it is `first-aid`, and in it the head of `cat`. One shape: a paw was five specks, or a face with
+    # two eyes and a mouth. A grille of three bars is a suitcase. The ears are longer than those of `cat`: shorter, the head was a pocket.
+    case, grip = box(1, 4, 15, 15, [4.5, 4.5, 2.5, 2.5]), bend([(5.25, 4.5), (5.25, 1.75), (10.75, 1.75), (10.75, 4.5)], [0, 1, 1, 0])
+    head = poly([(4.5, 6.5), (7, 8.75), (9, 8.75), (11.5, 6.5), (11.5, 12.5), (4.5, 12.5)], [.5, .5, .5, .5, 2.75, 2.75])
+    add('pet-carrier', 'square', *shell(0, case), grip, *plates(0, head), pivots=[(8, 1.75)], solid=(*plates(0, cut(case, head)), grip))
     # The bowl is widest at its handle and narrower at the lip. The other way round, running out into the handle, it was a drumstick.
     bowl = lean(egg(.25, 2.25, 5.5, 3, 14))
     add('spoon', 'square', *shell(0, bowl), leaned(0, (8, 7.75), (8, 16.75)), solid=(*plates(0, bowl), leaned(0, (8, 7.5), (8, 16.75))))
@@ -195,9 +201,9 @@ def draw_keys(add):
     # line as the long one, or the two rails part by a hair under a heavy pen.
     add('alt', 'square', bend([(1.75, 12.5), (5.25, 12.5), (10.75, 3.5), (14.25, 3.5)], [0, 1.5, 1.5, 0]),
         bend([(10.75, 12.5), (14.25, 12.5)], [0, 0]), seated=False)
-    # Above the middle, as on the cap, which also tells it from `chevron-up`. As high as the rail of `option` it fell out of a round button.
-    # A disc with a hinge is not brought to its frame, so it stays where it is.
-    add('control', 'disc', caret(4.5), pivots=[(8, 7)], seated=False)
+    # Half a unit above the middle, as on the cap, which also tells it from `chevron-up`. Any higher and it floats beside a word and falls out of
+    # a round button. A disc with a hinge is not brought to its frame, so it stays where it is.
+    add('control', 'disc', caret(5), pivots=[(8, 7.5)], seated=False)
     add('projective', 'disc', pen((2.75, 3.75), (13.25, 3.75)), caret(7), pivots=[(8, 8)], seated=False)
     # `delete-left` in a mirror.
     add('delete-right', 'tray', ('B', 0, 8, [(1, 2), (10, 2), (15, 8), (10, 14), (1, 14)]),
@@ -218,24 +224,25 @@ def draw_keys(add):
     high, mark = [(1, 1), (15, 1), (15, 10), (1, 10)], cross(*CORNER)
     plate = ease(cut(poly(high, 2.25), grow(seat(mark))), .5)
     add('keyboard-off', 'square', *open_frame(high, 9, seat(mark)), *keys(1), *mark, pivots=[(8, 8), CORNER],
-        solid=(*plates(0, *engraved(plate, *keys(1), w=PEN)), *mark), seated=False)
+        solid=(*plates(0, cut(plate, *[disc(x, 4.25, .75) for x in (4.25, 6.75, 9.25, 11.75)], bar((4.5, 6.75), (11.5, 6.75), PEN))), *mark), seated=False)
 
-    # The keys keep to one side of the case, and what pushes them there has the rest, a whole unit from the walls like the keys. Two keys and
-    # a bar were a face, and a smaller case with the arrow outside it a video camera.
+    # The keys keep to one side of the case, and what pushes them there stands in the row of the long one, where a keyboard has its arrows. In
+    # the middle of the side it left the keys no white. Two rows of two were a die, two keys and a bar a face, and a smaller case with the arrow
+    # outside it was a video camera.
     case = 'B', 0, 10, [(1, 3), (15, 3), (15, 13), (1, 13)]
     for name, at in (('keyboard-left', lambda x: x), ('keyboard-right', lambda x: 16-x)):
-        push = play_mark(3.5, 8, 2.75, 5)
-        add(name, 'strip', case, *[bead(at(x), 6.5) for x in (4.25, 6.5, 8.75)], ('G', 0, 0, [(at(5), 9.75), (at(8), 9.75)]),
+        push = play_mark(3.5, 9, 3, 3.5)
+        add(name, 'strip', case, *[bead(at(x), 6.25) for x in (4.25, 6.75, 9.25)], ('G', 0, 0, [(at(4.25), 9.25), (at(6.75), 9.25)]),
             *plates(0, mirror(push) if name == 'keyboard-left' else push), pivots=[(8, 8)], seated=False)
 
-    # Known by its two long keys: the nought lies, and the enter key stands.
-    a, b, c = 4.75, 8, 11.25
+    # Known by its two long keys: the nought lies, and the enter key stands. The white between the keys is the white round them.
+    a, b, c = 5, 8, 11
     add('number-pad', 'square', *shell(0, box(1.5, 1.5, 14.5, 14.5, 3)), *[bead(x, y) for y in (a, b) for x in (a, b)],
         ('G', 0, 0, [(a, c), (b, c)]), ('G', 0, 0, [(c, a), (c, c)]))
-    # What is printed on the caps, and not the caps: four plain tiles in this order are a piece of `tetromino`. Two flat sides that face each
-    # other need more air than a side and a corner, or the middle closes at 12 px.
+    # What is printed on the caps, and not the caps: four plain tiles in this order are a piece of `tetromino`. Two units between any two of
+    # them: with less, the upper and the lower one are a diamond at 12 px.
     sign = play_mark(6.25, 8, 3.5, 4.5)
-    spots = (-90, 8, 5.75), (180, 2.75, 10.75), (90, 8, 10.75), (0, 13.25, 10.75)
+    spots = (-90, 8, 5.25), (180, 2.5, 10.75), (90, 8, 10.75), (0, 13.5, 10.75)
     add('arrow-keys', 'square', *plates(0, *[shift(turn(sign, way), x-8, y-8) for way, x, y in spots]))
 
 

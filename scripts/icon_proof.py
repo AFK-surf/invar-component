@@ -36,6 +36,7 @@ import gen_invar_icons as gen
 import icon_place
 import icon_quality as quality
 from icon_draw import drawn as ink
+from icon_sheet import cells
 
 HOLE = 1.2       # the least disc an enclosed white must take, in units of 16
 PIXEL = 16/12    # one pixel at 12 px: two or more whites under it and the drawing is a grey patch
@@ -134,19 +135,17 @@ def sheet(art, columns=8):
 def blind(render, folder, names, columns=10, rows=6, seed=1):
     """Numbered sheets of a native overview, shuffled, with the names kept apart."""
     order = list(gen.masters())
-    image = cv.imread(str(render))
-    pitch = image.shape[1]*48//1000
+    icons = dict(zip(order, cells(render)))
+    side = len(icons[order[0]])
     names = list(names or order)
     random.Random(seed).shuffle(names)
     folder.mkdir(parents=True, exist_ok=True)
     (folder/"key.json").write_text(json.dumps(names))
-    margin, near = image.shape[1]*20//1000, pitch*5//24
+    near, far = side*5//24, side*19//24
     for s in range(0, len(names), columns*rows):
         page = np.full((rows*170, columns*180, 3), 255, np.uint8)
         for j, name in enumerate(names[s:s+columns*rows]):
-            i = order.index(name)
-            x0, y0 = margin+i % 20*pitch+near, margin+i//20*pitch+near
-            tile = image[y0:y0+pitch*7//12, x0:x0+pitch*7//12]
+            tile = cv.cvtColor(icons[name][near:far, near:far], cv.COLOR_GRAY2BGR)
             x, y = j % columns*180, j//columns*170
             page[y+24:y+156, x+4:x+136] = cv.resize(tile, (132, 132), interpolation=cv.INTER_AREA)
             page[y+76:y+104, x+144:x+172] = cv.resize(tile, (28, 28), interpolation=cv.INTER_AREA)

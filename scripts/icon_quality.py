@@ -144,7 +144,8 @@ def continuity(name, rails):
 
 
 # Only meridians and perspective faces may be axis-aligned ellipses.
-ELLIPSES = {"database", "globe", "cylinder", "cone", "oval"}
+ELLIPSES = {"database", "globe", "cylinder", "cone", "oval", "torus", "rotate-360",
+            *("database-"+mark for mark in ("plus", "check", "up", "down", "search", "lock", "zap", "sparkle"))}
 
 
 def _sub(p, q):
@@ -270,22 +271,17 @@ MARKS = 6           # separate marks a reader can still count as one object
 DOT = .75           # smallest solid dot, in the 16-unit em
 CORNER = .30        # least softness: corner reach as a part of a frame's short edge
 # Objects that are a set of equal things, or a letter form built from strokes.
-MANY = {"keyboard-light-low": "keys and dots", "keyboard-light-high": "keys and rays", "keyboard-off": "keys and cross", "number-pad": "keys",
-        "double-decker-bus": "decks", "bacteria": "hairs", "baseball": "stitches", "soccer": "seams", "volleyball": "seams", "loader": "spokes", "helicopter": "rotor, tail and skid", "corn": "kernels", "laurel": "leaves", "comb": "teeth", "blinds": "slats", "octopus": "arms", "bee": "wings and feelers", "crab": "limbs", "fire-hydrant": "caps", "status-waiting": "dashes", "status-stalled": "dashes",
-        "backlog": "dashes", "sun": "rays", "bug": "legs", "cpu": "pins",
-        "grip-vertical": "grip", "move": "four heads", "keyboard": "keys",
-        "workspace": "windows", "smile-plus": "face", "airdrop": "waves",
-        "target": "ticks", "doc-list-ordered": "numerals", "languages": "glyphs",
-        "network": "nodes", "list": "bullets", "team": "people", "git-pull-request": "nodes",
-        "git-pr": "nodes", "branch-plus": "nodes", "library": "books", "forklift": "mast and fork", "watch": "straps and hands", "command": "loops",
-        "qr-code": "modules", "snowflake": "branches",
-        "bike": "frame", "scale": "pans", "face-id": "face", "dice": "pips", "party": "confetti",
-        "bank": "columns", "lifebuoy": "bands", "cloud-sun": "rays", "dog": "face",
-        "donut": "sprinkles", "masked": "face", "bus": "mirrors", "taxi": "sign", "bandage": "holes", "calculator": "keys", "bricks": "bricks",
-        "grapes": "berries", "virus": "spikes", "ferris-wheel": "spokes",
-        "bounding-box": "handles", "abacus": "beads", "ladybug": "spots", "spider": "legs",
-        "square-dashed": "dashes", "dial-pad": "keys", "apps": "tiles", "brightness-low": "dots", "view-in-ar": "faces and corners",
-        "keyboard-hide": "keys", "git-pull-request-closed": "nodes", "scan-barcode": "bars"}
+MANY = {
+    "keyboard-light-low": "keys and dots", "keyboard-light-high": "keys and rays", "keyboard-off": "keys and cross", "number-pad": "keys",
+    "double-decker-bus": "decks", "baseball": "stitches", "soccer": "seams", "laurel": "leaves", "crab": "limbs",
+    "fire-hydrant": "caps", "status-waiting": "dashes", "status-stalled": "dashes", "backlog": "dashes", "sun": "rays", "bug": "legs",
+    "cpu": "pins", "branch-plus": "nodes", "forklift": "mast and fork", "command": "loops", "face-id": "face", "taxi": "sign",
+    "grapes": "berries", "virus": "spikes", "ferris-wheel": "spokes", "bounding-box": "handles", "abacus": "beads", "ladybug": "spots",
+    "spider": "legs", "square-dashed": "dashes", "dial-pad": "keys", "apps": "tiles", "brightness-low": "dots",
+    "view-in-ar": "faces and corners", "keyboard-hide": "keys", "git-pull-request-closed": "nodes", "git-pull-request-plus": "nodes",
+    "scan-barcode": "bars", "calendar-days": "days", "cpu-sparkle": "pins", "bug-off": "legs", "brain-circuit": "leads",
+    "neural-network": "nodes", "voice-id": "corners and bars",
+}
 
 
 def frame_radius(points, side, ratio=.25):
@@ -320,12 +316,8 @@ def craft(name, drawing):
 # and a round leaves its neighbour on a tangent. These corners are drawn on purpose.
 RUNG = .25
 CORNERS = {
-    "home": "door sill", "save": "slot sill", "trash": "handle on its lid", "clipboard": "clip seat", "medical-record": "clip seat",
-    "status-alert": "crossing bars", "calendar": "header edge", "credit-card": "stripe",
-    "chart-pie": "centre of the disc", "braces": "point",
-    "doc-quote": "point", "doc-list-ordered": "foot of the numeral", "circle-user": "shoulders on the rim", "square-user": "shoulders on the rim",
-    "tent": "open door", "pill": "two halves", "backpack": "pocket on the floor", "calendar-plus": "header edge",
-    "calendar-check": "header edge", "gift": "knot of the ribbon", "calendar-minus": "header edge",
+    "home": "door sill", "trash": "handle on its lid", "medical-record": "clip seat", "status-alert": "crossing bars",
+    "calendar": "header edge", "chart-pie": "centre of the disc", "circle-user": "shoulders on the rim", "square-user": "shoulders on the rim",
 }
 
 
@@ -443,7 +435,8 @@ def hull(cloud):
 
 
 # Solids that are signs: as large as the chevron they stand for.
-SMALL = {"caret-down", "caret-right", "doc-quote", "quote-open"}    # a caret, and marks of print: as large as beside a word
+# A caret and marks of print are as large as beside a word, and the square that stops a player as heavy as the triangle that starts it.
+SMALL = {"caret-down", "caret-right", "doc-quote", "quote-open", "stop"}
 
 
 def stature(name, drawing):
@@ -469,8 +462,10 @@ def stature(name, drawing):
 
 
 # Outlines that hold a large solid because the solid is what they say.
-SOLID = {"stop": "a filled key", "status-alert": "a lit lamp", "pill": "the full half", "eclipse": "the shadow", "sunglasses": "dark glass",
-         "status-online": "a lit lamp", "picture-in-picture": "the window on top", "contrast": "the dark half"}
+SOLID = {
+    "stop": "a filled key", "status-alert": "a lit lamp", "pill": "the full half", "sunglasses": "dark glass", "status-online": "a lit lamp",
+    "contrast": "the dark half",
+}
 SLAB = 2.75
 
 
@@ -1081,6 +1076,21 @@ def clash(drawing):
     return out
 
 
+def drowned(drawing):
+    """A line of ink that lies in a body of the solid from end to end: black on black. What is meant to be seen there is cut out of it."""
+    rows = drawing.get("solid") or drawing["parts"]
+    bodies = [(op,outline(op,pts) if op != "B" else list(pts)) for op,_,_,pts in rows if op in "PVCHB"]
+    out = []
+    for index,(op,_,_,pts) in enumerate(rows):
+        if op in "LSUTFA" and pts[0] != pts[-1]:
+            spine = pts if op in "LSA" else [cubic(pts[i:i+4],t/6) for i in range(0,len(pts)-1,3) for t in range(7)]
+            ink = [(a[0]+(b[0]-a[0])*k/8+dx,a[1]+(b[1]-a[1])*k/8+dy) for a,b in zip(spine,spine[1:]) for k in range(9)
+                   for dx,dy in ((0,0),(.65,0),(-.65,0),(0,.65),(0,-.65))]
+            if all(sum(within(p,loop) for kind,loop in bodies if kind == "P")%2 or any(within(p,loop) for kind,loop in bodies if kind != "P") for p in ink):
+                out.append(f"{op}{index} is black on black in the solid")
+    return out
+
+
 def specks(name, drawing):
     """Dots smaller than the end of a pen: gone at 16 px."""
     small = []
@@ -1101,5 +1111,5 @@ def faults(name, drawing):
         yield from (f"{rule.__name__}: {fault}" for fault in rule(name, drawing))
     for rule in (badges, slab, stature, specks):
         yield from (f"{rule.__name__}: {fault}" for fault in rule(name, seen))
-    for rule in (air, stand, seam, tips, weight, pokes, clash, struck, thicker, heads):
+    for rule in (air, stand, seam, tips, weight, pokes, clash, drowned, struck, thicker, heads):
         yield from (f"{rule.__name__}: {fault}" for fault in rule(seen))

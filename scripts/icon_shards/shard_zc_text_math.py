@@ -1,7 +1,7 @@
 """Lists, letters, the signs of print and of mathematics."""
 from math import asin, atan, cos, degrees, pi, radians, sqrt, tan
 from icon_bodies import bang, carved, cross, dot, minus, plus, RING
-from icon_cut import box, common, cut, ease, grow, pen, plates, poly, shell, solid, turn
+from icon_cut import box, common, cut, ease, grow, pen, plates, poly, shell, turn
 from icon_geom import (
     arrowhead, chain, circle_arc, ellipse_arc, fillet_chain, line,
     polar)
@@ -75,8 +75,8 @@ def quotes(add):
 
 def glass(add):
     # The T that stands for text in `text-box`, in the glass of `zoom-in`. A row in it is the minus of `zoom-out`, and a long glass over
-    # a row was a key.
-    add('text-magnify', 'disc', *LENS, *[('G', 2, 0, run) for *_, run in capital_t(6.75, 4.75, 9.25, 1.75)], pivots=[(7, 7), (11, 11), (6.75, 6.75)])
+    # a row was a key. The T is narrow for its height: with a wider bar the bold pen joins it to the ring.
+    add('text-magnify', 'disc', *LENS, *[('G', 2, 0, run) for *_, run in capital_t(6.75, 4.75, 9, 1.5)], pivots=[(7, 7), (11, 11), (6.75, 6.75)])
 
 
 # ---------------------------------------------------------------- letters: `foot` is the line they stand on
@@ -133,7 +133,7 @@ def signs(add):
     add('question-mark', 'square', curve(0, bow, line(bow[-1], tail[0]), tail), *dot(8, 13.25, part=0), seated=False)
     add('exclamation-mark', 'square', *bang(2.75, 10, 13.25), seated=False)
     # `doc-quote`, whose marks close, turned by half a turn.
-    add('quote-open', 'upright', *[row for i, x in enumerate(MARKS[::-1]) for row in plates(i, turn(solid(_quote(x)), 180))],
+    add('quote-open', 'upright', *[row for i, x in enumerate(MARKS[::-1]) for row in steady(i, turn(_quote(x), 180))],
         pivots=[(x, 9) for x in MARKS[::-1]], seated=False)
 
 

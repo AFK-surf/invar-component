@@ -1,10 +1,11 @@
 """People with a mark, faces, and what hands do."""
 from math import asin, degrees, sqrt
-from icon_bodies import arrow, bang, BESIDE, calendar, hours, minus, padlock, person, plus, query, small_cog
-from icon_cut import apart, box, cut, disc, ease, grow, HALO, pen, plates, poly, rails, ribbon, round_, SLASH, solid, trim
-from icon_geom import belt, chain, circle_arc, circle_circle_intersect, fillet_chain, line, spin, valley
-from icon_parts import bead, curve, dome, drop
 
+from icon_bodies import BESIDE, arrow, bang, calendar, hours, little_heart, minus, padlock, person, plus, query, small_cog
+from icon_cut import (
+    AIR, HALO, PEN, SLASH, apart, box, common, cut, disc, ease, grow, join, pen, plates, poly, rails, ribbon, round_, solid, trim)
+from icon_geom import belt, chain, circle_arc, circle_line_tangent, fillet_chain, line, spin
+from icon_parts import bead, curve, dome, drop
 
 
 def small_key(x, y, part=1):
@@ -15,9 +16,10 @@ def small_key(x, y, part=1):
 
 
 def small_card(x0, y0, x1, y1, part=1):
-    """A bank card as a mark: a plate with the slit of `credit-card`. Drawn as a frame it was a window. The slit is a quarter wider than
-    the air of the set and lies where it fills one row of pixels at 12 and at 16 px: a unit of it was grey, and the card a dark block."""
-    return plates(part, box(x0, y0, x1, y0+1.75, [1.25, 1.25, .25, .25]), box(x0, y0+3, x1, y1, [.25, .25, 1.25, 1.25]))
+    """A bank card as a mark: one plate with its stripe. The stripe ends a unit before the edge, or the card is two slabs and a burger; drawn as
+    a frame it was a window. It is a quarter wider than the air of the set and lies where it fills one row of pixels at 12 and at 16 px: a unit
+    of it was grey, and the card a dark block."""
+    return plates(part, cut(box(x0, y0, x1, y1, 1.25), box(x0+1, y0+1.75, x1-1, y0+3, .25)))
 
 
 def shoulders(x, top, r, foot):
@@ -42,13 +44,6 @@ def bust(floor):
     return [bead(*head, 1.5), ('U', 0, 0, circle_arc(8, floor+1.25, 3.25, 180+low, 360-low))], [disc(8, head[1]-.25, 1.5), dome(8, floor, 3)]
 
 
-def little_heart(x, y, r=2, side=9, tip=.75):
-    """`heart` at a little over half its size: its lobes at height y, each side one large circle that runs into the tip."""
-    left, right, foot = (x-r, y, r), (x+r, y, r), (x, y+2.5*r-tip, tip)
-    flank, _ = min((circle_circle_intersect(right[:2], side-r, foot[:2], side-tip, s) for s in (1, -1)), key=lambda p: p[0][0])
-    return solid(belt(left, (*valley(left[:2], r, right[:2], r, .5, -1), -.5), right, (*flank, side), foot, (2*x-flank[0], flank[1], side)))
-
-
 def way(points, *radii, part=0):
     """An open line of the pen, every bend a circle of its own."""
     return 'U', part, 0, fillet_chain(points, [0, *radii, 0])
@@ -59,12 +54,12 @@ def lay(parts, angle, dx=0, dy=0):
     return [(kind, part, side, [(x+dx, y+dy) for x, y in spin(run, angle)]) for kind, part, side, run in parts]
 
 
-def palm(tops, x0, step, seam, thumb, at, foot, ball, part=0, ends=None):
+def palm(tops, x0, step, seam, thumb, at, foot, ball, part=0):
     """An open hand of four lines. A finger is one stroke of the pen: with a wall on either side four of them were five walls, and grey
     at 12 px. The little finger runs on round the ball of the hand into the thumb, the other three stand free in the palm."""
     *xs, last = [x0+i*step for i in range(len(tops))]
     rim = way([thumb, (at, foot), (last, foot), (last, tops[-1])], step, ball, part=part)
-    return [rim, *[pen((x, y), (x, end), part=part) for x, y, end in zip(xs, tops, ends or [seam]*3)]]
+    return [rim, *[pen((x, y), (x, seam), part=part) for x, y in zip(xs, tops)]]
 
 
 def fingers(tops, x0, step, seam, r):
@@ -93,35 +88,48 @@ def draw_people(add):
     before(add, 'user-lock', padlock(12, 11), box(9, 7, 20, 20, .75), (12, 11))
     # Leaning, as `key` does. Upright it was a small `passkey`.
     before(add, 'user-key', small_key(12.75, 9), round_((12.75, 9, 2.5), (20, 20, 1), (7.75, 20, .75), (7.75, 14, .75)), (12.75, 9))
-    before(add, 'user-card', small_card(7.5, 9.5, 15.5, 15.25), box(7.5, 9.5, 20, 20, 1.25), (11.5, 12.25), box(7.5, 5, 20, 20, 1.25))
+    before(add, 'user-card', small_card(8, 9.5, 15.5, 15.25), box(8, 9.5, 20, 20, 1.25), (11.75, 12.25), box(8, 5, 20, 20, 1.25))
     before(add, 'user-settings', small_cog(*axle), disc(*axle, 4), axle)
     # Under the wide shoulders of `user` the strike runs along the right one for its whole length and was a swelling of it. A figure a
-    # little narrower and to the right is struck through its breast: the head is clear of the strike, and the left arm still bends in
-    # under it, so there are two shoulders to see. In the solid it is a plate in two with air on either side of the strike, and the upper
-    # one stops before it is a point.
-    x, r, low, k = 9.125, 4.5, 11.25, 1.75*sqrt(2)   # the right wall and the strike end in one point
-    build = chain(line((x-r, 14.25), (x-r, low)), circle_arc(x, low, r, 180, 360), line((x+r, low), SLASH[3][1]))
-    whole = solid(chain(shoulders(x, low-r-.75, r+.75, 15), line((x+r+.75, 15), (x-r-.75, 15)), closed=True))
-    parted = apart(ease(cut(whole, poly([(-9, -9-k), (-9, k-9), (25, 25+k), (25, 25-k)], 0), box(12, 11, 20, 14, 0)), .5))
-    add('user-off', 'square', bead(x, 2.75, 2.25), ('U', 0, 0, build), SLASH, solid=(bead(x, 2.75, 2.25), *plates(0, *parted), SLASH))
+    # little to the right is struck through its breast: the head is clear of the strike, and the left arm still bends in under it, so there
+    # are two shoulders to see. The right one ends well above the strike, which runs on alone: where the two met, they were a sail. In the
+    # solid it is a plate in two with air on either side of the strike, and the upper one stops before it is a point.
+    x, top, r, head = 9.25, 6.5, 4.5, bead(9.25, 2.75, 2)
+    beside = lambda up, down: poly([(-9, -9-up*sqrt(2)), (-9, -9+down*sqrt(2)), (25, 25+down*sqrt(2)), (25, 25-up*sqrt(2))], 0)
+    arms = shoulders(x, top, r, 14.25)
+    left, right = trim(arms, beside(60, PEN+AIR))[0], trim(arms, join(beside(0, 60), box(10, 9.75, 20, 20, 0)))[0]
+    whole = solid(chain(shoulders(x, top-.75, r+.75, 15), line((x+r+.75, 15), (x-r-.75, 15)), closed=True))
+    parted = apart(ease(cut(whole, beside(PEN/2+AIR, PEN/2+AIR), box(12, 10.75, 20, 17, 0)), .5))
+    add('user-off', 'square', head, *rails(0, [left, right]), SLASH, solid=(head, *plates(0, *parted), SLASH))
 
     # ------------------------------------------------------------ two people
-    # `team` without its third: the sign stands where that was, as high as in `user-plus`. The arm behind bends in a little less than
-    # there, or the bold pen would join it to the one in front.
-    behind = chain(line((1.5, 14.25), (1.5, 11.75)), circle_arc(3.5, 11.75, 2, 180, 220))
-    pair = bead(7, 4.5, 2), ('F', 0, 0, shoulders(7, 8.75, 2.75, 14.25)), bead(2.5, 6.75, 1.5), ('T', 0, 0, behind)
+    # `team` without its third: the sign stands where that was, as high as in `user-plus`. The one in front is a little narrower than there,
+    # so that the arm behind has room to bend in and is a shoulder. In the solid that shoulder is a plate as in `users`: a line was the letter i.
+    front, head = (bead(7, 4.5, 1.75), ('F', 0, 0, shoulders(7, 8.75, 2.5, 14.25))), bead(2.5, 6.75, 1.5)
+    arm = 'T', 0, 0, chain(line((1.5, 14.25), (1.5, 11.75)), circle_arc(3.5, 11.75, 2, 180, 222))
+    torso = lambda x, top, r, foot: solid(chain(shoulders(x, top, r, foot), line((x+r, foot), (x-r, foot)), closed=True))
+    back = apart(ease(cut(torso(3.5, 9, 2.75, 15), grow(torso(7, 8, 3.25, 18))), .75))[:1]
     for name, mark in (('users-plus', plus), ('users-minus', minus)):
-        add(name, 'square', *pair, *mark(12.75, 4.25), pivots=[(8, 8), (12.75, 4.25)])
-    # The way from one to the other, in two steps.
-    add('users-link', 'square', *[p for x in (3.5, 12.5) for p in (bead(x, 4.75, 1.5), ('F', 0, 0, shoulders(x, 8.5, 2, 13)))],
-        *[bead(x, 4.75, .75, 1) for x in (6.75, 9.25)], pivots=[(8, 8)]*2)
+        sign = mark(12.75, 4.25)
+        add(name, 'square', *front, head, arm, *sign, pivots=[(8, 8), (12.75, 4.25)], solid=(*front, head, *plates(0, *back), *sign))
+    # The two are one line: it goes over the one, down, round a bay between them and over the other. A line that stood free between the heads was
+    # a minus, and two dots there were specks. In the solid they are one body with the same bay.
+    one, two, arch, low = 3.75, 12.25, 9.25, 12
+    joined = lambda r, bay, foot: chain(
+        line((one-r, foot), (one-r, arch)), circle_arc(one, arch, r, 180, 360), line((one+r, arch), (one+r, low)), circle_arc(8, low, bay, 180, 0),
+        line((two-r, low), (two-r, arch)), circle_arc(two, arch, r, 180, 360), line((two+r, arch), (two+r, foot)))
+    body = ease(solid(chain(joined(2.75, 1.5, 15), line((two+2.75, 15), (one-2.75, 15)), closed=True)), .5)
+    heads = [bead(x, 3, 2) for x in (one, two)]
+    add('users-link', 'square', *heads, ('U', 0, 0, joined(2, 2.25, 14.25)), solid=(*heads, *plates(0, body)))
 
     # ------------------------------------------------------------ in and on something
     calendar(add, 'calendar-user', [*disc(8, 8.25, 1.25), *dome(8, 12.75, 2.25)])
-    # A pile as in `images`, with a person on its first card.
-    person_, holes = bust(13.5)
+    # A pile as in `images`, with a person on its first card. Open shoulders that ran out in the lower wall left a slit of white on it. These
+    # are low and wide, so that the head is as large as in `contacts` and all of it a unit off the wall. In the solid there is more room.
+    person_, holes = (disc(8, 8, 1.5), ease(common(disc(8, 13.75, 3.25), box(4, 4, 12, 12.5, 0)), .5)), (disc(8, 7.5, 1.5), dome(8, 13, 3))
     frame, next_ = ('B', 0, 12, [(1.5, 4), (14.5, 4), (14.5, 15), (1.5, 15)]), pen((4.5, 1.75), (11.5, 1.75), part=1)
-    add('user-stack', 'square', frame, *person_, next_, pivots=[(8, 8)]*2, solid=(*plates(0, cut(box(1.5, 4, 14.5, 15, 3), *holes)), next_))
+    add('user-stack', 'square', frame, *plates(0, *person_), next_, pivots=[(8, 8)]*2,
+        solid=(*plates(0, cut(box(1.5, 4, 14.5, 15, 3), *holes)), next_))
     # Its cord says picture. A nail in the bend was a black knob, and left no white under it. In a second frame inside the first the person
     # had no room. The frame is as wide as that of `user-stack` and stands out beyond its cord on both sides: under a cord nearly as wide it
     # was a small house.
@@ -138,19 +146,24 @@ def draw_people(add):
 def draw_hands(add):
     # ------------------------------------------------------------ The open hand
     tops, seat_ = (2.75, 1.75, 2.25, 4.25), dict(x0=5, step=3, seam=8.5, thumb=(1.75, 8.5), at=5.75, foot=14.25, ball=5)
-    full = lambda seam: round_(*fingers(tops, 5, 3, seam, 1), (9.25, 9.25, 5.75), (7, 11.25, 3.75), (2, 8.5, 1), (3.5, 9.375, -.5))
+    full = lambda seam, first=tops[0]: round_(
+        *fingers((first, *tops[1:]), 5, 3, seam, 1), (9.25, 9.25, 5.75), (7, 11.25, 3.75), (2, 8.5, 1), (3.5, 9.375, -.5))
     add('hand', 'square', *palm(tops, **seat_), solid=plates(0, full(8.5)))
-    # The strike passes through the feet of two fingers. They end on it: what it left below was a crumb, and in the solid a splinter. The rim is
-    # two lines, one that ends on the strike and one that is straight to its end: cut in the bend, its foot curled up.
-    _, *shown = palm(tops, **seat_, ends=(5, 8, 7.5))
-    heel = way([(1.75, 8.5), (5.75, 14.25), (10.5, 14.25)], 3)
-    add('hand-off', 'square', heel, curve(0, line((14, 4.25), (14, 9.25)), circle_arc(9, 9.25, 5, 0, 45)), *shown, SLASH,
-        solid=(*plates(0, ease(cut(full(7.5), box(3.25, 5, 5.5, 7.75, 0)), .5)), SLASH))
-    # Thumb and forefinger are a ring, which the wrist leaves on a tangent, and the three others stand up as they do in `hand`.
-    ring, white = curve(0, circle_arc(4.25, 8, 2.5, 0, 359)), disc(4.25, 8, 1.75)
-    rest = [pen((9.25, 1.75), (9.25, 9)), pen((11.75, 2.5), (11.75, 9))]
-    fist = round_(*fingers((1.75, 2.5, 4.75), 9.25, 2.5, 8.75, .75), (9.25, 9.25, 5.75), (6.75, 11.25, 3.75), (4.25, 8, 3.25), (8, 8.75, -.5))
-    add('hand-ok', 'square', ring, way([(2.25, 9.5), (5.8125, 14.25), (14.25, 14.25), (14.25, 4.75)], 2.75, 5), *rest,
+    # The strike takes the first finger, which was a thorn on its upper end. The second ends on it, for what it left below was a crumb, and in
+    # the solid a splinter. The two others and the heel are straight to their ends, a unit before it: the side of the palm bent into its foot
+    # was a knot. In the solid the first finger is a knuckle under the strike, and the heel is cut here and not by the strike, which left it a point.
+    heel, k = way([(1.75, 8.5), (5.75, 14.25), (10.5, 14.25)], 3), (PEN/2+AIR)*sqrt(2)
+    shown = [pen((x, y), (x, end)) for x, y, end in ((8, 1.75, 8), (11, 2.25, 7.5), (14, 4.25, 10.5))]
+    under = poly([(-9, -9), (25, 25), (25, 25+k), (-9, k-9)], 0)
+    add('hand-off', 'square', heel, *shown, SLASH, solid=(*plates(0, *apart(ease(cut(full(7.5, 8.5), under), .75))), SLASH))
+    # Thumb and forefinger are a ring, which the wrist leaves on a tangent, and the three others stand up as they do in `hand`, as far from
+    # each other. Half a unit nearer, two of them were one thick bar at 12 px. The ring lies lower than their feet: beside them it had no room.
+    at, heel = (4, 9.25), (6.25, 14.25)
+    ring, white = curve(0, circle_arc(*at, 2.25, 0, 359)), disc(*at, 1.5)
+    rest = [pen((8.25, 1.75), (8.25, 7.5)), pen((11.25, 2.5), (11.25, 7.5))]
+    fist = round_(*[w for x, y in ((8.25, 1.75), (11.25, 2.5)) for w in ((x, y, .75), (x+1.5, 7.25, -.75))], (14.25, 4.75, .75),
+                  (9.25, 9.25, 5.75), (6.75, 11.25, 3.75), (*at, 3), (7, 7.25, -.5))
+    add('hand-ok', 'square', ring, way([circle_line_tangent(at, 2.25, heel, 1), heel, (14.25, 14.25), (14.25, 4.75)], 2.75, 5), *rest,
         solid=plates(0, cut(fist, white)))
     # It turns about its wrist. The arcs beside it stand far enough off that it never reaches them.
     tops, lean, about = (3.25, 2.25, 2.75, 5), (-20,), (7.375, 8.25)

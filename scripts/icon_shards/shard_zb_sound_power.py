@@ -1,11 +1,13 @@
 """What is heard and what is fed: headphones, loudspeakers and their gear, the small boxes and sticks behind a television, a door that sees, the
 keys of a game pad, and a signal on the air; how full a battery is, what feeds one, what a cable goes into, a tag that is looked for, and a badge."""
-from math import pi, sqrt
+from math import sqrt
 
-from icon_bodies import CELL, CORNER, POLE, charged, cross, dot, padlock, play_mark, sparkle
-from icon_cut import AIR, PEN, SLASH, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, rails, ring, round_, shell, trim
-from icon_geom import circle_arc, clockwise_shell, polar, spin, stadium
-from icon_parts import CORNER_MARKS, bead, behind, bend, dome, marked, yielding
+from .shard_c_files_ui_media_type import HEADSET
+from icon_bodies import CORNER, charged, cross, dot, open_frame, play_mark, seat, sparkle
+from icon_cut import (AIR, PEN, SLASH, bar, box, common, cut, disc, ease, grow, join, pen, plates, poly, rails, ring, round_, shell,
+                      trim, turn)
+from icon_geom import circle_arc, line, polar
+from icon_parts import CORNER_MARKS, bead, behind, bend, curve, dome, marked, steady, wall, yielding
 
 
 def rings(x, y, *arcs):
@@ -15,15 +17,10 @@ def rings(x, y, *arcs):
 
 def heard(add):
     # The strike of the set would end in the right cup and make a triangle of the band. So the drawing stays whole and carries the
-    # cross, where the head would be. It stands where `headphones` stands, for the two take turns.
-    cup = lambda x: ('P', 0, 0, clockwise_shell(stadium((x, 9.25), (x, 12.75), 1.5)))
-    add('headphones-off', 'square', ('E', 0, 0, [(8, 8), (6.25, 6.25), (pi, pi)]), cup(2.5), cup(13.5), *cross(8, 10.25),
-        pivots=[(8, 8), (8, 10.25)], seated=False)
-    # Open, and seen from above. Shut, with a line for its lid and a lamp, it was a burger, and with two round buds a face.
-    # The buds are those of `earbuds`: heads outside, stems inside.
-    case, bud = box(1, 2.5, 15, 13.5, 4.5), ease(join(disc(5.5, 7, 1.75), box(5.75, 7, 7.25, 11, .5)))
-    buds = bud, mirror(bud)
-    add('earbuds-case', 'tray', *shell(0, case), *plates(1, *buds), pivots=[(8, 8), (8, 8)], solid=plates(0, cut(case, *buds)))
+    # cross under the band, where the head would be. It is `headphones` itself, for the two take turns.
+    add('headphones-off', 'square', *HEADSET, *cross(8, 7), pivots=[(8, 8), (8, 7)], seated=False)
+    # Shut: the seam of its lid and its lamp. It stands upright, for a broad one was a burger. With the buds in it, it was a snout.
+    add('earbuds-case', 'upright', *shell(0, box(2, 1, 14, 15, 4.5)), ('G', 0, 0, [(3, 5.75), (13, 5.75)]), bead(8, 9.75, 1, 1), pivots=[(8, 8), (8, 9.75)])
 
 
 def loud(add):
@@ -33,22 +30,23 @@ def loud(add):
     cased, cone, star = lambda r: box(2, 1.5, 12.5, 15, r), (7.25, 9.75), (12.25, 3.75)
     gem, bay = plates(0, sparkle(*star)), box(8.5, -2, 18, 7.5, [0, 0, 0, 3.25])
     add('smart-speaker', 'square', *rails(0, yielding(cased(2.25), disc(*star, 2.75))), *gem, *plates(1, ring(*cone, 2.75)), pivots=[(8, 8), cone],
-        solid=(*plates(0, cut(ease(cut(cased(1.75), bay), .5), disc(*cone, 3))), *gem, bead(*cone, 1.5, 1)))
-    # The front one is `speaker`, a little narrower. The other stands behind its left side.
-    front, back, cone = box(5.5, 1, 15, 15, 1.75), lambda r: box(1, 2.5, 10, 13.5, r), (10.25, 9.5)
-    add('speakers', 'square', *rails(0, yielding(back(2.25), front)), *shell(0, front), bead(10.25, 4.5), *plates(1, ring(*cone, 2.25)),
+        solid=(*plates(0, cut(ease(cut(cased(1.75), bay), 1), disc(*cone, 3))), *gem, bead(*cone, 1.5, 1)))
+    # The front one is `speaker`, a little narrower, and just wide enough for a cone that stays open at 12 px. The other stands behind its left
+    # side. Its line turns in the corner of the plate: with a rounder one it was the grip of a telephone.
+    front, back, cone = box(5, 1, 15, 15, 1.75), box(1, 2.5, 10, 13.5, 1.75), (10, 9.5)
+    add('speakers', 'square', *rails(0, yielding(back, front)), *shell(0, front), bead(10, 4.5), *plates(1, ring(*cone, 2.5)),
         pivots=[(8, 8), cone],
-        solid=(*plates(0, *behind(back(1.75), front), cut(front, disc(10.25, 4.5, 1), disc(*cone, 2.75))), bead(*cone, 1.5, 1)))
-    # Its handle and its row of knobs tell it from a loudspeaker, its cone from an oven.
-    amp, knobs, cone = box(1, 3.75, 15, 15, 2), [disc(x, 6.75, .75) for x in (4.5, 8, 11.5)], (8, 10.5)
-    grip = bend([(5, 4.25), (5, 1.75), (11, 1.75), (11, 4.25)], [0, 1.25, 1.25, 0])
-    add('amplifier', 'square', *shell(0, amp), grip, *plates(0, *knobs), *plates(1, ring(*cone, 2.25)), pivots=[(8, 8), cone],
-        solid=(*plates(0, cut(amp, *knobs, disc(*cone, 2.25))), grip, bead(*cone, 1.25, 1)))
-    # A slot beside the knob would be `projector`. The level of the sound is not.
-    low, knob, feet = box(1, 3.25, 15, 12.25, 2), (10.75, 7.75, 1.75), [pen((x, 11.75), (x, 13.25)) for x in (4, 12)]
-    level = bar((4.5, 7.5), (4.5, 9.75)), bar((7, 5.75), (7, 9.75))
-    add('stereo-receiver', 'tray', *shell(0, low), *feet, bead(*knob), *plates(1, level[0]), *plates(2, level[1]),
-        pivots=[(8, 8), (4.5, 9.75), (7, 9.75)], solid=(*plates(0, cut(low, disc(*knob), *level)), *feet))
+        solid=(*plates(0, *behind(back, front), cut(front, disc(10, 4.5, 1), disc(*cone, 2.75))), bead(*cone, 1.5, 1)))
+    # Its handle and its knobs tell it from a loudspeaker. The cone is the largest thing on it and the knobs stand beside it: over it they left
+    # it the size of a lens, and two over one were a face. The white is as wide on either side of the knobs.
+    amp, knobs, cone = box(1, 4, 15, 15, 2.25), [disc(11.25, y, 1) for y in (7.5, 11.5)], (6.25, 9.5)
+    grip = bend([(4.75, 4.5), (4.75, 1.75), (11.25, 1.75), (11.25, 4.5)], [0, 1.25, 1.25, 0])
+    add('amplifier', 'square', *shell(0, amp), grip, *plates(0, *knobs), *plates(1, ring(*cone, 2.75)), pivots=[(8, 8), cone],
+        solid=(*plates(0, cut(amp, *knobs, disc(*cone, 3))), grip, bead(*cone, 1.5, 1)))
+    # The knob is a disc on the left and the display a line: `projector` has its lens on the right.
+    low, knob, feet = box(1, 3.25, 15, 12.25, 2.25), (5.75, 7.75, 1.75), [pen((x, 11.75), (x, 13.25)) for x in (4, 12)]
+    add('stereo-receiver', 'tray', *shell(0, low), *feet, bead(*knob), *plates(1, bar((9, 7.75), (12, 7.75))), pivots=[(8, 8), (9.75, 7.75)],
+        solid=(*plates(0, cut(low, disc(*knob), box(9, 7, 12, 8.5, .75))), *feet))
 
 
 def watched(add):
@@ -56,48 +54,50 @@ def watched(add):
     screen, unit, plays = box(1, 1, 15, 10.5, 2.25), cut(box(2.5, 11.5, 13.5, 15, 1), disc(11.25, 13.25, .75)), play_mark(6.25, 5.75, 4.25, 4.5)
     add('set-top-box', 'square', *shell(0, screen), *plates(0, unit), *plates(1, plays), pivots=[(8, 8), (8, 5.75)],
         solid=plates(0, cut(screen, plays), unit))
-    # `usb-drive`, half a unit wider on each side for what it plays. Long and leaning it was a lipstick.
-    stick, plays = box(3, 5.5, 13, 15, [.75, .75, 2, 2]), play_mark(6.25, 10.25, 4.25, 4.5)
-    add('streaming-stick', 'upright', ('A', 0, 3, [(5.25, 6), (5.25, 1), (10.75, 1), (10.75, 6)]), *shell(0, stick), *plates(1, plays),
-        pivots=[(8, 8), (8, 10.25)], solid=plates(0, box(5.25, 1, 10.75, 4.5, [.75, .75, .25, .25]), cut(stick, plays)))
+    # `usb-drive`, half a unit wider on each side for what it plays, and all its corners alike. Long and leaning it was a lipstick. The plug is
+    # wide and short, or its hole is a slit under the bold pen.
+    stick, plays = box(3, 5, 13, 15, 1.75), play_mark(6.5, 10, 3.75, 4.25)
+    add('streaming-stick', 'upright', ('A', 0, 3, [(5, 5.5), (5, 1), (11, 1), (11, 5.5)]), *shell(0, stick), *steady(1, plays),
+        pivots=[(8, 8), (8, 10)], solid=plates(0, box(5, 1, 11, 4, [.75, .75, .25, .25]), cut(stick, plays)))
     # The triangle of `airplay` with waves for the screen. They stay above it: closed round it they are `airdrop` at 12 px.
     sender, source = poly([(8, 8.75), (12.5, 14.75), (3.5, 14.75)], [1, .75, .75]), (8, 8.5)
     add('airplay-audio', 'square', *plates(0, sender), *rings(*source, (4, 206, 334), (6.75, 206, 334)), pivots=[(8, 8), source, source])
-    # The eye is a ring about the middle of the round top, the button a dot. Half dark and half light it was a capsule when filled.
+    # The lens is a disc about the middle of the round top, the button a dot. As a ring the lens lost its hole under the bold pen.
+    # Half dark and half light it was a capsule when filled.
     post, eye, button = box(3, 1, 13, 15, 5), (8, 6), (8, 11, 1)
-    add('video-doorbell', 'upright', *shell(0, post), *plates(0, ring(*eye, 2.25)), bead(*button), pivots=[(8, 8)],
+    add('video-doorbell', 'upright', *shell(0, post), *plates(0, disc(*eye, 2)), bead(*button), pivots=[(8, 8)],
         solid=(*plates(0, cut(post, disc(*eye, 2.5), disc(*button))), bead(*eye, 1.25)))
 
 
 def played(add):
-    # Four keys that point to their middle. As one cross it is `medical-cross`, whatever is on its arms. A slanted wall is drawn
-    # further out than its corners say, so the keys stand 1.75 apart and are seen to stand one.
-    point = 1.75*sqrt(.5)
-    key = [(5, 1), (11, 1), (11, 5-point), (8, 8-point), (5, 5-point)]
-    add('d-pad', 'square', *[('B', 0, 5, spin(key, a)) for a in range(0, 360, 90)], pivots=[(8, 8)])
+    # One key that tips about its middle: the dot there tells it from `medical-cross`. Four outlined keys closed under the bold pen.
+    a, b = 5, 11
+    key = poly([(a, 1), (b, 1), (b, a), (15, a), (15, b), (b, b), (b, 15), (a, 15), (a, b), (1, b), (1, a), (a, a)], [1.5, 1.5, .75]*4)
+    add('d-pad', 'square', wall(0, key), bead(8, 8, 1), pivots=[(8, 8)], solid=plates(0, cut(key, disc(8, 8, 1.25))))
     # The waves of `antenna` about a source of their own.
     add('broadcast', 'strip', bead(8, 8, 1.5), *[w for a in (0, 180) for w in rings(8, 8, (3.5, a-45, a+45), (6.25, a-45, a+45))],
         pivots=[(8, 8)]*3)
 
 
 def power(add):
-    # Empty it is all window in the solid, and so it is a line there too.
-    add('battery-empty', 'strip', *shell(0, CELL), POLE, pivots=[(8, 8)], solid=(*plates(0, cut(CELL, box(2.5, 5.25, 11.25, 10.75, .5))), POLE))
-    charged(add, 'battery-high', 9)   # half way between `battery-medium` and `battery`
+    charged(add, 'battery-empty', 0)
+    charged(add, 'battery-high', .75)
 
     # The bolt of `home-energy`, smaller, over the lamps that say how full it is: there is as much white over it, under it and under them.
     # A cable with a plug beside the bolt is `ev-charger`, and a bar in the place of the lamps a telephone.
+    # All keep their size: the bolt was a star under the light pen, and the lamps ran into the corners under the bold one.
     bank, bolt = box(2, 1, 14, 15, 3), poly([(9, 2.125), (5, 6.875), (7.75, 6.875), (7, 10.875), (11, 5.75), (8.25, 5.75)], .5)
-    lamps = [(x, 11.5) for x in (5.25, 8, 10.75)]
-    add('power-bank', 'upright', *shell(0, bank), *plates(0, bolt), *[bead(*at, .75, i) for i, at in enumerate(lamps, 1)],
+    lamps = [(x, 11.5) for x in (5.5, 8, 10.5)]
+    add('power-bank', 'upright', *shell(0, bank), *steady(0, bolt), *[steady(i, disc(*at, .75))[0] for i, at in enumerate(lamps, 1)],
         pivots=[(8, 8), *lamps], solid=plates(0, cut(bank, bolt, *[disc(*at, .75) for at in lamps])))
 
-    # Without its plug it is a router. The plug is that of `ev-charger`, lying down, in one plate with its pins. The cord leaves the strip
-    # where the wall is still straight: out of the bend of the corner there was a nick beside it.
-    strip, holes = box(1, 1.5, 15, 8.5, 2.25), [disc(x, 5, 1) for x in (4.5, 8, 11.5)]
-    cord = bend([(12.25, 8), (12.25, 12.25), (7, 12.25)], [0, 2.25, 0])
-    plug = ease(join(box(3.75, 9.75, 7.5, 14.75, [.5, 1.75, 1.75, .5]), *[bar((1, y), (5, y)) for y in (10.875, 13.625)]), .25)
-    add('power-strip', 'square', *shell(0, strip), *plates(1, *holes), cord, *plates(0, plug), pivots=[(8, 8), (8, 5)],
+    # Without its plug it is a router. The plug is half a disc in one plate with its pins, and keeps its size, or a light pen makes hairs of them.
+    # The cord leaves the strip well before the bend of its corner. The sockets are as far from each other as from the ends.
+    strip, holes = box(1, 1, 15, 8, 2.25), [disc(x, 4.5, 1) for x in (4.75, 8, 11.25)]
+    cord = bend([(11.25, 7.5), (11.25, 12), (6, 12)], [0, 2.25, 0])
+    half_disc = common(disc(4.5, 12, 3), box(4.5, 8, 9, 16, 0))
+    plug = ease(join(half_disc, *[box(1, y, 5.5, y+1.5, .75) for y in (9.75, 12.75)]), .5)
+    add('power-strip', 'square', *shell(0, strip), *plates(1, *holes), cord, *steady(0, plug), pivots=[(8, 8), (8, 4.5)],
         solid=(*plates(0, cut(strip, *holes), plug), cord, *plates(1)))
 
     # As wide and as high as `hdmi-port`. The tongue keeps as far from the round ends as from the sides.
@@ -112,22 +112,26 @@ def carried(add):
     source = polar(*middle, 1.5, 135)
     add('tracker', 'square', *shell(0, coin), *loop, *dot(*source, 1, 0), ('Q', 0, 0, circle_arc(*source, 3, -80, -10)), pivots=[hold])
 
-    # The band goes up to both shoulders. A clip in its place made a clipboard of it, and a band that meets in one point a television.
-    card, band = box(3.5, 4.5, 12.5, 15, 2), [pen((8+s*4.75, 1.75), (8+s*1.25, 5.25)) for s in (-1, 1)]
-    bust = disc(8, 8.25, 1.25), dome(8, 12.5, 2)
-    add('name-badge', 'upright', *band, *shell(1, card), *plates(1, *bust), pivots=[(8, 5)]*2, solid=(*band, *plates(1, cut(card, *bust))))
+    # The card of a lanyard: a dark head with the slot it hangs by. The band itself is an aerial, whichever way it leans, and a clip in its
+    # place made a clipboard of it.
+    card, slot, bust = box(2.5, 1, 13.5, 15, 2.5), box(6, 3.25, 10, 4.75, .75), (disc(8, 8.25, 1.25), dome(8, 12.5, 2.25, .75))
+    add('name-badge', 'square', *shell(0, card), *plates(0, cut(box(2.5, 1, 13.5, 5.75, [2.5, 2.5, .25, .25]), slot), *bust), pivots=[(8, 4)],
+        solid=plates(0, cut(card, slot, *bust)))
 
 
 def signals(add):
-    # Struck, the narrow phone fell into two crumbs under its waves. So it stays whole beside the cross, as `network-off` and `pin-off` do.
-    # The waves are those of `hotspot`, a little shorter, or they would leave the square.
-    phone, source = box(2.75, 6.5, 8.75, 15, 1.5), (5.75, 8.5)
-    add('hotspot-off', 'square', *shell(0, phone), *[('U', 0, 0, circle_arc(*source, r, 270-w, 270+w)) for r, w in ((4.5, 30), (7.25, 34))],
-        *cross(*CORNER), pivots=[(8, 8), CORNER])
+    # `hotspot`, to the letter, that gives its corner to the cross. A strike would go through the dot and leave crumbs of the wave.
+    phone, source = [(1, 1), (12, 1), (12, 15), (1, 15)], (6.5, 8.5)
+    sign, mark = (*dot(*source, 1, 0), ('Q', 0, 0, circle_arc(*source, 3.5, 230, 310))), cross(*CORNER)
+    add('hotspot-off', 'square', *open_frame(phone, 11, seat(mark)), *sign, *mark, pivots=[(8, 8), CORNER],
+        solid=(*plates(0, ease(cut(poly(phone, 2.75), grow(seat(mark))), .5)), *sign, *mark))
 
-    # As in `wifi-alert` the mark stands where the dot was, and the waves come from it.
-    lock = 8, 11
-    add('wifi-lock', 'square', *[('U', 0, 0, circle_arc(*lock, r, 228, 312)) for r in (6.25, 9.25)], *padlock(*lock), pivots=[(8, 8), lock])
+    # The mark stands where the dot was, and the waves come from it. The body of the lock is wider than that of `padlock`, or its shoulders are
+    # bumps on a bow of nearly its own width.
+    x, y, bow = 8, 10.5, 1.75
+    lock = [*plates(1, box(x-3.5, y, x+3.5, y+4.5, 1.25)),
+            curve(1, line((x-bow, y+1), (x-bow, y-1)), circle_arc(x, y-1, bow, 180, 360), line((x+bow, y-1), (x+bow, y+1)))]
+    add('wifi-lock', 'square', *[('U', 0, 0, circle_arc(8, 12, r, 232.5, 307.5)) for r in (10.25, 7.25)], *lock, pivots=[(8, 8), (x, y)])
 
     # The eye of the set in the corners of `face-id`, a little wider open, so that its pupil is black at 12 px too. A round iris alone is
     # the mark of a camera that finds its focus.
@@ -135,20 +139,16 @@ def signals(add):
     eye = round_((8, 10, 6), (8+tip, 8, .75), (8, 6, 6), (8-tip, 8, .75))
     add('iris-scan', 'square', *CORNER_MARKS, *shell(0, eye), *dot(8, 8, 1.5), pivots=[(8, 8)]*2)
 
-    # `smartwatch`, to the letter. The case is two open lines, and the lower strap goes up to the inside of the wall it hangs on and is cut
-    # along the strike with it: a closed wall over the strap as it is left a step there. In the solid the case is two plates. What the
-    # strike left of its right wall under the crown was a splinter.
-    face, crown, gap = box(2.75, 3.5, 12.25, 12.5, 2.5), box(11.25, 6.75, 13.75, 9.25, .5), bar((-4, -4), (20, 20), PEN+2*AIR)
-    strap = poly([(5, 1), (10, 1), (10.75, 5), (10.75, 11), (10, 15), (5, 15), (4.25, 11), (4.25, 5)], [1, 1, 0, 0, 1, 1, 0, 0])
-    upper = ease(common(strap, box(0, 0, 16, 4.5, 0)), .25)
-    under = ease(cut(strap, box(0, 0, 16, 11, 0), gap), .5)
-    off = (PEN/2+AIR)*sqrt(2)
-    halves = (poly([(3.5+off, 3.5), (12.25, 3.5), (12.25, 6.75), (13.75, 6.75), (13.75, 9.25), (9.25+off, 9.25)], [.5, 2.5, .25, .5, .5, .5]),
-              poly([(2.75, 2.75+off), (12.5-off, 12.5), (2.75, 12.5)], [.5, .5, 2.5]))
-    beside = 2.5*sqrt(2)   # how far along a wall the end of a line keeps from the strike
-    walls = bend([(4.25, 4.25), (11.5, 4.25), (11.5, 11.5)], 1.75), bend([(3.5, 3.5+beside), (3.5, 11.75), (5.25, 11.75)], 1.75)
-    add('smartwatch-off', 'upright', *walls, *plates(0, upper, crown, under), SLASH, pivots=[(8, 8)],
-        solid=(*plates(0, *halves, *behind(strap, face)), SLASH))
+    # `smartwatch`, a little larger and about the middle of the strike: it passes between case and strap at both ends, so that both straps stay
+    # whole and either half is the other one turned. The case is two open lines. The lower one ends on its strap, which is cut along the
+    # strike with it. In the solid case and straps are one body in two halves, not five shreds.
+    off, beside = (PEN/2+AIR)*sqrt(2), 2.5*sqrt(2)   # how far along a wall a plate, and the end of a line, keep from the strike
+    upper, crown = poly([(6, 1), (10, 1), (10.6, 4), (5.4, 4)], [.75, .75, .5, .5]), pen((12.25, 6.75), (13.5, 6.75))
+    under = poly([(5.35, 11.75), (11.75-off, 11.75), (10.42, 10.42+off), (10, 15), (6, 15)], [.5, .25, .5, .75, .75])
+    half = poly([(6, 1), (10, 1), (10.5, 3), (13, 3), (13, 13-off), (5.6, 5.6-off)], [.75, .75, .25, 2.25, .75, .5])
+    walls = bend([(3.75, 3.75), (12.25, 3.75), (12.25, 12.25)], 1.75), bend([(3.75, 3.75+beside), (3.75, 12.25), (12.25-beside, 12.25)], 1.75)
+    add('smartwatch-off', 'upright', *walls, *steady(0, upper, under), crown, SLASH, pivots=[(8, 8)], seated=True,
+        solid=(*plates(0, half, turn(half, 180)), crown, SLASH))
 
 
 def draw(add):

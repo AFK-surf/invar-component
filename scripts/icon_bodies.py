@@ -12,10 +12,12 @@ A mark is a list of parts in ink, so the same one can be drawn, cut out of a bod
 from dataclasses import dataclass
 from math import atan2, degrees, dist, radians, sin, sqrt
 
-from icon_cut import HALO, PEN, box, cut, disc, ease, first, grow, last, plates, poly, rail, rails, round_, segments, shell, shift, solid, trim
-from icon_geom import (arrowhead, belt, chain, circle_arc, circle_circle_intersect, clockwise_shell, fillet_chain, fit_box, gear_from_circles, line, polar,
-                       reaching, rising, valley)
-from icon_parts import curve, spark, yielding
+from icon_cut import (
+    HALO, PEN, apart, bar, box, cut, disc, ease, first, grow, last, pen, plates, poly, rail, rails, round_, segments, shell, shift, solid, trim)
+from icon_geom import (
+    arrowhead, belt, chain, circle_arc, circle_circle_intersect, clockwise_shell, fillet_chain, fit_box, gear_from_circles, line, polar, reaching,
+    rising, valley)
+from icon_parts import bend, curve, spark, steady, yielding
 from icon_quality import HEAVIEST
 
 # ---------------------------------------------------------------- bodies
@@ -145,21 +147,21 @@ def minus(x, y, h=2, part=1):
 
 
 def plus(x, y, h=2, part=1):
-    return [*minus(x, y, h, part), ('L', part, 0, [(x, y-h), (x, y+h)])]
+    return [('S', part, 0, [(x-h, y), (x+h, y)]), ('S', part, 0, [(x, y-h), (x, y+h)])]
 
 
 def cross(x, y, h=1.75, part=1):
-    return [('L', part, 0, [(x-h, y-h), (x+h, y+h)]), ('L', part, 0, [(x-h, y+h), (x+h, y-h)])]
+    return [('S', part, 0, [(x-h, y-h), (x+h, y+h)]), ('S', part, 0, [(x-h, y+h), (x+h, y-h)])]
 
 
 def tick(x, y, part=1):
-    return [('L', part, 0, [(x-2.375, y+.125), (x-.5, y+1.875), (x+2.375, y-1.625)])]
+    return [('S', part, 0, [(x-2.375, y+.125), (x-.5, y+1.875), (x+2.375, y-1.625)])]
 
 
 def arrow(x, y, way, half=2.5, reach=2.5, part=1):
     """An arrow about its middle, `way` in degrees: 0 right, 90 down."""
     tail, tip = polar(x, y, half, way+180), polar(x, y, half, way)
-    return [('L', part, 0, [tail, polar(*tip, -.75, way)]), ('L', part, 0, arrowhead(tip, way, reach))]
+    return [('S', part, 0, [tail, polar(*tip, -.75, way)]), ('S', part, 0, arrowhead(tip, way, reach))]
 
 
 def dot(x, y, r=1, part=1):
@@ -222,9 +224,44 @@ def bang(top, bottom, dot, part=0, x=8):
             ('K', part, 0, [(x, dot), (1, 0)]))
 
 
-def carved(mark):
-    """The same mark inside a body: ink in the outline, a cut in the solid."""
-    return [({'L': 'G', 'U': 'Q'}.get(kind, kind), *rest) for kind, *rest in mark]
+def percent(x, y, part=1):
+    """A percent sign, 7 across. A ring so small has no white, so it is a dot, a little larger than a full stop."""
+    return [('L', part, 0, [(x+2.5, y-2.5), (x-2.5, y+2.5)]), *dot(x-2.25, y-2.25, 1.25, part), *dot(x+2.25, y+2.25, 1.25, part)]
+
+
+def lightning(x, y, k=1, part=1):
+    """A bolt for the white of a body and for a corner, 4.5 x 8.5: one line, as that of `ev-charger` is. A plate as small as this is a plus at
+    16 px, and a star under a light pen."""
+    return [('L', part, 0, [(x+a*k, y+b*k) for a, b in ((1.25, -3.5), (-1.5, 0), (1.5, 0), (-1.25, 3.5))])]
+
+
+def small_link(x, y, part=1):
+    """`link` as a mark, 9 x 6.5: two halves of a ring and the bar that runs from one into the other, a unit of white round it. It lies. On the
+    diagonal of the large one it was a small pencil at 16 px. And what a body keeps clear of."""
+    r, mid = 2.5, 1.25
+    left, top = x-mid-r-PEN/2, y-r-PEN/2
+    return [*[curve(part, circle_arc(x+s*mid, y, r, 90*s, 90*s-180)) for s in (-1, 1)], pen((x-mid, y), (x+mid, y), part=part)], box(
+        left, top, 20, 20, [r+PEN/2, r+PEN/2, 1, r+PEN/2])
+
+
+def little_heart(x, y, r=2, side=9, tip=.75):
+    """`heart` at a little over half its size: its lobes at height y, each side one large circle that runs into the tip."""
+    left, right, foot = (x-r, y, r), (x+r, y, r), (x, y+2.5*r-tip, tip)
+    flank, _ = min((circle_circle_intersect(right[:2], side-r, foot[:2], side-tip, s) for s in (1, -1)), key=lambda p: p[0][0])
+    return solid(belt(left, (*valley(left[:2], r, right[:2], r, .5, -1), -.5), right, (*flank, side), foot, (2*x-flank[0], flank[1], side)))
+
+
+def crest(x=11.75, top=7.5, foot=15, half=3.25, R=6, tip=.75):
+    """A small shield, built as the large one is: slopes to round shoulders, two equal circles, a round point."""
+    side = foot-tip-sqrt((R-tip)**2-(R-half)**2)
+    return solid(belt((x-half+1.25, top+1.75, 1.25), (x, top+2, 2), (x+half-1.25, top+1.75, 1.25), (x+half-R, side, R), (x, foot-tip, tip), (x-half+R, side, R)))
+
+
+def carved(mark, whole=False):
+    """The same mark inside a body: ink in the outline, a cut in the solid. A cut that ends near an edge is a seam and runs out over it;
+    one that is `whole` stays a mark."""
+    kinds = {'L': 'G', 'S': 'G', 'U': 'Q'}
+    return [(kinds.get(kind, kind), part, (0, 0) if whole and kind in kinds else side, run) for kind, part, side, run in mark]
 
 
 def seat(mark):
@@ -296,6 +333,22 @@ class Body:
             solid=(*plates(0, ease(cut(self.shape(), *[grow(t) for t in tools]), .5)), *self.rest, *mark), **more)
 
 
+# The wheel of whatever is seen from the side. Any smaller, and a heavy pen fills it.
+TYRE = 2.5
+
+# The git family stands on two columns and three rows. Its commits are rings of one size, and a line ends in the wall of its ring.
+NEAR, FAR = 3.5, 12.5
+TRUNK = pen((NEAR, 5.5), (NEAR, 10.5))
+# The branch leaves the trunk half way: the white over it is the white under it.
+BRANCH = bend([(FAR, 5.5), (FAR, 8), (NEAR, 8)], [0, 1.75, 0])
+# The arrow of a request, level with the middle of the commit it asks for. Its arms end before the line behind them comes down.
+ASKS = bend([(FAR, 10.5), (FAR, NEAR), (8.9, NEAR)], [0, 1.5, 0]), ('S', 0, 0, arrowhead((8, NEAR), 180, 2.25))
+
+
+def commit(x, y, part=0):
+    return 'C', part, 0, [(x, y), (2.5, 0)]
+
+
 def calendar(add, name, mark, engraved=None):
     """A calendar with a shape on its page. The mark stands in the middle of the white under the band, not of the page, and
     in the solid, where the band is parted by a slit, that is three quarters lower. `engraved` is a mark of lines for the
@@ -308,11 +361,41 @@ def calendar(add, name, mark, engraved=None):
               (*plates(0, head, cut(sheet, shift(mark, 0, .75))), *pegs, *plates(1)))
 
 
+def before(add, name, body, mark, room, turn, filled=None, plate=None):
+    """A mark with a body of its own over the lower right of another. The wall may end where its bend does, which `open_frame` takes for a
+    stump and draws back to the corner before, so it is asked for half the corner and draws the whole. `plate` is the body of the solid where it is
+    more than the same body cut out."""
+    walls = [(kind, part, body.side, pts) for kind, part, _, pts in open_frame(body.outline, body.side/2, room)]
+    add(name, body.family, *walls, *body.rest, *mark, pivots=[(8, 8), turn],
+        solid=(*plates(0, plate or ease(cut(body.shape(), grow(room)), .5)), *body.rest, *(filled or mark)))
+
+
+# A parcel, so tall that both its walls come down from the lid before a corner gives way to a mark. Its lid in the solid is lower and parted
+# by the tape.
+PARCEL = poly([(4, 1), (12, 1), (15, 5.5), (15, 14.5), (1, 14.5), (1, 5.5)], [1, 1, .75, 2, 2, .75])
+LID = apart(ease(cut(poly([(4, 1), (12, 1), (15, 5), (1, 5)], [1, 1, .5, .5]), bar((8, 0), (8, 9)))))
+
+
+def parcel(add, name, mark, notch, *room):
+    """The parcel of `package` with a mark, that takes its `room` of the lower right corner. Its tape runs over the seam as there,
+    as far as the mark leaves room. Solid, the lid is lower and the front has one round `notch`, or what is left of it over the mark is a thin arm."""
+    front = cut(box(1, 6, 15, 14.5, [.5, .5, 2, 2]), notch)
+    add(name, 'square', *rails(0, yielding(PARCEL, *room)), ('G', 0, 0, [(2, 6.25), (14, 6.25)]),
+        ('G', 0, 0, [(8, 2), (8, 8)]), *mark, pivots=[(8, 8), CORNER],
+        solid=(*plates(0, *LID, ease(front, .5)), *mark))
+
+
 FILE = Body('upright', PAGE, (8, 8.25), 10)
 DIRECTORY = Body('tray', FOLDER, (8, 8.75), 11)
 CLOUD_BODY = Body('tray', cloud_line(), (8.25, 8.25))
 CHAT = Body('tray', BUBBLE_OUTLINE, (8, 6.875), pivot=(2, 14))
 SHIELD = Body('upright', shield_line(), (8, 7.625))
+# Bodies that stand further to the upper left than those of the set, as `mail-clock` does, so that a mark over their corner stays on the
+# square: a folder a unit higher, which keeps its flap and the bend beside it, the board of `clipboard-paste`, and a page of half a unit
+# less all round.
+RAISED = Body('tray', [(x, y-1) for x, y in FOLDER], side=11)
+PAD = Body('square', [(1, 2.5), (12.5, 2.5), (12.5, 14), (1, 14)], side=10, rest=tuple(plates(0, box(4, 1, 9.5, 4.5, 1.25))))
+LEAF = Body('upright', [(1.5, 1), (8.75, 1), (13, 5.25), (13, 14), (1.5, 14)], side=10)
 BOOKMARK = Body('upright', [(3, 1), (13, 1), (13, 15), (8, 12.67), (3, 15)], (8, 6.75), 8)
 # The body of `smartphone`. It is known by the bar at its lower end, which is no part of this.
 PHONE = Body('narrow', [(3, 1), (13, 1), (13, 15), (3, 15)], side=10)
@@ -321,11 +404,16 @@ PHONE = Body('narrow', [(3, 1), (13, 1), (13, 15), (3, 15)], side=10)
 MONITOR = Body('square', [(1, 1), (15, 1), (15, 11.5), (1, 11.5)], (8, 6.25), 10,
                (('L', 0, 0, [(8, 11), (8, 14.25)]), ('L', 0, 0, [(5.25, 14.25), (10.75, 14.25)])))
 LAPTOP = Body('square', [(2, 1), (14, 1), (14, 11.5), (2, 11.5)], (8, 6.25), 9, (('L', 0, 0, [(1.75, 13.75), (14.25, 13.75)]),))
-# The case of a battery and its pole.
-CELL, POLE = box(1, 3.75, 12.75, 12.25, 2), ('L', 0, 0, [(14.25, 6.75), (14.25, 9.25)])
+# The case of a battery, and its pole, whose inner edge stays where it is: as a line it grew both ways and came up to the case.
+CELL = ('B', 0, 10, [(1, 3.5), (12.5, 3.5), (12.5, 12.5), (1, 12.5)])
+POLE = plates(0, box(13.5, 6, 15, 10, [.25, .75, .75, .25]))
 
 
-def charged(add, name, x1, full=False):
-    """A battery filled up to `x1`. In the solid the charge is the window, and a full one has none."""
-    add(name, 'strip', *shell(0, CELL), POLE, *plates(1, box(3.5, 6.25, x1, 9.75, .5)), pivots=[(8, 8), (3.5, 8)],
-        solid=(*plates(0, CELL if full else cut(CELL, box(3, 5.75, x1, 10.25, .5))), POLE, *plates(1)))
+def charged(add, name, share, part=0):
+    """A battery that is full to this share: in the outline a mass that keeps its size, in the solid black as far as the charge goes
+    and white from there to the wall. `part` is that of the white. The outline has white before the charge too, so half of it by the numbers
+    was read as less."""
+    end = {.25: 5.25, .5: 7, .75: 8.5, 1: 9.75}.get(share)
+    rest = box(2.5+8.5*share, 5, 11, 11, [.5, 1, 1, .5] if share else 1) if share < 1 else []
+    add(name, 'strip', CELL, *POLE, *(steady(1, box(3.75, 6.25, end, 9.75, .5)) if share else ()), pivots=[(8, 8), (3.75, 8)] if share else [(8, 8)],
+        solid=(CELL, *POLE, *[('Q', part, 0, rail(loop, True)) for loop in rest]))

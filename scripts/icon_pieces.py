@@ -21,17 +21,16 @@ import cv2 as cv
 import numpy as np
 
 import gen_invar_icons as icons
+from icon_sheet import cells
 
-EDGE, CELL, ACROSS = 80, 192, 20    # the sheet: 20 icons a row, one every 192 pixels
 UNIT = 6                            # pixels to a unit of 16 on it
 SPECK = 12                          # pixels: less is the grain of an edge
 INK = 150
 
 
-def parts(sheet, index):
-    """(pieces of ink, enclosed whites, the widest place of the narrowest of those) of one cell."""
-    y, x = EDGE+index//ACROSS*CELL, EDGE+index%ACROSS*CELL
-    ink = (sheet[y:y+CELL, x:x+CELL] < INK).astype(np.uint8)
+def parts(cell):
+    """(pieces of ink, enclosed whites, the widest place of the narrowest of those) of one icon."""
+    ink = (cell < INK).astype(np.uint8)
     count, _, stats, _ = cv.connectedComponentsWithStats(ink, connectivity=8)
     pieces = sum(stats[i, 4] > SPECK for i in range(1, count))
     count, labels, stats, _ = cv.connectedComponentsWithStats(1-ink, connectivity=4)
@@ -47,13 +46,11 @@ def main():
     args = parser.parse_args()
     names, sheets = list(icons.masters()), {}
     for pen in ("light", "hairline", "heavy"):
-        sheets[pen] = cv.imread(str(args.dir/f"overview-{pen}.png"), 0)
-        if sheets[pen] is None:
-            parser.error(f"no overview-{pen}.png in {args.dir}")
-    usual = [parts(sheets["light"], i) for i in range(len(names))]
+        sheets[pen] = [parts(cell) for cell in cells(args.dir/f"overview-{pen}.png")[:len(names)]]
+    usual = sheets["light"]
     changed = False
     for pen in ("hairline", "heavy"):
-        found = [parts(sheets[pen], i) for i in range(len(usual))]
+        found = sheets[pen]
         for k, what in enumerate(("pieces", "holes")):
             odd = [f"{name} {a[k]}->{b[k]}" for name, a, b in zip(names, usual, found) if a[k] != b[k]]
             changed = changed or bool(odd)

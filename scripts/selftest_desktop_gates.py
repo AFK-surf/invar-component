@@ -909,7 +909,15 @@ def test_icon_cut():
     import icon_quality as quality
     for name,g in gen.masters().items():
         assert not quality.cut(name,g), name
-    assert set(quality.CORNERS) <= set(gen.masters())
+    # A name on a list of exceptions is one that the rule would refuse.
+    for names,rule in ((quality.MANY,quality.craft),(quality.CORNERS,quality.cut),(quality.SOLID,quality.slab),(quality.SMALL,quality.stature)):
+        kept=names.copy()
+        names.clear()
+        try:
+            idle=[name for name in kept if not rule(name,gen.masters()[name])]
+        finally:
+            names.update(kept)
+        assert not idle, f"no exceptions any more: {idle}"
     square=[(1,1),(15,1),(15,15),(1,15)]
     probe=lambda op,pts: " ".join(quality.cut("probe",dict(parts=[(op,0,0,pts)])))
     assert not probe("V",geo.fillet_chain(square,2.5,True))
@@ -1084,6 +1092,11 @@ def test_icon_ends():
     disc=lambda x,r: ic.plates(0,ic.disc(x,8,r))
     for other,part,bad in ((disc(10,4),0,True),(disc(6,1),0,False),(disc(13,1),0,False),(ic.plates(1,ic.disc(10,8,4)),1,False)):
         assert bool(quality.clash(drawn(*disc(6,4),*other)))==bad,(other[0][3][0],part)
+    # A line of ink inside a body of the solid is not seen: it is cut out there. One that looks out is seen, and so is one in a hole.
+    box,tick=ic.plates(0,ic.box(2,2,14,14)),[(5,8),(7,10),(11,6)]
+    for kind,rows,bad in (("L",box,True),("S",box,True),("G",box,False),("L",ic.plates(0,ic.cut(ic.box(2,2,14,14),ic.disc(8,8,4.5))),False)):
+        assert bool(quality.drowned(dict(drawn(),solid=[*rows,(kind,1,0,tick)])))==bad,kind
+    assert not quality.drowned(dict(drawn(),solid=[*box,("L",1,0,[(8,8),(16,8)])]))
     # What rocks has one hinge, what moves a mark has a mark, and a mark that swells has room.
     said=lambda word,drawing: list(loose_hinges(f'pub fn icon_gesture(name) {{\n    "probe" => {word}\n}}',{"probe":drawing}))
     body,mark=ic.shell(0,ic.box(2,2,14,14)),lambda r: ic.plates(1,ic.disc(8,8,r))

@@ -87,7 +87,7 @@ rice = grow(face, -1)
 add('sushi', 'square', *plates(0, cut(roll, rice)), *plates(1, oval(8, 6, 2, 3, .5)), pivots=[(8, 8)])
 ```
 
-`add(name, family, *parts, pivots=, solid=, hidden=, rotation=)`. Every part carries the number of the piece it moves
+`add(name, family, *parts, pivots=, solid=, hidden=)`. Every part carries the number of the piece it moves
 with. `solid=` is the filled drawing; without it the shells are filled and the `G` and `Q` lines are carved out of them.
 `hidden=` names parts that are only there while the icon moves. `dark=True` is a thing that is a plate in the outline too, such as
 sunglasses: its `G` and `Q` lines are cut out of it in both looks.
@@ -152,9 +152,13 @@ another one (a floppy is not a download), it is a new icon beside the old one.
 
 - The outline is not "less" than the solid. If a part is a mass in life (a chart's slice, a knot, a lamp's roof), it
   is solid in both.
-- Small repeated tiles (bricks, bars of gold, blocks) are solid in both. A frame with a pinhole is a smudge.
+- Small repeated tiles (the windows of a tower, the seeds of a melon) are solid in both. A frame with a pinhole is a smudge.
 - Ink stays even: one width of line, no slab beside lines. If half of an icon is solid, the other half is drawn with the pen.
 - In the solid nothing gets lost: a line on the object is carved out of the body, or drawn with the pen where no body is under it.
+  `drowned` refuses a mark that the body swallows. A mark near the edge of a small body is `carved(mark, True)`: else its ends are
+  taken for seams and part the body.
+- A thing looks the same in every icon it is in. Before drawing a vehicle, a page, a case or a pair of quotes, look for the one that is
+  there (`icon_bodies.py`, or the shard of its nearest relative) and take that body: wheels of one size, lids of one height.
 
 ## 5 Motion
 
@@ -265,6 +269,7 @@ And what blind readers found in the components, where an icon stands beside word
 | The small sizes close up in the bold setting: pinholes, wedges for arrowheads | the pen had 2 sixteenths of the icon at 16 pt and less | `invar_pen` holds it to 1.75 up to 16 pt; from 20 on it is as wide as before |
 | The microphone loses an arm when it is off, in the bold setting only | the strike and its air together grew faster than the parts beside them | `invar_strike_gap`: a heavy strike cuts where the usual one does; `struck` |
 | A dark lump in the middle of a struck eye | the strike goes through the pupil, and half of it stays on the strike | the drawing: what the strike would halve is left out; `struck` |
+| Flush with the usual pen, and with a thin one a tooth stands out of its comb or a second wall looks out under a seat | a line keeps its middle, a body its outer edge, a plate gives way: three rules for one edge | the drawing: one line for both, plates that both `HOLDS`, or a line that ends on the middle of the other's wall; `icon_space.py --only step` looks at every pen |
 | One state is drawn in two sizes at two pens | its solid gave up what a mass beside a hairline does | `HOLDS` as the `side` of the plate |
 | Bars that stand for lines stay as they are while the lines change | a plate has no pen | `BAR` as the `side` of the plate: 1.33 pens thick at every stroke |
 | A mark of running work wobbles, or its arrow is cut off | the head of the arrow lay outside its ring and swung out of the box | the drawing: a smaller ring; `orbit` measures every mark that goes round |

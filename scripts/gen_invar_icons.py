@@ -10,8 +10,9 @@ from pathlib import Path
 import json
 import icon_catalog
 from gen_desktop_icons import read_map
+from icon_draw import FIT
 from icon_geom import clockwise_shell
-from icon_place import held, placed
+from icon_place import held, placed, standing
 from icon_quality import brought, carries, carved, lines_alone, loose, owned
 
 from icon_shards import (
@@ -50,6 +51,18 @@ from icon_shards import (
     shard_zg_road_sport,
     shard_zh_devices_care,
     shard_zi_house_tools,
+    shard_zj_sparkles,
+    shard_zk_minds_code,
+    shard_zl_charts_data,
+    shard_zm_dates_clocks,
+    shard_zn_arrows,
+    shard_zo_files_folders,
+    shard_zp_books_lists,
+    shard_zq_money,
+    shard_zr_shopping_parcels,
+    shard_zs_phones_servers,
+    shard_zt_maps,
+    shard_zu_shapes_signs,
 )
 
 SHARDS = (
@@ -88,6 +101,18 @@ SHARDS = (
     shard_zg_road_sport,
     shard_zh_devices_care,
     shard_zi_house_tools,
+    shard_zj_sparkles,
+    shard_zk_minds_code,
+    shard_zl_charts_data,
+    shard_zm_dates_clocks,
+    shard_zn_arrows,
+    shard_zo_files_folders,
+    shard_zp_books_lists,
+    shard_zq_money,
+    shard_zr_shopping_parcels,
+    shard_zs_phones_servers,
+    shard_zt_maps,
+    shard_zu_shapes_signs,
 )
 
 # Objects stand where the eye finds their middle; the generator seats them. The signs
@@ -121,6 +146,7 @@ PAIRS = {i.name for i in CATALOG if i.solid}
 # The low digit selects geometry. The next selects the paint operation.
 PRIMITIVES = ("Poly", "Cubic", "Arc", "Circle", "Cut")
 ROLES = ("shell", "rail", "symbol", "spot", "rim", "axis", "strike", "break", "ring", "inset-mark", "inset-dot", "open-outline-closed-fill")
+FAR = 16   # no point lies so far from the middle: the line stays where it is drawn
 KINDS = dict(B=("Poly","shell"), L=("Poly","axis"), A=("Poly","rim"),
              G=("Poly","symbol"), S=("Poly","rail"), C=("Circle","shell"),
              D=("Circle","spot"), H=("Circle","shell"), K=("Circle","spot"),
@@ -136,6 +162,8 @@ class Side(float):
 
     `.5` is a tapered object with tight shoulders. `0` welds the top of a body
     straight into the lid above it. In a shard it is written `(side, crown)`.
+    On a cut `0` says that it is a mark: a cut that ends near an edge is a seam
+    else, and runs out over it.
     """
     def __new__(cls, side, crown):
         assert crown in (0, .5), crown
@@ -145,7 +173,7 @@ class Side(float):
 
 
 def fitted(family):
-    return family in ('arrow','tick','cross','chevron','diagonal','letter')
+    return family in FIT
 
 
 def masters():
@@ -153,7 +181,7 @@ def masters():
     return {name: dict(g) for name,g in _drawn().items()}
 
 
-def drawing(name, family, *parts, pivots=(), dx=0, rotation=(), hidden=(), solid=(), seated=True, dark=False):
+def drawing(name, family, *parts, pivots=(), dx=0, hidden=(), solid=(), seated=True, dark=False):
     """What a call of `add` in a shard comes to: the lines end in the walls they meet, and an object is on its seat.
     What is `dark` is a plate in the outline too, and what is cut out of it is cut out of both."""
     if not parts or family not in FRAMES:
@@ -162,11 +190,11 @@ def drawing(name, family, *parts, pivots=(), dx=0, rotation=(), hidden=(), solid
     # is a hole of its own shape.
     parts,solid = ([(k,p,Side(*side) if isinstance(side,tuple) else side,pts) for k,p,side,pts in rows]
                    for rows in (parts,solid))
-    assert all(k=="B" for k,_,side,_ in parts+solid if isinstance(side,Side)), name
+    assert all(k=="B" or k in "GQ" and not side.crown for k,_,side,_ in parts+solid if isinstance(side,Side)), name
     filled = carved(solid or parts)
     if filled != (solid or parts):
         solid = filled
-    parts = held(parts, hidden)
+    parts,solid = standing(held(parts, hidden)),standing(solid)
     # One hinge holds every part, so an object turns as one piece.
     if len(pivots) == 1:
         pivots = list(pivots)*(1+max(p for _,p,*_ in parts))
@@ -174,7 +202,7 @@ def drawing(name, family, *parts, pivots=(), dx=0, rotation=(), hidden=(), solid
     # A sign of lines alone is fitted to the size of its frame; an object keeps the size it is drawn at.
     assert not (seated and fitted(family) and all(k in "LSEUT" for k,*_ in parts+solid)), f"{name}: draw it in a square frame"
     assert not dark or not solid and all(k in "PGQ" for k,*_ in parts), name
-    g = dict(family=family, parts=parts, pivots=pivots, dx=dx, rotation=rotation, hidden=hidden, solid=solid, dark=dark)
+    g = dict(family=family, parts=parts, pivots=pivots, dx=dx, hidden=hidden, solid=solid, dark=dark)
     g['solid'] = owned(g)
     return placed(g) if seated else g
 
@@ -295,34 +323,33 @@ def compile_library():
         strike_pair = drawings.get(name+'-off',g)
         struck=any(k in 'XZ' for drawing in (g,strike_pair) for k,_,_,_ in drawing['parts'])
         grouped=grouped and (g['dark'] or any(k in 'BCMVHF' for k,_,_,_ in g['parts']) or any(k in 'BCMVHFP' for k,_,_,_ in g['solid']))
-        batch=not struck and not g['rotation'] and dotted_frame(g['parts'])
+        batch=not struck and dotted_frame(g['parts'])
         flags=int(family=='square')+2*grouped+4*clipped+8*axes+16*struck+32*batch+64*g['dark']
         blob+=one(count)+one(len(g['parts'])+len(g['solid']))+one(flags)+coord(g['dx'])
-        span=max(FRAMES[family]) if family in ('arrow','tick','cross','chevron','letter') else 10 if family=='diagonal' else 14
+        span=FIT.get(family,14)
         blob+=coord(span/2)+one(sum(1<<part for part in loose(g) if part < 6))
         pivots=g['pivots'] or [(8,8)]*count
         assert len(pivots)==count,f"{name}: {len(pivots)} pivots for {count} parts"
-        for i,(x,y) in enumerate(pivots):
-            angle=g['rotation'][i] if g['rotation'] else 0.
-            blob+=coord(x+2)+coord(y+2)+word(round(angle*1024)+4096)    # it may lie outside: what the wind brings comes from there
+        for x,y in pivots:
+            blob+=coord(x+2)+coord(y+2)    # it may lie outside: what the wind brings comes from there
         rows=[(g['parts'],bool(g['solid']),run) for run in g['parts']]+[(g['solid'],2,run) for run in g['solid']]
         alone={when: lines_alone(runs) for runs,when in ((g['parts'],bool(g['solid'])),(g['solid'],2))}
         for siblings,when,(kind,part,side,pts) in rows:
             if alone[when]:    # every line of such a sign keeps to the box by one rule, wherever it lies
                 kind={'S':'L','U':'T'}.get(kind,kind)
             primitive,role=KINDS[kind]
+            internal=interior_run((kind,part,side,pts),siblings)
             if kind in ('V', 'P'):
                 pts = clockwise_shell(pts)
             if kind=='A' and any(r[0]=='J' and r[1]==part for r in g['parts']):
                 role='ring'
             if (role=='axis' and primitive!='Cut') or kind=='F' and not side:
-                side=0 if alone[when] or fitted(family) else span*.32
+                side=0 if alone[when] or fitted(family) else FAR if kind=='F' else span*.32
             legs = kind=='Y'
             if kind=='F' and (len(pts)<4 or (len(pts)-1)%3 or pts[0]==pts[-1]):
                 raise ValueError(f"{name}: expected an open chain of cubic segments")
             if primitive=='Arc':
                 assert len(pts)>=3+2*legs and (len(pts)-2*legs)%3==0
-            internal=interior_run((kind,part,side,pts),siblings)
             crown = getattr(side,'crown',1)
             legs = legs or crown==.5
             internal = internal or crown==0

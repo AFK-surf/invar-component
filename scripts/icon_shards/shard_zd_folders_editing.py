@@ -1,18 +1,12 @@
 """Folders, clipboards and tables, and what is done to a drawing."""
 from math import sqrt
+
 from icon_bodies import (
-    Body, BOOKMARK, carved, CLIPBOARD, CORNER, cross, DIRECTORY, dot, FILE, five_star, FOLDER, heart_line, hours, minus, open_frame,
-    padlock, pencil, query, small_cog, sparkle, tick)
-from icon_cut import AIR, apart, bar, box, cut, disc, ease, grow, HALO, join, oval, pen, plates, poly, rails, round_, shell, solid, turn
+    BOOKMARK, CLIPBOARD, CORNER, DIRECTORY, FILE, LEAF, PAD, RAISED, before, carved, cross, dot, five_star, heart_line, hours, minus, padlock, pencil,
+    query, small_cog, sparkle, tick)
+from icon_cut import AIR, HALO, PEN, apart, bar, box, cut, disc, ease, grow, join, oval, pen, plates, poly, rails, round_, shell, solid, turn
 from icon_geom import arrowhead, circle_arc, fillet_chain, fit_box, line, polar, rising
 from icon_parts import bend, curve, moored, star, yielding
-
-# Bodies that stand further to the upper left than those of the set, as `mail-clock` does, so that a mark over their corner stays on the
-# square: a folder a unit higher, which keeps its flap and the bend beside it, the board of `clipboard-paste`, and a page of half a unit
-# less all round.
-RAISED = Body('tray', [(x, y-1) for x, y in FOLDER], side=11)
-PAD = Body('square', [(1, 2.5), (12.5, 2.5), (12.5, 14), (1, 14)], side=10, rest=tuple(plates(0, box(4, 1, 9.5, 4.5, 1.25))))
-LEAF = Body('upright', [(1.5, 1), (8.75, 1), (13, 5.25), (13, 14), (1.5, 14)], side=10)
 
 
 def beat(y, left=4.75):
@@ -29,15 +23,6 @@ def lead(x=6.75, y=15., size=8.25):
     (body, _), (edge, (a, b)) = drawn(0, 0), drawn(.25, .5)
     out = lambda p, q: (2*p[0]-q[0], 2*p[1]-q[1])
     return body, edge, poly(edge, 1.25), bar(out(a, b), out(b, a), AIR, False)
-
-
-def before(add, name, body, mark, room, turn, filled=None, plate=None):
-    """A mark with a body of its own over the lower right of another. The wall may end where its bend does, which `open_frame` takes for a
-    stump and draws back to the corner before, so it is asked for half the corner and draws the whole. `plate` is the body of the solid where it is
-    more than the same body cut out."""
-    walls = [(kind, part, body.side, pts) for kind, part, _, pts in open_frame(body.outline, body.side/2, room)]
-    add(name, body.family, *walls, *body.rest, *mark, pivots=[(8, 8), turn],
-        solid=(*plates(0, plate or ease(cut(body.shape(), grow(room)), .5)), *body.rest, *(filled or mark)))
 
 
 def folders(add):
@@ -92,11 +77,12 @@ def boards(add):
 
     holds('check', tick(8, 9.25), tick(8, 10.5))
     holds('pulse', beat(9.25, 3), beat(10.5))
-    # The bars of `file-chart`. Those of the solid are shorter: nearer to the slit of the clip they would run into it. All stand on one line in
-    # both, or they would leave their foot in the solid as they grow.
+    # The bars of `file-chart`, which keep their width under a bold pen. Those of the solid are shorter: nearer to the slit of the clip they
+    # would run into it. All stand on one line in both, or they would leave their foot in the solid as they grow.
     places = 5.5, 8, 10.5
-    bars = lambda foot, *tops: [('G', i, 0, [(x, foot), (x, y)]) for i, (x, y) in enumerate(zip(places, tops), 1)]
-    holds('chart', bars(11.5, 9.25, 7, 8.25), bars(11.5, 10.25, 8.75, 9.5), [(x, 11.5) for x in places])
+    bars = lambda *tops: [(i, [(x, 11.5), (x, y)]) for i, (x, y) in enumerate(zip(places, tops), 1)]
+    holds('chart', [('I', i, PEN, run*3) for i, run in bars(9.25, 7, 8.25)], [('G', i, 0, run) for i, run in bars(10.25, 8.75, 9.5)],
+          [(x, 11.5) for x in places])
     # Outside, as with every other thing a model works on. On the board it was the plus of a first-aid kit at 16 px.
     x, y = 12, 12
     room = box(x-3, y-3, 30, 30, [3, 0, 0, 0])

@@ -7,7 +7,7 @@ from math import acos, cos, degrees, dist, hypot, pi, radians, sin, sqrt
 
 from icon_cut import (AIR, HALO, PEN, apart, bar, box, common, cut, disc, ease, grow, join, plates, poly, rail, ribbon, round_, shell, solid, trim,
                       turn)
-from icon_geom import bearing, chain, circle_arc, circle_line_tangent, fillet_chain, four_circle_star, line, polar, spin, valley
+from icon_geom import bearing, chain, circle_arc, circle_circle_intersect, circle_line_tangent, fillet_chain, four_circle_star, line, polar, spin, valley
 from icon_quality import HOLDS
 
 TAU = 2*pi
@@ -99,7 +99,16 @@ def numeral(n, left, foot, wide=4, high=8, part=1, column=False):
 
 
 def drop(cx, cy, r, tip, point=.5):
-    return round_((cx, tip+point, point), (cx, cy, r))
+    """A drop whose flanks are two wide arcs against its point and its belly: a straight one shows where it runs into the circle."""
+    flank = round(64/3*r)/4
+    (x, y), _ = circle_circle_intersect((cx, cy), flank-r, (cx, tip+point), flank-point, 1)
+    reach = abs(x-cx)
+    return round_((cx, tip+point, point), (cx-reach, y, flank), (cx, cy, r), (cx+reach, y, flank))
+
+
+def sickle(x, y, r, hollow, off):
+    """A moon that opens to the upper right: a disc, and a second one, `off` units further that way, taken out of it."""
+    return ease(cut(disc(x, y, r), disc(x+off*sqrt(.5), y-off*sqrt(.5), hollow)), .5)
 
 
 def cloud(*lobes, nick=.75):
@@ -176,7 +185,7 @@ def rim(part, pts, radii):
     """The pen line along the inside of a polygon, as one closed line. The wall of
     a shell swings round a hollow corner in an arc wider than the pen, which reads
     as a hump; here the line turns there as sharply as it does anywhere else."""
-    w, n, edges = PEN/2, len(pts), []
+    w, edges = PEN/2, []
     for (x, y), (u, v) in zip(pts, pts[1:]+pts[:1]):
         d = dist((x, y), (u, v))
         u, v = (u-x)/d, (v-y)/d

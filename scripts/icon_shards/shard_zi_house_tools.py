@@ -1,12 +1,10 @@
 """What stands in a house and lies in a box of tools."""
 from math import degrees, dist, sqrt
-from icon_bodies import carved, padlock, RING, SHIELD
-from icon_cut import (
-    AIR, bar, box, cut, disc, ease, grow, join, mirror, pen, plates, poly, rails, ribbon, round_, shell, solid, turn)
-from icon_geom import (
-    belt, circle_arc, circle_circle_intersect, circle_line_tangent, fillet_chain, gear_from_circles, line, polar, spin, valley)
-from icon_parts import apart, bend, curve, drop, engraved, half_down, rim, ring_, TAU, wisp, yielding
 
+from icon_bodies import RING, SHIELD, carved, padlock
+from icon_cut import AIR, apart, bar, box, cut, disc, ease, grow, join, mirror, pen, plates, poly, rails, ribbon, round_, shell, solid, turn
+from icon_geom import belt, circle_arc, circle_circle_intersect, circle_line_tangent, fillet_chain, gear_from_circles, line, polar, spin, valley
+from icon_parts import bend, curve, drop, engraved, half_down, wisp, yielding
 
 
 def cog(x, y, teeth, reach, turned):
@@ -52,8 +50,8 @@ def machines(add):
     handle = lambda y: bar((5, y), (11, y))
     add('dishwasher', 'square', *shell(0, FRONT), *plates(0, handle(4.25)), *plates(1, glass), pivots=[(8, 8), (8, 9.25)],
         solid=(*plates(0, cut(FRONT, handle(3.75), glass)), *plates(1)))
-    # Flatter than the air of `smoke-detector`, so that it stands as far off the panel as off the foot.
-    warm = [wisp(x, 9.25, 1, 1.75, 42) for x in (6, 10)]
+    # The air of `seat-heated`, as far off the panel as off the foot. If it swings less it is two lumps at 12 px, and if more a pair of dollars.
+    warm = [wisp(x, 9.25) for x in (6, 10)]
     add('dryer', 'square', *shell(0, FRONT), *plates(0, *PANEL()), *carved(warm), pivots=[(8, 8), (8, 9.25)],
         solid=(*plates(0, cut(FRONT, *PANEL(3.75), *[ribbon(w[3]) for w in warm])), *plates(1)))
     # Two sizes of burner across from each other: four alike are a die. As rings they are pinholes at 12 px.
@@ -89,9 +87,10 @@ def openings(add):
     gable, bay = poly([(8, 1), (15, 4.5), (15, 15), (1, 15), (1, 4.5)], [.75, 1, .75, .75, 1]), box(4, 6.75, 12, 17, [.5, .5, 0, 0])
     add('garage-open', 'square', ('A', 0, 4, [(1, 14.25), (1, 4.5), (8, 1), (15, 4.5), (15, 14.25)]), *plates(1, bar((4.5, 8.25), (11.5, 8.25))),
         solid=(*plates(0, ease(cut(gable, bay))), *plates(1, box(5, 7.75, 11, 9.5, .25))))
-    # The posts of `fence`, and two wings that meet under one arch. More bars are a cage.
-    posts = [box(x, 3.5, x+3, 14.5, [1.5, 1.5, .5, .5]) for x in (1, 12)]
-    add('gate', 'square', *plates(0, *posts), curve(0, circle_arc(8, 9, 5.5, 210, 330)), pen((8, 4), (8, 13.75)), pen((2.5, 11.75), (13.5, 11.75)))
+    # Two wings that meet under one arch, between posts that stand higher. More bars are a cage, and posts as broad as those of `fence` run into
+    # the arch and make a black slab of each side. The arch is flat, or it leaves a needle of white beside each post.
+    posts = [pen((x, 1.75), (x, 14.25)) for x in (1.75, 14.25)]
+    add('gate', 'square', *posts, curve(0, circle_arc(8, 11.25, 8, 219, 321)), pen((8, 3.25), (8, 13.75)), pen((1.75, 11.25), (14.25, 11.25)))
 
 
 def water(add):
@@ -100,11 +99,10 @@ def water(add):
     head = poly([(5.5, 9.5), (10.5, 9.5), (9.25, 11.5), (9.25, 14.75), (6.75, 14.75), (6.75, 11.5)], [.75, .75, .5, .25, .25, .5])
     spray = [curve(i, jet(8, 9.5, way, *more)) for i, a, *more in ((1, 76, 10, 3.25, 8), (2, 44, 4.5, 3.5, 6.75)) for way in (-a, a-180)]
     add('sprinkler', 'square', GROUND, *plates(0, head), *spray, pivots=[(8, 14), (8, 6.25), (8, 7)])
-    # Its wheel, its plate on the wall and its long mouth part it from `faucet`. The wheel stays a ring when the tap is filled.
-    tap = poly([(1.5, 7.5), (13.5, 7.5), (13.5, 14.5), (9, 14.5), (9, 12), (1.5, 12)], [.25, 4.5, .25, .25, .25, .25])
-    fixed = pen((1.75, 6.25), (1.75, 13.25)), pen((7, 6), (7, 8))
-    add('spigot', 'square', *fixed, *shell(0, tap), ring_(7, 3.75, 2.75),
-        solid=(*fixed, *plates(0, tap), ('E', 0, 0, [(7, 3.75), (2.75, 2.75), (0, TAU)])))
+    # Its plate on the wall, its deep body and its long mouth part it from `faucet`, whose handle it has: a wheel on a neck was a head.
+    tap = poly([(1.5, 5.25), (14, 5.25), (14, 15), (9, 15), (9, 10.75), (1.5, 10.75)], [.25, 5.25, .5, .5, .75, .25])
+    fixed = pen((1.75, 4.25), (1.75, 11.75)), pen((7, 1.75), (7, 6)), pen((4, 1.75), (10, 1.75))
+    add('spigot', 'square', *fixed, *shell(0, tap), solid=(*fixed, *plates(0, tap)))
     # The collars of `water-leak` on a bend. Without a drop, which says that something is wrong.
     collars = box(1, 1.5, 3.5, 8, .75), box(8, 12.5, 14.5, 15, .75)
     walls = [bend([(3, y), (x, y), (x, 13)], [0, r, 0]) for x, y, r in ((13, 3, 6), (9.5, 6.5, 2.5))]
@@ -113,9 +111,10 @@ def water(add):
 
 
 def air(add):
-    # Seen from the side it blows to: air that falls out of a wide grille is `air-conditioner`.
+    # Seen from the side it blows to: air that falls out of a wide grille is `air-conditioner`. The air is that of `dryer`, laid
+    # down and bent a little more: here it is shorter, and with less of a bend three dashes.
     grille, gaps = box(1, 1.5, 7.5, 14.5, 1.75), (5.75, 10.25)
-    breath = [('U', i, 0, spin(wisp(11.75, y, i, 1.75, 42)[3], 90, (11.75, y))) for i, y in enumerate((3.5, 8, 12.5), 1)]
+    breath = [('U', i, 0, spin(wisp(11.75, y, i, 1.5, 55)[3], 90, (11.75, y))) for i, y in enumerate((3.5, 8, 12.5), 1)]
     add('air-vent', 'square', *shell(0, grille), *[('G', 0, 0, [(1.75, y), (6.75, y)]) for y in gaps], *breath,
         pivots=[(4.25, 8), *[(7, y) for y in (3.5, 8, 12.5)]])
     # The tank of `humidifier`. There the drop is inside and mist goes out, here the drop goes in.
@@ -201,12 +200,15 @@ def draw_house(add):
     add('shield-lock', 'upright', *rails(0, yielding(SHIELD.shape(), room)), *lock, pivots=[(8, 8), (11.5, 11)],
         solid=(*plates(0, ease(cut(SHIELD.shape(), grow(room)), .5)), *lock))
 
-    # `jacket` made longer: narrower at the shoulders, its lapels cross lower, its sleeves end higher, and the skirt widens below them.
-    both = lambda half, radii: ([(8+x, y) for x, y in half]+[(8-x, y) for x, y in reversed(half)], radii+radii[::-1])
-    lapels, front = fillet_chain([(5.25, 1.75), (8, 7.75), (10.75, 1.75)], [.5]), pen((8, 7.75), (8, 14))
-    cut_out = both([(3, 1), (6, 2.75), (6, 10.5), (4, 10.5), (4, 6), (3, 6), (3, 9.75), (4.5, 15)], [.75, 2.25, .75, .25, .5, .5, 4, .75])
-    add('coat', 'square', rim(0, *both([(3, 1), (6, 2.75), (6, 10.5), (3.75, 10.5), (4.5, 15)], [.75, 2.25, 1, .25, 1])), ('U', 0, 0, lapels), front,
-        solid=plates(0, *apart(ease(cut(poly(*cut_out), poly([(4.65, 0), (11.35, 0), (8, 7)], [0, 0, .5]), bar((8, 5), (8, 20), AIR)), .5))))
+    # `jacket` made longer: its sleeves are cut slanting and end higher, and the skirt widens below them to the hem. Without the neck bar the
+    # shoulders are two humps. In the solid the gap of the arm opens at the cuff.
+    half = [(5, 1.75), (2.75, 3), (1.75, 10.25), (4.5, 10.25), (3.25, 14.25)]
+    coat = 'U', 0, 0, fillet_chain([*half, *[(16-x, y) for x, y in half[::-1]]], [.5, 1.75, .75, .25, .75, .75, .25, .75, 1.75, .5], True)
+    seams = [curve(0, line(p, q)) for p, q in (((8, 7.5), (8, 14.25)), ((4.85, 8.5), (4.5, 10.25)), ((11.15, 8.5), (11.5, 10.25)))]
+    cloth = poly([(4.25, 1.4), (7.5, 7.6), (7.5, 15), (2.25, 15), (4.75, 11), (.9, 11), (2.1, 2.5)], [.5, .5, .25, .75, 0, 1, 2.25])
+    cloth = ease(cut(cloth, bar((5, 7.75), (4.3, 11.25), AIR)), .5)
+    add('coat', 'square', coat, bend([(5, 1.75), (8, 7.5), (11, 1.75)], .5), *seams,
+        solid=plates(0, *apart(cloth), *apart(mirror(cloth)), poly([(5.25, 1), (10.75, 1), (8, 6.5)], .5)))
 
 
 def draw_tools(add):

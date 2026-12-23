@@ -5,53 +5,16 @@ Arc angles are radians; constructions from icon_geom take degrees. Filled names
 reuse their base outline.
 
 Shared skeleton of this shard:
-- graph nodes are rings of outer radius NODE; a connector is welded into a
-  ring, ending WELD from its centre, so its cap sits in the ring's stroke and
-  never reaches into the hole at any weight;
 - free curves are cubic chains with uneven handles (slow start, fast finish);
 - solid marks (stars, bars, the urgent tile) cut their counters as even-odd
   spots, one stroke width wide.
 """
-from math import atan2, cos, degrees, dist, pi, sin, sqrt
+from math import atan2, degrees, dist, pi, sqrt
+import icon_cut as C, icon_geom as G
 
-import icon_cut as C
-import icon_geom as G
-from icon_cut import SLASH
-
-NODE = 2.5
-WELD = 2
-
-
-def _p(x, y):
-    return (round(x, 4), round(y, 4))
-
-
-def arc(cx, cy, rx, ry, a0, a1, first=True):
-    """Cubic chain of an elliptical arc, split into quarter turns at most."""
-    steps = max(1, int(abs(a1 - a0) / (pi / 2) - 1e-9) + 1)
-    out = [_p(cx + rx * cos(a0), cy + ry * sin(a0))] if first else []
-    for i in range(steps):
-        u = a0 + (a1 - a0) * i / steps
-        v = a0 + (a1 - a0) * (i + 1) / steps
-        h = 4 / 3 * (sin((v - u) / 2) / (1 + cos((v - u) / 2)))
-        out += [
-            _p(cx + rx * (cos(u) - h * sin(u)), cy + ry * (sin(u) + h * cos(u))),
-            _p(cx + rx * (cos(v) + h * sin(v)), cy + ry * (sin(v) - h * cos(v))),
-            _p(cx + rx * cos(v), cy + ry * sin(v)),
-        ]
-    return out
-
-
-def seg(a, b):
-    """A straight run written as a cubic, for mixing with curves."""
-    return [_p(a[0] + (b[0] - a[0]) / 3, a[1] + (b[1] - a[1]) / 3),
-            _p(a[0] + (b[0] - a[0]) * 2 / 3, a[1] + (b[1] - a[1]) * 2 / 3), _p(*b)]
-
-
-def toward(a, b, d):
-    """The point d along the way from a to b."""
-    l = sqrt((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2)
-    return _p(a[0] + (b[0] - a[0]) * d / l, a[1] + (b[1] - a[1]) * d / l)
+from icon_bodies import ASKS, BRANCH, FAR, NEAR, TRUNK, commit
+from icon_parts import behind, moored, wall
+from icon_quality import HOLDS
 
 
 def joined(*pieces, closed=True):
@@ -66,29 +29,16 @@ def joined(*pieces, closed=True):
     return G.chain(*runs, closed=closed)
 
 
-def star(x, y, cut, tip):
-    """A four-point star cut by four equal circles, its points one small circle."""
-    return G.four_circle_star(x, y, sqrt((cut + tip) ** 2 - tip * tip), tip)
+def star(x, y, reach, hollow, tip):
+    """A four-point star: four equal circles for its sides, a small one for each point. The sides lean towards each other
+    all the way out. Where they run side by side the arm is a bone with a knob on it."""
+    d = reach - tip
+    c = (d + sqrt(2 * (hollow + tip) ** 2 - d * d)) / 2
+    return G.belt(*[w for q in (0, 90, 180, 270) for w in ((*G.polar(x, y, d, q), tip), (*G.polar(x, y, c * sqrt(2), q + 45), -hollow))])
 
 
 def shell(points):
     return G.clockwise_shell(points)
-
-
-def boxed(points, box=(1, 1, 15, 15)):
-    """Scale a cubic chain uniformly about its centre so its curve fills the box."""
-    xs, ys = [], []
-    for i in range(0, len(points) - 3, 3):
-        a, b, c, d = points[i:i + 4]
-        for k in range(17):
-            t = k / 16
-            u = 1 - t
-            xs.append(u ** 3 * a[0] + 3 * u * u * t * b[0] + 3 * u * t * t * c[0] + t ** 3 * d[0])
-            ys.append(u ** 3 * a[1] + 3 * u * u * t * b[1] + 3 * u * t * t * c[1] + t ** 3 * d[1])
-    f = min((box[2] - box[0]) / (max(xs) - min(xs)), (box[3] - box[1]) / (max(ys) - min(ys)))
-    mx, my = (max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2
-    cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
-    return [(cx + (x - mx) * f, cy + (y - my) * f) for x, y in points]
 
 
 def draw(add):
@@ -122,56 +72,29 @@ def draw(add):
     )
     add('terminal', 'tray',
         ('B', 0, 11, [(1, 2), (15, 2), (15, 14), (1, 14)]),
-        ('G', 0, 0, [(5, 6.5), (6.5, 8), (5, 9.5)]),
-        ('G', 1, 0, [(9, 9.5), (11, 9.5)]),
-        pivots=[(8, 8), (10, 9.5)],
+        ('G', 0, 0, [(4.75, 6), (6.75, 8), (4.75, 10)]),
+        ('G', 1, 0, [(8.75, 10), (11.25, 10)]),
+        pivots=[(8, 8), (10, 10)],
     )
-    # A shell, a head and three pairs of legs, all in the pen. The head is an
-    # arch on the shell: solid, it was the darkest spot of a column and ran
-    # together with the front legs, and with feelers in its place the bug was
-    # a tick. The arch is a circle as far as the shell, with a unit of
-    # white in it: with straight sides it was a padlock. The legs spread as they go out, or their whites close with a
-    # heavy pen.
-    back = C.round_((8, 9.25, 4), (8, 11, 4))
+    # A shell, a head and three pairs of legs, all in the pen. The head is a circle that the shell covers half: with feelers in
+    # its place the bug was a tick. Solid, it is a plate a unit off the shell, or it is the bow of a padlock. The legs spread
+    # as they go out, or their whites close with a heavy pen.
+    back, face = C.round_((8, 9.25, 4), (8, 11, 4)), C.disc(8, 4.75, 3.5)
     limbs = [('L', part, 0, [(8 + s * a, y), (8 + s * 6.25, z)]) for part, s in ((1, -1), (2, 1))
-             for a, y, z in ((3.5, 7.75, 5.75), (3.75, 10.25, 10.25), (3.5, 12.75, 14.25))]
-    face = ('U', 0, 0, G.circle_arc(8, 5, 2.25, 158, 382))
-    add('bug', 'square', *C.shell(0, back), face, *limbs, seated=True,
-        solid=(*C.plates(0, C.ease(C.cut(back, C.bar((8, 8.5), (8, 16))), .25)), face, *limbs))
-    # Git family: rings of one size at the corners of a square, every
-    # connector welded into the rings it joins, so nothing hangs loose. The
-    # branch leaves the trunk half way: the white over it is the white under
-    # it. A frame wider than it is high gives an arrow more air, but in a
-    # column these were wider than every icon over and under them.
-    near, far = 3.75, 12.25
-    a, b, c, d = (near, near), (far, near), (near, far), (far, far)
-    TRUNK = ('L', 0, 0, [(near, near + WELD), (near, far - WELD)])
-    add('git-branch', 'square',
-        ('C', 1, 0, [a, (NODE, 0)]),
-        ('C', 0, 0, [c, (NODE, 0)]),
-        ('C', 2, 0, [b, (NODE, 0)]),
-        TRUNK,
-        ('U', 0, 0, G.fillet_chain([(far, near + WELD), (far, 7.75), (near, 7.75)], [2.0])),
-    )
-    # The request: the head on the right rises from its commit and turns
-    # back towards the branch it targets, ending in an open arrow.
-    pr = (
-        ('C', 0, 0, [a, (NODE, 0)]),
-        ('C', 0, 0, [c, (NODE, 0)]),
-        TRUNK,
-        ('C', 0, 0, [d, (NODE, 0)]),
-        # Its tip stands level with the middle of the ring it asks for, and its arms end a unit from the line behind them.
-        ('U', 0, 0, G.fillet_chain([(far, far - WELD), (far, near), (8.65, near)], [1.5])),
-        ('L', 0, 0, G.arrowhead((7.75, near), 180, 2.25)),
-    )
+             for a, y, z in ((3.5, 7.75, 5.5), (3.75, 10, 10), (3.5, 12.5, 14.25))]
+    add('bug', 'square', *C.shell(0, back), *C.rails(0, moored(face, back)), *limbs, seated=True,
+        solid=(*C.plates(0, C.ease(C.cut(back, C.bar((8, 9.25), (8, 16))), .25), *behind(face, back)), *limbs))
+    add('git-branch', 'square', commit(NEAR, NEAR, 1), commit(NEAR, FAR), commit(FAR, NEAR, 2), TRUNK, BRANCH)
+    # The request: the head on the right rises from its commit and turns back towards the branch it targets.
+    pr = (commit(NEAR, NEAR), commit(NEAR, FAR), TRUNK, commit(FAR, FAR), *ASKS)
     # Two names, one drawing, so they move alike as well.
     for name in ('git-pull-request', 'git-pr'):
         add(name, 'square', *((k, (1 if i == 0 else 2) if k == 'C' else part, side, pts)
                               for i, (k, part, side, pts) in enumerate(pr)))
     add('workflow', 'square',
-        ('B', 0, 8, [(1, 1), (6.5, 1), (6.5, 6.5), (1, 6.5)]),
-        ('B', 0, 8, [(9.5, 9.5), (15, 9.5), (15, 15), (9.5, 15)]),
-        ('U', 1, 0, G.fillet_chain([(3.75, 6), (3.75, 12.25), (10, 12.25)], [2.0])),
+        ('B', 0, 9, [(1, 1), (7, 1), (7, 7), (1, 7)]),
+        ('B', 0, 9, [(9, 9), (15, 9), (15, 15), (9, 15)]),
+        ('U', 1, 0, G.fillet_chain([(4, 6.5), (4, 12), (9.5, 12)], [2.0])),
     )
     add('network', 'square',
         ('K', 0, 0, [(8, 2.75), (1.75, 0)]),
@@ -188,21 +111,19 @@ def draw(add):
         ('K', 2, 0, [(10.25, 10), (1.25, 0)]),
         pivots=[(8, 8), (5.75, 10), (10.25, 10)],
     )
-    # Two hemispheres, each four circles joined where they cross, mirrored
-    # about the seam; one concentric fold in the middle of each half.
+    # Two halves, each three equal circles, and in every cleft between two of them a fold that runs in from the wall. Loose in
+    # the middle of a half a fold is an eye, and one to a half is a brow.
     def brain():
-        half = [(10.25, 3.75, 2.75), (11.75, 8, 3.25), (10.25, 12.25, 2.75)]
+        half = [(10.5, 4, 3), (12, 8, 3), (10.5, 12, 3)]
         lobes = half + [(16 - x, y, r) for x, y, r in reversed(half)]
-        out = []
-        for a, b in zip(lobes, lobes[1:] + lobes[:1]):
-            out += [a, (*G.valley(a[:2], a[2], b[:2], b[2], 0.5, -1), -0.5)]
-        return G.belt(*out)
-    add('brain', 'square',
-        ('V', 0, 0, brain()),
-        ('G', 0, 0, [(8, 2.75), (8, 13.25)]),
-        ('Q', 0, 0, G.circle_arc(4.25, 9.25, 1.25, -90, 0)),
-        ('Q', 0, 0, G.circle_arc(11.75, 9.25, 1.25, 180, 270)),
-    )
+        return C.round_(*[w for p, q in zip(lobes, lobes[1:] + lobes[:1]) for w in (p, (*G.valley(p[:2], p[2], q[:2], q[2], .5, -1), -.5))])
+
+    def folds(start, end):
+        # Along the line on which the two circles meet, then level.
+        run = G.fillet_chain([(11.25 + 4 * start, 6 - 1.5 * start), (11.25, 6), (end, 6)], [3.5])
+        return [[(8 + s * (x - 8), 8 + t * (y - 8)) for x, y in run] for s in (1, -1) for t in (1, -1)]
+    add('brain', 'square', wall(0, brain()), ('L', 0, 0, [(8, 3.25), (8, 12.75)]), *[('U', 0, 0, run) for run in folds(.35, 10.5)],
+        solid=C.plates(0, *C.apart(C.ease(C.cut(brain(), C.box(7.5, 0, 8.5, 16, 0), *[C.ribbon(run) for run in folds(1, 10.25)]), .5))))
     # Two pins a side. The die is one solid square: a ring there has no core. It is two pens wide and leaves as much air
     # round it as the frame is thick with a heavy pen: a wider one and its frame ran into a knot.
     add('cpu', 'square',
@@ -211,36 +132,26 @@ def draw(add):
         *[('L', 0, 0, p) for q in (6, 10) for p in (
             [(q, 1.75), (q, 3)], [(q, 14.25), (q, 13)], [(1.75, q), (3, q)], [(14.25, q), (13, q)])],
     )
-    # A forged open-end spanner: a circular head with a round-bottomed jaw
-    # slot at 45 degrees and a stadium handle, one closed outline.
-    def wrench(head=5, grip=2.25, jaw=2, tip=1, neck=1.5, deep=2.5):
-        """A shallow jaw, so the white of the grip runs into the head without a needle on either side."""
-        side = [((head - tip) ** 2 - (jaw + tip) ** 2) ** 0.5, jaw + tip]
+    # An open-end spanner: a round head, a jaw at 45 degrees and a handle not half as wide, one closed line.
+    def wrench(head=5, grip=2.25, neck=2, tip=1, open=40):
+        """The sides of the jaw point at the middle of the head, so its tips are square ends. Between parallel sides they are
+        hooks, and the white in them a needle."""
         fork = -((head + neck) ** 2 - (grip + neck) ** 2) ** 0.5
-        wheels = [(0, 0, head), (fork, grip + neck, -neck), (-7.5 * sqrt(2), 0, grip), (fork, -grip - neck, -neck),
-                  (0, 0, head), (side[0], -side[1], tip), (deep, 0, -jaw), (*side, tip)]
+        wheels = [(0, 0, head), (fork, grip + neck, -neck), ((grip - 9) * sqrt(2), 0, grip), (fork, -grip - neck, -neck),
+                  (0, 0, head), (*G.polar(0, 0, head - tip, -open), tip), (1.5, 0, -1), (*G.polar(0, 0, head - tip, open), tip)]
         u = 1 / sqrt(2)
-        return G.belt(*[(10 + (x + y) * u, 6 + (y - x) * u, r) for x, y, r in wheels])
+        return C.round_(*[(10 + (x + y) * u, 6 + (y - x) * u, r) for x, y, r in wheels])
     # It turns about its head, which holds the nut.
-    add('wrench', 'square', ('V', 0, 0, wrench()), pivots=[(11.75, 4.25)])
-    # One square piece, left and bottom edges straight, a round tab from
-    # the middle of the top and of the right edge, each standing a little
-    # proud so its neck reads; corners all on one radius. The tabs sit left of and below the middle of their edges, so
-    # the corner between them is a corner like the others and not a step.
-    def puzzle(edge=4, tab=2, neck=0.75, mid=6, corner=2):
-        # A neck wheel rests on the edge and touches the tab from outside.
-        reach = ((tab + neck) ** 2 - (edge - neck - 1 - tab) ** 2) ** 0.5
-        top = [(mid - reach, edge - neck, -neck), (mid, 1 + tab, tab), (mid + reach, edge - neck, -neck)]
-        side = [(16 - y, 16 - x, r) for x, y, r in reversed(top)]
-        left, right, over, under = 1 + corner, 16 - edge - corner, edge + corner, 15 - corner
-        return G.belt((left, over, corner), *top, (right, over, corner), *side, (right, under, corner), (left, under, corner))
-    add('puzzle', 'square',
-        ('V', 0, 0, puzzle()),
-    )
+    add('wrench', 'square', wall(0, wrench()), pivots=[(11.75, 4.25)], solid=C.plates(0, wrench()))
+    # A piece with a knob on one side and the hole for the next one's knob on the other. Two knobs with a corner between them were a
+    # thumb and a finger. A knob is wider than the neck it stands on: half a disc is a wart on a box.
+    blank = C.ease(C.cut(C.box(1, 2, 11, 14, 2), C.disc(2.5, 8, 2)), 1)
+    piece = C.ease(C.join(blank, C.disc(12.5, 8, 2.5)), .5)
+    add('puzzle', 'square', wall(0, piece), solid=C.plates(0, piece))
     add('sparkles', 'square',
-        ('V', 0, 0, shell(star(6.75, 9, 5, 0.75))),
-        ('P', 1, 0, shell(star(12.75, 3.25, 2, 0.5))),
-        pivots=[(6.75, 9), (12.75, 3.25)],
+        ('V', 0, 0, shell(star(6.75, 9.25, 5.75, 5.75, .75))),
+        ('P', 1, HOLDS, shell(star(12.75, 3.25, 2.25, 2.25, .5))),
+        pivots=[(6.75, 9.25), (12.75, 3.25)],
     )
     # Each wave is held to its declared width, square ends included. Dot and
     # waves stand evenly apart.
@@ -258,20 +169,17 @@ def draw(add):
     # Two waves open at the bottom around a source point, and the device
     # below them in the opening.
     add('airdrop', 'disc',
-        ('E', 1, 0, [(8, 8), (4.25, 4.25), (0.75 * pi, 1.5 * pi)]),
+        ('E', 1, 0, [(8, 8), (4, 4), (0.75 * pi, 1.5 * pi)]),
         ('E', 2, 0, [(8, 8), (7, 7), (0.75 * pi, 1.5 * pi)]),
         ('K', 0, 0, [(8, 8), (1.25, 0)]),
-        ('P', 0, 0, shell(G.belt((8, 12, 0.5), (10, 14.5, 0.5), (6, 14.5, 0.5)))),
+        ('P', 0, HOLDS, shell(G.belt((8, 12.25, .75), (9.75, 14.25, .75), (6.25, 14.25, .75)))),
         pivots=[(8, 8)],
     )
-    # One trunk between two commits; the branch leaves the upper commit at
-    # 45 degrees and turns on a circle into the commit on the right.
+    # One trunk between two commits. The branch leaves it on its tangent and comes round a quarter of a circle into the
+    # commit on the right, so that one line goes into the upper ring and not two.
     add('git-merge', 'square',
-        ('C', 1, 0, [a, (NODE, 0)]),
-        ('C', 0, 0, [c, (NODE, 0)]),
-        ('C', 2, 0, [(far, 8), (NODE, 0)]),
-        TRUNK,
-        ('U', 0, 0, G.fillet_chain([toward(a, (8, 8), WELD), (8, 8), (far - WELD, 8)], [3.0])),
+        commit(NEAR, NEAR, 1), commit(NEAR, FAR), commit(FAR, 8, 2), TRUNK,
+        ('U', 0, 0, G.chain(G.circle_arc(6.75, 4.75, 3.25, 166, 90), G.line((6.75, 8), (FAR-2, 8)))),
     )
     add('git-commit', 'strip',
         ('C', 0, 0, [(8, 8), (2.5, 0)]),
@@ -279,24 +187,24 @@ def draw(add):
         ('L', 0, 0, [(8 + 2.0, 8), (14.25, 8)]),
     )
     add('diff', 'upright',
-        ('L', 0, 0, [(8, 1.75), (8, 8.75)]),
-        ('L', 0, 0, [(4.5, 5.25), (11.5, 5.25)]),
-        ('L', 0, 0, [(4.5, 14.25), (11.5, 14.25)]),
+        ('L', 0, 0, [(8, 2.25), (8, 10.25)]),
+        ('L', 0, 0, [(4, 6.25), (12, 6.25)]),
+        ('L', 0, 0, [(4, 13.75), (12, 13.75)]),
     )
     add('sparkle-wand', 'square',
-        ('L', 0, 0, [(1.75, 14.25), (8.25, 7.75)]),
-        ('P', 1, 0, shell(star(11.25, 4.75, 3, 0.5))),
-        ('P', 2, 0, shell(star(4, 3.25, 1.5, 0.5))),
-        pivots=[(8, 8), (11.25, 4.75), (4, 3.25)],
+        ('L', 0, 0, [(1.75, 14.25), (8, 8)]),
+        ('P', 1, HOLDS, shell(star(11.25, 4.75, 3.5, 3.5, .5))),
+        ('P', 2, HOLDS, shell(star(3.75, 3.5, 2.25, 2.25, .5))),
+        pivots=[(8, 8), (11.25, 4.75), (3.75, 3.5)],
     )
-    # The inner wave is wider than in `wifi`, so the white between it and the
-    # strike stays open.
-    add('wifi-off', 'strip',
-        # Each wave runs from the strike to its right end: what was left of it was a crumb.
-        ('E', 0, 0, [(8, 11.75), (8.75, 8.75), (-0.63 * pi, 0.408 * pi)]),
-        ('E', 0, 0, [(8, 11.75), (6, 6), (-0.581 * pi, 0.359 * pi)]),
-        ('K', 0, 0, [(8, 12.25), (1.25, 0)]),
-        ('Z', *SLASH[1:]),
+    # The waves of `wifi` whole, half a unit higher and a little to the left, and the cross of `network-off` a unit from the dot. A
+    # strike left crumbs of them on its one side and barbs on the other.
+    add('wifi-off', 'square',
+        *[('U', 0, 0, G.circle_arc(7.75, 11.25, r, 226.5, 313.5)) for r in (8.75, 5)],
+        ('K', 0, 0, [(7.75, 11.25), (1.25, 0)]),
+        ('L', 1, 0, [(10.75, 10.75), (14.25, 14.25)]),
+        ('L', 1, 0, [(10.75, 14.25), (14.25, 10.75)]),
+        pivots=[(8, 8), (FAR, FAR)],
     )
     add('code-xml', 'tray',
         ('L', 0, 0, [(4.25, 5), (1.75, 8), (4.25, 11)]),
@@ -308,18 +216,11 @@ def draw(add):
         ('A', 1, 8, [(11, 14.75), (14.5, 14.75), (14.5, 1.25), (11, 1.25)]),
     )
 
-    def brace(k):
-        x = lambda v: 8 + k * (v - 8)
-        def arc(cx, cy, r, a0, a1):
-            return G.circle_arc(x(cx), cy, r, a0 if k > 0 else 180 - a0, a1 if k > 0 else 180 - a1)
-        lip = 2 * sin(pi / 3)
-        return joined(G.line((x(5.25), 2), (x(4.25), 2)), arc(4.25, 3.5, 1.5, 270, 180),
-                      arc(0.75, 8 - lip, 2, 0, 60), arc(0.75, 8 + lip, 2, -60, 0),
-                      arc(4.25, 12.5, 1.5, 180, 90), G.line((x(4.25), 14), (x(5.25), 14)), closed=False)
-    add('braces', 'tray',
-        ('U', 0, 0, brace(1)),
-        ('U', 1, 0, brace(-1)),
-    )
+    # Each half of a brace is two equal quarters of a circle, one for its end and one that turns out into the point. The
+    # two halves meet there end to end, so the point is as thick as the line.
+    half = joined(G.circle_arc(5.75, 3.75, 2, 270, 180), G.circle_arc(1.75, 6, 2, 0, 90), closed=False)
+    add('braces', 'tray', *[('U', part, 0, [(8 + s * (8 - x), 8 + t * (8 - y)) for x, y in half])
+                            for part, s in ((0, -1), (1, 1)) for t in (-1, 1)])
     add('variable', 'tray',
         ('E', 0, 0, [(8, 8), (7, 7), (0.75 * pi, 0.5 * pi)]),
         ('E', 1, 0, [(8, 8), (7, 7), (-0.25 * pi, 0.5 * pi)]),
@@ -339,21 +240,11 @@ def draw(add):
         ('U', 0, 0, merge_arm(1)),
         ('U', 0, 0, merge_arm(-1)),
     )
-    # The plus takes the place and the size of the second commit.
-    add('branch-plus', 'square',
-        ('C', 0, 0, [a, (NODE, 0)]),
-        ('C', 0, 0, [c, (NODE, 0)]),
-        TRUNK,
-        ('U', 0, 0, G.fillet_chain([(near, 8.25), (far, 8.25), (far, 7.25)], [1.0])),
-        ('L', 1, 0, [(far - 1.5, 3.25), (far + 1.5, 3.25)]),
-        ('L', 1, 0, [(far, 1.75), (far, 4.75)]),
-        pivots=[(8, 8), (far, 3.25)],
-    )
     add('network-off', 'square',
         ('K', 0, 0, [(8, 2.75), (1.75, 0)]),
         ('L', 0, 0, [(8, 2.75), (8, 8)]),
-        # The line is the one of `network`, taken back as far as the bend.
-        ('U', 0, 0, [*G.fillet_chain([(2.75, 13.25), (2.75, 8), (11.5, 8)], [1.75]), *arc(11.5, 9.75, 1.75, 1.75, -pi / 2, -pi * .22, first=False)]),
+        # The line is the one of `network`, taken back to where its bend begins: an end in the bend is a stump that hangs.
+        ('U', 0, 0, G.fillet_chain([(2.75, 13.25), (2.75, 8), (11.5, 8)], [1.75])),
         ('K', 0, 0, [(2.75, 13.25), (1.75, 0)]),
         ('L', 1, 0, [(10.75, 10.75), (14.25, 14.25)]),
         ('L', 1, 0, [(10.75, 14.25), (14.25, 10.75)]),
@@ -368,29 +259,26 @@ def draw(add):
     add('backlog', 'disc', *[
         ('E', 0, 0, [(8, 8), (7, 7), (q * pi / 4 - 0.125, 0.25)]) for q in range(8)
     ])
-    # A centre dot tells the cycle from refresh.
+    # A centre dot tells the cycle from refresh, so it is wider than the lines about it.
     add('cycle', 'disc',
         *[('U', 1, 0, arc) for arc in G.chase()[0]],
         *[('S', 1, 0, head) for head in G.chase()[1]],
-        ('K', 0, 0, [(8, 8), (1.0, 0)]),
+        ('K', 0, 0, [(8, 8), (1.5, 0)]),
     )
-    # A funnel narrowing to a spout, and what passes through below it.
+    # A funnel open at the spout, and what has passed through it. Closed, its neck
+    # was two walls with no white between them.
     add('triage', 'tray',
-        ('B', 0, 5, [(1, 1.5), (15, 1.5), (9.1, 8), (9.1, 10.5), (6.9, 10.5), (6.9, 8)]),
+        ('F', 0, 0, G.fillet_chain([(6.25, 10.25), (6.25, 8.5), (1.75, 3.75), (1.75, 2.25), (14.25, 2.25), (14.25, 3.75), (9.75, 8.5), (9.75, 10.25)],
+                                   [0, 1, .75, .75, .75, .75, 1, 0])),
         ('K', 1, 0, [(8, 13.5), (1.0, 0)]),
         pivots=[(8, 8), (8, 11.25)],
     )
-    # A ticket: notched at both ends, a punched hole at its centre.
-    def ticket(corner=2.5, notch=1.75, lip=0.75, top=2.25):
-        side = []
-        for y in (-1, 1):
-            side.append((15 - lip, 8 + y * sqrt((notch + lip) ** 2 - lip ** 2), lip))
-        right = [(15 - corner, top + corner, corner), side[0], (15, 8, -notch), side[1], (15 - corner, 16 - top - corner, corner)]
-        return shell(G.belt(*right, *[(16 - x, 16 - y, r) for x, y, r in right]))
-    # A ticket: one notch at each end and the line it tears along.
+    # A card of the board: its state and its title. As a ticket with a bite at
+    # each end it was a bone, and with a dot in it a socket.
     add('issue', 'tray',
-        ('V', 0, 0, ticket()),
-        ('K', 1, 0, [(8, 8), (1.5, 0)]),
+        ('B', 0, 10, [(1, 3), (15, 3), (15, 13), (1, 13)]),
+        ('K', 1, 0, [(5.25, 8), (1.25, 0)]),
+        ('G', 0, 0, [(8.75, 8), (11.25, 8)]),
     )
     # Priority: one baseline, one column width, even steps. An idle step
     # keeps its slot as a low stub on the baseline. The same twelve units the
@@ -447,15 +335,18 @@ def draw(add):
         mid, w = (left + right) / 2, (right - left) / 2
         return joined(G.line((left, base), (left, top + w)), G.circle_arc(mid, top + w, w, 180, 360),
                       G.line((right, top + w), (right, base)), closed=False)
-    # The one in front whole, one each side showing a head and an outer shoulder.
-    # The one in front whole; beside them a head and the outer shoulder each.
-    add('team', 'square',
-        ('K', 1, 0, [(8, 3.5), (2.5, 0)]),
-        ('F', 0, 0, joined(G.line((4.75, 14.25), (4.75, 11.75)), G.circle_arc(8, 11.75, 3.25, 180, 360), G.line((11.25, 11.75), (11.25, 14.25)), closed=False)),
-        ('K', 2, 0, [(3, 6.5), (1.75, 0)]),
-        ('K', 3, 0, [(13, 6.5), (1.75, 0)]),
-        ('T', 0, 0, joined(G.line((1.75, 14.25), (1.75, 12.25)), G.circle_arc(3.75, 12.25, 2, 180, 230), closed=False)),
-        ('T', 0, 0, joined(G.circle_arc(12.25, 12.25, 2, 310, 360), G.line((14.25, 12.25), (14.25, 14.25)), closed=False)),
+    # The one in front whole; beside them a head and the outer shoulder each, turned in no further than leaves a unit
+    # of air to the one in front at every pen. Filled, all three are bodies, as in `users`.
+    front = [('K', 1, 0, [(8, 3.5), (2.5, 0)]),
+             ('F', 0, 0, joined(G.line((4.75, 14.25), (4.75, 11.75)), G.circle_arc(8, 11.75, 3.25, 180, 360),
+                              G.line((11.25, 11.75), (11.25, 14.25)), closed=False)),
+             ('K', 2, 0, [(3, 6.5), (1.75, 0)]), ('K', 3, 0, [(13, 6.5), (1.75, 0)])]
+    bust = lambda x, y, r, foot: C.join(C.disc(x, y, r), C.box(x-r, y, x+r, foot, [0, 0, .75, .75]))
+    beside = C.ease(C.cut(bust(3.75, 12, 2.75, 15), C.grow(bust(8, 11.75, 4, 18))), .5)
+    add('team', 'square', *front,
+        ('T', 0, 0, joined(G.line((1.75, 14.25), (1.75, 12)), G.circle_arc(3.75, 12, 2, 180, 215), closed=False)),
+        ('T', 0, 0, joined(G.circle_arc(12.25, 12, 2, 325, 360), G.line((14.25, 12), (14.25, 14.25)), closed=False)),
+        solid=(*front, *C.plates(0, beside, C.mirror(beside))),
     )
     add('target', 'disc',
         ('C', 0, 0, [(8, 8), (5.5, 0)]),
@@ -482,8 +373,7 @@ def draw(add):
     )
     # From one end to the other by two even turns.
     add('route', 'square',
-        ('C', 0, 0, [(3.5, 12.5), (NODE, 0)]),
-        ('C', 0, 0, [(12.5, 3.5), (NODE, 0)]),
+        commit(NEAR, FAR), commit(FAR, NEAR),
         ('U', 1, 0, joined(G.line((5.5, 12.5), (12, 12.5)), G.circle_arc(12, 10.25, 2.25, 90, -90),
                            G.line((12, 8), (4, 8)), G.circle_arc(4, 5.75, 2.25, 90, 270),
                            G.line((4, 3.5), (10.5, 3.5)), closed=False)),
