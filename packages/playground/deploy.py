@@ -42,6 +42,20 @@ BRANDS_DIR = Path(__file__).resolve().parent / 'assets' / 'brands'
 # The boot page's letter spacing by size, in em: desktop_tokens' TextStyle::tracking (type.pion), the size's nearest
 # style at or under it (tracking_at).
 TRACKING_EM = {11: '.004em', 12: '-.002em', 13: '-.006em', 14: '-.01em', 16: '-.014em', 18: '-.018em', 20: '-.022em', 24: '-.025em'}
+# The sidebar's places as the boot page shows them (affect_sidebar.pion's, in its order: test_deploy.cjs holds the two
+# alike): the route that lights a row, its name, its count.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
+import icon_catalog  # noqa: E402
+
+BOOT_PLACES = [
+    ('lib', 'Library', None),
+    ('saved', 'Saved', None),
+    ('styles', 'Product Styles', 21),
+    ('colors', 'Colors', 17),
+    ('icons', 'Icons', len(icon_catalog.read(icon_catalog.LIST.read_text()).icons)),
+    ('create', 'Create', None),
+]
+BOOT_DESKTOP = 152
 MAX_DELTA_BASES = 5
 DELTA_KEEP_RATIO = 0.85
 
@@ -291,7 +305,7 @@ de.className=isDark?"d":"l";
 if(de.style)de.style.colorScheme=isDark?"dark":"light";
 try{{D.querySelector?.('meta[name="theme-color"]')?.setAttribute("content",isDark?"#0F0F0F":"#F2F2F2")}}catch{{}}
 const hs=K.hash||"";
-const route=(!hs||hs==="#"||hs==="#/")?"home":(hs==="#/components"||hs==="#/design-system"||hs==="#/device"||hs==="#/desktop-preview"||hs==="#/desktop-preview/"||hs==="#/cases"||hs.startsWith("#/cases/"))?"lib":(hs==="#/desktop"||hs.startsWith("#/desktop/"))?"desktop":(hs==="#/styles"||hs.startsWith("#/styles/"))?"styles":(hs==="#/colors"||hs==="#/colors/")?"colors":hs==="#/saved"?"saved":(hs==="#/create"||hs.startsWith("#/create/"))?"create":"detail";
+const route=(!hs||hs==="#"||hs==="#/")?"home":(hs==="#/components"||hs==="#/design-system"||hs==="#/device"||hs==="#/desktop-preview"||hs==="#/desktop-preview/"||hs==="#/cases"||hs.startsWith("#/cases/"))?"lib":(hs==="#/desktop"||hs.startsWith("#/desktop/"))?"desktop":(hs==="#/styles"||hs.startsWith("#/styles/"))?"styles":(hs==="#/colors"||hs==="#/colors/")?"colors":(hs==="#/icons"||hs.startsWith("#/icons/"))?"icons":hs==="#/saved"?"saved":(hs==="#/create"||hs.startsWith("#/create/"))?"create":"detail";
 if(de.dataset){{
   de.dataset.side=sideOpen?"1":"0";
   de.dataset.lang=lang;
@@ -704,10 +718,12 @@ else startApp();
         f'.pg-sb{{margin-top:6px;height:32px;border-radius:16px;background:var(--sf);border:1px solid var(--ce);padding:0 10px 0 33px;display:flex;align-items:center;justify-content:space-between;font-size:13px;letter-spacing:{TRACKING_EM[13]};color:var(--i3)}}'
         '.pg-nv{margin-top:10.5px;display:flex;flex-direction:column;gap:1px}'
         f'.pg-ni{{height:32px;border-radius:8px;padding:0 8px 0 32px;display:flex;align-items:center;font-size:13px;font-weight:500;letter-spacing:{TRACKING_EM[13]};color:var(--ik)}}'
-        ':root[data-route="lib"] .pg-ni[data-r="lib"],:root[data-route="saved"] .pg-ni[data-r="saved"],:root[data-route="styles"] .pg-ni[data-r="styles"],:root[data-route="colors"] .pg-ni[data-r="colors"],:root[data-route="create"] .pg-ni[data-r="create"],:root[data-route="desktop"] .pg-ni[data-r="desktop"]{background:var(--hv)}'
+        + ','.join(f':root[data-route="{r}"] .pg-ni[data-r="{r}"]' for r in [p[0] for p in BOOT_PLACES] + ['desktop']) + '{background:var(--hv)}'
         '.pg-sc{margin-top:24px;display:flex;flex-direction:column;gap:1px}'
         f'.pg-ns{{height:32px;border-radius:8px;padding:0 8px 0 32px;display:flex;align-items:center;font-size:13px;font-weight:500;letter-spacing:{TRACKING_EM[13]};color:var(--ik)}}'
-        ':root[data-route="styles"] .pg-style,:root[data-route="colors"] .pg-style,:root[data-route="create"] .pg-style{display:none}'
+        ':root[data-route="styles"] .pg-style,:root[data-route="colors"] .pg-style,:root[data-route="icons"] .pg-style,:root[data-route="create"] .pg-style{display:none}'
+        # (the icons' sidebar lists their parts in place of the two kits)
+        ':root[data-route="icons"] .pg-ni[data-r="mobile"],:root[data-route="icons"] .pg-dk{display:none}'
         '.pg-dk{margin:auto -10px 0;padding:6px 10px 10px;position:relative}'
         '.pg-dk:before{content:"";position:absolute;left:18px;right:18px;top:0;height:1px;background:var(--ed)}'
         ':root[data-route="desktop"] .pg-dk{margin:1px 0 0;padding:0}'
@@ -752,9 +768,9 @@ else startApp();
         '<div class="pg-hm"><div class="pg-sh"><span class="pg-mk"><i></i></span><span>Invar</span></div><div class="pg-hw"></div><div class="pg-hb"></div><div class="pg-hn"></div></div>'
         '<aside class="pg-s"><div class="pg-sh"><span class="pg-mk"><i></i></span><span>Invar</span></div>'
         '<div class="pg-sb"><span>Search...</span><span>⌘K</span></div>'
-        '<nav class="pg-nv"><div class="pg-ni" data-r="lib">Library</div><div class="pg-ni" data-r="saved">Saved</div><div class="pg-ni" data-r="styles">Product Styles<em>21</em></div><div class="pg-ni" data-r="colors">Colors<em>17</em></div><div class="pg-ni" data-r="create">Create</div></nav>'
+        '<nav class="pg-nv">' + ''.join(f'<div class="pg-ni" data-r="{r}">{name}{"" if n is None else f"<em>{n}</em>"}</div>' for r, name, n in BOOT_PLACES) + '</nav>'
         '<div class="pg-sc"><div class="pg-ns pg-style">Style</div><div class="pg-ns">Language</div><div class="pg-ni" data-r="mobile">Mobile</div></div>'
-        '<div class="pg-dk"><div class="pg-ni" data-r="desktop">Desktop<em>147</em></div></div></aside>'
+        f'<div class="pg-dk"><div class="pg-ni" data-r="desktop">Desktop<em>{BOOT_DESKTOP}</em></div></div></aside>'
         '<main class="pg-pn"><header class="pg-tb"><span class="pg-pl" style="width:58px"></span><span class="pg-pl" style="width:62px"></span><span class="pg-pl" style="width:68px"></span><span class="pg-pl pg-style" style="width:94px"></span><span class="pg-pl" style="width:32px"></span></header>'
         '<div class="pg-bd"><div class="pg-in">'
         '<div id="pg-hero">Native-feeling GPU components for Pion and Invar.</div>'
