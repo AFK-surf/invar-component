@@ -1,0 +1,556 @@
+///| Markdown's lines, as `MarkdownView` shows them and `MarkdownEditor` reads them: which block each belongs to
+///| (`markdown_lines_parts`), and how the lines of one run together (`markdown_lines_run`). The two ask here alone, so what
+///| the one takes for a block, a break or a letter the other does.
+///|
+///| A line's end is a space (none between two letters of Chinese or Japanese), unless it ends in a backslash (blanks after
+///| it let be) or in two spaces or more and another line follows: there it is a break. A line that starts no block, with no
+///| blank line before it, belongs to the block over it: a paragraph, an item, a quote.
+
+///| What a line starts, past the blanks it starts with.
+#derive(Eq)
+enum MarkdownLinesStart {
+  StartsBlank
+  StartsFence
+  StartsQuote
+  StartsRule
+  StartsHeading
+  StartsItem
+  StartsNumber
+  StartsWords
+}
+
+///| A piece of a document, its words still as they are written: a blank line, a heading (its level), a paragraph's lines,
+///| an item's (how deep it stands), a numbered item's (its number, how deep, where in the first line its words begin), a
+///| quote's without their `>`, code (its language, its lines), a rule, or a table's lines.
+enum MarkdownLinesPart {
+  PartBlank
+  PartHeading(Int, String)
+  PartPara(Array[String])
+  PartItem(Int, Array[String])
+  PartNumbered(Int, Int, Int, Array[String])
+  PartQuote(Array[String])
+  PartCode(String, String)
+  PartRule(String)
+  PartTable(Array[String])
+}
+
+///| Where a line's words stand, which says what they could be mistaken for: a paragraph (four spaces in is code
+///| elsewhere), a quote, a bullet's words (a task's box, a rule), a task's or a number's, or a heading's.
+#derive(Eq)
+enum MarkdownLinesWhere {
+  InPara
+  InQuote
+  InBullet
+  InItem
+  InHeading
+}
+
+///| What a line of a run (`markdown_lines_run`) is: words, a numbered item kept in them, or a table's row, as written.
+#derive(Eq)
+enum MarkdownLinesKind {
+  RunWords
+  RunNumber
+  RunRow
+}
+
+///| Whether code unit `c` is a space or a tab.
+fn markdown_lines_blank(c : Int) -> Bool {
+  c == 32 || c == 9
+}
+
+///| `s` without the blanks it starts with.
+fn markdown_lines_ltrim(s : String) -> String {
+  let n = s.length()
+  let mut a = 0
+  while a < n && markdown_lines_blank(s.code_unit_at(a).to_int()) {
+    a = a + 1
+  }
+  if a == 0 { s } else { s.slice(a, n).to_string() }
+}
+
+///| `s` without the blanks it ends with.
+fn markdown_lines_rtrim(s : String) -> String {
+  let n = s.length()
+  let mut b = n
+  while b > 0 && markdown_lines_blank(s.code_unit_at(b - 1).to_int()) {
+    b = b - 1
+  }
+  if b == n { s } else { s.slice(0, b).to_string() }
+}
+
+///| `s` without blanks at either end.
+fn markdown_lines_trim(s : String) -> String {
+  markdown_lines_ltrim(markdown_lines_rtrim(s))
+}
+
+///| How many of `mark` `s` starts with.
+fn markdown_lines_leads(s : String, mark : Int) -> Int {
+  let mut k = 0
+  while k < s.length() && s.code_unit_at(k).to_int() == mark {
+    k = k + 1
+  }
+  k
+}
+
+///| How far in a line stands: its columns (a tab two), and where its first letter is.
+fn markdown_lines_in(raw : String) -> (Int, Int) {
+  let mut cols = 0
+  let mut i = 0
+  while i < raw.length() && markdown_lines_blank(raw.code_unit_at(i).to_int()) {
+    cols = cols + (if raw.code_unit_at(i).to_int() == 9 { 2 } else { 1 })
+    i = i + 1
+  }
+  (cols, i)
+}
+
+///| How many columns of blanks `s` starts with, as a paragraph counts them (a tab four).
+fn markdown_lines_columns(s : String) -> Int {
+  let mut n = 0
+  for i in 0..<markdown_lines_in(s).1 {
+    n = n + (if s.code_unit_at(i).to_int() == 9 { 4 } else { 1 })
+  }
+  n
+}
+
+///| The number a numbered item's line starts with and where its words begin (`None`: not one).
+fn markdown_lines_number(t : String) -> Option[(Int, Int)] {
+  let n = t.length()
+  let mut i = 0
+  let mut v = 0
+  while i < n && i < 9 {
+    let c = t.code_unit_at(i).to_int()
+    if c < 48 || c > 57 {
+      break
+    }
+    v = v * 10 + (c - 48)
+    i = i + 1
+  }
+  if i == 0 || i + 1 >= n {
+    return None
+  }
+  let c = t.code_unit_at(i).to_int()
+  if (c == 46 || c == 41) && markdown_lines_blank(t.code_unit_at(i + 1).to_int()) { Some((v, i + 2)) } else { None }
+}
+
+///| Whether `t` is a rule: three or more `-`, `*` or `_` alone, blanks between them let be.
+fn markdown_lines_rule(t : String) -> Bool {
+  let mut mark = 0
+  let mut count = 0
+  for i in 0..<t.length() {
+    let c = t.code_unit_at(i).to_int()
+    if markdown_lines_blank(c) {
+      continue
+    }
+    if (c != 45 && c != 42 && c != 95) || (mark != 0 && c != mark) {
+      return false
+    }
+    mark = c
+    count = count + 1
+  }
+  count >= 3
+}
+
+///| Whether `raw` is a table's rule (`|---|:--:|`): cells of dashes alone, a `:` at an end saying how a column lines up.
+fn markdown_lines_table_rule(raw : String) -> Bool {
+  let t = markdown_lines_trim(raw)
+  let n = t.length()
+  let a = if t.starts_with("|") { 1 } else { 0 }
+  let b = if n > a && t.ends_with("|") { n - 1 } else { n }
+  if a == 0 && b == n && !t.contains("|") {
+    return false
+  }
+  for cell in t.slice(a, b).to_string().split("|") {
+    let c = markdown_lines_trim(cell.to_string())
+    let mut dashes = 0
+    for i in 0..<c.length() {
+      match c.code_unit_at(i).to_int() {
+        45 => dashes = dashes + 1
+        58 => ()
+        _ => return false
+      }
+    }
+    if dashes == 0 {
+      return false
+    }
+  }
+  true
+}
+
+///| Whether a table starts at `raw`: a row over its rule.
+fn markdown_lines_table(raw : String, next : Option[String]) -> Bool {
+  match next {
+    Some(rule) => markdown_lines_ltrim(raw).starts_with("|") && markdown_lines_table_rule(rule)
+    None => false
+  }
+}
+
+///| What `t`, without blanks at its ends, starts: bold, italic, inline code and a link start as some blocks do and are
+///| words. A bullet's mark alone is an empty item, but a letter where it goes on with a paragraph (`going`).
+fn markdown_lines_start(t : String, going : Bool) -> MarkdownLinesStart {
+  let n = t.length()
+  if n == 0 {
+    return StartsBlank
+  }
+  let c = t.code_unit_at(0).to_int()
+  if c == 62 {
+    return StartsQuote
+  }
+  // (a fence, but where backticks follow on its line: then they are inline code's)
+  if t.starts_with("```") {
+    return if t.slice(markdown_lines_leads(t, 96), n).to_string().contains("`") { StartsWords } else { StartsFence }
+  }
+  if markdown_lines_rule(t) {
+    return StartsRule
+  }
+  if c == 35 {
+    let k = markdown_lines_leads(t, 35)
+    return if k <= 6 && (k == n || markdown_lines_blank(t.code_unit_at(k).to_int())) { StartsHeading } else { StartsWords }
+  }
+  if c == 45 || c == 42 || c == 43 {
+    return if (n == 1 && !going) || (n > 1 && markdown_lines_blank(t.code_unit_at(1).to_int())) { StartsItem } else { StartsWords }
+  }
+  match markdown_lines_number(t) {
+    Some(_) => StartsNumber
+    None => StartsWords
+  }
+}
+
+///| Whether `t` after a bullet's mark starts with a task's box.
+fn markdown_lines_starts_box(t : String) -> Bool {
+  (t.starts_with("[ ]") || t.starts_with("[x]") || t.starts_with("[X]")) && (t.length() == 3 || markdown_lines_blank(t.code_unit_at(3).to_int()))
+}
+
+///| An item's lines as a task's (`None`: a bullet's): whether it is done, and its lines without the box.
+fn markdown_lines_task(lines : Array[String]) -> Option[(Bool, Array[String])] {
+  let t = markdown_lines_ltrim(lines[0])
+  if !markdown_lines_starts_box(t) {
+    return None
+  }
+  let out = lines.copy()
+  out[0] = if t.length() > 4 { t.slice(4, t.length()).to_string() } else { "" }
+  Some((t.code_unit_at(1).to_int() != 32, out))
+}
+
+///| `src`'s pieces, in order.
+fn markdown_lines_parts(src : String) -> Array[MarkdownLinesPart] {
+  let lines : Array[String] = []
+  for l in src.split("\n") {
+    let s = l.to_string()
+    let n = s.length()
+    lines.push(if n > 0 && s.code_unit_at(n - 1).to_int() == 13 { s.slice(0, n - 1).to_string() } else { s })
+  }
+  let out : Array[MarkdownLinesPart] = []
+  // (the lines of the block a line of words goes on with, where there is one, and whether that is a paragraph)
+  let mut open : Option[Array[String]] = None
+  let mut para = false
+  let mut i = 0
+  while i < lines.length() {
+    let raw = lines[i]
+    let t = markdown_lines_trim(raw)
+    let next = if i + 1 < lines.length() { Some(lines[i + 1]) } else { None }
+    i = i + 1
+    if markdown_lines_table(raw, next) {
+      let rows = [raw, lines[i]]
+      i = i + 1
+      while i < lines.length() && markdown_lines_ltrim(lines[i]).starts_with("|") {
+        rows.push(lines[i])
+        i = i + 1
+      }
+      out.push(PartTable(rows))
+      open = None
+      para = false
+      continue
+    }
+    let start = markdown_lines_start(t, para)
+    if start == StartsWords {
+      match open {
+        Some(more) => more.push(raw)
+        None => {
+          let more = [raw]
+          out.push(PartPara(more))
+          open = Some(more)
+          para = true
+        }
+      }
+      continue
+    }
+    open = None
+    para = false
+    let (cols, at) = markdown_lines_in(raw)
+    match start {
+      StartsFence => {
+        let k = markdown_lines_leads(t, 96)
+        let body : Array[String] = []
+        while i < lines.length() {
+          let l = markdown_lines_trim(lines[i])
+          if l.length() >= k && markdown_lines_leads(l, 96) == l.length() {
+            break
+          }
+          body.push(lines[i])
+          i = i + 1
+        }
+        // (past the fence that closes it; one never closed runs to the end)
+        i = i + 1
+        out.push(PartCode(markdown_lines_trim(t.slice(k, t.length()).to_string()), body.join("\n")))
+      }
+      StartsQuote => {
+        let from = if at + 1 < raw.length() && markdown_lines_blank(raw.code_unit_at(at + 1).to_int()) { at + 2 } else { at + 1 }
+        let words = raw.slice(from, raw.length()).to_string()
+        let last = if out.length() > 0 { out[out.length() - 1] } else { PartBlank }
+        let more = match last {
+          PartQuote(l) => l
+          _ => {
+            let l : Array[String] = []
+            out.push(PartQuote(l))
+            l
+          }
+        }
+        more.push(words)
+        // (after an empty line of it nothing goes on)
+        if markdown_lines_trim(words) != "" {
+          open = Some(more)
+        }
+      }
+      StartsItem => {
+        let more = [if at + 2 < raw.length() { raw.slice(at + 2, raw.length()).to_string() } else { "" }]
+        out.push(PartItem(cols / 2, more))
+        if markdown_lines_trim(more[0]) != "" {
+          open = Some(more)
+        }
+      }
+      StartsNumber => {
+        let more = [raw]
+        let (v, words) = markdown_lines_number(t).unwrap_or((0, 0))
+        out.push(PartNumbered(v, cols / 2, at + words, more))
+        open = Some(more)
+      }
+      StartsHeading => {
+        let k = markdown_lines_leads(t, 35)
+        out.push(PartHeading(k, if at + k + 1 < raw.length() { raw.slice(at + k + 1, raw.length()).to_string() } else { "" }))
+      }
+      StartsRule => out.push(PartRule(raw))
+      _ => out.push(PartBlank)
+    }
+  }
+  out
+}
+
+///| Whether words `s` standing at `at` would read as something else, past the backslashes they start with: written, they
+///| take one more (`markdown_lines_kept`), and read they lose one. Any other backslash is the person's own.
+fn markdown_lines_mistaken(s : String, at : MarkdownLinesWhere) -> Bool {
+  if at == InHeading {
+    return false
+  }
+  let rest = s.slice(markdown_lines_leads(s, 92), s.length()).to_string()
+  let t = markdown_lines_trim(rest)
+  match markdown_lines_start(t, false) {
+    StartsBlank | StartsNumber => false
+    StartsWords => (at == InPara && markdown_lines_columns(rest) >= 4) || (at == InBullet && (markdown_lines_starts_box(t) || markdown_lines_rule("-" + t)))
+    _ => true
+  }
+}
+
+///| `s` standing at `at` with a backslash before what would be mistaken.
+fn markdown_lines_kept(s : String, at : MarkdownLinesWhere) -> String {
+  if markdown_lines_mistaken(s, at) { "\\" + s } else { s }
+}
+
+///| The backslashes `s` ends with, blanks after them let be: where they start and where they end.
+fn markdown_lines_end_marks(s : String) -> (Int, Int) {
+  let b = markdown_lines_rtrim(s).length()
+  let mut a = b
+  while a > 0 && s.code_unit_at(a - 1).to_int() == 92 {
+    a = a - 1
+  }
+  (a, b)
+}
+
+///| Whether `c` is a letter that stands beside the next with no space between, whatever line that is on: Chinese and
+///| Japanese and their stops (CSS Text 3's rule for a line's end); Korean parts its words.
+fn markdown_lines_close(c : Int) -> Bool {
+  a_code_full(c) && !((c >= 0x1100 && c <= 0x115F) || (c >= 0xA960 && c <= 0xA97F) || (c >= 0xAC00 && c <= 0xD7A3))
+}
+
+///| What stands between `a` and `b` where a line ended between them.
+fn markdown_lines_between(a : String, b : String) -> String {
+  if a == "" || (markdown_lines_close(a_answer_last(a)) && markdown_lines_close(a_answer_char(b, 0).0)) { "" } else { " " }
+}
+
+///| Which of `lines` are a table's: a row over its rule, the rule, and the rows after it.
+fn markdown_lines_rows(lines : Array[String]) -> Array[Bool] {
+  let out : Array[Bool] = []
+  let n = lines.length()
+  while out.length() < n {
+    let i = out.length()
+    if i + 1 < n && markdown_lines_table(lines[i], Some(lines[i + 1])) {
+      out.push(true)
+      out.push(true)
+      while out.length() < n && markdown_lines_ltrim(lines[out.length()]).starts_with("|") {
+        out.push(true)
+      }
+    } else {
+      out.push(false)
+    }
+  }
+  out
+}
+
+///| `raws`, the lines of one block standing at `at`, run together: a line for every break, each with what it is and with a
+///| backslash before what would read as another block alone. In a quote or a paragraph a line that starts a block of its
+///| own (a list in a quote, a numbered item or a table in the editor's paragraph) starts a line here too. A backslash that
+///| ends the last line breaks nothing: alone, it is an empty line; after an item's words, a letter.
+fn markdown_lines_run(raws : Array[String], at : MarkdownLinesWhere) -> Array[(String, MarkdownLinesKind)] {
+  let n = raws.length()
+  // (what each line starts: `None`, it goes on with the one before)
+  let starts : Array[Option[MarkdownLinesKind]] = []
+  let rows = markdown_lines_rows(raws)
+  let mut fence = 0
+  let mut alone = true
+  let mut going = false
+  for i in 0..<n {
+    let t = markdown_lines_trim(raws[i])
+    if at != InPara && at != InQuote {
+      starts.push(if i == 0 { Some(RunWords) } else { None })
+      continue
+    }
+    if rows[i] {
+      starts.push(Some(RunRow))
+      alone = true
+      going = false
+      continue
+    }
+    let start = markdown_lines_start(t, going)
+    if start == StartsNumber {
+      starts.push(Some(RunNumber))
+    } else if start != StartsWords || alone || fence > 0 {
+      starts.push(Some(RunWords))
+    } else {
+      starts.push(None)
+    }
+    going = start == StartsWords && (going || alone)
+    // (code in a quote keeps its lines)
+    let k = markdown_lines_leads(t, 96)
+    if fence == 0 && start == StartsFence {
+      fence = k
+    } else if fence > 0 && k >= fence && k == t.length() {
+      fence = 0
+    }
+    alone = start == StartsBlank || start == StartsHeading || start == StartsRule || start == StartsFence
+  }
+  let out : Array[(String, MarkdownLinesKind)] = []
+  // (the line being run together, its last piece, what it is; whether an empty line stands before the next)
+  let line : Array[String] = []
+  let mut last = ""
+  let mut open = false
+  let mut kind = RunWords
+  let mut item = at != InPara && at != InQuote
+  let mut gap = false
+  let end = fn(kind : MarkdownLinesKind) {
+    let s = line.join("")
+    line.clear()
+    // (a backslash left at its end is a letter: written twice, it keeps nothing after it)
+    let (from, to) = markdown_lines_end_marks(s)
+    let s = if (to - from) % 2 == 1 { s.slice(0, to).to_string() + "\\" + s.slice(to, s.length()).to_string() } else { s }
+    if kind != RunWords {
+      out.push((s, kind))
+      return
+    }
+    let t = markdown_lines_ltrim(s)
+    let s = if at == InPara && t != "" && markdown_lines_columns(s) >= 4 { t } else { s }
+    let blanks = s.slice(0, s.length() - t.length()).to_string()
+    // (run together, or broken, two lines may read as what neither was: a number and its words, a table's row over its rule)
+    let s = match (at, markdown_lines_number(markdown_lines_rtrim(t))) {
+      (InPara, Some((_, k))) | (InQuote, Some((_, k))) => blanks + t.slice(0, k - 2).to_string() + "\\" + t.slice(k - 2, t.length()).to_string()
+      _ => s
+    }
+    match if out.length() > 0 { out[out.length() - 1] } else { ("", RunWords) } {
+      (over, RunWords) if markdown_lines_table(over, Some(s)) => {
+        let k = markdown_lines_in(over).1
+        out[out.length() - 1] = (over.slice(0, k).to_string() + "\\" + over.slice(k, over.length()).to_string(), RunWords)
+      }
+      _ => ()
+    }
+    // (one that starts with a backslash has said so itself)
+    out.push((if s.starts_with("\\") { s } else { markdown_lines_kept(s, at) }, RunWords))
+  }
+  for i in 0..<n {
+    let raw = raws[i]
+    let first = starts[i] is Some(_)
+    if first && open {
+      end(kind)
+      open = false
+    }
+    if first && markdown_lines_trim(raw) == "" && at == InQuote {
+      gap = out.length() > 0
+      continue
+    }
+    if gap {
+      out.push(("", RunWords))
+      gap = false
+    }
+    match starts[i] {
+      Some(RunRow) => {
+        out.push((raw, RunRow))
+        continue
+      }
+      Some(k) => {
+        kind = k
+        item = k == RunNumber || (at != InPara && at != InQuote)
+      }
+      None => ()
+    }
+    let goes_on = i + 1 < n && starts[i + 1] is None
+    let (a, b) = markdown_lines_end_marks(raw)
+    let odd = (b - a) % 2 == 1
+    // (a letter after an item's last words; alone on a line of its own, that line is empty)
+    let letter = !goes_on && item && (first || markdown_lines_ltrim(raw).length() > b - a + raw.length() - b)
+    let marked = odd && !letter
+    let words = if marked { raw.slice(0, b - 1).to_string() + raw.slice(b, raw.length()).to_string() } else { raw }
+    let empty = markdown_lines_trim(words) == ""
+    let breaks = goes_on && (marked || (!empty && raw.ends_with("  ")))
+    // (what stands at its end goes with the line's end, but at the very last)
+    let words = if goes_on && !marked { markdown_lines_rtrim(words) } else { words }
+    if open {
+      let words = markdown_lines_ltrim(words)
+      if words != "" {
+        line.push(markdown_lines_between(last, words))
+        line.push(words)
+      }
+    } else {
+      line.push(words)
+      open = true
+    }
+    last = words
+    if breaks {
+      end(kind)
+      // (the lines after it are words, though they are an item's)
+      kind = RunWords
+      open = false
+    }
+  }
+  if open {
+    end(kind)
+  }
+  out
+}
+
+///| `raws`, the lines of one block standing at `at`, as they are shown: a break where there is one, nothing after the last
+///| words.
+fn markdown_lines_shown(raws : Array[String], at : MarkdownLinesWhere) -> String {
+  let sb = StringBuilder::new()
+  let mut breaks = 0
+  for i, l in markdown_lines_run(raws, at) {
+    let words = markdown_lines_trim(l.0)
+    if i > 0 {
+      breaks = breaks + 1
+    }
+    if words != "" {
+      while breaks > 0 {
+        sb.write_string("\n")
+        breaks = breaks - 1
+      }
+      sb.write_string(words)
+    }
+  }
+  sb.to_string()
+}
