@@ -107,7 +107,7 @@ def cases(add):
     # an upright stands beside its foot. Two figures join the row: three in 14 units are half as high and have no white left at 12 px.
     add('uppercase', 'square', *letter_a(4.5, 2.75, 12.75, 2.75, 9.75), *capital_b(10.25, 2.75, 12.75), seated=False)
     add('lowercase', 'square', *small_a(4, 12.75), *small_b(12, 2.75, 12.75), seated=False)
-    add('numbers', 'square', *numeral(1, 1, 12.75, 4, 10, 0), *numeral(2, 9.25, 12.75, 5, 10, 0), seated=False)
+    add('numbers', 'square', *numeral(1, 1, 12.75, 4, 10, 0), *numeral(2, 9, 12.75, 5, 10, 0), seated=False)
 
 
 def lines(add):

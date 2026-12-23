@@ -641,7 +641,7 @@ def draw(add):
         add(name, 'upright',
             ('S', 1, 0, [(a, 4.25) for a in rule]),
             ('S', 2, 0, [(a, 11.75) for a in rule]),
-            *numeral(1, x, 6.75, 3, 5, 0, column=True), *numeral(2, x, 14.25, 3, 5, 0),
+            *numeral(1, x+.125, 6.75, 3, 5, 0, column=True), *numeral(2, x, 14.25, 3, 5, 0),
         )
     # The arms lean by 45 degrees and end so far from the outer rows that a unit and a quarter is left between them under the bold pen.
     add('doc-indent', 'upright',

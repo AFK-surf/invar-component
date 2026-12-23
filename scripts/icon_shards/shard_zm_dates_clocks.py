@@ -142,7 +142,7 @@ def figures(add):
     top, foot, four = 1.75, 7.75, 8.75
     end = circle_arc(8, 7.25, 7, 40, 135)
     tip = 1.75, end[-1][1]-(end[-1][0]-1.75)
-    add('clock-24', 'square', *numeral(2, 2.25, foot, 4, foot-top, 0),
+    add('clock-24', 'square', *numeral(2, 2.5, foot, 3.5, foot-top, 0),
         pen((four+2, top), (four, foot-2), (four+5, foot-2)), pen((four+3.5, foot-3.75), (four+3.5, foot)),
         curve(0, end, line(end[-1], (tip[0]+.65, tip[1]+.65))), ('L', 0, 0, arrowhead(tip, -135, 2.5)))
 

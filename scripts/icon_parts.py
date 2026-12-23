@@ -83,10 +83,12 @@ def half_down(x, brim, r):
 
 def numeral(n, left, foot, wide=4, high=8, part=1, column=False):
     """1, 2 or 3, all as high and cut from circles as wide as the figure; a 3 needs one of at least 4, or its bowls fill in at 14 px. A 2 is
-    twice as high as it is wide wherever there is room: its line leaves the bowl on a tangent and meets the foot in a plain corner, and
-    the foot is as wide as the bowl. The 1 has no foot, only a longer flag. With a foot it was the heaviest of the three. Beside a letter
-    it fills its width. In a `column` it stands over the other figures by its weight, which is nearly all in its stem: set by its width,
-    the stem was a whole unit to the right of their middle."""
+    twice as high as it is wide wherever there is room: its line leaves the bowl on a tangent and meets the foot in a plain corner. The bowl
+    begins level with its middle, and the foot runs a quarter of a unit past it. Begun higher, over a foot as wide as itself, it had its weight
+    right of the figure's middle, and the 2 leaned: the lower, the more, so a low one takes a narrower bowl besides, or its slope lies down on
+    the foot. The 1 has no foot, only a longer flag. With a foot it was the heaviest of the three. Beside a letter it fills its width. In a
+    `column` it stands over the other figures by its weight, which is nearly all in its stem: set by its width, the stem was a whole unit to
+    the right of their middle."""
     r, top, right = wide/2, foot-high, left+wide
     x, y = left+r, top+r
     if n == 1 and column:
@@ -100,7 +102,7 @@ def numeral(n, left, foot, wide=4, high=8, part=1, column=False):
     if n == 2:
         heel = left, foot
         touch = max(circle_line_tangent((x, y), r, heel, side) for side in (-1, 1))
-        return [curve(part, circle_arc(x, y, r, 190, 360+bearing((x, y), touch) % 360), line(touch, heel)), ('S', part, 0, [heel, (right, foot)])]
+        return [curve(part, circle_arc(x, y, r, 180, 360+bearing((x, y), touch) % 360), line(touch, heel)), ('S', part, 0, [heel, (right+.25, foot)])]
     return [curve(part, circle_arc(x, y, r, a, a+238)) for y, a in ((y, 212), (foot-r, 270))]
 
 

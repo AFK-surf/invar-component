@@ -44,7 +44,7 @@ def orders(add):
     # The 2 alone is 5 high: at 4.5 the slope from its bowl is so flat that it is one wedge with the foot.
     down = pen((4.25, 1.75), (4.25, 13.35), part=1), ('L', 1, 0, arrowhead((4.25, 14.25), 90, 2.5))
     letters = [(4.5, lambda top, foot, sign=sign: sign(11.5, top, foot)) for sign in (low_a, low_z)]
-    figures = [(high, lambda top, foot, n=n: numeral(n, 10.25, foot, 3.5, foot-top, 0, True)) for n, high in ((1, 4.5), (2, 5))]
+    figures = [(high, lambda top, foot, n=n, wide=wide: numeral(n, 10.5, foot, wide, foot-top, 0, True)) for n, wide, high in ((1, 3.25, 4.5), (2, 3, 5))]
     for kind, signs in (('alpha', letters), ('number', figures)):
         for way, ((a, first), (b, then)) in (('asc', signs), ('desc', signs[::-1])):
             add(f'sort-{kind}-{way}', 'square', *first(1.75, 1.75+a), *then(14.25-b, 14.25), *down, pivots=[(8, 8), (4.25, 8)], seated=False)

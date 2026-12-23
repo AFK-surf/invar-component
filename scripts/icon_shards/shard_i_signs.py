@@ -38,7 +38,7 @@ def signs(add):
     # Rails and no axes, as the loop is one: under a thin pen an axis went up past the bar and came out as a knob.
     add('pilcrow', 'square', loop, *[bend(run, 0) for *_, run in stems], solid=(*plates(0, poly([(1.75, 1), (15, 1), (15, 2.5), (8.5, 2.5), (8.5, 9.5), (1.75, 9.5)], [4.25, .75, .75, .25, .25, 4.25])), *[bend(run, 0) for *_, run in stems]))
     for name, y, foot in (('superscript', 6.5, 7.75), ('subscript', 1.75, 14.25)):
-        add(name, 'square', pen((1.75, y), (8.25, y+7.75)), pen((8.25, y), (1.75, y+7.75)), *numeral(2, 11.25, foot, 3, 6), pivots=[(5, y+4), (12.75, foot-3)])
+        add(name, 'square', pen((1.75, y), (8.25, y+7.75)), pen((8.25, y), (1.75, y+7.75)), *numeral(2, 11, foot, 3, 6), pivots=[(5, y+4), (12.75, foot-3)])
     # `S` keeps its middle line at every pen, or one arm of each head is longer than the other.
     stems = [[(6, 10), (6, 2.65)], arrowhead((6, 1.75), -90, 2.5), [(6, 10), (13.35, 10)], arrowhead((14.25, 10), 0, 2.5), [(6, 10), (1.75, 14.25)]]
     add('axis', 'square', *[('S', 0, 0, run) for run in stems])

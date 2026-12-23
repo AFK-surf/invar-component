@@ -138,7 +138,7 @@ def letters(add):
     add('clear-formatting', 'square', *capital_t(5.75, 2.75, 13.25, 4), *cross(12.25, 11.25, 2), pivots=[(5.75, 8), (12.25, 11.25)])
     letter = pen((1.75, 2.75), (1.75, 13.25)), pen((6.75, 2.75), (6.75, 13.25)), pen((1.75, 7.75), (6.75, 7.75))
     for n in (1, 2, 3):
-        add(f'doc-heading-{n}', 'square', *letter, *numeral(n, 10.25, 13.25))
+        add(f'doc-heading-{n}', 'square', *letter, *numeral(n, 10 if n == 2 else 10.25, 13.25))
     # The end of what is above the rule and the beginning of what is below it. As solid blocks they were an equals sign or a menu.
     sheets = [bend([(2.75, 7.75+s*6.25), (2.75, 7.75+s*3.5), (13.25, 7.75+s*3.5), (13.25, 7.75+s*6.25)], [0, 1.5, 1.5, 0]) for s in (-1, 1)]
     add('divider', 'square', pen((1.75, 7.75), (14.25, 7.75), part=1), *sheets)
