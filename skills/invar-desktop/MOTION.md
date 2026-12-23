@@ -364,7 +364,8 @@ out. In each case the room is reserved first, and only an opacity, a turn or a p
   be pressed at once, while their focus is on it or in it and seen: `focus_seen_in(v)` in the library, never `focused()`
   or `focus_within()` beside the pointer (`HOVER_FOCUS_UNSEEN`). Those are true too of a focus nobody sees, as a menu
   the pointer opened gives it back, and what the pointer brought in would never go. Gone, it takes no press and no
-  key, though the focus is still in it.
+  key, though the focus is still in it. What one of its controls opened holds it there too, or the keys have nothing to
+  come back to: `near.opener_active_in()` (a menu, a `Popover`).
 - A control a hover fades in must not take presses while it is unseen: gate `.presses(` or `.show(` by the same state
   (`HOVER_CLICK_THROUGH`).
 - A press that turns into a scroll (past the touch slop) is called off. A pointer slid off the target lets the wash
