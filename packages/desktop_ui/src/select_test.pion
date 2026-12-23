@@ -70,6 +70,15 @@ test "select: the keys step over heads, rules and disabled options and stop at t
   assert_eq(select_edge(os, rows, last=true), 7)
   assert_eq(select_step(os, rows, -1, 1), 1)
   assert_eq(select_row_of(os, rows, "leek"), 7)
+  // (a page: as far as the room holds both rows whole, the next one at the least, none past the ends)
+  let far = rows[6].top + rows[6].h - rows[1].top
+  assert_eq(select_page(os, rows, 1, far), 6)
+  assert_eq(select_page(os, rows, 1, far - 1.0), 2)
+  assert_eq(select_page(os, rows, 6, far, up=true), 1)
+  assert_eq(select_page(os, rows, 2, 1.0), 6)
+  assert_eq(select_page(os, rows, 7, far), 7)
+  assert_eq(select_page(os, rows, -1, far), 1)
+  assert_eq(select_page(os, [], -1, far), -1)
 }
 
 test "select: a row out of sight is scrolled to just far enough, never past the list's ends" {
@@ -78,6 +87,12 @@ test "select: a row out of sight is scrolled to just far enough, never past the 
   assert_eq(select_scroll_for(r, 600.0, 224.0, 2800.0), 560.0)
   assert_eq(select_scroll_for(r, 400.0, 224.0, 2800.0), 400.0)
   assert_eq(select_scroll_for(r, 0.0, 224.0, 300.0), 300.0 - 224.0)
+  // (an arrow's room kept clear at either end; none at the list's own top and foot)
+  assert_eq(select_scroll_for(r, 0.0, 224.0, 2800.0, cap=24.0), 560.0 + 28.0 + 24.0 - 224.0)
+  assert_eq(select_scroll_for(r, 600.0, 224.0, 2800.0, cap=24.0), 560.0 - 24.0)
+  assert_eq(select_scroll_for(r, 400.0, 224.0, 2800.0, cap=24.0), 400.0)
+  assert_eq(select_scroll_for(SelectRow::{ ..r, top: 0.0 }, 600.0, 224.0, 2800.0, cap=24.0), 0.0)
+  assert_eq(select_scroll_for(SelectRow::{ ..r, top: 2772.0 }, 600.0, 224.0, 2800.0, cap=24.0), 2800.0 - 224.0)
 }
 
 test "select: its card opens and closes at once, as Radix's and the system's: whole on the first frame, gone on the first frame, nothing laid out, nothing at rest" {
@@ -959,7 +974,7 @@ test "select: a press on a scroll arrow scrolls the list a row, never choosing t
   assert_true(test_support_near(t.get(view::Role::Option, label="Option 500").rect.1, before.1, tol=1.0))
 }
 
-test "select: on glass the scroll arrows draw no solid band over the card; its list fades under them" {
+test "select: on glass the scroll arrows draw no solid band over the card" {
   let many : Array[SelectOption] = []
   for i in 0..<1000 {
     many.push(SelectOption::new("v\{i}", "Option \{i}"))
@@ -1728,5 +1743,290 @@ test "select, combobox: the keys' option stays its own as others come before it,
     t.key(ui::key_code_enter)
     debug_assert(log.v == ["Banana"], "combobox \{combo}: \{log.v.join(", ")}")
     t.dispose()
+  }
+}
+
+test "select: its scroll arrows are seen only where there is more that way, on glass as on a solid card" {
+  let many : Array[SelectOption] = []
+  for i in 0..<1000 {
+    many.push(SelectOption::new("v\{i}", "Option \{i}"))
+  }
+  for looked in [(desktop_tokens::SurfaceMaterial::Solid, false), (desktop_tokens::SurfaceMaterial::LiquidGlass, false), (desktop_tokens::SurfaceMaterial::LiquidGlass, true)] {
+    let (material, dark) = looked
+    for case in [(None, 0), (Some("v0"), 1), (Some("v500"), 2), (Some("v999"), 1)] {
+      let (at, want) = case
+      let long = at is Some(_)
+      let preset = test_support_preset(dark~)
+      preset.update(fn(p) { { ..p, material } })
+      let open = signals::signal(false)
+      let t = select_test_radix(if long { many } else { select_test_plain() }, signals::signal(at), open, preset~)
+      t.click(view::Role::Button, label="Produce")
+      desktop_audit::walk_on(t, 60)
+      let drawn = t.drawn()
+      let mut seen = 0
+      for c in drawn {
+        if !test_support_near(c.h, desktop_tokens::select_s2.scroll_h, tol=0.01) || c.w < 100.0 {
+          continue
+        }
+        for d in drawn {
+          // (the arrow in its cap's middle, never a row's tick at its start; a colour of nothing at all is no colour said: a host draws the shape whole in its own)
+          let inked = d.shapes.length() > 0 && test_support_near(d.x + d.w / 2.0, c.x + c.w / 2.0, tol=1.0) && d.alpha > 0.01 && (d.tint == 0L || (d.tint & 0xFFL) != 0L)
+          if inked && d.x >= c.x && d.x + d.w <= c.x + c.w && d.y >= c.y && d.y + d.h <= c.y + c.h {
+            seen = seen + 1
+          }
+        }
+      }
+      let glass = material == desktop_tokens::SurfaceMaterial::LiquidGlass
+      debug_assert(seen == want, "glass \{glass}, dark \{dark}, \{at.unwrap_or("a short list")}: \{seen} arrows seen, not \{want}")
+    }
+  }
+}
+
+///| `os` with `n` others put in at `at`.
+fn select_test_with(os : Array[SelectOption], at : Int, n : Int) -> Array[SelectOption] {
+  let out : Array[SelectOption] = []
+  for i in 0..<os.length() + 1 {
+    if i == at {
+      for k in 0..<n {
+        out.push(SelectOption::new("m\{k}", "More \{k}"))
+      }
+    }
+    if i < os.length() {
+      out.push(os[i])
+    }
+  }
+  out
+}
+
+test "select: a list scrolled away from the keys' row by hand stays where it is as its options change" {
+  let many : Array[SelectOption] = []
+  for i in 0..<60 {
+    many.push(SelectOption::new("v\{i}", "Option \{i}"))
+  }
+  let options = signals::signal(many)
+  let open = signals::signal(false)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = Select(p, label=fn() { "Produce" }, options=fn() { options.get() }, value=fn() { Some("v0") }, on_change=fn(_v) { () }, position=SelectPosition::Popper, open~)
+  })
+  t.click(view::Role::Button, label="Produce")
+  desktop_audit::walk_on(t, 60)
+  let card = t.get(view::Role::Listbox, label="Produce").rect
+  t.wheel(card.0 + card.2 / 2.0, card.1 + card.3 / 2.0, 640.0)
+  desktop_audit::walk_on(t, 60)
+  let was = t.get(view::Role::Option, label="Option 25").rect.1
+  let more = many.copy()
+  more.push(SelectOption::new("end", "One more"))
+  options.set(more)
+  desktop_audit::walk_on(t, 60)
+  assert_true(test_support_near(t.get(view::Role::Option, label="Option 25").rect.1, was, tol=0.5))
+  t.dispose()
+}
+
+test "select: the row the keys are on never stands under an arrow: opened, by every key, a letter, its options changed; the first and the last go right to the edge" {
+  for position in [SelectPosition::Popper, SelectPosition::ItemAligned] {
+    for start in ["v30", "v0", "v59"] {
+      let many : Array[SelectOption] = []
+      for i in 0..<60 {
+        many.push(SelectOption::new("v\{i}", if i == 41 { "Zebra" } else { "Option \{i}" }))
+      }
+      let options = signals::signal(many)
+      let open = signals::signal(false)
+      let t = test_support_tester(test_support_preset(), fn(p) {
+        let _ = p.box(fn(row : view::View) -> Unit {
+          let _ = row.padding(view::Live::Is((200.0, 300.0, 0.0, 0.0)))
+          let _ = Select(row, label=fn() { "Produce" }, options=fn() { options.get() }, value=fn() { Some(start) }, on_change=fn(_v) { () }, position~, open~)
+        })
+      })
+      let m = desktop_tokens::select_s2
+      // (the keys' row whole between the arrows, or at the end of a list that is at its end)
+      let clear = fn(done : String, want : String) {
+        desktop_audit::walk_on(t, 60)
+        let at = "\{done}, from \{start}, over its trigger \{position == SelectPosition::ItemAligned}"
+        let on = select_test_active(t)
+        debug_assert(want == "" || on == want, "\{at}: on \{on}, not \{want}")
+        let (_, y, _, h) = t.get(view::Role::Option, label=on).rect
+        let card = t.get(view::Role::Listbox, label="Produce").rect
+        let (top, foot) = (card.1 + m.content_pad, card.1 + card.3 - m.content_pad)
+        let os = options.get()
+        let first = on == os[0].label
+        let last = on == os[os.length() - 1].label
+        if first {
+          debug_assert(test_support_near(y, top, tol=0.5), "\{at}: \{on} at \{y}, the list's top at \{top}")
+        } else {
+          debug_assert(y >= top + m.scroll_h - 0.5, "\{at}: \{on} at \{y}, its arrow down to \{top + m.scroll_h}")
+        }
+        if last {
+          debug_assert(test_support_near(y + h, foot, tol=0.5), "\{at}: \{on} down to \{y + h}, the list's foot at \{foot}")
+        } else {
+          debug_assert(y + h <= foot - m.scroll_h + 0.5, "\{at}: \{on} down to \{y + h}, its arrow from \{foot - m.scroll_h}")
+        }
+        // (whole rows from the list's top: no row's words cut through where an arrow starts)
+        let rows = (y - top) / h
+        debug_assert(position == SelectPosition::ItemAligned || test_support_near(rows, rows.round(), tol=0.01), "\{at}: \{on} stands \{rows} rows down")
+      }
+      t.click(view::Role::Button, label="Produce")
+      clear("opened", "")
+      let press = fn(code : Int, said : String, times : Int, want : String) {
+        for i in 1..<times + 1 {
+          t.key(code)
+          clear("\{said} \{i}", if i == times { want } else { "" })
+        }
+      }
+      press(ui::key_code_home, "Home", 1, "Option 0")
+      press(ui::key_code_down, "Down", 14, "Option 14")
+      press(ui::key_code_up, "Up", 14, "Option 0")
+      press(ui::key_code_end, "End", 1, "Option 59")
+      press(ui::key_code_page_up, "Page Up", 3, "")
+      press(ui::key_code_page_down, "Page Down", 2, "")
+      t.key(ui::key_of_char('z'))
+      clear("a letter", "Zebra")
+      // (others come before it, then all but those round it go)
+      let more = [SelectOption::new("n0", "New 0"), SelectOption::new("n1", "New 1"), SelectOption::new("n2", "New 2")]
+      for o in many {
+        more.push(o)
+      }
+      options.set(more)
+      clear("others before it", "Zebra")
+      options.set(many)
+      clear("those gone", "Zebra")
+      let few : Array[SelectOption] = []
+      for i in 30..<44 {
+        few.push(many[i])
+      }
+      options.set(few)
+      clear("few left", "Zebra")
+      // (each end's row, no more at the end once others come past it, and the one right over the foot's arrow: others
+      // come before all, after all, or between it and the rows over it)
+      for row in [0, 20, 59] {
+        for more in [(0, 1), (0, 15), (60, 1), (60, 15), (row, 1), (row, 15)] {
+          let (at, n) = more
+          options.set(many)
+          clear("all again", "")
+          t.key(ui::key_code_home)
+          if row == 59 {
+            t.key(ui::key_code_end)
+          }
+          for _ in 0..<(if row == 20 { 20 } else { 0 }) {
+            t.key(ui::key_code_down)
+          }
+          clear("there", "Option \{row}")
+          options.set(select_test_with(many, at, n))
+          clear("\{n} more at \{at}", "Option \{row}")
+          options.set(many)
+          clear("the \{n} at \{at} gone", "Option \{row}")
+        }
+      }
+      t.dispose()
+    }
+  }
+}
+
+test "select: on glass its list ends where its arrows start, as a solid card's is covered there, and nowhere else, going with them as they come; nothing is laid out" {
+  let many : Array[SelectOption] = []
+  for i in 0..<60 {
+    many.push(SelectOption::new("v\{i}", "Option \{i}"))
+  }
+  let m = desktop_tokens::select_s2
+  for material in [desktop_tokens::SurfaceMaterial::Solid, desktop_tokens::SurfaceMaterial::LiquidGlass] {
+    for case in [("v0", 0.0, m.scroll_h), ("v30", m.scroll_h, m.scroll_h), ("v59", m.scroll_h, 0.0)] {
+      let (at, top, foot) = case
+      let glass = material == desktop_tokens::SurfaceMaterial::LiquidGlass
+      let preset = signals::signal(desktop_tokens::SuitePreset::{ ..desktop_tokens::SuitePreset::default(), material })
+      let t = select_test_radix(many, signals::signal(Some(at)), signals::signal(false), position=SelectPosition::Popper, preset~)
+      t.click(view::Role::Button, label="Produce")
+      desktop_audit::walk_on(t, 60)
+      let card = t.get(view::Role::Listbox, label="Produce").rect
+      let tree = match ui::view_tree() {
+        Some(tree) => tree
+        None => abort("no window")
+      }
+      let cut = fn(want : (Double, Double), done : String) {
+        let mut lists = 0
+        for d in t.drawn() {
+          if d.clips && test_support_near(d.y, card.1 + m.content_pad, tol=0.5) && test_support_near(d.h, card.3 - 2.0 * m.content_pad, tol=0.5) {
+            lists = lists + 1
+            let g = tree.ground_drawn_of(d.id)
+            let (up, down) = (g.dy, -(g.dy + g.dh))
+            let want = if glass { want } else { (0.0, 0.0) }
+            debug_assert(test_support_near(up, want.0, tol=0.01) && test_support_near(down, want.1, tol=0.01), "glass \{glass}, \{at}, \{done}: cut \{up} and \{down}")
+          }
+        }
+        debug_assert(lists == 1, "\{lists} lists")
+      }
+      cut((top, foot), "opened")
+      if at == "v0" {
+        // (half the way an arrow takes to come: half its room)
+        let by = desktop_tokens::select_scroll_fade / 4.0
+        let scroll = fn() { t.wheel(card.0 + card.2 / 2.0, card.1 + card.3 / 2.0, by) }
+        // (the row that comes in at the foot is made as it first moves)
+        scroll()
+        test_support_composited(t, scroll, label="scrolled")
+        cut((m.scroll_h / 2.0, foot), "scrolled")
+      }
+      t.dispose()
+    }
+  }
+}
+
+test "select: Page Down from the first option to the last and Page Up back show every row whole between the arrows, in groups and past options that are off too" {
+  for grouped in [false, true] {
+    let many : Array[SelectOption] = []
+    for i in 0..<60 {
+      let o = SelectOption::new("v\{i}", "Option \{i}")
+      many.push(if grouped { SelectOption::{ ..o, group: "Group \{i / 4}", disabled: i % 7 == 4 || (i > 20 && i < 25) } } else { o })
+    }
+    for position in [SelectPosition::Popper, SelectPosition::ItemAligned] {
+      let t = select_test_radix(many, signals::signal(Some("v0")), signals::signal(false), position~)
+      t.click(view::Role::Button, label="Produce")
+      desktop_audit::walk_on(t, 60)
+      let m = desktop_tokens::select_s2
+      for way in [(ui::key_code_page_down, 59), (ui::key_code_page_up, 0)] {
+        let (key, end) = way
+        let seen : Array[Bool] = Array::make(60, false)
+        let look = fn() {
+          let card = t.get(view::Role::Listbox, label="Produce").rect
+          let (top, foot) = (card.1 + m.content_pad, card.1 + card.3 - m.content_pad)
+          // (no arrow at the list's own top and foot)
+          let mut up = m.scroll_h
+          let mut down = m.scroll_h
+          let shown = t.all(view::Role::Option)
+          for n in shown {
+            let (_, y, _, h) = n.rect
+            if n.label == "Option 0" && y >= top - 0.5 {
+              up = 0.0
+            }
+            if n.label == "Option 59" && y + h <= foot + 0.5 {
+              down = 0.0
+            }
+          }
+          for n in shown {
+            let (_, y, _, h) = n.rect
+            if y >= top + up - 0.5 && y + h <= foot - down + 0.5 {
+              for i in 0..<60 {
+                if n.label == "Option \{i}" {
+                  seen[i] = true
+                }
+              }
+            }
+          }
+        }
+        look()
+        let mut pages = 0
+        while select_test_active(t) != "Option \{end}" && pages < 60 {
+          t.key(key)
+          desktop_audit::walk_on(t, 60)
+          look()
+          pages = pages + 1
+        }
+        let missed : Array[String] = []
+        for i in 0..<60 {
+          if !seen[i] {
+            missed.push("\{i}")
+          }
+        }
+        debug_assert(missed.length() == 0 && pages < 20, "grouped \{grouped}, over its trigger \{position == SelectPosition::ItemAligned}, to \{end}: \{pages} pages, never seen: \{missed.join(" ")}")
+      }
+      t.dispose()
+    }
   }
 }

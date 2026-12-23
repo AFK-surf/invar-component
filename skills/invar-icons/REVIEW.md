@@ -80,7 +80,7 @@ decimal.
 
 Lay the light, hairline, heavy, sharp and solid renders of the same icons in five rows and read down the columns. A fault
 that only one row has is a fault of the renderer, not of the drawing: the haft of an axe lost a good part of its length in the
-sharp row, and eight more icons with leaning lines were bent. Mend it in `invar.pion`, with a test over every icon.
+sharp row, and eight more icons with leaning lines were bent. Mend it in `packages/invar_icons/src/draw.pion`, with a test over every icon.
 
 ## In the interface
 

@@ -304,6 +304,8 @@ def draw(add):
     add('priority-high', 'square', column(0), column(1), column(2))
     add('priority-medium', 'square', column(0), column(1), idle(2))
     add('priority-low', 'square', column(0), idle(1), idle(2))
+    # None set: a dash in each column's place, on the middle of the square.
+    add('priority-none', 'square', *(('L', 0, 0, [(x - 0.75, 8), (x + 0.75, 8)]) for x in cols))
     # A box seen from the front and above: three edges meet in a Y; filled,
     # they become the grooves between its three faces. Each groove stops
     # where a heavier stroke would carry it past the silhouette.

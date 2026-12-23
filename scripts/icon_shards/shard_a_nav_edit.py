@@ -343,6 +343,14 @@ def draw(add):
         ('L', 0, 0, _spoke((3.5, 8), (12.25, 3), 1.2)),
         ('L', 0, 0, _spoke((3.5, 8), (12.25, 13), 1.2)),
     )
+    # A box open at the top and an arrow up out of it: what a phone's own system draws for sharing. The arms of the head
+    # stand clear of the two ends of the box by as much as the pen is wide.
+    add('share-up', 'upright',
+        ('T', 0, 0, _Bez(5.25, 7.25).corner(2.75, 7.25, 2.75, 14.25, 2.25).corner(2.75, 14.25, 13.25, 14.25, 2.25)
+            .corner(13.25, 14.25, 13.25, 7.25, 2.25).corner(13.25, 7.25, 10.75, 7.25, 2.25).line(10.75, 7.25).done()),
+        ('L', 1, 0, _shaft((8, 9.75), (8, 1.75))),
+        ('L', 1, 0, [(5.5, 4.25), (8, 1.75), (10.5, 4.25)]),
+    )
     add('arrow-down-left', 'diagonal',
         ('L', 0, 0, _shaft((12.25, 3.75), (3.75, 12.25))),
         ('L', 0, 0, [(9.25, 12.25), (3.75, 12.25), (3.75, 6.75)]),

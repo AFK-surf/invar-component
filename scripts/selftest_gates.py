@@ -23,6 +23,7 @@ Runs:
      - `check_followed_size.py`: a size read straight in a followed function is RED in either library; in a handler, a
        reaction's body, `untracked` or told GREEN
      - `check_followed_size.py`: a size that lays the tree out again to answer, in `on_layout`, is RED; one told GREEN
+     - `upgrade.py`: an app of the old way is put right, and no more than that, by what the compiler itself says of it
      - `gates.sh`: the playground's own tests run in every scope of `--native-only` on macOS, once and alone, and
        a red one there is RED; elsewhere they are said to be skipped
      - `gates.sh`: `--scope` / `--changed-from` CLI validation + `derive_scope` (including `--no-renames` cross-paradigm `git mv`)
@@ -42,6 +43,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 import check_arch
+import ci_reach
 import check_color
 import check_cross_paradigm
 import check_doc_colors
@@ -51,6 +53,7 @@ import check_motion_owned
 import check_invar_rev
 import check_playground_waits
 import check_real_components
+import upgrade
 import selftest_desktop_gates
 import selftest_mobile_gates
 
@@ -208,6 +211,63 @@ def test_platform_read_gate():
                 with contextlib.redirect_stdout(buf):
                     rc = check_arch.check_arch(root=str(root), scope=side)
                 assert rc == 1 and "[PLATFORM_READ]" in buf.getvalue(), f"expected check_arch to fail:\n{buf.getvalue()}"
+
+
+def test_byte_as_char_gate():
+    left = "packages/mobile_ui/src/markdown_editor.pion"
+    for side in ("desktop", "mobile"):
+        rel = f"packages/{side}_ui/src/names.pion"
+        ok = (
+            "// (never `s.slice(0, 1)`)\n"
+            "fn first(s : String) -> String { s.slice(0, text::next_grapheme_utf8(s, 0)) }\n"
+            "fn is_space(s : String, i : Int) -> Bool { s.code_unit_at(i).to_int() == 32 }\n"
+            "fn rest(s : String, at : Int) -> String { s.slice(0, at) + s.slice(0, 10) }\n"
+        )
+        green = {rel: ok, f"packages/{side}_ui/src/names_test.pion": "fn t(s : String) -> String { s.slice(0, 1) }\n"}
+        for extra, n in (
+            ("", 0),
+            ("fn a(s : String) -> String { s.slice(0, 1).to_string() }\n", 1),
+            ("fn b(s : String, i : Int) -> Char { s.code_unit_at(i).unsafe_to_char() }\n", 1),
+            ("fn c(s : String) -> Char { s.code_unit_at(at(s, (0))).unsafe_to_char() }\nfn d(s : String) -> String { s.slice( 0, 1 ) }\n", 2),
+        ):
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                write_tree(root, {**green, rel: ok + extra})
+                faults = check_arch.byte_as_char_faults(str(root), side)
+                assert len(faults) == n and all(f"[BYTE_AS_CHAR] {rel}:" in f for f in faults), f"expected {n} of {extra!r}:\n{faults}"
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc = check_arch.check_arch(root=str(root), scope=side)
+                assert ("[BYTE_AS_CHAR]" in buf.getvalue()) == (n > 0) and (n == 0 or rc == 1), f"check_arch:\n{buf.getvalue()}"
+    one = "fn a(s : String) -> String { s.slice(0, 1) }\n"
+    for body, n in ((one, 1), (one + one, 2)):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            write_tree(root, {left: body})
+            assert len(check_arch.byte_as_char_faults(str(root), "mobile")) == n, "an editor also needs whole letters"
+
+
+def test_field_place_gate():
+    own = (
+        "fn markdown_editor_place(f : ui::Field, at : Int) -> Int {\n  text::utf8_to_utf16_offset(f.text(), at)\n}\n"
+        "fn markdown_editor_caret(f : ui::Field) -> Int {\n  text::utf16_to_utf8_offset(f.text(), f.caret())\n}\n"
+        "fn markdown_editor_put_caret(f : ui::Field, at : Int) -> Unit {\n  f.set_selection(at, at)\n}\n"
+        "fn markdown_editor_counted(n : Int) -> ui::WordsSet {\n  ui::WordsSet::{ from: 0, to: n }\n}\n"
+        "fn card(f : ui::Field, l : ui::FieldLines) -> Unit {\n  // (never `f.caret()` here)\n  l.place(markdown_editor_place(f, 3))\n}\n"
+    )
+    for side in ("desktop", "mobile"):
+        rel = f"packages/{side}_ui/src/markdown_editor.pion"
+        for body, n in (
+            ("", 0),
+            ("fn typed(f : ui::Field) -> Int {\n  f.caret()\n}\n", 1),
+            ("fn put(f : ui::Field) -> Unit {\n  let _ = f.selection_range()\n  f.set_selection(1, 1)\n}\n", 2),
+            ("fn sets(t : String) -> ui::WordsSet {\n  ui::WordsSet::{ from: 0, to: t.length() }\n}\n", 1),
+            ("fn at(l : ui::FieldLines) -> Unit {\n  l.place(3)\n}\n", 1),
+        ):
+            with tempfile.TemporaryDirectory() as td:
+                write_tree(Path(td), {rel: own + body, f"packages/{side}_ui/src/entry.pion": "fn e(f : ui::Field) -> Int { f.caret() }\n"})
+                faults = check_arch.field_place_faults(td, side)
+                assert len(faults) == n and all(f"[FIELD_PLACE] {rel}:" in f for f in faults), f"expected {n} of {body!r}:\n{faults}"
 
 
 def test_unified_hygiene_merge_history():
@@ -539,6 +599,10 @@ let _ = desktop_ui::Button(p, label=fn() { "a, b" }, on_press=fn() { go(x=1) }, 
         (good + block.replace("{}", "label=l"), "DOC_ARG_LEFT"),
         (good + '```pion\n<desktop_ui::Button in={p} label=>{"a"} />\n```\n', "DOC_ARG_LEFT"),
         (good + "`old_word`\n", "DOC_WORD"),
+        # (what a table lists under `Before` is gone; what stands under `After` is there)
+        (good + "| Before | After |\n|---|---|\n| `old_word`, `Kind::Gone`, `gone.pion` | `their_word` |\n", None),
+        (good + "| Before | After |\n|---|---|\n| `their_word` | `old_word` |\n", "DOC_WORD"),
+        (good + "| Before | After |\n|---|---|\n| `old_word` | none |\n\n`old_word`\n", "DOC_WORD"),
         (good + "`gone.pion`\n", "DOC_FILE"),
         (good.replace("Button", "Knob"), "DOC_NAME"),
         ("nothing named\n", "DOC_MISSING"),
@@ -694,8 +758,8 @@ def test_followed_size_gate():
     assert faults == [], faults
     # RED: laid out again to answer what `on_layout` tells, `untracked` or not, in either library
     for call in (
-        "let told = v.on_layout(fn(_x : Double, _y : Double, _w : Double, _h : Double) { tell(v.laid_size().0) })",
-        "let _ = b.on_layout(fn(_x, _y, _w, _h) {\n    let (w, _) = signals::untracked(fn() { b.laid_size() })\n    wide.set(w)\n  })",
+        "let told = v.on_layout(fn(_x : Double, _y : Double, _w : Double, _h : Double) { tell(v.laid_place_now().2) })",
+        "let _ = b.on_layout(fn(_x, _y, _w, _h) {\n    let (_, _, w, _) = signals::untracked(fn() { b.laid_window_now() })\n    wide.set(w)\n  })",
         "let _ = b.on_layout(fn(_x, _y, _w, _h) { at.set(b.laid_window_now()) })",
     ):
         for package in ("mobile_ui", "desktop_ui"):
@@ -703,7 +767,7 @@ def test_followed_size_gate():
             assert len(faults) == 1 and "[SIZE_LAID_AGAIN]" in faults[0] and f"{package}/src/card.pion:" in faults[0], (call, faults)
     # GREEN: what the layout just done told, where it was placed, a reading outside
     faults = run("\n".join([
-        "let size = size_laid(v)\n  let _ = v.on_layout(fn(_x, _y, _w, _h) { tell(size().0) })",
+        "let _ = v.on_layout(fn(_x, _y, _w, _h) { tell(v.laid_size().0) })",
         "let _ = v.on_layout(fn(_x, _y, _w, _h) { tell(signals::untracked(fn() { v.laid_size_told() })) })",
         "let _ = v.on_layout(fn(_x, _y, _w, _h) { tell(v.placed_window_now(), v.rect()) })\n  go(v.laid_size())",
         "let _ = v.on_layout(tell)",
@@ -744,6 +808,58 @@ def test_motion_owned_gate():
     # GREEN: what reads the marks, and a test
     for name in ("m_reshape.pion", "card_test.pion"):
         assert run("fn b(v : Int) -> Unit { let _ = v.drawn_off(view::Live::By(off)) }\n", name=name) == [], name
+
+
+def test_ci_reach():
+    # Keep the fixture's counts and intentional fallbacks out of the real test log.
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        check_ci_reach()
+
+
+def check_ci_reach():
+    """A snapshot must match its key. Zero selected needs real candidates and consistent counts."""
+    import json
+    from unittest.mock import patch
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        path = root / "pion-reach.json"
+        prefix = "pin-"
+        key = prefix + "a" * 40 + "-"
+        assert not ci_reach.baseline(root, prefix, "")
+        snap = {"format": "reach-snap-v1", "verified": True, "packages": [{"package": "demo"}]}
+        path.write_text(json.dumps(snap))
+        good = key + ci_reach.digest(path)
+        assert ci_reach.baseline(root, prefix, good) == path
+        assert not ci_reach.baseline(root, "other-", good)
+        path.write_text(json.dumps(snap) + " ")
+        assert not ci_reach.baseline(root, prefix, good)
+        for bad in ("{", "[]", json.dumps(dict(snap, verified=False))):
+            path.write_text(bad)
+            assert not ci_reach.digest(path)
+        out = root / "outputs"
+        fresh = root / "pion-reach-next.json"
+        fresh.write_text(json.dumps(snap))
+        with patch.dict(os.environ, GITHUB_OUTPUT=str(out)):
+            ci_reach.publish(root, {"isolated_reruns": 1})
+            assert not out.exists()
+            ci_reach.publish(root, {})
+            assert out.read_text().strip() == "reach=" + ci_reach.digest(path)
+
+    pkg = dict(package="demo", candidates=2, skipped=2, selected=0, fallback_reason=None,
+               reasons=dict(changed=0, added=0, fallback=0))
+    def check(row, total=0):
+        ci_reach.report(dict(selection=dict(mode="affected", packages=[row]), total=total, tests=[{}] * total))
+    check(pkg)
+    check(dict(pkg, skipped=0, selected=2, fallback_reason="baseline_missing",
+               reasons=dict(changed=0, added=0, fallback=2)), 2)
+    for bad in (dict(pkg, candidates=0, skipped=0), dict(pkg, skipped=1), dict(pkg, fallback_reason="env_changed"),
+                dict(pkg, selected=1, skipped=1, reasons=dict(changed=1, added=0, fallback=0))):
+        try:
+            check(bad)
+        except SystemExit:
+            continue
+        raise AssertionError(bad)
 
 
 def test_gates_run_the_playground_tests():
@@ -801,6 +917,129 @@ esac
     assert rc == 0 and asked == [] and "playground tests: skipped on Linux" in out, (rc, asked, out)
 
 
+UPGRADE_LIBRARY = """///|
+struct Row {
+  name : () -> String
+  n : Int
+}
+
+///|
+enum Lead {
+  Unit(() -> String)
+}
+
+///|
+fn button(_n : Int, label~ : () -> String, items? : () -> Array[String]) -> Int {
+  label().length() + items.unwrap_or(fn() { [] })().length()
+}
+
+///|
+fn picked(label~ : () -> String) -> Int {
+  label().length()
+}
+
+///|
+fn card(subtitle? : () -> String) -> Int {
+  subtitle.unwrap_or(fn() { "" })().length()
+}
+
+///|
+fn menu(action~ : (() -> String, Int), _more : () -> String) -> Int {
+  action.0().length()
+}
+
+"""
+
+# (a line as it was, as it is to be)
+UPGRADE_LINES = [
+    ("""let a = button(1, label="Save, \\{if on { "now" } else { "later, (or not" }}", items=["a", "b"])""",
+     """let a = button(1, label=fn() { "Save, \\{if on { "now" } else { "later, (or not" }}" }, items=fn() { ["a", "b"] })"""),
+    ("let b = button(2, label~)", "let b = button(2, label=fn() { label })"),
+    ("""let c = button(3, label="été") + button(4, label=if on { "x" } else { label }) // "a, (b\"""",
+     """let c = button(3, label=fn() { "été" }) + button(4, label=fn() { if on { "x" } else { label } }) // "a, (b\""""),
+    ("""let d = menu(action=("Undo", 3), "more, (")""", """let d = menu(action=(fn() { "Undo" }, 3), fn() { "more, (" })"""),
+    ("let e = Row::{ name, n: 1 }", "let e = Row::{ name: fn() { name }, n: 1 }"),
+    ("""let f = Row::{ name: "q", n: button(5, label="in", cancel_label="no") }""",
+     """let f = Row::{ name: fn() { "q" }, n: button(5, label=fn() { "in" }) }"""),
+    ("""let g = Lead::Unit("kg")""", """let g = Lead::Unit(fn() { "kg" })"""),
+    ("""let h = button(6, cancel_label="no", label=fn() { "y" })""", """let h = button(6, label=fn() { "y" })"""),
+    # A `match` wrong in every arm, whole; an argument that may be left out
+    ("""let i = picked(label=match a { 0 => { "a" }; 1 => if on { "b" } else { "c" }; _ => name })""",
+     """let i = picked(label=fn() { match a { 0 => { "a" }; 1 => if on { "b" } else { "c" }; _ => name } })"""),
+    ("let j = card(subtitle=name)", "let j = card(subtitle=fn() { name })"),
+    # Brackets and quotes in a string of many lines
+    ("""let k =\n    #| (unclosed "and {\n    #| more\n  let l = picked(label="x")""",
+     """let k =\n    #| (unclosed "and {\n    #| more\n  let l = picked(label=fn() { "x" })"""),
+]
+
+# What only a hand can put right: of these nothing is written
+UPGRADE_BY_HAND = """
+///|
+struct Asked {
+  name : Option[() -> String]
+}
+
+///|
+fn asks(name~ : Option[() -> String]) -> Int {
+  match name { Some(f) => f().length(); None => 0 }
+}
+
+///|
+fn told(name : Option[() -> String]) -> Int {
+  asks(name~)
+}
+
+///|
+fn number(n~ : Int) -> Int {
+  n
+}
+
+///|
+fn by_hand(label? : () -> String, on : Bool, n : Int, s : Option[String]) -> Int {
+  let _ = (Asked::{ name: s }, Asked::{ name: Some("a") })
+  let some = told(s) + told(Some("a")) + asks(name=s) + asks(name=Some("a")) + card(subtitle=Some("a"))
+  let half = picked(label=match n { 0 => fn() { "a" }; _ => "b" }) + picked(label=if on { fn() { "a" } } else { "b" })
+  let far = number(n=if on { let f : () -> String = "a"; f().length() } else { 0 })
+  some + half + far + button(7, label?) + button("8", label=fn() { "z" })
+}
+"""
+
+
+def test_upgrade_puts_right():
+    def app(root, lines, more=""):
+        body = "".join(f"  {line}\n" for line in lines)
+        write_tree(root, {
+            "pion.toml": '[package]\nname = "old_app"\nversion = "0.1.0"\n',
+            "src/app.pion": UPGRADE_LIBRARY + "///|\nfn page(label : String, on : Bool, name : String) -> Int {\n" + body
+            + "  let _ = (e, f, g, k)\n  a + b + c + d + h + i + j + l\n}\n" + more
+            + '\ntest "page" {\n  debug_assert(page("a", true, "b") > 0)\n}\n',
+        })
+        return root / "src/app.pion"
+
+    was, now = zip(*UPGRADE_LINES)
+    with tempfile.TemporaryDirectory() as td:
+        done = app(Path(td) / "now", now).read_text(encoding="utf-8")
+        old = app(Path(td) / "old", was)
+        before = old.read_text(encoding="utf-8")
+        # Said only: nothing is written
+        count, _ = upgrade.upgrade(old.parent.parent, ["cancel_label"], dry=True)
+        assert count > 0 and old.read_text(encoding="utf-8") == before, count
+        # An argument nobody named to take out stays, and is said to be left
+        _, left = upgrade.upgrade(old.parent.parent)
+        assert [e["message"].split("`")[1] for e in left] == ["cancel_label"] * 2, left
+        assert old.read_text(encoding="utf-8").count("cancel_label") == 2, old.read_text(encoding="utf-8")
+        # All of it put right: it builds, and is what a hand would write
+        _, left = upgrade.upgrade(old.parent.parent, ["cancel_label"])
+        assert left == [] and old.read_text(encoding="utf-8") == done, (left, old.read_text(encoding="utf-8"))
+        # Once more: nothing to do
+        assert upgrade.upgrade(old.parent.parent, ["cancel_label"]) == (0, [])
+        # What wants an eye is left as it stands (an `Option` tried and put back)
+        eye = app(Path(td) / "eye", now, UPGRADE_BY_HAND)
+        before = eye.read_text(encoding="utf-8")
+        count, left = upgrade.upgrade(eye.parent.parent)
+        assert len(left) >= 12 and eye.read_text(encoding="utf-8") == before, (count, left, eye.read_text(encoding="utf-8"))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
@@ -829,14 +1068,18 @@ def main():
         ("doc names (DOC_NAME, _ARG, _ARG_LEFT, _SIGNATURE, _WORD, _FILE, _MISSING, --write)", test_doc_names_gate),
         ("cross-paradigm isolation (DEP_CROSS_PARADIGM, aliases, transitive bridge, no-.git)", test_cross_paradigm_gate),
         ("the system read in one file of each library (PLATFORM_READ)", test_platform_read_gate),
+        ("a byte of a word taken for a letter of it (BYTE_AS_CHAR)", test_byte_as_char_gate),
+        ("a Markdown editor's places turned into a field's in one place (FIELD_PLACE)", test_field_place_gate),
         ("unified hygiene merge history (legacy tip, refs/pull/N/merge RED, iconists RED)", test_unified_hygiene_merge_history),
         ("invar_rev forbids retired invar-mobile (with and without .git)", test_invar_rev_forbids_retired_mobile_git),
         ("invar_rev wants one Pion compiler in every workflow and the playground's tools", test_invar_rev_wants_one_compiler),
+        ("CI test snapshot and selection", test_ci_reach),
         ("gates.sh --scope / --changed-from CLI & derive_scope (--no-renames)", test_gates_scope_cli_and_derive_scope),
         ("real components in the playground (press*, .on_press, headless::*; a list that only shrinks)", test_real_components_gate),
         ("the playground's tests wait as a host does (EVERY_FRAME)", test_playground_waits_gate),
         ("a size read where only what is followed may be (SIZE_NOT_FOLLOWED)", test_followed_size_gate),
         ("a node drawn by a motion of its own that does not say so (MOTION_NOT_OWNED)", test_motion_owned_gate),
+        ("upgrade.py puts words and lists in functions where the compiler asks for one", test_upgrade_puts_right),
         ("gates.sh --native-only runs the playground's own tests in every scope on macOS and no others, red where one is", test_gates_run_the_playground_tests),
     ]
     for name, fn in unified:

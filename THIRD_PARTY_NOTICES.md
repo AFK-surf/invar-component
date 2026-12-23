@@ -2,7 +2,7 @@
 
 `invar-component` itself is licensed under the MIT License (see [`LICENSE`](LICENSE)).
 
-The icon engines in `packages/desktop_icon_pack/` and `packages/mobile_icon_pack/` bundle vector glyph outlines
+Invar's own icons (`packages/invar_icons/`) are original to this repository and under its license. The icon engines in `packages/desktop_icon_pack/` and `packages/mobile_icon_pack/` bundle vector glyph outlines
 extracted from permissively licensed open-source icon libraries (`scripts/gen_desktop_icons.py`,
 `scripts/desktop_icon_map.txt`, `scripts/gen_lucide_pack.py`, `scripts/lucide_map.txt`). The bundled Inter
 Variable subsets live under `packages/{desktop,mobile}_tokens/fonts/`. Each upstream library and font retains its own

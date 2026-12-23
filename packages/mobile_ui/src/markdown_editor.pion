@@ -31,6 +31,7 @@ import "headless_core"
 import "mobile_tokens"
 import "motion"
 import "signals"
+import "text"
 import "ui"
 import "view"
 
@@ -277,22 +278,38 @@ pub fn MarkdownEditorHost::apply(self : MarkdownEditorHost, e : DocEdit) -> Unit
   })
 }
 
-///| The caret put in block `id` at `caret` (`-1`: where it was).
+///| Where the place `at` (in bytes) of `f`'s words is as `f` counts, in UTF-16. The document counts bytes, as `String`
+///| does, and a field UTF-16: only this and the two after it turn one into the other, and nothing else here asks a field
+///| for a place or tells it one (`FIELD_PLACE` in `scripts/check_arch.py`).
+fn markdown_editor_place(f : ui::Field, at : Int) -> Int {
+  text::utf8_to_utf16_offset(signals::untracked(fn() { f.text() }), at)
+}
+
+///| Where the caret is in `f`'s words, in bytes.
+fn markdown_editor_caret(f : ui::Field) -> Int {
+  text::utf16_to_utf8_offset(signals::untracked(fn() { f.text() }), f.caret())
+}
+
+///| The caret of `f` put at `caret` (in bytes; past its words, their end).
+fn markdown_editor_put_caret(f : ui::Field, caret : Int) -> Unit {
+  let c = markdown_editor_place(f, caret)
+  f.set_selection(c, c)
+}
+
+///| The caret put in block `id` at `caret`, in bytes of its words (`-1`: where it was).
 pub fn MarkdownEditorHost::put_caret(self : MarkdownEditorHost, id : Int, caret : Int) -> Unit {
   let f = self.field_of(id)
   f.focus()
   if caret >= 0 {
-    let n = f.text().length()
-    let c = if caret > n { n } else { caret }
-    f.set_selection(c, c)
+    markdown_editor_put_caret(f, caret)
   }
   self.focus.set(id)
 }
 
-///| Where the caret is in block `id`.
+///| Where the caret is in block `id`, in bytes of its words.
 fn MarkdownEditorHost::caret_in(self : MarkdownEditorHost, id : Int) -> Int {
   match self.fields.get(id) {
-    Some(f) => f.caret()
+    Some(f) => markdown_editor_caret(f)
     None => 0
   }
 }
@@ -302,7 +319,7 @@ fn MarkdownEditorHost::caret_in(self : MarkdownEditorHost, id : Int) -> Int {
 fn MarkdownEditorHost::typed(self : MarkdownEditorHost, id : Int) -> Unit {
   let f = self.field_of(id)
   let text = f.text()
-  let caret = f.caret()
+  let caret = markdown_editor_caret(f)
   if self.focus.untracked() != id {
     self.focus.set(id)
   }
@@ -547,7 +564,7 @@ pub fn MarkdownEditorHost::mention(self : MarkdownEditorHost) -> Unit {
     return
   }
   let f = self.field_of(id)
-  let caret = f.caret()
+  let caret = markdown_editor_caret(f)
   let text = f.text()
   let before = if caret > 0 { text.code_unit_at(caret - 1).to_int() } else { 32 }
   f.insert(if before == 32 || before == 10 { "@" } else { " @" })
@@ -672,13 +689,45 @@ fn MarkdownEditorHost::show_actions(self : MarkdownEditorHost, id : Int) -> Unit
   }, long_press=true)
 }
 
-///| The colours of code's words: key words, strings, numbers and comments, as most languages write them.
-fn markdown_editor_code_sets(text : String, th : mobile_tokens::Theme) -> Array[ui::WordsSet] {
+///| A stretch of a block's words set otherwise than the rest, its ends in bytes: how heavy it is and in what colour (`0`:
+///| as the rest), and whether a line goes through it.
+struct MarkdownEditorSet {
+  from : Int
+  to : Int
+  weight : Int
+  color : Int64
+  strike : Bool
+}
+
+///| `sets` of `text` (in order and apart) as a field takes them, their ends in UTF-16: counted once through the words,
+///| each from where the one before it ended.
+fn markdown_editor_counted(text : String, sets : Array[MarkdownEditorSet]) -> Array[ui::WordsSet] {
   let out : Array[ui::WordsSet] = []
+  let mut at = 0
+  let mut units = 0
+  for s in sets {
+    let before = text.slice(at, s.from).to_string()
+    let words = text.slice(s.from, s.to).to_string()
+    let from = units + text::utf8_to_utf16_offset(before, before.length())
+    units = from + text::utf8_to_utf16_offset(words, words.length())
+    at = s.to
+    out.push(ui::WordsSet::{ from, to: units, weight: s.weight, style: 0, color: s.color, ground: 0L, strike: s.strike, leads: false })
+  }
+  out
+}
+
+///| `markdown_editor_word_sets` as a field takes them.
+fn markdown_editor_field_sets(text : String, kind : DocKind, th : mobile_tokens::Theme) -> Array[ui::WordsSet] {
+  markdown_editor_counted(text, markdown_editor_word_sets(text, kind, th))
+}
+
+///| The colours of code's words: key words, strings, numbers and comments, as most languages write them.
+fn markdown_editor_code_sets(text : String, th : mobile_tokens::Theme) -> Array[MarkdownEditorSet] {
+  let out : Array[MarkdownEditorSet] = []
   let n = text.length()
   let put = fn(a : Int, b : Int, c : Int64) {
     if b > a {
-      out.push(ui::WordsSet::{ from: a, to: b, weight: 0, style: 0, color: c, ground: 0L, strike: false, leads: false })
+      out.push(MarkdownEditorSet::{ from: a, to: b, weight: 0, color: c, strike: false })
     }
   }
   let keywords = [
@@ -734,16 +783,16 @@ fn markdown_editor_code_sets(text : String, th : mobile_tokens::Theme) -> Array[
 
 ///| The stretches of a block's words set otherwise: its mentions in `md_editor_mention_weight`; a ticked task's words in
 ///| the tertiary ink with a line through them.
-fn markdown_editor_word_sets(text : String, kind : DocKind, th : mobile_tokens::Theme) -> Array[ui::WordsSet] {
-  let out : Array[ui::WordsSet] = []
+fn markdown_editor_word_sets(text : String, kind : DocKind, th : mobile_tokens::Theme) -> Array[MarkdownEditorSet] {
+  let out : Array[MarkdownEditorSet] = []
   match kind {
     DocCode(_) => return markdown_editor_code_sets(text, th)
     DocTask(true, _) => {
-      out.push(ui::WordsSet::{ from: 0, to: text.length(), weight: 0, style: 0, color: th.ink3, ground: 0L, strike: true, leads: false })
+      out.push(MarkdownEditorSet::{ from: 0, to: text.length(), weight: 0, color: th.ink3, strike: true })
       return out
     }
     DocHeading(_) => {
-      out.push(ui::WordsSet::{ from: 0, to: text.length(), weight: mobile_tokens::w_semibold, style: 0, color: 0L, ground: 0L, strike: false, leads: false })
+      out.push(MarkdownEditorSet::{ from: 0, to: text.length(), weight: mobile_tokens::w_semibold, color: 0L, strike: false })
       return out
     }
     _ => ()
@@ -751,7 +800,7 @@ fn markdown_editor_word_sets(text : String, kind : DocKind, th : mobile_tokens::
   let n = text.length()
   let mut i = 0
   while i < n {
-    if text.code_unit_at(i).to_int() == 64 && (i == 0 || text.code_unit_at(i - 1).to_int() == 32 || text.code_unit_at(i - 1).to_int() == 10) {
+    if text.code_unit_at(i).to_int() == 64 && doc_model_names(text, i) {
       let mut j = i + 1
       while j < n {
         let c = text.code_unit_at(j).to_int()
@@ -763,7 +812,7 @@ fn markdown_editor_word_sets(text : String, kind : DocKind, th : mobile_tokens::
       }
       if j > i + 1 {
         out.push(
-          ui::WordsSet::{ from: i, to: j, weight: mobile_tokens::md_editor_mention_weight, style: 0, color: 0L, ground: 0L, strike: false, leads: false },
+          MarkdownEditorSet::{ from: i, to: j, weight: mobile_tokens::md_editor_mention_weight, color: 0L, strike: false },
         )
       }
       i = j
@@ -802,7 +851,7 @@ fn markdown_editor_words(w : view::View, host : MarkdownEditorHost, id : Int, ki
   }
   f.sets(fn(text : String) -> Array[ui::WordsSet] {
     let th = mobile_tokens::theme(w)
-    markdown_editor_word_sets(text, block().kind, th)
+    markdown_editor_field_sets(text, block().kind, th)
   })
   let node = ui::field(
     w,
@@ -857,8 +906,7 @@ fn markdown_editor_words(w : view::View, host : MarkdownEditorHost, id : Int, ki
       return false
     }
     if k.code == ui::key_code_backspace && k.mods == 0 {
-      let (a, b) = f.selection_range()
-      if a == 0 && b == 0 {
+      if !f.has_selection() && markdown_editor_caret(f) == 0 {
         host.back_at_start(id)
         return true
       }
@@ -1045,7 +1093,7 @@ pub fn MarkdownEditor(parent : view::View, host~ : MarkdownEditorHost) -> view::
       let _ = t.margin(view::Live::Is((0.0, 0.0, 0.0, mobile_tokens::md_editor_title_gap)))
       let style = mobile_tokens::md_editor_title_style
       host.title.sets(fn(text : String) -> Array[ui::WordsSet] {
-        [ui::WordsSet::{ from: 0, to: text.length(), weight: mobile_tokens::md_editor_title_weight, style: 0, color: 0L, ground: 0L, strike: false, leads: false }]
+        markdown_editor_counted(text, [MarkdownEditorSet::{ from: 0, to: text.length(), weight: mobile_tokens::md_editor_title_weight, color: 0L, strike: false }])
       })
       let f = ui::field(
         t,
@@ -1274,7 +1322,7 @@ fn markdown_editor_blocks(list : view::View, host : MarkdownEditorHost) -> Unit 
         let edges = if side > 0.0 { (Some(0.0), Some(0.0), None, Some(0.0)) } else { (None, Some(0.0), Some(0.0), Some(0.0)) }
         let _ = gl.over(view::Live::Is(true), edges~).width(view::Live::Is(Some(mobile_tokens::md_editor_swipe_glyph))).center().points(view::Live::Is(false))
         let _ = gl.group_alpha(view::Live::By(fn() { swipe_k(gl.cause_at(), side) }))
-        let _ = DocGlyph(gl, name=if side > 0.0 { "doc-indent" } else { "doc-outdent" }, size=mobile_tokens::md_editor_swipe_glyph, ink=Ink::Accent)
+        let _ = Glyph(gl, name=if side > 0.0 { "doc-indent" } else { "doc-outdent" }, size=mobile_tokens::md_editor_swipe_glyph, ink=Ink::Accent)
       })
     }
     // (what it holds: moved across by a swipe, lifted by a hold)
@@ -1389,6 +1437,7 @@ fn markdown_editor_blocks(list : view::View, host : MarkdownEditorHost) -> Unit 
 pub fn MarkdownEditorLayer(parent : view::View, host~ : MarkdownEditorHost) -> view::View {
   parent.box(loc="md-layer", fn(layer : view::View) -> Unit {
     let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
+    let laid = base_overlay_laid(layer)
     let named = follow_once(fn() { host.people_asked() })
     let up = fn() { named().length() > 0 || host.shapes_asked(layer).length() > 0 }
     layer.reacts(up, at_start=true, fn(on : Bool) -> Unit { host.offered.set(on) })
@@ -1439,7 +1488,7 @@ pub fn MarkdownEditorLayer(parent : view::View, host~ : MarkdownEditorHost) -> v
             match ui::Field::lines(f) {
               Some(ls) => {
                 let (ax, ay, _, _) = anchor.rect()
-                let (px, py) = ls.place(start)
+                let (px, py) = ls.place(markdown_editor_place(f, start))
                 Some((px - ax, py - ay, 1.0, ls.line_h()))
               }
               None => None
@@ -1454,7 +1503,9 @@ pub fn MarkdownEditorLayer(parent : view::View, host~ : MarkdownEditorHost) -> v
         let _ = Surface(m, kind=SurfaceKind::Menu, radius=SurfaceRadius::R(mobile_tokens::popover_r), clips=true, children=fn(card : view::View) -> Unit {
           // (its rows in from all four sides alike: a held row's wash never meets the card's edge or corner)
           let inset = mobile_tokens::md_editor_pop_inset
-          let _ = card.padding(view::Live::Is((inset, inset, inset, inset)))
+          let _ = card
+          .padding(view::Live::Is((inset, inset, inset, inset)))
+          .max_height(view::Live::By(fn() { Some(base_float_most_h(card, laid().3, mobile_tokens::popover_edge)) }))
           // (the rows as they were last asked, kept while the card goes)
           let people : signals::Signal[Array[MentionPerson]] = signals::signal([])
           let shapes : signals::Signal[Array[DocShape]] = signals::signal([])
@@ -1464,14 +1515,16 @@ pub fn MarkdownEditorLayer(parent : view::View, host~ : MarkdownEditorHost) -> v
               shapes.set(p.1)
             }
           })
-          card.each(fn() { people.get() }, fn(p : MentionPerson) -> String { p.handle }, at_once=true, fn(r : view::View, p : signals::Signal[MentionPerson]) -> Unit {
-            markdown_editor_pop_row(r, label=fn() { p.get().handle }, on_press=fn() { host.pick_person(p.untracked().handle) }, lead=fn(l : view::View) {
-              let _ = Avatar(l, content=fn() { AvatarContent::Initials(markdown_editor_initials(p.get().name)) }, size=AvatarSize::S, tint=avatar_tint_of(p.untracked().name))
+          let _ = base_float_scroll(card, fn(held : view::View) -> Unit {
+            held.each(fn() { people.get() }, fn(p : MentionPerson) -> String { p.handle }, at_once=true, fn(r : view::View, p : signals::Signal[MentionPerson]) -> Unit {
+              markdown_editor_pop_row(r, label=fn() { p.get().handle }, on_press=fn() { host.pick_person(p.untracked().handle) }, lead=fn(l : view::View) {
+                let _ = Avatar(l, content=fn() { AvatarContent::Initials(markdown_editor_initials(p.get().name)) }, size=AvatarSize::S, tint=avatar_tint_of(p.untracked().name))
+              })
             })
-          })
-          card.each(fn() { shapes.get() }, fn(s : DocShape) -> String { markdown_shape_glyph(s) }, at_once=true, fn(r : view::View, s : signals::Signal[DocShape]) -> Unit {
-            markdown_editor_pop_row(r, label=fn() { markdown_editor_shape_name(host.said(r), s.get()) }, on_press=fn() { host.pick_shape(s.untracked()) }, lead=fn(l : view::View) {
-              let _ = DocGlyph(l, name=markdown_shape_glyph(s.untracked()), size=mobile_tokens::md_editor_pop_glyph, ink=Ink::Secondary)
+            held.each(fn() { shapes.get() }, fn(s : DocShape) -> String { markdown_shape_glyph(s) }, at_once=true, fn(r : view::View, s : signals::Signal[DocShape]) -> Unit {
+              markdown_editor_pop_row(r, label=fn() { markdown_editor_shape_name(host.said(r), s.get()) }, on_press=fn() { host.pick_shape(s.untracked()) }, lead=fn(l : view::View) {
+                let _ = Glyph(l, name=markdown_shape_glyph(s.untracked()), size=mobile_tokens::md_editor_pop_glyph, ink=Ink::Secondary)
+              })
             })
           })
         })
@@ -1493,7 +1546,8 @@ fn markdown_editor_initials(name : String) -> String {
   if parts.length() == 0 {
     return "?"
   }
-  let first = fn(s : String) -> String { s.slice(0, 1).to_string() }
+  // (a name's first character whole, however many units it takes: `陈`, `É`)
+  let first = fn(s : String) -> String { s.slice(0, text::next_grapheme_utf8(s, 0)).to_string() }
   if parts.length() == 1 { first(parts[0]) } else { first(parts[0]) + first(parts[1]) }
 }
 
@@ -1508,13 +1562,14 @@ fn markdown_editor_pop_row(r : view::View, label~ : () -> String, on_press~ : ()
     .gap(view::Live::Is(mobile_tokens::sp_12))
     .min_height(view::Live::Is(Some(mobile_tokens::menu_row_h)))
     .padding(view::Live::Is((mobile_tokens::md_editor_pop_row_x, 0.0, mobile_tokens::md_editor_pop_row_x, 0.0)))
-    let _ = p.box(fn(l : view::View) -> Unit {
+    let icon = p.box(fn(l : view::View) -> Unit {
       let _ = l.shrink(view::Live::Is(0.0)).center()
       lead(l)
     })
-    let _ = p.box(fn(w : view::View) -> Unit {
-      let _ = gives_way(w)
-      let _ = Label(w, text=label, style=mobile_tokens::TextStyle::Body, lines=Lines::One)
+    let words = p.box(fn(w : view::View) -> Unit {
+      let _ = gives_way(w).margin(label_room())
+      let _ = Label(w, text=label, style=mobile_tokens::TextStyle::Body, lines_by=label_lines)
     })
+    label_mark(icon, words, style=.Body)
   })
 }

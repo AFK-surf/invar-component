@@ -213,9 +213,11 @@ the same mistakes in an app, in every look.
 - [ ] No hand-built control. A box with `on_press` has no hover, focus ring, name, 24pt target or pointer shape. Use
       the component, or `Pressable`.
 - [ ] A press shown reads `press_shown()`, never `pressed()` (`VISUAL_PRESSED`); a hover look also shows under a press
-      and the keyboard's focus (`HOVER_WITHOUT_PRESS`).
+      and the keyboard's focus (`HOVER_WITHOUT_PRESS`), the focus that is seen: `focus_shown()`, never `focused()` or
+      `focus_within()` beside the pointer (`HOVER_FOCUS_UNSEEN`).
 - [ ] No transparent click-through: a control a hover fades in takes no press while unseen (`HOVER_CLICK_THROUGH`). A
-      hand pointer only on a link (`CURSOR_ON_STATIC`).
+      hand pointer only on a link (`CURSOR_ON_STATIC`), an open hand on what is only carried, no I-beam over what is
+      pressed: `desktop_audit::assert_pointer_shapes(t, label=...)`, with its menus and dialogs open.
 - [ ] Every side that differs from the one across from it is said as a start or an end (`padding_logical`,
       `margin_logical`, `over_logical`), and what is only read left to right says `reads_ltr` once at its own root (`LOGICAL_SIDES`).
 - [ ] Nothing asks which way it reads: what slides goes `slid_along` from its start, a hand's place through

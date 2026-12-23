@@ -150,7 +150,7 @@ field is.
 | `button_shape` | `MobileButtonShape` | `Capsule` | `Capsule`, `Rounded` |
 | `edge` | `MobileEdge` | `None` | `None`, `Subtle` (1pt hairline), `Crisp` (2pt line) |
 | `row_dividers` | `Bool` | `true` | whether grouped rows are ruled |
-| `icons` | `MobileIcons` | `Pack` | whose drawing the glyphs are: `Pack` (Lucide), `Tabler`, `Phosphor`; a name a library lacks is the pack's |
+| `icons` | `MobileIcons` | `MobileIcons::invar()` | whose drawing the glyphs are: `Invar(IconCorner, IconStroke)` (Invar's own: `Sharp`, `Crisp`, `Small`, `Medium`, `Round`; `Fine`, `Regular`, `Bold`), `Pack` (Lucide), `Tabler`, `Phosphor`; a name a library lacks is Invar's |
 | `display_weight` | `DisplayWeight` | `Semibold` | `Semibold`, `Bold`, `Black` |
 
 Built with `MobilePreset::default()`, `warm_editorial()`, `brand_consumer(seed)`, `fintech_crisp()`,

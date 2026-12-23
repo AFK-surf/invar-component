@@ -4,12 +4,13 @@ Use `IconStyle::Invar` on the suite to select the drawings. It is the default of
 
 ## Browser
 
-Open **Icons** in the Playground, or `#/icons`. A category on the left, the icons in the middle, the chosen one on the right with its motion on a time line, its sizes and the code that draws it. Stroke, corners, fill and colour are chosen above the icons, for all of them. The name, an SVG, an SVG that moves and the Pion are copied as the page draws the icon at that moment. A search looks in the names and in the search words. `#/icons/<name>` opens one icon. The page reads the list above and holds nothing of its own, so a new icon is there as soon as it is generated.
+Open **Icons** in the Playground, or `#/icons`. A category on the left, the icons in the middle, the chosen one on the right with its motion on a time line, its sizes and the code that draws it. Size (16, 20, 24), stroke, fill, corners and colour are chosen above the icons, for all of them; on a phone in the card its button opens. The name, an SVG, an SVG that moves and the Pion are copied as the page draws the icon at that moment, and the line is as wide as an app draws it at that size (`glyph_pen`, said beside the icon). `1×`, `2×` and `3×` only look closer. Autoplay lets the icons in sight act one after another, a few at a time. A search looks in the names and in the search words. `#/icons/<name>` opens one icon. The page reads the list above and holds nothing of its own, so a new icon is there as soon as it is generated.
 
 ## Outside an app
 
-`glyph_svg(name, variant~, ink?)` writes an icon as an SVG file, `animated_glyph_svg(name, ms~, progress~, variant~, ink?)` one that plays its motion. Both are whole files: paste one into a page, save it, or open it in a drawing tool. Neither needs a script, a style sheet or an id, so the same one may stand on a page many times.
+`glyph_svg(name, size~, variant~, ink?)` writes an icon as an SVG file, `animated_glyph_svg(name, size~, ms~, progress~, variant~, ink?)` one that plays its motion. Both are whole files: paste one into a page, save it, or open it in a drawing tool. Neither needs a script, a style sheet or an id, so the same one may stand on a page many times.
 
+- Write it at the `size` it is shown at (24 unless said). The line grows slower than the icon: 1.5 at 16, 1.68 at 20, 1.84 at 24. A file of 24 scaled down to 16 has a line of 1.22, thinner than the app's.
 - Colour is `currentColor`, so an icon pasted into a page takes the colour of the words round it. In an `<img>` there are none: say `ink`.
 - A stroke stays a stroke and a round an arc of its circle. Nothing is flattened into an outline.
 - The one that moves plays once as it appears. Where it is pasted into the page it plays again as a pointer comes over it. What stands for work going on repeats for ever.
@@ -120,7 +121,7 @@ Silhouette, flow and likeness stay a matter for the eye. `scripts/icon_proof.py`
 
 The construction source is `scripts/gen_invar_icons.py`. It uses independently authored boxes, circular arcs, regular polygons and open rails. Comparisons informed the general design rules. No third-party path, coordinate tracing, per-reference width fitting or proprietary data is an input to generation. Shared names come from the public semantic map. Imported icon sets remain separate and retain their respective licenses. Similarity measurements are review aids and cannot establish legal clearance.
 
-Regenerate with `python3 scripts/gen_invar_icons.py`. It writes two files: `data_invar.pion`, the drawings, and `data_invar_list.pion`, the list a browser shows, which an app that only draws icons never links. Each ID addresses a fixed four-character index entry. Each base record stores its frame compensation, optical correction, cap span, part pivots and tagged runs. The five operations are Poly, Cubic, Arc, Circle and Cut. The paint role is independent of the operation. A cut processes every preceding fill and stroke in its scope, including open rails. A clipped ring has an open gap. A moving strike removes only the portion reached by its tip. A cubic stores its start and successive triples of controls and endpoints. Elliptical arcs store a center, two radii and a pair of angles, with an explicit bit for tangent legs and room for contiguous arcs. A polygon limits its corner radius to 0.45 times the shorter incident edge times the tangent of half the included angle. Cubic subdivision uses the second derivative bound on chord error. A coordinate takes two printable digits at 1/256 resolution in the 24-unit rendering grid. The evaluator uses 3–12 subdivisions per rounded corner and coalesces compatible contours. Overlapping knockout contours are united before a single even-odd subtraction from the shell. Expanded sharp outlines use the nonzero winding rule. Hidden rails belong only to an articulated part and are omitted from a complete resting drawing. The tested sizes are rendered from vectors directly at the requested resolution.
+Regenerate with `python3 scripts/gen_invar_icons.py`. It writes two files of `packages/invar_icons/src`: `data.pion`, the drawings, and `list.pion`, the list a browser shows, which an app that only draws icons never links. Each ID addresses a fixed four-character index entry. Each base record stores its frame compensation, optical correction, cap span, part pivots and tagged runs. The five operations are Poly, Cubic, Arc, Circle and Cut. The paint role is independent of the operation. A cut processes every preceding fill and stroke in its scope, including open rails. A clipped ring has an open gap. A moving strike removes only the portion reached by its tip. A cubic stores its start and successive triples of controls and endpoints. Elliptical arcs store a center, two radii and a pair of angles, with an explicit bit for tangent legs and room for contiguous arcs. A polygon limits its corner radius to 0.45 times the shorter incident edge times the tangent of half the included angle. Cubic subdivision uses the second derivative bound on chord error. A coordinate takes two printable digits at 1/256 resolution in the 24-unit rendering grid. The evaluator uses 3–12 subdivisions per rounded corner and coalesces compatible contours. Overlapping knockout contours are united before a single even-odd subtraction from the shell. Expanded sharp outlines use the nonzero winding rule. Hidden rails belong only to an articulated part and are omitted from a complete resting drawing. The tested sizes are rendered from vectors directly at the requested resolution.
 
 Use the `F` paint role for an open cubic that needs a closed silhouette when filled. Supply the same centerline as `U` with a start point and one or more triples of control points and endpoints. Keep the ends distinct. The outline uses the normal caps. The solid silhouette follows the outside of that stroke and closes across its tips. Sharp caps retain their projected corners. An optional positive span fits the same rail before either operation.
 
@@ -132,6 +133,14 @@ Each theme scope owns the cache. The first eligible medium-weight request (balan
 
 ### When an icon moves
 
+In a component an icon is still. Its other state (an eye struck through, a copy that became a tick, a pause in the place of play) is there at once, and nothing acts as it is pressed or chosen. An app that wants its icons to move says so once at its root, or for a part of a page:
+
+```pion
+desktop_tokens::provide_icon_motion(root)   // on a phone: mobile_tokens::provide_icon_motion(root)
+```
+
+What says that work goes on is no decoration and runs either way: `loader`, `progress-ring`, `spinner`. So does what is told a moment by number (`progress`). The rest of this section is what an icon does where icons move.
+
 An icon moves when what it stands for happens, and at no other time. A pointer passing over a list is not an event: a row of icons that all stir under it is noise, and Linear's never do. Nor does an icon play as it comes into view.
 
 | It is told | It does | In the library |
@@ -141,7 +150,7 @@ An icon moves when what it stands for happens, and at no other time. A pointer p
 | `act` with `brisk` and `place` | if its body turns or swings (`icon_acts_in_place`: a gear goes on by one tooth), acts once as its place is chosen, in 333 ms at most, and hurries home in 100 ms when it is let go; every other one stands still | tabs, a sidebar's rows, a segmented control |
 | the name of a state | the mark of one state is rebuilt into the next: `WorkMark` | an agent's tag, a thought, a notice, the steps of a setup |
 | nothing | runs as long as the work does | `spinner` |
-| `by`, `hover`, `press`, `progress` | follows a view or a number | the gallery and the filming bench |
+| `by`, `hover`, `press`, `progress` | follows a view or a number | the filming bench |
 
 A press that is dragged off or refused is no event. An act never waits for the act before it: the state it ends in is right from the first frame, for the eye and for a screen reader.
 

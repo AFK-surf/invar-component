@@ -89,6 +89,8 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
   glass; where the system draws glass solid (`View::glass_solid`) there is none of it. `scripts/gates.sh` allows `.blur(` in
   those two files and `amount_display.pion` only.
 - No web idioms (`docs/mobile/CATALOG.md`, "Never"): no select dropdowns, no in-place disclosure instead of a push, no bordered inputs (a `MobileEdge::Crisp` look's one line aside) or boxes in boxes, nothing only hover reaches (a `Tooltip` repeats what a control already says), no nested vertical scrolling, no checkbox instead of a confirmation, no hit target under 44pt / 48dp, no `·`-joined metadata, no full-width bars, rules or color strips (a `TabBarStyle::Docked` look's system tab bar aside).
+- A button is as wide as its words beside others: a field beside it gives way, it never does. A row of several that may
+  not fit a phone 320 wide wraps (`View::wraps`), or goes past its screen.
 - Text: HIG text styles only, weights 400 / 500 / 600 / 700 (a `DisplayWeight::Black` look's display figure and two
   largest titles `900`), nothing under 12pt. The host grows words itself (Dynamic Type), so a node of words is told its
   line through `type_told` (a field through `field_type.pion`), never what is drawn, which would grow twice.
@@ -117,6 +119,13 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
 - A capsule of a glyph and words balances optical center of gravity (`mobile_tokens::capsule_sides` with `glyph_clear`
   and `lead_glyph`/`trail_glyph`, targeting `capsule_glyph_ink(pad)` = `0.75 * pad` with a `pad / 3` floor);
   `mobile_audit` measures the ink of every capsule a screen draws and rejects geometric equality (`optical weight`).
+- Glyphs are Invar's own (`packages/invar_icons`, `docs/invar-icons-spec.md`) unless a look says another library
+  (`MobileIcons`). One the set lacks is drawn into the set by its rules, never by hand in a component: a state, a
+  priority, a tick and a cross are the set's too (`Glyph`, `glyph_shapes_in`). `share` on a phone is `share-up`, the box
+  with an arrow up out of it.
+- An icon in a component is still: its other state (`IconTurn`, `eye_toggle_glyph`, `send_stop_glyph`) is there at once,
+  unless an app says icons move (`mobile_tokens::provide_icon_motion`); no component says it for itself. A glyph that
+  turns goes on `icon_way_on`. Only what runs while work does goes on (a spinner).
 - Optical glyph alignment (`scripts/check_arch.py`: `OPTICAL_LOCAL_FN`, `OPTICAL_LITERAL_DX`, `OPTICAL_DISC_MISSING`;
   `mobile_audit`: `optical:`): every glyph inside a round disc, square button or pill uses `Glyph(..., optical=true)`
   (or `glyph_optical_offset`), scaled by `mobile_tokens::optical_*`; never define local `optical_dx` helpers or pass
@@ -131,7 +140,8 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
   attach menu's rows and an edit menu's actions are drawn their own way), `TabPage` a tab's
   page. What is drawn in a target is not told by itself: its name is its title alone, a second line its description
   (`description`), a count or what is chosen its value (`value`), said to `pressable`, `menu_item` or a row, never joined into the
-  name (`mobile_audit::told_faults` fails any left out). Two controls on one screen never have one name.
+  name (`mobile_audit::told_faults` fails any left out). Two controls on one screen never have one name. One thing is told
+  once (`mobile_audit::told_twice`): what a group says of itself is hidden where it is drawn, or the group says nothing.
   A component's own keys are `on_focused_key` (its keys only while the focus is in it); `on_key` is the whole
   window's (`scripts/check_mobile_arch.py`: `WINDOW_KEY`): an overlay's Escape (`base.pion`), a docked window's, an
   open action button's and a showing tip's (`tooltip.pion`), no other. The window's keymap is the app's: `View::keymap`
@@ -144,7 +154,7 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
   said; a part that draws its own look says `focus_ring_on`. None for a finger. What a finger cannot see (a tray closed,
   a page not chosen) takes no focus, said by its holder's `View::presses`, never by `disabled`: a control turned off
   with the keys on it keeps them, read out as off, till they go on from there (`View::focusable` and `View::presses`
-  with `keeps`, what `headless` makes doing so by itself; a field through `m_field_keeps`, its phone's keyboard let go
+  with `keeps`, what `headless` makes doing so by itself; as `ui::field` does, its phone's keyboard let go
   of), never a component's own reading of `focused()`. What a caller puts in a control or a row is off with it: a slot
   says so once, before it is filled (`pressable_holds`), and a control asks what holds it (`pressable_off_in`), so it
   is inert, read out off and keeps the keys, drawn off once. What is public and takes `disabled` has a row in

@@ -208,7 +208,7 @@ fn date_sheet_chosen(r : Option[headless_core::DateRange], pending : Option[head
 
 ///| The bar over the days: the month shown (headline, from the words' column) and its turn buttons, each disabled where
 ///| the core can turn no further.
-fn date_sheet_month_bar(v : view::View, core : headless_core::CalendarCore, words : () -> DateWords) -> Unit {
+fn date_sheet_month_bar(v : view::View, core : () -> headless_core::CalendarCore, words : () -> DateWords) -> Unit {
   let _ = v.box(fn(bar : view::View) -> Unit {
     let _ = bar
     .row(view::Live::Is(true))
@@ -217,10 +217,10 @@ fn date_sheet_month_bar(v : view::View, core : headless_core::CalendarCore, word
     .padding(view::Live::By(fn() { (edge_line_x(bar, mobile_tokens::sheet_x), 0.0, mobile_tokens::sp_8, 0.0) }))
     let _ = bar.box(fn(t : view::View) -> Unit {
       let _ = gives_way(t)
-      let _ = Label(t, text=fn() { let (y, m) = core.view_month(); (words().month_title)(y, m) }, style=mobile_tokens::TextStyle::Headline, shrinks=true)
+      let _ = Label(t, text=fn() { let (y, m) = core().view_month(); (words().month_title)(y, m) }, style=mobile_tokens::TextStyle::Headline, shrinks=true)
     })
-    let _ = IconButton(bar, icon="chevron-left", label=fn() { words().prev_month }, kind=IconButtonKind::Plain, on_press=fn() { core.prev_month() }, disabled=fn() { !core.can_prev_month() })
-    let _ = IconButton(bar, icon="chevron-right", label=fn() { words().next_month }, kind=IconButtonKind::Plain, on_press=fn() { core.next_month() }, disabled=fn() { !core.can_next_month() })
+    let _ = IconButton(bar, icon="chevron-left", label=fn() { words().prev_month }, kind=IconButtonKind::Plain, on_press=fn() { signals::untracked(core).prev_month() }, disabled=fn() { !core().can_prev_month() })
+    let _ = IconButton(bar, icon="chevron-right", label=fn() { words().next_month }, kind=IconButtonKind::Plain, on_press=fn() { signals::untracked(core).next_month() }, disabled=fn() { !core().can_next_month() })
   })
 }
 
@@ -254,6 +254,17 @@ fn date_sheet_slot(cell : view::View, shown : () -> ((Int, Int), Array[Array[hea
   cell.show(own, fn(slot : view::View) { make(slot, date) }, at_once=true)
 }
 
+///| Week `w` of what `shown` gives, in `row`: read out only where a day of the month shown is in it.
+fn date_sheet_week_told(row : view::View, shown : () -> ((Int, Int), Array[Array[headless_core::CalDate]]), w : Int) -> Unit {
+  let bare = row.memo(fn() {
+    let (ym, weeks) = shown()
+    let week = weeks[w]
+    // (all seven of another month: neither end of the week is the month's)
+    !date_sheet_own(week[0], ym) && !date_sheet_own(week[week.length() - 1], ym)
+  })
+  let _ = row.hides(view::Live::By(bare))
+}
+
 ///| Bounded rubber-band damping past a min/max month edge (using `mobile_tokens::rubber_band`).
 fn date_sheet_rubber_band(raw : Double, page_w : Double) -> Double {
   let d = raw.abs()
@@ -283,6 +294,34 @@ fn date_sheet_adj_state(core : headless_core::CalendarCore, d : headless_core::C
     headless_core::CalendarMode::Multiple => (false, false, false, false)
   }
   DayState::new(chosen~, start~, end~, within~, today~, off~)
+}
+
+///| The day of the month `ym` a list of it opens on: the first day chosen in it (a half-picked span's start), else today,
+///| else the first that can be picked, else its first.
+fn date_sheet_lead_day(core : headless_core::CalendarCore, ym : (Int, Int)) -> headless_core::CalDate {
+  let first = headless_core::CalDate::new(ym.0, ym.1, 1)
+  let picks = fn(d : headless_core::CalDate) { !core.is_disabled(d) && !core.is_hidden(d) }
+  let chosen = match (core.pending_start(), core.range(), core.selected()) {
+    (Some(d), _, _) => Some(d)
+    (None, Some(r), _) => Some(if r.contains(first) { first } else { r.start })
+    (None, None, d) => d
+  }
+  match chosen {
+    Some(d) if date_sheet_own(d, ym) => return d
+    _ => ()
+  }
+  match core.today() {
+    Some(d) if date_sheet_own(d, ym) && picks(d) => return d
+    _ => ()
+  }
+  let mut d = first
+  while date_sheet_own(d, ym) {
+    if picks(d) {
+      return d
+    }
+    d = d.add_days(1)
+  }
+  first
 }
 
 ///| Lazily mounted 6-week preview grid for the adjacent month (`dir = -1` previous, `+1` next) during a horizontal
@@ -493,6 +532,7 @@ fn date_sheet_grid(gv : view::View, g : headless::CalendarGrid, core : headless_
       })
       for w in 0..<6 {
         let _ = g.week(cur_pane, fn(row : view::View) {
+          date_sheet_week_told(row, shown, w)
           let _ = row.row(view::Live::Is(true))
           for c in 0..<mobile_tokens::date_week_days {
             let _ = row.box(fn(cell : view::View) -> Unit {
@@ -526,12 +566,32 @@ fn date_sheet_grid(gv : view::View, g : headless::CalendarGrid, core : headless_
 ///| The month as a list, one day a row a finger's reach tall: its mark (the range's band running down through the
 ///| rows), its weekday's name (grey where it cannot be picked), then which end of the range it is. Its places are the
 ///| grid's, kept the same way as the months turn.
-fn date_sheet_list(gv : view::View, g : headless::CalendarGrid, words : () -> DateWords) -> Unit {
+///|
+///| It opens on the day that matters (`date_sheet_lead_day`), on its first frame, and so does each month turned to; a day
+///| chosen from it moves nothing. `is_open`: whether its sheet is up (followed).
+fn date_sheet_list(gv : view::View, g : headless::CalendarGrid, core : headless_core::CalendarCore, words : () -> DateWords, is_open : () -> Bool) -> Unit {
   let shown = date_sheet_shown(gv, g)
+  let places : Array[view::View] = []
+  gv.reacts(fn() { (is_open(), core.view_month()) }, fn(now : (Bool, (Int, Int))) -> Unit {
+    if now.0 {
+      base_opens_on(gv, fn() {
+        let ym = signals::untracked(fn() { shown().0 })
+        let day = signals::untracked(fn() { date_sheet_lead_day(core, ym) })
+        for i, place in places {
+          if signals::untracked(fn() { date_sheet_at(shown, i / mobile_tokens::date_week_days, i % mobile_tokens::date_week_days) }) == day {
+            return Some(place)
+          }
+        }
+        None
+      })
+    }
+  }, at_start=true)
   for w in 0..<6 {
     let _ = g.week(gv, fn(col : view::View) {
+      date_sheet_week_told(col, shown, w)
       for c in 0..<mobile_tokens::date_week_days {
         let _ = col.box(fn(cell : view::View) -> Unit {
+          places.push(cell)
           date_sheet_slot(cell, shown, w, c, fn(slot, date) {
             let _ = g.day(slot, date, fn(dv : view::View, day : headless::CalendarDay) {
               let _ = dv
@@ -881,7 +941,9 @@ pub fn DateSheet(
       }
       core_now.set(next)
     }, at_start=false)
-    layer.reacts(fn() { host.is_open() }, fn(on : Bool) { if on { quietly(restart) } }, at_start=false)
+    // (up or on its way up: opened again as it goes down, it starts anew on what its value says by then)
+    let up = fn() { host.presence() > 0.5 }
+    layer.reacts(up, fn(on : Bool) { if on { quietly(restart) } }, at_start=false)
     quietly(restart)
     layer.reacts(chosen, fn(k : String) -> Unit {
       let held = hush.v || skip.v == Some(k)
@@ -890,9 +952,20 @@ pub fn DateSheet(
         mobile_tokens::haptic_select()
       }
     }, at_start=false)
+    let layer_size = base_overlay_size(layer)
+    // (whether the days stand as a grid: else, too narrow for it, as a list)
+    let gridded = fn() { date_sheet_grid_fits(layer, layer_size().0) }
     let head = fn(hd : view::View) {
       // (the span on up to two lines, never cut; read out with each end whole)
       let _ = SheetHead(hd, title=fn() { words().title }, subtitle=summary, subtitle_said=summary_said, subtitle_lines=2, on_close=fn() { host.close() })
+      // (over a list the periods and the month's bar stay as it scrolls: it opens part way down, on the day that matters)
+      hd.show(fn() { !gridded() }, fn(top : view::View) {
+        let _ = top.padding(view::Live::Is((0.0, mobile_tokens::sheet_head_pad, 0.0, 0.0))).gap(view::Live::Is(mobile_tokens::sp_16))
+        if ranges.length() > 0 {
+          date_sheet_presets_row(top, ranges, words, core, pressed, lit, quietly)
+        }
+        date_sheet_month_bar(top, core, words)
+      }, at_once=true)
     }
     let foot = fn(ft : view::View) {
       let _ = PageInset(ft, side=InsetSide::SheetSide, children=fn(i : view::View) -> Unit {
@@ -904,26 +977,26 @@ pub fn DateSheet(
         })
       })
     }
-    let layer_size = base_overlay_size(layer)
-    let _ = Sheet(layer, host=host, detents=[Detent::Large], presence?=presence, on_closed?=on_closed, head=head, foot=foot, fit=fn() { date_sheet_grid_fits(layer, layer_size().0) }, content=fn(c : view::View) {
+    let _ = Sheet(layer, host=host, detents=[Detent::Large], presence?=presence, on_closed?=on_closed, head=head, foot=foot, fit=gridded, content=fn(c : view::View) {
       if ranges.length() > 0 {
-        date_sheet_presets_row(c, ranges, words, core, pressed, lit, quietly)
+        c.show(gridded, fn(top : view::View) { date_sheet_presets_row(top, ranges, words, core, pressed, lit, quietly) }, at_once=true, contents=true)
       }
       c.switch_by(fn() { core().week_start() }, contents=true, fn(c : view::View, _start : Int) -> Unit {
         let core = signals::untracked(core)
         let _ = headless::calendar(c, core, fn() { words().title }, fn(v : view::View, cal : headless::Calendar) {
-          date_sheet_month_bar(v, core, words)
+          v.show(gridded, fn(top : view::View) { date_sheet_month_bar(top, fn() { core }, words) }, at_once=true, contents=true)
           let _ = cal.grid(v, 0, fn(gv : view::View, g : headless::CalendarGrid) {
-            gv.show(fn() { date_sheet_grid_fits(gv, layer_size().0) }, fn(box : view::View) {
+            gv.show(gridded, fn(box : view::View) {
               let _ = box.padding(view::Live::Is((0.0, mobile_tokens::sp_8, 0.0, 0.0)))
               date_sheet_grid(box, g, core, words)
             }, at_once=true)
-            gv.show(fn() { !date_sheet_grid_fits(gv, layer_size().0) }, fn(box : view::View) {
-              let _ = box.padding(view::Live::Is((0.0, mobile_tokens::sp_8, 0.0, 0.0)))
-              date_sheet_list(box, g, words)
+            gv.show(fn() { !gridded() }, fn(box : view::View) {
+              date_sheet_list(box, g, core, words, up)
             }, at_once=true)
           }, label=fn() { let (y, m) = core.view_month(); (words().month_title)(y, m) })
         }, day_label=fn(d, today) { date_sheet_day_name(words(), core, d, today) })
+        // (the sheet is called so already)
+        .says(view::Live::Is(None))
       })
     })
   })

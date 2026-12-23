@@ -12,6 +12,7 @@
 ///| press anywhere outside the card close it, that press reaching nothing under it; a row pressed is picked and closes
 ///| it. With motion reduced it fades in and out where it stands.
 
+import "headless_core"
 import "mobile_tokens"
 import "motion"
 import "signals"
@@ -72,52 +73,31 @@ pub fn PluginHost::step(self : PluginHost, by : Int, count : Int) -> Unit {
   self.lit.set(if to < 0 { 0 } else if to >= count { count - 1 } else { to })
 }
 
-///| `s` with its ASCII capitals made small (what a name is matched by, any case).
-fn composer_plugins_lower(s : String) -> String {
-  let sb = StringBuilder()
-  for i = 0; i < s.length(); i = i + 1 {
-    let c = s.code_unit_at(i).to_int()
-    if c >= 'A'.to_int() && c <= 'Z'.to_int() {
-      sb.write_char((c + 32).unsafe_to_char())
-    } else {
-      sb.write_char(s.code_unit_at(i).unsafe_to_char())
-    }
-  }
-  sb.to_string()
-}
-
 ///| The plugins of `items` that `query` narrows them to: those whose name holds it, any case.
 pub fn plugins_matching(items : Array[PluginItem], query : String) -> Array[PluginItem] {
-  let q = composer_plugins_lower(query)
+  let q = headless_core::ascii_lower(query)
   if q == "" {
     return items
   }
   let out : Array[PluginItem] = []
   for it in items {
-    if composer_plugins_lower(it.label).contains(q) {
+    if headless_core::ascii_lower(it.label).contains(q) {
       out.push(it)
     }
   }
   out
 }
 
-///| The query a field's words `text` hold: what is written after its last `@` where nothing but a name follows it
-///| (no space) and the `@` starts a word, `None` where there is none.
-pub fn plugin_query_of(text : String) -> Option[String] {
-  let n = text.length()
-  let space = fn(c : Int) { c == ' '.to_int() || c == '\n'.to_int() }
-  let mut i = n - 1
+///| Where the `@` stands in `text` (its byte) that asks for a plugin: the last one, where it starts a word and nothing
+///| but a name follows it (no space); `None` where there is none. What is asked for is what is after it, what is kept
+///| once it is answered what is before it, each cut there and never written letter by letter.
+fn composer_plugins_at(text : String) -> Option[Int] {
+  let space = fn(c : Int) { c == ' '.to_int() || c == '\n'.to_int() || c == '\t'.to_int() }
+  let mut i = text.length() - 1
   while i >= 0 {
     let c = text.code_unit_at(i).to_int()
     if c == '@'.to_int() {
-      if i == 0 || space(text.code_unit_at(i - 1).to_int()) {
-        let out = StringBuilder()
-        for k = i + 1; k < n; k = k + 1 {
-          out.write_char(text.code_unit_at(k).unsafe_to_char())
-        }
-        return Some(out.to_string())
-      }
-      return None
+      return if i == 0 || space(text.code_unit_at(i - 1).to_int()) { Some(i) } else { None }
     }
     if space(c) {
       return None
@@ -125,6 +105,20 @@ pub fn plugin_query_of(text : String) -> Option[String] {
     i = i - 1
   }
   None
+}
+
+///| The query a field's words `text` hold: what is written after the `@` that asks for a plugin
+///| (`composer_plugins_at`), `None` where there is none.
+pub fn plugin_query_of(text : String) -> Option[String] {
+  match composer_plugins_at(text) {
+    Some(at) => Some(text.slice(at + 1, text.length()))
+    None => None
+  }
+}
+
+///| The stride of the rows, their highlight and the list's ends.
+fn composer_plugins_row_h() -> Double {
+  mobile_tokens::plugin_row_h.max(label_lines_h(.Body) + 2.0 * mobile_tokens::sp_8)
 }
 
 ///| The list of `items` over the composer `anchors` says, narrowed by `host`; a row pressed tells `on_pick`, its head's
@@ -242,10 +236,23 @@ fn composer_plugins_up(
     })
   }
   let shown = follow_until(fn() { plugins_matching(items(), host.query.get()) }, fn() { !host.shown.get() })
+  // (the room it is kept in, and the card it stands over, both in the window)
+  let room_at = base_overlay_laid(s)
+  // (no taller than stands over the composer in the room's safe area, `menu_gap` off its top; where that is less than
+  // its head and `plugin_rows_least`, that much, down over the composer)
+  let top_in = fn() { mobile_tokens::safe_top(s) + mobile_tokens::menu_gap }
+  let rows_most = fn() {
+    let (_, ry, _, rh) = room_at()
+    let (_, cy, _, _) = anchors.card_rect()
+    let round = mobile_tokens::plugin_head_h + mobile_tokens::plugin_pad
+    let above = cy - ry - mobile_tokens::plugin_gap - top_in()
+    let least = round + mobile_tokens::plugin_rows_least * composer_plugins_row_h()
+    (above.max(least).min(base_float_most_h(s, rh, mobile_tokens::menu_gap)) - round).max(0.0)
+  }
   let rows_h = fn() {
     let n = shown().length()
     let k = if n == 0 { 1.0 } else if n.to_double() > mobile_tokens::plugin_rows_shown { mobile_tokens::plugin_rows_shown } else { n.to_double() }
-    k * mobile_tokens::plugin_row_h
+    (k * composer_plugins_row_h()).min(rows_most())
   }
   let tall = fn() { mobile_tokens::plugin_head_h + rows_h() + mobile_tokens::plugin_pad }
   let morph = CardMorph::new()
@@ -270,8 +277,6 @@ fn composer_plugins_up(
     .says(view::Live::By(fn() { Some(view::said(view::Role::Button, label=(words_here(catch).common.dismiss_named)(title()))) }))
     .on_press(fn() { host.close() })
   })
-  // (the room it is kept in, and the card it stands over, both in the window)
-  let room_at = base_overlay_laid(s)
   let _ = s.box(fn(card : view::View) -> Unit {
     let _ = card
     .over(view::Live::Is(true))
@@ -280,7 +285,7 @@ fn composer_plugins_up(
       let (cx, cy, cw, _) = anchors.card_rect()
       let left = cx - rx
       let right = rw - (cx - rx) - cw
-      let foot = rh - (cy - ry) + mobile_tokens::plugin_gap
+      let foot = (rh - (cy - ry) + mobile_tokens::plugin_gap).min(rh - top_in() - tall())
       // (a narrow composer's list still as wide as its names need: out over what stands beside the composer's card, to
       // the side with more room first, then the other)
       let before = (left - mobile_tokens::chrome_x).max(0.0)
@@ -346,11 +351,11 @@ fn composer_plugins_up(
         let _ = hd.box(fn(g : view::View) -> Unit { let _ = gives_way(g) })
         let _ = IconButton(hd, icon="sliders", label=fn() { (words_here(hd).chat.settings_of)(title()) }, on_press=on_settings, kind=IconButtonKind::Plain, tier=RoundTier::Compact)
       })
-      // (its rows, scrolling past `plugin_rows_shown`, the foot fading)
+      // (its rows, scrolling past `plugin_rows_shown` or what the room holds, the foot fading)
       let _ = col.box(fn(list : view::View) -> Unit {
         let _ = list.height(view::Live::By(fn() { Some(rows_h()) })).fills_across(view::Live::Is(true))
         list.show(fn() { shown().length() == 0 }, at_once=true, fn(e : view::View) -> Unit {
-          let _ = e.height(view::Live::Is(Some(mobile_tokens::plugin_row_h))).lines_up(view::Live::Is(Some(view::Along::Middle))).row(view::Live::Is(true)).padding(view::Live::Is((mobile_tokens::poll_pad_x - mobile_tokens::plugin_pad, 0.0, 0.0, 0.0)))
+          let _ = e.height(view::Live::By(fn() { Some(composer_plugins_row_h()) })).lines_up(view::Live::Is(Some(view::Along::Middle))).row(view::Live::Is(true)).padding(view::Live::Is((mobile_tokens::poll_pad_x - mobile_tokens::plugin_pad, 0.0, 0.0, 0.0)))
           let _ = Label(e, text=none, ink=Ink::Tertiary, lines=Lines::One)
         })
         let sc = ui::scroll_box(list, bar=false, fn(rows : view::View) -> Unit {
@@ -363,10 +368,15 @@ fn composer_plugins_up(
           let at = motion::NodeWay::new(signals::untracked(lit).to_double())
           rows.reacts(lit, at_start=false, fn(i : Int) {
             if i >= 0 {
+              // (lit past what shows, by the field's own keys: the list goes on to it)
+              rows.tree.show_in_sight(rows.id(), within=fn() {
+                let top = i.to_double() * composer_plugins_row_h()
+                Some((top, top + composer_plugins_row_h()))
+              })
               if signals::untracked(ui::reduced_motion) {
                 at.put(i.to_double())
               } else {
-                mobile_tokens::go_way(at, rows, i.to_double(), mobile_tokens::m_move, reach=mobile_tokens::plugin_row_h, tint=0.0)
+                mobile_tokens::go_way(at, rows, i.to_double(), mobile_tokens::m_move, reach=composer_plugins_row_h(), tint=0.0)
               }
             }
           })
@@ -374,10 +384,10 @@ fn composer_plugins_up(
             let _ = surface(band, SurfaceKind::Pill, radius=SurfaceRadius::Concentric(mobile_tokens::r_l, mobile_tokens::plugin_pad))
             let _ = band
             .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), None))
-            .height(view::Live::Is(Some(mobile_tokens::plugin_row_h)))
+            .height(view::Live::By(fn() { Some(composer_plugins_row_h()) }))
             .points(view::Live::Is(false))
             .group_alpha(view::Live::By(fn() { if lit() >= 0 { 1.0 } else { 0.0 } }))
-            let _ = mobile_tokens::moved_by_way(band, at, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) { (0.0, at.value_at(t) * mobile_tokens::plugin_row_h) })
+            let _ = mobile_tokens::moved_by_way(band, at, fn(_w : Double, h : Double, t : Double) -> (Double, Double) { (0.0, at.value_at(t) * h) })
           })
           rows.each(shown, fn(it : PluginItem) -> String { "\{it.id}\u{0}\{it.icon}" }, at_once=true, fn(row : view::View, it : signals::Signal[PluginItem]) -> Unit {
             let label = fn() { it.get().label }
@@ -397,18 +407,19 @@ fn composer_plugins_up(
               })
               let _ = b
               .row(view::Live::Is(true))
-              .height(view::Live::Is(Some(mobile_tokens::plugin_row_h)))
+              .height(view::Live::By(fn() { Some(composer_plugins_row_h()) }))
               .lines_up(view::Live::Is(Some(view::Along::Middle)))
               .gap(view::Live::Is(mobile_tokens::sp_12))
               .padding(view::Live::Is((mobile_tokens::poll_pad_x - mobile_tokens::plugin_pad, 0.0, mobile_tokens::poll_pad_x - mobile_tokens::plugin_pad, 0.0)))
-              let _ = Glyph(b, name=it.untracked().icon, size=mobile_tokens::plugin_icon, ink_by=fn() { it.get().tint })
-              let _ = Label(b, text=label, lines=Lines::One)
+              let icon = Glyph(b, name=it.untracked().icon, size=mobile_tokens::plugin_icon, ink_by=fn() { it.get().tint })
+              let words = Label(b, text=label, lines_by=label_lines)
+              label_mark(icon, words, style=.Body)
             })
           })
         })
         let _ = sc.fades(view::Live::By(fn() {
-          let more = shown().length().to_double() > mobile_tokens::plugin_rows_shown
-          (0.0, 0.0, 0.0, if more { mobile_tokens::plugin_row_h } else { 0.0 })
+          let more = shown().length().to_double() * composer_plugins_row_h() > rows_h()
+          (0.0, 0.0, 0.0, if more { composer_plugins_row_h() } else { 0.0 })
         }), smooth=true)
       })
     })

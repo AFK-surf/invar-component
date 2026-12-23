@@ -1,12 +1,13 @@
 ///| A video's picture (atom): the system's own player (`player::Media`'s native view, under the canvas, shown through a
 ///| hole in it) whole inside the box that holds it at the video's own proportions; its poster over it
-///| till its first frame is drawn, and for as long as the picture is shown elsewhere. It takes no press and is never
+///| till its first frame is drawn; the frame it showed last for as long as the picture is shown elsewhere. It takes no press and is never
 ///| said: what holds it does, and says what is played.
 ///|
 ///| The box is laid out as the picture is, never the picture stretched to the box: the system fills the rect it is given.
 ///| Nothing of it follows where the video is, so a playing one lays nothing out.
 
 import "desktop_tokens"
+import "hostapi"
 import "player"
 import "signals"
 import "ui"
@@ -42,15 +43,152 @@ fn media_view_ratio(media : player::Media, frame : desktop_tokens::VideoFrame, r
 }
 
 ///| Where a player's picture is: the system shows it in one place at a time, so a place takes it once the one that had it
-///| has let go, whichever of the two is told first.
+///| has let go, whichever of the two is told first. What it showed as it left (`leave`) goes on standing in the others
+///| (`picture`) till it is back, so none of them turns from what plays to a poster while it is seen.
 struct MediaSeat {
   taken : signals::Signal[Int]
   mut places : Int
+  ///| The frame it left with, by its picture's name (`""`: none), and the one being made ready, drawn over the place it leaves.
+  still : signals::Signal[String]
+  next : signals::Signal[String]
+  ///| The place it is leaving (`0`: none), whose frame is asked for, what is done once that is there, whether `Escape` has
+  ///| that not done, and what ends the wait for it.
+  leaves : signals::Signal[Int]
+  mut asked : Option[ui::NativeView]
+  mut then : Option[() -> Unit]
+  mut escapes : Bool
+  mut stop : () -> Unit
+  mut stills : Int
 }
 
 ///|
 fn MediaSeat::new() -> MediaSeat {
-  MediaSeat::{ taken: signals::signal(0), places: 0 }
+  MediaSeat::{ taken: signals::signal(0), places: 0, still: signals::signal(""), next: signals::signal(""), leaves: signals::signal(0), asked: None, then: None, escapes: false, stop: fn() { () }, stills: 0 }
+}
+
+///| What stands where the picture is not: the frame it left with, else `poster` (followed).
+fn MediaSeat::picture(self : MediaSeat, poster : () -> String) -> String {
+  match self.still.get() {
+    "" => poster()
+    s => s
+  }
+}
+
+///| `media`'s picture is about to leave the place it is in: the frame it shows is made ready to stand there, then `go` is
+///| done, at once where none is to be had or after two half waits. Asked again meanwhile, the last `go`
+///| alone is done; with `escapes`, none is once `Escape` is pressed. `v`: what waits.
+fn MediaSeat::leave(self : MediaSeat, v : view::View, media : player::Media, go? : () -> Unit, escapes~ : Bool = false) -> Unit {
+  if self.asked is Some(_) {
+    if go is Some(_) {
+      self.then = go
+      self.escapes = escapes
+    }
+    return
+  }
+  match signals::untracked(fn() { media.native() }) {
+    Some(n) if self.taken.untracked() != 0 && signals::untracked(fn() { n.shown() }) && !n.grabbing() => {
+      self.then = go
+      self.escapes = escapes
+      self.asked = Some(n)
+      self.leaves.set(self.taken.untracked())
+      // Start each half when the host can respond. One long frame can use up only the first half.
+      let half = desktop_tokens::video_still_wait_ms / 2.0
+      self.stop = v.at_moment(hostapi::now() + half, fn() {
+        self.stop = v.at_moment(hostapi::now() + half, fn() { self.left() })
+      })
+      n.grab_shown(desktop_tokens::video_still_most_px)
+    }
+    _ => if go is Some(f) { f() }
+  }
+}
+
+///| `media`'s picture asked for over the whole window from the place it is in (`go`), till `Escape`; by a key it is there at
+///| once, and what was waited for till then is not done.
+fn MediaSeat::opens(self : MediaSeat, v : view::View, media : player::Media, go : () -> Unit) -> Unit {
+  if v.tree.press_by_now() == Some(view::MenuBy::Keys) {
+    self.ends()
+    go()
+  } else {
+    self.leave(v, media, go~, escapes=true)
+  }
+}
+
+///| How the frame it leaves with stands now: here, it is drawn over the picture, unseen till it is decoded; decoded, it
+///| stands everywhere the picture is not.
+fn MediaSeat::readies(self : MediaSeat) -> Unit {
+  guard self.asked is Some(n) else { return }
+  match self.next.untracked() {
+    "" =>
+    match n.grabbed() {
+      Some(b) if b.length() > 0 => {
+        self.stills = self.stills + 1
+        let name = "media-still/\{n.id()}/\{self.stills}"
+        ui::add_image(name, b)
+        self.next.set(name)
+      }
+      Some(_) => self.left()
+      None => ()
+    }
+    s => if signals::untracked(fn() { photo_shown(s) }) { self.left() }
+  }
+}
+
+///| The wait for the frame it leaves with over, there or not.
+fn MediaSeat::left(self : MediaSeat) -> Unit {
+  let go = self.then
+  let next = self.next.untracked()
+  signals::batch(fn() {
+    if next != "" && signals::untracked(fn() { photo_shown(next) }) {
+      self.next.set("")
+      self.stands(next)
+    }
+    self.ends()
+    if go is Some(f) { f() }
+  })
+}
+
+///| `next` (`""`: none) is what it left with, the one before let go of.
+fn MediaSeat::stands(self : MediaSeat, next : String) -> Unit {
+  let was = self.still.untracked()
+  self.still.set(next)
+  if was != "" { ui::forget_image(was) }
+}
+
+///| Nothing waited for any more, nor done after it; what was being made ready let go of.
+fn MediaSeat::ends(self : MediaSeat) -> Unit {
+  guard self.asked is Some(n) else { return }
+  (self.stop)()
+  self.stop = fn() { () }
+  self.asked = None
+  self.then = None
+  self.escapes = false
+  n.give_up_grab()
+  let next = self.next.untracked()
+  signals::batch(fn() {
+    self.next.set("")
+    self.leaves.set(0)
+  })
+  if next != "" { ui::forget_image(next) }
+}
+
+///| What is waited for not to be done, `Escape` pressed: whether there was any.
+fn MediaSeat::stays(self : MediaSeat) -> Bool {
+  guard self.escapes else { return false }
+  self.ends()
+  true
+}
+
+///| The picture is back, and stays, unless it is about to go again: the frame it left with let go of.
+fn MediaSeat::back(self : MediaSeat) -> Unit {
+  guard self.then is None else { return }
+  self.ends()
+  self.stands("")
+}
+
+///| The player is done with: nothing waited for, nothing kept.
+fn MediaSeat::closes(self : MediaSeat) -> Unit {
+  self.ends()
+  self.stands("")
 }
 
 ///| How a picture's box looks: its corners, how far in from its sides the picture stands, how it stands off what is under
@@ -91,6 +229,22 @@ fn media_view(
     }
   })
   let plays = fn() { which.get() != 0 && media.native() is Some(n) && n.shown() }
+  // (what leaves with a frame of its own has that drawn over it as it is made ready)
+  let next = fn() { if seat.leaves.get() == mine { seat.next.get() } else { "" } }
+  let over = fn() {
+    match next() {
+      "" => if plays() { "" } else { poster() }
+      s => s
+    }
+  }
+  v.reacts(fn() {
+    match media.native() {
+      Some(n) if seat.leaves.get() == mine => (n.grabs_told(), photo_shown(seat.next.get()))
+      _ => (-1, false)
+    }
+  }, fn(now : (Int, Bool)) -> Unit { if now.0 >= 0 { seat.readies() } })
+  let _ = v.owns(fn() { if seat.leaves.untracked() == mine { seat.ends() } })
+  let _ = v.on_key_first(fn(k : view::Key) -> Bool { k.code == ui::key_escape && k.mods == 0 && seat.leaves.untracked() == mine && seat.stays() })
   // (one with bars at its sides keeps the black behind all of it, and is a little darker on its way in and out)
   let bare = signals::computed(fn(_was : Option[Bool]) -> Bool {
     let of = if plays() {
@@ -152,15 +306,13 @@ fn media_view(
     })
   })
   // (over it, whole till the first frame is there: a view's hole is cut as soon as it is laid out)
-  let waits = signals::computed(fn(_was : Option[Bool]) -> Bool {
-    poster() != "" && !plays()
-  })
+  let waits = signals::computed(fn(_was : Option[Bool]) -> Bool { over() != "" })
   v.show(fn() { waits.get() }, at_once=true, contents=true, fn(slot : view::View) -> Unit {
     let _ = slot.box(fn(still : view::View) -> Unit {
       let _ = still.over(view::Live::Is(true), edges=inside).clips(view::Live::Is(true)).radius(view::Live::By(round))
       // (a picture of its own in it: where it does not fill the box, the box's corners are not its own)
       let _ = still.box(fn(pic : view::View) -> Unit {
-        let _ = photo(pic.over(view::Live::Is(true)), source=poster, label=fn() { "" }, whole=true).hides(view::Live::Is(true))
+        let _ = photo(pic.over(view::Live::Is(true)), source=over, label=fn() { "" }, whole=true).hides(view::Live::Is(true))
       })
     })
   })

@@ -37,8 +37,9 @@ pub enum MessageRole {
 }
 
 ///| `v` coming in as a message sent just now does, where `enters`: risen and faded in from `msg_rise` under where it is
-///| laid out, grown about `about` (its foot's end for one's own bubble) from `msg_from_scale`; drawn only.
-fn message_enters(v : view::View, enters : Bool, about : view::Pivot) -> Unit {
+///| laid out, grown about `about` (its foot's end for one's own bubble) from `msg_from_scale`; drawn only. Not where
+///| it does not rise of its own (`rises`): what holds it takes it up.
+fn message_enters(v : view::View, enters : Bool, about : view::Pivot, rises~ : Bool = true) -> Unit {
   if !enters {
     return
   }
@@ -52,14 +53,12 @@ fn message_enters(v : view::View, enters : Bool, about : view::Pivot) -> Unit {
       desktop_tokens::msg_from_scale + (1.0 - desktop_tokens::msg_from_scale) * way.shown(v)
     }
   }), about~, moves_besides=false)
-  let _ = desktop_tokens::moved_by_way(v, way, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
-    if signals::untracked(ui::reduced_motion) {
-      (0.0, 0.0)
-    } else {
-      (0.0, (1.0 - way.value_at(t)) * desktop_tokens::msg_rise)
-    }
-  })
-  desktop_tokens::go_way(way, v, 1.0, desktop_tokens::m_msg_in, reach=desktop_tokens::msg_rise, tint=1.0, reduced_fade_ms=motion::reduced_fade)
+  if rises {
+    let _ = desktop_tokens::moved_by_way(v, way, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+      (0.0, if signals::untracked(ui::reduced_motion) { 0.0 } else { (1.0 - way.value_at(t)) * desktop_tokens::msg_rise })
+    })
+  }
+  desktop_tokens::go_way(way, v, 1.0, desktop_tokens::m_msg_in, reach=if rises { desktop_tokens::msg_rise } else { 0.0 }, tint=1.0, reduced_fade_ms=motion::reduced_fade)
   let _ = v.owns(fn() { way.stop() })
 }
 
@@ -77,7 +76,7 @@ fn message_note_rule(parent : view::View) -> Unit {
 fn message_note(parent : view::View, words : () -> String, near : view::View) -> Unit {
   let _ = parent.box(fn(n : view::View) -> Unit {
     let _ = n.shrink(view::Live::Is(0.0)).points(view::Live::Is(false))
-    let way = desktop_tokens::way_on(n, fn() { near.pointer_within() || near.focused() || near.focus_within() }, spec=desktop_tokens::m_msg_reveal_in, back=desktop_tokens::m_msg_reveal_out, tint=1.0)
+    let way = desktop_tokens::way_on(n, fn() { near.pointer_within() || focus_seen_in(near) }, spec=desktop_tokens::m_msg_reveal_in, back=desktop_tokens::m_msg_reveal_out, tint=1.0)
     let _ = n.owns(fn() { way.stop() })
     let _ = n.group_alpha(view::Live::By(fn() { way.shown(n) }))
     let _ = Label(n, text=words, style=desktop_tokens::msg_meta_style, ink=Ink::Tertiary, tabular=true, lines=Lines::Clip)
@@ -239,9 +238,10 @@ fn message_thumb_glyph(face : view::View, icon : String, ink : () -> Int64, on :
 ///|   followed): the chosen filled and inked in the first ink on `Motion::Micro`;
 ///| - more (`more`, followed): a `more-horizontal` action opening a menu of them while there are any.
 ///|
-///| `shown` (followed): drawn as much, taking no press under `press_seen_least`. `reveal_by`: shown besides only while
-///| the pointer is in it, the keys on it or in the row (it made a stop of the keys of its own, with its ring), its menu
-///| is up, or `always` says so, coming in on `m_msg_reveal_in` and going on `m_msg_reveal_out`.
+///| `shown` (followed): drawn as much, taking no press under `press_seen_least`. `reveal_by`, which holds the
+///| row: shown besides only while the pointer is in it, the keys are seen on it or in it (it made a stop of the keys of
+///| its own, with its ring), its menu is up, or `always` says so, coming in on `m_msg_reveal_in` and going on
+///| `m_msg_reveal_out`.
 #render_thread
 pub fn MessageActions(
   parent : view::View,
@@ -260,45 +260,20 @@ pub fn MessageActions(
 ) -> view::View {
   let card = MenuCard::new()
   let never = fn() { false }
-  // (its targets, made as the row is: the keys on one of them, shown, show it; those let go of dropped as more come)
-  let acts : signals::Ref[Array[view::View]] = signals::ref_new([])
   // (one stop of Tab for the row, ← → Home End going along it)
   let rove = headless::RovingFocus::new(axis=headless::GroupAxis::Horizontal, roving=true, wraps=true)
-  let hold = fn(v : view::View, off : () -> Bool) {
-    rove.add(v, disabled=off)
-    let kept : Array[view::View] = []
-    for a in acts.v {
-      if a.alive() {
-        kept.push(a)
-      }
-    }
-    kept.push(v)
-    acts.v = kept
-  }
+  let hold = fn(v : view::View, off : () -> Bool) { rove.add(v, disabled=off) }
   parent.box(fn(row : view::View) -> Unit {
-    let keys = fn() {
-      match reveal_by {
-        Some(near) => if near.focus_shown() { return true }
-        None => ()
-      }
-      // (read past the row's focus only once the focus is in it: by then each target is made)
-      if !row.focus_within() {
-        return false
-      }
-      for a in acts.v {
-        if a.focus_shown() {
-          return true
-        }
-      }
-      false
-    }
+    let holds = reveal_by.unwrap_or(row)
+    // (its menu has the keys while it is up, and gives them back to its button as it goes)
+    let keys = fn() { focus_seen_in(holds) || card.is_drawn() }
     let seen = match reveal_by {
       Some(near) => {
         // (what reveals it a stop of the keys of its own, so Tab reaches what shows only under the pointer: focused,
         // the row comes in and takes presses at once, the next Tab going on into it)
         let _ = near.focusable(view::Live::Is(true)).says(view::Live::By(fn() { Some(view::said(view::Role::Group, label=words_here(row).chat.message)) }))
         let _ = focus_ring_on(near, by=near)
-        let way = desktop_tokens::way_on(row, fn() { always() || near.pointer_within() || near.focused() || keys() || card.is_up() }, spec=desktop_tokens::m_msg_reveal_in, back=desktop_tokens::m_msg_reveal_out, tint=1.0)
+        let way = desktop_tokens::way_on(row, fn() { always() || near.pointer_within() || focus_seen_in(near) || card.is_up() }, spec=desktop_tokens::m_msg_reveal_in, back=desktop_tokens::m_msg_reveal_out, tint=1.0)
         let _ = row.owns(fn() { way.stop() })
         fn() { shown() * way.shown(row) }
       }

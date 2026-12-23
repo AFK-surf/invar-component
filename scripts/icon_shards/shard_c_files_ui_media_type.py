@@ -86,8 +86,8 @@ def _plus(part, cx, cy, h):
             ('G', part, 0, [(cx, cy - h), (cx, cy + h)])]
 
 
-# Sound spreads in one cone from the throat of the speaker: each ring is the one before it, further out. The second is as
-# tall as the speaker, and the white from the speaker to the first is about that from ring to ring.
+# Sound spreads in one cone from the throat of the speaker: each ring is the one before it, further out. The widest of
+# each icon reaches as far as the cross of the muted one, or the icon hangs to the left of its button.
 THROAT = 5.25, 8
 
 
@@ -490,7 +490,7 @@ def draw(add):
         solid=(*C.plates(0, C.ease(C.common(C.box(5.25, 1, 10.75, 9, [2.75, 2.75, 0, 0]), C.poly([(1.25+gap, 0), (15, 0), (15, 13.75-gap)], 0)), .25)), *held))
     add('volume', 'tray',
         _speaker(),
-        _wave(1, 10.25), _wave(2, 13.75),
+        _wave(1, 10.25), _wave(2, 14.25),
         pivots=[THROAT],
     )
     # Muted is the driver with a cross where its waves were. A strike through
@@ -518,9 +518,10 @@ def draw(add):
     add('pause', 'upright',
         ('B', 0, 9, [(1.5, 2), (6.5, 2), (6.5, 14), (1.5, 14)]),
         ('B', 1, 9, [(9.5, 2), (14.5, 2), (14.5, 14), (9.5, 14)]),
-        # A little slimmer when they are filled, or they are two slabs.
-        solid=(('B', 0, 9, [(1.75, 2), (6.25, 2), (6.25, 14), (1.75, 14)]),
-               ('B', 1, 9, [(9.75, 2), (14.25, 2), (14.25, 14), (9.75, 14)])),
+        # As much ink as the triangle it takes turns with. Bars as far out as the outline's are a third more, and
+        # the two read as two things.
+        solid=(('B', 0, 6, [(2.75, 2), (6.5, 2), (6.5, 14), (2.75, 14)]),
+               ('B', 1, 6, [(9.5, 2), (13.25, 2), (13.25, 14), (9.5, 14)])),
     )
     add('camera', 'tray',
         CAMERA,
@@ -625,17 +626,21 @@ def draw(add):
         *[mark for i, x in enumerate(MARKS) for mark in steady(i, _quote(x))],
         pivots=[(x, 7) for x in MARKS],
     )
-    add('doc-checklist', 'upright',
-        ('L', 0, 0, [(9, 4.25), (14.25, 4.25)]),
-        ('L', 1, 0, [(1.75, 4.25), (3.25, 5.75), (6, 2.5)]),
-        ('L', 0, 0, [(9, 11.75), (14.25, 11.75)]),
-        ('L', 2, 0, [(1.75, 11.75), (3.25, 13.25), (6, 10)]),
-    )
-    add('doc-list-ordered', 'upright',
-        ('S', 1, 0, [(8.75, 4.25), (14.25, 4.25)]),
-        ('S', 2, 0, [(8.75, 11.75), (14.25, 11.75)]),
-        *numeral(1, 2, 6.75, 3, 5, 0, column=True), *numeral(2, 2, 14.25, 3, 5, 0),
-    )
+    # In a mirror a tick is no tick and a figure no figure. So for what reads right to left these two lists are drawn
+    # again: the lines change sides, the marks do not turn.
+    for name, x, rule in (('doc-checklist', 1.75, (9, 14.25)), ('doc-checklist-rtl', 10, (1.75, 7))):
+        add(name, 'upright',
+            ('L', 0, 0, [(a, 4.25) for a in rule]),
+            ('L', 1, 0, [(x, 4.25), (x + 1.5, 5.75), (x + 4.25, 2.5)]),
+            ('L', 0, 0, [(a, 11.75) for a in rule]),
+            ('L', 2, 0, [(x, 11.75), (x + 1.5, 13.25), (x + 4.25, 10)]),
+        )
+    for name, x, rule in (('doc-list-ordered', 2, (8.75, 14.25)), ('doc-list-ordered-rtl', 11, (1.75, 7.25))):
+        add(name, 'upright',
+            ('S', 1, 0, [(a, 4.25) for a in rule]),
+            ('S', 2, 0, [(a, 11.75) for a in rule]),
+            *numeral(1, x, 6.75, 3, 5, 0, column=True), *numeral(2, x, 14.25, 3, 5, 0),
+        )
     # The arms lean by 45 degrees and end so far from the outer rows that a unit and a quarter is left between them under the bold pen.
     add('doc-indent', 'upright',
         ('L', 0, 0, [(1.75, 2.75), (14.25, 2.75)]),

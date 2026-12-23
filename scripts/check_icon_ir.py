@@ -19,7 +19,7 @@ import gen_invar_icons as icons
 # as a real arc and the outline of an object is never its solid.
 MOST_BYTES = 460
 MOST_POINTS = 88
-SRC = icons.ROOT / "packages/desktop_icon_pack/src"
+SRC = icons.ROOT / "packages/invar_icons/src"
 
 
 def issues(source, engine, points, drawings):
@@ -47,11 +47,13 @@ def issues(source, engine, points, drawings):
         yield "primitive alphabet"
 
 
-def listed(browsing, before=None):
+def listed(browsing, before=None, catalog=icons.CATALOG):
     """`before` is the list of the branch this one goes into. What was there then may be asked for by name."""
     if browsing != icons.browsing():
         yield "stale list, run scripts/gen_invar_icons.py"
-    for name in icon_catalog.gone(icons.CATALOG, before or []):
+    for name in icon_catalog.unsaid(catalog):
+        yield f"{name}: give it at least {icon_catalog.WORDS_LEAST} search words"
+    for name in icon_catalog.gone(catalog, before or []):
         yield f"{name}: a public name is never taken out or renamed, give it search words instead"
 
 
@@ -197,7 +199,7 @@ def orbits(motion, masters):
 
 def inputs():
     points = sum(len(points) for g in icons.masters().values() for *_,points in g["parts"]+g["solid"])
-    return (SRC/"data_invar.pion").read_text(), (SRC/"invar.pion").read_text(), points
+    return (SRC/"data.pion").read_text(), (SRC/"draw.pion").read_text(), points
 
 
 if __name__ == "__main__":
@@ -218,7 +220,7 @@ if __name__ == "__main__":
     data, engine, points = inputs()
     drawings = len(icons.masters())
     errors=list(issues(data,engine,points,drawings))
-    errors.extend(listed((SRC/"data_invar_list.pion").read_text(),list_at(args.commits) if args.commits else None))
+    errors.extend(listed((SRC/"list.pion").read_text(),list_at(args.commits) if args.commits else None))
     tokens = SRC.parents[1]/"desktop_tokens/src"
     errors.extend(shadowed_actions("\n".join((tokens/f"{f}.pion").read_text() for f in ("icon_motion","icon_gesture"))))
     errors.extend(stray_gestures(*((tokens/f"{f}.pion").read_text() for f in ("icon_motion","icon_gesture")),icons.names()))

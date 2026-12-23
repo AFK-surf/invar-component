@@ -2,6 +2,8 @@
 ///| - `assert_hover_hygiene`: zero transparent click-through controls (faded out yet still catching clicks) and zero
 ///|   cursor flicker (`Cursor::Hand` on static non-interactive regions, or pointer hover over static regions triggering
 ///|   layout).
+///| - `assert_pointer_shapes`: over a window swept as it stands (an overlay open), a hand over links only and no I-beam
+///|   over what is pressed.
 ///| - `assert_focus_ring`: when keyboard focus is active, the focused control draws a visible concentric focus ring
 ///|   (`width >= focus_w_least`: any width a look draws it at from `1.5pt`; at least half opaque and reading
 ///|   `focus_contrast_least` (`Lc 30`) on its look's canvas); when focus is not keyboard-visible (e.g. pointer press), no stray focus ring
@@ -9,6 +11,7 @@
 
 import "desktop_tokens"
 import "halt"
+import "text"
 import "ui"
 import "view"
 
@@ -453,5 +456,127 @@ pub fn assert_tab_focus_ring(
       s = s + "\n  " + f
     }
     halt::saying(s, loc="desktop_audit/hover_focus.pion")
+  }
+}
+
+///| How far apart the pointer's stops are across a window swept for its shape.
+let pointer_sweep_step : Double = 16.0
+
+///| Whether node `id`, which takes the pointer at (x, y) of the window, is a link there: said to be one, or words a
+///| paragraph's link stands in at that very place, on the line it is drawn on (never the box round all of a link's lines,
+///| which holds other words where it wraps).
+fn pointer_on_link(tree : view::Tree, id : view::NodeId, x : Double, y : Double) -> Bool {
+  match tree.said_of(id) {
+    Some(s) => if s.role == view::Role::Link { return true }
+    None => ()
+  }
+  guard tree.view_of(id) is Some(v) else { return false }
+  let (runs, look, _) = v.runs_set_now()
+  let parts : Array[(Int, Int)] = []
+  let mut from = 0
+  for r in runs {
+    let to = from + text::utf8_to_utf16_offset(r.text, r.text.length())
+    if r.link != "" {
+      for i in from..<to {
+        parts.push((i, i + 1))
+      }
+    }
+    from = to
+  }
+  if parts.is_empty() {
+    return false
+  }
+  let (vx, vy, vw, _) = v.rect()
+  let (_, _, lw, lh) = v.placed_now()
+  let scale = if lw > 0.0 { vw / lw } else { 1.0 }
+  let (px, py) = ((x - vx) / scale, (y - vy) / scale)
+  for b in ui::runs_pieces(v, parts)(lw, lh) {
+    match b {
+      Some((bx, by, bw, bh)) => {
+        let half = (if look.line > bh { look.line } else { bh }) / 2.0 + 1.0
+        if px >= bx - 1.0 && px <= bx + bw + 1.0 && (py - by - bh / 2.0).abs() <= half {
+          return true
+        }
+      }
+      None => ()
+    }
+  }
+  false
+}
+
+///| The pointer's shape wrong anywhere on the window as it stands, swept `pointer_sweep_step` apart and over the middle of
+///| all that is drawn: a hand where no link is; the I-beam of words over what is pressed or carried (a menu's row, a
+///| day, the scrim round a card), a field and what says a shape of its own aside. The host is told the shape as the
+///| pointer moves, so no frame is drawn from stop to stop but where the tree asks for one first: `t` draws its frames on
+///| a display's grid from here on.
+pub fn pointer_shape_faults(t : ui::Tester) -> Array[String] {
+  let out : Array[String] = []
+  guard ui::view_tree() is Some(tree) else { return out }
+  let (w, h) = t.size()
+  let at : Array[(Double, Double)] = []
+  let mut y = pointer_sweep_step / 2.0
+  while y < h {
+    let mut x = pointer_sweep_step / 2.0
+    while x < w {
+      at.push((x, y))
+      x += pointer_sweep_step
+    }
+    y += pointer_sweep_step
+  }
+  for d in t.drawn() {
+    let (x, y) = (d.x + d.w / 2.0, d.y + d.h / 2.0)
+    if x > 0.0 && y > 0.0 && x < w && y < h {
+      at.push((x, y))
+    }
+  }
+  let told : Array[String] = []
+  t.set_frame_period(1000.0 / 60.0)
+  t.frames_by_clock(true)
+  for p in at {
+    let (x, y) = p
+    t.move_to(x, y)
+    if !tree.hand_ready() {
+      t.frame()
+    }
+    let shape = t.cursor()
+    let pressed : Option[view::NodeId] = match tree.target_at(x, y) {
+      view::Target::Pressed(id) | view::Target::Dragged(id) => Some(id)
+      _ => None
+    }
+    let wrong = match shape {
+      view::Cursor::Hand =>
+      match pressed {
+        Some(id) if pointer_on_link(tree, id, x, y) => ""
+        _ => "a hand where no link is"
+      }
+      view::Cursor::IBeam =>
+      match pressed {
+        Some(id) if tree.cursor_of(id) != view::Cursor::IBeam => "the I-beam over what is pressed"
+        _ => ""
+      }
+      _ => ""
+    }
+    if wrong != "" {
+      let on = match pressed {
+        Some(id) => tree.drawn_name(id)
+        None => "nothing pressed"
+      }
+      let s = "\{wrong}: \{on}"
+      if !told.contains(s) {
+        told.push(s)
+        out.push("\{s} at (\{align_tenth(x)}, \{align_tenth(y)})")
+      }
+    }
+  }
+  t.frames_by_clock(false)
+  t.move_to(-1.0, -1.0)
+  out
+}
+
+///| Fails the test with every fault `pointer_shape_faults` finds, under `label`.
+pub fn assert_pointer_shapes(t : ui::Tester, label~ : String) -> Unit {
+  let faults = pointer_shape_faults(t)
+  if faults.length() > 0 {
+    halt::saying("pointer shape, \{label}: " + faults.join("\n  "), loc="desktop_audit/hover_focus.pion")
   }
 }

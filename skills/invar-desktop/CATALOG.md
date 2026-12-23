@@ -179,7 +179,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles) · [Selection and sliders]
 | **`ImageViewer`**<br>`image_viewer.pion` | `photos`, `open`, `index` | `label` | A cover grid that opens a zoomable viewer (`CoverGrid`, `PhotoStack`). | A single inline picture (`Photo`). |
 | **`AudioPlayer`**<br>`audio_player.pion` | `media` | `label`, `download` | A sound with its controls on a card: play, volume, a timeline, speed and, where given, a download (`MediaDownload::new`, how it stands its app's to say: `DownloadState`). `media` is the framework's own `player::Media`, opened by the app. | A voice call going on (`VoiceSession`). |
 | **`PhotoLoupe`**<br>`photo_loupe.pion` | `source`, `label` | `zoom`, `ratio`, `at`, `fine` | A photograph looked at closely where it stands: a round lens dragged or thrown over it (`fine`: a larger copy, asked for after the photograph, for the lens alone). | A photograph opened whole and zoomed (`ImageViewer`). |
-| **`VideoPlayer`**<br>`video_player.pion` | `media` | `label`, `poster`, `ratio`, `place`, `download`, `float` | A video on a page (`place`: or in a message, smaller and edged) with its controls over its foot, and the whole window it opens into; the app owns its player (`player::Media`: opens it, closes it). `ratio` said beforehand keeps the page still. `float`: it plays on in the window's small picture once out of sight (`VideoFloatHost`). | A picture (`Photo`, `ImageViewer`); the camera's own picture (`InlineCameraCard`). |
+| **`VideoPlayer`**<br>`video_player.pion` | `media` | `label`, `poster`, `ratio`, `place`, `download`, `float` | A video on a page (`place`: or in a message, smaller and edged) with its controls over its foot, and the whole window it opens into; the app owns its player (`player::Media`: opens it, closes it). `ratio` said beforehand keeps the page still. When the video moves, it waits for a still frame in two 40 ms intervals so one slow frame cannot exhaust both. `float`: it plays on in the window's small picture once out of sight (`VideoFloatHost`). | A picture (`Photo`, `ImageViewer`); the camera's own picture (`InlineCameraCard`). |
 | **`VideoFloatHost`**<br>`video_float.pion` | `floats` | `area`, `clear` | The small picture a playing video goes on in once its frame has left the screen, over a window's root: one `VideoFloats` a window, a `VideoFloat` for each `VideoPlayer` that is to have it (`back`: shows the page and scrolls to the video). Sent back, or opened over the whole window, it goes at once, and the video is in its frame while the page is still on its way. One at a time; carried by the hand, kept in `area` and off `clear`. A list that lets go of its rows gets their players from `VideoFloats::media`, which opens and closes them. | A video opened over the whole window (`VideoPlayer` does that itself); the picture of a call (`VoiceSession`). |
 | **`Carousel`**<br>`image_viewer.pion` | `count`, `index`, `slide` | `label`, `arrows` | Paged slides with arrows, dots, drag and keys. | Content a person must compare side by side. |
 | **`Walkthrough`**<br>`promo.pion` | `pages`, `index`, `on_finish` | `finish` | A paged welcome tour with a finishing call to action. | A single tip (`FeaturePromo`). |
@@ -235,8 +235,8 @@ Sections: [Buttons and toggles](#buttons-and-toggles) · [Selection and sliders]
 | **`CodeBlock`**<br>`code_block.pion` | `code` | `lang`, `title`, `numbers`, `marked`, `max_lines`, `head`, `gives_way`, `copy_text`, `on_copied`, `words` | Highlighted code with line numbers, marked lines and a copy button (`CopyButton`). `gives_way` in a dialog: its lines scroll where the window is short. | A word of code in prose (`InlineCode`). |
 | **`InlineDiff`**<br>`inline_diff.pion` | `before`, `after` | `lang`, `layout`, `on_layout`, `file`, `numbers`, `context`, `max_lines`, `words` | A unified or split diff with a revision timeline (`DiffTimeline`). | Structured before/after fields (`ChangeSummary`). |
 | **`ChangeSummary`**<br>`change_summary.pion` | `entries` | `words` | Before/after rows with review tags (`ReviewTag`, `SummarySection`). | Source code changes (`InlineDiff`). |
-| **`MarkdownView`**<br>`markdown_view.pion` | `source` | `on_link`, `on_task`, `copy_text`, `on_copied`, `words` | Rendering Markdown natively: headings, tasks, tables, code. | Editing (`MarkdownEditor`). |
-| **`MarkdownEditor`**<br>`markdown_editor.pion` | `host` | `assistant` | A block editor with toolbar, @mentions and an assistant (`MarkdownEditorHost`). | One paragraph of plain text (`Textarea`). |
+| **`MarkdownView`**<br>`markdown_view.pion` | `source` | `on_link`, `on_task`, `copy_text`, `on_copied`, `words` | Render headings, tasks, tables and code natively. Bold, italic and strikethrough marks touch the words they enclose. Spaces keep the stars in `2 * 3 * 4` visible. Underscores in names stay visible, while `(_word_)` puts only the word in italics. | Editing (`MarkdownEditor`). |
+| **`MarkdownEditor`**<br>`markdown_editor.pion` | `host` | `assistant` | A block editor with toolbar, @mentions and an assistant (`MarkdownEditorHost`). In paragraphs and quotes, ordinary line endings join the words. A trailing backslash or two spaces make a hard break. The editor saves hard breaks with a backslash. List items in the editor fit on one line. Document offsets (including `DocEdit.caret`, `DocMention.start` and `put_caret`) count UTF-8 bytes. Only the underlying field counts UTF-16 units. An @ can follow Chinese or Japanese text directly. | One paragraph of plain text (`Textarea`). |
 | **`ReviewCenter`**<br>`review_center.pion` | `items`, `chosen`, `on_choose`, `on_decide`, `detail` | `words` | An approval queue with comment threads (`CommentThread`, `CommentsPanel`). | A simple list of items (`Item`). |
 | **`EmailDraft`**<br>`review_center.pion` | `to`, `subject`, `body`, `on_send` | `on_regenerate`, `copy_text`, `words` | An editable generated email with copy, regenerate, send. | A full mail composer (`MailCompose`). |
 
@@ -269,7 +269,7 @@ app may call directly. Each takes `parent` first and returns `view::View`.
 
 | File | Components (required arguments) |
 |---|---|
-| `a_animated_glyph.pion` | `AnimatedGlyph`(name) — a glyph with an act of its own (`act`, `done`) or another state to turn into (`active`: a struck bell, a solid star); told nothing, as still as `Glyph`. It acts when what it stands for happens, never because a pointer passes. As a file to use outside an app: `glyph_svg`, and `animated_glyph_svg` for one that plays by itself |
+| `a_animated_glyph.pion` | `AnimatedGlyph`(name) — a glyph with an act of its own (`act`, `done`) or another state to turn into (`active`: a struck bell, a solid star); told nothing, as still as `Glyph`. It acts when what it stands for happens, never because a pointer passes. As a file to use outside an app: `glyph_svg`, and `animated_glyph_svg` for one that plays by itself, each at the `size` it is shown at |
 | `a_chart_canvas.pion` | `ChartCanvas`(spec) |
 | `a_day.pion` | `DayMark`(number, state, by) |
 | `a_drop_well.pion` | `DropDisc`(over, children) · `MediaThumb`(src, children) |
@@ -280,11 +280,11 @@ app may call directly. Each takes `parent` first and returns `view::View`.
 | `a_icon_turn.pion` | `IconTurnGlyph`(turn) — a turn's glyph alone (`IconTurn`), for a control that draws its own face; it takes no press |
 | `a_kbd.pion` | `Shortcut`(mods, key) · `PlainShortcut`(mods, key) |
 | `a_menu_mark.pion` | `MenuSubArrow`() |
-| `a_notice.pion` | `NoticeToneMark`(tone) · `NoticeButton`(label, on_press) · `NoticeClose`(on_press) |
+| `a_notice.pion` | `NoticeToneMark`(tone), in a row `notice_lead_gap` apart · `NoticeButton`(label, on_press) · `NoticeClose`(on_press) |
 | `a_outgoing_flight.pion` | `OutgoingFlightOverlay`(host) — sent messages on their way from the composer to the conversation, once over both; it takes no press |
 | `a_photo.pion` | `Photo`(source, label) |
 | `a_pressable.pion` | `Pressable`(label, on_press, children) |
-| `a_priority.pion` | `PriorityIcon`(priority) — a work item's priority as bars |
+| `a_priority.pion` | `PriorityIcon`(priority) — a work item's priority, a glyph of the icon set (`Priority::icon`) |
 | `a_progress.pion` | `ProgressRing`(value) |
 | `a_select_face.pion` | `ThemeSwatchChip`(dark) — a theme's swatch, light or dark: the `lead` of a theme picker's option |
 | `a_selection.pion` | `Selection`(selected, children) |

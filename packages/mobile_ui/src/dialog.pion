@@ -128,10 +128,12 @@ pub fn DialogHost::is_open(self : DialogHost) -> Bool {
 pub fn ConfirmationDialog(parent : view::View, host~ : DialogHost) -> view::View {
   parent.box(fn(layer : view::View) -> Unit {
     let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
+    let room_size = base_overlay_size(layer)
+    let room_w = fn() { room_size().0 }
     layer.show(fn() { host.open.get() }, fn(o : view::View) -> Unit {
       // (made anew as it is asked on its way down: View::switch_by, the one before let go at once)
       let _ = o.over(view::Live::Is(true))
-      o.switch_by(fn() { host.asked.get() }, fn(s : view::View, mine : Int) -> Unit { dialog_up(s, host, mine, layer) })
+      o.switch_by(fn() { host.asked.get() }, fn(s : view::View, mine : Int) -> Unit { dialog_up(s, host, mine, room_w) })
     })
   })
 }
@@ -153,7 +155,7 @@ fn DialogAnswer::kind_key(self : DialogAnswer) -> String {
 }
 
 ///| The confirmation `host` asks, the `mine`th time it is asked, built in `s`.
-fn dialog_up(s : view::View, host : DialogHost, mine : Int, layer : view::View) -> Unit {
+fn dialog_up(s : view::View, host : DialogHost, mine : Int, room_w : () -> Double) -> Unit {
   let title = host.title.v
   let message = host.message.v
   let icon = host.icon.v
@@ -183,7 +185,7 @@ fn dialog_up(s : view::View, host : DialogHost, mine : Int, layer : view::View) 
       host.going.v = None
     }
   }, view::Role::Dialog, said, true, fn() { true }, fn() { () }, fn(col, answer, cancel, closing) {
-    dialog_card(col, layer, icon, title, message, fn() { if show_close { Some(cancel_label()) } else { None } }, cancel, None, follow_until(answers, closing), answer)
+    dialog_card(col, room_w, icon, title, message, fn() { if show_close { Some(cancel_label()) } else { None } }, cancel, None, follow_until(answers, closing), answer)
   })
   host.closing.v = Some(close)
 }
@@ -443,20 +445,48 @@ fn dialog_tall_guess(s : view::View) -> Double {
   2.0 * mobile_tokens::dialog_pad + words + mobile_tokens::dialog_block_gap + 2.0 * mobile_tokens::btn_l + mobile_tokens::dialog_answer_gap + (if foot > mobile_tokens::dialog_side { foot } else { mobile_tokens::dialog_side })
 }
 
-///| Whether two answers go side by side: there are two, and the words of each fit half the card's inside on one line
-///| as a capsule a full `btn_l` tall sets them.
-fn dialog_side_by_side(answers : Array[DialogAnswer], inside : Double) -> Bool {
-  if answers.length() != 2 {
-    return false
-  }
-  let room = (inside - mobile_tokens::dialog_answer_gap) / 2.0 - 2.0 * mobile_tokens::btn_l_pad
-  let size = mobile_tokens::TextStyle::Headline.size() * mobile_tokens::type_scale()
-  for a in answers {
-    if ui::measure_text_width(a.label, size, weight=mobile_tokens::w_semibold).ceil() > room {
-      return false
-    }
-  }
-  true
+///| How wide what a floating card holds is, in a window `room_w` wide (`0` before it is laid out): the card's width, off
+///| the room's sides and at most `dialog_most_w`, less its padding.
+fn dialog_inside(room_w : Double) -> Double {
+  let most = mobile_tokens::dialog_most_w
+  (if room_w > 0.0 { (room_w - 2.0 * mobile_tokens::dialog_side).min(most) } else { most }) - 2.0 * mobile_tokens::dialog_pad
+}
+
+///| Whether answers saying `labels`, `size` capsules, go side by side in `inside`: there are two, and the words of each
+///| fit half of it on one line at the size of words now.
+fn dialog_side_by_side(labels : Array[String], inside : Double, size : ButtonSize) -> Bool {
+  labels.length() == 2 && button_room(size, labels, glyph=false) <= (inside - mobile_tokens::dialog_answer_gap) / 2.0
+}
+
+///| The foot of a floating card in `card`: its answers saying `labels`, `size` capsules, side by side in `inside` where
+///| they fit (`dialog_side_by_side`), else one under another, each as wide as the card. `fill` puts each in a slot of its
+///| own (`dialog_answer_slot`), told whether they stand side by side. The one foot of every card that asks: a dialog's
+///| and an alert's, a form's, a tray's step's.
+fn dialog_foot(
+  card : view::View,
+  labels : () -> Array[String],
+  inside : () -> Double,
+  fill : (view::View, () -> Bool) -> Unit,
+  size~ : ButtonSize = ButtonSize::L,
+) -> view::View {
+  let across = card.memo(fn() { dialog_side_by_side(labels(), inside(), size) })
+  card.box(fn(foot : view::View) -> Unit {
+    let _ = foot.row(view::Live::By(across)).fills_across(view::Live::Is(true)).gap(view::Live::Is(mobile_tokens::dialog_answer_gap))
+    fill(foot, across)
+  })
+}
+
+///| One answer's slot in a card's foot (`dialog_foot`), holding what `fill` puts in it: side by side (`across`, followed)
+///| each gives way alike, one under another each fills the card.
+fn dialog_answer_slot(foot : view::View, across : () -> Bool, fill : (view::View) -> Unit) -> Unit {
+  let _ = foot.box(fn(slot : view::View) -> Unit {
+    let _ = slot
+    .grow(view::Live::By(fn() { if across() { 1.0 } else { 0.0 } }))
+    .basis(view::Live::By(fn() { if across() { Some(0.0) } else { None } }))
+    .min_width(view::Live::By(fn() { if across() { Some(0.0) } else { None } }))
+    .fills_across(view::Live::By(fn() { !across() }))
+    fill(slot)
+  })
 }
 
 ///| The floating card in `col`: `icon` over its words where given, `title` and `message` at its start, the × said
@@ -464,7 +494,7 @@ fn dialog_side_by_side(answers : Array[DialogAnswer], inside : Double) -> Bool {
 ///| capsules under all of it.
 fn dialog_card(
   col : view::View,
-  layer : view::View,
+  room_w : () -> Double,
   icon : Option[(String, Ink)],
   title : () -> String,
   message : () -> String,
@@ -527,30 +557,21 @@ fn dialog_card(
       None => ()
     }
     while_any(card, answers, fn(card : view::View) -> Unit {
-      let inside = signals::untracked(fn() {
-        let (_, _, ww, _) = base_overlay_room(layer)
-        let w = if ww > 0.0 { ww - 2.0 * mobile_tokens::dialog_side } else { mobile_tokens::dialog_most_w }
-        (if w > mobile_tokens::dialog_most_w { mobile_tokens::dialog_most_w } else { w }) - 2.0 * pad
-      })
-      let across = card.memo(fn() { dialog_side_by_side(answers(), inside) })
-      let _ = card.box(fn(foot : view::View) -> Unit {
-        let _ = foot
-        .row(view::Live::By(across))
-        .fills_across(view::Live::Is(true))
-        .gap(view::Live::Is(mobile_tokens::dialog_answer_gap))
-        .margin(view::Live::Is((0.0, mobile_tokens::dialog_block_gap, 0.0, 0.0)))
+      let inside = fn() { dialog_inside(room_w()) }
+      let labels = fn() {
+        let out : Array[String] = []
+        for a in answers() {
+          out.push(a.label)
+        }
+        out
+      }
+      let _ = dialog_foot(card, labels, inside, fn(foot, across) {
         follow(foot, answers, fn(i : Int, a : DialogAnswer) -> String { "\{i} \{a.kind_key()}" }, fn(made, item, _at) {
-          let _ = made.box(fn(slot : view::View) -> Unit {
-            // (side by side each gives way alike; one under another each fills the card)
-            let _ = slot
-            .grow(view::Live::By(fn() { if across() { 1.0 } else { 0.0 } }))
-            .basis(view::Live::By(fn() { if across() { Some(0.0) } else { None } }))
-            .min_width(view::Live::By(fn() { if across() { Some(0.0) } else { None } }))
-            .fills_across(view::Live::By(fn() { !across() }))
+          dialog_answer_slot(made, across, fn(slot) {
             let _ = Button(slot, label=fn() { item().label }, kind=signals::untracked(item).kind, size=ButtonSize::L, fill=true, on_press=fn() { answer(signals::untracked(item).run) })
           })
         })
-      })
+      }).margin(view::Live::Is((0.0, mobile_tokens::dialog_block_gap, 0.0, 0.0)))
     })
   })
   focus

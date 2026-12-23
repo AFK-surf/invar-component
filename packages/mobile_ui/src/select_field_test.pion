@@ -302,6 +302,55 @@ test "select_sheet: search filters live, shows empty notice, and resets cleanly 
 }
 
 ///|
+test "select_sheet: a long list opens on the option chosen, from its first frame, built ahead or not, opened again too; one whose options all show stays at its top" {
+  for ahead in [true, false] {
+    for chosen in [0, 60, 149] {
+      let host = SheetHost::new()
+      let opts = select_test_many_options(150)
+      let selected : signals::Signal[Option[String]] = signals::signal(Some("tz_\{chosen}"))
+      let t = select_test_phone(fn(p) {
+        let _ = SelectSheet(
+          p,
+          host=host,
+          options=fn() { opts },
+          selected=fn() { selected.get() },
+          on_select=fn(v) { selected.set(Some(v)) },
+          words=fn() { SelectWords::en().with(title="Time zone") },
+          searchable=true,
+          ahead~,
+          ahead_idle=ahead,
+        )
+      })
+      let _ = t.frames(4, ms=16.0)
+      for again in [chosen, 149 - chosen] {
+        selected.set(Some("tz_\{again}"))
+        let _ = t.frame(ms=16.0)
+        host.open(detent=Detent::Large)
+        let mut was = 0.0
+        for n in 0..<80 {
+          let _ = t.frame_as_host()
+          let foot = t.get(view::Role::Button, label="Done").rect.1
+          let top = t.get(view::Role::Button, label="Close").rect.1
+          let mut at = -1000.0
+          let mut tall = 0.0
+          for r in t.all(view::Role::Radio, checked=view::Check::On) {
+            at = r.rect.1
+            tall = r.rect.3
+          }
+          // (the row stands still in the list as the sheet comes up; the commit, coming up its own way, is under it at rest)
+          debug_assert(at > top && (n == 0 || (at - top - was).abs() < 0.51), "ahead \{ahead}, \{again}, frame \{n}: from \{was} to \{at - top} in its list")
+          debug_assert(n < 79 || at + tall <= foot + 0.5, "ahead \{ahead}, \{again}: \{at} over the commit \{foot}")
+          was = at - top
+        }
+        host.close()
+        mobile_audit::walk_on(t, 80)
+      }
+      t.dispose()
+    }
+  }
+}
+
+///|
 test "select_sheet: large list (150 items) is windowed (bounded radios) with zero nested vertical scroll" {
   let host = SheetHost::new()
   let opts = select_test_many_options(150)
@@ -752,6 +801,42 @@ test "select_sheet: updating label and detail for the same opt.value refreshes r
 }
 
 ///|
+test "select_sheet: options found anew with every letter typed tell each row of its own option alone" {
+  let host = SheetHost::new()
+  let search = ui::Field::new()
+  let t = select_test_phone(fn(p) {
+    let _ = SelectSheet(
+      p,
+      host~,
+      // (as an app gives them that finds them itself: what is typed is among each one's words)
+      options=fn() {
+        let typed = search.text()
+        let out : Array[SelectOption] = []
+        for i in 0..<12 {
+          out.push(SelectOption::new("paper-\{i}", "Paper \{i}", detail="Batch \{i} \{typed}", keywords=typed))
+        }
+        out
+      },
+      selected=fn() { Some("paper-1") },
+      on_select=fn(_v) { () },
+      searchable=true,
+      search_field=search,
+    )
+  })
+  let _ = t.frame(ms=16.0)
+  host.open(detent=Detent::Large)
+  mobile_audit::walk_on(t, 60)
+  t.set_fanout_limit(64)
+  for typed in ["g", "gl", "gloss"] {
+    search.set(typed)
+    t.frames(2)
+    debug_assert(select_test_has_words(t, "Batch 1 " + typed), "each row shows its option as it is now: \{typed}")
+  }
+  debug_assert(t.fanout_faults().length() == 0, "one letter wakes every row at once: \{t.fanout_faults().join(" ")}")
+  t.dispose()
+}
+
+///|
 test "select_sheet: built ahead in the window's quiet, opened it makes next to nothing and rises on the compositor (perf)" {
   let host = SheetHost::new()
   let opts : Array[SelectOption] = []
@@ -823,7 +908,7 @@ fn select_test_line_sheet(w : Double, dark : Bool, searchable : Bool, flags : Bo
   let _ = t.frame(ms=16.0)
   host.open(detent=Detent::Large)
   mobile_audit::walk_on(t, 80)
-  let (cx, _, cw, _) = t.get(view::Role::Dialog, label="Sheet").rect
+  let (cx, _, cw, _) = t.all(view::Role::Dialog)[0].rect
   (t, cx, cw)
 }
 
@@ -1037,4 +1122,116 @@ test "select_sheet: `on_closed` is told once, as it is out of sight; the search 
   mobile_audit::walk_on(t, 60)
   debug_assert(told.v == 1 && search.text() == "", "told once, its search emptied: \{told.v} \{search.text()}")
   t.dispose()
+}
+
+test "select_field: the options of its sheet are one group of radios, called as the sheet asks" {
+  let host = SheetHost::new()
+  let t = select_test_phone(fn(p) {
+    let _ = SelectSheet(p, host~, options=fn() { select_test_paper_options() }, selected=fn() { Some("matte") }, on_select=fn(_v) { () }, words=fn() { SelectWords::en().with(title="Paper") })
+  })
+  host.open()
+  mobile_audit::walk_on(t, 60)
+  guard ui::view_tree() is Some(tree) else { panic("no tree") }
+  let groups = t.all(view::Role::RadioGroup, label="Paper")
+  debug_assert(groups.length() == 1, "one group:\n\{t.a11y_dump()}")
+  let twice = mobile_audit::told_twice(t)
+  debug_assert(t.get(view::Role::Dialog).label == "Paper" && twice.length() == 0, twice.join("; "))
+  let mut group : Option[view::NodeId] = None
+  for e in t.agent_snapshot() { if e.role == view::Role::RadioGroup { group = Some(e.node_id) } }
+  guard group is Some(g) else { panic("no group") }
+  let mut held = 0
+  for e in t.agent_snapshot() { if e.role == view::Role::Radio && tree.holds(g, e.node_id) { held = held + 1 } }
+  debug_assert(held == 4, "every option in it: \{held}")
+  t.dispose()
+}
+
+test "select_sheet: a choice too long for one line stands on two at any size of words; one that fits leaves its row as it was" {
+  let long = "San Francisco (Golden Gate Park and the Bay)"
+  let options = [SelectOption::new("sf", long), SelectOption::new("ny", "New York"), SelectOption::new("ldn", "London", detail="Greenwich Mean Time")]
+  for w in [320.0, 393.0] {
+    for scale in [1.0, 1.3] {
+      let host = SheetHost::new()
+      let t = select_test_phone(w~, fn(p) {
+        let _ = SelectSheet(p, host~, options=fn() { options }, selected=fn() { Some("ny") }, on_select=fn(_v) { () })
+      })
+      t.set_font_scale(scale)
+      host.open()
+      mobile_audit::walk_on(t, 120)
+      let at = "w=\{w} scale=\{scale}"
+      let line = mobile_tokens::row_title_style.line() * scale
+      for d in t.drawn() {
+        if d.words == long {
+          debug_assert((d.h - 2.0 * line).abs() < 1.0, "\{at}: two lines: \{d.h}")
+        }
+      }
+      let row = t.get(view::Role::Radio, label=long).rect
+      debug_assert(row.3 >= 2.0 * line + 15.0, "\{at}: its row as tall as it needs: \{row.3}")
+      let short = t.get(view::Role::Radio, label="New York").rect
+      debug_assert((short.3 - mobile_tokens::row_h).abs() < 0.01, "\{at}: a short one's row as it was: \{short.3}")
+      mobile_audit::assert_mobile_native(t, label="select two lines \{at}")
+      t.dispose()
+    }
+  }
+}
+
+test "select_sheet: opened again on its way down, it chooses again, tapped or applied, and lets go of the keyboard as it sets out down" {
+  for commit in [SelectCommit::CommitOnTap, SelectCommit::CommitOnApply] {
+    let host = SheetHost::new()
+    let value = signals::signal(Some("matte"))
+    let told : Array[String] = []
+    let field = ui::Field::new()
+    let t = select_test_phone(fn(p) {
+      let _ = SelectSheet(p, host~, options=fn() { select_test_paper_options() }, selected=fn() { value.get() }, on_select=fn(v) {
+        told.push(v)
+        value.set(Some(v))
+      }, commit~, searchable=true, search_field=field)
+    })
+    let choose = fn(label : String) {
+      t.click(view::Role::Radio, label~)
+      if commit == SelectCommit::CommitOnApply {
+        let _ = t.frames(2, ms=16.0)
+        t.click(view::Role::Button, label="Done")
+      }
+    }
+    host.open()
+    mobile_audit::walk_on(t, 60)
+    t.click(view::Role::TextField)
+    let _ = t.frames(2, ms=16.0)
+    debug_assert(t.focused() is Some(_), "the search has the keyboard")
+    choose("Satin Lustre")
+    let _ = t.frames(3, ms=16.0)
+    debug_assert(signals::untracked(fn() { host.is_open() }) && !(t.focused() is Some(s) && s.role == view::Role::TextField), "on its way down, the keyboard let go of")
+    host.open()
+    mobile_audit::walk_on(t, 60)
+    choose("High Gloss")
+    mobile_audit::walk_on(t, 60)
+    debug_assert(told == ["lustre", "glossy"], "each told: \{told.join(", ")}")
+    t.dispose()
+  }
+}
+
+test "select_field: long words get a second line only at larger type" {
+  text_test_larger(.Body, fn(p, name, _sub) {
+    let _ = SelectField(p, label=fn() { name }, value=fn() { Some("Daily") }, placeholder=fn() { "Choose" }, on_open=fn() { () }, style=FieldStyle::InRow)
+  }, beside="Daily")
+}
+
+test "select_field: a short name keeps its half of a narrow row when type grows" {
+  let t = m_field_test_tree(fn(p) {
+    m_field_test_group(p, fn(w) {
+      let _ = SelectField(w, label=fn() { "Language" }, value=fn() { Some("English (UK)") }, placeholder=fn() { "Choose" }, on_open=fn() { () }, style=FieldStyle::InRow)
+    })
+  }, w=320.0)
+  t.set_font_scale(1.3)
+  let _ = t.frames(3, ms=16.0)
+  let title = text_test_words(t, "Language")
+  let value = text_test_words(t, "English (UK)")
+  debug_assert(title.h < 30.0 && !mobile_audit::words_cut(t, "Language") && value.x >= title.x + title.w + 11.9 && value.w >= title.w, "title \{title.w} x \{title.h} and value \{value.w}")
+  t.dispose()
+}
+
+test "select_field: at larger type the words stay inside their row" {
+  text_test_row_room(fn(w, title) {
+    let _ = SelectField(w, label=fn() { title }, value=fn() { Some("Daily") }, placeholder=fn() { "Choose" }, on_open=fn() { () }, style=FieldStyle::InRow)
+  })
 }

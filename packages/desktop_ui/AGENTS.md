@@ -25,11 +25,14 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   on one ladder of radii, tangent joints, a real silhouette, full and shared corners, flowing lines, few marks, no crumbs.
   A new icon moves only as the thing it shows moves in life (`icon_gesture`, on the beats of `icon_beat`); otherwise it
   rests. `python3 scripts/check_icon_ir.py --strict` must pass.
-- An icon in a component moves when what it stands for happens, never because a pointer passes: `AnimatedGlyph` with
+- An icon in a component is still: its other state is there at once and nothing acts, unless an app says icons move
+  (`desktop_tokens::provide_icon_motion`); no component says it for itself. Only what runs while work does goes on (a
+  spinner, a `loader`). Ask `icons_move`, or set out on `icon_way_on`, never `reduced_motion` alone.
+- Where icons move, one moves when what it stands for happens, never because a pointer passes: `AnimatedGlyph` with
   `active` for another state, `done` for an act that is done again and again, `act` with `brisk` and `place` where a place
   is chosen (only what turns or opens acts there), `WorkMark` for the state of a piece of work. See "When an icon moves"
   in the spec. `INVAR_UI_FILM=1 DESKTOP_SHOTS_ONLY=icons-ui` films all of them in one window.
-- `packages/desktop_icon_pack` holds the original Invar drawings and four imported open-source packs (Lucide ISC, Tabler MIT, Phosphor MIT, Remix
+- `packages/invar_icons` holds the original Invar drawings; `packages/desktop_icon_pack` four imported open-source packs (Lucide ISC, Tabler MIT, Phosphor MIT, Remix
   Icon 4.8.0 Apache-2.0) and precomputed mathematical optical offsets (`icon_pack`, `pack_shapes_in`,
   `optical_offset_in`). See `THIRD_PARTY_NOTICES.md`.
 
@@ -76,7 +79,7 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
     `shadow(Md)` and `Step(Md)` turn with it.
   - glyphs `g_12` … `g_24`, stroked `glyph_stroke` (1.5pt) at every size in the imported packs; Invar's own are drawn on
     a 24-unit grid with a 2.25-unit line, 1.5pt at `g_16`, and the pen grows with the root of the size
-    (`desktop_icon_pack::invar_pen`); the suite's `IconVariant` turns fill, stroke and corners. A control is a step of the one
+    (`invar_icons::invar_pen`); the suite's `IconVariant` turns fill, stroke and corners. A control is a step of the one
     table `ControlStep` (`controls.pion`: 24 … 40, its words, glyph, padding `(h - 8) / 2`, gap and corner), read through
     `Theme::control`; a row a `row_*` step through `Theme::row_h`; what is neither (an avatar, a media app's 48 / 56
     round button) a `mark_*`. No component keeps a size table of its own; the ladder's own names never leave
@@ -185,10 +188,12 @@ under a regular sheet blurred, no bend, drawn once and at rest after) is a subtr
 - Every press goes through `a_pressable.pion`: hover wash (`hover_share` of a press, `m_hover_in` / `m_hover_out`), what
   a press shows reads `press_shown()`, a keyboard focus ring (`focus_w`, `focus_gap`, `Theme::focus`; a gate takes any
   width from `focus_w_least`, always at least `focus_contrast_least` on its canvas), the pointer an
-  arrow over a control and a hand over a link only (`pressable_cursor`), nothing pressed through a control faded under
+  arrow over a control and a hand over a link only (`pressable_cursor`), an open hand over what is only carried (Invar
+  closes it while it is held), never the I-beam over words that are pressed (`words_pressed`;
+  `desktop_audit::pointer_shape_faults` sweeps a window for all of it, each overlay of `overlay_focus_test.pion` open), nothing pressed through a control faded under
   `press_seen_least`, a disabled control takes no press and no focus but what it has: turned off with the keys on it, it
   keeps them, read out as off, till they go on from there (`View::focusable` and `View::presses` with `keeps`,
-  what `headless` makes doing so by itself; a field through `entry_keeps`; one of a group gives them to the one beside
+  what `headless` makes doing so by itself; as `ui::field` does; one of a group gives them to the one beside
   it): never a component's own reading of `focused()`. `disabled` never says that a thing is not seen: that
   is `shown`, or its holder's `View::presses`, and lets go of them. Targets are at least `hit` (24pt).
 - What takes `disabled` hands it to all it holds that can be pressed or written in, and says itself off: it takes a row in
@@ -199,6 +204,11 @@ under a regular sheet blurred, no bend, drawn once and at rest after) is a subtr
 - What the pointer chooses (a highlight, a panel, the focus) is `on_pointer_moved`; `pointed()` says only whether a thing
   itself is lit: it turns true too as a list scrolls or narrows a row under a pointer that stays still, which would take
   the choice from the keys (`POINTER_STILL`).
+- What the pointer over a thing brings in, the keys bring in while their focus is on it or in it and seen:
+  `focus_seen_in(v)` (`a_focus_ring.pion`), never `focused()` or `focus_within()` beside the pointer
+  (`HOVER_FOCUS_UNSEEN`), true too of the focus a menu the pointer opened gives back.
+  Turned off with that focus in it, it goes on showing what they brought in, faded with it and doing nothing, till they
+  go on (`Item`'s actions): `!disabled()` is asked of the pointer alone.
 - The focus ring is always whole. A row filling what holds it (`PressFeel::RowWash`) is ringed inside its own box; any
   other control outside, and what clips round it leaves it `focus_ring_room` (or the ring goes on the part that is seen,
   `focus_ring_on`). In a menu or a listbox the active row's ground is the mark; in a text field the caret and its edge.
