@@ -63,6 +63,9 @@ from icon_shards import (
     shard_zs_phones_servers,
     shard_zt_maps,
     shard_zu_shapes_signs,
+    shard_zv_animals,
+    shard_zw_games_signs,
+    shard_zx_farm_fruit_keys,
 )
 
 SHARDS = (
@@ -113,6 +116,9 @@ SHARDS = (
     shard_zs_phones_servers,
     shard_zt_maps,
     shard_zu_shapes_signs,
+    shard_zv_animals,
+    shard_zw_games_signs,
+    shard_zx_farm_fruit_keys,
 )
 
 # Objects stand where the eye finds their middle; the generator seats them. The signs

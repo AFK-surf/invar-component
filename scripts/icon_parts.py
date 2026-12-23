@@ -210,6 +210,15 @@ def moored(shape, *bodies):
     return runs
 
 
+def lobed(*run):
+    """A body of circles that stand round its middle, clockwise. Each is told with the radius of the hollow between it and the next one,
+    0 where a straight line joins them."""
+    out = []
+    for (*p, k), (*q, _) in zip(run, run[1:]+run[:1]):
+        out += [tuple(p), (*valley(p[:2], p[2], q[:2], q[2], k, -1), -k)] if k else [tuple(p)]
+    return round_(*out)
+
+
 def behind(shape, *fronts):
     """The filled part that others stand before: a slit keeps the two readable."""
     return apart(ease(cut(shape, *[grow(f) for f in fronts]), .25))
