@@ -398,7 +398,7 @@ def outline(op, pts):
         pts = [(cx+(r-PEN/2)*math.cos(start+sweep*a/24),cy+(r-PEN/2)*math.sin(start+sweep*a/24)) for a in range(25)]
     if op in "PVUTQF":
         pts = [cubic(pts[i:i+4],t/6) for i in range(0,len(pts)-1,3) for t in range(6)]+[pts[-1]]
-    reach = PEN/2 if op in "LGQUTFE" else 0
+    reach = PEN/2 if op in "LSGQUTFE" else 0
     return [(x+reach*math.cos(a*math.pi/4),y+reach*math.sin(a*math.pi/4)) for x,y in pts for a in range(8 if reach else 1)]
 
 
