@@ -2,9 +2,11 @@
 import argparse
 import csv
 import re
+import subprocess
 from collections import Counter
 from pathlib import Path
 
+import icon_catalog
 import icon_draw
 import icon_geom
 import icon_quality
@@ -43,6 +45,24 @@ def issues(source, engine, points):
     match = re.search(r'enum InvarPrimitive\s*\{([^}]*)}',code)
     if not match or tuple(re.findall(r'\w+',match[1])) != icons.PRIMITIVES:
         yield "primitive alphabet"
+
+
+def listed(browsing, before=None):
+    """`before` is the list of the branch this one goes into. What was there then may be asked for by name."""
+    if browsing != icons.browsing():
+        yield "stale list, run scripts/gen_invar_icons.py"
+    for name in icon_catalog.gone(icons.CATALOG, before or []):
+        yield f"{name}: a public name is never taken out or renamed, give it search words instead"
+
+
+def list_at(base):
+    """The list as it was where this branch left `base`. Nothing if there was none yet."""
+    git = lambda *a: subprocess.run(["git", *a], cwd=icons.ROOT, capture_output=True, text=True)
+    fork = git("merge-base", base, "HEAD")
+    if fork.returncode:
+        raise SystemExit(f"check_icon_ir: no common commit with {base}: {fork.stderr.strip()}")
+    old = git("show", f"{fork.stdout.strip()}:scripts/{icon_catalog.LIST.name}")
+    return icon_catalog.read(old.stdout).icons if old.returncode == 0 else []
 
 
 def shadowed_actions(source):
@@ -169,6 +189,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", type=Path, help="write per-master construction findings outside the checkout")
     parser.add_argument("--strict", action="store_true", help="reject all pending construction findings")
+    parser.add_argument("--commits", metavar="BASE", help="also reject names that BASE has and the list has not")
     args = parser.parse_args()
     records = [icon_quality.construction(name, g) for name,g in icons.masters().items()]
     print("Construction", dict(Counter(r["category"] for r in records)))
@@ -181,6 +202,7 @@ if __name__ == "__main__":
             table.writerows(records)
     data, engine, points = inputs()
     errors=list(issues(data,engine,points))
+    errors.extend(listed((SRC/"data_invar_list.pion").read_text(),list_at(args.commits) if args.commits else None))
     tokens = SRC.parents[1]/"desktop_tokens/src"
     errors.extend(shadowed_actions("\n".join((tokens/f"{f}.pion").read_text() for f in ("icon_motion","icon_gesture"))))
     errors.extend(stray_gestures(*((tokens/f"{f}.pion").read_text() for f in ("icon_motion","icon_gesture")),icons.names()))

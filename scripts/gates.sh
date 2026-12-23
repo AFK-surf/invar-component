@@ -2,7 +2,7 @@
 # The one list of gates for invar-component (Desktop + Mobile + Playground), run before every commit and by CI.
 #
 # usage: bash scripts/gates.sh [--commits BASE] [--native-only] [--scope all|desktop|mobile|playground] [--changed-from BASE] [--print-scope]
-#   --commits BASE       also look over the commits since BASE (scripts/check_hygiene.py --commits).
+#   --commits BASE       also look over the commits since BASE (scripts/check_hygiene.py --commits), and that no icon BASE has lost its name.
 #   --native-only        only what the full run on Linux leaves out: the native checks and the playground's own tests. The
 #                        macOS job runs this, so that each test runs in CI once: on main, and on a pull request that
 #                        changes the playground, scripts, .github or a pion.toml / pion.lock (.github/workflows/macos.yml).
@@ -288,7 +288,7 @@ task_static_fast() {
   check_glass_and_blur
   python3 scripts/check_hygiene.py ${hygiene[@]+"${hygiene[@]}"}
   python3 scripts/check_layers.py --scope all
-  python3 scripts/check_icon_ir.py --strict
+  python3 scripts/check_icon_ir.py --strict ${hygiene[@]+"${hygiene[@]}"}
   python3 scripts/check_color.py
   python3 scripts/check_real_components.py
   python3 scripts/check_playground_waits.py

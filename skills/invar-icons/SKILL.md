@@ -128,6 +128,22 @@ square, by at most what the margin allows. Do not nudge by hand; if a drawing si
 middles misleads the rule. An object made of lines alone takes the family `square`: in the families of signs
 (`arrow`, `tick`, `cross`, `chevron`, `diagonal`) lines are fitted to the size of an arrow.
 
+### Adding an icon
+
+1. **Draw it**: `add(name, ...)` in the newest shard, as above.
+2. **List it**: one row in `scripts/invar_icons.txt`, in its category, beside its nearest relative. The month is the one
+   you add it in, and the page shows the newest month as "New". Search words are what someone types who does not know the
+   name: other words for the thing (`trash` is also `delete remove bin`), never the name again. A `*` gives the solid
+   drawing a name of its own; that is for icons a control turns on, all others are filled through the suite.
+3. **Give it a word** in `icon_gesture.pion` if it moves (Motion, below). Without one it rests.
+
+Then `python3 scripts/gen_invar_icons.py`. Nothing else knows the set: categories, order, counts, search and the page are
+generated from the list, and no test or text says how many there are. `check_icon_ir.py` says which of the steps is missing.
+
+**A name is for good.** Apps ask for icons by name, so a row is never renamed or taken out, and the gate compares the list
+with the branch it goes into. A better name is a search word. A better drawing goes under the old name. If the thing itself is
+another one (a floppy is not a download), it is a new icon beside the old one.
+
 ## 4 Outline and solid
 
 - The outline is not "less" than the solid. If a part is a mass in life (a chart's slice, a knot, a lamp's roof), it
@@ -291,6 +307,6 @@ to be.
 3. `python3 scripts/check_icon_motion.py --out DIR --shots BINARY` after any change of parts, pivots or gestures.
 4. `python3 scripts/bench_icons_visual.py --out DIR --shots BINARY --verify` after a change of the renderer or a new kind of part.
 5. Before and after of every changed icon in one picture, same size, from `packages/desktop_shots`.
-6. `bash scripts/gates.sh`. New names also change counts in the spec and in the Playground's tests.
+6. `bash scripts/gates.sh`.
 
 Outputs, reference pictures and drafts stay outside the checkout.
