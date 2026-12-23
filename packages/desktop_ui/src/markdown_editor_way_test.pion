@@ -1,0 +1,153 @@
+///| A document being written runs the one way it is written, in a page of either way (`MarkdownEditor`).
+
+import "desktop_audit"
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| `host`'s editor in a page that reads right to left where `rtl`.
+fn markdown_editor_way_scene(rtl : Bool, host : MarkdownEditorHost) -> ui::Tester {
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = p.dir(view::Live::Is(Some(if rtl { view::Direction::Rtl } else { view::Direction::Ltr })))
+    let _ = MarkdownEditor(p, host~).width(view::Live::Is(Some(480.0)))
+  }, w=560.0)
+  desktop_audit::walk_on(t, 30)
+  t
+}
+
+///| Whether block `i`'s words read right to left, as they are laid now.
+fn markdown_editor_way_rtl(host : MarkdownEditorHost, i : Int) -> Bool {
+  match host.words_at.get(host.doc.untracked().blocks[i].id) {
+    Some(v) => signals::untracked(fn() { runs_rtl(v) })
+    None => abort("block \{i} has no words")
+  }
+}
+
+///| Every letter shown, by where it starts, in the order drawn.
+fn markdown_editor_way_letters(t : ui::Tester) -> Array[Double] {
+  let out : Array[Double] = []
+  for g in t.glyphs_shown() { out.push(g.0) }
+  out
+}
+
+test "markdown_editor_way: what it holds says one way for all of it, the same as once it is read" {
+  let (ltr, rtl) = (Some(TextDirection::Ltr), Some(TextDirection::Rtl))
+  // (its title, its blocks, its way)
+  for row in [
+    ("", "", None),
+    ("2026", "12\n\n```sh\nnpm install\n```", None),
+    ("", "```sh\nnpm install\n```\n\nمرحبا", rtl),
+    ("", "`npm install` ثم شغل الأمر", rtl),
+    ("", "**مرحبا** Hello", rtl),
+    ("", "- [ ] 你好 שלום", ltr),
+    ("", "- 12\n- مرحبا\n- README", rtl),
+    ("", "[Hello](https://example.com) مرحبا", ltr),
+    ("Plan", "مرحبا", ltr),
+    ("שלום", "README", rtl),
+    ("`npm`", "> שלום", rtl),
+  ] {
+    let host = MarkdownEditorHost::new(markdown=row.1, title=row.0)
+    let blocks : Array[(Int, MdBlock)] = []
+    for i, b in markdown_blocks(if row.0 == "" { row.1 } else { "# \{row.0}\n\n\{row.1}" }) { blocks.push((i, b)) }
+    signals::untracked(fn() {
+      debug_assert(host.markdown_editor_way() == row.2, "written: \{row.0} / \{row.1}")
+      debug_assert(markdown_view_way(blocks) == row.2, "read: \{row.0} / \{row.1}")
+    })
+  }
+}
+
+test "markdown_editor_way: its words, marks, boxes and handles stand where they do in a page of its own way; code reads left to right, its head and the card as the page" {
+  let md = "12\n\nمرحبا README\n\n- مرحبا\n  - مرحبا\n\n- [ ] مرحبا\n\n> مرحبا\n\nREADME"
+  let at = fn(rtl : Bool, md : String) -> Array[Double] {
+    let t = markdown_editor_way_scene(rtl, MarkdownEditorHost::new(markdown=md, title="2026"))
+    let out = markdown_editor_way_letters(t)
+    for q in t.all(view::Role::Checkbox) { out.push(q.rect.0) }
+    // (the editor stands at its page's start)
+    let page = if rtl { 560.0 - 480.0 - 2.0 * desktop_tokens::sp_24 } else { 0.0 }
+    t.dispose()
+    for i in 0..<out.length() { out[i] = out[i] - page }
+    out
+  }
+  for words in [md, "12\n\nHello README\n\n- Hello\n\n- [x] Hello\n\n> Hello\n\nمرحبا"] {
+    let (a, b) = (at(false, words), at(true, words))
+    debug_assert(a.length() == b.length() && a.length() > 10, "\{a.length()} and \{b.length()} letters")
+    for i, x in a { debug_assert(test_support_near(b[i], x, tol=0.6), "letter \{i} at \{b[i]}, not \{x}") }
+  }
+  for rtl in [false, true] {
+    let host = MarkdownEditorHost::new(markdown="مرحبا\n\n```sh\nnpm install\n```", title="")
+    let t = markdown_editor_way_scene(rtl, host)
+    assert_true(markdown_editor_way_rtl(host, 0) && !markdown_editor_way_rtl(host, 1))
+    match host.lang_at.get(host.doc.untracked().blocks[1].id) {
+      Some(b) => assert_eq(signals::untracked(fn() { runs_rtl(b) }), rtl)
+      None => abort("no language")
+    }
+    host.ask_lang(host.doc.untracked().blocks[1].id)
+    desktop_audit::walk_on(t, 30)
+    let row = t.all(view::Role::Option)[0].rect
+    let words = markdown_editor_way_letters(t)
+    let mut left = 0
+    let mut right = 0
+    for x in words { if x > row.0 && x < row.0 + row.2 / 3.0 { left = left + 1 } else if x > row.0 + row.2 * 2.0 / 3.0 && x < row.0 + row.2 { right = right + 1 } }
+    debug_assert((right > left) == rtl, "the card's rows: \{left} letters at the left, \{right} at the right")
+    t.dispose()
+  }
+}
+
+test "markdown_editor_way: it turns with the first letter written, in its title or in a block; composing turns nothing; emptied, it is the page's" {
+  for rtl in [false, true] {
+    let (other, own) = if rtl { ("Hello", "سلام") } else { ("سلام", "Hello") }
+    let host = MarkdownEditorHost::new()
+    let t = markdown_editor_way_scene(rtl, host)
+    let holds = fn(what : String, right : Bool) -> Unit {
+      t.frame()
+      debug_assert(markdown_editor_way_rtl(host, 0) == right, "page rtl=\{rtl}, \{what}")
+    }
+    holds("empty", rtl)
+    host.put_caret(host.doc.untracked().blocks[0].id, 0)
+    t.frame()
+    t.type_text("12 ")
+    holds("figures alone", rtl)
+    t.type_text(other)
+    holds("written the other way", !rtl)
+    t.key(ui::key_of_char('a'), mods=ui::mod_cmd)
+    t.compose(own)
+    holds("composing", !rtl)
+    t.type_text(own)
+    holds("put in", rtl)
+    // (its title stands before its blocks)
+    host.title.set(other)
+    holds("its title", !rtl)
+    host.title.set("")
+    holds("its title emptied", rtl)
+    t.key(ui::key_of_char('a'), mods=ui::mod_cmd)
+    t.type_text(other)
+    holds("the other way again", !rtl)
+    t.key(ui::key_of_char('a'), mods=ui::mod_cmd)
+    t.key(ui::key_code_backspace)
+    holds("emptied", rtl)
+    host.title.focus()
+    t.frame()
+    t.compose(other)
+    holds("composing its title", rtl)
+    t.type_text(other)
+    holds("its title put in", !rtl)
+    t.dispose()
+  }
+}
+
+test "markdown_editor_way: a letter that turns nothing lays out no more of it, however many blocks it has" {
+  let laid : Array[Int] = []
+  for n in [2, 60] {
+    let md : Array[String] = []
+    for _i in 0..<n { md.push("مرحبا") }
+    let host = MarkdownEditorHost::new(markdown=md.join("\n\n"))
+    let t = markdown_editor_way_scene(false, host)
+    host.put_caret(host.doc.untracked().blocks[1].id, 1)
+    desktop_audit::walk_on(t, 30)
+    laid.push(test_support_most(test_support_laid(t, fn() { t.type_text("a") }, frames=4)))
+    assert_true(markdown_editor_way_rtl(host, 1))
+    t.dispose()
+  }
+  debug_assert(laid[0] == laid[1], "\{laid[0]} with 2 blocks, \{laid[1]} with 60")
+}
