@@ -185,7 +185,9 @@ under a regular sheet blurred, no bend, drawn once and at rest after) is a subtr
 - Every press goes through `a_pressable.pion`: hover wash (`hover_share` of a press, `m_hover_in` / `m_hover_out`), what
   a press shows reads `press_shown()`, a keyboard focus ring (`focus_w`, `focus_gap`, `Theme::focus`; a gate takes any
   width from `focus_w_least`, always at least `focus_contrast_least` on its canvas), the pointer an
-  arrow over a control and a hand over a link only (`pressable_cursor`), nothing pressed through a control faded under
+  arrow over a control and a hand over a link only (`pressable_cursor`), an open hand over what is only carried (Invar
+  closes it while it is held), never the I-beam over words that are pressed (`words_pressed`;
+  `desktop_audit::pointer_shape_faults` sweeps a window for all of it, each overlay of `overlay_focus_test.pion` open), nothing pressed through a control faded under
   `press_seen_least`, a disabled control takes no press and no focus but what it has: turned off with the keys on it, it
   keeps them, read out as off, till they go on from there (`View::focusable` and `View::presses` with `keeps`,
   what `headless` makes doing so by itself; a field through `entry_keeps`; one of a group gives them to the one beside
