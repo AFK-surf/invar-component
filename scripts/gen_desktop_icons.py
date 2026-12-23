@@ -797,7 +797,7 @@ def read_svg_layers(svg_path: Path, scale: float = 1.0):
     return layers
 
 
-# ---- Synthesized filled builders (Lucide 30 pairs + Tabler users-filled) --------------------------------------------
+# ---- Synthesized filled builders (Lucide 34 pairs + Tabler users-filled, speakers) --------------------------------------------
 
 def arc_path_pts(cx, cy, r, start_ang, sweep_ang):
     n = max(2, int(math.ceil(abs(sweep_ang) / (math.pi / 2.0))))
@@ -1012,6 +1012,14 @@ def build_lucide_filled(name: str, svg_path: Path):
         )
         return [(rails, "S", 1.0), (knobs, "F", 1.0)]
 
+    if name in ("volume-filled", "volume-low-filled", "volume-mute-filled"):
+        # (the speaker solid, its waves or its cross still lines)
+        waves = []
+        for el in elems[1:]:
+            waves.extend(el_cmds(el, close=False))
+        speaker = el_cmds(elems[0], close=True)
+        return [(speaker, "F", 1.0), (speaker + waves, "S", 1.0)]
+
     raise ValueError(f"no Lucide filled builder for {name}")
 
 
@@ -1031,6 +1039,19 @@ def build_tabler_synthesized_filled(name: str, svg_path: Path):
         sh2 = parse_path_to_cmds(element_to_path_d(elems[3]) + "L18 21Z", force_close=True)
         solid = head1 + sh1 + head2 + sh2
         return [(solid, "F", 1.0), (solid, "S", 1.0)]
+    if name in ("volume-filled", "volume-low-filled", "volume-mute-filled"):
+        # (the speaker solid, its waves or its cross still lines)
+        root = ET.parse(svg_path).getroot()
+        paths = [element_to_path_d(el) for el in root if el.attrib.get("d") and el.attrib.get("stroke") != "none"]
+        speaker, waves = [], []
+        for d in paths:
+            if d.startswith("M6 15"):
+                speaker.extend(parse_path_to_cmds(d, force_close=True))
+            else:
+                waves.extend(parse_path_to_cmds(d, force_close=False))
+        if not speaker:
+            raise ValueError(f"no speaker in {svg_path}")
+        return [(speaker, "F", 1.0), (speaker + waves, "S", 1.0)]
     raise ValueError(f"no Tabler synthesized filled builder for {name}")
 
 
