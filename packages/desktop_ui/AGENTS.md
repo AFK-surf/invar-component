@@ -196,7 +196,7 @@ bend, drawn once and at rest after) is a subtree's alone, said with `provide_mat
 - One stop of Tab a group, the arrows inside it, Home and End to its ends, what they come to scrolled into sight: one of
   a few is `one_of` (`m_one_of.pion`), a grid or several `choice_grid` (← / → round it in reading order, ↑ / ↓ round a
   column), buttons `headless::toolbar`, a column of buttons `one_of_column`, a column whose lines out of
-  sight are no nodes `LineKeys` (`m_lines.pion`), what can be taken away by the keys `taken_row` (`m_taken_row.pion`: a mail's
+  sight are no nodes `LineKeys` (`m_lines.pion`; → ← on what folds there are its `LineFolds`), what can be taken away by the keys `taken_row` (`m_taken_row.pion`: a mail's
   people, attachments, pictures; the one taken gives the keys to the one in its place, else the one before, else what
   comes after them all), anything else `headless::RovingFocus`; never hand-kept stops. A table's body is
   one stop: ↑ / ↓ go row to row, Space chooses, Enter opens, a row's check box is no stop of its own. The button at a
