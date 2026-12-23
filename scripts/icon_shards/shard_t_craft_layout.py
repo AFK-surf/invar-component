@@ -95,7 +95,7 @@ def writing(add):
     wide = polar(7, 4, 2.25-20, 47)
     up = circle_arc(*wide, 20, degrees(acos((1.75-wide[0])/20)), 47)
     name = chain(up, belt((*up[-1], 0), (7, 4, -2.25), (6.5, 9.5, -1.5), (9.5, 10.25, 1.25), (12, 9.5, -1.25), (14.25, 8.25, 0), closed=False))
-    add('signature', 'square', pen((1.75, 14.25), (14.25, 14.25)), ('U', 1, 0, name))
+    add('signature', 'square', pen((1.75, 14.25), (14.25, 14.25)), ('U', 1, 0, name), soft=True)
     # To and fro, and a little less each time. Loops that cross are a knot at 12 px.
     # Five strokes of one slant and four turns of one circle, the second half the first turned upside down: the white between them is
     # the same all the way, and no corner is left empty.

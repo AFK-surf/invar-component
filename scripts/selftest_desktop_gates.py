@@ -906,6 +906,7 @@ def test_icon_corners():
     """What is a corner of a drawn curve and what is a round, and that the record of a drawing says it."""
     from icon_corners import SQUARE, STEPS, corners, verdicts
     from icon_geom import chain, circle_arc, line
+    from math import atan2, cos, degrees, radians, sin
 
     def plate(w, h, r):
         return chain(circle_arc(w-r,r,r,-90,0),line((w,r),(w,h-r)),circle_arc(w-r,h-r,r,0,90),line((w-r,h),(r,h)),
@@ -926,6 +927,12 @@ def test_icon_corners():
     # Two waves of a line are no corners.
     wave = chain(circle_arc(2,2,2,180,360),circle_arc(6,2,2,180,0))
     assert "corner" not in kinds("U",wave)
+    # A gear is the same all round, so that it stands as it stood when it has turned by a tooth.
+    tooth = [(cos(a),sin(a)) for a in (radians(60*i) for i in range(6))]
+    gear = chain(*[s for (c,d),(e,f) in zip(tooth,tooth[1:]+tooth[:1]) for s in (
+        circle_arc(5*c,5*d,1,degrees(atan2(d,c))-90,degrees(atan2(d,c))+90),
+        line((5*c-d,5*d+c),(5*e+f,5*f-e)))])
+    assert len(set(kinds("P",gear))) == 1 and len({c[2] for c in corners([("P",0,0,gear)])[0]}) <= 1
     # A corner stops before what stands in front of it, and alike ones stop alike.
     free, near = corners([("P",0,0,box)])[0], corners([("P",0,0,box),("P",0,0,[tuple(v+12.5 if i == 0 else v-3.5 for i,v in enumerate(p)) for p in plate(3,3,1)])])[0]
     assert [c[:2] for c in free] == [c[:2] for c in near] and len({c[2] for c in near}) == 1

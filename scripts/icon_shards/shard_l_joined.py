@@ -128,7 +128,7 @@ def wear(add):
     add('cap', 'strip', crown, pivots=[(8, 11)], solid=(*plates(0, box(1, 3.25, 10.5, 12.25, [4.75, 4.75, .25, 2])), curve(0, peak)))
     felt, dip = ('U', 1, 0, fillet_chain([(4, 11), (5, 3.25), (8, 4.75), (11, 3.25), (12, 11)], [0, 1.25, 1.5, 1.25, 0])), ('U', 0, 0, circle_arc(8, 6, 6.75, 25, 155))
     dent = common(poly([(2.75, 14), (4.5, 2.25), (8, 4), (11.5, 2.25), (13.25, 14)], [.25, 1.75, 1.5, 1.75, .25]), disc(8, 6, 6.75))
-    add('cowboy-hat', 'square', dip, felt, pen((4.5, 8.75), (11.5, 8.75), part=1), pivots=[(8, 12.5), (8, 11.5)], solid=(dip, *plates(1, *apart(ease(cut(dent, bar((0, 8.75), (16, 8.75))), .25)))))
+    add('cowboy-hat', 'square', dip, felt, pen((4.5, 8.75), (11.5, 8.75), part=1), pivots=[(8, 12.5), (8, 11.5)], solid=(dip, *plates(1, *apart(ease(cut(dent, bar((0, 8.75), (16, 8.75))), .25)))), soft=True)
     # The brim is one shallow arc. Bent up at its ends it was a sledge.
     silk, brim = bend([(4.75, 13), (4, 2.25), (12, 2.25), (11.25, 13)], [0, 1, 1, 0]), curve(0, circle_arc(8, -6.75, 20, 71.75, 108.25))
     add('top-hat', 'square', silk, brim, curve(0, line((4.5, 9.25), (11.5, 9.25))), solid=(brim, *plates(0, ease(cut(poly([(3.25, 1.5), (12.75, 1.5), (12.25, 11.25), (3.75, 11.25)], [1.5, 1.5, .25, .25]), bar((0, 8.75), (16, 8.75))), .25))))

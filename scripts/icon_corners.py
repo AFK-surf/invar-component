@@ -83,9 +83,10 @@ def contour(points):
         while i+len(run) < n and same(run[-1], parts[(start+i+len(run))%n]):
             run.append(parts[(start+i+len(run))%n])
         a, b, p, q = run[0][0], run[-1][1], run[0][4], run[-1][5]
-        turn, r = sum(x[2] for x in run), run[0][3]
+        # (a radius is a quarter of a unit or more: what the measuring adds must not tell one tooth of a gear from the next)
+        turn, r = sum(x[2] for x in run), round(run[0][3], 2)
         side = 1 if turn > 0 else -1
-        bends.append(Bend((start+i)%n, len(run), (a,b), (p,q), degrees(turn), r, r*abs(turn) if r else dist(p,q),
+        bends.append(Bend((start+i)%n, len(run), (a,b), (p,q), round(degrees(turn),1), r, r*abs(turn) if r else dist(p,q),
                           (p[0]-side*a[1]*r, p[1]+side*a[0]*r)))
         i += len(run)
     smooth = [_on(x.ways[1], y.ways[0]) for x, y in zip(bends, bends[1:]+bends[:1])]
@@ -209,7 +210,7 @@ def verdicts(rows, soft=False):
     lines = [contour(points) if kind in "PVUTQF" else None for kind,_,_,points in rows]
     kinds = [line and _body(line, [_alone(line, i, row[0] in "PQF") for i in range(len(line.bends))]) for line,row in zip(lines,rows)]
     if soft:
-        kinds = [line and ["form" if k == "end" or k in ("corner","cut") and b.r > TIGHT else k for k,b in zip(kind,line.bends)]
+        kinds = [line and ["form" if k == "end" or k in ("corner","cut") and b.r >= TIGHT else k for k,b in zip(kind,line.bends)]
                  for line,kind in zip(lines,kinds)]
     known = [(b,k) for line,kind in zip(lines,kinds) if line for b,k in zip(line.bends,kind) if k in ("corner","form")]
     known += [(b,"corner") for kind,_,side,points in rows if kind in "BGAL" and side for b in _declared(points, side/4, kind in "BG")]
