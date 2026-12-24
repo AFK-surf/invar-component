@@ -90,7 +90,9 @@ def asker(seconds):
     end = time.monotonic() + seconds
 
     def ask(*args):
-        left = max(end - time.monotonic(), 0.01)
+        left = end - time.monotonic()
+        if left <= 0:
+            raise subprocess.TimeoutExpired(["gh", *args], seconds)
         return subprocess.run(["gh", *args], check=True, capture_output=True, text=True, timeout=min(left, 8)).stdout
     return ask
 
