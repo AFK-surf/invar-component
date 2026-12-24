@@ -212,9 +212,9 @@ Sections: [Buttons and toggles](#buttons-and-toggles) · [Selection and sliders]
 
 | Component | Required | Optional | Use for | Not for |
 |---|---|---|---|---|
-| **`BarChart`**<br>`chart.pion` | `data` | `categories`, `stacked`, `horizontal`, `height`, `tooltip`, `axis`, `format`, `label`, `on_select` | Comparing categories; grouped, stacked or horizontal. Wrap in `ChartContainer`. | A trend over many points (`LineChart`). |
-| **`LineChart`**<br>`chart.pion` | `data` | `categories`, `curve`, `height`, `tooltip`, `axis`, `format`, `label`, `on_select` | Trends over time, several series, solid or dashed. | Parts of a whole (`PieChart`, `BreakdownChart`). |
-| **`AreaChart`**<br>`chart.pion` | `data` | `categories`, `stacked`, `expand`, `curve`, `height`, `tooltip`, `axis`, `format`, `label`, `on_select` | Volume over time, stacked or normalised to 100%. | Precise comparison of series (`LineChart`). |
+| **`BarChart`**<br>`chart.pion` | `data` | `categories`, `stacked`, `horizontal`, `height`, `tooltip`, `legend`, `axis`, `format`, `label`, `on_select` | Comparing categories; grouped, stacked or horizontal. Wrap in `ChartContainer`. | A trend over many points (`LineChart`). |
+| **`LineChart`**<br>`chart.pion` | `data` | `categories`, `curve`, `height`, `tooltip`, `legend`, `axis`, `format`, `label`, `on_select` | Trends over time, several series, solid or dashed. | Parts of a whole (`PieChart`, `BreakdownChart`). |
+| **`AreaChart`**<br>`chart.pion` | `data` | `categories`, `stacked`, `expand`, `curve`, `height`, `tooltip`, `legend`, `axis`, `format`, `label`, `on_select` | Volume over time, stacked or normalised to 100%. | Precise comparison of series (`LineChart`). |
 | **`PieChart`**<br>`chart.pion` | `values` | `categories`, `tones`, `donut`, `height`, `tooltip`, `legend`, `name`, `format`, `label`, `on_select` | A few shares of a whole, pie or donut. | More than ~5 slices (`BreakdownChart`, `BarChart`). |
 | **`RadarChart`**<br>`chart.pion` | `data` | `categories`, `height`, `legend`, `tooltip`, `format`, `label`, `on_select` | Several axes compared, each named round it (`RadialBarChart` for progress rings). | Time series. |
 | **`TrendLine`**<br>`chart.pion` | `values` | `tone`, `area`, `height`, `label` | A sparkline beside a figure (`FigureLabel`, `NameLabel`). | A chart a person reads values off. |

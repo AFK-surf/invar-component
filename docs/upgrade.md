@@ -594,3 +594,4 @@ A change to a public name adds its row here, in the pull request that makes it.
 | `SkeletonCircle()` `40` across, and the face of a `SkeletonCard` | `32`, an avatar of size `M`; `d=` what it stands for where that is another size |
 | `desktop_tokens::filter_menu_foot_pad` | none: the head and the foot of a `FilterMenu` stand as far in as its rows' marks, `filter_menu_inset` and `filter_menu_row_pad` |
 | a `Breadcrumb` pulled back by `crumb_pad_x` to the line of what is over it | the `Breadcrumb` alone: it starts and ends with its words on the edges of what holds it |
+| A `ChartLegend` put by hand under a `BarChart`, a `LineChart` or an `AreaChart` of more than one series | none: the chart names its series itself, under its plot and on top of its `height`; where something else names them, say `legend=false` |
