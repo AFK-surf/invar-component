@@ -27,6 +27,12 @@ internal_host = re.compile(
 # (including every PR commit under GitHub's refs/pull/N/merge) and index/HEAD strictly require `"lucide"`.
 LEGACY_MOBILE_TIP = "49e020e958bc29ab90542dc712bd0abc6afeb4ca"
 
+# GitHub's squash names each other author of a pull request in a `Co-authored-by` trailer, so a commit an agent signed
+# passes here as a pull request and breaks `main` once merged. Refused before the merge.
+AGENT_DOMAINS = ("@anthropic.com",)
+# On `main` already with such a trailer (#496): its message cannot change.
+LANDED_WITH_TRAILER = {"552e8f7091e76944621d0dfef17b8de74d21f8f3"}
+
 
 _PRIVATE_NON_IP_MARKERS = (
     "/users/", "/home/", "file:" + "//", ".agent" + "/skills/", ".agents" + "/skills/",
@@ -159,17 +165,20 @@ def main():
         head_sha = git("rev-parse", "HEAD").decode().strip()
 
         # Fetch all commit SHAs and messages in a single git log invocation.
-        log_out = git("log", "--format=%H%x1f%B%x1e", revision).decode("utf-8", errors="replace")
+        log_out = git("log", "--format=%H%x1f%ae%x1f%B%x1e", revision).decode("utf-8", errors="replace")
         for rec in log_out.split("\x1e"):
             rec = rec.lstrip("\n")
             if not rec or "\x1f" not in rec:
                 continue
-            sha, message = rec.split("\x1f", 1)
+            sha, author, message = rec.split("\x1f", 2)
             sha = sha.strip()
             if not sha:
                 continue
             commits.append(sha)
-            if private_reference(message) or trailer.search(message):
+            if args.commits and author.strip().lower().endswith(AGENT_DOMAINS):
+                print(f"{sha}: authored by an agent; amend it with your own name (git commit --amend --reset-author)")
+                failed = True
+            if sha not in LANDED_WITH_TRAILER and (private_reference(message) or trailer.search(message)):
                 print(f"{sha}: private reference or disallowed trailer")
                 failed = True
 
