@@ -296,7 +296,7 @@ pub fn MyInbox(parent : view::View) -> view::View {
       keys=fn() { ids.get() },
       scroll=sc,
       top~,
-      foot=fn(v : view::View) -> Double { mobile_tokens::foot_of(v) },
+      foot=fn(v : view::View) -> Double { mobile_tokens::page_foot_of(v) },
       rows=mobile_ui::WindowedRows::Fixed(mobile_tokens::row2_h),
       row=fn(r : view::View, key : () -> String) -> Unit {
         let _ = mobile_ui::SwipeRow(

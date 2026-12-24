@@ -228,7 +228,7 @@ pub fn MySkillPage(parent : view::View) -> view::View {
     let sc = view::Scroll::list()
     let haptics = signals::signal(true)
     let top = fn(col : view::View) -> Double { mobile_ui::nav_bar_room(col, mode=mobile_ui::TitleMode::Large) }
-    let foot = fn(col : view::View) -> Double { mobile_tokens::foot_of(col) + mobile_tokens::sp_24 }
+    let foot = fn(col : view::View) -> Double { mobile_tokens::page_foot_of(col) + mobile_tokens::sp_24 }
     // 1. the one scroll, clear of the bars
     let _ = mobile_ui::ScrollColumn(root, scroll=sc, top~, foot~, children=fn(col : view::View) -> Unit {
       let _ = mobile_ui::NavRow(col, title=fn() { "Appearance" }, value=fn() { "Automatic" }, on_push=fn() { () })
