@@ -91,10 +91,12 @@ One Linux job (`Linux x86_64`, `ci.yml`) runs every static gate and the affected
 first narrow the scope by changed paths. Pion compares the tests in scope with a verified snapshot saved only on
 `main`. A missing or invalid snapshot, a new pin or a new toolchain runs every test in scope. The log reports
 selected and skipped counts separately. `main` runs every static gate and saves compiled objects before the tests. A
-clean pull request run with the whole workspace in scope keeps its snapshot, for a day, under its tree and Pion. When
-`main` gets that very tree from a pull request of this repository, it takes the snapshot and does not run the same tests
-again (`scripts/ci_reach.py --tested`). Any other tree, a fork, a run that is not green or an error there: `main` runs
-the tests, and publishes a new snapshot only after a clean run. Local gates still run every test in scope.
+clean pull request run of this repository keeps its snapshot, for two weeks, under its commit and Pion. `main` looks at
+those of the pull requests merged since its own snapshot, the last ten commits at most (`scripts/ci_reach.py --tested`),
+and runs the tests that passed in none of them by the fingerprint they have now: what two changes reach together, and not
+what a pull request already ran on the same code, though `main` moved on in between. A fork, a run that is not green or
+an error there adds nothing, which leaves `main` more to run and never less. It publishes a new snapshot only after a
+clean run. Local gates still run every test in scope.
 One macOS job (`macOS arm64`, `macos.yml`)
 runs full `--native-only`: the native checks and the Playground's own tests (its app links the system's windows, so Linux
 skips them and says so). It compares the Playground tests against a verified `reach-snap-v1` snapshot saved on `main`
