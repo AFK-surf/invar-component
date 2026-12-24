@@ -5,7 +5,8 @@
 ///| Its links are pressed where their words are drawn, each reaching at least a finger's reach (`44pt`, `48dp`) about
 ///| the words' middle (never laid out bigger for it: the paragraph's lines stay where they are), the nearest link to
 ///| the finger taking a press where two reaches overlap. The link under the finger shows its pressed ground the moment
-///| the finger comes down; let go on it, `on_link` is told where it leads; slid past the slop, it is what scrolls round
+///| the finger comes down; let go on it, `on_link` is told where it leads, and nothing where what it leads to is by then
+///| another than the one pressed; slid past the slop, it is what scrolls round
 ///| it's and nothing is told. The rest of the paragraph takes no finger.
 
 import "mobile_tokens"
@@ -33,9 +34,33 @@ fn a_md_reach(b : (Double, Double, Double, Double), least : Double) -> (Double, 
   (x - gw, y - gh, w + 2.0 * gw, h + 2.0 * gh)
 }
 
+///| How `md_text` sets its words in `style`, a line as tall as at `scale` of the size of words.
+fn a_md_look(style : mobile_tokens::TextStyle, scale : Double, wrap : Bool, tabular : Bool) -> view::WordsLook {
+  view::WordsLook::of(style.size(), weight=style.weight(), line=mobile_tokens::type_told(style.line() * scale, scale), wrap~, tabular=if tabular { Some(true) } else { None })
+}
+
+///| How `md_text`'s pieces are drawn in `ink` where `v` stands (followed).
+fn a_md_set(v : view::View, ink : Ink, code : Bool) -> view::RunsLook {
+  let th = mobile_tokens::theme(v)
+  view::RunsLook::{
+    ..view::runs_plain,
+    link: mobile_tokens::md_link(th),
+    pressed: mobile_tokens::md_link_pressed(th),
+    code_ink: ink_of(th, ink),
+    // (on a grey well, a table's, a step darker: its own grey would not be seen there)
+    code_ground: if code { 0L } else if surface_on(v) == SurfaceKind::Well { surface_fill_on(th, SurfaceKind::Pill, SurfaceKind::Well) } else { mobile_tokens::md_code_ground(th) },
+    code_scale: if code { 1.0 } else { mobile_tokens::md_code_scale },
+  }
+}
+
+///| `runs` as a table's columns are sized by them (`View::tracks`): set as `md_text(tabular=true)` in `style` draws them.
+fn a_md_track(v : view::View, runs : Array[text::Run], style : mobile_tokens::TextStyle) -> view::TrackCell {
+  view::TrackCell::Said(runs, a_md_look(style, 1.0, true, true), signals::untracked(fn() { a_md_set(v, Ink::Primary, false) }))
+}
+
 ///| `v` made a paragraph of `runs` (followed) in `style` and `ink` (`weight`: every piece's weight where a piece says none
 ///| bolder: a heading's `600`), said to a screen reader as `said`; with `on_link`, its links pressed. `code`: in the code
-///| face whole (a code block's words, kept on their lines: never wrapped).
+///| face whole (a code block's words, kept on their lines: never wrapped). `tabular`: its figures one width (a table's).
 pub fn md_text(
   v : view::View,
   runs~ : () -> Array[text::Run],
@@ -43,24 +68,13 @@ pub fn md_text(
   ink~ : Ink = Ink::Primary,
   on_link? : (String) -> Unit,
   code~ : Bool = false,
+  tabular~ : Bool = false,
 ) -> view::View {
-  let w = style.weight()
-  let wrap = !code
-  let look = fn(scale : Double) -> view::WordsLook { view::WordsLook::of(style.size(), weight=w, line=mobile_tokens::type_told(style.line() * scale, scale), wrap~) }
+  let look = fn(scale : Double) -> view::WordsLook { a_md_look(style, scale, !code, tabular) }
   let _ = v.words_runs(view::Live::By(runs), look=look(1.0))
   let _ = v.words_look(view::Live::By(fn() { look(mobile_tokens::type_scale()) }))
   let _ = v.ink(view::Live::By(fn() { ink_of(mobile_tokens::theme(v), ink) }))
-  let _ = v.runs_look(view::Live::By(fn() {
-    let th = mobile_tokens::theme(v)
-    view::RunsLook::{
-      ..view::runs_plain,
-      link: mobile_tokens::md_link(th),
-      pressed: mobile_tokens::md_link_pressed(th),
-      code_ink: ink_of(th, ink),
-      code_ground: if code { 0L } else { mobile_tokens::md_code_ground(th) },
-      code_scale: if code { 1.0 } else { mobile_tokens::md_code_scale },
-    }
-  }))
+  let _ = v.runs_look(view::Live::By(fn() { a_md_set(v, ink, code) }))
   // (a line of code, never wrapped, keeps its height: only words that wrap are a row's to make narrower)
   let _ = v.min_width(view::Live::Is(Some(0.0))).shrink(view::Live::Is(if code { 0.0 } else { 1.0 }))
   match on_link {
@@ -83,6 +97,8 @@ pub fn md_text(
 ///| `v`'s links pressed (see the file's head).
 fn a_md_pressed(v : view::View, runs : () -> Array[text::Run], on_link : (String) -> Unit) -> Unit {
   let held = signals::signal(-1)
+  // (where the link the finger came down on leads: the words may have moved under it by the time it is let go)
+  let pressed : signals::Ref[Option[String]] = signals::ref_new(None)
   let _ = v.runs_pressed(view::Live::By(fn() { held.get() }))
   // (each link's box where its words are drawn as it is laid out now, grown to a finger's reach)
   let reaches = fn(w : Double, h : Double) -> Array[(Int, String, (Double, Double, Double, Double))] {
@@ -127,14 +143,17 @@ fn a_md_pressed(v : view::View, runs : () -> Array[text::Run], on_link : (String
   })
   let _ = v.gesture(ui::touch_slop(), press=fn(d : view::Drag) {
     match at(d.x, d.y) {
-      Some((k, _)) => held.set(k)
-      None => ()
+      Some((k, href)) => {
+        held.set(k)
+        pressed.v = Some(href)
+      }
+      None => pressed.v = None
     }
   }, tap=fn(d : view::Drag) {
     held.set(-1)
     match at(d.x, d.y) {
-      Some((_, href)) => on_link(href)
-      None => ()
+      Some((_, href)) if pressed.v == Some(href) => on_link(href)
+      _ => ()
     }
   }, drag=fn(d : view::Drag) {
     match d.kind {
