@@ -973,32 +973,25 @@ def test_icon_list():
     import icon_catalog as catalog
     head='[Food] lemon\n'
     icons=lambda text: catalog.read(text).icons
-    rows=icons(head+'# fruit\nlemon  2026-02-04  citrus sour\nheart*  2026-02-05\n')
+    rows=icons(head+'# fruit\nlemon  citrus sour\nheart*\n')
     assert catalog.names(rows)==['lemon','heart','heart-filled'] and rows[0].words==('citrus','sour')
-    # The set as it began is not news, and neither is the day before the last.
-    assert catalog.latest(rows)==['heart'] and not catalog.latest(rows[:1])
     for text,why in {
-        'lemon 2026-01-05':'stands in no category',
-        head+'lemon 2026-01-05\nlemon 2026-01-05':'there already',
-        head+'lemon-filled 2026-01-05':'write `lemon*`',
-        head+'lemon 2026-13-05':'there is no day',
-        head+'lemon 2026-02-30':'there is no day',
+        'lemon':'stands in no category',
+        head+'lemon\nlemon':'there already',
+        head+'lemon-filled':'write `lemon*`',
         head+'lemon 2026-01':'is not `name',
-        head+'Lemon 2026-01-05':'is not `name',
-        head+'lemon':'is not `name',
-        head+'lemon 2026-01-05 lemon':'search word',
-        head+'lemon 2026-01-05 sour sour':'search word',
-        head+'lemon 2026-01-05\n'+head:'is there twice',
-        '[Food]\nlemon 2026-01-05':'is not `[Category] icon`',
-        head+'heart 2026-01-05':'none of its icons',
+        head+'Lemon':'is not `name',
+        head+'lemon lemon':'search word',
+        head+'lemon sour sour':'search word',
+        head+'lemon\n'+head:'is there twice',
+        '[Food]\nlemon':'is not `[Category] icon`',
+        head+'heart':'none of its icons',
     }.items():
         try: catalog.read(text)
         except ValueError as e: assert why in str(e), (text,str(e))
         else: raise AssertionError(text)
     # A renamed icon is a lost one, and so is a solid name that is no longer given.
-    assert catalog.gone(icons(head+'lemon 2026-01-05\nheart 2026-02-05'),rows)==['heart-filled']
-    # Another day than the last is said of what is new alone.
-    assert catalog.late(icons(head+'lemon 2026-02-04\npear 2026-02-04\nplum 2026-02-05'),rows)==['pear'] and not catalog.late(rows,[])
+    assert catalog.gone(icons(head+'lemon\nheart'),rows)==['heart-filled']
     now=gen.browsing()
     assert not list(check_icon_ir.listed(now)) and not list(check_icon_ir.listed(now,gen.CATALOG))
     assert 'stale list' in ' '.join(check_icon_ir.listed(now+' '))
@@ -1006,8 +999,7 @@ def test_icon_list():
     for word,room in (('citrus',True),('unquestionably',False)):
         said=' '.join(check_icon_ir.listed(now,catalog=[rows[0]._replace(words=[word]*4)]))
         assert room != (f'{rows[0].name}: its search words take more than two lines' in said), said
-    assert 'lemon: icons came after the day' in ' '.join(check_icon_ir.listed(now,rows[1:],rows))
-    assert 'lemon-pie: a public name' in ' '.join(check_icon_ir.listed(now,icons('[Food] lemon-pie\nlemon-pie 2026-01-05')))
+    assert 'lemon-pie: a public name' in ' '.join(check_icon_ir.listed(now,icons('[Food] lemon-pie\nlemon-pie')))
 
 
 def test_icon_craft():

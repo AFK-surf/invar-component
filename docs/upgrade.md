@@ -589,3 +589,4 @@ A change to a public name adds its row here, in the pull request that makes it.
 | a `match` over `desktop_tokens::IconGesture` with no arm for the rest | new is `Dangle(degrees)`, what is worn on a head and has a weight on its soft tail |
 | `desktop_tokens::IconReed`'s `foot`, `way` and `long` | `strand.foot`, `strand.way` and `strand.long`; how it lies at rest is `IconTrack`'s `strand` |
 | a `match` over `desktop_tokens::IconGesture`, `IconDrive` or `IconEdge` with no arm for the rest | new are `Launch(face, lean)`, what flies on its fire and rolls about its own length, `Wield(drive, lean, hilt)`, what a hand rolls so, the drive `Flick`, a wrist that does it once, and `IconEdge::Past(far)`, round a body that bulges everywhere |
+| `invar_icons::invar_new()` | gone, with the days in the list of the set: an icon is found in its category (`invar_group_of`) and by its words (`invar_words`) |

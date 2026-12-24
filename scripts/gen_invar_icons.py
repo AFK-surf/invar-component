@@ -514,9 +514,7 @@ def browsing():
         '///| The category of each of `invar_names`, as its place in `invar_groups`.',
         'pub fn invar_group_of() -> Array[Int] {',table([groups.index(row[n].group) for n in names()]),'}',
         '///| What else each of `invar_names` may be looked for by, the words apart by a space.',
-        'pub fn invar_words() -> Array[String] {',table([' '.join(row[n].words) for n in names()]),'}',
-        '///| What came on the last day that brought new icons. Nothing while the set is as it began.',
-        'pub fn invar_new() -> Array[String] {',table(icon_catalog.latest(CATALOG)),'}'])+'\n'
+        'pub fn invar_words() -> Array[String] {',table([' '.join(row[n].words) for n in names()]),'}'])+'\n'
 
 
 FILES = {ROOT/'packages/invar_icons/src'/name: make
@@ -527,4 +525,4 @@ if __name__=='__main__':
         icon_tones.keep(masters())
     for path,make in FILES.items():
         path.write_text(make())
-    print(f"{len(CATALOG)} icons and {len(PAIRS)} solid names, {len(icon_catalog.latest(CATALOG))} of them new")
+    print(f"{len(CATALOG)} icons and {len(PAIRS)} solid names")
