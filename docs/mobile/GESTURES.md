@@ -136,6 +136,7 @@ a pager's `decel_fast` (0.99). Past a speed, a flick commits whatever the distan
 | Down a photograph at `1×`, closed (past 18% of the screen or flicked; else back with its speed) | `ImageViewer` |
 | A docking window by its head (docked or open) or its body from its top (the empty room under a short one too), one to one, rubber-banded past the window and the docked head; let go, docked or opened (where it would land or where flicked) | `DockWindow` |
 | Down a list past its top, a refresh (let go past `refresh_pull`; held open while it runs) | `PullToRefresh` |
+| Across a table or a code block wider than its room, which goes across alone (down stays the page's; at its start, back from the screen's edge is the stack's) | `MarkdownView` |
 
 ## The keyboard and a screen reader
 
