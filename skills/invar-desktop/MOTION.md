@@ -349,7 +349,9 @@ at rest it goes at once wherever its own choice does. Words are lit by as much a
 A floating card going from one step to the next (`MorphTray`, `QuestionCard`): the next is laid out at once and fades
 in from the first frame on a ground of the card's own colour (`step_in_ms` 160), the one it leaves fades out at the
 same time, quicker (`step_out_ms` 100). At every frame what the two show together is more than half seen. Waiting for
-the old step to be gone before the new comes is a gate failure (`STEP_FADE_GAP`).
+the old step to be gone before the new comes is a gate failure (`STEP_FADE_GAP`). Where the card stands in a page
+(`QuestionCard`, `OptionFormCard`, `InspectorCard`), what stands over it and under it goes with its top and its foot,
+from the same moment on the same spring as its height.
 
 ### 8.4 Everything else the library already carries
 
