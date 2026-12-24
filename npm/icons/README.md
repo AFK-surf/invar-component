@@ -1,6 +1,6 @@
 # @invar-ui/icons
 
-2,404 [Invar icons](https://afk-surf.github.io/invar-ui/#/icons) as tree-shakable ESM with TypeScript declarations.
+2,405 [Invar icons](https://afk-surf.github.io/invar-ui/#/icons) as tree-shakable ESM with TypeScript declarations.
 The package draws each icon synchronously at the requested size. React and Vue are optional peers.
 
 ```sh
@@ -185,7 +185,7 @@ These four icons remain upright even when the selected style leans.
 
 ## The page of the set
 
-`npm run site` builds the page that shows the set into `site/dist`, to be served from anywhere, a folder on disk
+`npm run site` builds the [page that shows the set](https://afk-surf.github.io/invar-ui/icons/) into `site/dist`, to be served from anywhere, a folder on disk
 included. `index.html` is the first screen, whole in itself; the script, the drawings (`set.js`) and the engine
 (`acts.js`) come after it, each as it is wanted. Each part of the page is one file in `site/parts`, drawn at build and
 brought to life as it comes near; `site/ui.js` holds its controls, after those of `desktop_ui`. Still icons are drawn by
