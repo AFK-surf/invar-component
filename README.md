@@ -11,7 +11,8 @@ Desktop and mobile components for [Invar](https://github.com/AFK-surf/invar), wr
   product looks. Platform only changes hit size (44pt / 48dp), back behaviour and haptics.
 
 Desktop and Mobile live in the same workspace pinned to a single Invar revision, while remaining strictly isolated from
-each other (`scripts/check_cross_paradigm.py`, zero waivers). Only `packages/playground` depends on both.
+each other (`scripts/check_cross_paradigm.py`, zero waivers). Only `packages/playground` depends on both,
+and `packages/playground_window`, its native entry, through it.
 
 ## Packages
 
@@ -50,6 +51,7 @@ each other (`scripts/check_cross_paradigm.py`, zero waivers). Only `packages/pla
 | Package | What it holds |
 |---|---|
 | `packages/playground` | Interactive web and desktop showcase of both Desktop and Mobile components, Product Styles, and Preset Builder ([packages/playground/README.md](packages/playground/README.md)) |
+| `packages/playground_window` | The Playground's native entry: its window on macOS and its pictures drawn offscreen |
 
 Every component follows the Pion-JSX protocol: first argument `parent : view::View`, returns `view::View`. Rules for
 changing the library: [AGENTS.md](AGENTS.md) ([Desktop rules](packages/desktop_ui/AGENTS.md),

@@ -37,6 +37,14 @@ bash packages/playground/tool.sh check | checkw | test [filter] | fmt | fmtcheck
 bash packages/playground/verify.sh [out_dir]   # macOS arm64: every gate below, the site left in <out_dir>/site
 ```
 
+The native window, its pictures and its measurements are `packages/playground_window`, an entry with nothing of its own to show:
+
+```sh
+pionc run packages/playground_window                                        # the window
+PG_SHOTS=<dir> PG_ONLY=icons_light pionc run packages/playground_window      # its pictures (src/shots.pion), or those so named
+PG_BENCH=1 pionc run packages/playground_window                             # what it costs (src/bench.pion)
+```
+
 `verify.sh` runs the format check, native and `wasm32` checks, every test of the playground's own (CI's macOS job runs
 these too, on `main` and on a pull request that changes the playground), `storage_test.cjs`, `test_deploy.cjs`,
 `test_deploy_webgpu.py`, the WebGPU build (`web.sh`), a release by `deploy.py`, then real Chrome on WebGPU against it:
