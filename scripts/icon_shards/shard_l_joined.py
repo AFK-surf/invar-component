@@ -66,9 +66,10 @@ def kitchen(add):
     knobs = [disc(12, 6.5, .75), disc(12, 9.5, .75)]
     add('microwave', 'tray', *shell(0, oven), door, *plates(1, *knobs), solid=(*plates(0, cut(oven, box(3.25, 5, 8.75, 11, .75), *knobs)), *plates(1)))
     # A box seen on its corner: two faces, and the two flaps behind as one line that turns in at the far corner of the rim.
+    # The rim ends a hair inside the walls: run into their ends, it made a point with them that looked out as soon as the flaps moved.
     rim_, foot = [(1.75, 6.75), (8, 9.5), (14.25, 6.75)], [(14.25, 11.5), (8, 14.25), (1.75, 11.5)]
     flaps = bend([rim_[0], (4.75, 2.5), (8, 4), (11.25, 2.5), rim_[2]], [0, .75, .25, .75, 0], 1)
-    add('box-open', 'square', bend([rim_[2], *foot, rim_[0]], [0, 1, .75, 1, 0]), bend(rim_, .25), bend([rim_[1], foot[1]], []), flaps, pivots=[(8, 8), (8, 6.75)],
+    add('box-open', 'square', bend([rim_[2], *foot, rim_[0]], [0, 1, .75, 1, 0]), bend([(1.8, 6.772), rim_[1], (14.2, 6.772)], .25), bend([rim_[1], foot[1]], []), flaps, pivots=[(8, 8), (8, 6.75)],
         solid=(*plates(0, *engraved(grow(poly(rim_+foot, [0, 0, 0, 1, 0, 1]), PEN/2), pen((8, 5), (8, 18)))), flaps))
 
 
