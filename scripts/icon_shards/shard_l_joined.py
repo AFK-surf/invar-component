@@ -47,7 +47,7 @@ def food(add):
     add('noodles', 'square', *shell(0, bowl_), *noodle, pivots=[(8, 15), (8, 8.25)], solid=(*plates(0, bowl_), *noodle))
     crust, cone = ('U', 0, 0, circle_arc(8, 17.25, 13.5, -118, -62)), bend([(2.5, 5.25), (8, 14.25), (13.5, 5.25)], [0, .5, 0])
     # The filled slice begins below its crust, and what lies on it lies half a unit lower with it.
-    bits, holes = [[disc(6.5, y, 1), disc(8.75, y+1.75, .75)] for y in (7, 7.5)]
+    bits, holes = [[disc(6.625, y, 1), disc(8.5, y+2, .75)] for y in (6.75, 7.25)]
     wedge = ease(common(poly([(1.5, 3), (8, 15), (14.5, 3)], [0, 1, 0]), disc(8, 17.25, 12)), .5)
     add('pizza', 'square', crust, cone, *plates(1, *bits), solid=(crust, *plates(0, cut(wedge, *holes)), *plates(1)))
 

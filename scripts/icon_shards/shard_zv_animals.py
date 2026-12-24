@@ -121,7 +121,7 @@ def draw_wood_and_night(add):
     # The ears are whole rings that touch the wall of the face with no more than their own: as open lines that end on it, the round of their ends
     # looked into the white.
     # The head runs to a point: under a round one the two ears were a cartoon's.
-    tip, eyes = (8, 14, 1.25), [disc(x, 9, .75) for x in (6.25, 9.75)]
+    tip, eyes = (8, 14, 1.25), [disc(x, 9, .75) for x in (6.5, 9.5)]
     face, ears = round_((8, 9, 4.75), tip), [(x, 4, 3) for x in (3.75, 12.25)]
     add('mouse-animal', 'square', *shell(0, face), *steady(0, disc(8, 13.75, 1.5)), *[ring_(*e) for e in ears], *plates(1, *eyes), pivots=[(8, 8), (8, 9)],
         solid=(*plates(0, cut(face, *eyes, disc(8, 12.75, .75)), *[p for e in ears for p in behind(disc(*e), face)]), *plates(1)))

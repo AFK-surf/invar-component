@@ -6,7 +6,7 @@ from icon_bodies import Body, FRAME, LAPTOP, LEAF, PHONE, RAISED, before, carved
 from icon_cut import (
     AIR, HALO, apart, bar, box, common, cut, disc, ease, fold, grow, mirror, oval, pen, plates, poly, rails, ribbon, shell, shift, solid, trim, turn)
 from icon_geom import arrowhead, belt, circle_arc, clockwise_shell, fillet_chain, gear_from_circles, line, polar, stadium
-from icon_parts import CORNER_MARKS, bead, bend, cloud, curve, steady, yielding
+from icon_parts import CORNER_MARKS, bead, bend, cloud, curve, spark, steady, yielding
 from icon_shards.shard_o_dates_talk import letter
 from icon_shards.shard_q_struck_marked import WINDOW, near_hill
 from icon_shards.shard_zd_folders_editing import eraser, lead
@@ -205,9 +205,10 @@ def draw_works_with_a_model(add):
 
     # ------------------------------------------------------------ in it
     # What stands over a cloud is weather, what stands in it is what the service does. The crown and the right lobe are a quarter larger than
-    # those of `cloud`, or the points of the sparkle would run into the clefts.
-    puff, at = cloud((4.5, 10, 3.5), (8.75, 7, 4.75), (11.75, 10.25, 3.25)), (8.5, 8.25)
-    add('cloud-sparkle', 'tray', *shell(0, puff), *plates(1, sparkle(*at)), pivots=[(8, 8), at])
+    # those of `cloud`, or the points of the sparkle would run into the clefts. The sparkle is a tenth smaller than where it stands free: so there is a
+    # unit of white before each of its points.
+    puff, at = cloud((4.5, 10, 3.5), (8.75, 7, 4.75), (11.75, 10.25, 3.25)), (8.5, 8.125)
+    add('cloud-sparkle', 'tray', *shell(0, puff), *plates(1, spark(*at, 2.25)), pivots=[(8, 8), at])
     LAPTOP.holds(add, 'laptop-sparkle', *plates(1, sparkle(*LAPTOP.middle)))
     # `cpu`, its frame half a unit wider on every side, so that the sparkle has a unit of air where the core was. Its pins are
     # a set of equal things, so it is listed beside `cpu` in MANY.

@@ -1,4 +1,5 @@
 """Bags, carts and shops, and the way of a parcel."""
+from functools import partial
 from math import dist
 
 from icon_bodies import Body, CORNER, LID, PARCEL, TYRE, arrow, basket, carved, cross, hours, little_heart, loupe, minus, padlock, parcel, plus, tick
@@ -14,9 +15,9 @@ BAG = Body('square', tuple(rail(poly([(2.25, 4.25), (13.75, 4.25), (14.5, 15), (
            rest=(STRAP, pen((5.25, 5), (5.25, 6.25)), pen((10.75, 5), (10.75, 6.25))), pivot=(8, 1.75))
 
 
-def bag_with(add, name, *mark):
+def bag_with(add, name, *mark, turn=BAG.middle):
     """The solid has no holes for the two ends of the strap: over a mark they were eyes."""
-    BAG.holds(add, 'shopping-bag-'+name, *mark, solid=(BAG.wall(), STRAP, *carved(mark)))
+    BAG.holds(add, 'shopping-bag-'+name, *mark, turn=turn, solid=(BAG.wall(), STRAP, *carved(mark)))
 
 
 # The basket of `basket`, its rim as high as that of `shopping-bag`. So a mark of full size has a unit of white over it
@@ -118,8 +119,7 @@ def rides(add):
     load, frame, filled = lorry(poly([(1, 2.5), *cabin, (1, 12.5)], [1.5, .75, .25, .75, 1, 1, 1]), *stand(4.75))
     add('truck', 'square', *rails(0, [load]), *frame, pivots=[(8, 8)], solid=plates(0, *filled))
     # An eighth smaller than elsewhere, or it has half a unit to the walls under a bold pen.
-    small = [(kind, part, side, [(6.125+.875*u, 6.25+.875*v) for u, v in run]) for kind, part, side, run in tick(0, 0)]
-    laden(add, 'truck-check', small, low=carved(tick(5.75, 5.25)))
+    laden(add, 'truck-check', tick(6.125, 6.25, .875), low=carved(tick(5.75, 5.25)))
     x, y = 3.5, 5.25
     laden(add, 'truck-return', arrow(6.125, 6.25, 180, 2.25, 2.25),
           join(bent(*arrowhead((x, y), 180, 2.25)), bar((x+.25, y), (x+5.25, y), PEN)))
@@ -156,9 +156,11 @@ def yard(add):
 
 
 def draw_shopping(add):
+    # Each stands in the middle of the white it is seen in. The upright of a plus goes up between the two ends of the strap, a cross stays under them.
+    # The long arm of the tick would run into the right one, so it lies a quarter to the left and is an eighth smaller than elsewhere.
+    for name, mark, at in (('plus', plus, (8, 9.75)), ('minus', minus, (8, 9.75)), ('check', partial(tick, k=.875), (7.75, 10)), ('x', cross, (8, 10.125))):
+        bag_with(add, name, *mark(*at), turn=at)
     for name, mark in (('plus', plus), ('minus', minus), ('check', tick), ('x', cross)):
-        # The tick lies a quarter to the left, or its long arm runs into the strap.
-        bag_with(add, name, *mark(7.75 if mark is tick else 8, 10))
         cart(add, 'shopping-cart-'+name, mark)
     bag_with(add, 'heart', *plates(1, little_heart(8, 9, 1.5, 6.75)))
 

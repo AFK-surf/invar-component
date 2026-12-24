@@ -26,10 +26,11 @@ def fruit(add):
     berry, leaf = ('C', 0, 0, [(6, 10), (5, 0)]), plates(0, ease(almond(6.75, 2.5, 2.75, 3.25, 15), .5))
     crown = [('G', 0, (0, 0), [at(a), (6.25, 9.75), at(a+144)]) for a in (-70, 2)]+[('G', 0, (0, 0), [(6.25, 9.75), at(218)])]
     add('blueberry', 'square', berry, *crown, *rails(0, yielding(back, front)), *leaf, solid=(berry, *crown, *plates(0, *behind(back, front)), *leaf))
-    # Broken open, with the seeds in a row under the skin. Three seeds in a whole one were the holes of `bowling`.
+    # Broken open, with the seeds in a row under the skin. Three seeds in a whole one were the holes of `bowling`. They do not grow with the pen, or
+    # they would touch the skin beside a heavy one.
     ball, hub, at = disc(8, 9, 6), (8+6.1*sqrt(.5), 9+6.1*sqrt(.5)), lambda u, v: (8+(u-v)*sqrt(.5), 9+(u+v)*sqrt(.5))
     crown = lambda foot, k: poly([(10, foot), (6, foot), (4.75, .5), (6.9, 1.75), (8, .25), (9.1, 1.75), (11.25, .5)], [k, k, .5, .25, .5, .25, .5])
-    seeds = [bead(*at(*p)) for p in ((1.65, -2.3), (2.1, 0), (1.65, 2.3))]
+    seeds = [('O', 0, 0, [at(*p), (.75, 0)]*2) for p in ((1.75, -2.25), (2.3, 0), (1.75, 2.25))]
     add('pomegranate', 'upright', ('C', 0, 0, [(8, 9), (6, 0)]), *plates(0, crown(3.9, .25)), curve(0, circle_arc(*hub, 7.25, 183, 267)), *seeds,
         solid=(*plates(0, cut(ease(join(ball, crown(4.5, 0)), .5), ease(common(disc(8, 9, 4.5), disc(*hub, 6.5)), .5))), *seeds))
     # The hole of its stone, at the end away from the twig, and a leaf as slender as an olive's: with a broad one it was `cherry`.

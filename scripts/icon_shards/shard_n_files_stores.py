@@ -97,8 +97,9 @@ def stores(add):
     SKY.holds(add, 'cloud-alert', ('I', 1, HEAVIEST, [(x, 5.75), (x, 7.375)]*2+[(x, 6.125), (x, 6.75)]),
               ('O', 1, 0, [(x, 10), (1, 0), (x, 9.625), (1.25, 0)]))
     # The arrows are in the whole cloud, in the line as in the solid. With a mouth in its base, for a shaft to go through, it was a tree.
-    for name, way in (('cloud-upload', -90), ('cloud-download', 90)):
-        SKY.holds(add, name, *arrow(8.5, 8.25, way, 2, 2.25))
+    # The one that points down stands an eighth lower: its arms rise into the creases, and there they have as much white as its tip has over the base.
+    for name, way, y in (('cloud-upload', -90, 8.25), ('cloud-download', 90, 8.375)):
+        SKY.holds(add, name, *arrow(8.5, y, way, 2, 2.25))
     # The arrow of `status-updating` before the corner of a cloud that is a little higher than `cloud`. In a whole cloud, or round one,
     # there is no room for a head, and a cloud whose own line turned back said return. The lobe behind the arrow stays out of its sight.
     at, r = (10.5, 10.75), 3.75

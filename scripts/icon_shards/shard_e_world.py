@@ -91,7 +91,8 @@ def commerce(add):
     top = circle_arc(8, 6.5, 1.5, -20, -270)
     low = circle_arc(8, 9.5, 1.5, -90, 160)
     low[0] = top[-1]
-    dollar = [('Q', 1, 0, chain(top, low)), ('G', 1, 0, [(8, 4), (8, 5)]), ('G', 1, 0, [(8, 11), (8, 12)])]
+    # Its two strokes stop a unit before the rim: under a bold pen they ran into it.
+    dollar = [('Q', 1, 0, chain(top, low)), ('G', 1, 0, [(8, 4.25), (8, 5)]), ('G', 1, 0, [(8, 11), (8, 11.75)])]
     add('coin', 'disc', ('C', 0, 0, [(8, 8), (7, 0)]), *dollar, pivots=[(8, 8)] * 2)
     add('percent', 'square', ('E', 0, 0, [(4.25, 4.25), (3, 3), (0, TAU)]), ('L', 0, 0, [(13, 3), (3, 13)]),
         ('E', 1, 0, [(11.75, 11.75), (3, 3), (0, TAU)]))

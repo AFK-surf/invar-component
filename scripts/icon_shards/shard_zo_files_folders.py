@@ -114,8 +114,9 @@ def in_the_white(add):
     DIRECTORY.holds(add, 'folder-alert', *low_bang(x, 9), turn=(x, 9))
     # The arrow of `folder-up`, turned about where it stands. A quarter higher, in the middle of the others, it is a plus at 12 px.
     DIRECTORY.holds(add, 'folder-down', *arrow(x, 9, 90, 2, 2.25))
-    # The brackets of `file-code`, further apart: here is the room for it, and at 12 px the two are not an eye.
-    DIRECTORY.holds(add, 'folder-code', *[pen((x+s*1.75, y-2), (x+s*3.5, y), (x+s*1.75, y+2), part=1) for s in (-1, 1)])
+    # The brackets of `file-code`, further apart: here is the room for it, and at 12 px the two are not an eye. They stand a quarter lower
+    # than the middle of the others, as the arrow does: under the slope of the tab, so that the white over them is the white under them.
+    DIRECTORY.holds(add, 'folder-code', *[pen((x+s*1.75, 7.25), (x+s*3.25, 9), (x+s*1.75, 10.75), part=1) for s in (-1, 1)])
     DIRECTORY.holds(add, 'folder-video', *plates(1, play_mark(x-1.75, y)))
     DIRECTORY.holds(add, 'folder-heart', *plates(1, little_heart(x, 7.875, 1.5, 6.75)))
     # One hill and a sun, as in `file-image`. A lower hill shut to a speck of white under the bold pen.

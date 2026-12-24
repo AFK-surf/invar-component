@@ -54,7 +54,7 @@ def coins(add):
     x, r, stem = 8.75, 1.5, 5.75
     back = bend([(x, 8-2*r), (stem, 8-2*r), (stem, 8+2*r), (x, 8+2*r)], [0, .5, .5, 0])[3]
     sign = chain(line((7.5, 8), (x, 8)), circle_arc(x, 8-r, r, 90, -90), back, circle_arc(x, 8+r, r, 90, -90), line((x, 8), (stem, 8)))
-    stubs = [('G', 1, 0, [(6.75, y), (6.75, z), (9.25, z), (9.25, y)]) for y, z in ((4.25, 5), (11.75, 11))]
+    stubs = [('G', 1, 0, [(6.875, y), (6.875, z), (9.125, z), (9.125, y)]) for y, z in ((4.375, 5), (11.625, 11))]
     add('coin-bitcoin', 'disc', rim, ('Q', 1, 0, sign), *stubs, pivots=[(8, 8)]*2)
     # `arrow-left-right`, and each arrow sets out from a coin of its own. Bent from one coin to the other, the arrows were hooks at 12 px.
     way = ('L', [(9, 4.25), (13.35, 4.25)]), ('L', arrowhead((14.25, 4.25), 0, 2.5))

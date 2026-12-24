@@ -173,8 +173,9 @@ def cross(x, y, h=1.75, part=1):
     return [('S', part, 0, [(x-h, y-h), (x+h, y+h)]), ('S', part, 0, [(x-h, y+h), (x+h, y-h)])]
 
 
-def tick(x, y, part=1):
-    return [('S', part, 0, [(x-2.375, y+.125), (x-.5, y+1.875), (x+2.375, y-1.625)])]
+def tick(x, y, k=1, part=1):
+    """`k` is its share of the full size, for a white that has no room for the whole of it."""
+    return [('S', part, 0, [(x+k*a, y+k*b) for a, b in ((-2.375, .125), (-.5, 1.875), (2.375, -1.625))])]
 
 
 def arrow(x, y, way, half=2.5, reach=2.5, part=1):

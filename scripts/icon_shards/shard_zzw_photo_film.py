@@ -63,9 +63,9 @@ def set_gear(add):
 
 def cameras(add):
     # What stands on the foot of a mount: a wide head with a bolt, and a small camera with a large lens beside its lamp. In the solid the foot is
-    # a plate of its own.
+    # a plate of its own. The bolt has a unit of white over it and under it.
     foot = lambda y, w: box(8-w, y, 8+w, 15, [.25, .25, 1, 1])
-    head, bolt = ('B', 0, 10, [(1, 1), (15, 1), (15, 12), (1, 12)]), carved(lightning(8, 6.5, .75), True)
+    head, bolt = ('B', 0, 10, [(1, 1), (15, 1), (15, 12), (1, 12)]), carved(lightning(8, 6.5, .65), True)
     add('camera-flash', 'square', head, *bolt, *steady(0, foot(11.25, 2.75)), pivots=[(8, 8), (8, 6.5)], solid=(head, *bolt, *plates(0, foot(13, 2.75))))
     body, eye, lamp = ('B', 0, 10, [(1.5, 1), (14.5, 1), (14.5, 12), (1.5, 12)]), (9, 6.5), bead(4.75, 4.25)
     add('action-camera', 'square', body, ('C', 1, 0, [eye, (3, 0)]), lamp, *steady(0, foot(11.25, 2.5)), pivots=[(8, 8), eye],

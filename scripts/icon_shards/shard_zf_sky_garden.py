@@ -96,7 +96,7 @@ def globes(add):
     earth(add, 'earth-africa', ease(join(round_((5.75, 8, 2), (9.25, 7.75, 1.75)), round_((8.75, 8, 1.75), (8.75, 11.5, 1))), 1),
           ease(join(disc(8, .5, 3.75), disc(12.25, 2.25, 3.5)), 1.5))
     earth(add, 'earth-asia', ease(join(disc(3.5, 2, 4), disc(9.75, 1.5, 4.5), round_((5, 3.75, 2), (5.5, 7.5, .75))), 1),
-          round_((8.75, 10.75, 1.5), (10.25, 10.25, 1.5)))
+          round_((8.625, 10.75, 1.5), (10, 10.25, 1.5)))
     # The half ring that holds the ball is what it is known by. An equator on the ball made a ban of it.
     ball = disc(7.5, 5.5, 4.25)
     hold = curve(0, circle_arc(7.5, 5.5, 6.25, -35, 145)), pen((7.5, 11.75), (7.5, 14.25)), pen((4.5, 14.25), (10.5, 14.25))
@@ -184,7 +184,7 @@ def draw_weather(add):
 
     # As wide as the sign needs and no more: its dots stand clear of the stroke and of the wall at every pen, and the drop keeps its slope.
     tear, eye = drop(8, 9.25, 5.75, 1), (8, 9.25)
-    share = bar(polar(*eye, 3, -57), polar(*eye, 3, 123)), disc(*polar(*eye, 2.5, 215), 1), disc(*polar(*eye, 2.5, 35), 1)
+    share = bar(polar(*eye, 2.75, -57), polar(*eye, 2.75, 123)), disc(*polar(*eye, 2.375, 215), .75), disc(*polar(*eye, 2.375, 35), .75)
     add('humidity', 'upright', *shell(0, tear), *plates(1, *share), pivots=[(8, 8), eye], solid=(*plates(0, cut(tear, *share)), *plates(1)))
 
     # One arm lies along the strike, and struck it was a star with a bent arm. So the flake stays whole, a little smaller, and carries the cross,
