@@ -113,8 +113,22 @@ def pull_heads(repo, commit, ask):
             yield pull["head"]["sha"]
 
 
+# The step of both workflows that keeps a clean run's snapshot, by the name its record has.
+KEEPS = "Keep the snapshot of this run for main"
+
+
+def kept_one(repo, run, attempt, ask):
+    """Whether that attempt of the run kept its snapshot, which it does only once every test in it has passed."""
+    jobs = json.loads(ask("api", f"repos/{repo}/actions/runs/{run}/attempts/{attempt}/jobs"))["jobs"]
+    return any(step["name"] == KEEPS and step["conclusion"] == "success" for job in jobs for step in job["steps"])
+
+
 def snapshot_of(root, repo, name, head, workflow, ask):
-    """The snapshot that a green run of `workflow` on `head`, of this repository's own pull request, kept as `name`, or None."""
+    """The snapshot that a green run of `workflow` on `head`, of this repository's own pull request, kept as `name`, or None.
+
+    Of a run started again each attempt must have kept one, the last too: that one is green as well where a test passed only
+    when run once more by itself, and the snapshot found may be an earlier attempt's.
+    """
     for artifact in json.loads(ask("api", f"repos/{repo}/actions/artifacts?name={name}&per_page=10"))["artifacts"]:
         origin = artifact["workflow_run"]
         # A fork's run keeps its artifacts here too.
@@ -122,9 +136,10 @@ def snapshot_of(root, repo, name, head, workflow, ask):
                 or origin["head_repository_id"] != origin["repository_id"]):
             continue
         run = json.loads(ask("api", f"repos/{repo}/actions/runs/{origin['id']}"))
-        # Run again, it is green by its last attempt, and the snapshot may be an earlier one's.
-        if (run["event"], run["status"], run["conclusion"], run["path"], run["run_attempt"]) != (
-                "pull_request", "completed", "success", workflow, 1):
+        if (run["event"], run["status"], run["conclusion"], run["path"]) != ("pull_request", "completed", "success", workflow):
+            continue
+        attempts = run["run_attempt"]
+        if attempts != 1 and not all(kept_one(repo, origin["id"], attempt, ask) for attempt in range(1, attempts + 1)):
             continue
         with tempfile.TemporaryDirectory(dir=root) as into:
             ask("run", "download", str(origin["id"]), "--repo", repo, "--name", name, "--dir", into)

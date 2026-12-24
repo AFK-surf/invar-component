@@ -80,6 +80,7 @@ grep -q '^exit=0$' "$out/fmt.log"
 step "check (native)"
 bash $D/tool.sh check 2>&1 | tee "$out/check.log" | tail -3
 grep -q '^exit=0$' "$out/check.log"
+$PIONC check --json packages/playground_window > "$out/check_window.json" || { python3 $D/report.py "$out/check_window.json"; exit 1; }
 step "check (wasm32)"
 bash $D/tool.sh checkw 2>&1 | tee "$out/checkw.log" | tail -3
 grep -q '^exit=0$' "$out/checkw.log"
