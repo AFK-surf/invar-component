@@ -1,4 +1,4 @@
-"""Validate Pion's workspace and Playground test selection and the snapshot saved by main."""
+"""Validate Pion's workspace and Playground test selection, the snapshot main saves and what main takes from a pull request."""
 import hashlib
 import json
 import os
@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 
 def digest(path):
@@ -65,47 +66,107 @@ def publish(root, result):
         print(f"reach={sha}", file=out)
 
 
-def gh(*args):
-    return subprocess.run(["gh", *args], check=True, capture_output=True, text=True, timeout=8).stdout
+def passed_as_now(now, snaps):
+    """Of the tests as they stand (`now`, a snapshot no run verified), those one of `snaps` saw pass by that very
+    fingerprint: what main need not run again. A package is of one environment, so of the one most of them passed in;
+    Pion runs all of it where that is not this run's."""
+    packages = []
+    for package in now["packages"]:
+        want = {t["name"]: t["fp"] for t in package["tests"]}
+        passed = {}
+        for snap in snaps:
+            for theirs in snap["packages"]:
+                if theirs["stable_id"] == package["stable_id"]:
+                    passed.setdefault(theirs["env_fp"], {}).update(
+                        (t["name"], t["fp"]) for t in theirs["tests"] if want.get(t["name"]) == t["fp"])
+        env, tests = max(passed.items(), key=lambda of: len(of[1]), default=("", {}))
+        if tests:
+            packages.append(dict(package, env_fp=env, tests=[dict(name=n, fp=fp) for n, fp in tests.items()]))
+    return dict(now, verified=True, packages=packages)
 
 
-def tested(root, repo, name, ask=gh):
-    """Take the snapshot of a pull request of this repository whose green run tested this very tree with this Pion.
+def asker(seconds):
+    """`gh` with so many seconds for all it is asked: main's job has its tests to run after it."""
+    end = time.monotonic() + seconds
 
-    None of it is trusted halfway: whatever is missing or unlike what it should be leaves main to run the tests.
-    """
-    try:
-        found = json.loads(ask("api", f"repos/{repo}/actions/artifacts?name={name}&per_page=10"))["artifacts"]
-        for artifact in found:
-            origin = artifact["workflow_run"]
-            # A fork's run keeps its artifacts here too.
-            if (artifact["name"] != name or artifact["expired"]
-                    or origin["head_repository_id"] != origin["repository_id"]):
-                continue
-            run = json.loads(ask("api", f"repos/{repo}/actions/runs/{origin['id']}"))
-            if (run["event"], run["status"], run["conclusion"], run["path"]) != (
-                    "pull_request", "completed", "success", ".github/workflows/ci.yml"):
-                continue
-            with tempfile.TemporaryDirectory(dir=root) as into:
-                ask("run", "download", str(origin["id"]), "--repo", repo, "--name", name, "--dir", into)
-                sha = digest(Path(into) / "pion-reach.json")
-                if not sha:
-                    continue
-                (Path(into) / "pion-reach.json").replace(root / "pion-reach.json")
-            print(f"[gates] this tree passed every test in run {origin['id']}: its snapshot is taken")
-            return sha
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
-        print(f"[gates] could not ask for a tested tree: {type(error).__name__}")
-        return None
-    print("[gates] no pull request tested this tree: running the tests")
+    def ask(*args):
+        left = max(end - time.monotonic(), 0.01)
+        return subprocess.run(["gh", *args], check=True, capture_output=True, text=True, timeout=min(left, 8)).stdout
+    return ask
+
+
+def merged_since(sha, root="."):
+    """What main got since `sha`, a merge as one commit, newest first, ten at most; its last alone with no `sha`."""
+    span = ["-n", "10", f"{sha}..HEAD"] if sha else ["-n", "1", "HEAD"]
+    return subprocess.run(["git", "rev-list", "--first-parent", *span], cwd=root, check=True, capture_output=True,
+                          text=True, timeout=8).stdout.split()
+
+
+def pull_heads(repo, commit, ask):
+    """The last commit of the pull request, a branch of this repository, that `commit` merged into main."""
+    for pull in json.loads(ask("api", f"repos/{repo}/commits/{commit}/pulls")):
+        source = pull["head"]["repo"]
+        if (pull["merged_at"] and pull["merge_commit_sha"] == commit and pull["base"]["ref"] == "main"
+                and source and source["id"] == pull["base"]["repo"]["id"]):
+            yield pull["head"]["sha"]
+
+
+def snapshot_of(root, repo, name, ask):
+    """The snapshot that a green run of this repository's own pull request kept as `name`, or None."""
+    for artifact in json.loads(ask("api", f"repos/{repo}/actions/artifacts?name={name}&per_page=10"))["artifacts"]:
+        origin = artifact["workflow_run"]
+        # A fork's run keeps its artifacts here too.
+        if (artifact["name"] != name or artifact["expired"]
+                or origin["head_repository_id"] != origin["repository_id"]):
+            continue
+        run = json.loads(ask("api", f"repos/{repo}/actions/runs/{origin['id']}"))
+        if (run["event"], run["status"], run["conclusion"], run["path"]) != (
+                "pull_request", "completed", "success", ".github/workflows/ci.yml"):
+            continue
+        with tempfile.TemporaryDirectory(dir=root) as into:
+            ask("run", "download", str(origin["id"]), "--repo", repo, "--name", name, "--dir", into)
+            path = Path(into) / "pion-reach.json"
+            if digest(path):
+                print(f"[gates] a pull request's run {origin['id']} is looked at beside main's own")
+                return json.loads(path.read_text())
     return None
 
 
+def tested(root, repo, prefix, key, name, ask, since=merged_since):
+    """Make main's baseline of what passed as it is now, in its own snapshot or in a run of a pull request merged since,
+    and answer the baseline's key; None where no pull request adds to main's own, which then stands as it was.
+
+    None of it is trusted halfway: what is missing or unlike what it should be only leaves main more tests to run.
+    """
+    path = baseline(root, prefix, key)
+    snaps = [json.loads(path.read_text())] if path else []
+    made = None
+    try:
+        now = json.loads((root / "pion-reach-now.json").read_text())
+        commits = since(key[len(prefix):][:40] if path else "")
+        for commit in commits:
+            for head in pull_heads(repo, commit, ask):
+                snap = snapshot_of(root, repo, name + head, ask)
+                if snap:
+                    snaps.append(snap)
+                    made = passed_as_now(now, snaps)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        print(f"[gates] could not ask what every pull request ran: {type(error).__name__}")
+    if not made or not made["packages"]:
+        print("[gates] no pull request's run adds to it: main compares with its own snapshot")
+        return None
+    path = root / "pion-reach.json"
+    path.write_text(json.dumps(made))
+    return f"{prefix}{commits[0]}-{digest(path)}"
+
+
 if __name__ == "__main__":
+    args = Path(os.environ["RUNNER_TEMP"]), os.environ["REACH_PREFIX"], os.environ.get("REACH_KEY", "")
     if sys.argv[1:] == ["--tested"]:
-        taken = tested(Path(os.environ["RUNNER_TEMP"]), os.environ["GITHUB_REPOSITORY"], os.environ["TESTED_NAME"])
-        if taken:
+        root, prefix, key = args
+        key = tested(root, os.environ["GITHUB_REPOSITORY"], prefix, key, os.environ["TESTED_PREFIX"], asker(20))
+        if key:
             with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-                print(f"reach={taken}", file=out)
+                print(f"key={key}", file=out)
         sys.exit()
-    print(baseline(Path(os.environ["RUNNER_TEMP"]), os.environ["REACH_PREFIX"], os.environ.get("REACH_KEY", "")))
+    print(baseline(*args))

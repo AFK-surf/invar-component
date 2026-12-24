@@ -843,41 +843,119 @@ def test_ci_macos_reuse():
         ci_macos_reuse.self_test()
 
 
-def check_ci_tested(snap):
-    """Main takes the snapshot of a green run of this repository's own pull request on the same tree, or nothing."""
+def check_ci_tested():
+    """Main's baseline: what passed as it is now, in its own snapshot or in a green run of this repository's pull request."""
     import json
     import subprocess
 
-    def ask_main(artifact=None, origin=None, run=None, text=snap, fails=False):
+    def package(env="e", name="demo", **tests):
+        return dict(package=name, stable_id="packages/" + name, env_fp=env, tests=[dict(name=n, fp=fp) for n, fp in tests.items()])
+
+    def snap(*packages, verified=True):
+        return dict(format="reach-snap-v1", hash_mode="h", verified=verified, packages=list(packages))
+
+    now = snap(package(env="", a="1", b="2", c="3"), package(name="other", d="4"), verified=False)
+    ours = snap(package(a="1", b="old"), package(name="gone", x="1"))
+    for snaps, want in (
+        ([ours], [package(a="1")]),
+        # The pull request's own test, one it left behind main's, one no longer there
+        ([ours, snap(package(a="older", b="2", z="9"))], [package(a="1", b="2")]),
+        ([snap(package(a="older", b="2")), ours], [package(b="2", a="1")]),
+        # Two environments are never mixed: the one most of the package passed in
+        ([ours, snap(package(env="f", b="2", c="3"))], [package(env="f", b="2", c="3")]),
+        ([ours, snap(package(env="f", b="old"), package(name="other", d="4"))], [package(a="1"), package(name="other", d="4")]),
+        ([ours, snap(package(a="1"), package(name="other", d="5"))], [package(a="1")]),
+        # A test of the same name and code in another package is another test
+        ([snap(package(name="gone", a="1"))], []),
+        ([], []),
+    ):
+        assert ci_reach.passed_as_now(now, snaps) == snap(*want), (snaps, ci_reach.passed_as_now(now, snaps))
+
+    base, merged, head = "a" * 40, "b" * 40, "c" * 40
+    kept = json.dumps(snap(package(b="2")))
+
+    def ask_main(pull=None, source=None, artifact=None, origin=None, run=None, text=kept, fails="", key=True,
+                 commits=(merged,), dry=json.dumps(now)):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            asked = []
+            path = root / "pion-reach.json"
+            path.write_text(json.dumps(ours))
+            (root / "pion-reach-now.json").write_text(dry)
+            mine = f"pin-{base}-{ci_reach.digest(path)}" if key else ""
 
             def ask(*args):
-                asked.append(args)
-                if fails:
+                if fails and fails in " ".join(args):
                     raise subprocess.CalledProcessError(1, "gh")
                 if args[0] == "run":
                     (Path(args[-1]) / "pion-reach.json").write_text(text)
                     return ""
-                if "/artifacts?name=tree&" in args[1]:
+                if args[1] == f"repos/o/r/commits/{merged}/pulls":
+                    said = {"merged_at": "then", "merge_commit_sha": merged, "base": {"ref": "main", "repo": {"id": 1}},
+                            "head": {"sha": head, "repo": {"id": 1, **(source or {})}}, **(pull or {})}
+                    return json.dumps([said])
+                if args[1].startswith(f"repos/o/r/actions/artifacts?name=ran-{head}&"):
                     of = {"id": 7, "repository_id": 1, "head_repository_id": 1, **(origin or {})}
-                    return json.dumps({"artifacts": [{"name": "tree", "expired": False, "workflow_run": of, **(artifact or {})}]})
-                assert args[1] == "repos/o/r/actions/runs/7", args
-                return json.dumps({"event": "pull_request", "status": "completed", "conclusion": "success",
-                                   "path": ".github/workflows/ci.yml", **(run or {})})
+                    return json.dumps({"artifacts": [{"name": f"ran-{head}", "expired": False, "workflow_run": of, **(artifact or {})}]})
+                if args[1] == "repos/o/r/actions/runs/7":
+                    return json.dumps({"event": "pull_request", "status": "completed", "conclusion": "success",
+                                       "path": ".github/workflows/ci.yml", **(run or {})})
+                return "[]"
 
-            sha = ci_reach.tested(root, "o/r", "tree", ask)
-            path = root / "pion-reach.json"
-            assert path.exists() == bool(sha) and (not sha or ci_reach.digest(path) == sha), (sha, asked)
-            return sha
+            def since(sha):
+                assert sha == (base if key else ""), sha
+                return list(commits)
 
-    assert ask_main()
-    for bad in (dict(artifact={"name": "other"}), dict(artifact={"expired": True}), dict(artifact={"workflow_run": None}),
+            said = ci_reach.tested(root, "o/r", "pin-", mine, "ran-", ask, since)
+            # What it answers names the file it left, and with no answer main's own still does
+            assert not (said or key) or ci_reach.baseline(root, "pin-", said or mine) == path, said
+            return said and json.loads(path.read_text())
+
+    want = snap(package(a="1", b="2"))
+    assert ask_main() == want and ask_main(key=False) == snap(package(b="2"))
+    # One pull request found and the next question unanswered: the first is kept
+    assert ask_main(commits=(merged, "d" * 40), fails="d" * 40) == want
+    for bad in (dict(pull={"merged_at": None}), dict(pull={"merge_commit_sha": base}), dict(source={"id": 2}),
+                dict(pull={"base": {"ref": "other", "repo": {"id": 1}}}), dict(pull={"head": {"sha": head, "repo": None}}),
+                dict(artifact={"name": "other"}), dict(artifact={"expired": True}), dict(artifact={"workflow_run": None}),
                 dict(origin={"head_repository_id": 2}), dict(run={"event": "push"}), dict(run={"conclusion": "failure"}),
                 dict(run={"status": "in_progress", "conclusion": None}), dict(run={"path": ".github/workflows/other.yml"}),
-                dict(text="{"), dict(text=snap.replace("true", "false")), dict(fails=True)):
-        assert not ask_main(**bad), bad
+                dict(text="{"), dict(text=kept.replace("true", "false")), dict(text=kept.replace("env_fp", "env")),
+                dict(fails="pulls"), dict(fails="artifacts"), dict(fails="download"), dict(commits=()), dict(dry="{"),
+                dict(dry=json.dumps(snap(package(a="9")))), dict(key=False, text=json.dumps(snap(package(a="9"))))):
+        assert ask_main(**bad) is None, bad
+
+    # What main got since, a merge one commit of it, the last ten at most
+    with tempfile.TemporaryDirectory() as td:
+        def git(*args):
+            said = ["git", "-c", "user.name=Lin", "-c", "user.email=lin@example.com", "-c", "commit.gpgsign=false", *args]
+            return subprocess.run(said, cwd=td, check=True, capture_output=True, text=True).stdout.strip()
+
+        def commit(words):
+            git("commit", "-q", "--allow-empty", "-m", words)
+            return git("rev-parse", "HEAD")
+
+        git("init", "-q", "-b", "main")
+        first = commit("first")
+        git("checkout", "-q", "-b", "side")
+        commit("of the branch")
+        git("checkout", "-q", "main")
+        git("merge", "-q", "--no-ff", "-m", "merge", "side")
+        merge = git("rev-parse", "HEAD")
+        last = commit("last")
+        assert ci_reach.merged_since(first, td) == [last, merge]
+        assert ci_reach.merged_since("", td) == [last]
+        assert ci_reach.merged_since(last, td) == []
+        for n in range(12):
+            newest = commit(str(n))
+        assert len(ci_reach.merged_since(first, td)) == 10 and ci_reach.merged_since(first, td)[0] == newest
+
+    # `gh` past its time asks nothing more
+    try:
+        ci_reach.asker(-1.0)("--version")
+    except (subprocess.TimeoutExpired, FileNotFoundError):
+        pass
+    else:
+        raise AssertionError("asked past its time")
 
 
 def check_ci_reach():
@@ -910,7 +988,7 @@ def check_ci_reach():
             ci_reach.publish(root, {})
             assert out.read_text().strip() == "reach=" + ci_reach.digest(path)
 
-    check_ci_tested(json.dumps(snap))
+    check_ci_tested()
 
     pkg = dict(package="demo", candidates=2, skipped=2, selected=0, fallback_reason=None,
                reasons=dict(changed=0, added=0, fallback=0))
@@ -1087,10 +1165,10 @@ esac
     assert f"--affected-from {rtemp / 'pion-reach.json'}" in asked[0] and "--write-reach" not in asked[0], asked[0]
     assert "selected=0/277 skipped=277" in out and gh_out == "", (out, gh_out)
 
-    # The same for main to take: writes the snapshot, with the whole workspace in scope alone.
-    for scope, kept in (("all", True), ("playground", False)):
+    # The same for main to look at: writes the snapshot, whatever the scope.
+    for scope in ("all", "playground"):
         rc, asked, out, gh_out, _, _ = run_case(scope, "pull_request", "refs/pull/1/merge", good_key, base_snap, for_main="true")
-        assert rc == 0 and ("--write-reach" in asked[0]) == kept and gh_out.startswith("reach=") == kept, (scope, asked, out, gh_out)
+        assert rc == 0 and "--write-reach" in asked[0] and gh_out.startswith("reach="), (scope, asked, out, gh_out)
 
     # PR read mode with missing key: fail-closed to missing path, runs all candidates.
     rc, asked, out, gh_out, _, rtemp = run_case("playground", "pull_request", "refs/pull/1/merge", "", base_snap, selected="2")
