@@ -18,37 +18,150 @@
 ///| What it is told of itself is its own say or its field's (`field_state_ctx`, from the nearest `Field` and the `Form`
 ///| round it): wrong where either says so, off where either does. A control in `Field(error=...)` is drawn wrong, one in
 ///| `Form(disabled=...)` off, with nothing said twice by its caller; every field atom (`entry_words`, `picker_face`,
-///| `select_trigger_paint`) reads it the same way.
+///| `select_trigger_paint`) reads it the same way. What it is called and what is read after its name reach it by the same
+///| one (`field_name_of`, `field_control`).
 
 import "desktop_tokens"
 import "signals"
 import "ui_context"
 import "view"
 
-///| What a field says of the control it holds, each followed: whether it is said wrong (`invalid`), taken off
-///| (`disabled`), asked for (`required`).
+///| How a form lays its fields: each label over its control, or labels in a column of their own at the start.
+#derive(Eq)
+pub enum FormLayout {
+  Vertical
+  Horizontal
+}
+
+///| What a form keeps of its fields: what each says is wrong (one getter a field, by the field's own number), told as
+///| fields come and go (`seen`), and how many groups it holds.
+struct FieldForm {
+  wrongs : signals::Ref[Array[(Int, () -> Bool)]]
+  seen : signals::Signal[Int]
+  next : signals::Ref[Int]
+  groups : signals::Signal[Int]
+}
+
+///| What the control in a field tells that field: that it is there, with what a press on the field's label does to it
+///| (`controls`: in the order they came, one made anew in another's place among them), and what it finds wrong by itself,
+///| in words (`wrong`; `judges`: it is one that may).
+struct FieldHeld {
+  controls : signals::Signal[Array[(view::NodeId, () -> Unit)]]
+  wrong : signals::Signal[Option[String]]
+  judges : signals::Signal[Bool]
+}
+
+///| What the `Field` and the `Form` round a control say of it, each followed: all a control asks of them, in one place.
 struct FieldState {
+  ///| What it is called: its field's label (`""`: no field, or none said).
+  name : () -> String
+  ///| What is read after its name: what is wrong with it, else what describes it (`""`: nothing).
+  told : () -> String
   invalid : () -> Bool
   disabled : () -> Bool
   required : () -> Bool
+  ///| Where it tells its field of itself (`None`: no field holds it).
+  held : Option[FieldHeld]
+  ///| How the form lays its fields, what sends it, and what it keeps of them.
+  layout : FormLayout
+  submit : Option[() -> Unit]
+  form : Option[FieldForm]
 }
 
-///| What the nearest `Field` round a node says of it (and the `Form` round that): nothing where none is.
-let field_state_ctx : ui_context::Context[FieldState] = ui_context::Context::new(fn() {
-  FieldState::{ invalid: fn() { false }, disabled: fn() { false }, required: fn() { false } }
-})
+///| What nothing round a control says of it.
+fn field_state_none() -> FieldState {
+  let no = fn() { false }
+  let nothing = fn() { "" }
+  FieldState::{ name: nothing, told: nothing, invalid: no, disabled: no, required: no, held: None, layout: FormLayout::Vertical, submit: None, form: None }
+}
 
-///| `v` and what it holds told they stand in a field that says `invalid`, `disabled` and `required` (followed), each
-///| merged with what a field or form round it says already (`own || round`). Call before `v` holds anything.
-fn field_state_provide(v : view::View, invalid~ : () -> Bool, disabled~ : () -> Bool, required~ : () -> Bool) -> FieldState {
-  let round = field_state_ctx.untracked(v)
-  let st = FieldState::{
-    invalid: fn() { invalid() || (round.invalid)() },
-    disabled: fn() { disabled() || (round.disabled)() },
-    required: fn() { required() || (round.required)() },
+///| The nearest field and form round a node (`None`: neither, and again in what opens over the page: `field_state_ends`).
+let field_state_ctx : ui_context::Context[Option[FieldState]] = ui_context::Context::new(fn() { None })
+
+///| What the field and the form round `v` say.
+fn field_state_of(v : view::View) -> FieldState {
+  match field_state_ctx.untracked(v) {
+    Some(st) => st
+    None => field_state_none()
   }
-  field_state_ctx.provide_is(v, st)
+}
+
+///| `v` and what it holds told they stand in what says `st`: wrong or off by it, or by what is round it already. Call
+///| before `v` holds anything.
+fn field_state_provide(v : view::View, st : FieldState) -> FieldState {
+  let round = field_state_of(v)
+  // (each worked out once and told to all that `v` holds at once: a form's own signal has one reader a field, not one for
+  // every line and ink in it)
+  let told = fn(own : () -> Bool, round : () -> Bool) -> () -> Bool {
+    let now = signals::broadcast_computed(fn(_was : Option[Bool]) -> Bool { own() || round() })
+    fn() { now.get() }
+  }
+  let st = FieldState::{ ..st, invalid: told(st.invalid, round.invalid), disabled: told(st.disabled, round.disabled) }
+  field_state_ctx.provide_is(v, Some(st))
   st
+}
+
+///| `v`, what opens over the page (a menu, a sheet, a dialog), told it stands in no field and no form, whichever it was
+///| opened from: what it holds is not wrong, off or called by that one, nor sends it.
+fn field_state_ends(v : view::View) -> Unit {
+  if field_state_ctx.untracked(v) is Some(_) {
+    field_state_ctx.provide_is(v, None)
+  }
+}
+
+///| What a control in `v` is called: what its caller says (`own`), else its field's label, else `otherwise` (a placeholder,
+///| the word for what it is). So a control in a `Field` is named once, by the words drawn beside it.
+fn field_name_of(v : view::View, own : Option[() -> String], otherwise~ : () -> String = fn() { "" }) -> () -> String {
+  let name = field_state_of(v).name
+  let round = fn() {
+    let n = name()
+    if n != "" { n } else { otherwise() }
+  }
+  said_or(own, round)
+}
+
+///| `v`, the node a control says itself on, made a control of the field that holds it. It is read with what the field says:
+///| asked for, what is wrong with it or what describes it, off with it. It is called by the field's label, so a press on that
+///| label is a press on it: `on_label`, unless said the keys given to it, or to the first thing in it that takes them.
+///| Nothing where no field holds it.
+fn field_control(v : view::View, on_label? : () -> Unit) -> Unit {
+  let st = field_state_of(v)
+  match st.held {
+    Some(held) => {
+      let _ = v.says_over(fn(s : view::Said) -> view::Said {
+        let off = (st.disabled)()
+        let told = (st.told)()
+        view::Said::{
+          ..s,
+          label: if s.label != "" && (st.required)() { (words_here(v).common.required)(s.label) } else { s.label },
+          description: if told == "" { s.description } else if s.description == "" { told } else { "\{told} \{s.description}" },
+          disabled: if off { Some(true) } else { s.disabled },
+          actions: if off { [] } else { s.actions },
+        }
+      })
+      let id = v.id()
+      let go = on_label.unwrap_or(fn() {
+        if !v.ask_focus() {
+          match v.tree.first_focusable_in(id) {
+            Some(first) => { let _ = v.tree.focus_to(Some(first)) }
+            None => ()
+          }
+        }
+      })
+      let others = fn() {
+        let out : Array[(view::NodeId, () -> Unit)] = []
+        for c in held.controls.untracked() {
+          if c.0 != id { out.push(c) }
+        }
+        out
+      }
+      let now = others()
+      now.push((id, go))
+      held.controls.set(now)
+      let _ = v.owns(fn() { held.controls.set(others()) })
+    }
+    None => ()
+  }
 }
 
 ///| The controls put in a field's `suffix`, as each says itself (`field_end_tell`): its node and how tall it stands
@@ -124,14 +237,26 @@ fn field_ends_with(r : view::View, id : view::NodeId) -> Bool {
 
 ///| Whether the control in `v` is drawn wrong (followed): `own`, or its field says so.
 fn field_invalid_here(v : view::View, own : () -> Bool) -> () -> Bool {
-  let said = field_state_ctx.untracked(v).invalid
-  fn() { own() || said() }
+  match field_state_ctx.untracked(v) {
+    Some(st) => fn() { own() || (st.invalid)() }
+    None => own
+  }
+}
+
+///| `v` off while `off` says (followed): what it holds faded as one picture, nothing in it pressed or given the keys, read
+///| out as off; what of it has the keys keeps them. `v`.
+fn field_goes_off(v : view::View, off : () -> Bool) -> view::View {
+  v
+  .presses(view::Live::By(fn() { !off() }), keeps=true)
+  .group_alpha(view::Live::By(fn() { if off() { desktop_tokens::press_off_alpha } else { 1.0 } }))
 }
 
 ///| Whether the control in `v` is off (followed): `own`, or its field or form says so.
 fn field_disabled_here(v : view::View, own : () -> Bool) -> () -> Bool {
-  let said = field_state_ctx.untracked(v).disabled
-  fn() { own() || said() }
+  match field_state_ctx.untracked(v) {
+    Some(st) => fn() { own() || (st.disabled)() }
+    None => own
+  }
 }
 
 ///| `v` drawn as a field's box (see the file's head): `focused` (followed) whether the keys are in what it holds,

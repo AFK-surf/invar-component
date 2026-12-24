@@ -187,8 +187,9 @@ Details, every spring and the test recipe: `MOTION.md`.
 - A choice: 2–5 visible and short → `Segmented` (a view mode) or `RadioGroup` (a setting); a known list → `Select`; a
   long list → `Combobox`; many of many → `CheckboxGroup`, `ChoiceChips`, `FilterMenu`; on or off now → `Switch`; on or
   off at Save → `Checkbox`.
-- Text: `Input` (sizes S/M/L), `Textarea`, `PasswordField`, `SearchField`, `InputOTP`, `TokenField`; always inside
-  `Field`, usually inside `Form`.
+- Text: `Input` (sizes S/M/L), `Textarea`, `PasswordField`, `SearchField`, `InputOTP`, `TokenField`. Whatever has a label
+  beside or over it stands in a `Field`, which names it and says what is wrong: in a `Form` where it is sent, in a
+  `Section` where it holds as it is changed.
 - Where am I: `Sidebar` (places) → `Breadcrumb` (depth) → `Tabs` (views of a page); `CommandDialog` for everything
   by typing.
 - Something over the page: words → `Tooltip`; a preview → `HoverCard`; a little content → `Popover`; a short task →
@@ -200,8 +201,8 @@ Details, every spring and the test recipe: `MOTION.md`.
 - An agent: `MessageScroller` of `Message` and `AiAnswer` over an `AgentComposer`; `ModelPicker`, `QuestionCard`,
   `CodeBlock`, `InlineDiff`, `MarkdownView` beside them.
 - Layout: `Card` (`CardFilled` flat grey, `CardRaised` white with the look's edge; `tone=` for a tinted or a solid
-  one whose words read on it by themselves, or one washed with a tone from its top), `WellGroup` for settings rows,
-  `SplitView` / `ResizablePanelGroup`, `ScrollArea`, `Accordion`, `Separator` (a gap first, a line second).
+  one whose words read on it by themselves, or one washed with a tone from its top), `Section`s on
+  a `Page(width=desktop_ui::PageWidth::Settings)` for settings (a `Field` a row: `PATTERNS.md` §2), `SplitView` / `ResizablePanelGroup`, `ScrollArea`, `Accordion`, `Separator` (a gap first, a line second).
 
 ## 9 Pitfalls and the anti-slop checklist
 

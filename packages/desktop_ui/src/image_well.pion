@@ -1,0 +1,164 @@
+///| A picture that can be changed (`ImageWell`, macOS's name for it): one's own photo, a team's logo, a project's cover. The
+///| picture itself is the control, alone at a row's end or over a form: nothing beside it says "Change".
+///|
+///| With no picture, a press opens the system's chooser at once. With one, it opens a small menu under it, to choose
+///| another or remove it (`Delete` removes it too). A picture dragged in from outside and let go on it is taken as if
+///| chosen. Pointed at, given the keys or with a picture held over it, it shows a camera over itself, a colour alone.
+///|
+///| It takes PNG, JPEG, WebP and GIF, known by their bytes and never by their names, up to `max_mb` (`16` at the most: what is
+///| taken is read whole). Anything else is
+///| refused in words in the line of the `Field` that holds it, under the picture where none does;
+///| the words go as the next one is chosen.
+
+import "desktop_tokens"
+import "hostapi"
+import "signals"
+import "ui"
+import "view"
+
+///| A picture chosen in an `ImageWell`: `src`, what shows it at once wherever a picture's source is asked
+///| (`AvatarContent::Image(src)`), its file's `name` and its `bytes`, to keep or send. Two of the same bytes are one.
+pub struct ImagePicked {
+  pub src : String
+  pub name : String
+  pub bytes : Bytes
+}
+
+///|
+pub impl Eq for ImagePicked {
+  fn equal(self : ImagePicked, other : ImagePicked) -> Bool {
+    self.src == other.src
+  }
+}
+
+///| The largest file a host's chooser reads whole, in MB (`ui::pick`'s `hold`); a larger one it holds.
+let image_well_read_mb : Int = 16
+
+///| Whether `data` begins as a PNG, a JPEG, a GIF or a WebP does: what every browser and system shows.
+pub fn image_well_shows(data : Bytes) -> Bool {
+  let begins = fn(at : Int, marks : Array[Int]) -> Bool {
+    if data.length() < at + marks.length() {
+      return false
+    }
+    for i in 0..<marks.length() {
+      if data[at + i].to_int() != marks[i] { return false }
+    }
+    true
+  }
+  begins(0, [0x89, 0x50, 0x4E, 0x47]) ||
+  begins(0, [0xFF, 0xD8, 0xFF]) ||
+  begins(0, [0x47, 0x49, 0x46, 0x38]) ||
+  (begins(0, [0x52, 0x49, 0x46, 0x46]) && begins(8, [0x57, 0x45, 0x42, 0x50]))
+}
+
+///| A picture that can be changed, called `label` ("Picture", "Logo"), showing `content` as an `Avatar` does: `Image(src)`
+///| is a picture set, that can be removed; anything else (`Initials`, a `Glyph`) what stands in while there is none.
+///| `on_change` is told the picture chosen, or `None` as it is removed; its caller shows it (`content`) and keeps it.
+///| `busy` (followed): it is being sent, or read: a ring over it, and no press. `disabled`: shown, and no press.
+#render_thread
+pub fn ImageWell(
+  parent : view::View,
+  label? : () -> String,
+  content~ : () -> AvatarContent,
+  on_change~ : (Option[ImagePicked]) -> Unit,
+  size~ : AvatarSize = AvatarSize::Ml,
+  shape~ : desktop_tokens::AvatarShape = desktop_tokens::AvatarShape::Circle,
+  tint~ : AvatarTint = AvatarTint::Accent,
+  max_mb~ : Int = desktop_tokens::image_well_max_mb,
+  busy~ : () -> Bool = fn() { false },
+  disabled~ : () -> Bool = fn() { false },
+) -> view::View {
+  let label = field_name_of(parent, label)
+  // (what it refuses is said by the field that holds it, by itself where none does)
+  let own = signals::signal(None)
+  let held = field_state_of(parent).held
+  let wrong = match held {
+    Some(field) => {
+      field.judges.set(true)
+      field.wrong
+    }
+    None => own
+  }
+  let say = fn(words : Option[String]) -> Unit { if wrong.untracked() != words { wrong.set(words) } }
+  let able = fn() { !disabled() && !busy() }
+  // (a host hands over whole what is no larger than this, and holds the rest)
+  let most = if max_mb < image_well_read_mb { max_mb } else { image_well_read_mb }
+  let there = fn() { content() is Image(_) }
+  // (the first of them: a well holds one picture)
+  let take = fn(files : Array[hostapi::Picked]) -> Unit {
+    if files.length() == 0 {
+      return
+    }
+    let got = files[0]
+    let fits = got.held == 0 && got.bytes.length() <= most * 1024 * 1024 && image_well_shows(got.bytes)
+    for f in files {
+      if f.held > 0 { ui::picked_release(f.held) }
+    }
+    if !fits {
+      say(Some((words_here(parent).form.picture_refused)(most)))
+      return
+    }
+    say(None)
+    let src = "mem:picture/\{ui::stable_hash_bytes(got.bytes)}"
+    ui::add_image(src, got.bytes)
+    on_change(Some(ImagePicked::{ src, name: got.name, bytes: got.bytes }))
+  }
+  let choose = fn() -> Unit { let _ = ui::pick(hostapi::PickKind::Photos, hold=true, on_got=take) }
+  let remove = fn() -> Unit {
+    say(None)
+    on_change(None)
+  }
+  let card = MenuCard::new()
+  let shown : signals::Ref[Option[view::View]] = ui::ref_new(None)
+  let over = signals::signal(false)
+  let well = fn(at : view::View) -> view::View {
+    let b = Pressable(
+      at,
+      label~,
+      on_press=fn() { if signals::untracked(there) { dropdown_menu_press(card, shown.v) } else { choose() } },
+      feel=PressFeel::None,
+      haptic=Haptic::Tap,
+      disabled=fn() { !able() },
+      children=fn(face : view::View) -> Unit {
+        // (that it can be changed: over a picture a veil and a camera, a picture's own colours under it being anyone's; where
+        // none is set, the camera in place of what stands in for it)
+        let changing = fn() { able() && (over.get() || pressable_lit(face) > 0.0 || focus_seen_in(face) || card.is_up()) }
+        let _ = Avatar(face, content=fn() { if changing() && !there() { AvatarContent::Glyph("camera") } else { content() } }, size~, shape~, tint~)
+        // (the picture's own corners, an `Avatar`'s)
+        let corner = fn() {
+          match shape {
+            Circle => size.d() / 2.0
+            Rounded => desktop_tokens::theme(face).corner(desktop_tokens::avatar_rounded_r(size.d()))
+          }
+        }
+        media_change_veil(face, d=size.d(), r=corner, on=fn() { changing() && there() }, busy~)
+        dropzone_takes(face, over, able, take)
+      },
+    )
+    shown.v = Some(b)
+    let _ = b.shrink(view::Live::Is(0.0)).says_over(fn(s : view::Said) -> view::Said {
+      if there() { view::Said::{ ..s, haspopup: Some(view::SaidPopup::Menu), expanded: Some(card.is_up()) } } else { s }
+    })
+    dropdown_menu_hang(b, card, label~, along=view::Along::End, disabled=fn() { !able() || !there() }, entries=fn() {
+      let w = words_here(b)
+      [
+        MenuEntry::item(w.form.picture_choose, icon="image", on_press=choose),
+        MenuEntry::item(w.common.remove, icon="trash", on_press=remove),
+      ]
+    })
+    chips_delete_keys(b, fn() { if signals::untracked(there) { remove() } })
+    field_control(b)
+    // (what it refused goes with it, as it is put away)
+    let _ = b.owns(fn() { say(None) })
+    b
+  }
+  if held is Some(_) {
+    return well(parent)
+  }
+  parent.box(fn(col : view::View) -> Unit {
+    let _ = col.center().shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+    let _ = well(col)
+    let words = fn() { own.get() }
+    field_message(col, None, words, fn() { words() is Some(_) })
+  })
+}

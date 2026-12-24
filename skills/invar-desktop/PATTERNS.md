@@ -186,10 +186,96 @@ What makes this right:
   `desktop_tokens::provide_look(v, fn(held) { held.inverted() })` on that part's box before it holds anything, not a
   second preset.
 
-## 2 A form that validates
+## 2 Settings, and a form that is sent
+
+Two different things. A setting holds as it is changed: rows on a page, no Save, no Cancel. A form is filled in and sent
+together: an invitation, a sign-up, a payment, most often in a dialog.
+
+### Settings
 
 ```pion
-///| A settings form that says what is wrong where it is wrong.
+///| A page of settings: one row a setting, each holding as it is changed.
+
+import "desktop_tokens"
+import "desktop_ui"
+import "signals"
+import "ui"
+import "view"
+
+///| What the page shows and sets.
+pub struct Profile {
+  pub name : signals::Signal[String]
+  pub mail : signals::Signal[String]
+  pub picture : signals::Signal[Option[desktop_ui::ImagePicked]]
+  pub digest : signals::Signal[Bool]
+  pub look : signals::Signal[Int]
+}
+
+///| `notices`: where what was done is said, with the way back.
+#render_thread
+pub fn ProfilePage(parent : view::View, me~ : Profile, notices~ : desktop_ui::SonnerHost, on_mail~ : () -> Unit, on_delete~ : () -> Unit) -> view::View {
+  let name = ui::Field::new(text=me.name.untracked())
+  // (what is typed is kept as its field is left, or with Return)
+  let keep = fn() {
+    let now = name.text().trim()
+    if now != "" { me.name.set(now) }
+  }
+  let set_picture = fn(now : Option[desktop_ui::ImagePicked]) {
+    let was = me.picture.untracked()
+    me.picture.set(now)
+    let done = if now is Some(_) { "Picture changed" } else { "Picture removed" }
+    let _ = notices.show(fn() { done }, action=desktop_ui::NoticeAction::new(fn() { "Undo" }, fn() { me.picture.set(was) }))
+  }
+  desktop_ui::Page(parent, title=fn() { "Profile" }, width=desktop_ui::PageWidth::Settings, children=fn(page) {
+    let _ = desktop_ui::Section(page, children=fn(card) {
+      let _ = desktop_ui::Field(card, label=fn() { "Picture" }, children=fn(end) {
+        let _ = desktop_ui::ImageWell(end, on_change=set_picture, content=fn() {
+          match me.picture.get() {
+            Some(p) => desktop_ui::AvatarContent::Image(p.src)
+            None => desktop_ui::AvatarContent::Initials("LW")
+          }
+        })
+      })
+      let _ = desktop_ui::Field(card, label=fn() { "Name" }, children=fn(end) {
+        let _ = desktop_ui::Input(end, field=name, on_submit=fn(_words) { keep() })
+        end.reacts(fn() { name.focused() }, fn(on : Bool) { if !on { keep() } })
+      })
+      let _ = desktop_ui::Item(card, title=fn() { "Email" }, value=fn() { me.mail.get() }, on_press=on_mail)
+    })
+    let _ = desktop_ui::Section(page, title=fn() { "Preferences" }, children=fn(card) {
+      let _ = desktop_ui::Field(card, label=fn() { "Theme" }, children=fn(end) {
+        let _ = desktop_ui::Segmented(end, labels=fn() { ["System", "Light", "Dark"] }, selected=fn() { me.look.get() }, on_select=fn(i) { me.look.set(i) })
+      })
+      let _ = desktop_ui::Field(card, label=fn() { "Weekly digest" }, description=fn() { "What changed, on Monday morning" }, children=fn(end) {
+        let _ = desktop_ui::Switch(end, on=fn() { me.digest.get() }, on_change=fn(on) { me.digest.set(on) })
+      })
+    })
+    let _ = desktop_ui::Section(page, title=fn() { "Danger zone" }, children=fn(card) {
+      let _ = desktop_ui::Field(card, label=fn() { "Delete account" }, description=fn() { "Deletes everything only you can see" }, children=fn(end) {
+        let _ = desktop_ui::Button(end, label=fn() { "Delete account…" }, kind=desktop_ui::ButtonKind::Destructive, on_press=on_delete)
+      })
+    })
+  })
+}
+```
+
+What makes this right:
+
+- `Page(width=PageWidth::Settings)`, a `Section` for each group, a `Field` for each setting: no width, gap, padding or
+  line of your own. Among a `Section`'s rows every control has its own width and gives way in a narrow window.
+- What is to be changed is what is pressed: the picture itself (`ImageWell`), never a "Change picture" beside it. One
+  control a row.
+- It holds at once, so nothing is saved: what is easily taken back says so with an Undo, what cannot be asks first
+  (`AlertDialogHost`; its button's words end in `…`).
+- What opens somewhere else, or is only told, is an `Item`: `value` at its end, a chevron where it is pressed.
+- Nothing is said twice: no `description` that says the label again, no heading over a single row that says the same.
+- A setting that hangs on another stands under it and comes with it (`card.show(fn() { on.get() }, …)`); one that cannot
+  be used now stays, `disabled=`, with the reason as its `description`.
+
+### A form that is sent
+
+```pion
+///| An invitation: says what is wrong where it is wrong, once it was tried.
 
 import "desktop_tokens"
 import "desktop_ui"
@@ -206,47 +292,35 @@ fn form_roles() -> Array[desktop_ui::SelectOption] {
   ]
 }
 
-///| A member's form: `on_save(name, address, role)` once nothing is wrong.
+///| A member's form: `on_send(name, address, role)` once nothing is wrong.
 #render_thread
-pub fn MemberForm(parent : view::View, on_save~ : (String, String, String) -> Unit) -> view::View {
+pub fn MemberForm(parent : view::View, on_send~ : (String, String, String) -> Unit, on_cancel~ : () -> Unit) -> view::View {
   let name = ui::Field::new()
   let mail = ui::Field::new()
-  let name_now = signals::signal("")
-  let mail_now = signals::signal("")
-  let role : signals::Signal[Option[String]] = signals::signal(Some("editor"))
-  let notify = signals::signal(true)
+  let role = signals::signal("editor")
   let tried = signals::signal(false)
-  let name_error = fn() -> Option[String] {
-    if tried.get() && name_now.get() == "" { Some("Enter a name.") } else { None }
-  }
+  let name_error = fn() -> Option[String] { if tried.get() && name.text().trim() == "" { Some("Enter a name.") } else { None } }
   let mail_error = fn() -> Option[String] {
-    if tried.get() && !mail_now.get().contains("@") { Some("Enter an address like lin@example.com.") } else { None }
+    if tried.get() && !mail.text().contains("@") { Some("Enter an address like lin@example.com.") } else { None }
   }
-  let submit = fn() {
+  let send = fn() {
     tried.set(true)
     if name_error() is None && mail_error() is None {
-      on_save(name.text(), mail.text(), role.get().unwrap_or("viewer"))
+      on_send(name.text().trim(), mail.text().trim(), role.get())
     }
   }
-  desktop_ui::Form(parent, label=fn() { "Member" }, layout=desktop_ui::FormLayout::Horizontal, on_submit=submit, footer=fn(foot) {
-    let _ = desktop_ui::Button(foot, label=fn() { "Cancel" }, on_press=fn() { () }, kind=desktop_ui::ButtonKind::Outline)
-    let _ = desktop_ui::Button(foot, label=fn() { "Save member" }, on_press=submit)
+  desktop_ui::Form(parent, label=fn() { "Invite a member" }, on_submit=send, footer=fn(foot) {
+    let _ = desktop_ui::Button(foot, label=fn() { "Cancel" }, on_press=on_cancel, kind=desktop_ui::ButtonKind::Outline)
+    let _ = desktop_ui::Button(foot, label=fn() { "Send invitation" }, on_press=send)
   }, children=fn(body) {
-    let _ = desktop_ui::FieldGroup(body, title=fn() { "Identity" }, description=fn() { "Shown to the rest of the workspace." }, children=fn(g) {
-      let _ = desktop_ui::Field(g, label=fn() { "Name" }, required=true, field=name, error=name_error, children=fn(slot) {
-        let _ = desktop_ui::Input(slot, field=name, label=fn() { "Name" }, placeholder=fn() { "Lin Wu" }, on_change=fn(s) { name_now.set(s) })
-      })
-      let _ = desktop_ui::Field(g, label=fn() { "Email" }, required=true, description=fn() { "Invitations go here." }, field=mail, error=mail_error, children=fn(slot) {
-        let _ = desktop_ui::Input(slot, field=mail, label=fn() { "Email" }, placeholder=fn() { "lin@example.com" }, leading="mail", clear=true, on_change=fn(s) { mail_now.set(s) })
-      })
+    let _ = desktop_ui::Field(body, label=fn() { "Name" }, required=true, error=name_error, children=fn(slot) {
+      let _ = desktop_ui::Input(slot, field=name)
     })
-    let _ = desktop_ui::FieldGroup(body, title=fn() { "Access" }, children=fn(g) {
-      let _ = desktop_ui::Field(g, label=fn() { "Role" }, children=fn(slot) {
-        let _ = desktop_ui::Select(slot, label=fn() { "Role" }, options=form_roles, value=fn() { role.get() }, on_change=fn(v) { role.set(Some(v)) })
-      })
-      let _ = desktop_ui::Field(g, label=fn() { "Notifications" }, children=fn(slot) {
-        let _ = desktop_ui::Switch(slot, label=fn() { "Email me about mentions" }, on=fn() { notify.get() }, on_change=fn(v) { notify.set(v) })
-      })
+    let _ = desktop_ui::Field(body, label=fn() { "Email" }, required=true, description=fn() { "The invitation goes here." }, error=mail_error, children=fn(slot) {
+      let _ = desktop_ui::Input(slot, field=mail, placeholder=fn() { "lin@example.com" })
+    })
+    let _ = desktop_ui::Field(body, label=fn() { "Role" }, children=fn(slot) {
+      let _ = desktop_ui::Select(slot, options=form_roles, value=fn() { Some(role.get()) }, on_change=fn(v) { role.set(v) })
     })
   })
 }
@@ -254,29 +328,21 @@ pub fn MemberForm(parent : view::View, on_save~ : (String, String, String) -> Un
 
 What makes this right:
 
-- Every control stands in a `Field`: its label, a red `*` where `required`, one line under it that is the
-  description or, while `error` gives `Some(words)`, the error in its place. The line's room is kept, so an error
-  coming or going moves nothing round it.
-- What a `Field` says of its control reaches the control by itself: while `error` gives words, the control's one line
-  (a hairline in the default look) turns the danger red, with no `invalid=` said again. `Field` shows the words, the
-  control shows the edge. A control outside a `Field` is told with its own `invalid=`.
-- Errors show after the first try to save (`tried`), not while a person is still typing their first character.
-  An error says what to do ("Enter an address like …"), not what went wrong in the code.
-- `Form` counts the fields still wrong and says so at its foot, shows the `⌘Return` shortcut and calls `on_submit` on
-  it (and on Return in a one-line field). It calls `on_submit` whether or not anything is wrong: checking is yours.
-- The foot's buttons: the commit last, as the main call to action (`Ink`); Cancel before it as a key cap (`Outline`).
-- Off works the same way: `disabled=` on a `Field` or on the `Form` reaches every control in it, the whole field
-  faded as one picture. Say it once, there or on the control, not both.
-- `FormLayout::Horizontal` puts the labels in a 160pt column; `Vertical` (the default) puts each over its control.
-  Use `Horizontal` in a wide settings page, `Vertical` in a dialog, a sheet or a narrow column.
-- A `Switch` draws no words of its own (`label` is what a screen reader says). Give it a `Field`, or a row with a
-  `Label` beside it.
-- `Select` takes `value : () -> Option[String]` and tells the chosen option's `value`; group options with `group=`.
-- Sizes: `FieldSize::M` (32pt) by default; `S` (28pt) in a toolbar, a popover or a dialog's body; `L` (36pt) for a
-  sign-in's lead field.
+- Every control stands in a `Field`, and nothing is told twice: the control is named, described, drawn wrong and off as
+  its field says (`label`, `description`, `error`, `disabled`, `required`). A control on its own is told with its own
+  `label=`, `invalid=` and `disabled=`.
+- Errors show after the first try to send (`tried`), not while a person types their first letter. An error says what to
+  do ("Enter an address like …"). It takes the description's line, so nothing round it moves.
+- `Form` counts the fields still wrong at its foot, shows the `⌘Return` shortcut and calls `on_submit` on it (and on
+  Return in a one-line field), wrong fields or not: checking is yours.
+- The foot's buttons: the commit last, as the main call to action (`Ink`); Cancel before it (`Outline`).
+- While it is being sent: `disabled=` on the `Form` turns off all it holds, once.
+- `FormLayout::Horizontal` puts the labels in a column at the start, for a long form that is a page of its own; `Vertical`
+  (the default) puts each over its control.
+- Sizes: `FieldSize::M` (32pt) by default; `S` (28pt) in a toolbar or a popover; `L` (36pt) for a sign-in's lead field.
 - How a field stands and shows the keys is the preset's, never the form's: outlined with a deep grey line by default,
   the well's grey with no edge where it says `FieldStyle::Filled`, the accent's 1.5pt frame inside the box where it
-  says `FocusRingStyle::Accent` (`STYLES.md` §2.3). The form above is dressed in either with no change.
+  says `FocusRingStyle::Accent` (`STYLES.md` §2.3). Both of these pages are dressed in either with no change.
 
 ## 3 Overlays: layers and where the keys go
 
@@ -633,16 +699,15 @@ import "view"
 #render_thread
 pub fn RenameCard(parent : view::View, on_rename~ : (String) -> Unit) -> view::View {
   let name = ui::Field::new(text="Launch plan")
-  let now = signals::signal("Launch plan")
-  let error = fn() -> Option[String] { if now.get() == "" { Some("Enter a name.") } else { None } }
+  let empty = fn() { name.text().trim() == "" }
   <desktop_ui::Card in={parent} style={.CardRaised}>
     <desktop_ui::CardHeader title=>{ "Rename project" } description=>{ "Links to it keep working." } />
-    <desktop_ui::Field label=>{ "Name" } required field={name} error={error}>
-      <desktop_ui::Input field={name} label=>{ "Name" } size={desktop_tokens::FieldSize::S} on_change={fn(s : String) { now.set(s) }} invalid=>{ error() is Some(_) } />
+    <desktop_ui::Field label=>{ "Name" } error=>{ if empty() { Some("Enter a name.") } else { None } }>
+      <desktop_ui::Input field={name} />
     </desktop_ui::Field>
     <desktop_ui::CardFooter>
       <desktop_ui::Button label=>{ "Cancel" } on_press=>{ () } kind={.Outline} />
-      <desktop_ui::Button label=>{ "Rename" } on_press=>{ on_rename(name.text()) } disabled=>{ now.get() == "" } />
+      <desktop_ui::Button label=>{ "Rename" } on_press=>{ on_rename(name.text().trim()) } disabled={empty} />
     </desktop_ui::CardFooter>
   </desktop_ui::Card>
 }
@@ -653,7 +718,7 @@ pub fn RenameCard(parent : view::View, on_rename~ : (String) -> Unit) -> view::V
 | `desktop_ui::Card(parent, …)` | the root tag takes its parent: `<desktop_ui::Card in={parent} …>`; nested tags take theirs from the tag round them |
 | `label=fn() { "Save" }` (a closure the component follows) | `label=>{ "Save" }` |
 | `on_press=fn() { … }` | `on_press=>{ … }` |
-| `on_change=fn(s) { … }` (a closure with arguments), a closure held in a name | `on_change={fn(s : String) { … }}`, `error={error}` |
+| `on_change=fn(s) { … }` (a closure with arguments), a closure held in a name | `on_change={fn(s : String) { … }}`, `disabled={empty}` |
 | `icon="save"`, `required=true` | `icon="save"`, a bare `required` |
 | `kind=desktop_ui::ButtonKind::Outline` | `kind={.Outline}` |
 | `children=fn(c) { … }` | nested tags |

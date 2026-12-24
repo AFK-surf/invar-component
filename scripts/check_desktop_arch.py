@@ -33,7 +33,9 @@ Reuses `scripts/check_layers.py`'s comment/string stripper and its layer names (
      (`CURSOR_ON_STATIC`); the focus goes into an overlay and back by `headless::overlay` alone, never handed over in an
      overlay's file (`OVERLAY_FOCUS`); the window's keymap is the app's: no component calls `View::keymap`, which
      replaces the whole of it (`WINDOW_KEYMAP`); what the pointer chooses is `on_pointer_moved`, never a reaction to
-     `pointed()`, true too for what is scrolled under a pointer that stays still (`POINTER_STILL`).
+     `pointed()`, true too for what is scrolled under a pointer that stays still (`POINTER_STILL`); what takes a value and
+     leaves its name to the `Field` round it (`label?`) is that field's control, so it is named, described, off and pressed
+     with it as every other is (`FIELD_CONTROL`: it reaches `field_control`).
   8. Optical & multi-line alignment said once (`OPTICAL_LOCAL_FN`, `OPTICAL_LITERAL_DX`, `OPTICAL_DISC_MISSING`: a
      directional or asymmetric glyph alone in a disc or a square says its `optical=` decision, `OPTICAL_AUTO_STACKED`:
      an `Optical::Auto` glyph is never nudged by hand on top, `MULTILINE_MIDDLE_ALIGN`).
@@ -744,6 +746,41 @@ def check_window_keymap(root):
     return faults
 
 
+FN_START_RE = re.compile(r"^(pub )?fn ([A-Za-z_][\w:]*)\s*(\()", re.M)
+CALLED_RE = re.compile(r"\b([A-Za-z_]\w*)\s*\(")
+MAY_BE_NAMED_RE = re.compile(r"\(\s*\w+\s*:\s*view::View\b.*\blabel\?\s*:", re.S)
+TAKES_VALUE_RE = re.compile(r"\b(?:on_change|on_select|field)~\s*:")
+
+
+def check_field_control(root):
+    """What takes a value and may be given no label is named by the `Field` round it: it reaches `field_control`."""
+    calls, controls = {}, []
+    for _name, rel, path in cl.sources(UI_SRC, root=root):
+        stripped = cl.read_stripped(path)
+        starts = list(FN_START_RE.finditer(stripped))
+        for m, after in zip(starts, starts[1:] + [None]):
+            name = m.group(2)
+            calls[name] = set(CALLED_RE.findall(stripped, m.end(), after.start() if after else len(stripped)))
+            if m.group(1):
+                said = _balanced_call(stripped, m.start(3))
+                if MAY_BE_NAMED_RE.match(said) and TAKES_VALUE_RE.search(said):
+                    controls.append((name, rel, _line_at(stripped, m.start())))
+    faults = []
+    for name, rel, line in controls:
+        seen, left = {name}, [name]
+        while left:
+            for called in calls.get(left.pop(), ()):
+                if called not in seen:
+                    seen.add(called)
+                    left.append(called)
+        if "field_control" not in seen:
+            faults.append(
+                f"[FIELD_CONTROL] {rel}:{line}: `{name}` may be given no `label` and tells no `Field` of itself; name it by "
+                f"`field_name_of` and make it the field's by `field_control`, on the node that says what it is"
+            )
+    return faults
+
+
 REACTS_RE = re.compile(r"\breacts\s*(\()")
 REACTS_POINTED_RE = re.compile(r"\(\s*fn\s*\(\s*\)\s*\{[^{}]*(?:\bpointed\s*\(\s*\)|\bpressable_hovered\s*\()")
 # (what only lets go as the pointer leaves: `fn(over) { if !over ...`)
@@ -1209,6 +1246,7 @@ CHECKS = (
     check_way_bypass,
     check_overlay_focus,
     check_window_keymap,
+    check_field_control,
     check_pointer_still,
     check_one_direction,
     check_logical_sides,

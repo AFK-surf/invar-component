@@ -587,3 +587,12 @@ A change to a public name adds its row here, in the pull request that makes it.
 | `StatStrip` (phone): a label too long for its place was cut | up to two lines |
 | A phone page in a browser that says nothing of its safe area began at the window's very top | it begins `platform_web_top` under it (`safe_top`); on iOS, Android and in a test nothing turns |
 | `desktop_native_faults`, `mobile_native_faults` said nothing of a glyph asked for by a name no icon has (nothing is drawn for it) | they name it, and the nearest names there are (`invar_icons::invar_near`): `"house"` is `"home"`, `"person"` is `"user"`, `"x"` is `"close"` |
+| `desktop_ui::Field(field=…)` | gone: a press on the label reaches whatever control the field holds, a switch and a select too. `python3 scripts/upgrade.py APP --out field` takes it out |
+| Desktop: a control in a `Field` was told its `label` again, and a `Field` was read out as a group round it | the control is named by its field, and read with the `description` or the `error` after its name; `label` may go (`Input`, `Select`, `Switch`, `Slider`, … 36 of them), and one that is still said wins. The group is said only where the field holds no control. A test that looks for `Group "Name"` looks for the control |
+| Desktop `Field` in a `Section` or a `WellGroup` stood as in a form, its label over the control | a row of that group, words at the start and control at the end; in a `Form` inside it, as that form lays its fields |
+| Desktop: a text field, a slider or a picker put straight in a row was as wide as what was in it, or nothing wide | its own width (256, 128 for a figure, 120 at least for a select), giving way in a narrow window; `.width(…)` or `.grow(…)` said on what it returns stands as before. In a column nothing turns |
+| Desktop `Form(disabled=)` turned off the `Field`s in it alone | everything between its head and its foot, a bare `Checkbox` or `Button` too |
+| Desktop `Checkbox`, `RadioGroup` and their groups were drawn as ever in a `Field` with an `error` | the marks not chosen take the danger edge |
+| Desktop `Item(value=)` was read out and not drawn | drawn at the row's end, before its chevron; with a `trailing` of your own, read out alone, as before |
+| Desktop `Table` in a `Section` or a `WellGroup` stood its words 12pt in from the group's side by its own cells, its rules edge to edge | on the line of the group's rows, its rules as theirs |
+| Desktop `InputGroup(start=[InputAddon::Text(…)])`: a gap between `https://` and what is typed | none: one address |
