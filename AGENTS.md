@@ -1,8 +1,8 @@
-# Working in invar-component
+# Working in invar-ui
 
 Rules for anyone (person or agent) changing this repository. Keep them true in what you change.
 
-`invar-component` is the unified component monorepo for [Invar](https://github.com/AFK-surf/invar), written in pure Pion.
+`invar-ui` is the unified component monorepo for [Invar](https://github.com/AFK-surf/invar), written in pure Pion.
 It houses two strictly isolated UI paradigms and a shared interactive playground:
 
 - **Desktop** (`packages/desktop_{tokens,icon_pack,ui,audit,shots,bench}`): detailed design, token, motion, optical

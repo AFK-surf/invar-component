@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-`invar-component` itself is licensed under the MIT License (see [`LICENSE`](LICENSE)).
+`invar-ui` itself is licensed under the MIT License (see [`LICENSE`](LICENSE)).
 
 Invar's own icons (`packages/invar_icons/`) are original to this repository and under its license. The icon engines in `packages/desktop_icon_pack/` and `packages/mobile_icon_pack/` bundle vector glyph outlines
 extracted from permissively licensed open-source icon libraries (`scripts/gen_desktop_icons.py`,

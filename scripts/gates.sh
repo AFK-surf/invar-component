@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The one list of gates for invar-component (Desktop + Mobile + Playground), run before every commit and by CI.
+# The one list of gates for invar-ui (Desktop + Mobile + Playground), run before every commit and by CI.
 #
 # usage: bash scripts/gates.sh [--commits BASE] [--native-only] [--scope all|desktop|mobile|playground] [--changed-from BASE] [--print-scope]
 #   --commits BASE       also look over the commits since BASE (scripts/check_hygiene.py --commits), and that no icon BASE has lost its name.

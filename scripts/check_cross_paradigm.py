@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Zero-waiver cross-paradigm isolation gate for invar-component.
+"""Zero-waiver cross-paradigm isolation gate for invar-ui.
 
 Desktop (`packages/desktop_*`) and Mobile (`packages/mobile_*`) are strictly isolated paradigms:
   - No `packages/desktop_*` manifest or `.pion` source (production or `*_test.pion`) may depend on or import any
@@ -8,7 +8,7 @@ Desktop (`packages/desktop_*`) and Mobile (`packages/mobile_*`) are strictly iso
   - No `packages/mobile_*` manifest or `.pion` source (production or `*_test.pion`) may depend on or import any
     `desktop_*` package, directly, via aliases, or transitively (`[DEP_CROSS_PARADIGM]`).
   - Only `packages/playground` may reach both `desktop_*` and `mobile_*`.
-  - No manifest may reference the retired external `AFK-surf/invar-mobile` repository (with or without `.git`).
+  - No manifest may reference the retired mobile or component repositories (with or without `.git`).
 
 usage: python3 scripts/check_cross_paradigm.py [--root DIR]
 """
@@ -25,7 +25,7 @@ _LEX_RE = re.compile(
     re.S,
 )
 IMPORT_RE = re.compile(r'^\s*import\s+"([^"]+)"', re.M)
-RETIRED_MOBILE_RE = re.compile(r"AFK-surf/invar-mobile(?:\.git)?(?=$|[\s\"'/?#])", re.I)
+RETIRED_REPO_RE = re.compile(r"AFK-surf/(?:invar-mobile|invar-component)(?:\.git)?(?=$|[\s\"'/?#])", re.I)
 
 _KV_RE = re.compile(r'^\s*([A-Za-z0-9_-]+)\s*=\s*(.+)$')
 _STR_FIELD_RE = re.compile(r'\b(package|path|subdir|git)\s*=\s*"([^"]+)"')
@@ -208,8 +208,8 @@ def cross_paradigm_faults(root=ROOT):
     if os.path.isfile(root_manifest):
         raw = open(root_manifest, encoding="utf-8").read()
         clean = strip_toml_comments(raw)
-        if RETIRED_MOBILE_RE.search(clean):
-            faults.append("[DEP_CROSS_PARADIGM] pion.toml: retired external AFK-surf/invar-mobile reference is forbidden")
+        if retired := RETIRED_REPO_RE.search(clean):
+            faults.append(f"[DEP_CROSS_PARADIGM] pion.toml: retired external {retired.group()} reference is forbidden")
         ws_deps = parse_toml_dep_entries(raw, ("workspace.dependencies",))
         for dep_key, ent in sorted(ws_deps.items()):
             targets = resolve_entry_targets(dep_key, ent, {})
@@ -236,8 +236,8 @@ def cross_paradigm_faults(root=ROOT):
             raw = open(manifest, encoding="utf-8").read()
             clean = strip_toml_comments(raw)
             rel_m = os.path.relpath(manifest, root)
-            if RETIRED_MOBILE_RE.search(clean):
-                faults.append(f"[DEP_CROSS_PARADIGM] {rel_m}: retired external AFK-surf/invar-mobile reference is forbidden")
+            if retired := RETIRED_REPO_RE.search(clean):
+                faults.append(f"[DEP_CROSS_PARADIGM] {rel_m}: retired external {retired.group()} reference is forbidden")
             entries = parse_toml_dep_entries(raw, ("dependencies", "dev-dependencies", "build-dependencies"))
             for alias, ent in sorted(entries.items()):
                 targets = resolve_entry_targets(alias, ent, ws_deps)

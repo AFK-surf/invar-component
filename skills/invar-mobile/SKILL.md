@@ -5,7 +5,7 @@ description: Build native-feeling iOS and Android screens in Pion with the invar
 
 # invar-mobile
 
-`invar-mobile` (`packages/mobile_*` in github.com/AFK-surf/invar-component, MIT) is a component library for phones on
+`invar-mobile` (`packages/mobile_*` in github.com/AFK-surf/invar-ui, MIT) is a component library for phones on
 [Invar](https://github.com/AFK-surf/invar): one native behaviour on iOS and Android (HIG text styles, 44pt / 48dp
 targets, 1:1 gestures, interruptible springs, no web idioms) under a look a product chooses. Its own look, used when
 nobody asks for another, is white paper, one blue accent, solid floating surfaces and Inter. This skill is how to
@@ -31,8 +31,8 @@ The `///|` comment over a component is its full specification.
 
 ```toml
 [dependencies]
-mobile_tokens = { git = "https://github.com/AFK-surf/invar-component.git", rev = "<sha>", subdir = "packages/mobile_tokens" }
-mobile_ui = { git = "https://github.com/AFK-surf/invar-component.git", rev = "<sha>", subdir = "packages/mobile_ui" }
+mobile_tokens = { git = "https://github.com/AFK-surf/invar-ui.git", rev = "<sha>", subdir = "packages/mobile_tokens" }
+mobile_ui = { git = "https://github.com/AFK-surf/invar-ui.git", rev = "<sha>", subdir = "packages/mobile_ui" }
 # tests: mobile_audit, from the same repository and rev
 
 [render_thread]

@@ -7,7 +7,7 @@ const vm = require("vm");
 const assert = require("assert");
 
 const source = fs.readFileSync(path.join(__dirname, "storage.mjs"), "utf8");
-const K = { main: "invar-component-playground-v1", spill: "invar-component-playground-pending", migrated: "invar-component-playground-idb-migrated-v1" };
+const K = { main: "invar-ui-playground-v1", spill: "invar-ui-playground-pending", migrated: "invar-ui-playground-idb-migrated-v1" };
 
 function fakeLocalStorage(init = {}, opts = {}) {
   const m = new Map(Object.entries(init));
@@ -26,10 +26,10 @@ function fakeLocalStorage(init = {}, opts = {}) {
 // An IndexedDB holding `lines` in its "settings" store (or no store when `lines` is null), answering synchronously.
 function fakeIndexedDB(lines) {
   return {
-    open() {
+    open(name) {
       const req = {};
       setImmediate(() => {
-        if (lines === null) {
+        if (name !== "invar-component-playground" || lines === null) {
           req.transaction = { abort() {} };
           req.onupgradeneeded && req.onupgradeneeded();
           return;
@@ -78,6 +78,67 @@ function rtOf() {
 const tick = () => new Promise(r => setImmediate(() => setImmediate(() => setImmediate(r))));
 const cases = [];
 const test = (name, fn) => cases.push([name, fn]);
+
+const previous = {
+  main: "invar-component-playground-v1",
+  spill: "invar-component-playground-pending",
+  migrated: "invar-component-playground-idb-migrated-v1",
+};
+
+test("an IndexedDB-only visitor gets the previous database's settings", async () => {
+  const ls = fakeLocalStorage();
+  load({ localStorage: ls, indexedDB: fakeIndexedDB(["pg dark 1"]) });
+  await tick();
+  assert.strictEqual(new Map(JSON.parse(ls.getItem(K.main))).get("pg dark"), "pg dark 1");
+  assert.strictEqual(ls.getItem(K.migrated), "1");
+});
+
+test("copy plain lines and the migration marker without reopening IndexedDB", async () => {
+  const ls = fakeLocalStorage({ [previous.main]: '["pg dark 1"]', [previous.spill]: '["lang -1 ja"]', [previous.migrated]: "1" });
+  let opens = 0;
+  load({ localStorage: ls, indexedDB: { open() { opens++; } } });
+  await tick();
+  assert.strictEqual(opens, 0);
+  assert.strictEqual(ls.getItem(K.migrated), "1");
+  assert.deepStrictEqual(JSON.parse(ls.getItem(K.main)), [["pg dark", "pg dark 1"], ["lang -1", "lang -1 ja"]]);
+});
+
+test("a corrupt main key does not block the spill or IndexedDB", async () => {
+  const ls = fakeLocalStorage({ [previous.main]: "{corrupt", [previous.spill]: '{"lang -1":"lang -1 ja"}' });
+  const s = load({ localStorage: ls, indexedDB: fakeIndexedDB(["pg dark 1"]) });
+  assert.strictEqual(s.module.exports.readLocalStorage().writable, true);
+  assert.strictEqual(new Map(JSON.parse(ls.getItem(K.main))).get("lang -1"), "lang -1 ja");
+  await tick();
+  assert.strictEqual(new Map(JSON.parse(ls.getItem(K.main))).get("pg dark"), "pg dark 1");
+  const broken = fakeLocalStorage({ [previous.main]: "{corrupt" });
+  load({ localStorage: broken, indexedDB: fakeIndexedDB(null) });
+  await tick();
+  assert.strictEqual(broken.getItem(K.main), null);
+});
+
+test("when the copy exceeds quota the previous settings still work in memory", () => {
+  const old = { [previous.main]: '["pg dark 1"]', [previous.spill]: '["lang -1 ja"]', [previous.migrated]: "1" };
+  const ls = fakeLocalStorage(old, { quota: true });
+  const { records } = load({ localStorage: ls, indexedDB: undefined }).module.exports;
+  assert.strictEqual(records.get("pg dark"), "pg dark 1");
+  assert.strictEqual(records.get("lang -1"), "lang -1 ja");
+  assert.deepStrictEqual(Object.fromEntries(ls.m), old);
+});
+
+test("copy previous settings once, without changing either old key", () => {
+  const { main, spill } = previous;
+  const old = { [main]: '{"pg dark":"pg dark 1"}', [spill]: '[["lang -1","lang -1 ja"]]' };
+  const ls = fakeLocalStorage(old);
+  const read = localStorage => load({ localStorage, indexedDB: undefined }).module.exports.records;
+  assert.strictEqual(read(ls).get("lang -1"), "lang -1 ja");
+  assert.strictEqual(new Map(JSON.parse(ls.getItem(K.main))).get("pg dark"), "pg dark 1");
+  for (const k of [main, spill]) assert.strictEqual(ls.getItem(k), old[k]);
+  for (const key of [K.main, K.spill]) {
+    const records = read(fakeLocalStorage({ ...old, [key]: '[["pg dark","pg dark 0"]]' }));
+    assert.strictEqual(records.get("pg dark"), "pg dark 0");
+    assert.ok(!records.has("lang -1"));
+  }
+});
 
 test("fresh load says the browser's language", async () => {
   const ls = fakeLocalStorage();

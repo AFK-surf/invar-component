@@ -163,7 +163,7 @@ async function scene(name, hash, dark) {
     await within(l, 20000, "DOMContentLoaded (navigate)");
     await waitReady();
   }
-  await page.evalJs(`localStorage.setItem("invar-component-playground-v1", ${JSON.stringify(JSON.stringify(dark ? [["pg dark", "pg dark 1"]] : [["pg dark", "pg dark 0"]]))}); 1`);
+  await page.evalJs(`localStorage.setItem("invar-ui-playground-v1", ${JSON.stringify(JSON.stringify(dark ? [["pg dark", "pg dark 1"]] : [["pg dark", "pg dark 0"]]))}); 1`);
   holding = true; held = [];
   const l = loaded();
   step(name + ": reload, wasm held");

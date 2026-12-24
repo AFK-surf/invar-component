@@ -152,7 +152,7 @@ async function runCase(name, opts) {
     clearTimeout,
     queueMicrotask,
     console,
-    location: { href: 'https://example.com/invar-component/' + (opts.search || ''), search: opts.search || '', hash: '', reload() {} },
+    location: { href: 'https://example.com/invar-ui/' + (opts.search || ''), search: opts.search || '', hash: '', reload() {} },
     WebAssembly: { RuntimeError: class {}, CompileError: class {}, LinkError: class {}, async compile() { return {}; }, async instantiate() { return { exports: {} }; } },
     addEventListener(t, fn) { (listeners[t] ||= []).push(fn); },
     removeEventListener() {},

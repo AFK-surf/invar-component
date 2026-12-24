@@ -2,9 +2,9 @@
 // The playground's settings kept in localStorage, read synchronously at load so the first frame already has them;
 // a one-time idle migration of the old IndexedDB store; the clipboard; and the address bar's hash (#/components/<id>,
 // #/styles, #/desktop, #/saved) followed both ways, with Back and Forward.
-const storageKey = "invar-component-playground-v1";
-const legacySpillKey = "invar-component-playground-pending";
-const migratedKey = "invar-component-playground-idb-migrated-v1";
+const storageKey = "invar-ui-playground-v1";
+const legacySpillKey = "invar-ui-playground-pending";
+const migratedKey = "invar-ui-playground-idb-migrated-v1";
 const records = new Map();
 const warn = error => { try { console.warn("Playground settings unavailable", error); } catch {} };
 
@@ -50,6 +50,7 @@ function mergeEntries(parsed) {
   if (Array.isArray(parsed)) {
     for (const entry of parsed) {
       if (Array.isArray(entry) && typeof entry[0] === "string" && typeof entry[1] === "string") records.set(entry[0], entry[1]);
+      else if (typeof entry === "string" && entry) records.set(recordKeyOf(entry), entry);
     }
   } else if (parsed && typeof parsed === "object") {
     for (const [key, line] of Object.entries(parsed)) {
@@ -70,21 +71,39 @@ function persistLocalStorage() {
   }
 }
 
+// Parse each source independently so a broken main value cannot hide a recoverable spill.
+function mergeStored(raw) {
+  if (raw === null) return false;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return false;
+    mergeEntries(parsed);
+    return true;
+  } catch (error) { warn(error); return false; }
+}
+
 function readLocalStorage() {
   let writable = false;
   let migrated = false;
   try {
     if (typeof localStorage === "undefined") return { writable: false, migrated: false };
     migrated = localStorage.getItem(migratedKey) === "1";
-    const raw = localStorage.getItem(storageKey);
-    if (raw) mergeEntries(JSON.parse(raw));
-    const spillRaw = localStorage.getItem(legacySpillKey);
-    if (spillRaw) {
-      let kept = null;
-      try { kept = JSON.parse(spillRaw); } catch { kept = null; }
-      if (Array.isArray(kept) && kept.length) mergeEntries(kept);
-      // (the spill goes only once what it held is safely in the main key)
-      if (persistLocalStorage()) localStorage.removeItem(legacySpillKey);
+    let raw = localStorage.getItem(storageKey);
+    let spillRaw = localStorage.getItem(legacySpillKey);
+    const fallback = raw === null && spillRaw === null;
+    if (fallback) {
+      raw = localStorage.getItem("invar-component-playground-v1");
+      spillRaw = localStorage.getItem("invar-component-playground-pending");
+    }
+    const mainValid = mergeStored(raw);
+    const spillValid = mergeStored(spillRaw);
+    if (fallback && (mainValid || spillValid)) {
+      if (persistLocalStorage() && localStorage.getItem("invar-component-playground-idb-migrated-v1") === "1") {
+        markMigrated();
+        migrated = true;
+      }
+    } else if (!fallback && spillValid && persistLocalStorage()) {
+      localStorage.removeItem(legacySpillKey);
     }
     writable = true;
   } catch (error) { warn(error); }
@@ -101,6 +120,11 @@ function markMigrated() {
   } catch (error) { warn(error); }
 }
 
+// An empty database must not turn corrupt settings into an empty main key.
+function finishMigration() {
+  if (!records.size || persistLocalStorage()) markMigrated();
+}
+
 // Merges the old IndexedDB store's lines into the records, once. Marked done only when IndexedDB was really read
 // (or holds nothing) and the merged records were written to the main key: a failed write is tried again next load.
 function migrateLegacyIndexedDB() {
@@ -111,14 +135,14 @@ function migrateLegacyIndexedDB() {
     request.onupgradeneeded = () => {
       // (a fresh database holds nothing to migrate: drop it unmade, and only then call it done)
       try { request.transaction && request.transaction.abort(); } catch {}
-      if (persistLocalStorage()) markMigrated();
+      finishMigration();
     };
     request.onsuccess = () => {
       const db = request.result;
       const done = () => { try { db.close(); } catch {} };
       try {
         if (!db.objectStoreNames || !db.objectStoreNames.contains || !db.objectStoreNames.contains("settings")) {
-          if (persistLocalStorage()) markMigrated();
+          finishMigration();
           done();
           return;
         }
@@ -131,7 +155,7 @@ function migrateLegacyIndexedDB() {
               const key = recordKeyOf(line);
               if (!records.has(key)) records.set(key, line);
             }
-            if (persistLocalStorage()) markMigrated();
+            finishMigration();
           } catch (error) { warn(error); }
           finally { done(); }
         };

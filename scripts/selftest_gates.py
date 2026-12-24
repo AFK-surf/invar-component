@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unified red/green counterexample selftest for invar-component (Desktop + Mobile + Cross-Paradigm + Unified Gates).
+"""Unified red/green counterexample selftest for invar-ui (Desktop + Mobile + Cross-Paradigm + Unified Gates).
 
 Runs:
   1. `scripts/selftest_desktop_gates.py` (all Desktop layer, arch, hygiene, invar rev, and CLI checks)
@@ -10,7 +10,7 @@ Runs:
        in a comment, in a test GREEN
      - `check_hygiene.py`: index/HEAD rejects "open", legacy-mobile-tip ancestor allows "open", GitHub refs/pull/N/merge
        PR commit with "open" is RED, all history rejects "iconists"
-     - `check_invar_rev.py`: residual external `AFK-surf/invar-mobile` (with or without `.git`) in manifest or lock is RED;
+     - `check_invar_rev.py`: retired repository URL (with or without `.git`) in manifest or lock is RED;
        a CI workflow or the playground's tools on another Pion compiler RED, all on one GREEN
      - `check_color.py`: a palette kept two ways and a hex colour in the libraries are RED; black, white, seeds GREEN
      - `check_doc_colors.py`: a stale, an unplaced and a lost figure and a WCAG ratio on an `Lc` floor are RED; `--write`
@@ -376,11 +376,12 @@ def test_unified_hygiene_merge_history():
         assert rc == 1, f"expected leaked iconists in merge history RED:\n{out}"
 
 
-def test_invar_rev_forbids_retired_mobile_git():
+def test_invar_rev_forbids_retired_repos():
     rev = "a" * 40
     invar_line = f'view = {{ git = "https://github.com/AFK-surf/invar.git", rev = "{rev}", subdir = "packages/view" }}\n'
     lock_block = f'[[package]]\nname = "view"\ngit = "https://github.com/AFK-surf/invar.git"\nref = "rev:{rev}"\nrev = "{rev}"\n'
-    for url in ("https://github.com/AFK-surf/invar-mobile.git", "https://github.com/AFK-surf/invar-mobile"):
+    for repo in ("invar-mobile", "invar-mobile.git", "invar-component", "invar-component.git"):
+        url = f"https://github.com/AFK-surf/{repo}"
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             write_tree(root, {
@@ -392,6 +393,8 @@ def test_invar_rev_forbids_retired_mobile_git():
                 ),
                 "packages/playground/pion.lock": lock_block,
             })
+            cross_rc, out = run_cross(root)
+            assert cross_rc == 1 and repo in out, f"expected retired {url} RED: {out}"
             buf = io.StringIO()
             old = sys.stderr
             sys.stderr = buf
@@ -399,7 +402,7 @@ def test_invar_rev_forbids_retired_mobile_git():
                 rc = check_invar_rev.check_invar_rev(root=str(root))
             finally:
                 sys.stderr = old
-            assert rc == 1 and "invar-mobile" in buf.getvalue(), f"expected retired {url} RED:\n{buf.getvalue()}"
+            assert rc == 1 and repo in buf.getvalue(), f"expected retired {url} RED:\n{buf.getvalue()}"
 
 
 def test_invar_rev_wants_one_compiler():
@@ -1205,7 +1208,7 @@ def main():
         ("a byte of a word taken for a letter of it (BYTE_AS_CHAR)", test_byte_as_char_gate),
         ("a Markdown editor's places turned into a field's in one place (FIELD_PLACE)", test_field_place_gate),
         ("unified hygiene merge history (legacy tip, refs/pull/N/merge RED, iconists RED)", test_unified_hygiene_merge_history),
-        ("invar_rev forbids retired invar-mobile (with and without .git)", test_invar_rev_forbids_retired_mobile_git),
+        ("invar_rev forbids retired repositories (with and without .git)", test_invar_rev_forbids_retired_repos),
         ("invar_rev wants one Pion compiler in every workflow and the playground's tools", test_invar_rev_wants_one_compiler),
         ("CI test snapshot and selection", test_ci_reach),
         ("gates.sh --scope / --changed-from CLI & derive_scope (--no-renames)", test_gates_scope_cli_and_derive_scope),

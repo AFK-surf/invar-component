@@ -7,8 +7,8 @@ components, new optional arguments with defaults), and code calling it as 0.1 di
 
 ## Pin both repositories together
 
-> Note: `AFK-surf/invar-mobile` has been merged into `AFK-surf/invar-component`; all `mobile_*` packages now live under
-> `packages/mobile_*` in `https://github.com/AFK-surf/invar-component.git`.
+> Note: `AFK-surf/invar-mobile` has been merged into `AFK-surf/invar-ui`; all `mobile_*` packages now live under
+> `packages/mobile_*` in `https://github.com/AFK-surf/invar-ui.git`.
 
 The packages are pinned by commit, and 0.2 is pinned to a newer Invar (`d61b1ef5`, see the root `pion.toml`). Move
 your own Invar pin to the same revision in the same change as the component repo one, so the build holds one Invar:
@@ -16,9 +16,9 @@ the components are built against that revision's `view` and `ui`, and are tested
 
 ```toml
 [dependencies]
-mobile_tokens = { git = "https://github.com/AFK-surf/invar-component.git", rev = "<sha>", subdir = "packages/mobile_tokens" }
-mobile_ui = { git = "https://github.com/AFK-surf/invar-component.git", rev = "<sha>", subdir = "packages/mobile_ui" }
-view = { git = "https://github.com/AFK-surf/invar.git", rev = "<the rev invar-component's pion.toml names>", subdir = "packages/view" }
+mobile_tokens = { git = "https://github.com/AFK-surf/invar-ui.git", rev = "<sha>", subdir = "packages/mobile_tokens" }
+mobile_ui = { git = "https://github.com/AFK-surf/invar-ui.git", rev = "<sha>", subdir = "packages/mobile_ui" }
+view = { git = "https://github.com/AFK-surf/invar.git", rev = "<the rev invar-ui's pion.toml names>", subdir = "packages/view" }
 ```
 
 Nothing moves under a pinned commit: an app that stays on the 0.1 commit (and its Invar) keeps building as it did, and
