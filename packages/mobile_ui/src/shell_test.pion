@@ -845,3 +845,139 @@ test "shell: the system's tab on screen pressed again goes back to the first pag
     t.dispose()
   }
 }
+
+///| A shell of a tab of three rows and one of `rows` (`48pt` each) under a stack, on a device held in `pose` whose system
+///| draws the tabs; `pose` `""`, on a phone that draws its own.
+fn shell_test_edges(pose : String, tab : signals::Signal[Int], rows : signals::Signal[Int], nav : nav::NavController[String]) -> ui::Tester {
+  let tabs = [TabItem::new("Home", icon="home"), TabItem::new("Orders", icon="inbox")]
+  let host = SystemChromeHost::new()
+  let presence = SheetPresence::new()
+  let app = fn(r : view::View) -> Unit {
+    let _ = NavStack(r, nav~, root=fn(v) {
+      let _ = MobileShell(v, tabs=fn() { tabs }, selected=fn() { tab.get() }, on_select=fn(i) { tab.set(i) }, presence~, page=fn(col : view::View, at : Int) -> Unit {
+        let _ = col.box(fn(all : view::View) -> Unit {
+          let _ = all.height(view::Live::By(fn() { Some(48.0 * (if at == 0 { 3 } else { rows.get() }).to_double()) }))
+          let _ = Label(all, text=fn() { tabs[at].label }, style=mobile_tokens::TextStyle::Callout)
+        })
+      })
+    }, page=fn(v, _route) { let _ = Label(v, text=fn() { "Order 1042" }, style=mobile_tokens::TextStyle::Callout) })
+  }
+  if pose == "" {
+    let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root : view::View) {
+      let _ = root.box(fn(p : view::View) -> Unit {
+        mobile_tokens::provide_theme(p, fn() { false })
+        mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+        mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+        app(p.fill())
+      })
+    })
+    let _ = t.frames(3, ms=16.0)
+    return t
+  }
+  system_chrome_test_on(system_chrome_test_pose(pose), fn(root : view::View) -> Unit {
+    ui::on_message(hostapi::system_channel, fn(json, _b) { let _ = host.said(json) })
+    let _ = SystemChrome(root, host~, places=fn() { tabs }, place_ids=fn() { ["home", "orders"] }, selected=fn() { tab.get() }, on_select=fn(i) { tab.set(i) }, children=app)
+  })
+}
+
+///| How long the soft edge over the foot is drawn (`0`: none is).
+fn shell_test_edge(t : ui::Tester) -> Double {
+  for f in t.drawn_fades() {
+    if f.4 > 0.0 {
+      return f.4
+    }
+  }
+  0.0
+}
+
+///| All that is drawn, where and how.
+fn shell_test_picture(t : ui::Tester) -> String {
+  let mut all = "\{shell_test_edge(t)}"
+  for d in t.drawn() {
+    if d.alpha > 0.002 {
+      all = all + "\n\{d.words} \{d.x} \{d.y} \{d.w} \{d.h} \{d.ground} \{d.alpha} \{d.radius}"
+    }
+  }
+  all
+}
+
+test "shell: a tab turned to while a page slides over it or off it is, every frame, as if it had been there all along, its soft edge too" {
+  for pose in ["outer84", "outer70", "land", "up"] {
+    for way in [(0, 1), (1, 0)] {
+      let (from, to) = way
+      for pops in [false, true] {
+        let run = fn(first : Int) -> Array[String] {
+          let tab = signals::signal(first)
+          let nav = nav::NavController::new("root", "root")
+          let t = shell_test_edges(pose, tab, signals::signal(40), nav)
+          nav.push("order", "order")
+          if pops {
+            mobile_audit::walk_on(t, 60)
+            let _ = nav.pop()
+          }
+          let _ = t.frames(4, ms=16.0)
+          tab.set(to)
+          let seen : Array[String] = []
+          for _i in 0..<6 {
+            let _ = t.frame(ms=16.0)
+            debug_assert(shell_test_edge(t) == (if to == 1 { 40.0 } else { 24.0 }), "\{pose}, tab \{to}: its edge \{shell_test_edge(t)}")
+            seen.push(shell_test_picture(t))
+          }
+          mobile_audit::walk_on(t, 60)
+          t.dispose()
+          seen
+        }
+        let turned = run(from)
+        let there = run(to)
+        for i in 0..<turned.length() {
+          debug_assert(turned[i] == there[i], "\{pose}, \{from} to \{to}, pops \{pops}, frame \{i}:\n\{turned[i]}\nand there all along:\n\{there[i]}")
+        }
+      }
+    }
+  }
+}
+
+test "shell: the soft edge is a tab's own: glides as the rows in sight come and go, whole at once where they did out of sight, drawing nothing then" {
+  for pose in ["", "outer84"] {
+    let tab = signals::signal(1)
+    let rows = signals::signal(3)
+    let t = shell_test_edges(pose, tab, rows, nav::NavController::new("root", "root"))
+    debug_assert(shell_test_edge(t) == 24.0, "\{pose}: at rest, \{shell_test_edge(t)}")
+    // (in sight: from one length to the other on its way, no frame a jump, nothing laid out past the first)
+    for n in [40, 3] {
+      let mut was = shell_test_edge(t)
+      let mut between = 0
+      rows.set(n)
+      for i in 0..<40 {
+        let _ = t.frame(ms=1000.0 / 120.0)
+        let now = shell_test_edge(t)
+        debug_assert((now - was).abs() < 4.0, "\{pose}, \{n} rows, frame \{i}: from \{was} to \{now}")
+        debug_assert(i < 2 || t.frame_perf().laid == 0, "\{pose}, \{n} rows: laid out at frame \{i}")
+        if now > 24.5 && now < 39.5 {
+          between += 1
+        }
+        was = now
+      }
+      debug_assert(between > 4, "\{pose}, \{n} rows: glides, \{between} frames between")
+      mobile_audit::walk_on(t, 60)
+      debug_assert(shell_test_edge(t) == (if n == 40 { 40.0 } else { 24.0 }), "\{pose}, \{n} rows: \{shell_test_edge(t)} in the end")
+    }
+    // (out of sight: no frame for it; back on it, its own length from the first)
+    for n in [40, 3, 40] {
+      tab.set(0)
+      mobile_audit::walk_on(t, 60)
+      rows.set(n)
+      let hash = t.frame_hash()
+      let _ = t.frame(ms=16.0)
+      debug_assert(t.frame_hash() == hash, "\{pose}: rows of a tab out of sight draw nothing")
+      mobile_audit::assert_idle_quiet(t, label="\{pose}: rows of a tab out of sight")
+      tab.set(1)
+      for i in 0..<6 {
+        let _ = t.frame(ms=1000.0 / 120.0)
+        debug_assert(shell_test_edge(t) == (if n == 40 { 40.0 } else { 24.0 }), "\{pose}, back on \{n} rows, frame \{i}: \{shell_test_edge(t)}")
+      }
+      mobile_audit::walk_on(t, 60)
+    }
+    t.dispose()
+  }
+}
