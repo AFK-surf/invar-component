@@ -202,6 +202,7 @@ What stands in the world acts as it does there: by what holds it, by who moves i
 | on a hook, a foot or a grip | `Rock`, `Ring`, `Weigh`, `Slosh` | one hinge, that of the drawing; the far end goes 2.3 units at most, so a long arm swings through fewer degrees; what is poured in stays level, and what hangs from a beam stays plumb |
 | by one end, or along one edge, and it gives | `Sway`, `Flutter` | what is held stays where it is, and all of it stays as long as it is; the further from there the more it is turned and the later. A leaf turns over to its side as the wind takes it. Through a cloth a wave runs from its mast to its loose edge, and what lies across it keeps its way |
 | whole, and part of it hangs loose | `Trail` | goes as in `Carry`; what hangs from it is fast at its root, and every point of it is where the stiff thing had it a while ago, the longer ago the further from there. What swims by a jet gets narrower as it lets that out |
+| on a head, with a weight on a soft tail | `Dangle` | the head nods, and that is seen first; the thing goes with it and keeps its form. Only the tail gives: its root is fast, and the weight on its end stays behind, is thrown up, falls past its place and swings out |
 | on wheels | `Ride` | a wheel turns by what has rolled under it, so a small one turns faster; a line across it is there only while it turns; the wheels stay on the road, and what is on them hangs back as it sets off and leans forward as it is braked |
 | in two hands | `Keys` | a thumb presses one key and holds it a moment, the other thumb the other key twice; the whole tips under each, by how far the key is from its middle, and comes back a little too far |
 | under a finger, or in a hand that tips it | `Press` with an `IconLaw` | nothing comes out before the head is half way down, or the pot half tipped; it leaves its mouth by its law, and what is thrown out goes apart in a cone; the vessel of a pump stands |
@@ -247,6 +248,7 @@ The rhythm was measured frame by frame, at 60 frames a second, on the icon anima
 | `icon_next_wisp` | 66 apart | rain, steam, confetti |
 | `Sway`, `Flutter` | the loose end 60 after the one that is held; that of a cloth 200, in swings of 150 | leaves, flowers, tails, ribbons; flags |
 | `Trail` | the loose end 67 after its root for hairs, 150 in the water, 183 for a tail in the air | brushes, what swims with arms, a kite |
+| `Dangle` | the head at 110, 270, 460, home at 620; the weight highest at 327, lowest at 472, at rest at 833 | a cap with a bobble |
 | `Ride` | gathers speed to 250, is braked from 417, stands at 833 | whatever has wheels |
 | `Keys` | in by 67, held to 117, out by 233; the next one 217 later | what is played with two thumbs |
 | `Press` | the drive it names (`Button`, `Motor` for a pot that is tipped); what it lets out leaves half a first step after the hand: 50, 125 | sprays, pumps, a bell on a desk, a teapot |
