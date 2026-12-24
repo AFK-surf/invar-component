@@ -5,7 +5,7 @@ from math import dist
 from icon_bodies import Body, CORNER, LID, PARCEL, TYRE, arrow, basket, carved, cross, hours, little_heart, loupe, minus, padlock, parcel, plus, tick
 from icon_cut import PEN, SLASH, apart, bar, box, cut, disc, ease, grow, join, pen, plates, poly, rail, rails, shell, solid, trim
 from icon_geom import arrowhead, belt, circle_arc, line, polar
-from icon_parts import bend, curve, moored, ring_, yielding
+from icon_parts import bend, curve, moored, ring_, spokes, yielding
 from icon_shards.shard_e_world import fringe
 
 # The bag of `shopping-bag`, its rim a quarter higher and its strap a quarter wider on either side, so that a mark has room between the two ends
@@ -116,8 +116,10 @@ def parcels(add):
 
 def rides(add):
     cabin, stand = [(10.25, 2.5), (10.25, 5.5), (12.5, 5.5), (15, 8.75), (15, 12.5)], lambda rear: (9.5, 4.75, 11.75, rear, 11.25)
+    axles = lambda rear: [(x, 11.75, TYRE) for x in (rear, 11.25)]
     load, frame, filled = lorry(poly([(1, 2.5), *cabin, (1, 12.5)], [1.5, .75, .25, .75, 1, 1, 1]), *stand(4.75))
-    add('truck', 'square', *rails(0, [load]), *frame, pivots=[(8, 8)], solid=plates(0, *filled))
+    add('truck', 'square', *rails(0, [load]), *frame, *spokes(*axles(4.75)), hidden=(1, 2), pivots=[(8, 8), *[a[:2] for a in axles(4.75)]],
+        solid=(*plates(0, *filled), *spokes(*axles(4.75), full=True)))
     # An eighth smaller than elsewhere, or it has half a unit to the walls under a bold pen.
     laden(add, 'truck-check', tick(6.125, 6.25, .875), low=carved(tick(5.75, 5.25)))
     x, y = 3.5, 5.25
@@ -135,8 +137,9 @@ def rides(add):
     wall, frame, _ = lorry(body, *stand(5.25))
     air = lambda *lines: [pen((a, y), (b, y), part=i) for i, (a, b, y) in enumerate(lines, 1)]
     add('truck-fast', 'square', *rails(0, trim(wall, box(0, 0, 3.75, 16, 0))), *frame, *air((5.25, 2.5, 5.5), (3.5, 1, 8)),
-        pivots=[(8, 8), (5.25, 5.5), (5.25, 8)],
-        solid=(*plates(0, *lorry(cut(body, box(0, 0, 4.75, 16, 0)), *stand(5.25))[2]), *air((3, 1.75, 5.5), (3, 1, 8))))
+        *spokes(*axles(5.25), part=3), hidden=(3, 4), pivots=[(8, 8), (5.25, 5.5), (5.25, 8), *[a[:2] for a in axles(5.25)]],
+        solid=(*plates(0, *lorry(cut(body, box(0, 0, 4.75, 16, 0)), *stand(5.25))[2]), *air((3, 1.75, 5.5), (3, 1, 8)),
+               *spokes(*axles(5.25), part=3, full=True)))
 
 
 def yard(add):

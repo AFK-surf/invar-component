@@ -119,7 +119,7 @@ def play(add):
     # The gaps between the keys are lines of the pen in the outline and air in the solid.
     marks = lambda w, *at: [join(box(x, 0, x+2.5, 8.75, 0), bar((x+1.25, 8), (x+1.25, 16), w, False)) for x in at]
     add('piano', 'square', *shell(0, keys), *plates(0, *[ease(common(m, grow(keys, -.25))) for m in marks(PEN, 4.5, 9)]), solid=plates(0, *apart(ease(cut(keys, *marks(AIR, 4.25, 9.25))))))
-    add('skateboard', 'strip', bend([(1.75, 5.25), (3.5, 7.25), (12.5, 7.25), (14.25, 5.25)], [0, 1.5, 1.5, 0]), *plates(1, disc(4.75, 10.5, 1.5), disc(11.25, 10.5, 1.5)), pivots=[(8, 8), (8, 10.5)])
+    add('skateboard', 'strip', bend([(1.75, 5.25), (3.5, 7.25), (12.5, 7.25), (14.25, 5.25)], [0, 1.5, 1.5, 0]), *plates(0, disc(4.75, 10.5, 1.5), disc(11.25, 10.5, 1.5)), pivots=[(8, 8)])
     marked(add, 'whistle', 'square', ease(join(disc(5.75, 9.25, 4.75), poly([(5.75, 4.5), (15, 4.5), (15, 8.75), (9.5, 8.75), (8, 9.25)], [0, .5, .5, 0, 0])), .75), disc(5.75, 9.25, 1.75))
     stem = poly([(7.25, 6), (8.75, 6), (10.75, 15), (5.25, 15)], 0)
     leaf_, foot = round_((8, 1.5, .5), (11.25, 8.5, 3), (4.75, 8.5, 3)), poly([(7.25, 10.75), (8.75, 10.75), (10.75, 15), (5.25, 15)], .25)

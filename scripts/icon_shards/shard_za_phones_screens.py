@@ -60,10 +60,10 @@ def telephones(add):
     lid, base, keys = box(3, 1, 13, 7, [2.5, 2.5, 1.25, 1.25]), box(3, 8, 13, 15, [1.25, 1.25, 2.5, 2.5]), keypad(1, 10, 13)
     add('flip-phone', 'upright', *shell(0, lid), *plates(0, cut(base, *keys)), pivots=[(8, 8)],
         solid=plates(0, cut(lid, box(5, 3, 11, 5.25, .5)), cut(base, *keys)))
-    # The handset is the mass of the drawing. It lies on nothing: a fork between the two is a crumb at 12 px.
+    # The handset is the mass of the drawing, and what rings: it rocks on its two ends over a desk that stands. It lies on nothing: a fork between the two is a crumb at 12 px.
     handset = ease(cut(box(1, 1.25, 15, 6, [2.5, 2.5, 1, 1]), box(4.75, 4.25, 11.25, 9, [1, 1, 0, 0])), .75)
     desk, dial = poly([(4, 7), (12, 7), (14.25, 14.75), (1.75, 14.75)], [1, 1, 2, 2]), disc(8, 11, 1.25)
-    add('telephone', 'square', *shell(0, desk), *plates(0, dial, handset), pivots=[(8, 14.25)], solid=plates(0, cut(desk, dial), handset))
+    add('telephone', 'square', *shell(0, desk), *plates(0, dial), *plates(1, handset), pivots=[(8, 14.25), (8, 6)], solid=(*plates(0, cut(desk, dial)), *plates(1, handset)))
 
 
 def beside(add):

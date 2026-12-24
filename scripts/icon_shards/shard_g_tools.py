@@ -114,8 +114,8 @@ def office(add):
     x, y, r = 11.75, 9, 2.75
     paper, seal = box(1, 1, 15, 11.75, 2.5), disc(x, y, r)
     tails = [pen(polar(x, y, r-.75, 90-s*35), (x+s*1.75, 14.25), part=1) for s in (-1, 1)]
-    add('certificate', 'square', *rails(0, yielding(paper, grow(seal, .25))), *plates(0, bar((3.75, 4.75), (11, 4.75)), bar((3.75, 8), (6.75, 8))), ('C', 1, 0, [(x, y), (r, 0)]), *tails,
-        pivots=[(8, 7), (x, y)], solid=(*plates(0, ease(cut(paper, box(x-r-1, y-r-1, 20, 20, [r+1, 0, 0, 0]), bar((3.75, 3.75), (11, 3.75)), bar((3.75, 7), (6.25, 7))), .5)), *plates(1, seal), *tails))
+    add('certificate', 'square', *rails(0, yielding(paper, grow(seal, .25))), *plates(0, bar((3.75, 4.75), (11, 4.75)), bar((3.75, 8), (6.75, 8))), ('C', 0, 0, [(x, y), (r, 0)]), *tails,
+        pivots=[(8, 7), (x, y+r-.75)], solid=(*plates(0, ease(cut(paper, box(x-r-1, y-r-1, 20, 20, [r+1, 0, 0, 0]), bar((3.75, 3.75), (11, 3.75)), bar((3.75, 7), (6.25, 7))), .5)), *plates(0, seal), *tails))
     vault, dial = box(1, 1, 15, 13.5, 2), disc(8, 7.25, 3)
     pads = [('L', 0, 0, [(x, 13), (x, 14.25)]) for x in (4, 12)]
     add('safe', 'square', *shell(0, vault), *plates(1, ring(8, 7.25, 2.75, PEN)), *pads, pivots=[(8, 8), (8, 7.25)],

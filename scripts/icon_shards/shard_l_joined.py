@@ -9,7 +9,7 @@ from icon_cut import (
     AIR, PEN, almond, apart, arc, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, rail, rails, ribbon, ring, round_, shell,
     solid, trim, turn)
 from icon_geom import belt, chain, circle_arc, circle_circle_intersect, fillet_chain, line, polar, spin, valley
-from icon_parts import bead, behind, bend, bowl, cloud, curve, dome, engraved, lean, leaned, moored, ring_, sickle, steady, wall
+from icon_parts import bead, behind, bend, bowl, cloud, curve, dome, engraved, lean, leaned, moored, ring_, sickle, spokes, steady, wall
 from icon_quality import BAR
 
 
@@ -178,13 +178,16 @@ def rides(add):
     rear, front, pipe = disc(10.5, 10.5, 4.5), disc(3.25, 13, 2), pen((4.75, 3), (4.75, 6.25))
     farm = bend([(7.33, 12.5), (3.25, 12.5), (3.25, 6.25), (7.75, 6.25)], [0, .25, 1.25, 0]), bend([(7.75, 7.95), (7.75, 2.25), (12.25, 2.25), (12.25, 7.183)], [0, 1, 1.25, 0])
     body = poly([(2.5, 10.25), (2.5, 5.5), (7, 5.5), (7, 1.5), (13, 1.5), (13, 10.25)], [.25, 1.75, .25, 1.5, 1.75, .25])
-    add('tractor', 'square', *farm, pipe, *plates(1, ring(10.5, 10.5, 4.5)), bead(3.25, 13, 2, 1), bead(10.5, 10.5, 1, 1), pivots=[(8, 8), (10.5, 10.5)],
-        solid=(*plates(0, *apart(ease(cut(body, grow(rear, .75), grow(front, .75)), .25))), pipe, *plates(1, cut(rear, disc(10.5, 10.5, 1.25)), front)))
+    great = 10.5, 10.5, 4.5
+    add('tractor', 'square', *farm, pipe, *plates(0, ring(10.5, 10.5, 4.5)), bead(3.25, 13, 2), bead(10.5, 10.5, 1), *spokes(great), hidden=(1,), pivots=[(8, 8), great[:2]],
+        solid=(*plates(0, *apart(ease(cut(body, grow(rear, .75), grow(front, .75)), .25))), pipe, *plates(0, rear, front), ('Q', 0, 0, rail(disc(10.5, 10.5, 1.25)[0], True)),
+               *spokes(great, full=True)))
     # Seat, tank and the arm that holds the rear wheel meet in one point, and arm and fork both aim at an axle. An engine under it was a tooth.
     fork, seat = bend([(6.75, 3), (9, 3), (11.45, 9.25)], [0, .75, 0]), bend([(2, 5.75), (5.75, 5.75), (6.75, 7), (10.5, 7)], [0, .75, .25, 0])
     arm = 'S', 0, 0, [(6.75, 7), polar(3.75, 11.25, 2.25, -54.8)]
-    add('motorbike', 'tray', fork, seat, arm, ring_(3.75, 11.25, 2.75, 1), ring_(12.25, 11.25, 2.75, 1), pivots=[(8, 8), (3.75, 11.25)],
-        solid=(fork, seat, arm, *plates(1, disc(3.75, 11.25, 2.75), disc(12.25, 11.25, 2.75))))
+    axles = [(x, 11.25, 2.75) for x in (3.75, 12.25)]
+    add('motorbike', 'tray', fork, seat, arm, *[ring_(*a) for a in axles], *spokes(*axles), hidden=(1, 2), pivots=[(8, 8), *[a[:2] for a in axles]],
+        solid=(fork, seat, arm, *plates(0, *[disc(*a) for a in axles]), *spokes(*axles, full=True)))
     # The roof of the cabin runs on as the boom to the small rotor, and the belly comes up to it: a round cabin with a stick was a pot with
     # its lid. The pane is cut out of the solid alone: as a line it filled the cabin.
     pod = fillet_chain([(1.75, 5.25), (14.25, 5.25), (9, 11.25), (1.75, 11.25)], [3, .25, 2, 3], True)
@@ -305,10 +308,11 @@ def nature(add):
     feelers = [pen((8+s*1.25, 3), (8+s*2.75, 1.75)) for s in (1, -1)]
     add('ladybug', 'upright', *shell(0, wing), *steady(0, ease(cut(head, grow(wing, -.75)), .25)), *feelers, pen((8, 5), (8, 14)), *plates(0, *dots),
         solid=(*plates(0, *apart(ease(cut(join(wing, head), bar((8, 6.25), (8, 18)), *dots)))), *feelers))
-    claws = [('U', 0, 0, circle_arc(x, 3.5, 1.75, a, a+270)) for x, a in ((3.5, -15), (12.5, -75))]
-    limbs = [pen((8-s*a, b), (8-s*c, d)) for s in (1, -1) for a, b, c, d in ((4.25, 5.25, 3.5, 7.5), (4.75, 10.5, 6.25, 11.25), (3.5, 13, 4.5, 14.25))]
+    # Each claw turns with its arm about the shoulder, in the wall of the shell.
+    claws = [part for i, (s, a) in enumerate(((1, -15), (-1, -75))) for part in (('U', i, 0, circle_arc(8-s*4.5, 3.5, 1.75, a, a+270)), pen((8-s*4.25, 5.25), (8-s*3.5, 7.5), part=i))]
+    limbs = [pen((8-s*a, b), (8-s*c, d), part=2) for s in (1, -1) for a, b, c, d in ((4.75, 10.5, 6.25, 11.25), (3.5, 13, 4.5, 14.25))]
     back, eyes = box(2, 6.75, 14, 13.75, [2.5, 2.5, 4.25, 4.25]), [disc(6.25, 10.25, .75), disc(9.75, 10.25, .75)]
-    add('crab', 'square', *shell(0, back), *claws, *limbs, *plates(0, *eyes), solid=(*plates(0, cut(back, *eyes)), *claws, *limbs))
+    add('crab', 'square', *shell(2, back), *claws, *limbs, *plates(2, *eyes), pivots=[(4.5, 7.5), (11.5, 7.5), (8, 8)], solid=(*plates(2, cut(back, *eyes)), *claws, *limbs))
     # The first pair of legs reaches up and in, the last one down and in: that grip is what says spider.
     body, head = disc(8, 9.5, 3.5), disc(8, 5.25, 2)
     legs = [('U', 0, 0, fillet_chain([(8-s*x, y) for x, y in q], [0, 1.5, 0])) for s in (1, -1) for q in ([(2.75, 8), (5.75, 6), (5, 1.75)], [(2.75, 11), (5.75, 12.5), (5, 14.25)])]
@@ -355,7 +359,7 @@ def things(add):
     add('lifebuoy', 'disc', ring_(8, 8, 7), ring_(8, 8, 3.5), *[pen(polar(8, 8, 2.75, a), polar(8, 8, 6.25, a)) for a in (45, 135, 225, 315)],
         solid=plates(0, *apart(ease(cut(disc(8, 8, 7), disc(8, 8, 2.75), *[turn(bar((-1, 8), (17, 8), AIR), a) for a in (45, 135)]), .25))))
     add('pi', 'square', pen((1.75, 3.75), (14.25, 3.75)), pen((5, 3.75), (5, 13)), bend([(10.75, 3.75), (10.75, 13), (13.25, 13)], [0, 1.75, 0]))
-    add('dart', 'square', ('U', 0, 0, circle_arc(7, 9, 5.25, 0, 270)), bead(7, 9, 1.25), pen((7, 9), (13.75, 2.25), part=1), bend([(10.75, 2), (10.75, 5.25), (14, 5.25)], [0, .5, 0], 1), pivots=[(7, 9)])
+    add('dart', 'square', ('U', 0, 0, circle_arc(7, 9, 5.25, 0, 270)), bead(7, 9, 1.25), pen((7, 9), (13.75, 2.25), part=1), bend([(10.75, 2), (10.75, 5.25), (14, 5.25)], [0, .5, 0], 1), pivots=[(7, 14.25), (7, 9)])
     bat = turn(ease(join(disc(8, 5, 5.25), box(6, 9, 10, 16, [0, 0, 1.5, 1.5])), .75), -45)
     edge = leaned(0, (3.75, 6.25), (12.25, 6.25), angle=-45)
     add('table-tennis', 'square', *shell(0, bat), edge, bead(2.75, 13, 1.5, 1), pivots=[(8, 8)], solid=(*plates(0, *apart(ease(cut(bat, turn(bar((0, 6.5), (16, 6.5)), -45)), .25))), bead(2.75, 13, 1.5, 1)))
@@ -376,8 +380,8 @@ def things(add):
     # The trigger hangs in front, under the nozzle: behind it, it is the pump of a soap.
     jug = poly([(3.75, 6.5), (6.25, 6.5), (9.25, 10), (9.25, 15), (1, 15), (1, 10)], [.25, .25, 1.75, 2, 2, 1.75])
     head = ease(join(box(2, 1, 9.25, 3.5, [1.25, .75, .75, 1.25]), box(3.75, 2, 6.25, 7, 0)), .25)
-    trigger, mist = pen((7.75, 2.75), (9, 6)), [bead(x, y, .75, 1) for x, y in ((11.75, 2.5), (14.25, 1.25), (14.25, 3.75))]
-    add('spray-bottle', 'square', *shell(0, jug), *plates(0, head), trigger, *mist, pivots=[(5, 15), (9.25, 2.25)], solid=(*plates(0, ease(join(jug, head), .25)), trigger, *mist))
+    trigger, mist = pen((7.75, 2.75), (9, 6), part=2), [bead(x, y, .75, 1) for x, y in ((11.75, 2.5), (14.25, 1.25), (14.25, 3.75))]
+    add('spray-bottle', 'square', *shell(0, jug), *plates(0, head), trigger, *mist, pivots=[(5, 15), (9.25, 2.25), (7.75, 2.75)], solid=(*plates(0, ease(join(jug, head), .25)), trigger, *mist))
     case, wax = box(4.5, 7, 11.5, 15, 1.25), poly([(5.25, 3.75), (10.75, .5), (10.75, 6), (5.25, 6)], [1, 1.75, .25, .25])
     stick = bend([(6, 7.75), (6, 4.25), (10, 1.75), (10, 7.75)], [0, .75, 1, 0], 1)
     add('lipstick', 'upright', wall(0, case), stick, pivots=[(8, 14.5), (8, 7.75)], solid=(*plates(0, case), *plates(1, wax)))

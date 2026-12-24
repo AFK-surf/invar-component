@@ -5,8 +5,8 @@ from math import asin, atan2, degrees, dist
 from icon_bodies import TYRE
 from icon_cut import box, cut, disc, ease, grow, join, pen, plates, poly, rails, round_, shift, turn
 from icon_geom import circle_arc, fillet_chain, line, polar
-from icon_parts import bead, behind, bend, bowl, curve, moored, ring_, wall
-from icon_shards.shard_z_traffic import SPOTS, TYRES, on_tyres
+from icon_parts import bead, behind, bend, bowl, curve, moored, ring_, spokes, wall
+from icon_shards.shard_z_traffic import SPOTS, TYRES, WHEELS, on_tyres
 from icon_shards.shard_zg_road_sport import CAR, GLASS, SILL
 
 # Where `truck` has its wheels, and the middle of the back wall of its cab, a quarter further back than there: it leaves the ring on its tangent,
@@ -28,10 +28,13 @@ def cab(back, *before, high=False):
     return ease(cut(body, *[grow(t) for t in (disc(FRONT, FLOOR, TYRE), *before)]), .25)
 
 
-def hauler(add, name, lines, full, *plate, rear=REAR, pivots=((8, 8),)):
-    """A lorry with a bare frame. In the solid its wheels run free under what they carry, as those of `truck` do."""
+def hauler(add, name, lines, full, *plate, rear=REAR, pivots=()):
+    """A lorry with a bare frame. In the solid its wheels run free under what they carry, as those of `truck` do. One that has `pivots` works
+    where it stands, and any other drives."""
     axles = [(x, FLOOR, TYRE) for x in (rear, FRONT)]
-    add(name, 'square', *lines, *[ring_(*a) for a in axles], pivots=list(pivots), solid=(*full, *plates(0, *plate), *[bead(*a) for a in axles]))
+    turns = lambda **how: () if pivots else spokes(*axles, **how)
+    add(name, 'square', *lines, *[ring_(*a) for a in axles], *turns(), hidden=() if pivots else (1, 2), pivots=list(pivots) or [(8, 8), *[a[:2] for a in axles]],
+        solid=(*full, *plates(0, *plate), *[bead(*a) for a in axles], *turns(full=True)))
 
 
 def lorries(add):
@@ -84,7 +87,8 @@ def cars(add):
     body = poly([(1, 5.75), (6.5, 5.75), (6.5, 8), (10.5, 8), (11.25, 5.75), (15, 5.75), (15, 9.5), (1, 9.5)], [1, .75, .5, .5, .25, 2, 0, 0])
     add('golf-cart', 'square', bend([(2.25, FLOOR), (1.75, FLOOR), (1.75, 6.5), (6.25, 6.5), (6.25, FLOOR), (9.75, FLOOR)], [0, .25, .5, .5, .25, 0]),
         bend([*screen, (14.25, 6.5), (14.25, FLOOR), (13.75, FLOOR)], [0, .75, 1, .25, 0]), roof, *[ring_(*p, TYRE) for p in SPOTS],
-        solid=(*plates(0, ease(cut(body, *[grow(t) for t in TYRES]), .25)), roof, pen(*screen), *rolling), pivots=[(8, 8)])
+        *spokes(*WHEELS), hidden=(1, 2), pivots=[(8, 8), *SPOTS],
+        solid=(*plates(0, ease(cut(body, *[grow(t) for t in TYRES]), .25)), roof, pen(*screen), *rolling, *spokes(*WHEELS, full=True)))
 
 
 def crawler(add, name, body, end, work, plate, full, pivots=((8, 8),)):
@@ -105,8 +109,8 @@ def crawlers(add):
     crawler(add, 'excavator', booth(15, 0, 0), 10.75, [arm(*foot), *scoop], booth(9.5, .5, .5), [arm(6.25, 8.25), *scoop], pivots=[(8, 8), foot])
     # The blade is hollow to the front, a part of a large circle.
     hull = lambda foot, *bends: poly([(2.25, 2.5), (6, 2.5), (7.25, 6), (9.25, 6), (9.25, foot), (2.25, foot)], [1.25, 1.25, .5, 1.25, *bends])
-    blade = curve(0, circle_arc(20, 10, 6.75, 141, 219)), pen((10.5, 12.75), (13.25, 12.75))
-    crawler(add, 'bulldozer', hull(15, 0, 0), 11.25, blade, hull(9.5, .5, .5), blade)
+    blade = curve(1, circle_arc(20, 10, 6.75, 141, 219)), pen((10.5, 12.75), (13.25, 12.75), part=1)
+    crawler(add, 'bulldozer', hull(15, 0, 0), 11.25, blade, hull(9.5, .5, .5), blade, pivots=[(8, 8), (10.5, 12.75)])
 
 
 def draw(add):

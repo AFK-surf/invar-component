@@ -35,6 +35,13 @@ Look at the real thing, or a film of it, and answer three questions. Never start
 | hangs | `Rock(Hook(ms),..)`, `Hinge(Hook(ms),..)` for a part: one pivot, on the hook; long things swing slowly. With a clapper `Ring`: the clapper is part 1 and swings later, and the parts after it are what it sends out. A balance `Weigh`: its beam is part 1 |
 | is swung or worked by hand | `Rock(Swung,..)`, `Hinge(Scribbles,..)`, `Carry(Rubs,..)`: the pivot is where the hand holds it. A glass with something in it `Slosh`: what stays level is the last part |
 | is lifted and falls, or is driven into something | `Go(Weight,..)`, `Hinge(Weight,..)`, `Hinge(Blow(..),..)`: fastest where it hits |
+| grows, or is held by one end and gives: a leaf, a flower, a tree, a tail, a ribbon | `Sway(drive, degrees, twist)`: the pivot is where it is held, and what stands (a pot, an island, a seal) is part 0, with a pivot of its own. A drawing that turns as a stick about its foot is a signpost. One whose end lies in a corner of the box (`leaf`) has no room for as many degrees |
+| is cloth, fast along one edge | `Flutter(20)`: the pivot is on that edge, and the mast is part 0 |
+| has wheels | `Ride(1.5)`, less than nothing to the left: `spokes(...)` gives each wheel its line, in `hidden`, with the hub for its pivot. Never `Carry`: a car that slides on wheels that stand still is a toy that is pushed. The other parts are the wind it leaves behind, so small wheels without spokes are of part 0 |
+| is played in two hands | `Keys(6)`: each key is a part of its own, in the order they are pressed, with its pivot in its middle |
+| is pressed and lets something out | `Press(law, far, x, y, degrees)`: the head is the last part and what stands under it part 0. What comes out are the parts between, with the mouth for their pivot; where they are not there at rest, `hidden` |
+| lies loose on something and shakes with it | `Rattle(6)`: what stands is part 0 |
+| is polished | `Shine(26)`: each face is a hidden part, and the light in it is worked out |
 | sits on an axle | `Spin` by an angle at which it lands on itself, `Hinge(Axle,..)`, `Rotor`, `Globe`, and `Facets` for what is cut: the outline stands, its edges come round. What is round about an upright axle, a cup or a vase: `Swivel`, with its right handle as part 1, its left one as part 2 and what is on its face, in the solid alone if need be, as part 3 |
 | looks out of an open box | `Peek`: part 1 ducks behind the rim and pops up. It is drawn as far as it is seen, with a level lower edge, and its pivot is on that edge. The parts after it are loose: each is thrown up, turned once and caught, with its pivot in its own middle and white round it for the turn |
 | opens and shuts | `Open(drive, from, to, lean)` out of the plane, with the angle it is drawn at and the angle it goes to; `Hinge(Hand,..)` in the plane; `Stretch` for what grows out of an edge. What a leaf bares is drawn too, as a part in `hidden`, from the leaf's free edge towards its hinge |
@@ -116,6 +123,11 @@ the change.
 
 Against the real thing:
 
+- **Ask what stays where it is.** A thing that goes as one block is a picture that is pushed. In nearly every act something is held, stands or
+  lags: the stalk, the pot, the base under a handset, the glass around its bubbles, the road under a wheel. Those are part 0 or the pivot, and the
+  act is what the rest does against them. If nothing in the drawing stays, or answers later, it has no weight.
+- What acts on a thing comes first and what follows from it after: the head goes down and then the spray leaves it, a key goes in and
+  then the pad tips.
 - What is let go is fastest where it hits. A lid that eases into its box is set down by a ghost.
 - What hangs swings widest the first time. A second swing that is wider needs a second push.
 - In the air nothing pushes. A ball does not change its spin there, and nothing tossed stops at the top for longer than a stone does.

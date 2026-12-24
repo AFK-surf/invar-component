@@ -60,6 +60,16 @@ def bead(x, y, r=.75, part=0):
     return 'K', part, 0, [(x, y), (r, 0)]
 
 
+def spokes(*wheels, full=False, part=1):
+    """One line across each wheel (its hub and how far it goes), from the middle of its rim to the other side, a part each with the hub for its pivot. It is there only while the wheel
+    turns (`hidden`): at rest a wheel is a plain ring, and one that turns without it is a ring that stands still. In a wheel that is `full` it is
+    white, and the rim stays whole round it."""
+    end = PEN/2+(.5 if full else 0)
+    # (a cut that stays a mark: so near an edge one that parts the plate would run on past it)
+    kind, place = ('G', (0, 0)) if full else ('L', 0)
+    return [(kind, part+i, place, [polar(x, y, r-end, 51), polar(x, y, r-end, 231)]) for i, (x, y, r) in enumerate(wheels)]
+
+
 def along(d):
     """A point d down the axis of a drawing that leans at 45 degrees."""
     return 8-d*sqrt(.5), 8+d*sqrt(.5)

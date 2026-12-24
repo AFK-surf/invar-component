@@ -222,7 +222,7 @@ def draw_sea_and_air(add):
     tip, feet = (13, 1.5), [polar(*back[:2], 6.5, a) for a in (-76, -34)]
     fin, deep = [poly([(tip[0]+k*(x-tip[0]), tip[1]+k*(y-tip[1])) for x, y in (feet[0], tip, feet[1])], [.25, .75, .25]) for k in (1, 1.3)]
     eye = disc(5.5, 7, .75)
-    add('dolphin', 'square', *shell(0, body), *steady(0, fin, fluke), *plates(0, eye), pivots=[(8, 8)],
+    add('dolphin', 'square', *shell(0, body), *steady(0, fin, fluke), *plates(0, eye), pivots=[(2, 8)],
         solid=plates(0, cut(ease(join(body, deep, fluke), .25), eye)))
     # The fin over the water and nothing of the fish: from the side it would be `fish` once more. It is part one, for it goes along the water.
     tip = 12, 1.75, .75
@@ -253,7 +253,7 @@ def draw_sea_and_air(add):
     vane = bend([(4.5, 11.5), (4.5, 2), (14, 2), (14, 8.5), (7.5, 8.5)], [0, 6.5, 2, 4.25, 0])
     plate = poly([(3.75, 12.25), (3.75, 1.25), (14.75, 1.25), (14.75, 9.25), (6.75, 9.25)], [.5, 7.25, 2.75, 5, .25])
     barb = pen((4.25, 11.75), (9.5, 11.75))
-    add('feather', 'square', vane, pen((1.75, 14.25), (10.75, 5.25)), barb, pivots=[(8, 8)],
+    add('feather', 'square', vane, pen((1.75, 14.25), (10.75, 5.25)), barb, pivots=[(1.75, 14.25)],
         solid=(*plates(0, cut(plate, bar((8.5, 7.5), (11.5, 4.5)))), pen((1.75, 14.25), (7.25, 8.75)), barb))
     # Four rounds and no eye, so no `flower`. Each leaf is a line of its own: up one rib, round, and back along the next, so two of them
     # share a rib and run into it on its tangent. The ribs stop short of the middle and are cut out in the solid: without them the outline

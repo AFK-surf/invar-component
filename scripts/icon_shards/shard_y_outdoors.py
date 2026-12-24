@@ -36,7 +36,7 @@ def draw(add):
     # It bends under its load, and the reel says what it is. The hook hangs high: near the reel it closed the drawing to a triangle.
     rod, tip = fillet_chain([(1.75, 14.25), (7.5, 3), (13.5, 1.75)], [7]), (13.5, 1.75)
     add('fishing-rod', 'square', ('U', 0, 0, rod), bead(5.25, 10, 1.5), curve(1, line(tip, (13.5, 8)), circle_arc(11.75, 8, 1.75, 0, 180)),
-        pivots=[(8, 8), tip])
+        pivots=[(1.75, 14.25)] * 2)
 
     # The one who stands on them: alone, a pair of skis is two dashes at 12 px, and a boot on one is an ice skate. The body is a single line.
     add('skis', 'square', bead(10.5, 2.75, 1.75), bend([(13, 7.25), (8, 5.75), (5.5, 8.75), (9.25, 10.25), (8.25, 12.75)], [0, 1, 1, .75, 0]),
