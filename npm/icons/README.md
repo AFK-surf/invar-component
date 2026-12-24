@@ -1,0 +1,121 @@
+# @invar-ui/icons
+
+2,398 [Invar icons](https://afk-surf.github.io/invar-ui/#/icons) as tree-shakable ESM with TypeScript declarations.
+The package draws each icon synchronously at the requested size. React is an optional peer.
+
+```sh
+npm install @invar-ui/icons
+```
+
+This package is ESM-only. Use TypeScript moduleResolution "Bundler" or
+"NodeNext". The parametric engine costs about 17 KB gzipped for a small
+selection with React external. Unused icons contribute zero bytes with
+tree shaking. In Node without a bundler, import directly from
+`@invar-ui/icons/icons/arrow-right` to skip the barrel. Alias exports that
+shadow globals such as Map, Image, Function or Infinity, for example
+import { Map as MapIcon } from "@invar-ui/icons".
+
+## React 18+ and Next.js
+
+```tsx
+import { ArrowRight, Heart } from "@invar-ui/icons";
+
+export function Next() {
+  return <a href="/favorites"><Heart fill="filled" /> Favorites <ArrowRight size={16} /></a>;
+}
+```
+
+The root and `@invar-ui/icons/react` support Server Components and SSR.
+To load just one module without a bundler, import `{ ArrowRight, icon }` from
+`@invar-ui/icons/icons/arrow-right`. Each component exposes its original name as
+`ArrowRight.iconName`. Names use PascalCase with an `Icon` prefix for a leading digit.
+Generation rejects duplicate identifiers.
+
+SVG props and refs pass through. Set `title` for a visible tooltip and accessible name,
+or use `aria-label` or `aria-labelledby`. Unlabelled icons are decorative by default.
+
+| Option | Values | Default |
+| --- | --- | --- |
+| corner | r0-sharp, r0-round, r1, r2, r3, c1, c2, c3 | r3 |
+| stroke | 1, 1.5, 2 as numbers or strings | 1.5 |
+| fill | outlined, filled, toned | outlined |
+| stance | upright, leaning | upright |
+| manner | plain, playful, athletic, technical, soft, editorial | plain |
+| size | positive number in pixels | 24 |
+| color | CSS color | currentColor |
+
+Each explicit axis overrides its manner preset. The c corners are bevels.
+Stroke is a weight at 16 pixels. The optical pen keeps small counters open and
+grows more slowly than the icon. For example, the default stroke is 1.5 at 16
+and 1.84 at 24. Pass the intended size when rendering.
+
+## Project defaults
+
+A small wrapper works in server and client components. Explicit props win.
+
+```tsx
+import { Bell, type IconComponent, type IconProps } from "@invar-ui/icons";
+function AppIcon({ icon: Icon, ...props }: IconProps & { icon: IconComponent }) {
+  return <Icon size={20} manner="soft" {...props} />;
+}
+const alertIcon = <AppIcon icon={Bell} title="Notifications" />;
+```
+
+## SVG without React
+
+```ts
+import { icon } from "@invar-ui/icons/data/arrow-right";
+import { renderIconSvg, renderIconData } from "@invar-ui/icons/svg";
+
+const svg = renderIconSvg(icon, { manner: "technical", size: 20 });
+const { strokeWidth, paths } = renderIconData(icon, { fill: "toned" });
+```
+
+Use the string in a web, Vue or Svelte application, or draw the paths yourself.
+`resolveVariant(options)` returns the four resolved axes. `invarPen(width, size)`
+takes a design width on the 24-unit grid. The engine caches 256 geometry results.
+For search, import `iconNames`, `iconWords`, `iconGroupOf`, `iconGroups` and
+`iconCovers` from `@invar-ui/icons/catalog`. For icon index i, its group name is
+`iconGroups[iconGroupOf[i]]`.
+
+## Development
+
+From this directory in the repository, use Node 24 and Python 3.9+.
+Run `npm ci`, then `npm test` to pack and install a temporary consumer.
+`npm run build` regenerates the rails and catalog from Pion before compiling.
+Run `python3 ../../scripts/gen_npm_icons.py --check` to verify generated files.
+Dedicated filled partners live with their base icons. Generated modules and
+compiled files stay out of version control.
+
+The test suite runs offline after installation. It includes the same SVG
+digest as the native suite. To compare each file with a native dump, run
+`node test/parity.mjs --pion-dump expected.svg`. Concatenate SVG files in
+catalog order (24 default, 16 filled, 20 c2 thin toned leaning, optionally
+all six manners at 24 per icon), then the ten variant matrices in test order.
+For a full dump include all six manners and append matrices for
+`status-updating`, `status-busy`, `status-waiting` and `progress-ring`.
+These four icons remain upright even when the selected style leans.
+
+## First release with npm OIDC
+
+1. Create the free public npm organization invar-ui. Protect the icons-v*
+   tags with a GitHub ruleset and require a reviewer for the npm-release
+   environment before pushing the first icons-v* tag. Set up both protections
+   first because GitHub can automatically create a missing environment
+   without reviewer approval on the first run.
+2. Bootstrap the package once with an authenticated maintainer account.
+   In a clean temporary directory create a minimal package.json with name
+   @invar-ui/icons and version 0.0.0-bootstrap.0. Publish that placeholder
+   with `npm publish --access public --tag bootstrap`. Leave latest and
+   version 0.1.0 available for the first release.
+3. In the package settings on npmjs.com, configure a GitHub Actions
+   [trusted publisher](https://docs.npmjs.com/trusted-publishers/) for
+   AFK-surf/invar-ui, workflow npm-icons.yml, environment npm-release.
+   Enable direct npm publish so the trusted workflow can publish via OIDC
+   without an npm token.
+4. Within two days of configuration, tag the reviewed main commit with
+   `git tag icons-v0.1.0` and push with `git push origin icons-v0.1.0`.
+   Approve the release job and verify that the first OIDC publish succeeds
+   within the window. A dry run does not validate the publisher.
+
+MIT
