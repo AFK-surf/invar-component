@@ -110,15 +110,14 @@ or `docs/` skip them all). On `main` it goes the Linux job's way: it builds the 
 (`packages/playground_window`, which a pull request only checks) and has it draw one picture, saves the
 compiled objects, looks at what passed in this job of the pull requests merged since, and runs the rest, so a pin a pull request brought in is
 tested once. On pull requests, it runs where changes touch `packages/playground/`, `packages/playground_window/`, `scripts/`, `.github/`, or
-a `pion.toml` or `pion.lock`, skips the planner (`macos-gate`), and records an exact-tree receipt step
-`Verified main tree <tree> (<PION_SHA>)` after `Run native gates` passes on same-repository pull requests targeting
-`main`. On pushes to `main`, `macos-gate` (`Plan macOS run`, Ubuntu, `timeout-minutes: 2`, fail-closed via
+a `pion.toml` or `pion.lock`, and skips the planner (`macos-gate`). On pushes to `main`,
+`macos-gate` (`Plan macOS run`, Ubuntu, `timeout-minutes: 2`, fail-closed via
 `scripts/ci_macos_reuse.py`) skips `macOS arm64` only when a real green `main` run finished within 4 hours, no cache or
 workflow input changed (`pion.toml`/`pion.lock`, `.github/workflows/macos.yml`, `scripts/ci_macos_reuse.py`,
-`scripts/gates.sh`, `scripts/ci_reach.py`, `scripts/ci-fetch-pion-prebuilt.sh`), and either every changed file is
+`scripts/gates.sh`, `scripts/ci_reach.py`, `scripts/ci-fetch-pion-prebuilt.sh`), and every changed file is
 strictly non-native (`*.md`, `docs/**`, `skills/**`, `packages/npm-icons/**`, `THIRD_PARTY_NOTICES.md`, `LICENSE`,
-`LICENSE-*`, `.gitignore`, `.github/workflows/npm-icons-ci.yml`) or a same-repository pull request already passed
-`Run native gates` and the matching exact-tree receipt step. A pull request that changes
+`LICENSE-*`, `.gitignore`, `.github/workflows/npm-icons-ci.yml`). A pull request green on the same tree is no reason to
+skip: only `main` links the app and draws with it. A pull request that changes
 components and not the Playground gets no macOS run: run `scripts/gates.sh` on macOS before you push it, or its fault
 in the Playground is first seen on `main`. A component's test goes beside it in its package, never in the Playground;
 a test of what the Playground itself shows, or of components of both paradigms side by side, goes in

@@ -22,12 +22,10 @@ import urllib.request
 MACOS_JOB_NAME = "macOS arm64"
 NATIVE_GATES_STEP = "Run native gates"
 MAIN_TESTS_STEP = "Run the prepared Playground tests"
-RECEIPT_STEP_PREFIX = "Verified main tree "
 WORKFLOW_FILE = "macos.yml"
 MAX_MAIN_CACHE_AGE_SECS = 14400
 MAX_FUTURE_SKEW_SECS = 300
 MAX_MAIN_JOBS_QUERIES = 10
-MAX_PR_JOBS_QUERIES = 15
 API_TIMEOUT_SECS = 8
 
 HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -82,10 +80,6 @@ def is_non_native(path):
         or path.startswith("LICENSE-")
         or any(path.startswith(prefix) for prefix in NON_NATIVE_PREFIXES)
     )
-
-
-def receipt_step_name(tree_sha, pion_sha):
-    return f"{RECEIPT_STEP_PREFIX}{tree_sha} ({pion_sha})"
 
 
 def github_get_json(url, token):
@@ -209,62 +203,18 @@ def find_latest_green_main_run(api_get, gh_repo, current_run_id):
     return None, "main_cache_refresh"
 
 
-def find_exact_tree_pr_run(api_get, gh_repo, current_run_id, head_tree, pion_sha):
-    url = (
-        f"https://api.github.com/repos/{gh_repo}/actions/workflows/{WORKFLOW_FILE}/runs"
-        "?event=pull_request&status=completed&per_page=30"
-    )
-    data = api_get(url)
-    if not isinstance(data, dict) or not isinstance(data.get("workflow_runs"), list):
-        raise ValueError("invalid pr runs payload")
-    expected_receipt = receipt_step_name(head_tree, pion_sha)
-    checked = 0
-    for run in sort_runs_desc(data["workflow_runs"]):
-        run_id = run.get("id")
-        if run_id == current_run_id:
-            continue
-        if run.get("status") != "completed" or run.get("conclusion") != "success" or run.get("event") != "pull_request":
-            continue
-        repo = run.get("repository")
-        head_repo = run.get("head_repository")
-        if not isinstance(repo, dict) or repo.get("full_name") != gh_repo:
-            continue
-        if not isinstance(head_repo, dict) or head_repo.get("full_name") != gh_repo:
-            continue
-        run_head_sha = run.get("head_sha")
-        run_attempt = run.get("run_attempt")
-        if not isinstance(run_head_sha, str) or not HEX40_RE.match(run_head_sha) or not is_pos_int(run_attempt):
-            continue
-        if checked >= MAX_PR_JOBS_QUERIES:
-            break
-        checked += 1
-        jobs = fetch_jobs(api_get, gh_repo, run_id)
-        matching = [j for j in jobs if isinstance(j, dict) and j.get("name") == MACOS_JOB_NAME]
-        if len(matching) != 1:
-            continue
-        job = matching[0]
-        if job.get("status") != "completed" or job.get("conclusion") != "success":
-            continue
-        if not job_matches_run(job, run_id, run_head_sha, run_attempt):
-            continue
-        if step_succeeded(job, NATIVE_GATES_STEP) and step_succeeded(job, expected_receipt):
-            return run_id
-    return None
-
-
 def validate_env(env):
     token = env.get("GH_TOKEN", "")
     gh_repo = env.get("GH_REPO", "")
     head_sha = env.get("HEAD_SHA", "")
-    pion_sha = env.get("PION_SHA", "")
     run_id_raw = env.get("CURRENT_RUN_ID", "")
     if not token or not REPO_RE.match(gh_repo):
         return None
-    if not HEX40_RE.match(head_sha) or not HEX40_RE.match(pion_sha):
+    if not HEX40_RE.match(head_sha):
         return None
     if not POS_INT_RE.match(run_id_raw):
         return None
-    return token, gh_repo, head_sha, pion_sha, int(run_id_raw)
+    return token, gh_repo, head_sha, int(run_id_raw)
 
 
 def plan_macos_run(env=None, repo_root=None, api_get=None, now=None):
@@ -274,7 +224,7 @@ def plan_macos_run(env=None, repo_root=None, api_get=None, now=None):
     parsed = validate_env(env)
     if parsed is None:
         return True, "invalid_env"
-    token, gh_repo, head_sha, pion_sha, current_run_id = parsed
+    token, gh_repo, head_sha, current_run_id = parsed
     fetcher = (lambda url: github_get_json(url, token)) if api_get is None else api_get
 
     try:
@@ -305,18 +255,9 @@ def plan_macos_run(env=None, repo_root=None, api_get=None, now=None):
     if all(is_non_native(p) for p in changed):
         return False, "non_native_changes_only"
 
-    tree = run_git(repo_root, "rev-parse", f"{head_sha}^{{tree}}")
-    head_tree = tree.stdout.decode("ascii", errors="ignore").strip() if tree.returncode == 0 else ""
-    if not HEX40_RE.match(head_tree):
-        return True, "git_tree_failed"
-
-    try:
-        pr_run_id = find_exact_tree_pr_run(fetcher, gh_repo, current_run_id, head_tree, pion_sha)
-    except (OSError, ValueError, urllib.error.URLError, TimeoutError, RecursionError):
-        return True, "api_error"
-    if pr_run_id is not None:
-        return False, f"exact_tree_pr_run_{pr_run_id}"
-    return True, "no_reusable_pr_run"
+    # A pull request green on this very tree is no reason to skip: it neither linked the Playground's app nor drew with it, and
+    # may be green by a second try. What passed in it for good is not tested again (scripts/ci_reach.py --tested).
+    return True, "native_changes"
 
 
 def write_outputs(run_macos, reason, env=None):
@@ -358,56 +299,39 @@ def validate_workflow_text(text):
     assert (macos.index("Save Pion CAS") < macos.index("ci_reach.py --tested") < macos.index("--ci-test")
             < macos.index("Save verified test snapshot")), "main saves its objects, looks at pull requests, then tests"
     assert "--changed-from" not in macos, "macos must not pass --changed-from"
-    assert "PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}" in macos, "missing PR_HEAD_REPO"
-    assert "PR_BASE_REPO: ${{ github.event.pull_request.base.repo.full_name }}" in macos, "missing PR_BASE_REPO"
-    for guard in (
-        '[ "$GITHUB_EVENT_NAME" = "pull_request" ]',
-        '[ "$GITHUB_BASE_REF" = "main" ]',
-        '[ "$PR_HEAD_REPO" = "$GITHUB_REPOSITORY" ]',
-        '[ "$PR_BASE_REPO" = "$GITHUB_REPOSITORY" ]',
-    ):
-        assert guard in macos, f"missing POSIX receipt guard: {guard}"
-    assert "- name: Verified main tree ${{ steps.receipt.outputs.tree }} (${{ env.PION_SHA }})" in macos, (
-        "missing receipt step name"
-    )
-    assert "if: steps.receipt.outputs.reusable == 'true'" in macos, "missing receipt step condition"
-    assert macos.index("id: gates") < macos.index("id: receipt") < macos.index("Pack Pion CAS"), (
-        "receipt steps must sit after Run native gates and before Pack Pion CAS"
-    )
 
 
 def self_test():
     repo = "example-org/example-ui"
-    pion_sha = "1" * 40
-    other_pion = "2" * 40
     now = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
     fresh_iso = "2026-06-01T11:30:00Z"
     stale_iso = "2026-06-01T07:59:59Z"
 
-    def make_run(run_id, event, sha, created, head_repo=repo, repo_name=repo, attempt=1, conclusion="success", branch="main"):
+    def make_run(run_id, event, sha, created):
         return {
             "id": run_id,
             "event": event,
             "status": "completed",
-            "conclusion": conclusion,
+            "conclusion": "success",
             "head_sha": sha,
-            "head_branch": branch,
-            "run_attempt": attempt,
+            "head_branch": "main" if event == "push" else "feat",
+            "run_attempt": 1,
             "created_at": created,
-            "repository": {"full_name": repo_name},
-            "head_repository": {"full_name": head_repo},
+            "repository": {"full_name": repo},
+            "head_repository": {"full_name": repo},
         }
 
-    def make_jobs(run_id, sha, attempt=1, conclusion="success", completed_at=fresh_iso, steps=None, count=1):
+    def make_jobs(run, sha, conclusion="success", completed_at=fresh_iso, steps=(), count=1, **more):
         job = {
             "name": MACOS_JOB_NAME,
             "status": "completed",
             "conclusion": conclusion,
-            "run_id": run_id,
+            "run_id": run,
             "head_sha": sha,
-            "run_attempt": attempt,
+            "run_attempt": 1,
             "completed_at": completed_at,
-            "steps": steps if steps is not None else [],
+            "steps": list(steps),
+            **more,
         }
         return {"total_count": count, "jobs": [dict(job) for _ in range(count)]}
 
@@ -433,40 +357,29 @@ def self_test():
                 p.write_text(content, encoding="utf-8")
             git(root, "add", "-A")
             git(root, "commit", "-q", "-m", msg)
-            sha = run_git(root, "rev-parse", "HEAD").stdout.decode().strip()
-            tree = run_git(root, "rev-parse", "HEAD^{tree}").stdout.decode().strip()
-            return sha, tree
+            return run_git(root, "rev-parse", "HEAD").stdout.decode().strip()
 
-        base_sha, _ = commit({"packages/ui/a.pion": "pub fn a() -> Int { 1 }\n"}, "base")
-        feat_sha, feat_tree = commit({"packages/ui/a.pion": "pub fn a() -> Int { 2 }\n"}, "feat")
-        docs_sha, _ = commit({"docs/guide.md": "# Guide\n", "packages/npm-icons/index.js": "export {}\n"}, "docs")
-        mixed_pion_sha, _ = commit({"docs/note.md": "n\n", "packages/ui/b.pion": "pub fn b() -> Int { 1 }\n"}, "mixed-pion")
-        mixed_sha, mixed_tree = commit({"docs/a.md": "x\n", "scripts/helper.py": "x = 1\n"}, "mixed")
-        lock_sha, lock_tree = commit({"packages/ui/pion.lock": "rev = 1\n"}, "lock")
-        wf_sha, wf_tree = commit({".github/workflows/macos.yml": "name: macos\n"}, "wf")
-        gates_sha, gates_tree = commit({"scripts/gates.sh": "#!/bin/sh\n"}, "gates")
+        base_sha = commit({"packages/ui/a.pion": "pub fn a() -> Int { 1 }\n"}, "base")
+        feat_sha = commit({"packages/ui/a.pion": "pub fn a() -> Int { 2 }\n"}, "feat")
+        docs_sha = commit({"docs/guide.md": "# Guide\n", "packages/npm-icons/index.js": "export {}\n"}, "docs")
+        mixed_pion_sha = commit({"docs/note.md": "n\n", "packages/ui/b.pion": "pub fn b() -> Int { 1 }\n"}, "mixed-pion")
+        mixed_sha = commit({"docs/a.md": "x\n", "scripts/helper.py": "x = 1\n"}, "mixed")
+        window_sha = commit({"packages/playground_window/src/main.pion": "pub fn main() -> Unit { () }\n"}, "window")
+        lock_sha = commit({"packages/ui/pion.lock": "rev = 1\n"}, "lock")
+        wf_sha = commit({".github/workflows/macos.yml": "name: macos\n"}, "wf")
+        gates_sha = commit({"scripts/gates.sh": "#!/bin/sh\n"}, "gates")
 
         git(root, "checkout", "-q", "--orphan", "unrelated")
         git(root, "rm", "-rf", "-q", ".")
-        orphan_sha, _ = commit({"README.md": "unrelated\n"}, "orphan")
+        orphan_sha = commit({"README.md": "unrelated\n"}, "orphan")
         git(root, "checkout", "-q", "main")
 
-        def run_case(head_sha, main_runs, pr_runs, jobs_map, env_override=None, current_id="999"):
-            env = {
-                "GH_TOKEN": "tok",
-                "GH_REPO": repo,
-                "HEAD_SHA": head_sha,
-                "PION_SHA": pion_sha,
-                "CURRENT_RUN_ID": current_id,
-            }
-            if env_override is not None:
-                env.update(env_override)
+        def run_case(head_sha, main_runs, jobs_map, env_override=None, pr_runs=()):
+            env = {"GH_TOKEN": "tok", "GH_REPO": repo, "HEAD_SHA": head_sha, "CURRENT_RUN_ID": "999", **(env_override or {})}
 
             def api(url):
-                if "/workflows/macos.yml/runs?branch=main" in url:
-                    return main_runs
-                if "/workflows/macos.yml/runs?event=pull_request" in url:
-                    return pr_runs
+                if "/workflows/macos.yml/runs?" in url:
+                    return {"workflow_runs": list(main_runs if "?branch=main&event=push" in url else pr_runs)}
                 m = re.search(r"/actions/runs/(\d+)/jobs", url)
                 assert m, f"unexpected URL: {url}"
                 val = jobs_map[int(m.group(1))]
@@ -476,72 +389,60 @@ def self_test():
 
             return plan_macos_run(env=env, repo_root=root, api_get=api, now=now)
 
-        main_ok = {"workflow_runs": [make_run(10, "push", base_sha, "2026-06-01T11:29:00Z")]}
-        main_jobs_ok = {10: make_jobs(10, base_sha, steps=main_steps)}
-        receipt = receipt_step_name(feat_tree, pion_sha)
+        def after(sha):
+            return [make_run(10, "push", sha, "2026-06-01T11:29:00Z")], {10: make_jobs(10, sha, steps=main_steps)}
 
-        # Exact tree PR receipt hit + GITHUB_OUTPUT write.
-        pr_ok = {"workflow_runs": [make_run(20, "pull_request", "a" * 40, "2026-06-01T11:50:00Z")]}
-        jobs_ok = {**main_jobs_ok, 20: make_jobs(20, "a" * 40, steps=[ok_step(NATIVE_GATES_STEP), ok_step(receipt)])}
-        res, reason = run_case(feat_sha, main_ok, pr_ok, jobs_ok)
-        assert (res, reason) == (False, "exact_tree_pr_run_20"), (res, reason)
+        runs_ok, jobs_ok = after(base_sha)
+
+        # Whatever native is changed runs, docs beside it or not.
+        for sha, prev in ((feat_sha, base_sha), (mixed_pion_sha, docs_sha), (mixed_sha, docs_sha), (window_sha, mixed_sha)):
+            assert run_case(sha, *after(prev)) == (True, "native_changes"), sha
+
+        # The app's entry alone changed, and a pull request green on the same tree, by the record such a run used to leave:
+        # it linked no app and drew nothing.
+        tree = run_git(root, "rev-parse", f"{window_sha}^{{tree}}").stdout.decode().strip()
+        pion_sha = "1" * 40
+        runs, jobs = after(mixed_sha)
+        jobs[20] = make_jobs(20, "a" * 40, steps=[ok_step(NATIVE_GATES_STEP), ok_step(f"Verified main tree {tree} ({pion_sha})")])
+        assert run_case(window_sha, runs, jobs, env_override={"PION_SHA": pion_sha},
+                        pr_runs=[make_run(20, "pull_request", "a" * 40, "2026-06-01T11:50:00Z")]) == (True, "native_changes")
+
+        # Changes of nothing native skip, and the answer is written for the workflow.
+        res, reason = run_case(docs_sha, *after(feat_sha))
+        assert (res, reason) == (False, "non_native_changes_only"), (res, reason)
         gh_out = root / "gh_out"
         write_outputs(res, reason, {"GITHUB_OUTPUT": str(gh_out)})
-        assert gh_out.read_text(encoding="utf-8") == "run_macos=false\nreason=exact_tree_pr_run_20\n"
+        assert gh_out.read_text(encoding="utf-8") == "run_macos=false\nreason=non_native_changes_only\n"
 
-        # Rejected PR receipts: wrong tree, wrong PION_SHA, fork, missing gate, skipped receipt, dup job, mismatch id/sha/attempt.
-        bad_pr_cases = [
-            (pr_ok, {**main_jobs_ok, 20: make_jobs(20, "a" * 40, steps=[ok_step(NATIVE_GATES_STEP), ok_step(receipt_step_name("b" * 40, pion_sha))])}),
-            (pr_ok, {**main_jobs_ok, 20: make_jobs(20, "a" * 40, steps=[ok_step(NATIVE_GATES_STEP), ok_step(receipt_step_name(feat_tree, other_pion))])}),
-            ({"workflow_runs": [make_run(20, "pull_request", "a" * 40, "2026-06-01T11:50:00Z", head_repo="fork/example-ui")]}, jobs_ok),
-            (pr_ok, {**main_jobs_ok, 20: make_jobs(20, "a" * 40, steps=[ok_step(receipt)])}),
-            (pr_ok, {**main_jobs_ok, 20: make_jobs(20, "a" * 40, steps=[ok_step(NATIVE_GATES_STEP), ok_step(receipt, conclusion="skipped")])}),
-            (pr_ok, {**main_jobs_ok, 20: make_jobs(20, "a" * 40, steps=[ok_step(NATIVE_GATES_STEP), ok_step(receipt)], count=2)}),
-            (pr_ok, {**main_jobs_ok, 20: {"total_count": 1, "jobs": [{**make_jobs(20, "a" * 40, steps=[ok_step(NATIVE_GATES_STEP), ok_step(receipt)])["jobs"][0], "run_id": 21}]}}),
-            (pr_ok, {**main_jobs_ok, 20: {"total_count": 1, "jobs": [{**make_jobs(20, "a" * 40, steps=[ok_step(NATIVE_GATES_STEP), ok_step(receipt)])["jobs"][0], "head_sha": "c" * 40}]}}),
-            (pr_ok, {**main_jobs_ok, 20: {"total_count": 1, "jobs": [{**make_jobs(20, "a" * 40, steps=[ok_step(NATIVE_GATES_STEP), ok_step(receipt)])["jobs"][0], "run_attempt": 2}]}}),
-        ]
-        for prs, jmap in bad_pr_cases:
-            assert run_case(feat_sha, main_ok, prs, jmap) == (True, "no_reusable_pr_run")
+        # A skipped main run is passed over for the older real one; alone, it vouches for nothing.
+        skipped = make_run(11, "push", feat_sha, "2026-06-01T11:55:00Z")
+        runs, jobs = after(feat_sha)
+        jobs[11] = make_jobs(11, feat_sha, conclusion="skipped")
+        assert run_case(docs_sha, [skipped, *runs], jobs) == (False, "non_native_changes_only")
+        assert run_case(docs_sha, [skipped], jobs) == (True, "main_cache_refresh")
 
-        # Skip previously skipped main run and find older real green main run.
-        main_with_skip = {"workflow_runs": [
-            make_run(11, "push", base_sha, "2026-06-01T11:55:00Z"),
-            make_run(10, "push", base_sha, "2026-06-01T11:29:00Z"),
-        ]}
-        jobs_with_skip = {11: make_jobs(11, base_sha, conclusion="skipped"), **jobs_ok}
-        assert run_case(feat_sha, main_with_skip, pr_ok, jobs_with_skip) == (False, "exact_tree_pr_run_20")
-        assert run_case(feat_sha, {"workflow_runs": [make_run(11, "push", base_sha, "2026-06-01T11:55:00Z")]}, pr_ok, {11: make_jobs(11, base_sha, conclusion="skipped")}) == (True, "main_cache_refresh")
+        # Nor does one past 4 hours, one that built the tests and did not run them, one there are two of or another run's.
+        for bad, why in (
+            (dict(completed_at=stale_iso, steps=main_steps), "main_cache_refresh"),
+            (dict(steps=[ok_step(NATIVE_GATES_STEP)]), "main_cache_refresh"),
+            (dict(steps=[ok_step(NATIVE_GATES_STEP), ok_step(MAIN_TESTS_STEP, conclusion="skipped")]), "main_cache_refresh"),
+            (dict(steps=main_steps, count=2), "main_job_ambiguous"),
+            (dict(steps=main_steps, run_id=21), "main_job_mismatch"),
+            (dict(steps=main_steps, head_sha="c" * 40), "main_job_mismatch"),
+            (dict(steps=main_steps, run_attempt=2), "main_job_mismatch"),
+        ):
+            assert run_case(docs_sha, runs, {10: make_jobs(10, feat_sha, **bad)}) == (True, why), bad
 
-        # Main cache > 4h forces refresh.
-        assert run_case(feat_sha, main_ok, pr_ok, {**jobs_ok, 10: make_jobs(10, base_sha, completed_at=stale_iso, steps=main_steps)}) == (True, "main_cache_refresh")
-
-        # Cache/workflow input changes force run even with matching PR receipt.
-        for sha, tree, prev in ((lock_sha, lock_tree, mixed_sha), (wf_sha, wf_tree, lock_sha), (gates_sha, gates_tree, wf_sha)):
-            mr = {"workflow_runs": [make_run(10, "push", prev, "2026-06-01T11:29:00Z")]}
-            jm = {10: make_jobs(10, prev, steps=main_steps), 20: make_jobs(20, "a" * 40, steps=[ok_step(NATIVE_GATES_STEP), ok_step(receipt_step_name(tree, pion_sha))])}
-            assert run_case(sha, mr, pr_ok, jm) == (True, "cache_inputs_changed")
-
-        # Pure non-native changes skip; mixed docs with .pion or scripts/ does not skip.
-        mr_feat = {"workflow_runs": [make_run(10, "push", feat_sha, "2026-06-01T11:29:00Z")]}
-        jm_feat = {10: make_jobs(10, feat_sha, steps=main_steps)}
-        assert run_case(docs_sha, mr_feat, {"workflow_runs": []}, jm_feat) == (False, "non_native_changes_only")
-        mr_docs = {"workflow_runs": [make_run(10, "push", docs_sha, "2026-06-01T11:29:00Z")]}
-        # A green main job that built the tests and did not run them vouches for nothing.
-        for steps in ([ok_step(NATIVE_GATES_STEP)], [ok_step(NATIVE_GATES_STEP), ok_step(MAIN_TESTS_STEP, conclusion="skipped")]):
-            built_only = {**jobs_ok, 10: make_jobs(10, base_sha, steps=steps)}
-            assert run_case(feat_sha, main_ok, pr_ok, built_only) == (True, "main_cache_refresh")
-        jm_docs = {10: make_jobs(10, docs_sha, steps=main_steps)}
-        assert run_case(mixed_pion_sha, mr_docs, {"workflow_runs": []}, jm_docs) == (True, "no_reusable_pr_run")
-        assert run_case(mixed_sha, mr_docs, {"workflow_runs": []}, jm_docs) == (True, "no_reusable_pr_run")
-        assert run_case(mixed_sha, mr_docs, pr_ok, {**jm_docs, 20: make_jobs(20, "a" * 40, steps=[ok_step(NATIVE_GATES_STEP), ok_step(receipt_step_name(mixed_tree, pion_sha))])}) == (False, "exact_tree_pr_run_20")
+        # Cache/workflow input changes force a run.
+        for sha, prev in ((lock_sha, window_sha), (wf_sha, lock_sha), (gates_sha, wf_sha)):
+            assert run_case(sha, *after(prev)) == (True, "cache_inputs_changed")
 
         # API failures, invalid JSON, non-ancestor, missing env -> fail-closed.
         for exc in (urllib.error.HTTPError("https://api.github.com", 500, "err", {}, None), TimeoutError("t"), ValueError("json")):
-            assert run_case(feat_sha, main_ok, pr_ok, {10: exc}) == (True, "api_error")
-        assert run_case(orphan_sha, main_ok, pr_ok, jobs_ok) == (True, "prev_main_not_ancestor")
-        assert run_case(feat_sha, main_ok, pr_ok, jobs_ok, env_override={"PION_SHA": "short"}) == (True, "invalid_env")
-        assert run_case(feat_sha, main_ok, pr_ok, jobs_ok, env_override={"GH_TOKEN": ""}) == (True, "invalid_env")
+            assert run_case(docs_sha, runs, {10: exc}) == (True, "api_error")
+        assert run_case(orphan_sha, runs_ok, jobs_ok) == (True, "prev_main_not_ancestor")
+        assert run_case(docs_sha, runs, jobs, env_override={"HEAD_SHA": "short"}) == (True, "invalid_env")
+        assert run_case(docs_sha, runs, jobs, env_override={"GH_TOKEN": ""}) == (True, "invalid_env")
 
     wf_path = Path(__file__).resolve().parent.parent / ".github" / "workflows" / WORKFLOW_FILE
     wf_text = wf_path.read_text(encoding="utf-8")
@@ -549,9 +450,6 @@ def self_test():
     mutations = [
         ("if: github.event_name == 'push' && github.ref == 'refs/heads/main'", "if: always()"),
         ("needs.macos-gate.outputs.run_macos != 'false'", "needs.macos-gate.outputs.run_macos == 'true'"),
-        ('[ "$GITHUB_BASE_REF" = "main" ]', '[ "$GITHUB_BASE_REF" = "dev" ]'),
-        ("PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}", "PR_HEAD_REPO: ''"),
-        ("Verified main tree ${{ steps.receipt.outputs.tree }} (${{ env.PION_SHA }})", "Verified other tree"),
         ("timeout-minutes: 3", "timeout-minutes: 4"),
         ("            bash scripts/gates.sh --native-only\n", "            bash scripts/gates.sh --native-only --changed-from origin/main\n"),
         ("--native-only --ci-prepare", "--native-only"),

@@ -515,6 +515,7 @@ def test_gates_scope_cli_and_derive_scope():
         ("packages/desktop_ui/src/x.pion", "pub fn x() -> Int { 2 }\n", "desktop"),
         ("packages/mobile_ui/src/y.pion", "pub fn y() -> Int { 3 }\n", "mobile"),
         ("packages/playground/src/main.pion", "pub fn main() -> Unit { let _ = 1 }\n", "playground"),
+        ("packages/playground_window/src/main.pion", "pub fn main() -> Unit { () }\n", "playground"),
         ("pion.toml", "[workspace]\nmembers = []\n", "all"),
     ]
     for path, content, want in cases:
@@ -969,6 +970,9 @@ def check_ci_tested():
     flaky = [("Run gates", "success"), (ci_reach.KEEPS, "skipped")]
     assert again(cut_after, last=flaky) is None and again(cut_after, last=None) is None
     assert ask_main(run={"run_attempt": 2}, attempts=[cut_after, flaky], artifact="none") is None
+    # No number of attempts there can be
+    for attempts in (0, -1, True, "1", 1.0, None):
+        assert ask_main(run={"run_attempt": attempts}) is None, attempts
     # The step it goes by is there, runs only after clean gates, and keeps what they wrote
     for name in ("ci.yml", "macos.yml"):
         flow = Path(SCRIPT_DIR, "..", ".github", "workflows", name).read_text(encoding="utf-8")
@@ -1477,7 +1481,7 @@ def main():
         ("invar_rev forbids retired repositories (with and without .git)", test_invar_rev_forbids_retired_repos),
         ("invar_rev wants one Pion compiler in every workflow and the playground's tools", test_invar_rev_wants_one_compiler),
         ("CI test snapshot and selection", test_ci_reach),
-        ("macOS CI reuse planner and workflow contract (fail-closed, exact tree receipt)", test_ci_macos_reuse),
+        ("macOS CI reuse planner and workflow contract (fail-closed)", test_ci_macos_reuse),
         ("gates.sh --scope / --changed-from CLI & derive_scope (--no-renames)", test_gates_scope_cli_and_derive_scope),
         ("real components in the playground (press*, .on_press, headless::*; a list that only shrinks)", test_real_components_gate),
         ("the playground's tests wait as a host does (EVERY_FRAME)", test_playground_waits_gate),
