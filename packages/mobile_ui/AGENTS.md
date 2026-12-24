@@ -191,10 +191,10 @@ Every new or reworked component ships these with its first version, its tests in
   way sets out): `Snappy` a quicker response, `Lively` a place or a size let go at `0.8`, never a colour; a finger's
   `1:1` and the speed it hands on are never touched, and there is no `Instant`. What moves because another comes, goes
   or is carried past it (a list's rows, a bar over the keyboard, what follows a word) goes through `make_way` /
-  `make_way_from` (a room on `way_on`, a card in a page: `gives=false`), what is laid out once and drawn on
-  from there through `makes_way_for` (never `motion::moves_for`, which asks no feel: `WAY_BYPASS`), never past its end in
-  any feel; what goes on its
-  own (the row carried, a card that floats) through `go_way`.
+  `make_way_from` (a room on `way_on`, a card in a page: `gives=false`), what is laid out once and drawn on from there
+  through `reshape_go`, a column's rows that come and go through `rows_way_each` (never `motion::moves_for`, which asks
+  no feel: `WAY_BYPASS`), never past its end in any feel; what goes on its own (the row carried, a card that floats)
+  through `go_way`.
 - Gestures follow the finger 1:1 and keep the grab offset; release hands the velocity to the spring.
 - Every animation is interruptible from its presented value.
 - Every moving `NodeWay` goes through `mobile_tokens::moved_by_way`, so on-demand hosts are woken by it. `assert_host_driven_motion` tests this.
