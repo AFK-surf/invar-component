@@ -1,6 +1,6 @@
 // The looks side by side: the four choices a look is made of, each with all its values, on one icon. What is not being
 // chosen stands as it is worn, so to choose one is to see every other change with it.
-import { axes, plain, said, valuesOf, words } from "../views.js";
+import { axes, opens, plain, said, valuesOf, words } from "../views.js";
 
 // Drawn as at 24 px, where icons are used, and shown enlarged: the pen is fitted to the size, and past 48 the three strokes are one.
 const SIZE = 24;
@@ -8,7 +8,7 @@ const order = ["corner", "stroke", "fill", "stance"];
 const drawn = (see, name, look, axis, value) => see.draw(name, SIZE, { ...look, [axis]: value });
 
 export const html = (see) => `
-  ${said(["Compare the looks", "对比样子"], "h2")}
+  ${opens(["144 looks", "144 种样式"], ["Eight corners, three strokes, three fills and two stances, in any combination.", "八种转角、三种线宽、三种填充、两种姿态，可任意组合。"])}
   <div class="axes">${order.map((axis) => `
     <div class="axis" style="--n:${valuesOf(axis).length}">
       <p id="over-${axis}">${said(axes[axis])}</p>

@@ -1,11 +1,11 @@
 // A panel of icons that move, a wave of them at a time.
-import { plain, presets, said } from "../views.js";
+import { opens, plain, presets } from "../views.js";
 
 /** Icons that move, from all over the set, so many that the largest window has no two alike side by side. */
 const spread = (names, n = 260) => Array.from({ length: n }, (_, i) => names[Math.floor(((i * 0.61803398875) % 1) * names.length)]);
 
 export const html = (see, facts) => `
-  ${said([`${facts.moves.toLocaleString("en-US")} animated icons`, `${facts.moves.toLocaleString("en-US")} 个动态图标`], "h2")}
+  ${opens([`${facts.moves.toLocaleString("en-US")} animated icons`, `${facts.moves.toLocaleString("en-US")} 个动态图标`], ["The motion follows what the icon shows: a bell swings, a teapot pours.", "动作取自图标的含义：铃会摆，壶会倒。"])}
   <div class="hold"><div class="field" data-names="${spread(facts.moving).join(" ")}" aria-hidden="true"></div></div>`;
 
 export function start(page, el) {

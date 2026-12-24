@@ -1,5 +1,5 @@
 // A sentence typed in words and set in icons: each word the set knows, by name or by meaning, gives way to its drawing.
-import { esc, plain, said } from "../views.js";
+import { esc, opens, plain } from "../views.js";
 
 // The same things in the same order in both languages, so one row of icons stands for both.
 const ready = [
@@ -30,6 +30,12 @@ const first = Object.fromEntries(
 // The search words are English. These are the Chinese ones, icon after icon; "-" keeps a word a word.
 const chinese = `camera 相机 照相机 拍照|image 照片 相片 图片|train 火车 列车|high-speed-train 高铁 动车|subway 地铁|send 寄 发送 寄出|home 家 回家 房子 家里|coffee 咖啡|sunrise 日出 早晨 早上 清晨 早安|sunset 日落 夕阳 傍晚 黄昏|house-window 窗 窗户 窗边 窗外|book 书 一本书|book-open 看书 读书 阅读|sofa 沙发|cat 猫 猫咪 小猫|dog 狗 小狗 狗狗|bone 骨头|droplet 水 清水 水滴|water-glass 喝水|potted-plant 植物 盆栽|key 钥匙|door 门 大门|door-open 出门 开门|lock 锁 锁门 上锁|cloud-rain 下雨 雨 雨天|umbrella 伞 雨伞 带伞|boot 靴子 雨靴|soup 汤 热汤 喝汤|bug 虫子 虫 故障|wrench 扳手 修好 修理 维修|moon 月亮 夜晚 晚上 夜里 晚安|rocket 火箭|rocket-launch 发射|tent 帐篷 露营|guitar 吉他|campfire 篝火|star 星星 星 星光 五角星 收藏|sparkles 闪亮|cloud-sun 天气|sun 太阳 晴天 阳光 夏天|cloud 云 云朵 白云|cloudy 阴天 多云|wind 风 刮风 大风|cloud-snow 下雪|snowflake 雪 雪花 冬天 冷 寒冷|snowman 雪人|rainbow 彩虹|cloud-lightning 打雷 闪电|flame 火 火焰 热 炎热|thermometer 温度 体温|heart 心 爱 喜欢 爱心|heart-broken 心碎 失恋|smile 开心 高兴 快乐 微笑 笑|laugh 大笑|cry 哭 眼泪|angry 生气 愤怒|frown 难过 伤心|sleepy 困 累|cool 酷|bed 床 睡觉 上床 睡|alarm-clock 闹钟 早起 起床|clock 时间 时钟 钟|watch 手表|hourglass 等待 沙漏 等|calendar 日历 星期 周末 日期 日程 会议|plane 飞机 航班 飞|luggage 行李 旅行 旅游 出差|passport 护照|map 地图|map-pin 地点 地址 位置|compass 指南针 方向|car 汽车 车 开车|taxi 出租车 打车|bus 公交 公交车 巴士|bike 自行车 骑车 单车|motorbike 摩托车|ship 船 轮船|sailboat 帆船|anchor 锚|mountain 山 爬山 高山|waves 海 大海 海浪 河|beach-umbrella 海边 沙滩 海滩|island 岛 海岛|tree 树 大树 树林 森林|sprout 发芽 小草 草|leaf 叶子 树叶 秋天|flower 花 花朵 开花 春天 鲜花|rose 玫瑰|sunflower 向日葵|cherry-blossom 樱花|bouquet 花束|cactus 仙人掌|bird 鸟 小鸟|fish 鱼|rabbit 兔子|bear 熊|panda 熊猫|horse 马|cow 牛|sheep 羊|pig 猪|chick 小鸡|duck 鸭子|penguin 企鹅|monkey 猴子|lion 狮子|elephant 大象|dragon 龙|snake 蛇|frog 青蛙|butterfly 蝴蝶|bee 蜜蜂|whale 鲸鱼|dolphin 海豚|teacup 茶 喝茶 热茶|teapot 茶壶|bubble-tea 奶茶|milk 牛奶|beer 啤酒|wine 红酒 酒 葡萄酒|cocktail 鸡尾酒|utensils 吃饭 晚饭 午饭 晚餐 午餐 美食|fried-egg 早餐 早饭 煎蛋|egg 鸡蛋|rice-bowl 米饭|noodles 面条 拉面 面|dumpling 饺子|steamer-basket 包子|sushi 寿司|bread 面包|cake 蛋糕 生日|cookie 饼干|ice-cream 冰淇淋 雪糕|candy 糖 糖果|chocolate 巧克力|burger 汉堡|pizza 披萨 比萨|fries 薯条|apple 苹果 水果|banana 香蕉|orange 橙子 橘子|strawberry 草莓|grapes 葡萄|watermelon 西瓜|lemon 柠檬|carrot 胡萝卜|chef-hat 做饭 厨师 下厨|pot 锅|knife 刀|spoon 勺子|music 音乐 歌 听歌 歌曲|headphones 耳机|stage-mic 唱歌 麦克风|piano 钢琴 弹琴|violin 小提琴|drum 鼓|film 电影|tv 电视|radio 收音机|gamepad 游戏 打游戏|party 派对 聚会 庆祝|balloon 气球|gift 礼物 送礼|fireworks 烟花|trophy 奖杯 赢 冠军 胜利|medal 奖牌|soccer 足球 球|basketball 篮球|tennis 网球|dumbbell 健身 锻炼|footprints 走路 散步 跑步 脚印|phone 电话 打电话|smartphone 手机|laptop 笔记本电脑|desktop-computer 电脑|keyboard 键盘|mouse 鼠标|printer 打印机|mail 邮件 信 写信 来信 一封信|message-circle 消息 信息|chat 聊天 说话 对话|bell 提醒 通知 铃铛|pen 笔 写字 写|pencil 铅笔|paintbrush 画画 画笔|scissors 剪刀|paperclip 回形针|file 文件|folder 文件夹|trash 垃圾桶 删除 垃圾|search 搜索 找 寻找|settings 设置|user 人 用户 我|users 朋友 大家 人们 同事|family 家人 家庭|baby 宝宝 孩子 婴儿|hand 手|hand-wave 你好 再见 挥手|handshake 握手 合作|thumbs-up 赞 点赞|eye 眼睛|ear 耳朵|brain 大脑 想 思考|briefcase 工作 上班|buildings 城市 公司|school 学校 上学|graduation-cap 毕业 学习|backpack 书包 背包|hospital 医院|stethoscope 医生|pill 药 吃药|bandage 受伤 创可贴|store 商店 店 超市|shopping-cart 购物车 购物 买|shopping-bag 逛街 购物袋|banknote 钱 现金 钞票|coins 硬币|credit-card 信用卡 银行卡|wallet 钱包|red-envelope 红包|ticket 票 车票 门票|crown 皇冠 国王|gem 宝石 钻石|diamond-ring 戒指 结婚|light-bulb 灯 灯泡 主意 点子 灵感 开灯|lamp 台灯|candle 蜡烛|battery 电池|plug 插头 充电|fridge 冰箱|washing-machine 洗衣机 洗衣服|shower 洗澡 淋浴|toothbrush 牙刷 刷牙|chair 椅子|broom 扫地 打扫|hammer 锤子|toolbox 工具箱 工具|shirt 衣服 衬衫 上衣|dress 裙子|sneaker 鞋 鞋子 运动鞋|sock 袜子|cap 帽子|glasses 眼镜|sunglasses 墨镜|castle 城堡|church 教堂|bridge 桥|lighthouse 灯塔|earth-asia 地球 世界|planet 星球 行星|telescope 望远镜|ufo 飞碟|bot 机器人|ghost 鬼 幽灵|magnet 磁铁|puzzle 拼图|dice 骰子|chess 下棋 象棋|kite 风筝|swimsuit 泳衣|cloud-fog 雾 起雾|volcano 火山|newspaper 报纸 新闻|code 代码 写代码|check-circle 完成|alert-triangle 小心 注意 危险|- 国家 专家 作家 画家 人家 花钱 花费 花时间 马上 部门 专门 热门 热爱 热闹 手续 选手 对手 歌手 新手 中心 关心 放心 担心 用心 决心 信心 耐心 点心 相信 风格 风景 上海 海报 包括 书法 路由器 星巴克 人工 人生 本人 别人 有人 我们 自我 说明 云南 东山 上山 水平 薪水 雨水 等于 找到 想法 写作 票房 可爱 爱人 亲爱 恋爱 爱好 面前 面对 里面 外面 上面 下面 对面 见面 累计 酒店 茶叶 火爆 门口 冷静 困难 笑话 车站`;
 
+/** The icon each Chinese word stands for. */
+export const own = new Map(chinese.split("|").flatMap((row) => {
+  const [name, ...words] = row.split(" ");
+  return words.map((word) => [word, name]);
+}));
+
 const latin = /[A-Za-z]{2,}(?:['’][A-Za-z]+)?/y;
 const pair = /[A-Za-z]{2,}(?:[ -][A-Za-z]{2,}){1,2}/y;
 const close = /^[,.;:!?…)\]"”’'，。、；：！？）】》」]+/;
@@ -51,10 +57,6 @@ function reader({ icons }) {
     if (parts.length > 1) parts.forEach((part, i) => note(part, name, 66 - less + (i === parts.length - 1 ? 4 : 0)));
     words.split(" ").forEach((word, i) => note(word, name, 72 - less - 5 * i));
   }
-  const own = new Map(chinese.split("|").flatMap((row) => {
-    const [name, ...words] = row.split(" ");
-    return words.map((word) => [word, name]);
-  }));
   const longest = Math.max(...[...own.keys()].map((word) => word.length));
 
   /** A word and what it may be a form of: "boots", "berries", "dropped", "making". */
@@ -174,7 +176,7 @@ export const html = (see) => {
   const now = reader(see.set).cut(ready[0][0]);
   const at = now.find((one) => one.names);
   return `
-  ${said(["Say it in icons", "用图标说句话"], "h2")}
+  ${opens(["Say it in icons", "用图标说句话"], ["Type a sentence and its words turn into icons. Press an icon to try a related one.", "输入一句话，词会变成图标。点一下图标，换一个相关的。"])}
   <p class="sentence">${now.map((one) => piece(one, one.names?.[0], one.names && see.draw(one.names[0], 24), one === at)).join("")}</p>
   <div class="ask">
     <label class="ui-field large"><b data-i="pencil"></b><input type="text" maxlength="140" autocomplete="off" autocapitalize="sentences" spellcheck="false" enterkeyhint="done" value="${ready[0][0]}" placeholder="Type a sentence" data-zh-placeholder="输入一句话" aria-label="Your sentence" data-zh-label="你的句子"><button type="button" class="ui-clear" aria-label="Clear" data-zh-label="清空">${see.draw("close", 12, { ...plain, stroke: 2 })}</button></label>
@@ -315,9 +317,13 @@ export function start(page, el) {
       field.setSelectionRange(end, end);
     }
   });
-  page.onLang(() => (sample < 0 ? look(at) : say(sample)));
-  if (page.zh() || page.of.look !== plain) say(0);
-  else field.value = ready[0][0];
+  page.onLang(() => {
+    if (field.value.trim()) return sample < 0 ? look(at) : say(sample);
+    line.dataset.hint = field.placeholder;
+  });
+  // (somebody may have written there before the set was here)
+  if (!ready[0].includes(field.value)) set(field.value), (sample = -1);
+  else if (page.zh() || page.of.look !== plain) say(0);
 
   // (what the ready sentences are drawn with, drawn while there is time: a press has only to set them)
   for (const both of ready)

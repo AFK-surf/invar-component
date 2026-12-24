@@ -12,6 +12,7 @@ const brought = (name) =>
     const there = () => done(self.sent[name]);
     if (self.sent?.[name]) return there();
     const file = document.querySelector(`script[src="${name}.js"]`) ?? document.head.appendChild(Object.assign(document.createElement("script"), { src: `${name}.js` }));
+    if (file.failed) return fail();
     file.addEventListener("load", there);
     file.addEventListener("error", fail);
   });
@@ -191,8 +192,16 @@ function dock() {
   $("d-icon").innerHTML = see.draw(page.of.name, 24, look);
   $("d-icon").ariaLabel = page.of.name;
 }
-// (on a phone the four stand folded behind the manner)
-$("d-more").addEventListener("click", (e) => e.currentTarget.setAttribute("aria-expanded", $("dock").classList.toggle("open")));
+// (the four stand folded behind the style)
+const unfold = (to) => $("d-more").setAttribute("aria-expanded", $("dock").classList.toggle("open", to));
+$("d-more").addEventListener("click", () => unfold());
+document.addEventListener("pointerdown", (e) => $("dock").contains(e.target) || unfold(false));
+document.addEventListener("focusin", (e) => $("dock").contains(e.target) || unfold(false));
+$("dock").addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || e.defaultPrevented || !$("dock").classList.contains("open")) return;
+  unfold(false);
+  $("d-more").focus();
+});
 $("d-copy").addEventListener("click", (e) => page.copy(see.draw(page.of.name, 24, page.of.look).replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"'), e.currentTarget));
 
 // (the bar is there only where there is something to choose)
@@ -203,23 +212,23 @@ const aside = new IntersectionObserver((all) => {
 }, { rootMargin: "-50% 0px -50%" });
 for (const id of ["sheet"]) aside.observe($(id));
 
-/* Every `<b data-i="name" data-s="size">` is an icon of the set. It wears the page's look, or that of `data-manner`... */
-const lookOf = (b) => presets.get(b.dataset.manner) ?? page.of.look;
+/* Every `<b data-i="name" data-s="size">` is an icon of the set. It wears the page's look... */
 for (const box of document.querySelectorAll(".top, #dock, main > section, footer"))
   page.wear(box, () => {
-    for (const b of box.querySelectorAll("[data-i]:not([data-manner])")) b.innerHTML = see.draw(b.dataset.i, +(b.dataset.s ?? 16), page.of.look);
+    for (const b of box.querySelectorAll("[data-i]")) b.innerHTML = see.draw(b.dataset.i, +(b.dataset.s ?? 16), page.of.look);
   });
 /* ...and moves as a pointer comes over it, or over the button, link or card (`data-moves`) it stands in; a finger taps. */
 const host = (e) => e.target.closest?.("a, button, label, summary, [data-moves]") ?? e.target.closest?.("[data-i]");
 const stir = (el) => {
-  for (const b of el.matches("[data-i]") ? [el] : el.querySelectorAll("[data-i]")) page.play(b, b.dataset.i, +(b.dataset.s ?? 16), lookOf(b));
+  if (calm.matches) return;
+  for (const b of el.matches("[data-i]") ? [el] : el.querySelectorAll("[data-i]")) page.play(b, b.dataset.i, +(b.dataset.s ?? 16));
 };
 document.addEventListener("pointerover", (e) => {
   const el = host(e);
-  if (!el || calm.matches || e.pointerType === "touch" || el.contains(e.relatedTarget)) return;
+  if (!el || e.pointerType === "touch" || el.contains(e.relatedTarget)) return;
   stir(el);
 });
-document.addEventListener("focusin", (e) => !calm.matches && e.target.matches(":focus-visible") && host(e) && stir(host(e)));
+document.addEventListener("focusin", (e) => e.target.matches(":focus-visible") && host(e) && stir(host(e)));
 document.addEventListener("click", (e) => e.pointerType === "touch" && host(e) && stir(host(e)));
 
 /* Each part, as it comes near; those that show the set at large, once it is here */
@@ -229,7 +238,7 @@ const come = new IntersectionObserver((all) => {
     if (!isIntersecting) continue;
     come.unobserve(target);
     const start = () => parts[target.id].start(page, target);
-    if (shows.has(target.id)) whole.then(start);
+    if (shows.has(target.id)) whole.then(start, () => {});
     else start();
   }
 }, { rootMargin: "900px" });
@@ -240,7 +249,10 @@ segmented($("lang"), (to) => {
     localStorage.setItem("invar-icons-lang", to);
   } catch {}
   speak(to, later);
-  for (const f of langs) f();
+  // (and again after the parts out of sight, whose words are changed when there is time)
+  const told = () => langs.forEach((f) => f());
+  told();
+  later(told);
 });
 dock();
 document.documentElement.dataset.ready = "";

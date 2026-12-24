@@ -14,7 +14,7 @@ const lineOf = (look) => ({ ...look, fill: "outlined", stroke: 1.5, corner: { "r
 const lasts = (svg) => parseFloat(svg.match(/dur="([\d.]+)ms"/)?.[1]) || 0;
 
 export const html = (see) => `
-  ${said(["Motion, frame by frame", "逐帧看动效"], "h2")}
+  <header>${said(["Frame by frame", "逐帧查看"], "h3")}${said(["Drag along the frames, or press the icon to hold it.", "沿画格拖动查看，点图标可暂停。"], "p")}</header>
   <button type="button" class="large" aria-label="Pause" data-zh-label="暂停"><div>${see.draw(reel[0], LARGE)}</div><svg class="line" viewBox="0 0 ${LARGE} ${LARGE}" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="${see.line(reel[0], LARGE, plain)}"/></svg></button>
   <div class="plate" role="slider" tabindex="0" aria-label="Moment of the act" data-zh-label="动作的时刻" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
     <div class="frames">${Array.from({ length: FRAMES }, (_, i) => `<i style="--at:${i}"></i>`).join("")}</div>
@@ -94,6 +94,7 @@ export function start(page, el) {
     plate.ariaValueText = page.t(`${Math.round(t)} of ${ms} ms`, `${Math.round(t)} 毫秒，共 ${ms} 毫秒`);
   };
   const hold = (t) => {
+    if (!ms) return;
     if (!held) halt();
     held = true;
     if (wanted === null)
@@ -141,6 +142,8 @@ export function start(page, el) {
       if (it !== mine) return;
       drawn.push(motion(name, ACT, as));
     }
+    // (no engine, no film)
+    el.classList.toggle("none", !drawn[0]);
     if (!drawn[0]) return;
     halt();
     const other = `${name} ${code(look)}` !== showing;
@@ -162,6 +165,7 @@ export function start(page, el) {
   /** Gives each frame its moment, by how many there is room for. */
   function lay() {
     shown = frames.filter((f) => f.offsetWidth);
+    if (!shown.length) return;
     const r = shown[0].parentNode.getBoundingClientRect();
     const each = r.width / shown.length;
     box = { left: r.left + each / 2, w: each * (shown.length - 1) };
@@ -175,7 +179,7 @@ export function start(page, el) {
   }
   new ResizeObserver(lay).observe(plate);
   page.wear(large, () => film(reel[reeled]));
-  page.onLang(word);
+  page.onLang(() => (word(), say(now)));
   word();
   film(reel[0]);
 }

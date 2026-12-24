@@ -10,8 +10,12 @@ const ink = (see, name, at) => {
 };
 const whole = (look) => ({ ...look, lean: +(look.stance === "leaning") });
 
-export const html = (see) => `
-  ${said(["One drawing, 144 looks", "一份线稿，144 种样子"], "h1")}
+const n = (v) => v.toLocaleString("en-US");
+
+export const html = (see, facts) => `
+  ${said(["One set, 144 looks", "一套图标，144 种样式"], "h1")}
+  ${said([`${n(facts.total)} icons, ${n(facts.moves)} of them animated. Free, under the MIT licence.`, `${n(facts.total)} 个图标，其中 ${n(facts.moves)} 个会动。MIT 许可，免费使用。`], "p", ' class="lead"')}
+  <p class="go"><a class="ui-btn ink large" href="#sheet">${said(["Browse the icons", "浏览图标"])}</a><a class="ui-btn large" href="#use">${said(["Get the package", "获取图标包"])}</a></p>
   <div class="stage">
     <svg id="pen" class="new" viewBox="-20 -20 520 520" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="${first}"><g>${ink(see, first, whole(plain))}</g><path class="line" pathLength="1" d="${see.line(first, SIZE, plain)}"/></svg>
   </div>`;
