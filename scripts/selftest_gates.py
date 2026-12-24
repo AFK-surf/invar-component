@@ -843,6 +843,43 @@ def test_ci_macos_reuse():
         ci_macos_reuse.self_test()
 
 
+def check_ci_tested(snap):
+    """Main takes the snapshot of a green run of this repository's own pull request on the same tree, or nothing."""
+    import json
+    import subprocess
+
+    def ask_main(artifact=None, origin=None, run=None, text=snap, fails=False):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            asked = []
+
+            def ask(*args):
+                asked.append(args)
+                if fails:
+                    raise subprocess.CalledProcessError(1, "gh")
+                if args[0] == "run":
+                    (Path(args[-1]) / "pion-reach.json").write_text(text)
+                    return ""
+                if "/artifacts?name=tree&" in args[1]:
+                    of = {"id": 7, "repository_id": 1, "head_repository_id": 1, **(origin or {})}
+                    return json.dumps({"artifacts": [{"name": "tree", "expired": False, "workflow_run": of, **(artifact or {})}]})
+                assert args[1] == "repos/o/r/actions/runs/7", args
+                return json.dumps({"event": "pull_request", "status": "completed", "conclusion": "success",
+                                   "path": ".github/workflows/ci.yml", **(run or {})})
+
+            sha = ci_reach.tested(root, "o/r", "tree", ask)
+            path = root / "pion-reach.json"
+            assert path.exists() == bool(sha) and (not sha or ci_reach.digest(path) == sha), (sha, asked)
+            return sha
+
+    assert ask_main()
+    for bad in (dict(artifact={"name": "other"}), dict(artifact={"expired": True}), dict(artifact={"workflow_run": None}),
+                dict(origin={"head_repository_id": 2}), dict(run={"event": "push"}), dict(run={"conclusion": "failure"}),
+                dict(run={"status": "in_progress", "conclusion": None}), dict(run={"path": ".github/workflows/other.yml"}),
+                dict(text="{"), dict(text=snap.replace("true", "false")), dict(fails=True)):
+        assert not ask_main(**bad), bad
+
+
 def check_ci_reach():
     """A snapshot must match its key. Zero selected needs real candidates and consistent counts."""
     import json
@@ -872,6 +909,8 @@ def check_ci_reach():
             assert not out.exists()
             ci_reach.publish(root, {})
             assert out.read_text().strip() == "reach=" + ci_reach.digest(path)
+
+    check_ci_tested(json.dumps(snap))
 
     pkg = dict(package="demo", candidates=2, skipped=2, selected=0, fallback_reason=None,
                reasons=dict(changed=0, added=0, fallback=0))
@@ -995,7 +1034,7 @@ esac
         for name in ("pionc", "uname"):
             (root / "bin" / name).chmod(0o755)
 
-    def run_case(scope, event, ref, reach_key, snap_text, selected="0", reruns="0", verified="true"):
+    def run_case(scope, event, ref, reach_key, snap_text, selected="0", reruns="0", verified="true", for_main="false"):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             setup(root)
@@ -1020,6 +1059,7 @@ esac
                 "STUB_SNAP_VERIFIED": verified,
                 "REACH_PREFIX": "pion-reach-macos-v1-test-",
                 "REACH_KEY": reach_key,
+                "REACH_FOR_MAIN": for_main,
                 "RUNNER_TEMP": str(runner_temp),
                 "GITHUB_EVENT_NAME": event,
                 "GITHUB_REF": ref,
@@ -1046,6 +1086,11 @@ esac
     assert rc == 0 and len(asked) == 1, (rc, asked, out)
     assert f"--affected-from {rtemp / 'pion-reach.json'}" in asked[0] and "--write-reach" not in asked[0], asked[0]
     assert "selected=0/277 skipped=277" in out and gh_out == "", (out, gh_out)
+
+    # The same for main to take: writes the snapshot, with the whole workspace in scope alone.
+    for scope, kept in (("all", True), ("playground", False)):
+        rc, asked, out, gh_out, _, _ = run_case(scope, "pull_request", "refs/pull/1/merge", good_key, base_snap, for_main="true")
+        assert rc == 0 and ("--write-reach" in asked[0]) == kept and gh_out.startswith("reach=") == kept, (scope, asked, out, gh_out)
 
     # PR read mode with missing key: fail-closed to missing path, runs all candidates.
     rc, asked, out, gh_out, _, rtemp = run_case("playground", "pull_request", "refs/pull/1/merge", "", base_snap, selected="2")
