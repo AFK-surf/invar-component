@@ -43,6 +43,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 import check_arch
+import ci_macos_reuse
 import ci_reach
 import check_color
 import check_cross_paradigm
@@ -819,6 +820,11 @@ def test_ci_reach():
         check_ci_reach()
 
 
+def test_ci_macos_reuse():
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        ci_macos_reuse.self_test()
+
+
 def check_ci_reach():
     """A snapshot must match its key. Zero selected needs real candidates and consistent counts."""
     import json
@@ -1211,6 +1217,7 @@ def main():
         ("invar_rev forbids retired repositories (with and without .git)", test_invar_rev_forbids_retired_repos),
         ("invar_rev wants one Pion compiler in every workflow and the playground's tools", test_invar_rev_wants_one_compiler),
         ("CI test snapshot and selection", test_ci_reach),
+        ("macOS CI reuse planner and workflow contract (fail-closed, exact tree receipt)", test_ci_macos_reuse),
         ("gates.sh --scope / --changed-from CLI & derive_scope (--no-renames)", test_gates_scope_cli_and_derive_scope),
         ("real components in the playground (press*, .on_press, headless::*; a list that only shrinks)", test_real_components_gate),
         ("the playground's tests wait as a host does (EVERY_FRAME)", test_playground_waits_gate),
