@@ -1,0 +1,259 @@
+///| The rows of a column that come and go (what branches off a title, the choices of a poll) and what stands round them,
+///| as one motion: laid out once, at the change, then drawn there by the compositor alone (`m_reshape`). Nothing is laid
+///| out on a frame of its way, nothing drawn at rest, nothing made for it till a row comes or goes.
+///|
+///| - A row that comes opens its place where the next one under it stands; one taken out closes its own up under the one
+///|   over it. The rows under them, the foot of what holds them all and what stands under that make way with them, from
+///|   where they are drawn.
+///| - Each row's place ends where the next one is drawn (`RowsWayRoom::open`), so nothing of the column is bare between
+///|   two on any frame, however often they change on their way: a row is seen once its words stand clear in its place
+///|   and gone before that closes (`RowsWayRoom::seen`), never cut by what makes way; what runs down the rows (a line)
+///|   is cut there (`RowsWayRoom::cuts`), never broken, never hanging.
+///| - Rows put in another order, changed where nobody sees them (a list folded away) or with motion reduced are at once
+///|   where they are laid out.
+
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| Where a row stands while its place opens or closes, as laid out down the column: its own `head` and `foot`, the next
+///| one under it with its head (none: the column's `end`), how many that are there stand over it (`n`); whether it goes;
+///| whether it comes under all that were there, or goes from under all that are.
+struct RowsWayPlace {
+  head : Double
+  foot : Double
+  under : Option[(view::View, Double)]
+  end : Double
+  n : Int
+  goes : Bool
+  last : Bool
+}
+
+///| A row of such a column (`row` in `col`), and its place as that opens or closes: none at rest, all of it its own.
+///| `first`: what is to be bound for it the first time it comes or goes.
+struct RowsWayRoom {
+  col : view::View
+  row : view::View
+  place : signals::Signal[Option[RowsWayPlace]]
+  first : signals::Ref[Option[() -> Unit]]
+}
+
+///| How much of its place is open to the row (points, from its head, all of it at most): to where the next one under it is
+///| drawn, or the column's foot, as followed by `v`.
+fn RowsWayRoom::open(self : RowsWayRoom, p : RowsWayPlace, v : view::View) -> Double {
+  let to = match p.under {
+    Some((u, head)) => head + m_reshape_shown(u, m_reshape_down, v)
+    None => p.end + m_reshape_shown(self.col, m_reshape_taller, v)
+  }
+  let open = to - p.head - m_reshape_shown(self.row, m_reshape_down, v)
+  // (what goes together stays together to a rounding)
+  let h = p.foot - p.head
+  if open > h - 0.01 { h } else { open }
+}
+
+///| How much of the row is seen (`0 … 1`, `mobile_tokens::row_seen`), its words `pad` in from its head and its foot;
+///| followed by `v`, what is drawn so.
+fn RowsWayRoom::seen(self : RowsWayRoom, v : view::View, pad : Double) -> Double {
+  guard self.place.get() is Some(p) else { return 1.0 }
+  mobile_tokens::row_seen(self.open(p, v), p.foot - p.head, pad)
+}
+
+///| What `v` holds, laid over the row from its head to its foot (`v` with no ground of its own), cut where the row's place
+///| ends as drawn.
+fn RowsWayRoom::cuts(self : RowsWayRoom, v : view::View) -> view::View {
+  let by = fn() -> Double {
+    guard self.place.get() is Some(p) else { return 0.0 }
+    let open = self.open(p, v)
+    (if open > 0.0 { open } else { 0.0 }) - (p.foot - p.head)
+  }
+  motion_owns(v)
+  .clips(view::Live::By(fn() { by() < 0.0 }))
+  .ground_drawn(view::Live::By(fn() {
+    let dh = by()
+    if dh == 0.0 { view::ground_as_laid } else { view::GroundShape::{ dx: 0.0, dy: 0.0, dw: 0.0, dh, corners: None } }
+  }))
+}
+
+///| How many that are there stand over the row, once it is taken out (none: it is not; followed).
+fn RowsWayRoom::leaves(self : RowsWayRoom) -> Option[Int] {
+  if self.place.get() is Some(p) && p.goes { Some(p.n) } else { None }
+}
+
+///| Whether it comes under all that were there, or goes from under all that are (followed).
+fn RowsWayRoom::last(self : RowsWayRoom) -> Bool {
+  self.place.get() is Some(p) && p.last
+}
+
+///| Each one's place among `keys`.
+fn rows_way_places(keys : Array[String]) -> Map[String, Int] {
+  let m : Map[String, Int] = Map::new()
+  for i, k in keys {
+    m.set(k, i)
+  }
+  m
+}
+
+///| The things `items` says (followed) as the rows of a column, each kept by its `key` and made by `make` in a box of its
+///| own, given the thing (followed) and its room; those that come and go, and what makes way for them, on `spec`. `at`
+///| holds the rows; `col` is the box that lays them out, where `at` has none of its own. `seen` (asked as they change):
+///| whether anybody sees them.
+fn rows_way_each[T : Eq](
+  at : view::View,
+  items : () -> Array[T],
+  key~ : (T) -> String,
+  spec~ : motion::Spec,
+  col~ : view::View = at,
+  seen~ : () -> Bool = fn() { true },
+  make~ : (view::View, signals::Signal[T], RowsWayRoom) -> Unit,
+) -> Unit {
+  let keys = fn() -> Array[String] {
+    let out : Array[String] = []
+    for x in items() {
+      out.push(key(x))
+    }
+    out
+  }
+  let rooms : Map[String, RowsWayRoom] = Map::new()
+  let was = signals::ref_new(rows_way_places(signals::untracked(keys)))
+  let goes = signals::ref_new(false)
+  // (before the rows change: their own cause, till it is told whole, so one taken out leaves on its way, and what makes
+  // way does, where only a transition moves things too)
+  at.reacts(keys, at_start=false, fn(now : Array[String]) -> Unit {
+    let shown = col.was_placed() && signals::untracked(seen)
+    let crosses = base_crosses(was.v, now)
+    goes.v = shown && !crosses && !signals::untracked(ui::reduced_motion)
+    was.v = rows_way_places(now)
+    if goes.v {
+      view::transition(fn() { () }, within=col)
+    } else if shown && crosses {
+      // (in another order at once, and what was making way for some of them with them)
+      m_reshape_ends(col)
+    }
+  })
+  // (one taken out is there, long gone from sight, till those under it are home: what runs down the rows is never seen
+  // broken)
+  at.each(items, key, at_once=true, leave=mobile_tokens::spring_home_ms(spec), pop_leave=true, fn(row : view::View, x : signals::Signal[T]) -> Unit {
+    let room = RowsWayRoom::{ col, row, place: signals::signal_by(None, same=fn(a, b) { a is None && b is None }), first: signals::ref_new(None) }
+    let k = base_motion_key(row)
+    rooms.set(k, room)
+    let _ = row.owns(fn() {
+      rooms.remove(k)
+      rows_way_let_go(rooms, room)
+    })
+    make(row, x, room)
+  })
+  // (once they have: laid out for it)
+  at.reacts(base_once_made(at, keys), at_start=false, fn(_now : Array[String]) -> Unit { rows_way_go(col, rooms, spec, goes.v) })
+}
+
+///| `gone`, taken out of the column, is let go, its place closed: the place over it ends where the next one under it is
+///| drawn, which is where it was.
+fn rows_way_let_go(rooms : Map[String, RowsWayRoom], gone : RowsWayRoom) -> Unit {
+  guard gone.place.untracked() is Some(g) && g.goes else { return }
+  for k in rooms.keys() {
+    if rooms.get(k) is Some(r) && r.place.untracked() is Some(p) && p.under is Some((u, _)) && u.id() == gone.row.id() {
+      r.place.set(Some(RowsWayPlace::{ ..p, under: g.under }))
+    }
+  }
+}
+
+///| The rows of `rooms` (by key) as they stand one under another, one that goes where it stood among them.
+fn rows_way_down(rooms : Map[String, RowsWayRoom]) -> Array[RowsWayRoom] {
+  let out : Array[RowsWayRoom] = []
+  for k in rooms.keys() {
+    if rooms.get(k) is Some(one) && one.row.parent() is Some(slot) {
+      for v in slot.kids() {
+        if rooms.get(base_motion_key(v)) is Some(room) {
+          out.push(room)
+        }
+      }
+      return out
+    }
+  }
+  out
+}
+
+///| The rows of a column (`rooms`, by key) off to where a change of them lays them out in `col`, and what stands round
+///| them: on their way, or where it does not `go`, there at once.
+fn rows_way_go(col : view::View, rooms : Map[String, RowsWayRoom], spec : motion::Spec, go : Bool) -> Unit {
+  let rows = rows_way_down(rooms)
+  if !go {
+    for r in rows {
+      r.place.set(None)
+      if r.row.leaving_now() {
+        let _ = r.row.alpha(view::Live::Is(0.0))
+      }
+    }
+    return
+  }
+  let boxes : Array[view::View] = []
+  for r in rows {
+    boxes.push(r.row)
+    // (one that came and is all there by now is as at rest)
+    if r.place.untracked() is Some(p) && !p.goes && signals::untracked(fn() { r.open(p, r.row) }) == p.foot - p.head {
+      r.place.set(None)
+    }
+  }
+  reshape_go(col, boxes, spec)
+  // (each down the column as laid out: one that goes where it stands, out of the flow. One that goes closes up under the
+  // nearest over it that is there still)
+  let (stood, laid) = (col.placed_window_now(), col.laid_window_now())
+  let spans : Array[(Double, Double, Int)] = []
+  let mut foot = 0.0
+  let mut n = 0
+  for v in boxes {
+    if v.leaving_now() {
+      let r = v.placed_window_now()
+      let head = r.1 - stood.1
+      let (off, speed) = m_reshape_now(v, m_reshape_down)
+      m_reshape_sends(v, off, foot - head, speed, spec)
+      spans.push((head, head + r.3, n))
+    } else {
+      let r = v.laid_window_now()
+      foot = r.1 - laid.1 + r.3
+      spans.push((foot - r.3, foot, n))
+      n = n + 1
+    }
+  }
+  // (then from the foot up: one that comes opens its place where the next one under it is drawn, going as that goes)
+  let mut under : Option[(view::View, Double)] = None
+  let mut was_under = false
+  let mut is_under = false
+  for i = rows.length() - 1; i >= 0; i = i - 1 {
+    let (r, v) = (rows[i], boxes[i])
+    let (head, foot, n) = spans[i]
+    let goes = v.leaving_now()
+    if !v.was_placed() {
+      let (from, speed) = match under {
+        Some((u, head)) => {
+          let (off, speed) = m_reshape_now(u, m_reshape_down)
+          (head + off, speed)
+        }
+        None => {
+          let (off, speed) = m_reshape_now(col, m_reshape_taller)
+          (laid.3 + off, speed)
+        }
+      }
+      m_reshape_sends(v, from - head, 0.0, speed, spec)
+    }
+    let was = r.place.untracked()
+    if goes || !v.was_placed() || was is Some(_) {
+      // (gone from the foot, it stays so whatever comes there later)
+      let last = if goes { !is_under || (was is Some(w) && w.goes && w.last) } else { !was_under }
+      r.place.set(Some(RowsWayPlace::{ head, foot, under, end: laid.3, n, goes, last }))
+      if r.first.v is Some(bind) {
+        r.first.v = None
+        bind()
+      }
+      // (gone by what is seen of it alone, not by a fade over all the time it is still there)
+      if goes && !(was is Some(w) && w.goes) {
+        let _ = v.alpha(view::Live::Is(1.0))
+      }
+    }
+    under = Some((v, head))
+    is_under = is_under || !goes
+    was_under = was_under || (!goes && v.was_placed())
+  }
+}
