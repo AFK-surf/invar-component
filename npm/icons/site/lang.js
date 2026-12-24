@@ -19,7 +19,7 @@
     now = to;
     const zh = to === "zh";
     // (each part says its own language, so that none is laid out for the change of another)
-    const parts = document.querySelectorAll("body > :is(a, header, footer, p), main > *");
+    const parts = document.querySelectorAll("body > :is(a, header, aside, footer, p), main > *");
     const high = parts.length && innerHeight;
     const seen = [...parts].map((part) => [part, part.getBoundingClientRect()]).map(([part, r]) => [part, r.bottom > 0 && r.top < high]);
     for (const [part, inSight] of seen) if (inSight) say(part, zh);
@@ -35,4 +35,6 @@
     to = localStorage.getItem("invar-icons-lang") ?? to;
   } catch {}
   if (to === "zh") speak("zh");
+  /** What came after: this runs as soon as the first screen is there. */
+  window.speakRest = () => to === "zh" && speak("zh");
 }

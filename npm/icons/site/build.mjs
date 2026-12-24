@@ -1,8 +1,13 @@
-// Builds the page of the set: `npm run site` writes site/dist/index.html, one file that asks for nothing else.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+// Builds the page of the set: `npm run site` writes site/dist. index.html is the first screen, whole in itself, and the words
+// of the rest; it asks for rest.css and the faces, app.js, the drawings (set.js), and the engine (acts.js) once something is to move.
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { build } from "esbuild";
-import { views } from "./views.js";
+import { build, transform } from "esbuild";
+import { motionOf, railsOf } from "./motion.js";
+import { parts as sections } from "./parts/index.js";
+import { reel } from "./parts/film.js";
+import { segmentedHtml, selectHtml } from "./ui.js";
+import { axes, manners, plain, valuesOf, views, words } from "./views.js";
 
 const here = new URL("./", import.meta.url);
 const packages = new URL("../../../packages/", here);
@@ -14,6 +19,19 @@ const icons = await Promise.all(
   catalog.iconNames.map(async (name) => (await import(new URL(`../dist/generated/data/${name}.js`, here))).icon),
 );
 const set = { groups: catalog.iconGroups, icons: catalog.iconNames.map((name, i) => [name, catalog.iconGroupOf[i], catalog.iconWords[i]]) };
+// The drawings go once, as the engine has them: the still ones are cut out of them, and the motion is told them whole.
+const source = read("invar_icons/src/data.pion", packages).toString();
+const written = (name) =>
+  source.match(new RegExp(`fn ${name}\\(\\) -> String \\{ "((?:[^"\\\\]|\\\\.)*)" \\}`))[1].replace(/\\u\{([0-9a-f]+)\}|\\(.)/g, (_, code, c) => (code ? String.fromCharCode(parseInt(code, 16)) : c));
+const [index, blob] = [written("invar_index"), written("invar_blob")];
+const rail = railsOf(index, blob);
+const idOf = new Map();
+for (let id = 0; id < index.length / 4; id++) if (!idOf.has(rail(id))) idOf.set(rail(id), id);
+const recordOf = (drawing) => {
+  const id = idOf.get(drawing.rail);
+  if (id === undefined) throw new Error("data.pion and dist/generated differ: run npm run build");
+  return id;
+};
 // (by columns, which pack smaller than icon after icon)
 const packed = {
   groups: set.groups,
@@ -21,25 +39,32 @@ const packed = {
   group: catalog.iconGroupOf,
   words: catalog.iconWords,
   solid: icons.map((icon) => +icon.solid),
-  filled: icons.map((icon) => icon.filled ?? 0),
-  rails: icons.map((icon) => icon.rail),
+  at: icons.map(recordOf),
+  filled: icons.map((icon) => (icon.filled ? [recordOf(icon.filled), +icon.filled.solid] : 0)),
+  index,
+  blob,
 };
-const acts = read("motion.json.gz");
-const { total, moves } = JSON.parse(gunzipSync(acts));
-if (total !== icons.length) throw new Error(`motion.json.gz knows ${total} icons and the set has ${icons.length}: run site/motion.py`);
-const picks = JSON.parse(read("picks.json"));
-for (const name of [...picks.band.map(([n]) => n), ...picks.matrix, ...picks.motion])
-  if (!catalog.iconNames.includes(name)) throw new Error(`picks.json: no icon is called ${name}`);
-const facts = { total, moves, still: total - moves };
+const acts = read("motion.wasm.gz");
+const motion = await motionOf(gunzipSync(acts), index, blob);
+const total = icons.length;
+const acting = catalog.iconNames.filter((name) => motion(name, 16, plain));
+// (those quick to work out, for the parts that play many at once: what turns in many small steps is not)
+const quick = acting.filter((name) => !/^(status-|loader|radar|progress)/.test(name) && motion(name, 48, plain).length < 6000);
+const facts = { total, moves: acting.length, still: total - acting.length, moving: quick };
 
-const face = (family, file, weight, from = packages) =>
-  `@font-face{font-family:"${family}";font-weight:${weight};font-display:swap;src:url(data:font/${file.endsWith("ttf") ? "ttf" : "woff2"};base64,${base64(read(file, from))})}`;
+const face = (family, src, weight) => `@font-face{font-family:"${family}";font-weight:${weight};font-display:swap;src:url(${src})}`;
+const small = async (css) => (await transform(css, { loader: "css", minify: true, charset: "utf8" })).code.trim();
+const css = (id) => read(`parts/${id}.css`).toString();
 const faces = "playground/assets/faces/";
-const style = [
-  face("Inter Variable", "InterVariable.woff2", "100 900", here),
-  face("Geist Mono", faces + "geistmono.woff2", "100 900"),
-  read("style.css").toString(),
-].join("\n");
+const style = await small([
+  face("Inter First", `data:font/woff2;base64,${base64(read("InterFirst.woff2"))}`, "600"),
+  read("style.css"), read("ui.css"), css("hero"),
+].join("\n"));
+const rest = await small([
+  face("Inter Variable", "inter.woff2", "100 900"),
+  face("Geist Mono", "mono.woff2", "100 900"),
+  ...Object.keys(sections).filter((id) => id !== "hero").map(css),
+].join("\n"));
 
 // (each face goes out with its licence, as the OFL asks)
 const licences = ["desktop_tokens/fonts/OFL-Inter.txt", `${faces}OFL-geistmono.txt`]
@@ -48,6 +73,35 @@ const licences = ["desktop_tokens/fonts/OFL-Inter.txt", `${faces}OFL-geistmono.t
   .reverse()
   .join("\n");
 
+const parts = {
+  style,
+  lang: (await transform(read("lang.js").toString(), { minify: true, charset: "utf8" })).code,
+};
+let page = read("index.html")
+  .toString()
+  .replace(/\{(total|moves|still)\}/g, (_, fact) => facts[fact].toLocaleString("en-US"))
+  .replace("<!--licences-->", () => `<script type="text/plain" id="licences">\nInvar Icons: ${read("../LICENSE")}\nThe typefaces of this page:\n${licences}</script>`);
+for (const [name, text] of Object.entries(parts)) page = page.replace(`/*${name}*/`, () => text);
+const byName = new Map(icons.map((icon, i) => [icon.name, { ...icon, group: catalog.iconGroupOf[i], words: catalog.iconWords[i] }]));
+const see = views((name) => byName.get(name), set);
+const select = (id, label, options, value) => `<div class="${id}">${selectHtml({ id: `d-${id}`, label, options, value })}</div>`;
+const start = {
+  ...Object.fromEntries(Object.entries(sections).map(([id, part]) => [id, part.html(see, facts)])),
+  lang: segmentedHtml([["en", ["EN", "EN"]], ["zh", ["中文", "中文"]]], "en", { id: "lang", label: ["Language", "语言"] }),
+  dock:
+    select("manner", ["Manner", "风格"], [...manners.map(([id, ...both]) => [id, both]), ["", ["Custom", "混搭"]]], "plain") +
+    `<div class="d-four" id="d-four">${["corner", "stroke", "fill", "stance"].map((id) => select(id, axes[id], valuesOf(id).map((v) => [v, words[id][v]]), plain[id])).join("")}</div>`,
+};
+for (const [id, html] of Object.entries(start)) {
+  if (!page.includes(`<!--${id}-->`)) throw new Error(`index.html has no place for ${id}`);
+  page = page.replace(`<!--${id}-->`, () => html);
+}
+page = page.replace(/<b([^>]*) data-i="([^"]+)"(?: data-s="(\d+)")?([^>]*)><\/b>/g, (tag, before, name, size, after) => tag.replace("></b>", `>${see.draw(name, +(size ?? 16))}</b>`));
+// (what the page is made of before the set is there: every icon in its words and controls, and the acts of the film)
+const few = [...new Set([...page.matchAll(/data-i="([^"]+)"/g)].map(([, name]) => name).concat("camera", "check", "chevron-down", "chevron-up", reel))].map((name) => {
+  const { rail, solid, filled, group, words } = byName.get(name);
+  return [name, { name, rail, solid, filled, group, words }];
+});
 const script = await build({
   entryPoints: [new URL("app.js", here).pathname],
   bundle: true,
@@ -56,27 +110,22 @@ const script = await build({
   charset: "utf8",
   minify: true,
   write: false,
+  define: { FEW: JSON.stringify(few) },
 });
 
-const parts = {
-  style,
-  lang: read("lang.js").toString(),
-  set: base64(gzipSync(JSON.stringify(packed), { level: 9 })),
-  acts: base64(acts),
-  script: script.outputFiles[0].text.replaceAll("</script", "<\\/script"),
+// (as scripts, which load from anywhere, a folder on disk included)
+const sent = (name, bytes) => `(self.sent??={}).${name}="${base64(bytes)}"`;
+const files = {
+  "index.html": page,
+  "rest.css": rest,
+  "app.js": `(async()=>{${script.outputFiles[0].text}})()`,
+  "set.js": sent("set", gzipSync(JSON.stringify(packed), { level: 9 })),
+  "acts.js": sent("acts", acts),
+  "inter.woff2": read("InterVariable.woff2"),
+  "mono.woff2": read(faces + "geistmono.woff2", packages),
 };
-let page = read("index.html")
-  .toString()
-  .replace(/\{(total|moves|still)\}/g, (_, fact) => facts[fact].toLocaleString("en-US"))
-  .replace("<!--licences-->", () => `<script type="text/plain" id="licences">\nInvar Icons: ${read("../LICENSE")}\nThe typefaces of this page:\n${licences}</script>`);
-for (const [name, text] of Object.entries(parts)) page = page.replace(`/*${name}*/`, () => text);
-const byName = new Map(icons.map((icon, i) => [icon.name, { ...icon, group: catalog.iconGroupOf[i], words: catalog.iconWords[i] }]));
-const see = views((name) => byName.get(name), picks, set);
-for (const [id, html] of Object.entries(see.start())) {
-  if (!page.includes(`<!--${id}-->`)) throw new Error(`index.html has no place for ${id}`);
-  page = page.replace(`<!--${id}-->`, () => html);
-}
-page = page.replace(/<([bi])([^>]*) data-i="([^"]+)"(?: data-s="(\d+)")?([^>]*)><\/\1>/g, (_, tag, before, name, size, after) => `<${tag}${before}${after}>${see.draw(name, +(size ?? (before.includes("chip") ? 20 : 16)))}</${tag}>`);
-mkdirSync(new URL("dist/", here), { recursive: true });
-writeFileSync(new URL("dist/index.html", here), page);
-console.log(`site/dist/index.html: ${icons.length} icons, ${(page.length / 1024).toFixed(0)} KB`);
+rmSync(new URL("dist/", here), { recursive: true, force: true });
+mkdirSync(new URL("dist/", here));
+for (const [name, text] of Object.entries(files)) writeFileSync(new URL(`dist/${name}`, here), text);
+const kb = (text) => (gzipSync(text, { level: 9 }).length / 1024).toFixed(1);
+console.log(`site/dist: ${icons.length} icons; first screen ${kb(page.slice(0, page.indexOf('<link rel="stylesheet"')))} KB gz; ${Object.entries(files).map(([name, text]) => `${name} ${kb(text)}`).join(", ")}`);
