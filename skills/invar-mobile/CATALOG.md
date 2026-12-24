@@ -120,7 +120,7 @@ Disclosure, stacked menu and branch list chevrons, the floating action button, t
 |---|---|---|---|
 | **Disclosure Group** 展开分组<br>`disclosure_group.pion` | `DisclosureGroup(title~, open~, on_toggle~, children~; disabled, wrap_title)` | A few settings that belong with their screen, opened and closed in place. | Hierarchy: going deeper is a push. |
 | **List Row** 列表行<br>`list.pion` | `ListRow(title~; subtitle, icon, icon_ink, leading, trailing, on_press, disabled, …)`<br>with `GroupHeader`, `GroupRule` | A flat row on the canvas: title, optional second line, a leading glyph or slot, a trailing slot. 48 / 64 tall. | A row in a grey group (`WellRow`); a settings row with a known end (`NavRow`, `ToggleRow`, `MenuRow`, …). |
-| **Navigation Row** 导航行<br>`list.pion` | `NavRow(title~, on_push~; value, icon, icon_ink, disabled, title_mark)`<br>with `PushRow`, `MenuRow`, `LinkRow`, `ValueRow`, `ToggleRow`, `SettingRow`, `CheckRow`, `RadioRow`, `DestructiveRow` | A settings row whose end mark says what a press does: `›` pushes, `⌃⌄` a menu, `↗` leaves, a tick chooses, red destroys. | An end mark that does not match the press (a `›` that opens a sheet). |
+| **Navigation Row** 导航行<br>`list.pion` | `NavRow(title~, on_push~; value, icon, icon_ink, disabled, title_mark, current)`<br>with `PushRow`, `MenuRow`, `LinkRow`, `ValueRow`, `ToggleRow`, `SettingRow`, `CheckRow`, `RadioRow`, `DestructiveRow` | A settings row whose end mark says what a press does: `›` pushes, `⌃⌄` a menu, `↗` leaves, a tick chooses, red destroys. | An end mark that does not match the press (a `›` that opens a sheet). |
 | **People List** 成员列表<br>`people_list.pion` | `PeopleList(person~, total~, scroll~, top~, foot~; detail, on_press)`<br>with `Participant` | Everyone an `AvatarStack` stands for, a row each, on a pushed page. | In a sheet. |
 | **Pull to Refresh** 下拉刷新<br>`pull_to_refresh.pion` | `PullToRefresh(scroll~, refreshing~, on_refresh~, top~; label)` | A list's refresh by pulling it down past its top. | Content that refreshes by itself; a page that is not a list. |
 | **Reorder List** 拖拽排序列表<br>`list_reorder.pion` | `ReorderList(items~, on_move~, label~; icon, badge)`<br>with `reorder_moved` | Rows put in order by their grip or a long press, in a grey group; two may share a title. | Sorting by a rule (a menu). |
@@ -304,7 +304,7 @@ How a subtree's look is said. Pages call none of these: the app's root and its o
 
 ### Rows
 
-`Row(title~; subtitle, leading, trailing, density, ink, on_press, role, disabled, title_mark)` is every row of the library. `Leading`: `NoLead`, `Glyph(name, ink)`, `Avatar`, `Status`, `Selection`.
+`Row(title~; subtitle, leading, trailing, density, ink, on_press, role, disabled, title_mark, current)` is every row of the library. `Leading`: `NoLead`, `Glyph(name, ink)`, `Avatar`, `Status`, `Selection`.
 `Trailing`: `NoTrail`, `Value`, `Push`, `PushValue`, `PushCustom`, `Menu`, `External`, `Check`, `CheckCustom`,
 `Toggle`, `Badge`, `Danger`, `Handle`, `Grip`, `Custom`. `RowDensity`: `Plain`, `Setting`, `Well`. The end says what a
 press does and is checked as the row is made: `Push` / `Menu` / `External` / `Check` / `Danger` need `on_press`;
@@ -312,7 +312,7 @@ press does and is checked as the row is made: `Push` / `Menu` / `External` / `Ch
 
 | Preset | Call |
 |---|---|
-| pushes a page | `NavRow(title~, on_push~; value, icon, icon_ink, disabled, title_mark)` (`PushRow` is the same) |
+| pushes a page | `NavRow(title~, on_push~; value, icon, icon_ink, disabled, title_mark, current)` (`PushRow` is the same) |
 | opens a menu | `MenuRow(title~, value~, on_open~; icon, icon_ink, disabled, title_mark)` (`on_open` is handed the row to grow the menu from) |
 | leaves the app | `LinkRow(title~, on_open~; icon, disabled)` |
 | shows a value | `ValueRow(title~, value~; icon, disabled)` |

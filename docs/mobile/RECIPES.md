@@ -292,6 +292,47 @@ What to mind:
 
 In full: `showcase_window` in `packages/mobile_pages/src/showcase.pion`.
 
+## 8. A list and its page: one over the other folded, side by side open
+
+One `NavStack`, one set of pages; how many are seen at once follows the room. Folded, a page is pushed over the list. Opened,
+the list has the left pane and the page the right, parted at the fold; nothing is built again on the way, so what was typed,
+scrolled to and in focus is still there.
+
+```pion
+#render_thread
+pub fn MyRuns(app : view::View, runs~ : nav::NavController[String]) -> view::View {
+  let names = ["Morning run", "Lakeside loop", "Hill repeats"]
+  mobile_ui::NavStack(app, nav=runs, panes=fn() { mobile_ui::stack_panes_here(app) }, root=fn(list : view::View) -> Unit {
+    let _ = mobile_ui::ScrollColumn(list, top=fn(c) { mobile_ui::nav_bar_room(c) }, foot=fn(c) { mobile_tokens::foot_of(c) }, children=fn(col : view::View) -> Unit {
+      for name in names {
+        // (one page at a time beside the list: the one there gives way to the one pressed)
+        let open = fn() -> Unit {
+          runs.pop_to_root()
+          runs.push(name, name)
+        }
+        let on = fn() { mobile_ui::stack_paned(col) && runs.entries().length() > 1 && runs.entries()[1].key == name }
+        let _ = mobile_ui::NavRow(col, title=fn() { name }, on_push=open, current=on)
+      }
+    })
+    let _ = mobile_ui::NavBar(list, title=fn() { "Runs" })
+  }, page=fn(v : view::View, name : String) -> Unit {
+    // (its way back is not shown while it is the first beside the list: there is nothing in its pane to go back to)
+    let _ = mobile_ui::NavBar(v, title=fn() { name }, back=fn() { let _ = runs.pop() })
+  }, rest=fn(v : view::View) -> Unit {
+    let _ = v.center()
+    let _ = mobile_ui::Footnote(v, text=fn() { "Choose a run." })
+  })
+}
+```
+
+- A page is laid out in the pane it is in, never narrower than `pane_least`, the narrowest phone: write it once, for a
+  phone, and read neither the window's width nor how many panes there are.
+- Give `panes` where the stack fills the window. In a part of it, say the widths of that room: `mobile_tokens::panes_of`.
+- A `NavStack` in a page of another is a stack of its own: its pages show their way back whatever pane they are in, and
+  `stack_paned` in them speaks of it alone.
+- A `SplitView` is for a window that is only ever wide or narrow: its sidebar and its detail are not one stack.
+- In a `SystemChrome` the system's bars hold the list's buttons while both are seen; the page beside it draws its own.
+
 ## More, in the example pages
 
 | Screen | Where |
