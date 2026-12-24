@@ -201,7 +201,7 @@ const aside = new IntersectionObserver((all) => {
   for (const e of all) here[e.isIntersecting ? "add" : "delete"](e.target.id);
   $("dock").inert = !here.size;
 }, { rootMargin: "-50% 0px -50%" });
-for (const id of ["over", "sheet"]) aside.observe($(id));
+for (const id of ["sheet"]) aside.observe($(id));
 
 /* Every `<b data-i="name" data-s="size">` is an icon of the set. It wears the page's look, or that of `data-manner`... */
 const lookOf = (b) => presets.get(b.dataset.manner) ?? page.of.look;
