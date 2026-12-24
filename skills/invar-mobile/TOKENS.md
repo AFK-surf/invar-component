@@ -597,5 +597,6 @@ once, on the up; a hold as what it opens opens; a drag as it passes a step.
 
 What scrolls under a bar is never cut on a line. The canvas eases in over it on `t³(4 − 3t)` (flat at both ends):
 as long as the gap to the nearest thing at rest (24 under a bar's row, `navbar_edge_below`; 24 over a tab bar,
-`shell_fade`) and growing to `edge_soft` 40 once content goes under (`edge_soft_reach(rest, past)`). No bar colour,
+`shell_fade`) and growing to `edge_soft` 40 once content goes under (`edge_soft_reach(rest, past)`). It goes with the
+finger one to one; where content comes or goes by itself, it glides with the rows (`m_move`). No bar colour,
 no rule, no blur. It is right only over a plain canvas ground.

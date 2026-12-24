@@ -100,8 +100,8 @@ No compatibility mode keeps 0.1's motion or look: what 0.2 draws differently, it
   `t³(4 − 3t)` ramp that grows from its gap at rest (24pt under a plain bar, 8pt under a large title below a back button, and on a root page the gap over its large title, which follows the type size) to 40pt (`mobile_tokens::edge_soft`) as content goes
   under, instead of 0.1's fixed 24pt; a large title is no longer cut on a line. The edge is a band of canvas laid over
   what scrolls, so it is right only over a page whose ground is the plain canvas (see CATALOG.md, NavBar). An
-  `EasingEdge` of your own keeps its fixed length unless you pass `past` (at a foot,
-  `past=fn() { mobile_ui::scroll_past_foot(sc) }`).
+  `EasingEdge` of your own keeps its fixed length unless you give it the page's scroll
+  (`scroll=fn() { Some(sc) }`): it then goes with the finger, and glides to its new length where rows come or go.
 - **Large titles.** Pulled past the top on iOS, the large title comes down with the page and back with it; on Android
   the page stretches and the title stays.
 - **Separators in groups.** The line between two rows starts at the upper row's words: after a row led by a glyph at

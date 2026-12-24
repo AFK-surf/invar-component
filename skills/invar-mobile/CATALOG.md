@@ -272,7 +272,7 @@ Every screen uses these; the playground shows them only as part of other entries
 | Padding | `Padded(children~; x, y, top, bottom, centered)` | Padding by steps of the spacing ladder where no role fits. |
 | Gaps | `Gap(step~; axis)`, `Spacer(h~)` | A gap of one ladder step; a gap that follows something else (a bar's room). |
 | Foot | `FootBar(children~)` | What stands on the screen's foot over what scrolls: a round button beside the one commit. |
-| Soft edge | `EasingEdge(height~; top, fade, reach, past, rest)` | The canvas easing in over what scrolls under a bar or over a foot. |
+| Soft edge | `EasingEdge(height~; top, fade, reach, past, rest, scroll)` | The canvas easing in over what scrolls under a bar or over a foot. Give it the page's `scroll`: it goes with the finger, and glides as rows come and go. |
 | Sheet body | `SheetGroups(children~)`, `SheetHead(title~, on_close~; subtitle, confirm, subtitle_lines, subtitle_said)` | A sheet's grey groups one under the other; its balanced head. |
 
 ### The look (`mobile_tokens`)
