@@ -1,8 +1,10 @@
 // What the shell says of itself on stderr: the window's size, and every view of UIKit's that is a bar, or stands in one,
 // with where it is; the app's own buttons; and one of them pressed by its name, to push a page.
+#import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
+#import <stdatomic.h>
 
 @interface NSObject (Host)
 - (void)placeDots;
@@ -100,6 +102,52 @@ static id drawable_now(id me, SEL c) {
   return d;
 }
 
+// What is in each drawable as it is handed over: two rows of it copied out by the same command buffer, said once that is
+// done (24 greys a row, evenly spaced), with how it ended and how long the GPU took. The layer is made readable for it.
+static IMP present_was, commit_was, only_was;
+static atomic_int handed;
+static void only_now(id me, SEL c, BOOL only) { ((void (*)(id, SEL, BOOL))only_was)(me, c, NO); }
+static void present_now(id<MTLCommandBuffer> me, SEL c, id<CAMetalDrawable> d) {
+  id<MTLTexture> t = d.texture;
+  int n = atomic_fetch_add(&handed, 1) + 1;
+  size_t row = t.width * 4;
+  id<MTLBuffer> b = [t.device newBufferWithLength:row * 2 options:MTLResourceStorageModeShared];
+  id<MTLBlitCommandEncoder> e = [me blitCommandEncoder];
+  for (int i = 0; i < 2; i++)
+    [e copyFromTexture:t sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, t.height * (i ? 50 : 14) / 100, 0)
+              sourceSize:MTLSizeMake(t.width, 1, 1) toBuffer:b destinationOffset:row * i destinationBytesPerRow:row destinationBytesPerImage:row];
+  [e endEncoding];
+  double at = mb_now_ms();
+  [me addCompletedHandler:^(id<MTLCommandBuffer> k) {
+    char out[128] = {0};
+    const uint8_t *p = b.contents;
+    for (int i = 0; i < 48; i++) {
+      size_t x = (size_t)(((i % 24) + 0.5) * t.width / 24);
+      snprintf(out + i * 2, 3, "%02x", p[(i / 24) * row + x * 4]);
+    }
+    fprintf(stderr, "HANDED %.1f #%d status=%ld gpu=%.1f since=%.1f %s\n", mb_now_ms(), n, (long)k.status,
+            (k.GPUEndTime - k.GPUStartTime) * 1000, mb_now_ms() - at, out);
+  }];
+  ((void (*)(id, SEL, id))present_was)(me, c, d);
+}
+static void commit_now(id<MTLCommandBuffer> me, SEL c) {
+  double at = mb_now_ms();
+  [me addCompletedHandler:^(id<MTLCommandBuffer> k) {
+    double all = mb_now_ms() - at;
+    if (k.status != MTLCommandBufferStatusCompleted || all > 100)
+      fprintf(stderr, "CB %.1f status=%ld took=%.1f gpu=%.1f %s\n", mb_now_ms(), (long)k.status, all, (k.GPUEndTime - k.GPUStartTime) * 1000,
+              k.error.localizedDescription.UTF8String ?: "");
+  }];
+  ((void (*)(id, SEL))commit_was)(me, c);
+}
+static void probe_metal(void) {
+  if (getenv("DUO_PLAIN_METAL")) return;
+  id<MTLCommandBuffer> b = [[MTLCreateSystemDefaultDevice() newCommandQueue] commandBuffer];
+  only_was = method_setImplementation(class_getInstanceMethod(CAMetalLayer.class, @selector(setFramebufferOnly:)), (IMP)only_now);
+  present_was = method_setImplementation(class_getInstanceMethod(object_getClass(b), @selector(presentDrawable:)), (IMP)present_now);
+  commit_was = method_setImplementation(class_getInstanceMethod(object_getClass(b), @selector(commit)), (IMP)commit_now);
+}
+
 static void probe_say(void) {
   UIWindow *w = probe_window();
   if (!w) return;
@@ -120,6 +168,7 @@ typedef struct {
 extern probe_callbacks mb_cb;
 extern int mb_render_present_busy_of(int wid);
 extern int mb_render_drive_on(void);
+extern void mb_render_skip_hidden(void);
 
 static double probe_t0;
 static double probe_ms(void) { return mb_now_ms() - probe_t0; }
@@ -182,8 +231,10 @@ void probe_begin(void) {
   probe_t0 = mb_now_ms();
   // (how often a frame was asked of the host, by whatever: counted, nothing else changed)
   asked_was = method_setImplementation(class_getInstanceMethod(NSClassFromString(@"MBView"), @selector(requestFrame)), (IMP)asked_now);
-  placed_was = method_setImplementation(class_getInstanceMethod(NSClassFromString(@"MBTabs"), @selector(placeDots)), (IMP)placed_now);
+  Method dots = class_getInstanceMethod(NSClassFromString(@"MBTabs"), @selector(placeDots));  // (an earlier host has none)
+  if (dots) placed_was = method_setImplementation(dots, (IMP)placed_now);
   drawable_was = method_setImplementation(class_getInstanceMethod(CAMetalLayer.class, @selector(nextDrawable)), (IMP)drawable_now);
+  probe_metal();
   BOOL quiet = getenv("DUO_QUIET") != NULL;
   static dispatch_source_t t;
   static int n;
@@ -212,6 +263,10 @@ void probe_begin(void) {
         UIView *m = [[UIView alloc] initWithFrame:CGRectMake(200, 0, 24, 6)];
         m.backgroundColor = UIColor.blackColor;
         [probe_window() addSubview:m];
+      } else if ([s isEqualToString:@"?again"]) {
+        // (the same frame once more, whole: the host told that what it last handed over does not stand on screen)
+        mb_render_skip_hidden();
+        [probe_find(probe_window()) performSelector:@selector(requestFrame)];
       } else if ([s isEqualToString:@"?dots"]) probe_place_dots(probe_window().rootViewController);
       else if (![s isEqualToString:@"?"]) done = probe_press(probe_find(probe_window()).accessibilityElements, s);
       fprintf(stderr, "PROBE %.1f pressed %s: %d\n", probe_ms(), s.UTF8String, done);

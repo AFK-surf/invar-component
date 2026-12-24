@@ -36,6 +36,13 @@ here=$(cd "$(dirname "$0")" && pwd)
 for p in ${POSES:-outer inner-side inner-upright}; do
   pose "$p"
   d=${D:-3}; [ -z "${D:-}" ] && [ "$p" = outer ] && d=1
+  # (TURNS: builds pushed in turn, ROUNDS times, and the control under a load; no other pictures)
+  if [ -n "${TURNS:-}" ]; then
+    # shellcheck disable=SC2086
+    bash "$here/turns.sh" "$dev" "$d" "${ROUNDS:-8}" "$out/$p" $TURNS
+    KINDS=heavy WAIT=20 bash "$here/bare.sh" "$(dirname "$app")/Bare.app" "$dev" "$out/$p" "$d" "$p" "${HEAVY:-6}"
+    continue
+  fi
   for what in showcase-0 panes-0; do
     SIMCTL_CHILD_INVAR_A11Y_SELFCHECK=1 SIMCTL_CHILD_DUO_APP=${what%-*} SIMCTL_CHILD_DUO_STATE=${what#*-} \
       xcrun simctl launch --terminate-running-process --stderr="$out/$p-$what.txt" "$dev" $id > /dev/null
