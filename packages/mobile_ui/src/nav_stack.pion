@@ -10,13 +10,28 @@
 ///| While a page moves on its own a finger put on the screen catches it where it is drawn and holds it again. The
 ///| system's Back pops it (Android's key or gesture), before anything under the stack takes it. With motion reduced a
 ///| page is there or gone at once, never travelling (a cross-fade would draw one page's words through the other's).
+///|
+///| Where there is room for two (`panes`) the same stack stands in two panes: its first page in the left one, still and
+///| pressed whatever comes and goes beside it, and the pushed ones in the right, over what stands there while there are
+///| none (`rest`). All of the above is the right pane's then: how far a page slides, when it goes, the edge a swipe starts
+///| from. The panes come and go by laying out alone: no page is made again, so where each is scrolled, what is typed in it
+///| and the control the keys are on stay as they were.
 
 import "mobile_tokens"
 import "motion"
 import "nav"
 import "signals"
 import "ui"
+import "ui_context"
 import "view"
+
+///| The control the keys were on in a page not in sight, whether its ring showed, and whether they were typing in it.
+#derive(Eq)
+struct NavStackFocus {
+  id : view::NodeId
+  seen : Bool
+  typed : Bool
+}
 
 ///| A page of the stack as we draw it: its route and the number its view is kept under.
 #derive(Eq)
@@ -25,7 +40,7 @@ struct NavStackPage {
   key : String
   route : String
   is_root : Bool
-  mut saved : Option[(view::NodeId, Bool)]
+  mut saved : Option[NavStackFocus]
 }
 
 ///| What a page is doing: in sight on top, under the one on top while that one moves, or out of sight.
@@ -39,11 +54,15 @@ enum NavStackRole {
 ///| The stack as drawn: its pages (the root first), the one popped while it still goes out, how far the top page
 ///| stands off its place to the right (`at`, points), the reference width (`span`, points) coupling under-page parallax
 ///| and scrim smoothly across viewport width changes, whether it moves on its own and whether a finger holds it.
+///| `width`: how wide the pushed pages are laid out. `edge`: where a finger went down at the edge a swipe back starts from, and
+///| on which page, till it is claimed. `paned` (followed): whether the first page stands in a pane of its own; `first_in` what
+///| holds it, in a stack that may stand in two.
 struct NavStackState {
   pages : Array[NavStackPage]
   mut leaving : Option[NavStackPage]
   mut serials : Int
   mut held : Option[Int]
+  mut edge : Option[(Double, Int)]
   mut moving : Bool
   mut settle_under : Bool
   mut motion_gen : Int
@@ -53,6 +72,8 @@ struct NavStackState {
   ver : signals::Signal[Int]
   at : motion::NodeWay
   span : motion::NodeWay
+  paned : () -> Bool
+  mut first_in : Option[view::View]
 }
 
 ///|
@@ -86,23 +107,49 @@ fn NavStackState::role(self : NavStackState, serial : Int) -> NavStackRole {
   }
 }
 
-///| Only the pages changing roles should wake as the stack changes.
+///| Only the pages changing roles should wake as the stack changes. `still`: in a pane of its own, in its place and pressed
+///| whatever the others do.
 #derive(Eq)
 struct NavStackRow {
   page : NavStackPage
   role : NavStackRole
   active : Bool
   settling : Bool
+  still : Bool
 }
 
-///| Every page's view, in the order drawn (followed).
-fn NavStackState::pages_drawn(self : NavStackState) -> Array[NavStackRow] {
+///| What page `page` is drawn as, doing what page `serial` does.
+fn NavStackState::row(self : NavStackState, page : NavStackPage, serial : Int) -> NavStackRow {
+  let role = self.role(serial)
+  let active = role == NavStackRole::Top && (!self.moving || self.settle_under) && self.held is None
+  NavStackRow::{ page, role, active, settling: role == NavStackRole::Top && self.settle_under, still: false }
+}
+
+///| What stands in the right pane with no page pushed is known by this number, as a page is by its own.
+let nav_stack_rest_serial : Int = 0
+
+///| The pages' views in the order drawn, the one going out last (followed): all of them, or, of a stack that may stand in two
+///| panes, the first page's alone (`first`) or those of the others. In two panes the first is still, and what stands in the
+///| right one with no page there (`rests`) does what the first does in one.
+fn NavStackState::pages_drawn(self : NavStackState, first? : Bool, rests~ : Bool = false) -> Array[NavStackRow] {
   let _ = self.ver.get()
+  let paned = (self.paned)()
   let out : Array[NavStackRow] = []
-  let add = fn(page : NavStackPage) {
-    let role = self.role(page.serial)
-    let active = role == NavStackRole::Top && (!self.moving || self.settle_under) && self.held is None
-    out.push(NavStackRow::{ page, role, active, settling: role == NavStackRole::Top && self.settle_under })
+  if rests && paned && self.pages.length() > 0 {
+    let page = NavStackPage::{ serial: nav_stack_rest_serial, key: "", route: "", is_root: false, saved: None }
+    out.push(self.row(page, self.pages[0].serial))
+  }
+  let add = fn(p : NavStackPage) {
+    if first.unwrap_or(p.is_root) != p.is_root {
+      return
+    }
+    out.push(
+      if paned && p.is_root {
+        NavStackRow::{ page: p, role: NavStackRole::Top, active: true, settling: false, still: true }
+      } else {
+        self.row(p, p.serial)
+      },
+    )
   }
   for p in self.pages {
     add(p)
@@ -113,11 +160,29 @@ fn NavStackState::pages_drawn(self : NavStackState) -> Array[NavStackRow] {
   out
 }
 
-///| Remember the control before covering its page. A field would open the keyboard again.
-fn nav_stack_save_focus(b : view::View, page : NavStackPage) -> Unit {
+///| Whether page `serial` is the first in the right of two panes, there or on its way out (followed): nothing in its pane is
+///| under it to go back to.
+fn NavStackState::first_beside(self : NavStackState, serial : Int) -> Bool {
+  let _ = self.ver.get()
+  if !(self.paned)() {
+    return false
+  }
+  if self.pages.length() > 1 {
+    self.pages[1].serial == serial
+  } else {
+    self.leaving is Some(p) && p.serial == serial
+  }
+}
+
+///| Remember the control before covering its page. Not one typed in: going back to the page would open the keyboard again.
+///| `folds`: the page is not left, only out of sight till there is room for two again, and then it is typed in on.
+fn nav_stack_save_focus(st : NavStackState, b : view::View, page : NavStackPage, folds~ : Bool = false) -> Unit {
+  let b = if page.is_root { st.first_in.unwrap_or(b) } else { b }
   let (now, seen) = b.tree.focused_now()
-  if now is Some(id) && b.tree.holds(b.id(), id) && !(b.tree.said_of(id) is Some(s) && s.role == view::Role::TextField) {
-    page.saved = Some((id, seen))
+  guard now is Some(id) && b.tree.holds(b.id(), id) else { return }
+  let typed = b.tree.said_of(id) is Some(s) && s.role == view::Role::TextField
+  if folds || !typed {
+    page.saved = Some(NavStackFocus::{ id, seen, typed })
   }
 }
 
@@ -194,22 +259,81 @@ fn nav_stack_commits(x : Double, w : Double, speed : Double) -> Bool {
   speed > -nav::nav_commit_velocity_pt_s && w > 0.0 && x / w > mobile_tokens::nav_stack_commit
 }
 
+///| Where a page of a stack that may stand in two panes is: whether it stands in two (`paned`), and whether the page is the
+///| first of the right one (`first`), which has nothing in its pane to go back to (both followed).
+struct NavStackPlace {
+  paned : () -> Bool
+  first : () -> Bool
+}
+
+///|
+let nav_stack_place_ctx : ui_context::Context[Option[NavStackPlace]] = ui_context::Context::new(fn() { None })
+
+///| Whether the `NavStack` round `v` stands in two panes now (followed): what a row of its first page goes by to say which
+///| page is open beside it (`NavRow(current=)`).
+pub fn stack_paned(v : view::View) -> Bool {
+  match nav_stack_place_ctx.untracked(v) {
+    Some(place) => (place.paned)()
+    None => false
+  }
+}
+
+///| Whether the page `v` is in is the first of the right of two panes (followed): its bar shows no way back.
+fn nav_stack_first_beside(v : view::View) -> Bool {
+  match nav_stack_place_ctx.untracked(v) {
+    Some(place) => (place.first)()
+    None => false
+  }
+}
+
+///| How wide two panes stand in the room round `v` (followed): its window less what the system's bars take of its sides, cut
+///| where the device folds across it (`mobile_tokens::panes_of`). `None`: there is room for one. What to give a `NavStack`
+///| over a whole screen as its `panes`.
+pub fn stack_panes_here(v : view::View) -> Option[(Double, Double)] {
+  let (l, r) = frame_sides(v)
+  let mut fold : Option[Double] = None
+  for d in ui::system_fold().divisions {
+    if d.3 > d.2 {
+      fold = Some(d.0 + d.2 / 2.0 - l)
+    }
+  }
+  mobile_tokens::panes_of(v.window_w() - l - r, fold)
+}
+
 ///| A stack over `nav`, a stack of routes: `root` builds the first page, `page` each pushed one from its route.
+///|
+///| `panes` (followed): how wide its left and right panes are while it stands in two (`stack_panes_here`), the rule between
+///| them apart; `None` while it is one page over another. In two the first page has the left one, and in a `SystemChrome` the
+///| system's bars; the pushed ones have the right, draw their own buttons, and the first of them shows no way back. `rest`
+///| builds what stands there while there are none; it is there in two panes alone.
 #render_thread
 pub fn NavStack(
   parent : view::View,
   nav~ : nav::NavController[String],
   root~ : (view::View) -> Unit,
   page~ : (view::View, String) -> Unit,
+  panes? : () -> Option[(Double, Double)],
+  rest? : (view::View) -> Unit,
 ) -> view::View {
   parent.box(fn(b : view::View) -> Unit {
     let _ = b.fill().clip()
+    let apart = panes is Some(_)
+    // (its pages stand where this stack has them, whatever pane of another it is in)
+    nav_stack_place_ctx.provide_is(b, None)
+    let pair = fn() -> Option[(Double, Double)] {
+      match panes {
+        Some(f) => f()
+        None => None
+      }
+    }
+    let paned = if apart { b.memo(fn() { pair() is Some(_) }) } else { fn() { false } }
     let init_w = signals::untracked(fn() { b.window_w() })
     let st = NavStackState::{
       pages: [],
       leaving: None,
-      serials: 0,
+      serials: nav_stack_rest_serial,
       held: None,
+      edge: None,
       moving: false,
       settle_under: false,
       motion_gen: 0,
@@ -219,8 +343,9 @@ pub fn NavStack(
       ver: signals::signal(0),
       at: motion::NodeWay::new(0.0),
       span: motion::NodeWay::new(init_w),
+      paned,
+      first_in: None,
     }
-    let _ = b.on_layout(fn(_x, _y, w, _h) { nav_stack_on_resize(b, st, w) })
     let entries = fn() -> Array[(String, String)] {
       let out : Array[(String, String)] = []
       for e in nav.entries() {
@@ -232,28 +357,68 @@ pub fn NavStack(
       st.serials = st.serials + 1
       st.pages.push(NavStackPage::{ serial: st.serials, key: e.0, route: e.1, is_root: i == 0, saved: None })
     }
-    nav_stack_follow(b, st, entries)
-    b.each(fn() { st.pages_drawn() }, fn(r : NavStackRow) { r.page.serial }, fn(pv : view::View, row : signals::Signal[NavStackRow]) -> Unit {
-      let p = row.untracked().page
-      nav_stack_page(pv, st, row, fn(v) { if p.is_root { root(v) } else { page(v, p.route) } })
-    }, at_once=true)
+    let pages = fn(holder : view::View, rows : () -> Array[NavStackRow]) -> Unit {
+      holder.each(rows, fn(r : NavStackRow) { r.page.serial }, fn(pv : view::View, row : signals::Signal[NavStackRow]) -> Unit {
+        let p = row.untracked().page
+        let make = fn(v : view::View) -> Unit {
+          if p.is_root {
+            root(v)
+          } else if p.serial == nav_stack_rest_serial {
+            match rest {
+              Some(f) => f(v)
+              None => ()
+            }
+          } else {
+            page(v, p.route)
+          }
+        }
+        nav_stack_page(pv, st, row, apart, make)
+      }, at_once=true)
+    }
+    // (what the pushed pages lie and move in, cut to it: this box, or the right pane)
+    let stage = if apart {
+      let first = b.box(fn(left : view::View) -> Unit { nav_stack_pane(left, fn() { (0.0, match pair() { Some((w, _)) => Some(w); None => None }) }) })
+      st.first_in = Some(first)
+      pages(first, fn() { st.pages_drawn(first=true) })
+      b.box(fn(right : view::View) -> Unit {
+        nav_stack_pane(right, fn() { (match pair() { Some((w, _)) => w + mobile_tokens::split_rule_w; None => 0.0 }, None) })
+        let _ = right.clip()
+      })
+    } else {
+      b
+    }
+    let _ = stage.on_layout(fn(_x, _y, w, _h) { nav_stack_on_resize(stage, st, w) })
+    nav_stack_follow(stage, st, entries)
+    pages(stage, fn() { if apart { st.pages_drawn(first=false, rests=rest is Some(_)) } else { st.pages_drawn() } })
+    if apart {
+      nav_stack_turns(b, st)
+      // (the rule between the two)
+      let _ = b.box(fn(line : view::View) -> Unit {
+        let _ = line
+        .over(view::Live::Is(true))
+        .over_at(view::Live::By(fn() { (Some(match pair() { Some((w, _)) => w; None => 0.0 }), Some(0.0), None, Some(0.0)) }))
+        .width(view::Live::Is(Some(mobile_tokens::split_rule_w)))
+        .points(view::Live::Is(false))
+        separator_over(line, at_x=0.0, shown=fn() { if paned() { 1.0 } else { 0.0 } })
+      })
+    }
     // (while a page moves on its own, a finger put anywhere catches it where it is drawn)
     if mobile_tokens::edge_swipe_back(b) {
-      let hold = nav_stack_hold(b, st, nav)
-      let _ = b.claims(
+      let hold = nav_stack_hold(stage, st, nav)
+      let _ = stage.claims(
         fn(dx : Double, dy : Double) -> Bool {
-          hold.from.v is Some((_, id)) && st.top() is Some(p) && p.serial == id && st.leaving is None && !st.moving && nav::claims_horizontal_swipe(dx, dy)
+          st.edge is Some((_, id)) && st.top() is Some(p) && p.serial == id && st.leaving is None && !st.moving && nav::claims_horizontal_swipe(dx, dy)
         },
         from=fn(x : Double, _y : Double) -> Bool {
           let can = st.pages.length() > 1 && st.leaving is None && !st.moving && nav::is_edge_zone(x)
           if can {
-            hold.from.v = Some((x, st.pages[st.pages.length() - 1].serial))
+            st.edge = Some((x, st.pages[st.pages.length() - 1].serial))
           }
           can
         },
       )
-      let _ = b.on_drag(hold.drag)
-      let _ = b.box(fn(k : view::View) -> Unit {
+      let _ = stage.on_drag(hold)
+      let _ = stage.box(fn(k : view::View) -> Unit {
         let _ = k
         .over(view::Live::Is(true))
         .presses(view::Live::By(fn() {
@@ -262,9 +427,9 @@ pub fn NavStack(
         }))
         .on_drag(fn(d) {
           if d.kind == view::DragIs::Down {
-            hold.from.v = None
+            st.edge = None
           }
-          (hold.drag)(d)
+          hold(d)
         })
       })
     }
@@ -279,19 +444,51 @@ pub fn NavStack(
   })
 }
 
+///| `v` a box over what holds it from top to foot: `across` (followed) how far in from its left, and how wide, `None` as far
+///| as its right.
+fn nav_stack_pane(v : view::View, across : () -> (Double, Option[Double])) -> Unit {
+  let _ = v
+  .over(view::Live::Is(true))
+  .over_at(view::Live::By(fn() {
+    let (l, w) = across()
+    (Some(l), Some(0.0), if w is None { Some(0.0) } else { None }, Some(0.0))
+  }))
+  .width(view::Live::By(fn() { across().1 }))
+  .points(view::Live::Is(false))
+}
+
+///| `st` as its first page goes into a pane of its own and out of it: what moved is at rest there and then, a finger's page
+///| let go and one at the edge not claimed, and what the keys were on in the first page is kept for when it is seen again.
+fn nav_stack_turns(b : view::View, st : NavStackState) -> Unit {
+  b.reacts(st.paned, at_start=false, fn(paned : Bool) {
+    if !paned && st.pages.length() > 1 {
+      nav_stack_save_focus(st, b, st.pages[0], folds=true)
+    }
+    st.held = None
+    st.edge = None
+    nav_stack_rest(st)
+    st.bump()
+  })
+}
+
 ///| Page `row` of `st` built by `make` into `pv`: laid out over the whole stack on the canvas of its own (a page
 ///| sliding in over another never shows it through, whatever `make` paints), drawn and pressed only as its role says,
-///| moved by the host by how far the top page stands off its place, a scrim over it while it is covered.
-fn nav_stack_page(pv : view::View, st : NavStackState, row : signals::Signal[NavStackRow], make : (view::View) -> Unit) -> Unit {
+///| moved by the host by how far the top page stands off its place, a scrim over it while it is covered. `apart`: of a stack
+///| that may stand in two panes.
+fn nav_stack_page(pv : view::View, st : NavStackState, row : signals::Signal[NavStackRow], apart : Bool, make : (view::View) -> Unit) -> Unit {
   let role = fn() { row.get().role }
   let active = fn() { row.get().active }
   pv.reacts(active, at_start=false, fn(on : Bool) {
     let page = row.untracked().page
-    if on && page.saved is Some((id, seen)) {
+    if on && page.saved is Some(was) {
       page.saved = None
+      // (what was typed in, only as the page is back in a pane of its own: gone back to, it opens no keyboard)
+      if was.typed && !row.untracked().still {
+        return
+      }
       signals::after_flush(fn() {
-        if pv.tree.focused_now().0 is None && pv.tree.holds(pv.id(), id) && pv.tree.can_focus(id) {
-          let _ = pv.tree.focus_to(Some(id), visible=seen)
+        if pv.tree.focused_now().0 is None && pv.tree.holds(pv.id(), was.id) && pv.tree.can_focus(was.id) {
+          let _ = pv.tree.focus_to(Some(was.id), visible=was.seen)
         }
       })
     }
@@ -309,6 +506,7 @@ fn nav_stack_page(pv : view::View, st : NavStackState, row : signals::Signal[Nav
     st.at,
     fn(w : Double, _h : Double, t : Double) -> (Double, Double) {
       let x = match role() {
+        _ if row.get().still => 0.0
         NavStackRole::Top =>
         if st.settle_under {
           let v = st.at.value_at(t)
@@ -326,7 +524,7 @@ fn nav_stack_page(pv : view::View, st : NavStackState, row : signals::Signal[Nav
         (x, 0.0)
       }
     },
-    active=fn() { role() != NavStackRole::Away },
+    active=fn() { role() != NavStackRole::Away && !row.get().still },
     until=fn() {
       let _ = st.span.target()
       let a = st.at.end()
@@ -336,12 +534,17 @@ fn nav_stack_page(pv : view::View, st : NavStackState, row : signals::Signal[Nav
   )
   let _ = pv.box(fn(content : view::View) -> Unit {
     let _ = content.fill()
-    // (the last of the stack alone hands its buttons to the system's bars: the one going out has none left there)
+    let page = row.untracked().page
+    if apart {
+      nav_stack_place_ctx.provide_is(content, Some(NavStackPlace::{ paned: st.paned, first: fn() { st.first_beside(page.serial) } }))
+    }
+    // (the last of the stack alone hands its buttons to the system's bars: the one going out has none left there. In two
+    // panes the first page does, and the others draw their own)
     bar_seat_turn(content, fn() {
       let _ = st.ver.get()
       let n = st.pages.length()
-      n > 0 && st.pages[n - 1].serial == row.get().page.serial
-    })
+      if (st.paned)() { page.is_root } else { n > 0 && st.pages[n - 1].serial == page.serial }
+    }, own=fn() { (st.paned)() && !page.is_root })
     make(content)
   })
   // (the scrim: laid out always, drawn while the page is covered, as dark as the top page has the screen)
@@ -382,7 +585,7 @@ fn nav_stack_follow(b : view::View, st : NavStackState, entries : () -> Array[(S
     let popped = old.length() - k
     let pushed = es.length() - k
     if pushed > 0 && popped == 0 && st.leaving is None && st.top() is Some(p) {
-      nav_stack_save_focus(b, p)
+      nav_stack_save_focus(st, b, p)
     }
     let gone = if popped > 0 { Some(old[old.length() - 1]) } else { None }
     let was_leaving = st.leaving
@@ -618,20 +821,12 @@ fn nav_stack_rest(st : NavStackState) -> Unit {
   }
 }
 
-///| A finger holding the top page: what it went down at, when a swipe from the edge took it (`from`), and what each
-///| step of it does (`drag`).
-struct NavStackHold {
-  from : signals::Ref[Option[(Double, Int)]]
-  drag : (view::Drag) -> Unit
-}
-
-///| The finger on `st`: put on the screen at its left edge (claimed past the slop, the page as far off its place as
+///| What each step of a finger on `st` does: put on the screen at its left edge (claimed past the slop, the page as far off its place as
 ///| the finger went from where it went down), or anywhere while a page moves on its own (caught where it is drawn,
 ///| one going out taken back); then the page follows the finger, and let go it goes (popped, `nav_stack_commits`) or
 ///| comes back, at the finger's speed. A page caught and let go where it was caught goes on where it was
 ///| going, as fast (`Caught`); one whose finger the system takes back (`Off`) comes back to its place.
-fn nav_stack_hold(b : view::View, st : NavStackState, nav : nav::NavController[String]) -> NavStackHold {
-  let from : signals::Ref[Option[(Double, Int)]] = ui::ref_new(None)
+fn nav_stack_hold(b : view::View, st : NavStackState, nav : nav::NavController[String]) -> (view::Drag) -> Unit {
   let grab_x = ui::ref_new(0.0)
   let grab_at = ui::ref_new(0.0)
   let last_x = ui::ref_new(0.0)
@@ -654,17 +849,17 @@ fn nav_stack_hold(b : view::View, st : NavStackState, nav : nav::NavController[S
     }
     nav_stack_clamp(grab_at.v + d.x - grab_x.v, st.width)
   }
-  let drag = fn(d : view::Drag) -> Unit {
+  fn(d : view::Drag) -> Unit {
     match d.kind {
       view::DragIs::Down => {
         let page = match st.top() { Some(p) => p; None => return }
-        nav_stack_save_focus(b, page)
+        nav_stack_save_focus(st, b, page)
         (st.settle)()
         st.settle = fn() { () }
         st.motion_gen = st.motion_gen + 1
         slid.v = false
         last_x.v = d.x
-        match from.v {
+        match st.edge {
           Some((x, _)) => {
             grab_x.v = x
             grab_at.v = 0.0
@@ -678,7 +873,7 @@ fn nav_stack_hold(b : view::View, st : NavStackState, nav : nav::NavController[S
             heading.v = Some(st.leaving is Some(_))
           }
         }
-        from.v = None
+        st.edge = None
         st.held = Some(page.serial)
         st.moving = false
         held_at.v = place(d)
@@ -722,5 +917,4 @@ fn nav_stack_hold(b : view::View, st : NavStackState, nav : nav::NavController[S
       _ => ()
     }
   }
-  NavStackHold::{ from, drag }
 }
