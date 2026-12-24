@@ -582,6 +582,7 @@ A change to a public name adds its row here, in the pull request that makes it.
 | a mobile glyph's shapes on a node of your own, `.shapes(glyph_shapes_here(…)).tint(view::Live::By(ink))` | `glyph_inked(v, fn() { own.eval() }, ink)`, `own` being `glyph_shapes_here(…)`: a tint is one colour for all a node draws, and fills in the paler body of a look in two tones |
 | `mobile_ui::glyph_clear(name, size, weight)` | the same, and `style`, the library that draws it (`mobile_tokens::icon_style(v)`) |
 | Desktop `Dialog`, `Sheet`, `ShareDialog` and `Drawer` gave the first focus to their close button | the first control of what they hold has it, where that is in sight as they open; else their first answer as given (`Cancel` before `Delete`); with neither, the close button as before. A test that presses `Tab` a counted number of times after opening one counts anew |
+| Desktop `Item` in a `Section` or a `WellGroup` stood 8pt in from the well's side | 12pt in, on the line of the section's title and of a `WellRow`: a drawing of a page with such rows is taken anew |
 | Desktop `Field`: an `error` too long for its line was cut | it goes on to the next line, and the page under it moves down |
 | `StatStrip` (phone): a label too long for its place was cut | up to two lines |
 | A phone page in a browser that says nothing of its safe area began at the window's very top | it begins `platform_web_top` under it (`safe_top`); on iOS, Android and in a test nothing turns |
