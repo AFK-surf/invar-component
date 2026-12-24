@@ -90,7 +90,7 @@ def scales(add):
 
 def players_and_pages(add):
     # The two letters every player has. The c of `subtitles` would be two dashes: this one says that there are words, that one where they stand.
-    card, letters = box(1.5, 1.5, 14.5, 14.5, 2.25), [curve(0, circle_arc(x, 8, 1.25, -48, -312)) for x in (5.75, 10.5)]
+    card, letters = box(1.5, 1.5, 14.5, 14.5, 2.25), [curve(0, circle_arc(x, 8, 1.5, -50, -310)) for x in (6, 10.5)]
     add('captions', 'square', *shell(0, card), *letters, solid=plates(0, *engraved(card, *letters)))
     # `external-link` the other way: the arrow comes in where the frame is open.
     add('window-dock', 'square', ('A', 0, 11, [(4, 9.75), (4, 15), (15, 15), (15, 4), (9.75, 4)]),

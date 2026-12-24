@@ -321,7 +321,10 @@ RUNG = .25
 CORNERS = {
     "home": "door sill", "trash": "handle on its lid", "medical-record": "clip seat", "status-alert": "crossing bars",
     "calendar": "header edge", "chart-pie": "centre of the disc", "circle-user": "shoulders on the rim", "square-user": "shoulders on the rim",
+    "back-15": "crooks of the figures", "forward-15": "crooks of the figures",
 }
+# Figures inside a ring, half as high as a letter: the pen fills them in, so they are plates of a stem a little thinner than it.
+FIGURES = {"back-15": 1.25, "forward-15": 1.25}
 
 
 LIGHTEST = 1.  # the pen of the light setting
@@ -1066,11 +1069,11 @@ def badges(name, drawing):
     return small
 
 
-def weight(drawing):
+def weight(drawing, name=None):
     """Every line of an outline is one pen wide, also a line that is drawn as a
     plate. Area and rim give the width of a run with round ends (Steiner), and
     no plate is thinner than they say (Bonnesen): only a suspect is measured."""
-    thin, plates = [], []
+    thin, plates, pen = [], [], FIGURES.get(name, PEN)
     for index,(op,_,_,pts) in enumerate(drawing["parts"]):
         if op != "P":
             continue
@@ -1082,12 +1085,12 @@ def weight(drawing):
         width = (rim-math.sqrt(max(0,rim*rim-4*math.pi*room)))/math.pi
         if around:  # a plate and its hole are a ring where the wall is thin all round
             width = min(max(min(math.dist(p,q) for q in shape) for p in loop) for shape in around)
-        elif width < PEN-.1:
+        elif width < pen-.1:
             x0,y0,x1,y1 = box(loop)
             grid = [(x0+i/8,y0+j/8) for i in range(int((x1-x0)*8)+2) for j in range(int((y1-y0)*8)+2)]
             width = 2*max((apart((p,),loop+loop[:1]) for p in grid if within(p,loop)),default=0)
-        if width < PEN-.1:
-            thin.append(f"P{index} is a line of {width:.2f}, the pen draws {PEN:g}")
+        if width < pen-.1:
+            thin.append(f"P{index} is a line of {width:.2f}, the pen draws {pen:g}")
     return thin
 
 
@@ -1171,8 +1174,9 @@ def faults(name, drawing):
         yield from (f"{rule.__name__}: {fault}" for fault in rule(name, drawing))
     for rule in (badges, slab, stature, specks):
         yield from (f"{rule.__name__}: {fault}" for fault in rule(name, seen))
-    for rule in (air, stand, seam, tips, weight, pokes, clash, drowned, struck, thicker, heads):
+    for rule in (air, stand, seam, tips, pokes, clash, drowned, struck, thicker, heads):
         yield from (f"{rule.__name__}: {fault}" for fault in rule(seen))
+    yield from (f"weight: {fault}" for fault in weight(seen, name))
 
 
 if __name__ == "__main__":
