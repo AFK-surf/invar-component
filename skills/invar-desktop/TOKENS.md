@@ -493,7 +493,8 @@ Rules:
   `press_seen_least` 0.5 takes no press; a disabled one is drawn at `press_off_alpha` 0.5.
 - Icons: Invar's own set (`IconStyle::Invar`, the default: `docs/invar-icons-spec.md`) and four open-source ones (`Lucide`,
   `Tabler`, `Phosphor`, `Remix`), 241 semantic names (`scripts/desktop_icon_map.txt`), one name in every set, Lucide
-  where a set lacks it. `IconVariant` turns the corners, the stroke and the fill of Invar's.
+  where a set lacks it. `IconVariant` turns the corners, the stroke, the fill and the stance of Invar's, and
+  `with_icon_manner(IconManner)` all of them with the feel in one word (`docs/invar-icons-spec.md`, Appearance).
 - Optical centring & visual centre of gravity:
   1. **Single glyph, said once** (`Glyph(…, optical=)`, `Optical`): `Off` (default) centres by geometry; `Auto` moves
      the glyph's ink box `OpticalStrength::factor()` of the way from its holder's middle towards where its full
@@ -717,7 +718,7 @@ Its code is `d0s0tkr`.
 | `cta` | 2: `CtaSource::Ink`, `Accent` | where the main call to action takes its colour (`Theme::cta`, `Theme::on_cta`): the ink, or the accent's fill and what reads on it |
 | `edge` | 4: `EdgeStyle::Hairline`, `None`, `Line`, `Bold` | `Theme::edge_w` 1 / 0 / 1 / 2 and the colour of every rim and hairline (§4) |
 | `finish` | 5: `Finish::Keycap`, `Flat`, `Soft`, `Hard`, `Tactile` | the three lifts, the key cap's shadow and the top light (§3) |
-| `feel` | 3: `MotionFeel::Restrained`, `Instant`, `Lively` | how every way travels (`MOTION.md` §3) |
+| `feel` | 4: `MotionFeel::Restrained`, `Instant`, `Lively`, `Brisk` | how every way travels (`MOTION.md` §3) |
 | `contrast` | 2: `Contrast::Standard`, `High` | the floors of §2.4 |
 | `canvas_tone` | 7: `CanvasTone::Standard`, `OledBlack`, `ElevatedDark`, `RecessedLight`, `Branded`, `TintedLight`, `InsetLight` | how bright the canvas is and how the panels and floating steps stand over it (§10.3); a dark tone draws only a dark look, a light one only a light look, `Branded` is dark in both |
 | `radius_override` | 5: `RadiusOverride::Auto`, `None`, `Small`, `Medium`, `Large` | the corners, apart from the style's density (§7) |
@@ -729,7 +730,7 @@ Its code is `d0s0tkr`.
 | `focus_style` | 2: `FocusRingStyle::Ink`, `Accent` | how a text field shows the keys are in it (§4) |
 | `heading`, `body` | 4 each: `FontChoice::Inter`, `System`, `Mono`, `Brand` | the faces (§5) |
 | `icons` | 5: `IconStyle::Invar`, `Lucide`, `Tabler`, `Phosphor`, `Remix` | the glyph set |
-| `icon_variant` | 30: `IconVariant` of `corner` (`R0Sharp`, `R0Round`, `R1`, `R2`, `R3`), `stroke` (`S1`, `S1_5`, `S2`) and `fill` (`Outlined`, `Filled`) | how Invar's own set is drawn (`R3`, `S1_5`, `Outlined` by default) |
+| `icon_variant` | 144: `IconVariant` of `corner` (`R0Sharp`, `R0Round`, `R1`, `R2`, `R3`, and cut off instead of round `C1`, `C2`, `C3`), `stroke` (`S1`, `S1_5`, `S2`), `fill` (`Outlined`, `Filled`, `Toned`: lines over a paler body) and `stance` (`Upright`, `Leaning`) | how Invar's own set is drawn (`R3`, `S1_5`, `Outlined`, `Upright` by default). Six that belong to a feel have a name: `with_icon_manner(IconManner::Plain)`, `Playful`, `Athletic`, `Technical`, `Soft`, `Editorial` |
 | `material` | 2: `Solid`, `LiquidGlass` | floating chrome solid or glass (§11; `Frosted` is a subtree's alone, coded `Solid`) |
 | `metrics` | 5: `MetricsProfile::Standard`, `DesignTool`, `Workspace`, `Media`, `Dense` | what its chrome is measured by (`Theme::metrics`, §9.1) |
 | `scrim_tone` | 2: `ScrimTone::Dim`, `Soft` | the scrim under every modal surface: the theme's dimming, or a cool light grey (§3) |
@@ -738,9 +739,11 @@ Its code is `d0s0tkr`.
 | `dark` | `false`, `true` | the look; the person's, said with `with_dark` |
 
 Builders, each returning a new preset: `with_dark`, `inverted` (the other look), `with_brand`, `with_brand_on`,
-`with_cta`, `with_edge`, `with_finish`, `with_feel`, `with_contrast`, `with_neutral`, `with_canvas_tone`,
-`with_radius`, `with_control_shape`, `with_menus(menu_look, menu_accent)`, `with_display_weight`,
-`with_fields(field_style, focus_style)`, `with_optical_strength`, `with_metrics`, `with_scrim_tone`, `with_density`, `with_body_weight`; `branded()` (a panel of it on its brand's deep colour) and `menu_preset()`
+`with_cta`, `with_cta_brand`, `with_edge`, `with_finish`, `with_feel`, `with_icon_manner(manner)` (the four icon choices
+and the feel), `with_contrast`, `with_neutral`, `with_canvas_tone`, `with_radius`, `with_control_shape`,
+`with_menus(menu_look, menu_accent)`, `with_display_weight`, `with_fields(field_style, focus_style)`,
+`with_optical_strength`, `with_metrics`, `with_scrim_tone`, `with_density`, `with_body_weight`, `with_leading`;
+`branded()` (a panel of it on its brand's deep colour) and `menu_preset()`
 (what a menu of it is drawn in); any other field through `SuitePreset::{ ..p, style: … }`.
 
 ### 10.3 What is derived
@@ -809,8 +812,11 @@ suite, not the look: light or dark is the person's.
   significant, its colours as a `g` code's): `j1hxrz7l7k0tkc` is the default with Invar's icons cut square.
 - A finish past the first four (`finishes_e`, frozen: `Tactile`) is said in a `k` code (15 characters: the `j` code's
   places, then the later finish, the most significant, its colours as a `g` code's).
-- An icon variant past the first thirty (cut corners, two tones, leaning) or a feel past the first three
-  (`motion_feels_e`, frozen: `Brisk`) is said in an `l` code (17 characters: the `k` code's digits, then two of its own).
+- An icon variant past the first thirty (`preset_variants_j`, frozen: cut corners, two tones, a leaning stance) or a feel past
+  the first three (`motion_feels_e`, frozen: `Brisk`) is said in an `l` code (17 characters: the `k` code's digits, then two
+  of its own that say both, the feel over the variant, so a later feel may be added and every `l` code reads as it did,
+  while a later variant asks for a code of its own; its colours as a `g` code's): `l02z1oidd7k0tk5uf` is the default with its icons in
+  the `Athletic` manner.
 - The icon set counts in every one of them: the four open-source sets in the place they always had, Invar's in a block
   above every other place, so a code written before it reads as the set it said (`d000tkb` is the default with `Lucide`).
 - Every code ever written reads as it did: a `d` code reads every later choice at its default, an `e` code every

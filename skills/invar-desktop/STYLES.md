@@ -47,8 +47,8 @@ corrects the combinations that cannot stand.
 | 3 Edges and fields | borderless, hairlines, outlined, heavy black borders; grey filled inputs, a blue frame round the field being typed in | `edge`, `field_style`, `focus_style` | `EdgeStyle` `Hairline` · `None` · `Line` · `Bold`; `FieldStyle` `Outlined` · `Filled`; `FocusRingStyle` `Ink` · `Accent` |
 | 4 Finish, lift and menus | flat, soft shadows, hard shadows, glass; dark menus on a light window, a solid highlight on the lit row | `finish`, `material`, `menu_look`, `menu_accent` | `Finish` `Keycap` · `Flat` · `Soft` · `Hard`; `SurfaceMaterial` `Solid` · `LiquidGlass`; `MenuLook` `Default` · `Inverted` · `Translucent`; `MenuAccent` `Subtle` · `Bold` |
 | 5 Shape | square, sharp, round, pill buttons, "round cards but compact rows" | `style`, `radius_override`, `control_shape` | `DesktopStyle` `Vega` · `Nova` · `Maia` · `Lyra` · `Mira` · `Luma` · `Sera` · `Rhea`; `RadiusOverride` `Auto` · `None` · `Small` · `Medium` · `Large`; `ControlShape` `Auto` · `Capsule` |
-| 6 Density and type | compact, airy, serif headings, monospace, our typeface, heavy headlines and figures | `style`, `heading`, `body`, `icons`, `display_weight` | the same eight styles; `FontChoice` `Inter` · `System` · `Mono` · `Brand`; `IconStyle` `Invar` · `Lucide` · `Tabler` · `Phosphor` · `Remix`; `DisplayWeight` `Semibold` · `Bold` · `Black` · `Regular` · `Light` |
-| 7 Motion character | calm, snappy, no animation, playful | `feel` | `MotionFeel` `Restrained` · `Instant` · `Lively` |
+| 6 Density, type and icons | compact, airy, serif headings, monospace, our typeface, heavy headlines and figures; icons for a game, for a sports app, "like a drawing board" | `style`, `heading`, `body`, `icons`, `icon_variant`, `display_weight` | the same eight styles; `FontChoice` `Inter` · `System` · `Mono` · `Brand`; `IconStyle` `Invar` · `Lucide` · `Tabler` · `Phosphor` · `Remix`, and how Invar's are drawn through `with_icon_manner`: `IconManner` `Plain` · `Playful` · `Athletic` · `Technical` · `Soft` · `Editorial`; `DisplayWeight` `Semibold` · `Bold` · `Black` · `Regular` · `Light` |
+| 7 Motion character | calm, snappy, no animation, playful | `feel` | `MotionFeel` `Restrained` · `Instant` · `Lively` · `Brisk` |
 
 Light or dark is not an axis: it is the person's (`with_dark(ui::system_dark())`), unless the product is one look by
 nature (a terminal or a player that is always dark says `.with_dark(true)`). Two choices are one look's alone and are
@@ -299,8 +299,25 @@ pub fn provide_faces() -> Unit {
 ```
 
 The sizes stay on the type ladder (11 to 24pt) in every face; tracking is Inter's own table and is left at zero in any
-other face. `icons` picks Invar's own set or one of the four open-source ones; `icon_variant` turns the corners, the
-stroke and the fill of Invar's. Dense screens want `tabular=true` on every figure.
+other face. Dense screens want `tabular=true` on every figure.
+
+`icons` picks Invar's own set or one of the four open-source ones. Invar's is one set in many looks: `icon_variant`
+says its corners, its line, its fill and its stance, and `with_icon_manner` says all four and the feel in one word. Start
+from the word, by what the product is for:
+
+| `IconManner` | For | Icons | Feel |
+|---|---|---|---|
+| `Plain` (default) | tools, work | a round line of 1.5 | `Restrained` |
+| `Playful` | games, children, rewards | a heavy round line over a paler body | `Lively` |
+| `Athletic` | sport, speed, live scores | heavy and solid, cut corners, leaning forward | `Brisk` |
+| `Technical` | instruments, engineering, terminals | a fine line with cut corners over a paler body | `Brisk` |
+| `Soft` | health, home, social | a heavy round line | `Lively` |
+| `Editorial` | reading, news | a fine line, nearly square | `Restrained` |
+
+One manner for one app, and the rest of the suite with it: round icons beside square buttons, or fine ones beside heavy
+titles, are wrong however good each is. A part of a page has a manner of its own only where it is another product, a
+preview or a game in a chat (§3, a part in another look). `DESKTOP_SHOTS_ONLY=icons-manners` draws six small apps, each in
+its manner. More on choosing, and one choice of a manner said otherwise: `skills/invar-icons/STYLES.md`.
 
 `display_weight` says how heavy the display words are: the titles (`Title1`, `Title2`, `Title3`: `Title(level=1…3)`
 and any `Label` in those styles) and a metric's figures (`MetricCard`, `StatCard`, `KpiChart`).
@@ -322,6 +339,7 @@ the window rests.
 |---|---|---|---|
 | `Restrained` (default) | as said (`Micro` 0.12 s, `Small` 0.16, `Medium` 0.22, `Large` 0.26; critically damped) | lands without passing its end | the same |
 | `Lively` | 1.15 times slower (0.14, 0.18, 0.25, 0.30 s) | damping 0.8: a touch of give past its end, settling back | never passes its end |
+| `Brisk` | in 0.8 of its time (0.10, 0.13, 0.18, 0.21 s) | lands without passing its end | the same |
 | `Instant` | there at once, no fade | at once | at once |
 
 The feel is read once as each way sets out, so switching it draws nothing. It changes how things travel, never whether
@@ -346,7 +364,7 @@ role into colours. An app passes no colour, width, radius or shadow to a compone
 | A media player's progress line | `Slider(look=desktop_tokens::SliderLook::Scrubber)` | the same 4pt track, its played part in the accent's fill (`Theme::accent_fill`: a brand's own colour), a 12pt round knob for the standard 16pt one; pressed, dragged and stepped by the keys as any slider |
 | A tab strip that carries the accent | `Tabs(tone=Tone::Accent)` | the underline in the tone, or the chosen pill washed with it |
 | A badge heavier or lighter than its kind | `Badge(emphasis=Emphasis::Solid)` or a lighter one | a solid capsule, or a soft wash |
-| A whole part of the screen in another look: a dark hero, a high-contrast panel, a partner's card, a panel on the brand's deep colour | `desktop_tokens::provide_look(v, fn(held) { held.inverted() })`, `.with_contrast(…)`, `.with_brand(seed)`, `.with_edge(…)`, `.branded()`, `.with_canvas_tone(…)` | the holder's preset changed and the theme made from it again, so its dark twin, contrast and presses come with it; a dialog or a menu opened inside takes it on. Call it before `v` holds anything |
+| A whole part of the screen in another look: a dark hero, a high-contrast panel, a partner's card, a panel on the brand's deep colour, a preview of another product | `desktop_tokens::provide_look(v, fn(held) { held.inverted() })`, `.with_contrast(…)`, `.with_brand(seed)`, `.with_edge(…)`, `.branded()`, `.with_canvas_tone(…)`, `.with_icon_manner(…)` | the holder's preset changed and the theme made from it again, so its dark twin, contrast and presses come with it; a dialog or a menu opened inside takes it on. Call it before `v` holds anything |
 
 `provide_look` changes a preset, never a colour. If what you need cannot be said as a preset or a role, it is missing
 from the library: §4 step 3.

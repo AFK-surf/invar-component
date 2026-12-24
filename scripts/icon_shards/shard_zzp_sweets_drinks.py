@@ -71,12 +71,13 @@ def baked(add):
     add('cinnamon-roll', 'disc', ('U', 0, 0, chain(circle_arc(*polar(8, 8, 4.75, a), 1.5, a-180, a), *coil(8, 8, a, 7))), solid=[('P', 0, 0, band)])
 
     # From the side: from above the rim and the slits were a seal. The dish is wide at its foot and slants, or it is a muffin.
-    # The crust stands out on both sides: flush with the dome it stepped back under a heavy pen.
-    crust, slits = box(1, 8, 15, 10, 1), ((5.5, 5.75), (8, 5.25), (10.5, 5.75))
+    # The crust stands out on both sides: flush with the dome it stepped back under a heavy pen. The slits are as far from the dome as from the crust
+    # and from each other.
+    crust, slits = box(1, 8, 15, 10, 1), ((5.625, 6), (8, 5.5), (10.375, 6))
     add('pie', 'square', ('U', 0, 0, circle_arc(8, 8.5, 5.75, 180, 360)), *plates(0, crust), ('A', 0, 7, [(2.2, 9.6), (3.75, 14.5), (12.25, 14.5), (13.8, 9.6)]),
-        *[('I', 0, PEN, [(x, y), (x, 6.25)]*3) for x, y in slits],
+        *[('I', 0, PEN, [(x, y), (x, 6.375)]*3) for x, y in slits],
         solid=(*plates(0, ease(common(disc(8, 8.5, 6.5), box(0, 0, 16, 7, 0)), .5), crust), ('B', 0, (7, 0), [(2.6, 11), (13.4, 11), (12.25, 14.5), (3.75, 14.5)]),
-               *[mark((x, y-1), (x, 5.5)) for x, y in slits]))
+               *[mark((x, y-1.25), (x, 5.5)) for x, y in slits]))
 
     # The caramel is the dark part and hangs in three runs, in the solid too.
     flan, plate = poly([(4, 1.75), (12, 1.75), (13.5, 12.5), (2.5, 12.5)], [2.25, 2.25, .75, .75]), pen((1.75, 14.25), (14.25, 14.25))
@@ -124,7 +125,7 @@ def sweets(add):
     man = solid(chain(circle_arc(8, 4.25, 3.25, -180-chin, chin), *mirrored(
         circle_arc(8+neck, 5.5, 1.25, 180+chin, 90), line((8+neck, 6.75), (13.25, 6.75)), circle_arc(13.25, 8.5, 1.75, -90, 90), line((13.25, 10.25), (11.25+pit, 10.25)),
         circle_arc(11.25+pit, 11.25, 1, -90, -180-hip), circle_arc(11.25, 13.25, 1.75, -hip, 180), circle_arc(8, 13.25, 1.5, 0, -90)), closed=True))
-    add('gingerbread-man', 'square', *shell(0, man), *[dot(8, y) for y in (7, 9.25)])
+    add('gingerbread-man', 'square', *shell(0, man), *[dot(8, y) for y in (6.375, 8.75)])
 
 
 def table(add):

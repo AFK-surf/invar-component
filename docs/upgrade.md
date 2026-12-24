@@ -572,6 +572,12 @@ A change to a public name adds its row here, in the pull request that makes it.
 | `invar_icons::invar_rotation(id, part)` | none: a part is drawn at the angle it stands at |
 | `desktop_tokens::icon_busy_hinge` | removed; `status-busy` turns through `ui::cycle_spin(..., in_box=true)` about the icon box center |
 | `desktop_ui::menu_dot`, `desktop_tokens::menu_dot_d` | none: a `MenuRadio` row without `lead` now draws a `check` glyph (matching `MenuCheck` and `MenuRadio` with `lead`) |
-| `invar_icons::invar_draw(id, scale, ink, width, optical, part, radius, sharp, solid)`, `invar_sharp` | `invar_draw(id, scale, ink, width, look, optical=, part=)`: `InvarLook::of(radius, hard=, solid=)` says its corners and its fill, `InvarLook::usual()` those of the set |
-| `IconVariant::{ corner, stroke, fill }` written whole | the same, and `stance: IconStance::Upright`; or `{ ..IconVariant::default(), … }` |
-| `icon_variants()` of 30, `motion_feels` of three | 144 and four: cut corners (`C1` to `C3`), `IconFill::Toned`, `IconStance::Leaning` and `MotionFeel::Brisk` are among them, so a `match` on one takes them too |
+| `desktop_tokens::IconVariant::{ corner: …, stroke: …, fill: … }` written out | it has a `stance` too: say it from its default, `{ ..desktop_tokens::IconVariant::default(), corner: … }` |
+| a `match` over `desktop_tokens::IconCorner`, `IconFill` or `MotionFeel` with no arm for the rest | new are `C1`, `C2`, `C3`; `Toned`; `Brisk` |
+| `mobile_tokens::MobileIcons::Invar(corner, stroke)` | `Invar(variant)`, an `IconVariant`: `{ ..mobile_tokens::IconVariant::default(), corner: …, stroke: … }`, or a whole manner at once, `with_icon_manner(mobile_tokens::IconManner::Soft)` |
+| a `match` over `mobile_tokens::IconCorner` with no arm for the rest | new are `CutSmall`, `CutMedium`, `CutLarge` |
+| `invar_icons::invar_draw(id, scale, ink, width, optical, part, radius, sharp, solid)` | `invar_draw(id, scale, ink, width, look, optical=…, part=…)`: the last three are one `InvarLook`, `InvarLook::of(radius, hard=sharp, solid=…)` |
+| `invar_icons::invar_sharp(shapes)` | `invar_finish(shapes, size, look)`, which also leans what leans |
+| Mobile `Glyph(filled=, optical=true)` of `play` or `send`, centred as its lines whichever of the two it showed | centred as the one it shows: the solid triangle and the solid plane 1.5 of 24 units farther on. A `dx` of your own for it goes |
+| a mobile glyph's shapes on a node of your own, `.shapes(glyph_shapes_here(…)).tint(view::Live::By(ink))` | `glyph_inked(v, fn() { own.eval() }, ink)`, `own` being `glyph_shapes_here(…)`: a tint is one colour for all a node draws, and fills in the paler body of a look in two tones |
+| `mobile_ui::glyph_clear(name, size, weight)` | the same, and `style`, the library that draws it (`mobile_tokens::icon_style(v)`) |

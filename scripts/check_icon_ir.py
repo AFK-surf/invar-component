@@ -104,14 +104,25 @@ def shadowed_actions(source):
                 seen.add(value)
 
 
+def moving(motion, gesture):
+    """The names that have a scene of their own, and those that have a word."""
+    literal = lambda text, name: set(re.findall(r'"([^"]+)"', text.split(f"pub fn {name}(",1)[1].split("\n}",1)[0]))
+    return literal(motion,"icon_motion"), literal(gesture,"icon_gesture")
+
+
 def stray_gestures(motion, gesture, catalog):
     """A gesture must name a real icon, and one without a scene of its own."""
-    literal = lambda text, name: set(re.findall(r'"([^"]+)"', text.split(f"pub fn {name}(",1)[1].split("\n}",1)[0]))
-    scenes, named = literal(motion,"icon_motion"), literal(gesture,"icon_gesture")
+    scenes, named = moving(motion,gesture)
     for name in sorted(named-set(catalog)):
         yield f"icon_gesture: no icon called {name}"
     for name in sorted(named&scenes):
         yield f"icon_gesture: {name} already has a scene"
+
+
+def silent(motion, gesture, catalog, before):
+    """What a branch brings that has no word, so it rests. About half of the set does. Whether that was decided or forgotten
+    only who drew it knows, so it is said and refuses nothing."""
+    return sorted(set(catalog)-set(before)-set().union(*moving(motion,gesture)))
 
 
 def gestures(gesture):
@@ -222,7 +233,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", type=Path, help="write per-master construction findings outside the checkout")
     parser.add_argument("--strict", action="store_true", help="reject all pending construction findings")
-    parser.add_argument("--commits", metavar="BASE", help="also reject names that BASE has and the list has not")
+    parser.add_argument("--commits", metavar="BASE", help="also reject names that BASE has and the list has not, and say which new icons rest")
     args = parser.parse_args()
     records = [icon_quality.construction(name, g) for name,g in icons.masters().items()]
     print("Construction", dict(Counter(r["category"] for r in records)))
@@ -236,12 +247,16 @@ if __name__ == "__main__":
     data, engine, points = inputs()
     drawings = len(icons.masters())
     errors=list(issues(data,engine,points,drawings,icons.source()))
-    errors.extend(listed((SRC/"list.pion").read_text(),list_at(args.commits) if args.commits else None))
+    before = list_at(args.commits) if args.commits else None
+    errors.extend(listed((SRC/"list.pion").read_text(),before))
     tokens = SRC.parents[1]/"desktop_tokens/src"
-    errors.extend(shadowed_actions("\n".join((tokens/f"{f}.pion").read_text() for f in ("icon_motion","icon_gesture"))))
-    errors.extend(stray_gestures(*((tokens/f"{f}.pion").read_text() for f in ("icon_motion","icon_gesture")),icons.names()))
-    errors.extend(loose_hinges((tokens/"icon_gesture.pion").read_text(),icons.masters()))
-    errors.extend(orbits((tokens/"icon_motion.pion").read_text(),icons.masters()))
+    motion, gesture = ((tokens/f"{f}.pion").read_text() for f in ("icon_motion","icon_gesture"))
+    errors.extend(shadowed_actions(motion+"\n"+gesture))
+    errors.extend(stray_gestures(motion,gesture,icons.names()))
+    errors.extend(loose_hinges(gesture,icons.masters()))
+    errors.extend(orbits(motion,icons.masters()))
+    if before and (still := silent(motion,gesture,(i.name for i in icons.CATALOG),(i.name for i in before))):
+        print("New, and at rest without a word in icon_gesture:", ", ".join(still))
     if args.strict:
         errors.extend(r["name"]+": "+r["details"] for r in records if r["violations"])
         errors.extend(faults(icons.masters()))

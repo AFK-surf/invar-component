@@ -1,13 +1,12 @@
 """Days, weeks and months, clocks and alarms, and what is done with a date or an hour."""
 from math import acos, atan2, degrees, dist, hypot, radians, sqrt
 
-from icon_bodies import (CORNER, PAD, RAISED, RING, arrow, before, calendar, carved, cross, dot, hours, little_heart, loupe, minus, open_frame,
-                         padlock, plus, small_cog, tick)
+from icon_bodies import (CORNER, PAD, RAISED, RING, arrow, before, calendar, carved, cross, dot, hours, little_heart, loupe, low_bang, minus,
+                         open_frame, padlock, plus, small_cog, tick)
 from icon_cut import AIR, HALO, PEN, SLASH, apart, bar, box, cut, disc, ease, grow, join, pen, plates, poly, rail, ribbon, shell, shift, turn
 from icon_geom import arrowhead, circle_arc, fillet_chain, line, polar, round_arrow
 from icon_parts import bend, clear_of, curve, numeral, star, steady
 from icon_quality import HOLDS
-from icon_shards.shard_za_phones_screens import alert
 from icon_shards.shard_zd_folders_editing import pad
 
 # The page, the band and the pegs of `calendar-clock`, for a mark over the lower right: what is round there leaves the same plate of the solid as
@@ -161,7 +160,7 @@ def draw_calendars(add):
 
     for name, sign, middle in (('heart', little_heart(8, 8.875, 1.5, 6.75), (8, 9.5)), ('star', star(8, 10, 3.75, .5), (8, 10))):
         dated(add, 'calendar-'+name, *plates(1, sign), shape=sign, middle=middle)
-    dated(add, 'calendar-alert', *alert(9.75), carves=alert(10.5))
+    dated(add, 'calendar-alert', *low_bang(8, 9.75), carves=low_bang(8, 10.5))
     # An arrow is as long as the white is high, and a shorter head leaves it air. To the side there is room for the usual length.
     for name, way in (('calendar-up', -90), ('calendar-down', 90)):
         dated(add, name, *arrow(8, 9.75, way, 2, 2.25))

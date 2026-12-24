@@ -26,10 +26,11 @@ def fruit(add):
     berry, leaf = ('C', 0, 0, [(6, 10), (5, 0)]), plates(0, ease(almond(6.75, 2.5, 2.75, 3.25, 15), .5))
     crown = [('G', 0, (0, 0), [at(a), (6.25, 9.75), at(a+144)]) for a in (-70, 2)]+[('G', 0, (0, 0), [(6.25, 9.75), at(218)])]
     add('blueberry', 'square', berry, *crown, *rails(0, yielding(back, front)), *leaf, solid=(berry, *crown, *plates(0, *behind(back, front)), *leaf))
-    # Broken open, with the seeds in a row under the skin. Three seeds in a whole one were the holes of `bowling`.
+    # Broken open, with the seeds in a row under the skin. Three seeds in a whole one were the holes of `bowling`. They do not grow with the pen, or
+    # they would touch the skin beside a heavy one.
     ball, hub, at = disc(8, 9, 6), (8+6.1*sqrt(.5), 9+6.1*sqrt(.5)), lambda u, v: (8+(u-v)*sqrt(.5), 9+(u+v)*sqrt(.5))
     crown = lambda foot, k: poly([(10, foot), (6, foot), (4.75, .5), (6.9, 1.75), (8, .25), (9.1, 1.75), (11.25, .5)], [k, k, .5, .25, .5, .25, .5])
-    seeds = [bead(*at(*p)) for p in ((1.65, -2.3), (2.1, 0), (1.65, 2.3))]
+    seeds = [('O', 0, 0, [at(*p), (.75, 0)]*2) for p in ((1.75, -2.25), (2.3, 0), (1.75, 2.25))]
     add('pomegranate', 'upright', ('C', 0, 0, [(8, 9), (6, 0)]), *plates(0, crown(3.9, .25)), curve(0, circle_arc(*hub, 7.25, 183, 267)), *seeds,
         solid=(*plates(0, cut(ease(join(ball, crown(4.5, 0)), .5), ease(common(disc(8, 9, 4.5), disc(*hub, 6.5)), .5))), *seeds))
     # The hole of its stone, at the end away from the twig, and a leaf as slender as an olive's: with a broad one it was `cherry`.
@@ -74,11 +75,11 @@ def vegetables(add):
 
 
 def meat(add):
-    # Two strips with the fat in each, their long edges one wave moved across. In lines alone they were two ribbons.
+    # Two strips with the fat in the middle of each, their long edges one wave moved across. In lines alone they were two ribbons.
     def strip(x):
         a, b = [spin(ripple(1.5, 14.5, x+d, 3, 3.25), -90) for d in (-2.625, 2.625)]
         body = ease(solid(chain(a, line(a[-1], b[-1]), b[::-1], line(b[0], a[0]), closed=True)), 1)
-        return *plates(0, body), ('Q', 0, (0, 0), spin(ripple(3.75, 12.25, x+.5, 3, 2.5), -90))
+        return *plates(0, body), ('Q', 0, (0, 0), spin(ripple(4.25, 11.75, x, 3, 2.5), -90))
     add('bacon', 'square', *strip(4.75), *strip(11.25), dark=True)
     # Tied off at both ends, and scored: smooth it is `banana`, and without its ends a loaf.
     at = lambda r, a: polar(1.5, 1.5, r, a)

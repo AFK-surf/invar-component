@@ -2,12 +2,11 @@
 from math import sqrt
 
 from icon_bodies import (
-    BESIDE, CORNER, DIRECTORY, FILE, LEAF, RAISED, arrow, bang, before, carved, crest, cross, dot, little_heart, loupe, note, open_frame,
+    BESIDE, CORNER, DIRECTORY, FILE, LEAF, RAISED, arrow, bang, before, carved, crest, cross, dot, little_heart, loupe, low_bang, note, open_frame,
     percent, phone_line, play_mark, seat, small_link, tick)
 from icon_cut import HALO, PEN, SLASH, apart, box, cut, disc, ease, grow, join, pen, plates, poly, rail, round_, shell
 from icon_geom import arrowhead, circle_arc, fillet_chain, polar, round_arrow
 from icon_parts import CORNER_MARKS, bead, bend, curve, dome, engraved
-from icon_quality import HEAVIEST
 from icon_shards.shard_o_dates_talk import letter
 from icon_shards.shard_q_struck_marked import pictured
 from icon_shards.shard_zd_folders_editing import lead
@@ -109,13 +108,15 @@ def in_the_white(add):
     x, y = DIRECTORY.middle
     DIRECTORY.holds(add, 'folder-check', *tick(x, y))
     DIRECTORY.holds(add, 'folder-x', *cross(x, y))
-    # The sign of `cloud-alert`, for the white is as low as there. Over the corner it stood where the wall would be, and the folder was broken.
-    DIRECTORY.holds(add, 'folder-alert', ('I', 1, HEAVIEST, [(x, 6.75), (x, 8.375)]*2+[(x, 7.125), (x, 7.75)]),
-                    ('O', 1, 0, [(x, 11), (1, 0), (x, 10.625), (1.25, 0)]))
+    # The sign of `calendar-alert`. That of `cloud-alert` is higher than there is room for here: it had half a unit to the floor. Its middle is a
+    # quarter lower than that of the others, for the shoulder of the folder comes down beside its stem. Over the corner it stood where the wall would
+    # be, and the folder was broken.
+    DIRECTORY.holds(add, 'folder-alert', *low_bang(x, 9), turn=(x, 9))
     # The arrow of `folder-up`, turned about where it stands. A quarter higher, in the middle of the others, it is a plus at 12 px.
     DIRECTORY.holds(add, 'folder-down', *arrow(x, 9, 90, 2, 2.25))
-    # The brackets of `file-code`, further apart: here is the room for it, and at 12 px the two are not an eye.
-    DIRECTORY.holds(add, 'folder-code', *[pen((x+s*1.75, y-2), (x+s*3.5, y), (x+s*1.75, y+2), part=1) for s in (-1, 1)])
+    # The brackets of `file-code`, further apart: here is the room for it, and at 12 px the two are not an eye. They stand a quarter lower
+    # than the middle of the others, as the arrow does: under the slope of the tab, so that the white over them is the white under them.
+    DIRECTORY.holds(add, 'folder-code', *[pen((x+s*1.75, 7.25), (x+s*3.25, 9), (x+s*1.75, 10.75), part=1) for s in (-1, 1)])
     DIRECTORY.holds(add, 'folder-video', *plates(1, play_mark(x-1.75, y)))
     DIRECTORY.holds(add, 'folder-heart', *plates(1, little_heart(x, 7.875, 1.5, 6.75)))
     # One hill and a sun, as in `file-image`. A lower hill shut to a speck of white under the bold pen.

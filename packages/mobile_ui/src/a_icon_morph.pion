@@ -11,6 +11,7 @@
 ///| before the solid square blooms smoothly from a centre dot, zero overlap between the two, on the 24-point grid.
 
 import "icons"
+import "invar_icons"
 import "mobile_tokens"
 import "paint"
 import "signals"
@@ -88,6 +89,12 @@ fn icon_morph_round_square(cx : Double, cy : Double, half : Double, r : Double) 
   icon_morph_cubic(out, (lo_x + r, lo_y), (lo_x + r - h, lo_y), (lo_x, lo_y + r - h), (lo_x, lo_y + r), 8)
   let _ = out.pop()
   out
+}
+
+///| The same square with each corner cut off by a straight edge `r` in from it (`0`: square), in 8 points.
+fn icon_morph_cut_square(cx : Double, cy : Double, half : Double, r : Double) -> Array[(Double, Double)] {
+  let (x0, x1, y0, y1) = (cx - half, cx + half, cy - half, cy + half)
+  [(x0, y0 + r), (x0, y1 - r), (x0 + r, y1), (x1 - r, y1), (x1, y1 - r), (x1, y0 + r), (x1 - r, y0), (x0 + r, y0)]
 }
 
 ///| What of the run or outline `line` (`x0 y0 x1 y1 …`, and whether it is closed) lies where `at` (straight across the
@@ -296,8 +303,10 @@ fn icon_morph_swap(a : Array[paint::Shape], b : Array[paint::Shape], k : Double,
   let gone = icon_morph_ease(k / 0.42)
   if gone < 1.0 {
     for one in a {
-      // (a solid glyph has no stroke to thin: it goes all the way in)
-      for sh in icon_morph_scaled([one], mid, 1.0 - (if one.fill != 0L { 1.0 } else { 0.45 }) * gone, 1.0 - gone) {
+      // (a solid glyph has no stroke to thin: it goes all the way in; the paler body of one in lines goes with them, fading)
+      let body = glyph_pale(one)
+      let one = if body { paint::Shape::{ ..one, fill: mobile_tokens::with_alpha(one.fill, 1.0 - gone) } } else { one }
+      for sh in icon_morph_scaled([one], mid, 1.0 - (if one.fill != 0L && !body { 1.0 } else { 0.45 }) * gone, 1.0 - gone) {
         out.push(sh)
       }
     }
@@ -334,9 +343,9 @@ fn icon_morph_sweep(a : Array[paint::Shape], b : Array[paint::Shape], k : Double
 }
 
 ///| `b` before the line `edge` along `(nx, ny)`, its strokes `w` as wide, and `a` past it; two solid sides laid `over` each
-///| other, so no hairline shows between them.
+///| other, so no hairline shows between them (two paler ones only meet: laid over each other they would be darker there).
 fn icon_morph_past(a : Array[paint::Shape], b : Array[paint::Shape], edge : Double, nx : Double, ny : Double, over : Double, w : Double) -> Array[paint::Shape] {
-  let over = if a.length() > 0 && a[0].fill != 0L { over } else { 0.0 }
+  let over = if a.length() > 0 && a[0].fill != 0L && !glyph_pale(a[0]) { over } else { 0.0 }
   let out = icon_morph_side(a, fn(x : Double, y : Double) -> Double { x * nx + y * ny - edge + over })
   for sh in icon_morph_side(b, fn(x : Double, y : Double) -> Double { edge - x * nx - y * ny }, k=w) {
     out.push(sh)
@@ -344,23 +353,71 @@ fn icon_morph_past(a : Array[paint::Shape], b : Array[paint::Shape], edge : Doub
   out
 }
 
+///| What a look says last of whatever moment of a glyph: a corner that is no round laid out from the middle of its line, and
+///| what leans leant (`invar_icons::invar_finish`). Between two glyphs their lines are still lines (`icon_morph_raw`), so what
+///| moves them knows no look.
+fn icon_morph_last(style : mobile_tokens::MobileIcons, shapes : Array[paint::Shape], size : Double) -> Array[paint::Shape] {
+  match style {
+    Invar(variant) => invar_icons::invar_finish(shapes, size, variant.look())
+    _ => shapes
+  }
+}
+
+///| `name` as it is moved: upright, its lines still lines; a name Invar does not draw, and another library's, as it is.
+fn icon_morph_raw(style : mobile_tokens::MobileIcons, name : String, size : Double, weight : icons::IconWeight) -> Array[paint::Shape] {
+  match style {
+    Invar(variant) =>
+    match text_invar_shapes(name, size, weight, { ..variant, stance: mobile_tokens::IconStance::Upright }, rails=true) {
+      Some(shapes) => shapes
+      None => glyph_shapes_in(style, name, size, weight)
+    }
+    _ => glyph_shapes_in(style, name, size, weight)
+  }
+}
+
+///| The glyph `names.0` on its way to `names.1` as the library `style` draws them, drawn between them as `morph` says (of the
+///| one, the other, how far, and `size`). At either end it is the set's own glyph, and `k` outside `0 … 1` is taken there. One
+///| that fills as it is chosen is not filled before, whatever the look says (`text_unfilled`).
+fn icon_morph_way(
+  style : mobile_tokens::MobileIcons,
+  names : (String, String),
+  morph : (Array[paint::Shape], Array[paint::Shape], Double, Double) -> Array[paint::Shape],
+  size : Double,
+  weight : icons::IconWeight,
+) -> (Double) -> Array[paint::Shape] {
+  let style = if names.1 == names.0 + "-filled" { text_unfilled(style) } else { style }
+  let (start, end) = (glyph_shapes_in(style, names.0, size, weight), glyph_shapes_in(style, names.1, size, weight))
+  let raw = fn(name : String) -> () -> Array[paint::Shape] { icon_morph_once(fn() { icon_morph_raw(style, name, size, weight) }) }
+  let (a, b) = (raw(names.0), raw(names.1))
+  fn(k : Double) { if k <= 0.0 { start } else if k >= 1.0 { end } else { icon_morph_last(style, morph(a(), b(), k, size), size) } }
+}
+
+///| What `make` draws, made as it is first asked for and kept: what is only drawn on the way is not made where nothing moves.
+fn icon_morph_once(make : () -> Array[paint::Shape]) -> () -> Array[paint::Shape] {
+  let kept : signals::Ref[Option[Array[paint::Shape]]] = signals::ref_new(None)
+  fn() {
+    match kept.v {
+      Some(shapes) => shapes
+      None => {
+        let shapes = make()
+        kept.v = Some(shapes)
+        shapes
+      }
+    }
+  }
+}
+
 ///| The eye glyph `k` of the way from open (`0`, `eye`) to struck through (`1`, `eye-off`), `size` points square, stroked
-///| as `weight` is, in black (tinted when drawn): at either end the icon set's own glyph, and
+///| as `weight` is, in black (inked by `glyph_inked`): at either end the icon set's own glyph, and
 ///| between them struck through along its slash (`icon_morph_sweep`): the slash grows corner to corner out of nothing, the
 ///| eye parted round it as far as it has come and whole past it. `k` outside `0 … 1` is taken at its nearer end.
 pub fn eye_toggle_shapes(k : Double, size : Double, weight : icons::IconWeight, style~ : mobile_tokens::MobileIcons = mobile_tokens::MobileIcons::invar()) -> Array[paint::Shape] {
-  icon_morph_eye(glyph_shapes_in(style, "eye", size, weight), glyph_shapes_in(style, "eye-off", size, weight), k, size)
+  icon_morph_way(style, ("eye", "eye-off"), icon_morph_eye, size, weight)(k)
 }
 
 ///| `eye_toggle_shapes` of an open eye `a` and a struck one `b`.
 fn icon_morph_eye(a : Array[paint::Shape], b : Array[paint::Shape], k : Double, _size : Double) -> Array[paint::Shape] {
   let half = 0.5.sqrt()
-  if k <= 0.0 {
-    return a
-  }
-  if k >= 1.0 {
-    return b
-  }
   let (pupil, line) = icon_morph_parted(a)
   let (struck, _) = icon_morph_parted(b)
   if struck.length() > 0 || pupil.length() == 0 || line.length() == 0 {
@@ -375,12 +432,12 @@ fn icon_morph_eye(a : Array[paint::Shape], b : Array[paint::Shape], k : Double, 
   out
 }
 
-///| `shapes` parted in two: those filled, and those only stroked.
+///| `shapes` parted in two: those that are solid, and those only stroked, with the paler body their lines go round.
 fn icon_morph_parted(shapes : Array[paint::Shape]) -> (Array[paint::Shape], Array[paint::Shape]) {
   let solid : Array[paint::Shape] = []
   let line : Array[paint::Shape] = []
   for sh in shapes {
-    if sh.fill != 0L { solid.push(sh) } else { line.push(sh) }
+    if sh.fill != 0L && !glyph_pale(sh) { solid.push(sh) } else { line.push(sh) }
   }
   (solid, line)
 }
@@ -394,16 +451,11 @@ fn icon_morph_closed(shapes : Array[paint::Shape], k : Double) -> Array[paint::S
 }
 
 ///| The copy glyph `k` of the way to the check glyph (`0`, `copy`: two pages; `1`, `check`: a tick), `size` points square,
-///| stroked as `weight` is, in black (tinted when drawn): at either end the icon set's own glyph,
+///| stroked as `weight` is, in black (inked by `glyph_inked`): at either end the icon set's own glyph,
 ///| and between them one at a time (`icon_morph_swap`): the pages go smaller and thin out as they are, then the tick is
 ///| drawn in along its run, lifting a little as it lands. `k` outside `0 … 1` is taken at its nearer end.
 pub fn copy_check_shapes(k : Double, size : Double, weight : icons::IconWeight, style~ : mobile_tokens::MobileIcons = mobile_tokens::MobileIcons::invar()) -> Array[paint::Shape] {
-  icon_morph_copy(glyph_shapes_in(style, "copy", size, weight), glyph_shapes_in(style, "check", size, weight), k, size)
-}
-
-///| `copy_check_shapes` of two pages `a` and a tick `b`.
-fn icon_morph_copy(a : Array[paint::Shape], b : Array[paint::Shape], k : Double, size : Double) -> Array[paint::Shape] {
-  if k <= 0.0 { a } else if k >= 1.0 { b } else { icon_morph_swap(a, b, k, size) }
+  icon_morph_way(style, ("copy", "check"), icon_morph_swap, size, weight)(k)
 }
 
 ///| The icon set's glyph `names.0` in `parent`, `size` points square, that turns into `names.1` as `on` comes on and back
@@ -421,30 +473,29 @@ fn icon_morph_glyph(
   weight : icons::IconWeight,
   optical : Bool,
 ) -> view::View {
-  let form = fn(style : mobile_tokens::MobileIcons, name : String) -> (Array[paint::Shape], (Double, Double)) {
-    (glyph_shapes_in(style, name, size, weight), if optical { glyph_optical_offset(name, size, weight, style~) } else { (0.0, 0.0) })
+  let off = fn(style : mobile_tokens::MobileIcons, name : String) -> (Double, Double) {
+    if optical { glyph_optical_offset(name, size, weight, style~) } else { (0.0, 0.0) }
   }
   parent.box(fn(g : view::View) -> Unit {
     // (a unit of it moves what it draws across most of the glyph, colours none)
     let way = mobile_tokens::icon_way_on(g, on, reach=size)
     // (both made again only as the look says another library, never on a frame of the way)
-    let ends = signals::computed_by(fn(_was) {
+    let drawn = signals::computed_by(fn(_was) {
       let style = mobile_tokens::icon_style(g)
-      (form(style, names.0), form(style, names.1))
+      (icon_morph_way(style, names, morph, size, weight), off(style, names.0), off(style, names.1))
     }, same=fn(_a, _b) { false })
     let _ = g
     .width(view::Live::Is(Some(size)))
     .height(view::Live::Is(Some(size)))
     .shrink(view::Live::Is(0.0))
     .points(view::Live::Is(false))
-    .shapes(view::Live::By(fn() {
+    glyph_inked(g, fn() {
       let k = icon_morph_clamp(way.shown(g))
-      let (a, b) = ends.get()
-      let (ax, ay) = a.1
-      let (bx, by) = b.1
-      icon_morph_moved(morph(a.0, b.0, k, size), ax + (bx - ax) * k, ay + (by - ay) * k)
-    }))
-    .tint(view::Live::By(ink_by))
+      let (draw, a, b) = drawn.get()
+      let (ax, ay) = a
+      let (bx, by) = b
+      icon_morph_moved(draw(k), ax + (bx - ax) * k, ay + (by - ay) * k)
+    }, ink_by)
   })
 }
 
@@ -468,8 +519,8 @@ fn eye_toggle_glyph(
 
 ///| The send glyph (`0`, the `arrow-up` of the library `style`, exactly as `Glyph(..., optical=true)` draws it) `k` of the way to a solid
 ///| rounded stop square (`1`, centred at `(12, 12)`, `14.4` wide on the 24-point grid, corners `3.0` round), `size`
-///| points square, stroked as `weight` is while an arrow and solidly filled while a stop square, in black (tinted when
-///| drawn). On the icon set's 24-point grid:
+///| points square, stroked as `weight` is while an arrow and solidly filled while a stop square, in black (inked by
+///| `glyph_inked`). On the icon set's 24-point grid:
 ///|
 ///| - over `0 … 0.30` the arrow pushes up (`-2.2`) and scales down (`1.0 → 0.62`) about `(12, 10.5)` directly with the
 ///|   spring while its stroke thins to nothing (one drawn solid scales all the way in), clearing completely at `0.30` so the two figures never overlap;
@@ -480,18 +531,20 @@ fn eye_toggle_glyph(
 ///| Reversible: `1 → 0` rounds and shrinks the square back to a dot before the arrow settles back to centre.
 ///| `k` outside `0 … 1` is taken at its nearer end.
 pub fn send_stop_shapes(k : Double, size : Double, weight : icons::IconWeight, style~ : mobile_tokens::MobileIcons = mobile_tokens::MobileIcons::invar()) -> Array[paint::Shape] {
-  if !(size > 0.0) {
-    return []
-  }
-  let (dx, dy) = glyph_optical_offset("arrow-up", size, weight, style~)
-  icon_morph_send(icon_morph_moved(glyph_shapes_in(style, "arrow-up", size, weight), dx, dy), icon_morph_clamp(k), size)
+  if size > 0.0 { icon_morph_sending(style, size, weight)(k) } else { [] }
 }
 
-///| `send_stop_shapes` of the send glyph `arrow`, where it stands at rest.
-fn icon_morph_send(arrow : Array[paint::Shape], k : Double, size : Double) -> Array[paint::Shape] {
-  if k <= 0.0 {
-    return arrow
-  }
+///| `send_stop_shapes` as the library `style` draws them, the square's corners as a look makes its own.
+fn icon_morph_sending(style : mobile_tokens::MobileIcons, size : Double, weight : icons::IconWeight) -> (Double) -> Array[paint::Shape] {
+  let (dx, dy) = glyph_optical_offset("arrow-up", size, weight, style~)
+  let start = icon_morph_moved(glyph_shapes_in(style, "arrow-up", size, weight), dx, dy)
+  let arrow = icon_morph_once(fn() { icon_morph_moved(icon_morph_raw(style, "arrow-up", size, weight), dx, dy) })
+  let cut = match style { Invar(variant) => variant.look().edge; _ => invar_icons::InvarEdge::Round }
+  fn(k : Double) { if k <= 0.0 { start } else { icon_morph_last(style, icon_morph_send(arrow(), icon_morph_clamp(k), size, cut), size) } }
+}
+
+///| `send_stop_shapes` of the send glyph `arrow`, where it stands at rest, the stop square's corners made as `cut` says.
+fn icon_morph_send(arrow : Array[paint::Shape], k : Double, size : Double, cut : invar_icons::InvarEdge) -> Array[paint::Shape] {
   let s = size / 24.0
   if k < 0.30 {
     let u = k / 0.30
@@ -511,7 +564,12 @@ fn icon_morph_send(arrow : Array[paint::Shape], k : Double, size : Double) -> Ar
     let half = 7.2 * e
     if half > 0.0 {
       let r = half * (1.0 + (3.0 / 7.2 - 1.0) * e)
-      let pts = icon_morph_round_square(12.0, 12.0, half, r)
+      let pts = match cut {
+        Round => icon_morph_round_square(12.0, 12.0, half, r)
+        Hard => icon_morph_cut_square(12.0, 12.0, half, 0.0)
+        // (its edge touching the round it stands for)
+        Bevel => icon_morph_cut_square(12.0, 12.0, half, r * (2.0 - 2.0.sqrt()))
+      }
       return [paint::shape_of([(icon_morph_place(pts, (0.0, 0.0), 1.0, s), true)], fill=0x000000FFL)]
     }
   }
@@ -534,14 +592,13 @@ fn send_stop_glyph(
   parent.box(fn(g : view::View) -> Unit {
     let on = mobile_tokens::icon_way_on(g, running, spec=mobile_tokens::m_leave, reach=size)
     // (made again only as the look says another library)
-    let arrow = signals::computed_by(fn(_was) { send_stop_shapes(0.0, size, weight, style=mobile_tokens::icon_style(g)) }, same=fn(_a, _b) { false })
+    let drawn = signals::computed_by(fn(_was) { icon_morph_sending(mobile_tokens::icon_style(g), size, weight) }, same=fn(_a, _b) { false })
     let _ = g
     .width(view::Live::Is(Some(size)))
     .height(view::Live::Is(Some(size)))
     .shrink(view::Live::Is(0.0))
     .points(view::Live::Is(false))
-    .shapes(view::Live::By(fn() { icon_morph_send(arrow.get(), icon_morph_clamp(on.shown(g)), size) }))
-    .tint(view::Live::By(match ink_by { Some(f) => f; None => fn() { ink_of(mobile_tokens::theme(g), ink) } }))
+    glyph_inked(g, fn() { (drawn.get())(on.shown(g)) }, match ink_by { Some(f) => f; None => fn() { ink_of(mobile_tokens::theme(g), ink) } })
   })
 }
 
@@ -560,14 +617,14 @@ fn copy_check_glyph(
   optical~ : Bool = false,
 ) -> view::View {
   let ink_by = match ink_by { Some(f) => f; None => fn() { ink_of(mobile_tokens::theme(parent), ink) } }
-  icon_morph_glyph(parent, ("copy", "check"), icon_morph_copy, copied, size, ink_by, weight, optical)
+  icon_morph_glyph(parent, ("copy", "check"), icon_morph_swap, copied, size, ink_by, weight, optical)
 }
 
 ///| The padlock `k` of the way from open (`0`, `unlock`) to locked (`1`, `lock`), `size` points square, stroked as `weight`
-///| is, in black (tinted when drawn): at either end the icon set's own glyph, and between them its shackle
+///| is, in black (inked by `glyph_inked`): at either end the icon set's own glyph, and between them its shackle
 ///| run down into its body, all they share standing. `k` outside `0 … 1` is taken at its nearer end.
 pub fn lock_turn_shapes(k : Double, size : Double, weight : icons::IconWeight, style~ : mobile_tokens::MobileIcons = mobile_tokens::MobileIcons::invar()) -> Array[paint::Shape] {
-  icon_morph_lock(glyph_shapes_in(style, "unlock", size, weight), glyph_shapes_in(style, "lock", size, weight), k, size)
+  icon_morph_way(style, ("unlock", "lock"), icon_morph_lock, size, weight)(k)
 }
 
 ///| Every point of `a` `k` of its way to its own of `b`; `None` where the two are not made of as many pieces, drawn alike,
@@ -603,12 +660,6 @@ fn icon_morph_between(a : Array[paint::Shape], b : Array[paint::Shape], k : Doub
 ///| is, then (where the two are not drawn point for point alike, `icon_morph_between`) a line going down turns the one into the other above it, taking its time where the shackle comes down (a fifth
 ///| to under half of the way down the glyph), quickly over what the body holds.
 fn icon_morph_lock(a : Array[paint::Shape], b : Array[paint::Shape], k : Double, size : Double) -> Array[paint::Shape] {
-  if k <= 0.0 {
-    return a
-  }
-  if k >= 1.0 {
-    return b
-  }
   if icon_morph_between(a, b, icon_morph_ease(k)) is Some(shapes) {
     return shapes
   }
@@ -638,21 +689,15 @@ fn icon_morph_lock(a : Array[paint::Shape], b : Array[paint::Shape], k : Double,
 }
 
 ///| The plus `k` of the way to the minus (`0`, `plus`; `1`, `minus`), `size` points square, stroked as `weight` is, in
-///| black (tinted when drawn): at either end the icon set's own glyph, and between them its line across
+///| black (inked by `glyph_inked`): at either end the icon set's own glyph, and between them its line across
 ///| standing, the one down drawn in to it from both ends. `k` outside `0 … 1` is taken at its nearer end.
 pub fn plus_minus_shapes(k : Double, size : Double, weight : icons::IconWeight, style~ : mobile_tokens::MobileIcons = mobile_tokens::MobileIcons::invar()) -> Array[paint::Shape] {
-  icon_morph_minus(glyph_shapes_in(style, "plus", size, weight), glyph_shapes_in(style, "minus", size, weight), k, size)
+  icon_morph_way(style, ("plus", "minus"), icon_morph_minus, size, weight)(k)
 }
 
 ///| `plus_minus_shapes` of a plus `a` and a minus `b`: what of the plus lies in a band across it, as tall as the plus is
 ///| at first and as the minus at last.
 fn icon_morph_minus(a : Array[paint::Shape], b : Array[paint::Shape], k : Double, _size : Double) -> Array[paint::Shape] {
-  if k <= 0.0 {
-    return a
-  }
-  if k >= 1.0 {
-    return b
-  }
   let (a0, a1) = icon_morph_span(a, 0.0, 1.0)
   let (b0, b1) = icon_morph_span(b, 0.0, 1.0)
   let top = a0 + (b0 - a0) * k
@@ -662,21 +707,15 @@ fn icon_morph_minus(a : Array[paint::Shape], b : Array[paint::Shape], k : Double
 }
 
 ///| The chevron `k` of the way from down (`0`, `chevron-down`) to up (`1`, `chevron-up`), `size` points square, stroked as
-///| `weight` is, in black (tinted when drawn): at either end the icon set's own glyph, and between them
+///| `weight` is, in black (inked by `glyph_inked`): at either end the icon set's own glyph, and between them
 ///| one bent line, its point and its ends passing each other. `k` outside `0 … 1` is taken at its nearer end.
 pub fn unfold_shapes(k : Double, size : Double, weight : icons::IconWeight, style~ : mobile_tokens::MobileIcons = mobile_tokens::MobileIcons::invar()) -> Array[paint::Shape] {
-  icon_morph_unfold(glyph_shapes_in(style, "chevron-down", size, weight), glyph_shapes_in(style, "chevron-up", size, weight), k, size)
+  icon_morph_way(style, ("chevron-down", "chevron-up"), icon_morph_unfold, size, weight)(k)
 }
 
 ///| `unfold_shapes` of a chevron down `a` and one up `b`: the one flattened to a bar, then the bar bent into the other,
 ///| its middle going evenly from the one's to the other's.
 fn icon_morph_unfold(a : Array[paint::Shape], b : Array[paint::Shape], k : Double, _size : Double) -> Array[paint::Shape] {
-  if k <= 0.0 {
-    return a
-  }
-  if k >= 1.0 {
-    return b
-  }
   let (from, bend) = if k < 0.5 { (a, 1.0 - 2.0 * k) } else { (b, 2.0 * k - 1.0) }
   let mid = fn(shapes : Array[paint::Shape]) -> Double {
     let (lo, hi) = icon_morph_span(shapes, 0.0, 1.0)

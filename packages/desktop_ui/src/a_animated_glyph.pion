@@ -150,26 +150,27 @@ fn animated_glyph_inked(shapes : Array[paint::Shape],ink : Int64) -> Array[paint
   out
 }
 
-///| What a glyph draws, in its ink. A node's tint is one colour for all it holds and knows no paler one: where some shapes
-///| are paler than the rest (`own`: a look in two tones, an act in which a part fades) each carries the ink itself.
+///| `v` draws the glyph `shapes` (followed) in `ink` (followed). What draws a glyph's shapes itself (`glyph_shapes_on`) draws
+///| them with this, never with a tint of its own: a node's tint is one colour for all it holds and knows no paler one, and
+///| where some shapes are paler than the rest (`own`: unless said, where the suite's icons are in two tones) each carries
+///| the ink itself. Outlines are worked out again as they change, never as the ink alone does.
 #render_thread
-fn glyph_in_ink(g : view::View,shapes : () -> Array[paint::Shape],tint : () -> Int64,own : () -> Bool) -> Unit {
-  let _=g.shapes(view::Live::By(fn(){
-    let drawn=shapes()
-    if own() {animated_glyph_inked(drawn,tint())}else{drawn}
-  })).tint(view::Live::By(fn(){if own() {0L}else{tint()}}))
+pub fn glyph_inked(v : view::View,shapes : () -> Array[paint::Shape],ink : () -> Int64,own? : () -> Bool) -> Unit {
+  let own=own.unwrap_or(fn(){glyph_toned(v)})
+  // (what keeps them beside an ink that changes is made as the first look in two tones is: a tint needs none)
+  let kept : signals::Ref[Option[() -> Array[paint::Shape]]]=signals::ref_new(None)
+  let lines=fn(){
+    let f=match kept.v { Some(f)=>f; None=>v.memo(shapes) }
+    kept.v=Some(f)
+    f()
+  }
+  let _=v.shapes(view::Live::By(fn(){if own() {animated_glyph_inked(lines(),ink())}else{shapes()}}))
+  .tint(view::Live::By(fn(){if own() {0L}else{ink()}}))
 }
 
-///| `shapes` (followed; `glyph_shapes_on`'s) drawn on `g` in `tint` (followed), in two tones where the suite's icons are:
-///| for what draws a glyph's shapes itself. A plain `View::tint` would fill the paler body with the whole ink.
-#render_thread
-pub fn glyph_inked(g : view::View,shapes : () -> Array[paint::Shape],tint : () -> Int64) -> Unit {
-  glyph_in_ink(g,shapes,tint,fn(){glyph_toned(g)})
-}
-
-///| Whether icons are drawn in two tones where `v` stands (tracked).
-fn glyph_toned(v : view::View) -> Bool {
-  text_variant_here(v).fill==desktop_tokens::IconFill::Toned
+///| Whether a glyph, given `style` where it is given one, is drawn in two tones where `v` stands (tracked).
+fn glyph_toned(v : view::View,style? : desktop_tokens::IconStyle) -> Bool {
+  text_variant_here(v,style?=style).fill==desktop_tokens::IconFill::Toned
 }
 
 ///| What is seen of a shape that has given up some of its ink.
@@ -314,13 +315,13 @@ fn animated_glyph_span(line : Array[(Double,Double)],lens : Array[Double],from :
 }
 
 ///| One part of an icon that is at work, a layer of its own: the compositor turns it or lets it fade, and draws nothing
-///| anew.
+///| anew. `own`: `glyph_inked`'s.
 #render_thread
-fn animated_glyph_resident(g : view::View,name : String,part : Int,size : Double,shapes : () -> Array[paint::Shape],tint : () -> Int64,runs : () -> Bool) -> Unit {
+fn animated_glyph_resident(g : view::View,name : String,part : Int,size : Double,shapes : () -> Array[paint::Shape],tint : () -> Int64,own : () -> Bool,runs : () -> Bool) -> Unit {
   let _=g.box(fn(v : view::View) {
     let _=v.over(view::Live::Is(true)).over_logical(view::Live::Is((Some(0.0),None,None,Some(0.0)))).fixed(size,size)
     .points(view::Live::Is(false))
-    glyph_in_ink(v,shapes,tint,fn(){glyph_toned(v)})
+    glyph_inked(v,shapes,tint,own~)
     animated_glyph_cycle(v,name,part,runs)
   })
 }
@@ -473,11 +474,13 @@ pub fn AnimatedGlyph(
     let strength_of=fn(){if optical==desktop_tokens::Optical::Auto {desktop_tokens::optical_strength(g)}else{desktop_tokens::OpticalStrength::Balanced}}
     let suite=fn(){ match style { Some(st)=>st; None=>desktop_tokens::icon_style(g) } }
     let native=fn(){suite()==desktop_tokens::IconStyle::Invar}
+    let variant_of=fn(){glyph_variant_here(g,name,style?=style)}
+    let toned=fn(){glyph_toned(g,style?=style)}
     // (what points along the reading points the other way right to left, its act with it: `glyph_drawn`)
     let drawn=fn(){glyph_drawn(g,name)}
     let seen=fn(shapes : Array[paint::Shape]){
       let shapes=animated_glyph_enlarged(shapes,enlarged)
-      if drawn().1 {text_mirrored(shapes,box,lean=text_variant_here(g).look().lean)}else{shapes}
+      if drawn().1 {text_mirrored(shapes,box,lean=variant_of().look().lean)}else{shapes}
     }
     let target=active.unwrap_or(fn(){false})
     let external=fn(){
@@ -489,7 +492,7 @@ pub fn AnimatedGlyph(
     let glyph=desktop_icon_pack::icon_pack(desktop_icon_pack::IconStyle::Invar,name)
     let count=match glyph { Some(it)=>invar_icons::invar_parts(it.id); None=>0 }
     if count==0 || (style is Some(_) && !native()) {
-      glyph_in_ink(g,fn(){seen(external())},tint,fn(){glyph_toned(g)})
+      glyph_inked(g,fn(){seen(external())},tint,own=toned)
       return
     }
     guard glyph is Some(info) else { return }
@@ -532,9 +535,9 @@ pub fn AnimatedGlyph(
       // What was begun is taken back the way it went. Only from its other state does a drawing take the way back.
       let back : signals::Ref[Bool]=signals::ref_new(false)
       let memo : signals::Ref[Option[(desktop_tokens::IconVariant,desktop_tokens::OpticalStrength,(Double) -> Array[paint::Shape])]]=signals::ref_new(None)
-      glyph_in_ink(g,fn(){
+      glyph_inked(g,fn(){
         if !native(){return seen(external())}
-        let variant=desktop_tokens::icon_variant(g)
+        let variant=variant_of()
         let strength=strength_of()
         let draw=match memo.v {
           Some((old,k,f)) if old==variant && k==strength=>f
@@ -548,27 +551,26 @@ pub fn AnimatedGlyph(
         if progress is Some(_) {return seen(draw(k))}
         if k<=0.0 {back.v=false}else if k>=1.0 {back.v=true}
         seen(draw(if back.v {2.0-k}else{k}))
-      },tint,fn(){glyph_toned(g)})
+      },tint,own=toned)
       return
     }
-    let shown=fn(){desktop_tokens::icon_variant(g)}
     let read=fn(name : String,part : Int,rails : Bool,variant : desktop_tokens::IconVariant,strength : desktop_tokens::OpticalStrength){
       text_invar_shapes(name,size,weight,optical,strength,variant~,part~,rails~).unwrap_or([])
     }
     if cycle is Some(at_work) {
       for i in 0..<count {
-        animated_glyph_resident(g,name,i,box,fn(){animated_glyph_enlarged(if native(){read(name,i,false,shown(),strength_of())}else if i==0{external()}else{[]},enlarged)},tint,at_work)
+        animated_glyph_resident(g,name,i,box,fn(){animated_glyph_enlarged(if native(){read(name,i,false,variant_of(),strength_of())}else if i==0{external()}else{[]},enlarged)},tint,toned,at_work)
       }
       return
     }
     // (while a part is paler than the others each shape has its own ink)
     let fades=desktop_tokens::icon_fades(name)
-    let paled=fn(){let t=phase();(fades && t>0.0 && t<1.0) || glyph_toned(g)}
+    let paled=fn(){let t=phase();(fades && t>0.0 && t<1.0) || toned()}
     // One view draws it at rest and in motion: at rest the master itself, in motion every part where it is now.
     let made : signals::Ref[Option[(String,desktop_tokens::IconVariant,desktop_tokens::OpticalStrength,Double,(Double,Int) -> Array[paint::Shape])]]=signals::ref_new(None)
-    glyph_in_ink(g,fn(){
+    glyph_inked(g,fn(){
       if !native(){return seen(external())}
-      let variant=shown()
+      let variant=variant_of()
       let strength=strength_of()
       let give=desktop_tokens::motion_feel(g).give()
       let t=phase()
@@ -584,6 +586,6 @@ pub fn AnimatedGlyph(
         }
       }
       seen(draw(t,-1))
-    },tint,paled)
+    },tint,own=paled)
   })
 }

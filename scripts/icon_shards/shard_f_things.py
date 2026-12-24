@@ -128,7 +128,8 @@ def travel(add):
 def health(add):
     heart = solid(heart_line())
     split = fillet_chain([(-1, 7.25), (5.25, 7.25), (6.5, 3.5), (8.75, 11.5), (10, 7.25), (17, 7.25)], [0, .5, 1, 1, .5, 0])
-    trace = ribbon(fillet_chain([(4.25, 7.25), (5.5, 7.25), (6.5, 5.5), (8.75, 10.25), (9.75, 7.25), (11.75, 7.25)], [0, .5, .5, .5, .5, 0]))
+    # Its two ends stand off the walls by a unit or nearly so: where they are the heart has begun to close.
+    trace = ribbon(fillet_chain([(4.875, 7.25), (5.75, 7.25), (6.625, 5.625), (8.75, 10), (9.75, 7.25), (11.125, 7.25)], [0, .5, .5, .5, .5, 0]))
     add('heart-pulse', 'square', ('V', 0, 0, heart_line()), *plates(1, trace), pivots=[(8, 8), (8, 7.5)],
         solid=(*plates(0, heart), ('Q', 1, 0, split)))
     capsule = turn(bar((8, -.75), (8, 16.75), 7.5), 45)
@@ -192,7 +193,7 @@ def faces(add):
     face('wink', [grin], [eyes[0], bar((8.5, 6), (11.75, 6), PEN)], **whole)
     face('surprised', [disc(8, 10.25, 1.5)], eye=(1, 2), lip=3, pivots=[(8, 8), (5.5, 6), (10.5, 6), (8, 10.25)])
     face('angry', [sulk], [bar((8+s*1.25, 6.75), (8+s*3.75, 5.375), PEN) for s in (-1, 1)], **whole)
-    face('star-eyes', [bowl(8, 9.75, 2.5, .5)], [spark(5.5, 6.5, 1.5), spark(10.5, 6.5, 1.5)], eye=(1, 2), pivots=[(8, 8), (5.5, 6.5), (10.5, 6.5)])
+    face('star-eyes', [bowl(8, 9.75, 2.5, .5)], [spark(5.5, 6.5, 1.25), spark(10.5, 6.5, 1.25)], eye=(1, 2), pivots=[(8, 8), (5.5, 6.5), (10.5, 6.5)])
     shades = [box(3.75, 5.25, 7.25, 8.5, [.25, .25, 1.5, 1.5]), box(8.75, 5.25, 12.25, 8.5, [.25, .25, 1.5, 1.5])]
     face('cool', [arc(8, 8.25, 3.25, 140, 40, PEN)], [bar((1.75, 5.5), (14.25, 5.5)), *shades], gap=[ease(join(bar((2.75, 5.5), (13.25, 5.5)), *shades))])
     lick = ease(join(bar((4.5, 9), (11.5, 9), PEN), box(7.25, 9, 10, 12, [0, 0, 1.25, 1.25])))

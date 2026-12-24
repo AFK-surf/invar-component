@@ -94,8 +94,9 @@ CORE_TOKEN_FILES = {
     "scroll_edge.pion",
     "title_fold.pion",
     "a_surface.pion",
-    # (the look a theme is worked out of: its preset, its colour science, its role-styled controls)
+    # (the look a theme is worked out of: its preset, how its icons are drawn, its colour science, its role-styled controls)
     "preset.pion",
+    "icon_variant.pion",
     "color.pion",
     "control.pion",
     "look.pion",

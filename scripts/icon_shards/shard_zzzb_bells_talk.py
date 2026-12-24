@@ -1,10 +1,10 @@
 """Bells, bookmarks and what a bubble holds."""
 from math import radians, sin
 
-from icon_bodies import CHAT, cross, dot, little_heart, minus, small_cog
+from icon_bodies import CHAT, cross, dot, little_heart, minus, query, small_cog
 from icon_cut import AIR, box, common, cut, disc, ease, grow, plates, rails, solid
-from icon_geom import belt, circle_arc, line
-from icon_parts import bend, bowl, curve, steady, yielding
+from icon_geom import belt
+from icon_parts import bend, bowl, steady, yielding
 from icon_shards.shard_b_agent_state_comm import CLAPPER
 from icon_shards.shard_c_files_ui_media_type import _quote
 from icon_shards.shard_o_dates_talk import OPEN_BELL, zed
@@ -42,12 +42,10 @@ def bookmarks(add):
     RIBBON.holds(add, 'bookmark-minus', *minus(x, y, 1.5), seated=False)
 
 
-def asked(x, y, r):
-    """`query` for a white that is 8.5 high: a smaller hook, that begins a little later, or a heavy pen shuts its mouth, and a dot as wide as
-    its stem at every pen."""
-    hook = circle_arc(x, y, r, -140, 60)
-    end = x, y+r/sin(radians(60))
-    return [curve(1, hook, line(hook[-1], end)), ('O', 1, 0, [(x, end[1]+2.25), (.75, 0), (x, end[1]+2.25), (.875, 0)])]
+def asked(x, y):
+    """`query` for a white that is 8.7 high: its least hook, and a dot as wide as the line at every pen, that stands nearer to it."""
+    low = y+1.5/sin(radians(60))+2.25
+    return [query(x, y, 1.5)[0], ('O', 1, 0, [(x, low), (.75, 0), (x, low-.125), (.875, 0)])]
 
 
 def bubbles(add):
@@ -59,7 +57,7 @@ def bubbles(add):
     holds('x', *cross(x, y))
     holds('minus', *minus(x, y))
     holds('heart', *plates(1, little_heart(x, y-1, 1.5, 6.75)))
-    holds('question', *asked(x, 5.5, 1.5))
+    holds('question', *asked(x, 5.625))
     # The bust of `file-user`, a quarter less high at its foot, so that a heavy pen leaves white over the head.
     holds('user', *plates(1, disc(x, 5, 1.5), ease(common(disc(x, 10.25, 2.75), box(0, 0, 16, 10, 0)), .5)))
     # The hill and the sun of `folder-image`. The hill leaves the wall high over the tail, so that the white under it is one field with the

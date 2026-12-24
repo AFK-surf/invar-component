@@ -150,11 +150,7 @@ def _phone_down(grip, inner, a, b, neck):
 
 
 def draw(add):
-    # Agent. A round bubble for the two that ask: the low one of `chat` left so little white that the mark filled it.
-    asks = 'V', 0, 0, geo.belt((8, 7.75, 6.75), (*geo.polar(8, 7.75, 8, 116), -1.25), (2, 14.25, 0.75))
-    # The dot keeps its size under a heavy pen, or it comes down on the floor.
-    asked = lambda y: ('O', 1, 0, [(8, y), (1, 0)] * 2)
-    # It speaks to the reader: its tail points straight down under the mark, so mark and tail stand on one axis. The
+    # Agent. It speaks to the reader: its tail points straight down under the mark, so mark and tail stand on one axis. The
     # talk between people (`chat`) has its tail in the corner.
     add('status-wait', 'tray',
         ('V', 0, 0, geo.fillet_chain([(1.5, 1), (14.5, 1), (14.5, 12.5), (10.5, 12.5), (8, 15), (5.5, 12.5), (1.5, 12.5)],
@@ -177,10 +173,11 @@ def draw(add):
         *_waiting(8, 30),
         *_pie(0),
     )
-    # To be sorted: it may go either way. An arm a line, on its outer side: two whole heads close the ring.
+    # To be sorted: it may go either way. An arm a line, on its outer side: two whole heads close the ring. The arms and the points
+    # stay as far off the ring as the two lines are from each other.
     add('status-triage', 'disc', RING,
-        ('G', 1, 0, [(4.5, 6.5), (11.5, 6.5), (9.25, 4.25)]),
-        ('G', 1, 0, [(11.5, 9.5), (4.5, 9.5), (6.75, 11.75)]),
+        ('G', 1, 0, [(4.875, 6.625), (11.125, 6.625), (9.125, 4.625)]),
+        ('G', 1, 0, [(11.125, 9.375), (4.875, 9.375), (6.875, 11.375)]),
     )
     add('status-done', 'disc', RING, ('G', 1, 0, TICK))
     spun = geo.round_arrow(4.75, 28, 12.98, 3.25)
@@ -198,9 +195,12 @@ def draw(add):
         ('K', 1, 0, [(8, 8), (2.75, 0)]),
     )
     add('status-need', 'tray',
-        asks,
-        ('Q', 1, 0, _hook(8, 5.875, 1.75, 0.75)),
-        asked(11.125),
+        # A round bubble: the low one of `chat` left so little white that the mark filled it. The mark is a size smaller than that of
+        # `help-circle`, for the bubble is too, and has as much white over it as under it. Its dot keeps its size under a heavy pen, or
+        # it comes down on the floor.
+        ('V', 0, 0, _chat_round()),
+        ('Q', 1, 0, _hook(8, 5.875, 1.5, 0.75)),
+        ('O', 1, 0, [(8, 10.75), (1, 0)] * 2),
     )
     add('status-archive', 'tray',
         *_archive()[:2],

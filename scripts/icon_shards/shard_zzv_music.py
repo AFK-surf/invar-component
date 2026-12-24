@@ -64,13 +64,13 @@ def beaten(add):
     add('maracas', 'square', *pair(2.25), pivots=[(8, 14)], solid=pair(1.5))
     # The hoop is one dark band with its jingles in it, and the skin is open. It is tilted, as a hand holds it. With dots in a white wall it was a
     # cheese, and from the front, a ring with beads, a virus or a sign of waiting.
-    rim, tall = (8, 5, 6.75, 8.5, 2), 4.5
+    rim, tall = (8, 5, 6.75, 8.5, 2), 5
     top, hoop = oval(*rim), oval(*rim, tall)
     front = lambda x: rim[1]-sqrt((rim[3]-rim[4])**2-(rim[2]-rim[4])**2)+sqrt(rim[3]**2-(x-8)**2)  # the near edge of the skin
-    jingles = lambda down: [hole(*spin([(x, front(x)+down-abs(x-8)*.04)], -20)[0]) for x in (4.4, 8, 11.6)]
+    jingles = lambda down: [hole(*spin([(x, front(x)+down-abs(x-8)*.04)], -20)[0]) for x in (4.6, 8, 11.4)]
     tilt = lambda shape: turn(shape, -20)
-    add('tambourine', 'square', *plates(0, tilt(cut(hoop, grow(top, -PEN)))), *jingles(1.6), pivots=[(2, 11)],
-        solid=(*plates(0, tilt(top), tilt(ease(cut(hoop, grow(top)), .5))), *jingles(2.75)))
+    add('tambourine', 'square', *plates(0, tilt(cut(hoop, grow(top, -PEN)))), *jingles(1.75), pivots=[(2, 11)],
+        solid=(*plates(0, tilt(top), tilt(ease(cut(hoop, grow(top)), .5))), *jingles(3.1)))
     # A disc hung on two cords in its frame. Under a beam with a beater beside it, it was `turntable`.
     add('gong', 'square', ('A', 0, 5, [(1, 15), (1, 1), (15, 1), (15, 15)]), ('C', 0, 0, [(8, 9), (4.25, 0)]), pen((5, 2), (6.25, 5.75)), pen((11, 2), (9.75, 5.75)), bead(8, 9, 1.25))
 

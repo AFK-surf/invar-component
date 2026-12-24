@@ -150,18 +150,19 @@ field is.
 | `button_shape` | `MobileButtonShape` | `Capsule` | `Capsule`, `Rounded` |
 | `edge` | `MobileEdge` | `None` | `None`, `Subtle` (1pt hairline), `Crisp` (2pt line) |
 | `row_dividers` | `Bool` | `true` | whether grouped rows are ruled |
-| `icons` | `MobileIcons` | `MobileIcons::invar()` | whose drawing the glyphs are: `Invar(IconCorner, IconStroke)` (Invar's own: `Sharp`, `Crisp`, `Small`, `Medium`, `Round`; `Fine`, `Regular`, `Bold`), `Pack` (Lucide), `Tabler`, `Phosphor`; a name a library lacks is Invar's |
+| `icons` | `MobileIcons` | `MobileIcons::invar()` | whose drawing the glyphs are: `Invar(IconVariant)` (Invar's own: `corner` `Sharp`, `Crisp`, `Small`, `Medium`, `Round`, or cut `CutSmall`, `CutMedium`, `CutLarge`; `stroke` `Fine`, `Regular`, `Bold`; `fill` `Outlined`, `Filled`, `Toned`; `stance` `Upright`, `Leaning`; all four and the feel in one word: `with_icon_manner`, [STYLES.md](STYLES.md)), `Pack` (Lucide), `Tabler`, `Phosphor`; a name a library lacks is Invar's |
 | `display_weight` | `DisplayWeight` | `Semibold` | `Semibold`, `Bold`, `Black` |
 
-Built with `MobilePreset::default()`, `warm_editorial()`, `brand_consumer(seed)`, `fintech_crisp()`,
-`minimal_flat()`, `oled_banking()`, `vivid_money(seed, on?, ink?)`, `playful_tactile(seed, on~)`; turned with `with_accent`,
-`with_brand`, `with_brand_ink(light, dark)`, `with_tones`, `with_switch_tint`, `with_brand_lip(lip)`, `with_neutral`, `with_cta`,
-`with_roundness`, `with_finish`, `with_feel`, `with_faces(heading~, body~)`, `with_material`, `with_dark`,
+Built with `MobilePreset::default()`, `warm_editorial()`, `brand_consumer(seed)`, `fintech_crisp()`, `minimal_flat()`,
+`oled_banking()`, `vivid_money(seed, on?, ink?)`, `playful_tactile(seed, on~)`; turned with `with_accent`,
+`with_brand`, `with_brand_ink(light, dark)`, `with_tones`, `with_switch_tint`, `with_brand_lip(lip)`, `with_neutral`,
+`with_cta`, `with_roundness`, `with_finish`, `with_feel`, `with_faces(heading~, body~)`, `with_material`, `with_dark`,
 `inverted()`, `with_fill(fill, on?)`, `with_canvas`, `with_tab_bar(style, labels~)`, `with_docked_tab`,
-`with_button_shape`, `with_edge`, `with_row_dividers`, `with_icons`, `with_display_weight`; printed back as its literal
-with `to_pion()`. Given to a subtree with `provide_preset(v, fn() { preset })` (its theme, its feel and
-its material, followed as the preset changes); turned for a subtree with `provide_look(v, fn(p) { ... })` (the look
-round `v`, read off what holds it); read with `preset_of(v)`. Both are called before `v` holds anything.
+`with_button_shape`, `with_edge`, `with_row_dividers`, `with_icons`, `with_icon_manner(manner)` (the icons and the
+feel), `with_display_weight`; printed back as its literal with `to_pion()`. Given to a subtree with `provide_preset(v,
+fn() { preset })` (its theme, its feel, its material and its icons, followed as the preset changes); turned for a
+subtree with `provide_look(v, fn(p) { ... })` (the look round `v`, read off what holds it); read with `preset_of(v)`.
+Both are called before `v` holds anything.
 
 **Accents.** Each is its hue's scale: `S9` in light (`S11` for `Amber`), `S10` in dark, its lightness alone moved where it
 must be to read `Lc 55` on a light canvas and `45` on a dark one; its solid is `S9` in both looks:

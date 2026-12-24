@@ -2,7 +2,7 @@
 and what a phone sends."""
 from math import cos, pi, sqrt, tan
 
-from icon_bodies import CELL, FRAME, POLE, bow, charged, dot, open_frame, play_mark
+from icon_bodies import CELL, FRAME, POLE, bow, charged, dot, low_bang, open_frame, play_mark
 from icon_cut import (PEN, apart, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, rail, rails, ribbon,
                       round_, shell, shift, turn)
 from icon_geom import arrowhead, circle_arc, fillet_chain, line, polar, round_arrow, stadium
@@ -120,9 +120,7 @@ def power(add):
     add('battery-charging', 'strip', *[('A', 0, 10, [(x, 3.5), (w, 3.5), (w, 12.5), (x, 12.5)]) for x, w in ((4, 1), (9.5, 12.5))],
         *POLE, *steady(1, bolt), pivots=[(8, 8), (6.75, 8)], solid=(CELL, *POLE, *[('Q', 1, 0, rail(loop, True)) for loop in bolt]))
     # This mark stands inside, and the case is a unit higher for it. In a gap of the wall its dot was one more dash of that.
-    add('battery-alert', 'strip', ('B', 0, 10, [(1, 3), (12.5, 3), (12.5, 13), (1, 13)]), *POLE,
-        ('I', 1, 1.75, [(6.75, 5.875), (6.75, 7.625)]*2+[(6.75, 6.375), (6.75, 7.375)]), ('O', 1, 0, [(6.75, 10), (.75, 0), (6.75, 9.75), (.875, 0)]),
-        pivots=[(8, 8), (6.75, 8)])
+    add('battery-alert', 'strip', ('B', 0, 10, [(1, 3), (12.5, 3), (12.5, 13), (1, 13)]), *POLE, *low_bang(6.75, 8), pivots=[(8, 8), (6.75, 8)])
 
 
 def rotation(add, name, opened=False):

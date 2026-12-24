@@ -11,11 +11,11 @@ import json
 import icon_catalog
 from gen_desktop_icons import read_map
 from icon_corners import corners
-from icon_draw import FIT
+from icon_draw import FIT, held_end, interior_run
 from icon_geom import clockwise_shell, line
 from icon_place import held, placed, standing
 import icon_tones
-from icon_quality import brought, carries, carved, lines_alone, loose, owned
+from icon_quality import brought, carries, carved, lines_alone, loose, owned, segment
 
 from icon_shards import (
     shard_a_nav_edit,
@@ -356,47 +356,6 @@ def written(kind, pts):
     """How many points of a run the record holds."""
     return len(pts)-2*sum(straights(KINDS[kind][0],pts))
 
-def segment(p, a, b):
-    """Distance from a point to a segment."""
-    (x,y),(u,v) = a,b
-    l = (u-x)**2+(v-y)**2
-    t = max(0,min(1,((p[0]-x)*(u-x)+(p[1]-y)*(v-y))/l)) if l else 0
-    return dist(p,(x+t*(u-x),y+t*(v-y)))
-
-
-def interior_run(run, parts):
-    """A free mark inside a closed frame can retreat as the stroke grows.
-
-    A divider connected to a wall, a silhouette or a cut keeps its anchors.
-    Determine containment on the master, independently of part filters.
-    """
-    kind, _, _, points = run
-    if kind not in "GQSUKHDPLT":
-        return False
-    if kind in "KHD":
-        (x,y),(r,_) = points[:2]
-        points = [(x-r,y-r),(x+r,y+r)]
-    for shell, _, _, outer in parts:
-        # A nominal round cap can touch a 1.5-unit wall up to 2.25
-        # units from its outside. Keep those intentional joins attached.
-        edge = 2.25 if kind in "GQSULT" else 1.5
-        if shell in "CH":
-            (x,y),(r,_) = outer[:2]
-            outer = [(x-r,y-r),(x+r,y+r)]
-            if any(dist((x,y),p) > r-edge for p in points):
-                continue
-        elif shell not in "BV":
-            continue
-        elif shell == "B" and any(segment(p,a,b) < edge for p in points
-                                  for a,b in zip(outer,outer[1:]+outer[:1])):
-            continue
-        xs,ys = zip(*outer)
-        if all(min(xs)+edge < x < max(xs)-edge and
-               min(ys)+edge < y < max(ys)-edge for x,y in points):
-            return True
-    return False
-
-
 def dotted_frame(parts):
     """Disjoint clockwise frames followed by dots and straight dividers."""
     frames = []
@@ -492,14 +451,6 @@ def record(name, g, tones, bed=(), off=None):
         if primitive=='Cubic':
             blob+=one(len(bent))+''.join(one(v) for corner in bent for v in corner)
     return blob
-
-
-def held_end(run, siblings):
-    """Of a free mark that begins or ends where another does, as one hand of a clock: which end that is, 0 or -1. It stays
-    there as the mark draws in, or the two part under a bold pen. None: neither does, or both."""
-    marks = [r for r in siblings if r is not run and r[0] in "GQSULT" and interior_run(r,siblings)]
-    shared = [end for end in (0,-1) if any(min(dist(run[3][end],r[3][k]) for k in (0,-1)) < .02 for r in marks)]
-    return shared[0] if len(shared) == 1 and dist(run[3][0],run[3][-1]) > .02 else None
 
 
 def compile_library():

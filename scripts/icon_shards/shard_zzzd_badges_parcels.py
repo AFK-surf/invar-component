@@ -8,12 +8,10 @@ from icon_shards.shard_zr_shopping_parcels import shop
 
 
 def badges(add):
-    # The hook of `shield-question`, for a smaller one has a pinhole under the bold pen, and its dot a fifth of a unit nearer: so there are three
-    # quarters of a unit over it, under the dot and between the two.
-    ask = query(8, 6.45, 1.75)[0], *dot(8, 11)
+    # The hook of the question is that of a shield over a smaller dot: with a smaller hook it was a smudge at 12 px, and with the dot of 2 it stood on the wall.
     # The percent sign is the high one of `receipt-percent`. That of `percent-circle` comes too near to the clefts.
     for name, mark in (('plus', plus(8, 8)), ('minus', minus(8, 8)), ('x', cross(8, 8)), ('alert', bang(5, 8, 10.75, 1)),
-                       ('question', ask), ('percent', low_percent(8, 8, (2, 2.25), (1.25, 2.25)))):
+                       ('question', [query(8, 6.75, 1.75)[0], *dot(8, 11, .75)]), ('percent', low_percent(8, 8, (2, 2.25), (1.25, 2.25)))):
         SEAL.holds(add, 'badge-'+name, *mark, seated=False, soft=True)
 
 

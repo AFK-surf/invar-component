@@ -68,9 +68,10 @@ fn invar_solid(id : Int) -> Bool {
 }
 
 ///| How far an icon moves from the middle of its square to stand in its optical middle, in units of the 24-unit grid.
-pub fn invar_offset(id : Int) -> (Double,Double) {
+///| Only a mass has to: a name that asks for the solid drawing, or any that is drawn `solid`.
+pub fn invar_offset(id : Int, solid~ : Bool=false) -> (Double,Double) {
   let p=invar_pos(id)
-  if p>=0 && invar_solid(id) { return (invar_word(invar_blob(),p+3).to_double()/256.0,0.0) }
+  if p>=0 && (solid || invar_solid(id)) { return (invar_word(invar_blob(),p+3).to_double()/256.0,0.0) }
   (0.0,0.0)
 
 }
@@ -265,10 +266,10 @@ fn invar_path(pts : Array[Double],closed : Bool,radius : Double,inset : Double,c
   if n<2 { return [] }
   if radius==0.0 && inset==0.0 { return pts }
   let out : Array[Double]=[]
+  // (from its first point: a straight line then goes round nothing at all, and lies on the same side at every size)
   let mut area=0.0
-  for i in 0..<n {
-    let j=(i+1)%n
-    area=area+pts[2*i]*pts[2*j+1]-pts[2*j]*pts[2*i+1]
+  for i in 1..<n-1 {
+    area=area+(pts[2*i]-pts[0])*(pts[2*i+3]-pts[1])-(pts[2*i+2]-pts[0])*(pts[2*i+1]-pts[1])
   }
   let sign=if area<0.0 { -1.0 } else { 1.0 }
   let mut top=pts[1]
@@ -305,7 +306,7 @@ fn invar_path(pts : Array[Double],closed : Bool,radius : Double,inset : Double,c
     // A free end needs no room for a second corner.
     let l=if !closed && i==1 {2.0*l}else{l}
     let h=if !closed && i==n-2 {2.0*h}else{h}
-    let r=if ratio>0.0 { invar_fit_radius(if cut>0.0 {invar_min(radius,invar_cut_most)}else{radius},0.45*invar_min(l,h)/ratio,unit)-bend*inset } else { 0.0 }
+    let r=if ratio>0.0 { invar_fit_radius(if cut>0.0 {invar_min(radius,invar_cut_most*cut)}else{radius},0.45*invar_min(l,h)/ratio,unit)-bend*inset } else { 0.0 }
     if ratio<0.001 || (r<=0.0 && (cut==0.0 || bend<0.0)) { out.push(x);out.push(y);continue }
     let trim=r*ratio
     if cut>0.0 {
@@ -350,11 +351,37 @@ fn invar_unbent(pts : Array[Double],closed : Bool) -> Array[Double] {
   out
 }
 
+///| How near two points of a line are that are one, in widths of the pen. Moved or turned they come apart by a rounding, and
+///| what is then between them would be a side that goes any way at all.
+let invar_as_one : Double = 1.0e-6
+
+///| A line with no point twice in a row.
+fn invar_apart(pts : Array[Double],closed : Bool,width : Double) -> Array[Double] {
+  let n=pts.length()/2
+  let near=width*invar_as_one
+  let same=fn(i : Int,j : Int){(pts[2*i]-pts[2*j]).abs()<=near && (pts[2*i+1]-pts[2*j+1]).abs()<=near}
+  let mut twice=closed && n>1 && same(0,n-1)
+  for i in 1..<n {if same(i,i-1) {twice=true;break}}
+  if !twice {return pts}
+  let out : Array[Double]=[]
+  for i in 0..<n {
+    if i>0 && same(i,i-1) {continue}
+    if closed && i>0 && i==n-1 && same(i,0) {continue}
+    out.push(pts[2*i]);out.push(pts[2*i+1])
+  }
+  out
+}
+
+///| One and the cosine of how far the sharpest corner turns whose miter is whole: it is four half-widths long.
+let invar_miter_least : Double = 0.125
+
 ///| Offset both sides of a polyline along the bisector. An open end goes on past its last point by `ends`, half the width
-///| unless said. A miter longer than four half-widths becomes a bevel. `blunt`: every tip sharper than sixty degrees is cut
+///| unless said. A miter longer than four half-widths is cut straight across, and the nearer to its middle the longer it would
+///| be: the tip of a corner that closes goes in as it came out, and of a line that goes straight back nothing is left. `blunt`: every tip sharper than sixty degrees is cut
 ///| straight across, where it is about as wide as any other cut, and the edge across a corner that is too short for the inner
 ///| side is left out there: the sides beside it meet.
 fn invar_expand(pts : Array[Double], closed : Bool, width : Double, split~ : Bool=false, ends~ : (Double,Double)=(width*0.5,width*0.5), blunt~ : Bool=false) -> Array[(Array[Double], Bool)] {
+  let pts=invar_apart(pts,closed,width)
   let pts=if blunt {invar_unbent(pts,closed)}else{pts}
   let n = pts.length()/2
   if n < 2 { return [] }
@@ -401,21 +428,23 @@ fn invar_expand(pts : Array[Double], closed : Bool, width : Double, split~ : Boo
       }
       let a = normals[if i == 0 && !closed { 0 } else { (i+n-1)%n }]
       let b = normals[if i == n-1 && !closed { i-1 } else { i }]
-      let d = 1.0+a.0*b.0+a.1*b.1
+      // (a line that goes straight back comes to nothing here, and by a rounding to less, which has no root)
+      let d = invar_max(0.0,1.0+a.0*b.0+a.1*b.1)
       let cap=if closed { 0.0 } else if i==0 { -ends.0 } else if i==n-1 { ends.1 } else { 0.0 }
       let put = fn(x : Double,y : Double) {
         path.push(pts[2*i]+width*side*x+cap*a.1)
         path.push(pts[2*i+1]+width*side*y-cap*a.0)
       }
       // (on the outside of the turn alone: where the next side goes away from this one)
-      if blunt && d<0.5 && side*(a.0*b.1-a.1*b.0)<0.0 {
+      if d<(if blunt {invar_cut_tip}else{invar_miter_least}) && side*(a.0*b.1-a.1*b.0)<0.0 {
         let s=(d*0.5).sqrt()
         let to=2.0*invar_max(s,1.0e-6)
         let (x,y)=((a.0+b.0)/to,(a.1+b.1)/to)
-        let w=invar_min(1.0,(2.0/to-invar_blunt)*s/(1.0-s*s).sqrt())
-        put(x*invar_blunt-y*w,y*invar_blunt+x*w)
-        put(x*invar_blunt+y*w,y*invar_blunt-x*w)
-      } else if d < 0.125 {
+        let at=if blunt {invar_blunt}else{2.0*s/invar_miter_least}
+        let w=invar_min(1.0,(2.0/to-at)*s/(1.0-s*s).sqrt())
+        put(x*at-y*w,y*at+x*w)
+        put(x*at+y*w,y*at-x*w)
+      } else if d<invar_miter_least {
         let first = if side > 0.0 { a } else { b }
         let last = if side > 0.0 { b } else { a }
         put(first.0,first.1)
@@ -469,6 +498,7 @@ fn invar_open_fill(path : Array[Double],width : Double,sharp : Bool) -> Array[Do
 ///| tangent of half the bend at both of its ends. (Where it goes straight back it loses nothing: one that turns over as it
 ///| moves has such a point for a moment, and no mass comes of it.)
 fn invar_ring_edges(ring : Array[Double],width : Double,blunt : Bool) -> Array[(Array[Double],Bool)] {
+  let ring=invar_apart(ring,true,width)
   let n=ring.length()/2
   let mut round=0.0
   let mut bends=0.0
@@ -522,7 +552,8 @@ fn invar_joined(lines : Array[(Array[Double],Bool)],near : Double) -> Array[(Arr
             let (x,y)=(p.0-q.0,p.1-q.1)
             if x*x+y*y>near*near {continue}
             let along=p.2*q.2+p.3*q.3
-            if along<least {least=along;best=(i,a,j,b)}
+            // (of lines that go on alike the first two, however a rounding has it: they are the same two at every moment of a motion)
+            if along<least-1.0e-6 {least=along;best=(i,a,j,b)}
           }
         }
       }
@@ -548,34 +579,57 @@ fn invar_joined(lines : Array[(Array[Double],Bool)],near : Double) -> Array[(Arr
   out
 }
 
-///| Marks as what is cut for them, those that meet as one line. None is left over.
-fn invar_carved(marks : Array[(Array[Double],Bool)],cuts : Array[Array[Double]],width : Double,blunt : Bool,scale : Double) -> Unit {
-  if marks.is_empty() {return}
-  for line in invar_joined(marks,invar_meet*scale) {
-    let p=line.0
-    // (hands shorter than the pen is wide would be a blot: they are cut out with a finer one)
-    let width=if line.1 {width}else{invar_min(width,invar_max(invar_longest(p)*invar_carved_wide,width*invar_carved_fine))}
-    let end=invar_square_end*width*0.5
-    let ring=if line.1 {invar_ring_edges(p,width,blunt)}else{[]}
-    if ring.length()==1 {cuts.push(ring[0].0);continue}
-    // (one that comes back to its start is cut from the middle of its first side round to there: what it runs round stays)
-    let (x,y)=((p[0]+p[2])*0.5,(p[1]+p[3])*0.5)
-    let run=if line.1 {[x,y]}else{p}
-    if line.1 {
-      for i in 2..<p.length() {run.push(p[i])}
-      for v in [p[0],p[1],x,y] {run.push(v)}
-    }
-    for edge in invar_expand(run,false,width,ends=if line.1 {(0.0,0.0)}else{(end,end)},blunt~) {cuts.push(edge.0)}
-  }
-  marks.clear()
+///| A mark to be cut out of a mass with square ends: its line, its part, and how much of the pen there is of it at the moment.
+struct InvarMark {
+  line : Array[Double]
+  part : Int
+  share : Double
 }
 
-///| The longest side of a line.
+///| Marks as what is cut for them. None is left over. Those of one part that meet are cut as one line, so their corner is a
+///| corner. Two parts are two things, as they are when one of them moves.
+fn invar_carved(marks : Array[InvarMark],cuts : Array[Array[Double]],width : Double,blunt : Bool,scale : Double) -> Unit {
+  while !marks.is_empty() {
+    let (part,share)=(marks[0].part,marks[0].share)
+    let own : Array[(Array[Double],Bool)]=[]
+    let rest : Array[InvarMark]=[]
+    for mark in marks {if mark.part==part && mark.share==share {own.push((mark.line,false))}else{rest.push(mark)}}
+    for line in invar_joined(own,invar_meet*scale) {invar_carve(line,cuts,width,share,blunt)}
+    marks.clear()
+    for mark in rest {marks.push(mark)}
+  }
+}
+
+///| One line as what is cut for it, `share` of the pen wide.
+fn invar_carve(line : (Array[Double],Bool),cuts : Array[Array[Double]],width : Double,share : Double,blunt : Bool) -> Unit {
+  let p=line.0
+  // (hands shorter than the pen is wide would be a blot: they are cut out with a finer one)
+  let width=share*(if line.1 {width}else{invar_min(width,invar_max(invar_longest(p)*invar_carved_wide,width*invar_carved_fine))})
+  let end=invar_square_end*width*0.5
+  let ring=if line.1 {invar_ring_edges(p,width,blunt)}else{[]}
+  if ring.length()==1 {cuts.push(ring[0].0);return}
+  // (one that comes back to its start is cut from the middle of its first side round to there: what it runs round stays)
+  let (x,y)=((p[0]+p[2])*0.5,(p[1]+p[3])*0.5)
+  let run=if line.1 {[x,y]}else{p}
+  if line.1 {
+    for i in 2..<p.length() {run.push(p[i])}
+    for v in [p[0],p[1],x,y] {run.push(v)}
+  }
+  for edge in invar_expand(run,false,width,ends=if line.1 {(0.0,0.0)}else{(end,end)},blunt~) {cuts.push(edge.0)}
+}
+
+///| The longest way along a line without a corner, straight or round.
 fn invar_longest(p : Array[Double]) -> Double {
   let mut best=0.0
+  let mut way=0.0
+  let mut last=(0.0,0.0,0.0)
   for i in 1..<p.length()/2 {
     let (x,y)=(p[2*i]-p[2*i-2],p[2*i+1]-p[2*i-1])
-    best=invar_max(best,(x*x+y*y).sqrt())
+    let d=(x*x+y*y).sqrt()
+    if last.0*x+last.1*y<invar_soft_bend*last.2*d {way=0.0}
+    way=way+d
+    best=invar_max(best,way)
+    last=(x,y,d)
   }
   best
 }
@@ -587,12 +641,41 @@ let invar_carved_fine : Double = 0.6
 ///| How near to each other the ends of two lines are that meet, in master units.
 let invar_meet : Double = 0.0144
 
+///| Whether the whole way along a line lies in a mass. (Two ends in two dots of one shape are not that: the line between is out.)
+fn invar_buried(p : Array[Double],plate : Array[(Array[Double],Bool)],near : Double) -> Bool {
+  for i in 0..<(p.length()/2-1) {
+    let (x,y,u,v)=(p[2*i],p[2*i+1],p[2*i+2],p[2*i+3])
+    if !invar_within(plate,(x+u)*0.5,(y+v)*0.5) || !invar_within(plate,x,y,edge=near) || !invar_within(plate,u,v,edge=near) {return false}
+  }
+  true
+}
+
+///| How far a line goes on past its last point `x,y`, on its way `u,v`, that comes from outside and ends in a mass: half a pen,
+///| or its corners stop short of a round one's edge, but no farther than that both of them stay under. In a mass that is
+///| narrower than the pen its middle is all that can.
+fn invar_under(plate : Array[(Array[Double],Bool)],x : Double,y : Double,u : Double,v : Double,half : Double,near : Double) -> Double {
+  let at=fn(more : Double,to : Double){invar_within(plate,x+u*more-v*to,y+v*more+u*to,edge=near)}
+  let holds=fn(more : Double){at(more,0.0) && at(more,half) && at(more,0.0-half)}
+  if holds(half) {return half}
+  // (one that slants in close to the edge is held neither far in nor far back, but between)
+  let mut low=if holds(0.0) {0.0}else{0.0-half}
+  if low<0.0 && !holds(low) {return if at(half,0.0) {half}else{0.0}}
+  let mut high=low+half
+  for _ in 0..<6 {
+    let more=(low+high)*0.5
+    if holds(more) {low=more}else{high=more}
+  }
+  low
+}
+
 ///| How far a line with a square end goes on past its last point `x,y`, on its way `u,v`: into the air so far that it has as
 ///| much ink as a round one, or it would look longer and its corners come nearer to what stands before it, and no
 ///| farther than the middle of a line it runs into. A corner of a square end is as far from its last point as the edge of
-///| that line is from its middle, so none comes out behind it.
+///| that line is from its middle, so none comes out behind it. Where that line ends there too the two together
+///| fill the corner: lines of two parts are not joined, for they turn apart.
 fn invar_end_reach(x : Double,y : Double,u : Double,v : Double,half : Double,lines : Array[(Array[Double],Bool)],own : (Int,Bool)) -> Double {
-  let mut best=invar_square_end*half
+  let mut most=1.0e9
+  let mut corner=invar_square_end*half
   for k,line in lines {
     let p=line.0
     let n=p.length()/2
@@ -612,10 +695,14 @@ fn invar_end_reach(x : Double,y : Double,u : Double,v : Double,half : Double,lin
       if s< -0.02 || s>1.02 {continue}
       // Where it has gone past the middle by more than a little it crosses, and is a line of its own again.
       let more=if t>=0.0 {t}else{invar_max(0.0,0.0-t-0.5*half)}
-      if more<best {best=more}
+      let last=s>0.5
+      if !line.1 && more<0.1*half && (if last {i==n-2 && s>0.98}else{i==0 && s<0.02}) {
+        // (as far as the point of the corner, or in a sharp one as far as the edge of the other)
+        corner=invar_max(0.0,t+det.abs()/((c*c+d*d).sqrt()+(u*c+v*d).abs())*half)
+      } else if more<most {most=more}
     }
   }
-  best
+  invar_min(corner,most)
 }
 
 ///| How far a square end with the ink of a round one goes, in half pens: a quarter of pi.
@@ -678,14 +765,10 @@ pub fn invar_finish(shapes : Array[paint::Shape],size : Double,look : InvarLook,
           let (u,v)=(x-p[2*j],y-p[2*j+1])
           let d=(u*u+v*v).sqrt()
           if d<=0.0 {return half}
-          // (in a mass it goes on under it, or its corners stop short of a round one's edge, but no corner of it comes out again)
+          // (what lies in the mass as a whole is a rim that stands out of it, or on its way out: its end is the one it has in the air)
           for plate in shapes {
-            if plate.fill!=0L && (plate.fill&0xFFL)>=(sh.stroke&0xFFL) && invar_within(plate.outlines,x,y) {
-              let under=fn(more : Double,to : Double){invar_within(plate.outlines,x+(u*more-v*to)/d,y+(v*more+u*to)/d)}
-              for more in [half,0.0,0.0-half] {
-                if under(more,0.0) && under(more,half) && under(more,0.0-half) {return more}
-              }
-              return if under(half,0.0) {half}else{0.0}
+            if plate.fill!=0L && (plate.fill&0xFFL)>=(sh.stroke&0xFFL) && invar_within(plate.outlines,x,y,edge=near) && !invar_buried(p,plate.outlines,near) {
+              return invar_under(plate.outlines,x,y,u/d,v/d,half,near)
             }
           }
           invar_end_reach(x,y,u/d,v/d,half,all,(first+i,last))
@@ -721,6 +804,35 @@ fn invar_leant(shapes : Array[paint::Shape],size : Double,lean : Double) -> Arra
   out
 }
 
+///| Upright outlines leant so that they stand right once the node that draws them is turned by `turn` about its middle, as
+///| `View::turn` has it: in radians, the way the hands of a clock go. What is turned leans last, as every icon does: a
+///| `chevron-right` turned a quarter is the leaning `chevron-down`, not a leaning `chevron-right` laid on its side.
+pub fn invar_leant_turned(shapes : Array[paint::Shape],size : Double,lean : Double,turn : Double) -> Array[paint::Shape] {
+  if lean==0.0 || turn==0.0 {return invar_leant(shapes,size,lean)}
+  invar_turned(invar_leant(invar_turned(shapes,size,turn),size,lean),size,0.0-turn)
+}
+
+///| `shapes` turned by `turn` (radians, the way the hands of a clock go) about the middle of their square.
+fn invar_turned(shapes : Array[paint::Shape],size : Double,turn : Double) -> Array[paint::Shape] {
+  let half=size*0.5
+  let (c,s)=(turn.cos(),turn.sin())
+  let out : Array[paint::Shape]=[]
+  for sh in shapes {
+    let lines : Array[(Array[Double],Bool)]=[]
+    for line in sh.outlines {
+      let p=line.0
+      let q : Array[Double]=[]
+      for i in 0..<(p.length()/2) {
+        let (x,y)=(p[2*i]-half,p[2*i+1]-half)
+        q.push(half+c*x-s*y);q.push(half+s*x+c*y)
+      }
+      lines.push((q,line.1))
+    }
+    out.push(paint::Shape::{ ..sh,outlines: lines })
+  }
+  out
+}
+
 ///| A fillet clips the extremum of a sloping side. Restore the chosen
 ///| keyline on the rail, before the renderer strokes it at the original width.
 fn invar_anchor(raw : Array[Double],path : Array[Double],inset : Double) -> Unit {
@@ -748,8 +860,8 @@ fn invar_anchor(raw : Array[Double],path : Array[Double],inset : Double) -> Unit
   }
 }
 
-///| Align an expanded join with the declared outer edge. Without this
-///| correction a miter can project several stroke widths past a cubic cusp.
+///| Bring the whole of a line to where it was drawn to, out or in: a miter can go several widths of the pen past a cusp, and
+///| a cut stops short of it.
 fn invar_miter_bounds(path : Array[Double],raw : Array[Double],width : Double) -> Unit {
   if path.length()<6 || raw.length()<6 {return}
   let mut area=0.0
@@ -779,6 +891,51 @@ fn invar_miter_bounds(path : Array[Double],raw : Array[Double],width : Double) -
       for i in 0..<(path.length()/2) {
         let k=2*i+axis
         path[k]=(path[k]-(a+b)*0.5)*f+(lo+hi)*0.5
+      }
+    }
+  }
+}
+
+///| Bring the corners back that a miter carries past the box of `raw`: each that stands between two straight sides by itself,
+///| so the round body a tail hangs on stays round, and what stands in the body stands in its middle. A tip between two bends
+///| would get blunt that way. That is for `invar_miter_bounds`, which comes after this.
+fn invar_corner_bounds(path : Array[Double],raw : Array[Double],width : Double) -> Unit {
+  let straight=invar_unbent(path,true)
+  path.clear()
+  for v in straight {path.push(v)}
+  if path.length()<6 || raw.length()<6 {return}
+  let mut area=0.0
+  for i in 0..<(path.length()/2) {
+    let j=if 2*i+2<path.length() {2*i+2}else{0}
+    area=area+path[2*i]*path[j+1]-path[j]*path[2*i+1]
+  }
+  let box=[raw[0],raw[1],raw[0],raw[1]]
+  for i in 1..<(raw.length()/2) {
+    for axis in 0..<2 {
+      box[axis]=invar_min(box[axis],raw[2*i+axis])
+      box[2+axis]=invar_max(box[2+axis],raw[2*i+axis])
+    }
+  }
+  let half=width*0.5
+  let n=path.length()/2
+  // (which side of the box a point is brought to: brought in, its corner turns less and is no longer as far out)
+  let held=Array::make(2*n,0)
+  for _ in 0..<4 {
+    let was=path.copy()
+    for i in 0..<n {
+      let (h,k)=(2*((i+n-1)%n),2*((i+1)%n))
+      let (a,b)=(was[2*i]-was[h],was[2*i+1]-was[h+1])
+      let (c,d)=(was[k]-was[2*i],was[k+1]-was[2*i+1])
+      let (s,t)=((a*a+b*b).sqrt(),(c*c+d*d).sqrt())
+      if s<width || t<width {continue}
+      // (the point of its miter, on the outside)
+      let on=invar_max(1.0+(a*c+b*d)/(s*t),invar_miter_least)
+      let to=(if area>0.0 {half}else{0.0-half})/on
+      for axis in 0..<2 {
+        let tip=was[2*i+axis]+(if axis==0 {b/s+d/t}else{0.0-a/s-c/t})*to
+        let k=2*i+axis
+        if held[k]==0 {held[k]=if tip<box[axis] {1}else if tip>box[2+axis] {2}else{0}}
+        if held[k]>0 {path[k]=path[k]+box[2*held[k]-2+axis]-tip}
       }
     }
   }
@@ -1067,7 +1224,7 @@ fn invar_break(path : Array[Double], closed : Bool, blade : Array[Double], gap :
 ///| holes. A later badge or strike cannot clip its own ink. An outline stays
 ///| joined to the strike on one side, so half of the object is still whole. A
 ///| solid keeps clear of it on both, or the strike would melt into the body. `more`: how much farther off a plate ends.
-fn invar_clip(strokes : Array[(Array[Double],Bool)], fills : Array[(Array[Double],Bool)], pts : Array[Double], corner : Bool, width : Double, gap : Double, sharp : Bool, scale : Double, solid~ : Bool=true, more~ : Double=0.0) -> Unit {
+fn invar_clip(rows : Array[(Int,Array[(Array[Double],Bool)])], own : Array[(Array[Double],Bool)], fills : Array[(Array[Double],Bool)], pts : Array[Double], corner : Bool, width : Double, gap : Double, sharp : Bool, scale : Double, solid~ : Bool=true, more~ : Double=0.0) -> Unit {
   if pts.length()<4 || (pts[0]==pts[2] && pts[1]==pts[3]) {return}
   let next : Array[(Array[Double],Bool)]=[]
   let half=width*0.5
@@ -1082,23 +1239,25 @@ fn invar_clip(strokes : Array[(Array[Double],Bool)], fills : Array[(Array[Double
   }
   fills.clear()
   for item in next {fills.push(item)}
-  next.clear()
-  for run in strokes {
-    if corner {
-      invar_break(run.0,run.1,pts,gap,next)
-    } else {
-      let contour=invar_cut_rail(run.0,scale,closed=run.1)
-      let d=half+invar_strike_gap(half,gap)+(if sharp {width*0.25}else{0.0})
-      for kept in invar_cut(contour,(pts[0],pts[1]),(pts[2],pts[3]),d,closed=run.1,held=if solid {d}else{invar_strike_held(width,sharp)}) {
-        let xy : Array[Double]=[]
-        for v in kept.0 {xy.push(v.0);xy.push(v.1)}
-        next.push((xy,kept.1))
+  for row in rows {
+    next.clear()
+    for run in row.1 {
+      if corner {
+        invar_break(run.0,run.1,pts,gap,next)
+      } else {
+        let contour=invar_cut_rail(run.0,scale,closed=run.1)
+        let d=half+invar_strike_gap(half,gap)+(if sharp {width*0.25}else{0.0})
+        for kept in invar_cut(contour,(pts[0],pts[1]),(pts[2],pts[3]),d,closed=run.1,held=if solid {d}else{invar_strike_held(width,sharp)}) {
+          let xy : Array[Double]=[]
+          for v in kept.0 {xy.push(v.0);xy.push(v.1)}
+          next.push((xy,kept.1))
+        }
       }
     }
+    row.1.clear()
+    for item in next {row.1.push(item)}
   }
-  strokes.clear()
-  for item in next {strokes.push(item)}
-  if !corner {strokes.push((pts,false))}
+  if !corner {own.push((pts,false))}
 }
 
 ///| How a line ends and how a corner turns: round, square, or with one straight edge across it.
@@ -1161,6 +1320,11 @@ let invar_usual_gap : Double = 1.5
 let invar_strike_edge : Double = 1.75
 ///| The least white beside a strike, in gaps.
 let invar_strike_air : Double = 0.75
+
+///| How much farther off than its lines the paler body ends under a strike: they stand up to it, and it is seen between them.
+pub fn invar_strike_short(width : Double,sharp : Bool) -> Double {
+  width*0.5*(if sharp {invar_square_short}else{1.0})
+}
 
 ///| Where a line that runs into the strike ends: on its axis, or a little before
 ///| it when the end is square and its corners would come out behind.
@@ -1277,7 +1441,7 @@ fn invar_cornered(p : Array[Double],b : String,at : Int,share : Double,edge : Bo
       let beside=invar_min(side(from-1),side(to/6))
       if beside>0.0 {room=invar_min(invar_cut_share*(2.0*far.abs()+beside),far.abs()+beside/3.0)}
     }
-    let leg=if cut>0.0 {invar_cut_leg(invar_min(r*(if share>most {share}else{most}),invar_cut_most),r+half,1.0+a*d+g*e,room,cut)/far.abs()}else{0.0}
+    let leg=if cut>0.0 {invar_cut_leg(invar_min(r*(if share>most {share}else{most}),invar_cut_most*cut),r+half,1.0+a*d+g*e,room,cut)/far.abs()}else{0.0}
     // (what is not cut is left as it is with hard corners)
     let f=if cut==0.0 && want/r>most {want/r}else if leg>most {leg}else{most}
     if leg>1.0 {
@@ -1320,7 +1484,7 @@ fn invar_cornered(p : Array[Double],b : String,at : Int,share : Double,edge : Bo
 }
 
 ///| How far along each of its sides a corner is cut that is not rounded, and `most` at most. The new edge is as long as the
-///| round's radius `r` (`invar_cut_most` at most) whatever the corner's angle (`d`: one and the cosine it turns by), so
+///| round's radius `r` whatever the corner's angle (`d`: one and the cosine it turns by), so
 ///| every cut of a drawing is the same cut. None is shorter than `least`, or it would be a nick, but where the whole thing
 ///| is that small: a round that is smaller there but plain to see when it is a round (`full`) is cut as much, and any other
 ///| corner stays (nought). A tip that comes back on itself is always cut, or it runs out into a thorn, and never deeper than
@@ -1337,7 +1501,7 @@ fn invar_cut_leg(r : Double,full : Double,d : Double,most : Double,least : Doubl
   }
   if r>=least {return invar_min(0.5*r/half,most)}
   let leg=invar_min(0.5*least/half,most)
-  if full<invar_cut_seen*least || leg<invar_cut_nick*least {0.0}else{leg}
+  if full<invar_cut_seen*least || leg<invar_cut_nick*least*(1.0-invar_as_one) {0.0}else{leg}
 }
 ///| The most a cut takes of the shorter side beside it: of a square with more than that gone at both ends an octagon is left.
 let invar_cut_share : Double = 0.2
@@ -1345,11 +1509,12 @@ let invar_cut_share : Double = 0.2
 let invar_cut_nick : Double = 0.4
 ///| The edge of a tip that has no round of its own, as a share of the shortest cut: the pen makes the rest of it.
 let invar_cut_slight : Double = 0.16
-///| How large a round is that is plain to see, as a share of the shortest cut.
-let invar_cut_seen : Double = 0.6
-///| The round that the longest cut stands for, in master units: a wider one is as plain a corner, and a longer cut of it would
+///| How large a round is that is plain to see, as a share of the shortest cut. It lies between two rungs of the grid that drawings
+///| are made on: on one of them a rounding would say which of the like corners of a wheel are cut.
+let invar_cut_seen : Double = 0.525
+///| The round that the longest cut stands for, in shortest cuts: a wider one is as plain a corner, and a longer cut of it would
 ///| be a side of its own.
-let invar_cut_most : Double = 2.25
+let invar_cut_most : Double = 1.8
 ///| The shortest cut there is, in master units.
 let invar_cut_least : Double = 1.25
 ///| One and the cosine of how far the bluntest tip turns: a corner of seventy-five degrees.
@@ -1422,7 +1587,7 @@ let invar_soft_bend : Double = 0.9
 
 ///| Solid drawings are built of plates. Where an outline has a divider that
 ///| joins the frame, the plates part along it: carry each joined end straight
-///| on past the edge. Returns false for a free mark, which stays as it is.
+///| on past the edge. Returns false for a free mark, which stays as it is. `scale`: of the grid the points are laid out in.
 fn invar_seam(path : Array[Double],plate : Array[(Array[Double],Bool)],scale : Double) -> Bool {
   let n=path.length()/2
   if n<2 {return false}
@@ -1434,7 +1599,7 @@ fn invar_seam(path : Array[Double],plate : Array[(Array[Double],Bool)],scale : D
       let m=run.0.length()/2
       for i in 0..<m {
         let j=(i+1)%m
-        if invar_seg_dist(p,(run.0[2*i],run.0[2*i+1]),(run.0[2*j],run.0[2*j+1]))<scale*invar_wall {near=true;break}
+        if invar_seg_dist(p,(run.0[2*i],run.0[2*i+1]),(run.0[2*j],run.0[2*j+1]))<scale*invar_wall*(1.0-invar_as_one) {near=true;break}
       }
     }
     if !near {continue}
@@ -1450,8 +1615,8 @@ fn invar_seam(path : Array[Double],plate : Array[(Array[Double],Bool)],scale : D
   joined
 }
 
-///| Even-odd containment in the plates painted so far.
-fn invar_within(plate : Array[(Array[Double],Bool)],x : Double,y : Double) -> Bool {
+///| Even-odd containment in the plates painted so far. What is no farther than `edge` from an edge is in it as well.
+fn invar_within(plate : Array[(Array[Double],Bool)],x : Double,y : Double,edge~ : Double=0.0) -> Bool {
   let mut inside=false
   for run in plate {
     let p=run.0
@@ -1460,6 +1625,7 @@ fn invar_within(plate : Array[(Array[Double],Bool)],x : Double,y : Double) -> Bo
       let j=(i+1)%n
       let a=p[2*i+1]
       let b=p[2*j+1]
+      if edge>0.0 && !(a>y+edge && b>y+edge) && !(a<y-edge && b<y-edge) && invar_seg_dist((x,y),(p[2*i],a),(p[2*j],b))<=edge {return true}
       if (a>y)!=(b>y) && p[2*i]+(y-a)*(p[2*j]-p[2*i])/(b-a)>x {inside= !inside}
     }
   }
@@ -1802,6 +1968,23 @@ fn invar_has_body(b : String, slot : Int) -> Bool {
 ///| How much ink the body of a toned drawing has beside its lines.
 pub let invar_pale : Double = 0.22
 
+///| How far the top of a leaning icon goes over its foot, in its height: as a slanted letter does.
+pub let invar_lean : Double = 0.14
+
+///| The lines of the part `part`, which is in hand and comes last: whatever its corners are made like, the line a drawing ends
+///| with is the last of its last shape. So a strike is told from what it strikes.
+fn invar_row(rows : Array[(Int,Array[(Array[Double],Bool)])],part : Int) -> Array[(Array[Double],Bool)] {
+  let mut own : Array[(Array[Double],Bool)]=[]
+  for i in 0..<rows.length() {
+    if rows[i].0==part {
+      own=rows.remove(i).1
+      break
+    }
+  }
+  rows.push((part,own))
+  own
+}
+
 ///| Evaluate the source rails at any scale. Sharp always selects level zero.
 ///| A solid request without a dedicated partner fills closed components. A mark that is cut out of a plate cannot be a
 ///| layer of its own. While it moves the plate is cut anew each time: `placed` says where a run of a part is now, given
@@ -1823,12 +2006,13 @@ pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, look : 
   let ratio=match level { 0=>0.0;1=>0.10;2=>0.17;_=>0.25 }
   let nick=if look.edge==Bevel {invar_cut_least*scale}else{0.0}
   let compensate=invar_grid_ratio(square,level)
-  let strokes : Array[(Array[Double],Bool)]=[]
-  // Dividers that join a frame. They are drawn as wide as they are cut.
+  // The lines. With square ends those of each part are a drawing of their own, as they are while it moves: lines of one part that
+  // meet are one line with a corner, and those of two parts are two.
+  let rows : Array[(Int,Array[(Array[Double],Bool)])]=[]
   let fills : Array[(Array[Double],Bool)]=[]
   let cuts : Array[Array[Double]]=[]
   // Marks to be cut with square ends: those that meet are cut as one line.
-  let marks : Array[(Array[Double],Bool)]=[]
+  let marks : Array[InvarMark]=[]
   // What lies in the paler ink: the bodies the outline goes round, less their holes.
   let bed : Array[(Array[Double],Bool)]=[]
   let toned=look.mass==Toned && !filled
@@ -1863,6 +2047,7 @@ pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, look : 
     i=invar_after(b,i)
     if n<2 || when==(if filled {1}else{2}) || (when==3 && !toned) || (tag%32>=16 && part<0 && placed is None) || (part>=0 && part!=component) { continue }
     if filled && role==Shell {body=true}
+    let strokes=invar_row(rows,if sharp {component}else{0})
     let hold=fn(run : Array[Double],closed : Bool){match placed {Some(f)=>f(component,run,closed);None=>([run],1.0)}}
     // (where a drawn curve says which of its bends are corners)
     let mut bends=0
@@ -1995,8 +2180,8 @@ pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, look : 
       invar_union(cuts,fills,over=sharp)
       cuts.clear()
       // (what is paler ends where the lines beside it do, half a pen before the round of their ends)
-      if !bed.is_empty() {invar_clip([],bed,pts,role==BreakAt,width,side,sharp,scale,solid=false,more=if role==BreakAt {0.0}else if sharp {half*invar_square_short}else{half})}
-      invar_clip(strokes,fills,pts,role==BreakAt,width,side,sharp,scale,solid=body)
+      if !bed.is_empty() {invar_clip([],[],bed,pts,role==BreakAt,width,side,sharp,scale,solid=false,more=if role==BreakAt {0.0}else{invar_strike_short(width,sharp)})}
+      invar_clip(rows,strokes,fills,pts,role==BreakAt,width,side,sharp,scale,solid=body)
       continue
     }
     let closed=role==Shell || role==Ring || role==Spot
@@ -2008,6 +2193,7 @@ pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, look : 
           if sharp {
             let bounds=line.copy()
             invar_anchor(bounds,line,half)
+            if nick==0.0 {invar_corner_bounds(line,bounds,width)}
             invar_miter_bounds(line,bounds,width)
           }else{invar_anchor(line,line,half)}
         }
@@ -2071,7 +2257,7 @@ pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, look : 
         continue
       }
       let mark=path.copy()
-      let joined=tag<32 && invar_seam(mark,fills,scale)
+      let joined=tag<32 && invar_seam(mark,fills,grid)
       let (pieces,share)=hold(mark,false)
       if share<=0.0 {continue}
       let half=half*share
@@ -2082,11 +2268,8 @@ pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, look : 
           for edge in invar_expand(mark,false,width*invar_seam_width,blunt=nick>0.0) {cuts.push(edge.0)}
           continue
         }
-        if sharp && share==1.0 {
-          marks.push((mark,false))
-        } else if sharp {
-          let end=invar_square_end*width*0.5
-          for edge in invar_expand(mark,false,width,ends=(end,end),blunt=nick>0.0) {cuts.push(edge.0)}
+        if sharp {
+          marks.push(InvarMark::{ line: mark,part: component,share })
         } else {
           // Flush sides, with a disc on both ends and on every hard bend: a
           // carved mark is as round as the same mark drawn with the pen. A bend
@@ -2125,9 +2308,13 @@ pub fn invar_draw(id : Int, scale : Double, ink : Int64, width : Double, look : 
   let out : Array[paint::Shape]=[]
   invar_carved(marks,cuts,width,nick>0.0,scale)
   invar_union(cuts,fills,over=sharp)
-  if frame/8%2==1 {invar_fit_axes(strokes,span*2.0,scale,width)}
+  if frame/8%2==1 {
+    let all : Array[(Array[Double],Bool)]=[]
+    for row in rows {for line in row.1 {all.push(line)}}
+    invar_fit_axes(all,span*2.0,scale,width)
+  }
   if !fills.is_empty() { out.push(paint::shape_of(fills,fill=ink,even_odd=!batch)) }
-  if !strokes.is_empty() { out.push(paint::shape_of(strokes,stroke=ink,width~)) }
+  for row in rows {if !row.1.is_empty() {out.push(paint::shape_of(row.1,stroke=ink,width~))}}
   let bed=if bed.is_empty() {[]}else{[paint::shape_of(bed,fill=(ink|0xFFL)-0xFFL+((ink&0xFFL).to_double()*invar_pale).to_int64(),even_odd=false)]}
   for sh in out {bed.push(sh)}
   if rails {bed}else{invar_finish(bed,invar_em*scale,look)}

@@ -899,6 +899,8 @@ def test_icon_ir():
     motion='pub fn icon_motion(name : String) {\n  "bell" => Script\n}'
     gesture='pub fn icon_gesture(name : String) {\n  "bell" | "ghost" => Dip\n}'
     assert list(check_icon_ir.stray_gestures(motion,gesture,["bell"]))==["icon_gesture: no icon called ghost","icon_gesture: bell already has a scene"]
+    # Of what is new the one with neither a word nor a scene is named. What was there before rests on purpose.
+    assert check_icon_ir.silent(motion,gesture,["bell","ghost","house","lamp"],["house"])==["lamp"]
     assert 'rail budget' in issues(points=check_icon_ir.MOST_POINTS*drawings+1)
     assert 'source budget' in issues(' '*(check_icon_ir.MOST_BYTES*drawings+1))
     assert 'stale drawing stream' in issues(data+' ')
@@ -1164,10 +1166,14 @@ def test_icon_ends():
     import icon_quality as quality
     from check_icon_ir import loose_hinges
 
-    drawn=lambda *parts,solid=(),pivots=((8,8),): dict(parts=list(parts),solid=list(solid),pivots=list(pivots),turned=[])
+    drawn=lambda *parts,solid=(),pivots=((8,8),): dict(parts=list(parts),solid=list(solid),pivots=list(pivots),body=None,turned=[])
     # Two things that do not touch are three quarters apart, whatever draws them.
     slit=lambda y: quality.stand(drawn(ic.pen((2,4),(14,4)),ic.pen((2,y),(14,y))))
     assert slit(6) and not slit(6.25) and not slit(5)
+    # A mark in a frame too, whose line takes a pen and a half of the way to it; a drawing with a stem and a dot is not passed over.
+    frame=ic.shell(0,ic.box(1,1,15,15))
+    for mark in (lambda y: [ic.pen((6,y),(10,y),part=1)], lambda y: [("I",1,1.75,[(8,7),(8,y)]*3),("O",1,0,[(8,4),(.75,0)]*2)]):
+        assert quality.stand(drawn(*frame,*mark(12.25))) and not quality.stand(drawn(*frame,*mark(12)))
     # Ink ends in a circle, and a sharp corner takes a larger one by itself.
     wedge=lambda r: quality.tips(drawn(*ic.plates(0,ic.poly([(2,7),(14,8),(2,9)],r))))
     assert not wedge(.25) and "ends in a point" in quality.tips(drawn(("P",0,0,_closed([(2,7),(14,8),(2,9)]))))[0]
@@ -1255,6 +1261,8 @@ def _closed(points):
 def test_icon_classification():
     import check_icon_similarity as similarity
     import gen_invar_icons as gen
+    import icon_draw as draw
+    import icon_tones
 
     frame = ("B",0,0,[(1,1),(15,1),(15,15),(1,15)])
     free = ("G",1,0,[(5,8),(11,8)])
@@ -1262,6 +1270,13 @@ def test_icon_classification():
     assert gen.interior_run(free,[frame,free])
     assert not gen.interior_run(joined,[frame,joined])
     assert not gen.interior_run(free,[free])
+    # A hand stays on its axle, whichever of its ends that is. A mark that touches no other stays where its middle is.
+    up,away,back = (("L",part,0,pts) for part,pts in ((1,[(8,8),(8,5)]),(2,[(8,8),(10,9)]),(2,[(10,9),(8,8)])))
+    assert gen.held_end(up,[frame,up,away])==0 and gen.held_end(back,[frame,up,back])==-1
+    assert gen.held_end(up,[frame,up,free]) is None
+    assert draw.shrunk("L",[(8,8),(8,5)],.5,0)==[(8,8),(8,5.5)] and draw.shrunk("L",[(8,8),(8,5)],.5)==[(8,7.5),(8,5.5)]
+    # A body goes along the line of an open frame: its corners are then the frame's in every look.
+    assert ":" in next(row for row in icon_tones.KEPT.read_text().splitlines() if row.startswith("square-plus "))
     names = ["info","info-filled","diff","status-online","history","clock","status-alert","bell","bell-filled","archive","settings"]
     rows = [dict(name=n,private=".85",oss=".50",generic="False",bucket="other",
                  construction="original",passed="False") for n in names]

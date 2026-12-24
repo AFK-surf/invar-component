@@ -8,7 +8,7 @@ from icon_geom import bearing, circle_arc, circle_line_tangent, line, round_arro
 from icon_parts import bead, bend, steady
 from icon_parts import bend, curve
 from icon_parts import curve, numeral
-from math import sqrt
+from math import asin, degrees, sqrt
 
 # The foot of `chess`, as it is in the outline and in the solid. All pieces are as high as that one, so in a row they stand on one line.
 FOOT, SOLE = box(2, 12, 14, 15, .75), box(2, 12.75, 14, 15, .75)
@@ -103,14 +103,15 @@ def two_arches(wide, foot, *tail):
     return first, curve(0, circle_arc(x+r, 1.75+r, r, 180, 360), *tail)
 
 
-def five(left, foot, wide, high, r, side=0, end=148):
+def five(left, foot, wide, high, r, tail=None):
     """A 5 of the hand of `numeral`. Its bowl hangs from a level line, so the white over that line is as even as the white under it: sprung from
-    the end of the stem, the bowl made a wedge there. It ends where the lower bowl of a 3 does. A small one ends sooner, or its mouth closes, and
-    has a straight `side`, as a 0 has. The flag is a little shorter than the bowl. Line and bowl are one run, so no end shows where they meet."""
-    x, y = left+wide-r, foot-r
-    shelf = y-side-r
-    bowl = circle_arc(x, y-side, r, -90, 0), *([line((x+r, y-side), (x+r, y))] if side else []), circle_arc(x, y, r, 0, end)
-    return [('S', 0, 0, [(left+.9*wide, foot-high), (left, foot-high), (left, shelf)]), curve(0, line((left, shelf), (x, shelf)), *bowl)]
+    the end of the stem, the bowl made a wedge there. It ends right under its stem, so it stands on both feet: curled up short of there it was a
+    snail that leans to the right. A small bowl gets as far on a wider circle, `tail`, and its mouth stays open. The flag is a little shorter
+    than the bowl. Line and bowl are one run, so no end shows where they meet."""
+    x, y, tail = left+wide-r, foot-r, tail or r
+    end = 90+degrees(asin((x-left)/tail))
+    bowl = [circle_arc(x, y, r, -90, end)] if tail == r else [circle_arc(x, y, r, -90, 90), circle_arc(x, foot-tail, tail, 90, end)]
+    return [('S', 0, 0, [(left+.9*wide, foot-high), (left, foot-high), (left, y-r)]), curve(0, line((left, y-r), (x, y-r)), *bowl)]
 
 
 def figures(top=2, foot=14, r=3.25):
@@ -183,10 +184,10 @@ def draw_figures(add):
     # its hinge keeps it there: a sign without one is brought to the middle of its box.
     add('digit-1', 'disc', *numeral(1, 9.25-5.25*7/8, 13.25, 5.25, 10.5, 0), pivots=[(8, 8)], seated=False)
     # `back-10` and `forward-10` with a 5 for the 0, which ends where the 0 did. It begins a quarter further on, for its side is straight.
-    # The white under its flag is about as wide as its mouth, and both stay open in the bold setting.
+    # The white under its flag and its mouth stay open in the bold setting.
     for name, left, x in (('back-15', True, 2.75), ('forward-15', False, 3.75)):
         run, head = round_arrow(start=188, left=left)
-        add(name, 'disc', *numeral(1, x, 14.25, 3, 6, 0), *five(x+5.25, 14.25, 3.75, 6, 1.5, .25, 135), ('U', 1, 0, run), ('S', 1, 0, head),
+        add(name, 'disc', *numeral(1, x, 14.25, 3, 6, 0), *five(x+5.25, 14.25, 3.75, 6, 1.75, 3.25), ('U', 1, 0, run), ('S', 1, 0, head),
             pivots=[(8, 8), (8, 8)], seated=False)
 
 

@@ -92,6 +92,7 @@ CORE_TOKEN_FILES = {
     "spacing.pion",
     "material.pion",
     "preset.pion",
+    "icon_variant.pion",
     "face.pion",
     "optical.pion",
     "a_surface.pion",

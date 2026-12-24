@@ -575,28 +575,36 @@ def air(drawing):
 
 def stand(drawing):
     """Two things that do not touch stand three quarters apart, whatever they
-    are drawn with. A narrower slit closes at 16 pt and reads as a mistake."""
+    are drawn with. A narrower slit closes at 16 pt and reads as a mistake.
+    A mark in a frame is no other: its white is measured to the line the frame is drawn with, whose corners are round."""
+    from icon_draw import wall
     near = 2.25  # two pen halves and the slit between them
     hidden = drawing.get("hidden",())
     errors = []
     for runs in {id(r): r for r in (drawing["parts"], drawing["solid"])}.values():
         items = []
-        for op,part,_,pts in runs:
+        for op,part,side,pts in runs:
             if part in hidden:
                 continue
-            if op not in "PBVACKLGSUQE":
+            if op not in "PBVACKLGSUQEIO":
                 items = []
                 break
-            if op in "CK":
+            if op in "BV":
+                if runs is drawing["parts"]:
+                    path = wall(op,side,pts,PEN)
+                    path = path+path[:1]
+                else:  # a frame is a plate in a solid
+                    op,path = "P",dots_along(pts,8) if op == "V" else [tuple(p) for p in pts+pts[:1]]
+            elif op in "CKO":
                 r = pts[1][0]-(PEN/2 if op == "C" else 0)
                 path = [(pts[0][0]+r*math.cos(a*math.pi/16),pts[0][1]+r*math.sin(a*math.pi/16)) for a in range(33)]
             elif op == "E":
                 (cx,cy),(r,_),(start,sweep) = pts[:3]
                 path = [(cx+(r-PEN/2)*math.cos(start+sweep*a/32),cy+(r-PEN/2)*math.sin(start+sweep*a/32)) for a in range(33)]
-            elif op in "PVUQ":
+            elif op in "PUQ":
                 path = dots_along(pts,8)
             else:
-                path = [tuple(p) for p in pts]+([tuple(pts[0])] if op == "B" else [])
+                path = [tuple(p) for p in (pts[:2] if op == "I" else pts)]
             dense = [(a[0]+(b[0]-a[0])*k/n,a[1]+(b[1]-a[1])*k/n)
                      for a,b in zip(path,path[1:]) for n in [math.ceil(math.dist(a,b)/.4) or 1] for k in range(n)]+path[-1:]
             items.append((op,path,dense))
@@ -623,17 +631,17 @@ def stand(drawing):
             op,path,_ = items[i]
             if op == "Q" and math.dist(path[0],path[-1]) < .01:  # a hole of its own shape
                 return 0
-            return {"P":0,"K":0,"C":PEN/2}.get(op, PEN*within(p,path) if op in "BVA" else PEN/2)
+            return 0 if op in "PKO" else PEN*within(p,path) if op == "A" else PEN/2
         home = list(range(len(items)))
         def root(i):
             while home[i] != i:
                 i = home[i]
             return i
-        solid = [i for i,(op,*_) in enumerate(items) if op in "PK"]
+        solid = [i for i,(op,*_) in enumerate(items) if op in "PKO"]
         slits = []
         for (i,j),(d,p,q) in best.items():
             gap = d-ink(i,q)-ink(j,p)
-            held = any(b in solid and items[a][0] not in "PK" and within(items[a][1][0],items[b][1]) for a,b in ((i,j),(j,i)))
+            held = any(b in solid and items[a][0] not in "PKO" and within(items[a][1][0],items[b][1]) for a,b in ((i,j),(j,i)))
             if items[i][0] == items[j][0] == "P":  # a hole belongs to its plate
                 held = within(items[i][1][0],items[j][1]) != within(items[j][1][0],items[i][1]) and \
                     sum(within(items[i if within(items[i][1][0],items[j][1]) else j][1][0],items[k][1]) for k in solid if items[k][0] == "P" and k not in (i,j))%2 == 0
@@ -1165,3 +1173,7 @@ def faults(name, drawing):
         yield from (f"{rule.__name__}: {fault}" for fault in rule(name, seen))
     for rule in (air, stand, seam, tips, weight, pokes, clash, drowned, struck, thicker, heads):
         yield from (f"{rule.__name__}: {fault}" for fault in rule(seen))
+
+
+if __name__ == "__main__":
+    raise SystemExit("these are the rules alone: a drawing is held to them by icon_proof.py NAME, the set by check_icon_ir.py --strict")

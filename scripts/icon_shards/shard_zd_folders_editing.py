@@ -41,7 +41,8 @@ def folders(add):
 
 
 def files(add):
-    FILE.holds(add, 'file-question', *query(8, 6.375, 1.75))
+    # A whole unit from the cut corner, and about as far from the floor.
+    FILE.holds(add, 'file-question', *query(8, 6.625, 1.75))
     FILE.holds(add, 'file-star', *plates(1, star(8, 8.5, 3.75, .5)), turn=(8, 8.5))
     add('file-pulse', FILE.family, FILE.wall(), *beat(8.5, 2.75), pivots=[FILE.pivot, FILE.middle], solid=(FILE.wall(), *carved(beat(8.5))))
     before(add, 'file-settings', LEAF, small_cog(11, 10.75), disc(11, 10.75, 4), (11, 10.75))

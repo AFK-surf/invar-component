@@ -6,7 +6,7 @@
     python3 scripts/icon_proof.py --render overview-light.png --blind DIR [names]
 
 The first form draws masters from their geometry, outline and solid side by side
-and once at 16 px. `--trial` takes a file with a `draw(add)` of its own, so a new
+and the outline at 16 and at 12 px. `--trial` takes a file with a `draw(add)` of its own, so a new
 drawing can be judged before it enters a shard, beside the masters that are named. Both print what the
 gates would say, whites too small to survive (`holes`), and how far each drawing
 sits from its optical middle. `--crowded` goes through the whole set and names the
@@ -84,6 +84,9 @@ def picture(area, size):
 def judge(name, drawing):
     """What the gates and the eye would say of one drawing."""
     out = list(quality.faults(name, drawing))
+    count = 1+max(part for _, part, *_ in drawing["parts"])
+    if len(drawing["pivots"]) not in (0, count):
+        out.append(f"pivots: {len(drawing['pivots'])} for {count} parts, give one for each, or a single one that holds them all")
     area = ink(drawing)
     out += [f"holes: a white under {HOLE:g} wide at {x:.1f},{y:.1f}" for x, y in holes(area)]
     if small := crowded(area):
@@ -128,6 +131,7 @@ def sheet(art, columns=8):
             page[y+6:y+6+side, x+6+j*(side+6):x+6+j*(side+6)+side] = picture(area, side)
             if not j:
                 page[y+6:y+22, x+cell-22:x+cell-6] = picture(area, 16)
+                page[y+30:y+42, x+cell-20:x+cell-8] = picture(area, 12)
         cv.putText(page, name, (x+8, y+high-10), cv.FONT_HERSHEY_SIMPLEX, .4, 90, 1, cv.LINE_AA)
     return page
 

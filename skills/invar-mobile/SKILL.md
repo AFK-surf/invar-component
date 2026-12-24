@@ -16,7 +16,7 @@ pins wins.
 | Read | For |
 |---|---|
 | this file | the two layers, the rules, the HIG map, the screen skeleton, the gates |
-| [STYLES.md](STYLES.md) | a product's style, brand or type: the twelve choices of a look, the five-step protocol, matching a reference 1:1, conflicts, seven compiled looks |
+| [STYLES.md](STYLES.md) | a product's style, brand or type: the thirteen choices of a look, the five-step protocol, matching a reference 1:1, conflicts, seven compiled looks |
 | [CATALOG.md](CATALOG.md) | which component: all by HIG category, calls, when to use and when not |
 | [PATTERNS.md](PATTERNS.md) | whole screens as compiled recipes: shell, push, sheet, lists, menus, composer, tests |
 | [TOKENS.md](TOKENS.md) | every value: colour and looks, type, spacing, corners, sizes, material, haptics |
@@ -84,15 +84,16 @@ Everything in this skill is of one of two kinds. Tell them apart before writing 
 | The person | The look | How |
 |---|---|---|
 | said nothing about style | the library's own: `MobilePreset::default()` (white paper, the palette's blue `#0E87FF` / `#4EA1FF`, pure greys, soft solid shadows, Inter, the native springs, capsule buttons, borderless fields, the floating tab capsule) | nothing to do; do not invent a style nobody asked for |
-| named a UI style, a brand or a kind of product | theirs. **The five-step protocol in [STYLES.md](STYLES.md) is mandatory**: read the brief into the twelve choices, say it once as a `MobilePreset`, say the rest by role, run Layer A again in the look, show pictures with the adaptation note | handing back the default grey and white is a failed task |
-| gave a product to match (screenshots, an existing app, "1:1") | that product's. **"Matching a reference 1:1" in [STYLES.md](STYLES.md)**: measure the reference into the twelve choices (its own brand fill and the ink on it, its canvas tone, its tab bar, its button shape and lip, its edges, its display weight), write the literal, compare pictures side by side, say what stays the library's | the brand's colour dropped into the default look is a failed match |
+| named a UI style, a brand or a kind of product | theirs. **The five-step protocol in [STYLES.md](STYLES.md) is mandatory**: read the brief into the thirteen choices, say it once as a `MobilePreset`, say the rest by role, run Layer A again in the look, show pictures with the adaptation note | handing back the default grey and white is a failed task |
+| gave a product to match (screenshots, an existing app, "1:1") | that product's. **"Matching a reference 1:1" in [STYLES.md](STYLES.md)**: measure the reference into the thirteen choices (its own brand fill and the ink on it, its canvas tone, its tab bar, its button shape and lip, its edges, its display weight), write the literal, compare pictures side by side, say what stays the library's | the brand's colour dropped into the default look is a failed match |
 
-A look is twelve closed choices and two seed colours, no more. Six axes every look has: canvas and neutrals, brand
-accent and the commit, depth, roundness, typeface, motion feel. Six a product opts into, each the library's own
+A look is thirteen closed choices and two seed colours, no more. Six axes every look has: canvas and neutrals, brand
+accent and the commit, depth, roundness, typeface, motion feel. Seven a product opts into, each the library's own
 unless said: how the accent's solid grounds are drawn (`AccentFill::Vivid`: the brand's own colour, however light,
 its words `Lc 60` on it), the canvas tone (`CanvasTone::OledBlack`, `Tinted`, `PureWhite`), the tab bar (`TabBarStyle::Docked`,
 named tabs), the button shape (`MobileButtonShape::Rounded`), a line round cards and fields
-(`MobileEdge::Subtle` a hairline, `Crisp` 2pt), and the display weight (`DisplayWeight::Bold`, `Black`); with them a tactile key's lip
+(`MobileEdge::Subtle` a hairline, `Crisp` 2pt), the display weight (`DisplayWeight::Bold`, `Black`), and how the icons are
+drawn (`with_icon_manner`: `IconManner::Playful`, `Athletic`, `Technical`, `Soft`, `Editorial`); with them a tactile key's lip
 (`MobileFinish::Tactile3D`) and a breath of the brand's hue in the greys (`NeutralChroma::BrandTint`). There is no
 density axis and no free edge style on a phone, on purpose. Where a brief and Layer A disagree (32pt targets, a
 border in the brand's colour, an offset shadow), Layer A holds, the nearest thing inside it is done, and the
@@ -285,7 +286,7 @@ way. Everything else is in [MOTION.md](MOTION.md).
 | Outlines, small targets or square buttons painted in because the brand "needs" them | Layer A holds; do the nearest thing inside it (`with_edge(.Crisp)`, the compact tiers, `with_button_shape(.Rounded)`) and say so in the adaptation note |
 | A bright brand colour (a lime, a yellow) came back darkened on the buttons when the reference shows it as it is | `with_fill(.Vivid, on=<the brand's ink>)`: solid grounds are the seed itself; only words and glyphs in the accent are worked out to read |
 | Black or white words written onto a brand fill | `Ink::OnAccentFill` / `Theme::on_accent_fill`: the brand's own `on`, or a deep ink of its hue, `Lc 60` |
-| A reference "matched" by eye: the default look with a new accent | Measure it into the twelve choices ([STYLES.md](STYLES.md), "Matching a reference 1:1"); canvas tone, button shape, edge, tab bar and display weight are what an eye recognises first |
+| A reference "matched" by eye: the default look with a new accent | Measure it into the thirteen choices ([STYLES.md](STYLES.md), "Matching a reference 1:1"); canvas tone, button shape, edge, tab bar and display weight are what an eye recognises first |
 | A border, a lip, a gradient or a labelled tab bar built in a page to get nearer a reference | Each is one preset choice (`with_edge`, `with_finish(.Tactile3D)`, `with_tab_bar`) or one role (`SurfaceTone::Wash`), or not drawn |
 | `with_dark(ui::system_dark())` on a look that is dark by design | Provide `oled_banking()` as it is; `OledBlack` only shows in dark |
 | "Compiles" reported as done | Run the gates below |
