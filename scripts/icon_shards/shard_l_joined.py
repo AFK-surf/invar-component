@@ -82,12 +82,13 @@ def house(add):
     whole = ease(join(box(2.25, 2.5, 13.75, 9, [2.5, 2.5, 0, 0]), box(1, 6.5, 15, 13.25, 1.75)), .25)
     crease = ribbon(fillet_chain([(4.5, 7.5), (4.5, 9.5), (11.5, 9.5), (11.5, 7.5)], [0, .75, .75, 0])), bar((8, 0), (8, 9.5))
     add('sofa', 'square', ('U', 0, 0, seat), *legs, *rest, pivots=[(8, 13), (8, 8)], solid=(*plates(0, *apart(ease(cut(whole, *crease), .25))), *legs))
-    # Two flanges, and between them the thread: with lines for flanges it is a ladder.
-    ends = [(op, i, BAR, run) for op, i, _, run in plates(0, box(3, 1, 13, 3.5, .75), box(3, 12.5, 13, 15, .75))]
-    turns = [bend([(5.25, y+.6875), (10.75, y-.6875)], [0, 0]) for y in (6.25, 9.75)]
-    body = join(box(4.25, 3, 11.75, 13, 0), box(3, 1, 13, 3.5, .75), box(3, 12.5, 13, 15, .75))
-    gaps = [poly([(0, y+1.5), (16, y-2.5), (16, y-1.5), (0, y+2.5)], 0) for y in (6.25, 9.75)]
-    add('spool', 'upright', *ends, *[bend([(x, 3), (x, 13)], [0, 0]) for x in (5, 11)], *turns, solid=plates(0, *apart(ease(cut(body, *gaps), .25))))
+    # Two flanges with a stub of the axle on each, two turns of thread between them, and its loose end: without that, it is a ladder.
+    ends = [pen((3, y), (13, y)) for y in (3, 13)]
+    stubs = box(6.5, 1, 9.5, 2.75, [1.5, 1.5, .25, .25]), box(6.5, 13.25, 9.5, 15, [.25, .25, 1.5, 1.5])
+    turns = bend([(4, 5.9), (12, 7.3)], [0, 0]), pen((4, 9.1), (14, 10.85))
+    gaps = [poly([(0, y), (16, y+2.8), (16, y+3.8), (0, y+1)], 0) for y in (4.4, 8)]
+    add('spool', 'square', *ends, *plates(0, *stubs), *[bend([(x, 3), (x, 13)], [0, 0]) for x in (4, 12)], *turns,
+        solid=(*ends, *plates(0, *stubs, *apart(ease(cut(box(3.25, 3.5, 12.75, 12.5, 0), *gaps))))))
     handle, brush = leaned(0, (8, -.75), (8, 8)), lean(poly([(5.75, 7.25), (10.25, 7.25), (12.5, 14.75), (3.5, 14.75)], [1.25, 1.25, .75, .75]))
     straws = [leaned(0, (8, 12), (8, 14.25), kind='G')]
     add('broom', 'diagonal', *shell(0, brush), handle, *straws, pivots=[(11.5, 4.5)], solid=(*plates(0, ease(cut(brush, lean(bar((8, 10.75), (8, 19)))), .25)), handle))
