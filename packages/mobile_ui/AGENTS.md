@@ -52,7 +52,8 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
 
 - Colours come off the palette (`mobile_tokens/src/palette.pion`: seventeen hues, twelve OKLCH steps each for light and
   dark, one job a step; the same file as the desktop's) or a `grey`, never a hex literal (`scripts/check_color.py`); words
-  are held by APCA (`apca`, `ensure_lc`, the `lc_*` floors).
+  are held by APCA (`apca`, `ensure_lc`, the `lc_*` floors). Words anybody is to read are never in the third ink: it is a
+  mark's, a placeholder's and what is off (`lc_mark`); the quietest they take is the second (`lc_text`).
 - A solid ground that holds words is `tone_fill` / `tone_solid` (the accent's fill, a state's `S9`, the same in both looks)
   with `Lc 60` words worked out from it (`tone_on_color`, `Ink::Control` of a solid style, `solid_words`), never
   `Ink::OnAccent` on another colour; `Theme::danger` / `positive` / `warning` are a mark's and a switch's brighter colours.
