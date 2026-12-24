@@ -140,7 +140,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles) · [Selection and sliders]
 | **`Callout`**<br>`callout.pion` | `text` | `title`, `glyph`, `tone`, `variant`, `high_contrast`, `size` | A tinted note inside documentation or settings prose. | A status that needs action (`Alert`). |
 | **`Skeleton`**<br>`skeleton.pion` | (none) | `height`, `width`, `radius`, `label` | Placeholders shaped like what loads (`SkeletonText`, `SkeletonCard`, `SkeletonTable`, `SkeletonCircle`). | Work of unknown shape (`Spinner`); progress with a known share (`ProgressBar`). |
 | **`Badge`**<br>`a_badge.pion` | `kind` | `tone`, `emphasis` | A dot, a count or a short word in a tone, on an avatar or a row; `emphasis=Solid` a solid capsule, any lighter one a soft wash, over what its kind draws by itself. | A removable filter (`Chip`); a workflow state (`StatusIcon`). |
-| **`ProgressBar`**<br>`a_progress.pion` | `value` | `ink`, `label` | A known share of work, as a bar (`ProgressBar`) or a ring (`ProgressRing`). | Unknown duration (`Spinner`). |
+| **`ProgressBar`**<br>`a_progress.pion` | `value` | `ink`, `label`, `live` | A known share of work, as a bar (`ProgressBar`) or a ring (`ProgressRing`). | Unknown duration (`Spinner`). |
 | **`Spinner`**<br>`a_spinner.pion` | (none) | `size`, `ink`, `label`, `size_by`, `sizes` | Work of unknown duration, in a button or a row. | A whole page loading (`Skeleton`). |
 
 ## Navigation and tabs
