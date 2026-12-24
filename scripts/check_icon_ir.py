@@ -136,11 +136,11 @@ def gestures(gesture):
 # How many parts an act needs before it has anything to move against the rest.
 PARTS = {"Catch": 2, "Slosh": 2, "Weigh": 4, "Go": 2, "Pair": 2, "Stretch": 2, "Rotor": 2, "Globe": 4, "Snip": 2, "Knobs": 3, "Swivel": 3, "Launch": 4, "Wield": 2, "Twirl": 3,
          "Iris": 2, "Aim": 2, "Signal": 3, "Wave": 2, "Rays": 2, "Mark": 2, "Peek": 2,
-         "Keys": 3, "Shine": 2, "Rattle": 2, "Press": 3, "Trail": 2, "Roll": 2}
+         "Keys": 3, "Shine": 2, "Rattle": 2, "Press": 3, "Trail": 2, "Dangle": 2, "Roll": 2}
 # Acts of marks one after the other: only these ask whether part zero is a frame.
 STAGGERED = {"Twinkle", "Laid", "Write", "Rise", "Grow", "Sound", "Flow"}
 # What swings or tilts does it about a point that is written down. The middle of the box is nobody's hinge.
-HINGED = {"Talk", "Rock", "Slosh", "Ring", "Weigh", "Hinge", "Open", "Stretch", "Fold", "Wave", "Rays", "Peek", "Sway", "Flutter", "Trail", "Rattle", "Press", "Launch", "Wield"}
+HINGED = {"Talk", "Rock", "Slosh", "Ring", "Weigh", "Hinge", "Open", "Stretch", "Fold", "Wave", "Rays", "Peek", "Sway", "Flutter", "Trail", "Dangle", "Rattle", "Press", "Launch", "Wield"}
 
 
 def turned(word, said):

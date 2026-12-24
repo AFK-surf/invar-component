@@ -586,5 +586,6 @@ A change to a public name adds its row here, in the pull request that makes it.
 | `desktop_tokens::IconBody::{ … }` written out | it has a `lean` and a `turn` too: `icon_body_of(lean=, turn=)` |
 | `desktop_tokens::IconGesture::Press(law, far, x, y, degrees)` | `Press(Button, law, far, x, y, degrees)`: who works the last part is said first, so a pot that a hand tips (`Motor`) is one too |
 | a `match` over `desktop_tokens::IconGesture` with no arm for the rest | new are `Trail(drive, x, y, degrees, ms)`, a thing that goes and has a part that hangs loose, and `Roll(degrees)`, a ball that rolls away |
+| a `match` over `desktop_tokens::IconGesture` with no arm for the rest | new is `Dangle(degrees)`, what is worn on a head and has a weight on its soft tail |
 | `desktop_tokens::IconReed`'s `foot`, `way` and `long` | `strand.foot`, `strand.way` and `strand.long`; how it lies at rest is `IconTrack`'s `strand` |
 | a `match` over `desktop_tokens::IconGesture`, `IconDrive` or `IconEdge` with no arm for the rest | new are `Launch(face, lean)`, what flies on its fire and rolls about its own length, `Wield(drive, lean, hilt)`, what a hand rolls so, the drive `Flick`, a wrist that does it once, and `IconEdge::Past(far)`, round a body that bulges everywhere |

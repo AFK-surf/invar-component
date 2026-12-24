@@ -2,8 +2,8 @@
 from math import asin, cos, degrees, radians, sin, sqrt
 
 from icon_bodies import little_heart
-from icon_cut import bar, box, common, cut, disc, ease, grow, join, pen, plates, poly, round_, shell, trim
-from icon_geom import arrowhead, chain, circle_arc, fillet_chain, line, polar
+from icon_cut import apart, area, bar, box, common, cut, disc, ease, grow, join, pen, plates, poly, round_, shell, trim, turn
+from icon_geom import arrowhead, belt, chain, circle_arc, fillet_chain, line, polar
 from icon_parts import bead, bend, curve, lobed, ring_
 
 ALL = box(-9, -9, 25, 25, 0)
@@ -31,12 +31,18 @@ def winter(add):
     glass, foot = ease(cut(disc(8, 7.25, 6.5), box(0, 11.75, 16, 20, 0)), 1), bar((3, 14), (13, 14), 2.5)
     fir = poly([(6.75, 3.25), (9.15, 6.25), (7.55, 6.25), (9.75, 9.25), (3.75, 9.25), (5.95, 6.25), (4.35, 6.25)], [.5, .5, .25, .5, .5, .25, .5])
     add('snow-globe', 'upright', *shell(0, glass), *plates(0, foot, fir), bead(10.75, 5.25), bead(10.75, 8.25))
-    # The point leans over to the right and hangs down beside the cap, far enough off it to leave white in the crook. The fur is the mass, in the
-    # outline too.
-    fur, puff = box(1, 11.5, 13, 15, 1.75), bead(13.5, 8.25, 1.5)
-    felt = bend([(3.5, 12.5), (5.75, 1.75), (13, 1.75), (13.5, 8)], [0, 3.25, 3.75, 0]), bend([(13.5, 8), (9.5, 4.5), (10.75, 12.5)], [0, 1.5, 0])
-    cap = poly([(2.9, 10.5), (5, 1), (13.5, 1), (14.25, 5.75), (10.25, 5.75), (11.1, 10.5)], [.25, 3.75, 4.5, .5, 1, .25])
-    add('santa-hat', 'square', *plates(0, fur), puff, *felt, solid=(*plates(0, fur, cap), puff))
+    # It sits askew, as it is worn: one long bow runs from the crown down to the bobble, which hangs beside the fur and clear of it. Upright and
+    # with a short tip it was a table lamp. The fold rises from the fur and parts the hanging tip from the crown, a line in the outline and white
+    # in the solid; without it the solid was a woollen cap. The fur and the bobble are masses in the outline too. The head it is on nods
+    # inside the fur, and all goes with it; from the crown on the bow is a soft tail, and the bobble the weight on its end.
+    crown, brow, (x, y, r), nose = ((9.25, 8.75, 7), (8.75, 5.25, 3.5)), (13.75, 9.5, 0), (12, 10.5, 5.25), (8.75, 6.25)
+    fur, ball = turn(box(5, 9.25, 15.5, 12.75, 1.75), -20, (10.25, 11)), disc(2.5, 12.75, 1.75)
+    felt = ('U', 1, 0, belt((2.5, 11.5, 0), *crown, brow, closed=False)), ('U', 0, 0, belt((6.75, 11.5, 0), (x, y, r), (*nose, 0), closed=False))
+    crease = round_((6.25, 11.5, 0), (x, y, r+.5), (*nose, .5), (x, y, .5-r), (7.25, 11.5, 0))
+    body = grow(round_((2.5, 12.75, 0), *crown, brow, (10.25, 11, 0)), .75)
+    cap = ease(max(apart(cut(body, grow(fur), grow(ball), crease)), key=lambda one: abs(area(one[0]))), .5)
+    add('santa-hat', 'square', *felt, *plates(0, fur), bead(2.5, 12.75, 1.75, part=1), pivots=[(10.25, 12), (7.25, 2)],
+        solid=(*plates(0, fur), *plates(1, cap, ball)))
     # The belly is an open line that ends in the wall of the head. In one outline the two were a bag, and without arms it was a pawn. Buttons
     # are for the solid, where no wall parts the two balls.
     head, belly = disc(8, 6.25, 3), disc(8, 10.75, 4.25)

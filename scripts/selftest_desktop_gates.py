@@ -1270,6 +1270,7 @@ def test_icon_ends():
         assert bool(faults_)==bool(bad) and all(bad in fault for fault in faults_),(x,pivot,faults_)
     assert "beside the line" in said("Wield(Flick,45.0,1.5)",drawn(*body,*mark(2),pivots=[(4,12),(8,9)]))[0]
     assert not said("Wield(Flick,45.0,1.5)",drawn(*body,*mark(2),pivots=[(4,12),(9,7)]))
+    assert "needs 2 parts" in said("Dangle(9.0)",drawn(*body))[0] and not said("Dangle(9.0)",drawn(*body,*mark(2),pivots=[(8,12),(8,8)]))
     # A wheel is seen to turn by what is on it, and white is not seen on a line, nor black on a disc.
     wheel,spoke=[*body,("K",0,0,[(8,8),(3,0)])],[(6,8),(10,8)]
     for kind,bad in (("G",False),("S",True)):
