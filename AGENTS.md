@@ -71,6 +71,8 @@ This extra run stays out of routine PR checks and CI.
 - In `on_layout`, never `laid_window_now()` or `laid_place_now()` (`SIZE_LAID_AGAIN`): each lays the tree out again to
   answer, so a page of a hundred that ask is laid out a hundred times. How big a thing was just placed is `laid_size()`
   there, where it stands what `on_layout` is told or `placed_window_now()`.
+- How big a thing is laid out is told by `base_sized(v, fn(w, h) { ... })` of either library, never by the width and
+  height `on_layout` tells (`SIZE_AS_DRAWN`): those are as drawn, smaller in what is drawn smaller (a card on a wall).
 - A node takes one `drawn_off` and one `ground_drawn`, the last bound: one a component binds itself says so with
   `motion_owns(v)` (its ground alone: `placed=false`), or what moves round a card takes its place
   (`scripts/check_motion_owned.py`: `MOTION_NOT_OWNED`). A shift that only adds to where a node is drawn is `moved_by`.
