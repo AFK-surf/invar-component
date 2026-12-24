@@ -40,7 +40,9 @@ for p in ${POSES:-outer inner-side inner-upright}; do
   if [ -n "${TURNS:-}" ]; then
     # shellcheck disable=SC2086
     bash "$here/turns.sh" "$dev" "$d" "${ROUNDS:-8}" "$out/$p" $TURNS
-    KINDS=heavy WAIT=20 bash "$here/bare.sh" "$(dirname "$app")/Bare.app" "$dev" "$out/$p" "$d" "$p" "${HEAVY:-6}"
+    xcrun simctl install "$dev" "$(dirname "$app")/Bare.app"
+    # shellcheck disable=SC2086
+    D=$d TURNS=${BARE_TURNS:-20} bash "$here/burst.sh" "$dev" "$out/$p" $BARE_WAYS
     continue
   fi
   for what in showcase-0 panes-0; do
@@ -52,9 +54,6 @@ for p in ${POSES:-outer inner-side inner-upright}; do
     echo "?dots" > "$docs/tap.new"; mv "$docs/tap.new" "$docs/tap"; sleep 1.5
     shoot "$p-$what-dots"
   done
-  bash "$here/bare.sh" "$(dirname "$app")/Bare.app" "$dev" "$out/stall" "$d" "$p" "${EACH:-2}"
-  bash "$here/stall.sh" "$app" "$dev" "$out/stall" "$d" "$p" "${EACH:-2}"
-  APP=panes ROW="Morning run" TRIALS="reader finger" bash "$here/stall.sh" "$app" "$dev" "$out/stall" "$d" "$p-panes" 1
 done
 if [ -n "${HINGE:-}" ]; then exec 9>&-; wait "$hinge" || true; rm -f "$out/hinge.in"; cat "$out/hinge.txt"; fi
 ls -l "$out"

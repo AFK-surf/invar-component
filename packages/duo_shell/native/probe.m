@@ -140,9 +140,29 @@ static void commit_now(id<MTLCommandBuffer> me, SEL c) {
   }];
   ((void (*)(id, SEL))commit_was)(me, c);
 }
+// The times alone, nothing of the frame's touched: when each was presented, committed and done with, by its number.
+static _Thread_local int light_n;
+static void light_present(id<MTLCommandBuffer> me, SEL c, id<CAMetalDrawable> d) {
+  light_n = atomic_fetch_add(&handed, 1) + 1;
+  fprintf(stderr, "PRESENT %.1f #%d\n", mb_now_ms(), light_n);
+  ((void (*)(id, SEL, id))present_was)(me, c, d);
+}
+static void light_commit(id<MTLCommandBuffer> me, SEL c) {
+  int n = light_n;
+  light_n = 0;
+  if (n) [me addCompletedHandler:^(id<MTLCommandBuffer> k) { fprintf(stderr, "DONE %.1f #%d status=%ld\n", mb_now_ms(), n, (long)k.status); }];
+  ((void (*)(id, SEL))commit_was)(me, c);
+  if (n) fprintf(stderr, "COMMIT %.1f #%d\n", mb_now_ms(), n);
+}
 static void probe_metal(void) {
-  if (getenv("DUO_PLAIN_METAL")) return;
+  const char *way = getenv("DUO_METAL") ?: "times";
+  if (!strcmp(way, "none")) return;
   id<MTLCommandBuffer> b = [[MTLCreateSystemDefaultDevice() newCommandQueue] commandBuffer];
+  if (strcmp(way, "read")) {
+    present_was = method_setImplementation(class_getInstanceMethod(object_getClass(b), @selector(presentDrawable:)), (IMP)light_present);
+    commit_was = method_setImplementation(class_getInstanceMethod(object_getClass(b), @selector(commit)), (IMP)light_commit);
+    return;
+  }
   only_was = method_setImplementation(class_getInstanceMethod(CAMetalLayer.class, @selector(setFramebufferOnly:)), (IMP)only_now);
   present_was = method_setImplementation(class_getInstanceMethod(object_getClass(b), @selector(presentDrawable:)), (IMP)present_now);
   commit_was = method_setImplementation(class_getInstanceMethod(object_getClass(b), @selector(commit)), (IMP)commit_now);

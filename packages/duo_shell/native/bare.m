@@ -1,8 +1,4 @@
-// A Metal layer and nothing else of ours (a control): two seconds after it is up, 34 frames a display's frame apart, each
-// one grey, a step darker, the last one green; then none. A screen left grey is a last frame the system never showed.
-// BARE=heavy: each grey takes the GPU about LOAD ms (350) by the clock, found out before the first (the
-// GPU's own times mean nothing on a simulator), three on their way at most, the green next to none.
-// BARE=plain: the layer alone; BARE=tabs: under a tab bar of the system's, its chosen tab changed as the frames begin.
+// A Metal layer and nothing else (a control): whether the last of a few frames, the first of them slow, stands on screen.
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
@@ -13,7 +9,7 @@
   id<MTLCommandQueue> _queue;
   dispatch_queue_t _presenting;
   CADisplayLink *_link;
-  int _n;
+  int _n, _turn;
   id<MTLRenderPipelineState> _busy;
   int _turns;
   dispatch_semaphore_t _three;
@@ -24,10 +20,10 @@
   CAMetalLayer *l = (CAMetalLayer *)self.layer;
   l.device = MTLCreateSystemDefaultDevice();
   l.pixelFormat = MTLPixelFormatBGRA8Unorm;
-  l.framebufferOnly = YES;
+  l.framebufferOnly = !getenv("OPEN");
   l.contentsScale = self.traitCollection.displayScale;
   _queue = [l.device newCommandQueue];
-  if (!strcmp(getenv("BARE") ?: "", "heavy")) {
+  {
     NSError *bad = nil;
     id<MTLLibrary> lib = [l.device newLibraryWithSource:@"#include <metal_stdlib>\nusing namespace metal;\n"
         "vertex float4 v(uint i [[vertex_id]]) { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0, 1); }\n"
@@ -41,7 +37,7 @@
     if (!_busy) fprintf(stderr, "BARE no pipeline %s\n", bad.description.UTF8String);
     _turns = [self turnsFor:atof(getenv("LOAD") ?: "350")];
   }
-  _three = dispatch_semaphore_create(3);
+  _three = dispatch_semaphore_create(atoi(getenv("INFLIGHT") ?: "3"));
   _presenting = dispatch_queue_create("bare.present", DISPATCH_QUEUE_SERIAL);
   _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick)];
   [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
@@ -80,16 +76,19 @@
   return (int)turns;
 }
 - (void)again { _link.paused = NO; }
+// A turn: HEAVY slow frames then LIGHT quick ones, one a display's frame, all grey but the last, which is green on an even
+// turn and blue on an odd one; then none until told to go on (a file `next`). INFLIGHT: how many on their way at most.
 - (void)tick {
   @synchronized(self) {
     if (_waiting) return;
     _waiting = YES;
   }
-  int n = ++_n;
-  if (n >= 34) _link.paused = YES;
+  int n = _n++, heavy = atoi(getenv("HEAVY") ?: "2"), all = heavy + atoi(getenv("LIGHT") ?: "2"), turn = _turn;
+  if (n >= all - 1) _link.paused = YES;
   CAMetalLayer *l = (CAMetalLayer *)self.layer;
   CGFloat k = l.contentsScale;
-  l.drawableSize = CGSizeMake(self.bounds.size.width * k, self.bounds.size.height * k);
+  CGSize sz = CGSizeMake(self.bounds.size.width * k, self.bounds.size.height * k);
+  if (!CGSizeEqualToSize(l.drawableSize, sz)) l.drawableSize = sz;
   dispatch_async(_presenting, ^{
     @autoreleasepool {
       dispatch_semaphore_wait(self->_three, DISPATCH_TIME_FOREVER);
@@ -97,34 +96,48 @@
       id<CAMetalDrawable> d = [l nextDrawable];
       double t1 = CACurrentMediaTime();
       id<MTLCommandBuffer> cb = [self->_queue commandBuffer];
+      BOOL last = n == all - 1;
       if (d) {
         MTLRenderPassDescriptor *p = [MTLRenderPassDescriptor renderPassDescriptor];
         p.colorAttachments[0].texture = d.texture;
         p.colorAttachments[0].loadAction = MTLLoadActionClear;
         p.colorAttachments[0].storeAction = MTLStoreActionStore;
-        double g = 0.95 - 0.02 * n;
-        p.colorAttachments[0].clearColor = n >= 34 ? MTLClearColorMake(0, 0.8, 0, 1) : MTLClearColorMake(g, g, g, 1);
+        float g = 0.9 - 0.1 * n;
+        p.colorAttachments[0].clearColor = !last ? MTLClearColorMake(g, g, g, 1) : turn % 2 ? MTLClearColorMake(0, 0, 0.8, 1) : MTLClearColorMake(0, 0.8, 0, 1);
         id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:p];
-        if (self->_busy && n < 34) {
+        if (n < heavy) {
           int turns = self->_turns;
-          float grey = g;
           [e setRenderPipelineState:self->_busy];
           [e setFragmentBytes:&turns length:4 atIndex:0];
-          [e setFragmentBytes:&grey length:4 atIndex:1];
+          [e setFragmentBytes:&g length:4 atIndex:1];
           [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         }
         [e endEncoding];
         [cb presentDrawable:d];
       }
       [cb addCompletedHandler:^(id<MTLCommandBuffer> c) {
-        fprintf(stderr, "BARE %.1f done %d status %ld\n", CACurrentMediaTime() * 1000, n, (long)c.status);
+        fprintf(stderr, "TURN %d done %d at %.1f status %ld\n", turn, n, CACurrentMediaTime() * 1000, (long)c.status);
         dispatch_semaphore_signal(self->_three);
+        if (last) {
+          fprintf(stderr, "TURN %d over\n", turn);
+          dispatch_async(dispatch_get_main_queue(), ^{ [self wait]; });
+        }
       }];
       [cb commit];
-      fprintf(stderr, "BARE %.1f frame %d drawable=%d waited %.1f\n", t1 * 1000, n, d != nil, (t1 - t0) * 1000);
+      fprintf(stderr, "TURN %d frame %d at %.1f drawable=%d waited %.1f\n", turn, n, t1 * 1000, d != nil, (t1 - t0) * 1000);
       @synchronized(self) { self->_waiting = NO; }
     }
   });
+}
+- (void)wait {
+  NSString *f = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject stringByAppendingPathComponent:@"next"];
+  if ([NSFileManager.defaultManager removeItemAtPath:f error:nil]) {
+    _turn++;
+    _n = 0;
+    _link.paused = NO;
+    return;
+  }
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ [self wait]; });
 }
 @end
 
