@@ -150,15 +150,58 @@ def fitted(lines, span, pen, across=False):
     return [[(8+(x-cx)*f, y if across else 8+(y-cy)*f) for x, y in s] for s in lines]
 
 
-def shrunk(op, pts, delta):
-    """`invar_inset_symbol`: a free mark in a frame draws in as the pen grows past the usual one."""
+def interior_run(run, parts):
+    """A free mark inside a closed frame can retreat as the stroke grows.
+
+    A divider connected to a wall, a silhouette or a cut keeps its anchors.
+    Determine containment on the master, independently of part filters.
+    """
+    kind, _, _, points = run
+    if kind not in "GQSUKHDPLT":
+        return False
+    if kind in "KHD":
+        (x,y),(r,_) = points[:2]
+        points = [(x-r,y-r),(x+r,y+r)]
+    for shell, _, _, outer in parts:
+        # A nominal round cap can touch a 1.5-unit wall up to 2.25
+        # units from its outside. Keep those intentional joins attached.
+        edge = 2.25 if kind in "GQSULT" else 1.5
+        if shell in "CH":
+            (x,y),(r,_) = outer[:2]
+            outer = [(x-r,y-r),(x+r,y+r)]
+            if any(math.dist((x,y),p) > r-edge for p in points):
+                continue
+        elif shell not in "BV":
+            continue
+        elif shell == "B" and any(segment(p,a,b) < edge for p in points
+                                  for a,b in zip(outer,outer[1:]+outer[:1])):
+            continue
+        xs,ys = zip(*outer)
+        if all(min(xs)+edge < x < max(xs)-edge and
+               min(ys)+edge < y < max(ys)-edge for x,y in points):
+            return True
+    return False
+
+
+def held_end(run, siblings):
+    """Of a free mark that begins or ends where another does, as one hand of a clock: which end that is, 0 or -1. It stays
+    there as the mark draws in, or the two part under a bold pen. None: neither does, or both."""
+    marks = [r for r in siblings if r is not run and r[0] in "GQSULT" and interior_run(r,siblings)]
+    shared = [end for end in (0,-1) if any(min(math.dist(run[3][end],r[3][k]) for k in (0,-1)) < .02 for r in marks)]
+    return shared[0] if len(shared) == 1 and math.dist(run[3][0],run[3][-1]) > .02 else None
+
+
+def shrunk(op, pts, delta, held=None):
+    """`invar_inset_symbol`: a free mark in a frame draws in as the pen grows past the usual one, towards its middle or the end
+    of it that is held."""
     if delta <= 0:
         return pts
     if op in "CHDKO":
         return [pts[0], (pts[1][0]-delta, 0)] if pts[1][0] > 2*delta else pts
     xs, ys = zip(*pts)
-    cx, cy = (min(xs)+max(xs))/2, (min(ys)+max(ys))/2
-    reach = max(max(xs)-cx, max(ys)-cy)
+    (cx, cy), reach = ((min(xs)+max(xs))/2, (min(ys)+max(ys))/2), max(max(xs)-min(xs), max(ys)-min(ys))/2
+    if held is not None:
+        (cx, cy), reach = pts[held], 2*reach
     k = 1-delta/reach if reach > 2*delta else 1.
     return [(cx+(x-cx)*k, cy+(y-cy)*k) for x, y in pts]
 
@@ -212,7 +255,6 @@ def drawn(drawing, solid=False, pen=PEN):
     from shapely import LineString, Point, Polygon
     from shapely.ops import unary_union
 
-    from gen_invar_icons import interior_run
     half, replaced = pen/2, bool(drawing["solid"])
     solid = solid or bool(drawing.get("dark"))
     runs = drawing["solid"] if solid and replaced else drawing["parts"]
@@ -229,10 +271,13 @@ def drawn(drawing, solid=False, pen=PEN):
         if cuts:
             plates = plates.difference(unary_union(cuts))
             cuts.clear()
-    for op, part, side, pts in runs:
+    for run in runs:
+        op, part, side, pts = run
         if part in hidden:
             continue
-        inner = interior_run((op, part, side, pts), runs) or getattr(side, "crown", 1) == 0
+        free = interior_run(run, runs)
+        inner = free or getattr(side, "crown", 1) == 0
+        end = held_end(run, runs) if free and op not in "KHD" else None
         pts = reached(op, side, pts, pen, drawing["family"], whole)
         if op in "KD":
             r = pts[1][0]
@@ -243,7 +288,7 @@ def drawn(drawing, solid=False, pen=PEN):
         if op == "C" and not inner and not solid and pen > PEN and pts[1][0] <= 4.25:  # a small ring grows, or its hole closes
             pts = [pts[0], (pts[1][0]+(pen-PEN)/2, 0)]
         if inner and op not in "BCVHMP":  # a line draws in as it gets thicker, a mass keeps its size
-            pts = shrunk(op, pts, half-PEN/2)
+            pts = shrunk(op, pts, half-PEN/2, end)
         if op in "CH":
             r = pts[1][0]
             if solid or 2*r-2*pen < pen/2:

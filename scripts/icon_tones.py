@@ -92,8 +92,7 @@ def tones(drawing, mass):
     from shapely import LineString, Polygon
     parts = drawing["parts"]
     answer = [PLAIN]*len(parts)
-    bare = dict(drawing, parts=[r for r in parts if r[0] not in CUTS], solid=[r for r in drawing["solid"] if r[0] not in CUTS])
-    ink = drawn(bare)
+    ink = drawn(uncut(drawing))
     near = ink.buffer(.06)
     whites = [Polygon(ring) for piece in getattr(ink, "geoms", [ink]) for ring in getattr(piece, "interiors", ())]
     whites = [(w, mass.intersection(w).area/w.area) for w in whites if w.area > SPECK]
@@ -368,7 +367,7 @@ def led(way, drawing, part, ink):
     for i, (op, own, side, pts) in enumerate(drawing["parts"]):
         line = middle(op, side, pts) if op in LED and own == part and own not in (drawing.get("hidden") or ()) else []
         if len(line) > 2 and dist(line[0], line[-1]) > 1 and (best is None or LineString(line).length > LineString(best[1]).length):
-            if LineString(line).intersection(way.exterior.buffer(.3)).length > .93*LineString(line).length:
+            if LineString(line).intersection(way.exterior.buffer(PAST+.05)).length > .93*LineString(line).length:
                 best = i, line
     if best is None:
         return None
@@ -458,10 +457,11 @@ def thinned(line, seen):
 def mark(drawings):
     """What the drawings are, as they are written down, and how they are looked at: another machine's last digit is no other drawing."""
     grid = lambda v: round(v*384)
-    rows = [(name, bool(g["dark"]), g["body"] is None, list(g["hidden"]),
-             [[(kind, part, grid(side), [(grid(x), grid(y)) for x, y in pts]) for kind, part, side, pts in g[look] or ()]
+    rows = [(name, g["family"], bool(g["dark"]), g["body"] is None, list(g["hidden"]),
+             [[(kind, part, grid(side), getattr(side, "crown", 1), [(grid(x), grid(y)) for x, y in pts]) for kind, part, side, pts in g[look] or ()]
               for look in ("parts", "solid", "body")], [(grid(x), grid(y)) for x, y in g["turned"]]) for name, g in drawings.items()]
-    return sha1(repr(rows).encode()+Path(__file__).read_bytes()).hexdigest()
+    how = b"".join(Path(__file__).with_name(f"{name}.py").read_bytes() for name in ("icon_tones", "icon_draw", "icon_geom"))
+    return sha1(repr(rows).encode()+how).hexdigest()
 
 
 def kept(drawings):

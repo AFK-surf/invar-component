@@ -1255,6 +1255,8 @@ def _closed(points):
 def test_icon_classification():
     import check_icon_similarity as similarity
     import gen_invar_icons as gen
+    import icon_draw as draw
+    import icon_tones
 
     frame = ("B",0,0,[(1,1),(15,1),(15,15),(1,15)])
     free = ("G",1,0,[(5,8),(11,8)])
@@ -1262,6 +1264,13 @@ def test_icon_classification():
     assert gen.interior_run(free,[frame,free])
     assert not gen.interior_run(joined,[frame,joined])
     assert not gen.interior_run(free,[free])
+    # A hand stays on its axle, whichever of its ends that is. A mark that touches no other stays where its middle is.
+    up,away,back = (("L",part,0,pts) for part,pts in ((1,[(8,8),(8,5)]),(2,[(8,8),(10,9)]),(2,[(10,9),(8,8)])))
+    assert gen.held_end(up,[frame,up,away])==0 and gen.held_end(back,[frame,up,back])==-1
+    assert gen.held_end(up,[frame,up,free]) is None
+    assert draw.shrunk("L",[(8,8),(8,5)],.5,0)==[(8,8),(8,5.5)] and draw.shrunk("L",[(8,8),(8,5)],.5)==[(8,7.5),(8,5.5)]
+    # A body goes along the line of an open frame: its corners are then the frame's in every look.
+    assert ":" in next(row for row in icon_tones.KEPT.read_text().splitlines() if row.startswith("square-plus "))
     names = ["info","info-filled","diff","status-online","history","clock","status-alert","bell","bell-filled","archive","settings"]
     rows = [dict(name=n,private=".85",oss=".50",generic="False",bucket="other",
                  construction="original",passed="False") for n in names]
