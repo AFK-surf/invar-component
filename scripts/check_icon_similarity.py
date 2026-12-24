@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 
 import gen_invar_icons as gen
+from icon_quality import STRAIGHT
 
 
 def constrained(name, drawing):
@@ -24,15 +25,15 @@ def constrained(name, drawing):
         if (center==(8,8) and radius==(7,7) and abs(abs(arc[1])-math.tau)<1e-6
                 and parts[1][3]==[(8,8),(3.5,0)]):
             return "14-unit circular rail around a concentric 7-unit disk"
-    if name == "clock" and ops == "CGG" and parts[0][3] == [(8,8),(7,0)]:
-        # Each hand turns about the centre, so each is a line that begins there.
+    if name == "clock" and ops == "CGGG" and parts[0][3] == [(8,8),(7,0)] and all(math.dist(p,(8,8))<.1 for p in parts[3][3]):
+        # Each hand turns about the centre, so each is a line that begins there, and the dot between them stays.
         (center, hour), (axle, minute) = parts[1][3], parts[2][3]
         dx, dy = hour[0]-8, hour[1]-8
         if (tuple(center) == tuple(axle) == (8,8) and minute[0] == 8 and dx > 0 and dy > 0
                 and math.hypot(dx,dy) < 8-minute[1] < 7
                 and abs(math.atan2(dy,dx)-math.pi/6) < math.radians(1)):
             return "14-unit dial with a longer minute hand at twelve and a shorter hour hand at four"
-    if name == "history" and ops == "USLL":
+    if name == "history" and ops == "USSS":
         # The line of the dial is a circle as far as the last joint, and from there it runs straight towards its head.
         *dial,tip = parts[0][3][::3]
         arrow,(near,hour),(axle,minute) = parts[1][3],parts[2][3],parts[3][3]
@@ -45,7 +46,7 @@ def constrained(name, drawing):
         points={(round(x-8,3),round(y-8,3)) for x,y in parts[1][3]}
         if all((-y,x) in points for x,y in points) and any(x>2 and y>2 for x,y in points):
             return "status disk convention, 14-unit disk with a symmetric cross counter"
-    if name == "diff" and ops == "LLL":
+    if name == "diff" and len(ops) == 3 and set(ops) <= set(STRAIGHT):
         stem, plus, minus = [p[3] for p in parts]
         if (len(stem) == len(plus) == len(minus) == 2 and
                 stem[0][0] == stem[1][0] == 8 and
@@ -97,13 +98,13 @@ def convention(name, row):
     return "", []
 
 
-def triage(rows):
-    drawings = gen.masters()
-    if [r["name"] for r in rows] != gen.names():
+def triage(rows, names=None):
+    """`rows`: one for each of `names`, those of the whole set where nothing is said."""
+    if [r["name"] for r in rows] != (names or gen.names()):
         raise ValueError("Missing, duplicate or out-of-order names")
     for row in rows:
         name = row["name"].removesuffix("-filled")
-        reason = constrained(name, drawings[name])
+        reason = constrained(name, gen.master(name))
         score = float(row["private"])
         values = [float(row[k]) for k in LIBRARIES if k in row]
         if values and len(values)!=len(LIBRARIES):

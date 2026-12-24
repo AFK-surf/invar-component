@@ -881,8 +881,11 @@ def test_gates_cli():
 
 def test_icon_ir():
     import check_icon_ir
-    data, engine, n = check_icon_ir.inputs()
-    assert not list(check_icon_ir.issues(data,engine,n))
+    # The set itself is held to the rules by `check_icon_ir.py`, beside this. Here a few made-up ones do.
+    engine = (check_icon_ir.SRC/"draw.pion").read_text()
+    data, n, drawings = 'fn invar_blob() -> String { "" }\n', 88, 1
+    issues = lambda source=data, engine=engine, points=n: list(check_icon_ir.issues(source,engine,points,drawings,data))
+    assert not issues()
     for arm in ('"link" | "chat"', '"chat" |\n      "link"', '_'):
         stub = f'pub fn icon_motion(name: String) {{\n  match name {{\n    {arm} => Still\n    "link" => StateMorph\n  }}\n}}'
         assert 'icon_motion: unreachable action link' in check_icon_ir.shadowed_actions(stub)
@@ -890,15 +893,59 @@ def test_icon_ir():
                         ('match id { 12 => 1 }', 'drawing dispatch'),
                         ('let x=9.46875', 'coordinate in evaluator: 9.46875'),
                         ('let p=[1.0,2.0,3.0]', 'embedded geometry')]:
-        assert error in check_icon_ir.issues(data,engine+'\n'+tail,n)
+        assert error in issues(engine=engine+'\n'+tail)
     paired='pub fn icon_gesture(name : String) {\n  match icon_outlined(name) {\n    "bell" => Dip\n    "bell-filled" => Dip\n  }\n}'
     assert list(check_icon_ir.shadowed_actions(paired))==["icon_gesture: unreachable action bell-filled"]
     motion='pub fn icon_motion(name : String) {\n  "bell" => Script\n}'
     gesture='pub fn icon_gesture(name : String) {\n  "bell" | "ghost" => Dip\n}'
     assert list(check_icon_ir.stray_gestures(motion,gesture,["bell"]))==["icon_gesture: no icon called ghost","icon_gesture: bell already has a scene"]
-    assert 'rail budget' in check_icon_ir.issues(data,engine,check_icon_ir.LIMIT_POINTS+1)
-    assert 'source budget' in check_icon_ir.issues(' '*(check_icon_ir.LIMIT_BYTES+1),engine,n)
-    assert 'stale drawing stream' in check_icon_ir.issues(data+' ',engine,n)
+    assert 'rail budget' in issues(points=check_icon_ir.MOST_POINTS*drawings+1)
+    assert 'source budget' in issues(' '*(check_icon_ir.MOST_BYTES*drawings+1))
+    assert 'stale drawing stream' in issues(data+' ')
+
+
+def test_icon_corners():
+    """What is a corner of a drawn curve and what is a round, and that the record of a drawing says it."""
+    from icon_corners import SQUARE, STEPS, corners, verdicts
+    from icon_geom import chain, circle_arc, line
+    from math import atan2, cos, degrees, radians, sin
+
+    def plate(w, h, r):
+        return chain(circle_arc(w-r,r,r,-90,0),line((w,r),(w,h-r)),circle_arc(w-r,h-r,r,0,90),line((w-r,h),(r,h)),
+                     circle_arc(r,h-r,r,90,180),line((0,h-r),(0,r)),circle_arc(r,r,r,180,270),line((r,0),(w-r,0)))
+    kinds = lambda kind, points, **more: [k for k in verdicts([(kind,0,0,points)],**more)[0][1] if k]
+    box, bar = plate(12,9,2.5), chain(line((2,0),(8,0)),circle_arc(8,1,1,-90,90),line((8,2),(2,2)),circle_arc(2,1,1,90,270))
+    assert kinds("P",box) == ["corner"]*4
+    # What lives keeps its rounds, and a cup, whose rounds all but meet, is one round and no box.
+    assert kinds("P",box,soft=True) == ["form"]*4
+    cup = chain(line((0,0),(0,5)),circle_arc(4,5,4,180,90),line((4,9),(5,9)),circle_arc(5,5,4,90,0),line((9,5),(9,0)))
+    assert kinds("U",cup) == ["form"]*2
+    # The end of a bar in a mass is cut. A ring of the same form is a nought.
+    assert kinds("P",bar) == ["end"]*2 and kinds("U",bar) == ["form"]*2
+    assert [c[2] for c in corners([("P",0,0,bar)])[0]] == [SQUARE]*2
+    # An elbow with long sides is a corner, with short ones an arm.
+    elbow = lambda long: chain(line((0,0),(long,0)),circle_arc(long,3,3,-90,0),line((long+3,3),(long+3,3+long)))
+    assert kinds("U",elbow(6)) == ["corner"] and kinds("U",elbow(2)) == ["form"]
+    # Two waves of a line are no corners.
+    wave = chain(circle_arc(2,2,2,180,360),circle_arc(6,2,2,180,0))
+    assert "corner" not in kinds("U",wave)
+    # A gear is the same all round, so that it stands as it stood when it has turned by a tooth.
+    tooth = [(cos(a),sin(a)) for a in (radians(60*i) for i in range(6))]
+    gear = chain(*[s for (c,d),(e,f) in zip(tooth,tooth[1:]+tooth[:1]) for s in (
+        circle_arc(5*c,5*d,1,degrees(atan2(d,c))-90,degrees(atan2(d,c))+90),
+        line((5*c-d,5*d+c),(5*e+f,5*f-e)))])
+    assert len(set(kinds("P",gear))) == 1 and len({c[2] for c in corners([("P",0,0,gear)])[0]}) <= 1
+    # The shoulders of a shield are corners, whatever its foot is; where one runs into a round it is of that round.
+    foot = circle_arc(8,8,4,0,180)
+    shield = chain(line((12,3.5),(12,8)),foot,line((4,8),(4,3.5)),circle_arc(5.5,3.5,1.5,180,270),line((5.5,2),(10.5,2)),
+                   circle_arc(10.5,3.5,1.5,270,360))
+    cup = chain(line((12,6.5),(12,8)),foot,line((4,8),(4,6.5)),circle_arc(5.5,6.5,1.5,180,270),line((5.5,5),(10.5,5)),
+                circle_arc(10.5,6.5,1.5,270,360))
+    assert kinds("V",shield).count("corner") == 2 and "corner" not in kinds("V",cup)
+    # A corner stops before what stands in front of it, and alike ones stop alike.
+    free, near = corners([("P",0,0,box)])[0], corners([("P",0,0,box),("P",0,0,[tuple(v+12.5 if i == 0 else v-3.5 for i,v in enumerate(p)) for p in plate(3,3,1)])])[0]
+    assert [c[:2] for c in free] == [c[:2] for c in near] and len({c[2] for c in near}) == 1
+    assert all(c[2] < STEPS for c in free) and near[0][2] > free[0][2]
 
 
 def test_icon_list():
@@ -933,14 +980,15 @@ def test_icon_list():
     assert not list(check_icon_ir.listed(now)) and not list(check_icon_ir.listed(now,gen.CATALOG))
     assert 'stale list' in ' '.join(check_icon_ir.listed(now+' '))
     assert 'lemon: give it at least 3 search words' in ' '.join(check_icon_ir.listed(now,catalog=rows))
+    for word,room in (('citrus',True),('unquestionably',False)):
+        said=' '.join(check_icon_ir.listed(now,catalog=[rows[0]._replace(words=[word]*4)]))
+        assert room != (f'{rows[0].name}: its search words take more than two lines' in said), said
     assert 'lemon-pie: a public name' in ' '.join(check_icon_ir.listed(now,icons('[Food] lemon-pie\nlemon-pie 2026-01')))
 
 
 def test_icon_craft():
     import gen_invar_icons as gen
     import icon_quality as quality
-    for name,g in gen.masters().items():
-        assert not quality.craft(name,g), name
     frame=[(1,1),(15,1),(15,15),(1,15)]
     red={
         "hard corner":[("B",0,4,frame)],
@@ -964,9 +1012,15 @@ def test_icon_cut():
     import gen_invar_icons as gen
     import icon_geom as geo
     import icon_quality as quality
-    for name,g in gen.masters().items():
-        assert not quality.cut(name,g), name
-    assert set(quality.CORNERS) <= set(gen.masters())
+    # A name on a list of exceptions is one that the rule would refuse.
+    for names,rule in ((quality.MANY,quality.craft),(quality.CORNERS,quality.cut),(quality.SOLID,quality.slab),(quality.SMALL,quality.stature)):
+        kept=names.copy()
+        names.clear()
+        try:
+            idle=[name for name in kept if not rule(name,gen.master(name))]
+        finally:
+            names.update(kept)
+        assert not idle, f"no exceptions any more: {idle}"
     square=[(1,1),(15,1),(15,15),(1,15)]
     probe=lambda op,pts: " ".join(quality.cut("probe",dict(parts=[(op,0,0,pts)])))
     assert not probe("V",geo.fillet_chain(square,2.5,True))
@@ -976,7 +1030,7 @@ def test_icon_cut():
     # Half a disc has two points where its flat side meets the round one, and no name is excused from easing them.
     from icon_cut import box, common, disc, ease, plates
     half=common(disc(7.5,8,3.75),box(7.5,0,16,16,0))
-    states=[n for n in gen.masters() if n.startswith("status-")]
+    states=[n for n in gen.MASTER_ORDER if n.startswith("status-")]
     refused=lambda shape: [n for n in states if n!="status-alert" and quality.cut(n,dict(parts=list(plates(1,shape))))]
     assert "status-busy" in refused(half) and "status-stalled" in refused(half)
     assert not refused(ease(half,.5))
@@ -1035,9 +1089,13 @@ def test_icon_plates():
     stature=lambda shape: quality.stature("probe",dict(parts=list(ic.shell(0,shape))))
     assert stature(ic.box(1,1,15,15,2)) and not stature(ic.box(1.5,1.5,14.5,14.5,2))
     assert not stature(ic.disc(8,8,7)) and stature(ic.disc(8,8,6))
+    # A mark in it does not take it out of the rule, whatever line draws the mark.
+    marked=lambda kind,r: quality.stature("probe",dict(parts=[*ic.shell(0,ic.disc(8,8,r)),(kind,0,0,[(6.5,8),(9.5,8)])]))
+    assert all(marked(kind,6) and not marked(kind,7) for kind in quality.STRAIGHT)
     # The outline of an object is not its solid.
-    slab=lambda shape: quality.slab("probe",dict(parts=list(ic.plates(0,shape))))
+    slab=lambda shape,*dots: quality.slab("probe",dict(parts=[*ic.plates(0,shape),*dots]))
     assert slab(ic.box(2,2,14,14)) and not slab(ic.box(1,5,15,10)) and not slab(ic.cut(ic.box(2,2,14,14),ic.disc(8,8,4)))
+    assert slab(ic.disc(8,8,4)) and not slab(ic.disc(8,8,4),("K",0,0,[(8,8),(1.5,0)]))  # a dot on it is a hole
     # A struck icon keeps at every pen what the usual one leaves beside the strike, and no dot is cut in two.
     struck=lambda *row: quality.struck(dict(parts=[row,ic.SLASH]))
     assert struck("K",0,0,[(8,8),(1.75,0)]) and struck("E",0,0,[(8,6),(4.5,4.5),(0,3.1416)])
@@ -1102,8 +1160,9 @@ def test_icon_ends():
     assert quality.specks("probe",drawn(*ic.plates(0,ic.disc(8,8,.5)))) and not quality.specks("probe",drawn(*ic.plates(0,ic.disc(8,8,.75))))
     # A cross of 2.5 units is a blot at 12 px, one of 3.5 has white between its arms.
     for reach, failed in ((1.25, True), (1.75, False)):
-        cross = [("L",0,0,[(12-reach,12-s*reach),(12+reach,12+s*reach)]) for s in (1,-1)]
-        assert bool(quality.badges("probe",drawn(*cross)))==failed
+        for kind in quality.STRAIGHT:
+            cross = [(kind,0,0,[(12-reach,12-s*reach),(12+reach,12+s*reach)]) for s in (1,-1)]
+            assert bool(quality.badges("probe",drawn(*cross)))==failed, kind
     # One pen. The same line is wide as ink and narrow as a cut, whatever was done to it before.
     rule,hoop=ic.bar((4,8),(12,8)),ic.ring(8,8,4)
     for line in (rule,hoop,ic.arc(8,8,3,0,90),ic.turn(rule,30),ic.mirror(rule)):
@@ -1141,12 +1200,17 @@ def test_icon_ends():
     disc=lambda x,r: ic.plates(0,ic.disc(x,8,r))
     for other,part,bad in ((disc(10,4),0,True),(disc(6,1),0,False),(disc(13,1),0,False),(ic.plates(1,ic.disc(10,8,4)),1,False)):
         assert bool(quality.clash(drawn(*disc(6,4),*other)))==bad,(other[0][3][0],part)
+    # A line of ink inside a body of the solid is not seen: it is cut out there. One that looks out is seen, and so is one in a hole.
+    box,tick=ic.plates(0,ic.box(2,2,14,14)),[(5,8),(7,10),(11,6)]
+    for kind,rows,bad in (("L",box,True),("S",box,True),("G",box,False),("L",ic.plates(0,ic.cut(ic.box(2,2,14,14),ic.disc(8,8,4.5))),False)):
+        assert bool(quality.drowned(dict(drawn(),solid=[*rows,(kind,1,0,tick)])))==bad,kind
+    assert not quality.drowned(dict(drawn(),solid=[*box,("L",1,0,[(8,8),(16,8)])]))
     # What rocks has one hinge, what moves a mark has a mark, and a mark that swells has room.
     said=lambda word,drawing: list(loose_hinges(f'pub fn icon_gesture(name) {{\n    "probe" => {word}\n}}',{"probe":drawing}))
     body,mark=ic.shell(0,ic.box(2,2,14,14)),lambda r: ic.plates(1,ic.disc(8,8,r))
-    assert said("Rock",drawn(*body,pivots=[(8,2),(8,14)])) and not said("Rock",drawn(*body,pivots=[(8,2)]))
-    assert "without a hinge" in said("Rock",drawn(*body,pivots=()))[0]
-    assert said("Slosh",drawn(*body)) and not said("Slosh",drawn(*body,*mark(2)))
+    assert said("Rock(Swung,11.0)",drawn(*body,pivots=[(8,2),(8,14)])) and not said("Rock(Swung,11.0)",drawn(*body,pivots=[(8,2)]))
+    assert "without a hinge" in said("Rock(Swung,11.0)",drawn(*body,pivots=()))[0]
+    assert said("Slosh(20.0)",drawn(*body)) and not said("Slosh(20.0)",drawn(*body,*mark(2)))
     # What turns once and stays turned looks as it did, or the last frame is another drawing.
     long=ic.shell(0,ic.box(2,4,14,12))
     assert "beside itself" in said("Twist",drawn(*long))[0] and not said("Twist",drawn(*body))
@@ -1155,7 +1219,7 @@ def test_icon_ends():
     teeth=[p for a in range(0,360,60) for p in geo.spin(((6,2.75),(6,1),(10,1),(10,2.75)),a)]
     assert "beside itself" in said("Spin(120.0)",drawn(("B",0,3,teeth)))[0] and not said("Spin(120.0)",drawn(("B",0,3,geo.reaching(teeth,3))))
     assert "its hinge" in said("Spin(180.0)",drawn(*long,pivots=[(8,8.04)]))[0]
-    assert said("Pulse",drawn(*body,*mark(3.75))) and not said("Pulse",drawn(*body,*mark(2.5)))
+    assert said("Pulse(Quick,0.15)",drawn(*body,*mark(3.75))) and not said("Pulse(Quick,0.15)",drawn(*body,*mark(2.5)))
     # A line on an object is carved out of the body, and drawn with the pen where there is none.
     kinds=[op for op,*_ in quality.carved([*body,("G",0,0,[(5,8),(11,8)]),("G",0,0,[(0,1),(0,15)])])]
     assert kinds==["V","G","L"]
@@ -1184,9 +1248,10 @@ def test_icon_classification():
     assert gen.interior_run(free,[frame,free])
     assert not gen.interior_run(joined,[frame,joined])
     assert not gen.interior_run(free,[free])
+    names = ["info","info-filled","diff","status-online","history","clock","status-alert","bell","bell-filled","archive","settings"]
     rows = [dict(name=n,private=".85",oss=".50",generic="False",bucket="other",
-                 construction="original",passed="False") for n in gen.names()]
-    checked = similarity.triage(rows)
+                 construction="original",passed="False") for n in names]
+    checked = similarity.triage(rows,names)
     for row in checked:
         assert row["raw_generic"]=="False" and row["raw_bucket"]=="other"
         assert row["raw_construction"]=="original" and row["raw_passed"]=="False"
@@ -1202,7 +1267,7 @@ def test_icon_classification():
     assert not similarity.constrained("info",dict(parts=[frame,free]))
     assert not similarity.constrained("diff",dict(parts=[free]*3))
     try:
-        similarity.triage(rows[:-1])
+        similarity.triage(rows[:-1],names)
         raise AssertionError("incomplete raster audit accepted")
     except ValueError:
         pass
@@ -1210,7 +1275,6 @@ def test_icon_classification():
 
 def test_circle_construction():
     import math
-    from unittest.mock import patch
     import gen_invar_icons as gen
     import icon_geom as geom
     import icon_quality as quality
@@ -1236,13 +1300,10 @@ def test_circle_construction():
     check(geom.concentric_clip(8,8,2.5,3.25,outer_end=3.75))
     shell = geom.gear_from_circles(8,8,6,7.1,5.78,1.12,2.12)
     assert len(shell)==73 and geom.clockwise_shell(shell[::-1])==shell
-    drawings = gen.masters()
-    with patch.object(gen, "masters", return_value=drawings):
-        for kind in ("V", "P"):
-            drawings["settings"]["parts"] = [(kind,0,0,shell)]
-            forward = gen.compile_library()
-            drawings["settings"]["parts"] = [(kind,0,0,shell[::-1])]
-            assert gen.compile_library() == forward
+    settings = gen.master("settings")
+    for kind in ("V", "P"):
+        one, other = (gen.record("settings", {**settings, "parts": [(kind,0,0,way)]}) for way in (shell, shell[::-1]))
+        assert one == other
     for angle in (0,90,180,270):
         symmetric = geom.ellipse_arc(8,8,6,2,angle-45,angle+45)
         assert quality.cubic_kind(symmetric,True)=="ellipse"
@@ -1343,10 +1404,11 @@ def test_icon_quality():
     assert not gen.dotted_frame([upper,dot,lower])
     assert not gen.dotted_frame([upper,lower,("X",0,0,[(1,1),(15,15)]),dot])
     assert not gen.dotted_frame([frame,dot,("U",0,0,[(3,3),(4,4)])])
+    names = ["archive","archive-filled","server","checkpoint"]
     rows = [dict(name=n,private=".85",oss=".50",generic="False",bucket="other",
-                 construction="original",passed="False") for n in gen.names()]
+                 construction="original",passed="False") for n in names]
     data = {r["name"]:r for r in rows}
-    for n in ("archive","archive-filled","server","checkpoint"):
+    for n in names:
         for lib in similarity.LIBRARIES:
             data[n][lib] = ".51"
             data[n][lib+"_key"] = "outline/archive"
@@ -1355,7 +1417,7 @@ def test_icon_quality():
     data["archive-filled"]["remixicon_key"]="unrelated"
     data["server"]["private_feature"]="distinctive nonstandard detail"
     data["checkpoint"].update(private_feature="another detail",tabler=".80")
-    similarity.triage(rows)
+    similarity.triage(rows,names)
     assert data["archive"]["convention"] and not data["archive"]["review_required"]
     assert not data["archive-filled"]["convention"] and data["archive-filled"]["feature_pending"]
     assert data["server"]["review_required"] and not data["checkpoint"]["review_required"]
@@ -1366,6 +1428,7 @@ def main():
     tests = [
         ("clean baseline", test_clean_baseline),
         ("icon budget and primitives", test_icon_ir),
+        ("corners of drawn curves", test_icon_corners),
         ("icon list", test_icon_list),
         ("icon craft", test_icon_craft),
         ("icon circle cut", test_icon_cut),

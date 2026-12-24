@@ -298,7 +298,8 @@ of it and fails any perceptual centre pushed past its holder's middle (`optical-
 ## Glyphs beside words
 
 - A glyph's ink is `glyph_rest_ink` at rest and `glyph_lit_ink` lit (`glyph_lifted_ink` on the way), never the words' own
-  ink: `Glyph(ink=.Primary / .Secondary)` takes them itself. A menu's row takes `menu_glyph_ink`.
+  ink, which leaves it pale under a thin stroke: `Glyph(ink=…)` takes them itself. Where words and glyph turn together,
+  the words by `ink_lift_ink` and the glyph by `ink_lift_glyph`; in a menu `menu_ink` and `menu_glyph_ink`.
 - The gap beside a word is counted from the glyph's ink: `glyph_leads` before it, `glyph_trails` after it, `glyph_ends` for
   a glyph alone at a row's end. Not in a column whose words start on one line, and not at the end of a box the form makes
   wide. A button in a field's suffix stands as far in from its end as from its top and foot, never past the words' pad.

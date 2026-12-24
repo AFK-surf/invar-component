@@ -1,6 +1,7 @@
 """Production icon checks shared by offline image audits and dependency-free tests."""
 from itertools import combinations
 import math
+from functools import cache, lru_cache
 
 # The counts describe the drawing at rest. Separate annotation marks (e.g.
 # underline, handle, second track) never justify a break in the object itself.
@@ -144,7 +145,8 @@ def continuity(name, rails):
 
 
 # Only meridians and perspective faces may be axis-aligned ellipses.
-ELLIPSES = {"database", "globe"}
+ELLIPSES = {"database", "globe", "cylinder", "cone", "oval", "torus", "rotate-360",
+            *("database-"+mark for mark in ("plus", "check", "up", "down", "search", "lock", "zap", "sparkle"))}
 
 
 def _sub(p, q):
@@ -270,19 +272,19 @@ MARKS = 6           # separate marks a reader can still count as one object
 DOT = .75           # smallest solid dot, in the 16-unit em
 CORNER = .30        # least softness: corner reach as a part of a frame's short edge
 # Objects that are a set of equal things, or a letter form built from strokes.
-MANY = {"baseball": "stitches", "soccer": "seams", "volleyball": "seams", "loader": "spokes", "helicopter": "rotor, tail and skid", "corn": "kernels", "laurel": "leaves", "comb": "teeth", "blinds": "slats", "octopus": "arms", "bee": "wings and feelers", "crab": "limbs", "fire-hydrant": "caps", "status-waiting": "dashes", "status-stalled": "dashes",
-        "backlog": "dashes", "sun": "rays", "bug": "legs", "cpu": "pins",
-        "grip-vertical": "grip", "move": "four heads", "keyboard": "keys",
-        "workspace": "windows", "smile-plus": "face", "airdrop": "waves",
-        "target": "ticks", "doc-list-ordered": "numerals", "doc-list-ordered-rtl": "numerals", "languages": "glyphs",
-        "network": "nodes", "list": "bullets", "team": "people", "git-pull-request": "nodes",
-        "git-pr": "nodes", "branch-plus": "nodes", "library": "books", "command": "loops",
-        "qr-code": "modules", "snowflake": "branches",
-        "bike": "frame", "scale": "pans", "face-id": "face", "dice": "pips", "party": "confetti",
-        "bank": "columns", "lifebuoy": "bands", "cloud-sun": "rays", "dog": "face",
-        "donut": "sprinkles", "masked": "face", "bus": "mirrors", "taxi": "sign", "bandage": "holes", "calculator": "keys", "bricks": "bricks",
-        "grapes": "berries", "virus": "spikes", "ferris-wheel": "spokes",
-        "bounding-box": "handles", "abacus": "beads", "ladybug": "spots", "spider": "legs"}
+MANY = {
+    "keyboard-light-low": "keys and dots", "keyboard-light-high": "keys and rays", "keyboard-off": "keys and cross", "number-pad": "keys",
+    "double-decker-bus": "decks", "bus-stop": "sign", "baseball": "stitches", "soccer": "seams", "laurel": "leaves", "crab": "limbs",
+    "fire-hydrant": "caps", "status-waiting": "dashes", "status-stalled": "dashes", "backlog": "dashes", "sun": "rays", "bug": "legs",
+    "cpu": "pins", "branch-plus": "nodes", "forklift": "mast and fork", "command": "loops", "face-id": "face", "taxi": "sign", "police-car": "lamp",
+    "grapes": "berries", "kiwi": "seeds", "virus": "spikes", "ferris-wheel": "spokes", "bounding-box": "handles", "abacus": "beads", "dice-6": "pips", "colander": "holes", "ladybug": "spots",
+    "spider": "legs", "square-dashed": "dashes", "dial-pad": "keys", "apps": "tiles", "vending-machine": "goods", "brightness-low": "dots",
+    "view-in-ar": "faces and corners", "keyboard-hide": "keys", "git-pull-request-closed": "nodes", "git-pull-request-plus": "nodes",
+    "scan-barcode": "bars", "typewriter": "keys", "calendar-days": "days", "cpu-sparkle": "pins", "bug-off": "legs", "brain-circuit": "leads",
+    "neural-network": "nodes", "voice-id": "corners and bars", "select-all": "dashes", "select-half": "dashes",
+    "gradient": "dots", "film-grain": "grains", "hue": "dashes", "harmonica": "holes", "synthesizer": "keys and knobs", "molecule": "atoms and bonds", "space-rover": "wheels", "puzzle-cube": "fields",
+    **{f"border-{side}": "dots" for side in ("inner", "top", "bottom", "left", "right", "none")},
+}
 
 
 def frame_radius(points, side, ratio=.25):
@@ -317,13 +319,8 @@ def craft(name, drawing):
 # and a round leaves its neighbour on a tangent. These corners are drawn on purpose.
 RUNG = .25
 CORNERS = {
-    "home": "door sill", "save": "slot sill", "trash": "handle on its lid", "clipboard": "clip seat",
-    "status-alert": "crossing bars", "calendar": "header edge", "credit-card": "stripe",
-    "sidebar-left": "pane edge",
-    "sidebar-right": "pane edge", "chart-pie": "centre of the disc", "braces": "point",
-    "doc-quote": "point", "doc-list-ordered": "foot of the numeral", "doc-list-ordered-rtl": "foot of the numeral", "circle-user": "shoulders on the rim", "square-user": "shoulders on the rim",
-    "tent": "open door", "pill": "two halves", "backpack": "pocket on the floor", "calendar-plus": "header edge",
-    "calendar-check": "header edge", "gift": "knot of the ribbon", "calendar-minus": "header edge",
+    "home": "door sill", "trash": "handle on its lid", "medical-record": "clip seat", "status-alert": "crossing bars",
+    "calendar": "header edge", "chart-pie": "centre of the disc", "circle-user": "shoulders on the rim", "square-user": "shoulders on the rim",
 }
 
 
@@ -357,7 +354,23 @@ def box(loop):
 
 def cubic(run, t):
     a,b,c,d = (1-t)**3,3*t*(1-t)**2,3*t*t*(1-t),t**3
-    return tuple(a*p+b*q+c*r+d*s for p,q,r,s in zip(*run))
+    (px,py),(qx,qy),(rx,ry),(sx,sy) = run
+    return a*px+b*qx+c*rx+d*sx,a*py+b*qy+c*ry+d*sy
+
+
+@cache
+def _shares(n):
+    return [((1-t)**3,3*t*(1-t)**2,3*t*t*(1-t),t**3) for t in (k/n for k in range(n))]
+
+
+def dots_along(pts, n):
+    """Points on a chain of cubics, `n` for each of them, and its end."""
+    shares,out = _shares(n),[]
+    for i in range(0,len(pts)-1,3):
+        (px,py),(qx,qy),(rx,ry),(sx,sy) = pts[i:i+4]
+        out += [(a*px+b*qx+c*rx+d*sx,a*py+b*qy+c*ry+d*sy) for a,b,c,d in shares]
+    out.append(pts[-1])
+    return out
 
 
 def within(p, loop):
@@ -370,9 +383,31 @@ def within(p, loop):
 
 def segment(p, a, b):
     """Distance from a point to a segment."""
-    u,v = _sub(b,a),_sub(p,a)
-    t = max(0,min(1,_dot(u,v)/_dot(u,u))) if _dot(u,u) else 0
-    return math.dist(p,(a[0]+t*u[0],a[1]+t*u[1]))
+    return apart((p,),(a,b))
+
+
+def apart(points, line):
+    """How near any of the points comes to a line of straight pieces. The gate asks this a million times: nothing in here
+    is a call but the last root."""
+    pieces = []
+    for (ax,ay),(bx,by) in zip(line,line[1:]):
+        ux,uy = bx-ax,by-ay
+        pieces.append((ax,ay,ux,uy,ux*ux+uy*uy))
+    best = math.inf
+    for x,y in points:
+        for ax,ay,ux,uy,long in pieces:
+            vx,vy = x-ax,y-ay
+            along = ux*vx+uy*vy
+            if along > 0:
+                if along < long:
+                    along /= long
+                    vx,vy = vx-along*ux,vy-along*uy
+                else:
+                    vx,vy = vx-ux,vy-uy
+            far = vx*vx+vy*vy
+            if far < best:
+                best = far
+    return math.sqrt(best)
 
 
 REACH = 12.5, 14.75
@@ -386,6 +421,10 @@ def crossed(one, two):
                for a,b in zip(one,one[1:]) for c,d in zip(two,two[1:]))
 
 
+# A line between points, whatever the pen does to its ends: it keeps to the edge of the box (`L`), to a fine grid (`G`), or stands (`S`).
+STRAIGHT = "LGS"
+
+
 def outline(op, pts):
     """Points on the outside of one run of ink."""
     if op in "CHDKO":
@@ -394,8 +433,8 @@ def outline(op, pts):
         (cx,cy),(r,_),(start,sweep) = pts[:3]
         pts = [(cx+(r-PEN/2)*math.cos(start+sweep*a/24),cy+(r-PEN/2)*math.sin(start+sweep*a/24)) for a in range(25)]
     if op in "PVUTQF":
-        pts = [cubic(pts[i:i+4],t/6) for i in range(0,len(pts)-1,3) for t in range(6)]+[pts[-1]]
-    reach = PEN/2 if op in "LGQUTFE" else 0
+        pts = dots_along(pts,6)
+    reach = PEN/2 if op in "LSGQUTFE" else 0
     return [(x+reach*math.cos(a*math.pi/4),y+reach*math.sin(a*math.pi/4)) for x,y in pts for a in range(8 if reach else 1)]
 
 
@@ -405,7 +444,7 @@ def carved(rows):
     plates,shells = [],[]
     for op,_,_,pts in rows:
         if op == "P":
-            plates.append([cubic(pts[i:i+4],t/4) for i in range(0,len(pts)-1,3) for t in range(4)])
+            plates.append(dots_along(pts,4)[:-1])
         elif op in "VCH":
             shells.append(outline(op,pts))
         elif op == "B":
@@ -439,13 +478,19 @@ def hull(cloud):
     return abs(sum(a[0]*b[1]-b[0]*a[1] for a,b in zip(chain,chain[1:]+chain[:1])))/2
 
 
+# Solids that are signs: as large as the chevron they stand for.
+# A caret and marks of print are as large as beside a word, and the square that stops a player as heavy as the triangle that starts it.
+# What runs round for as long as something is brought up to date turns within the box, its head too.
+SMALL = {"caret-down", "caret-right", "caret-up", "caret-left", "doc-quote", "quote-open", "stop", "status-updating"}
+
+
 def stature(name, drawing):
     """An object reaches 12.5 to 14.75 units on its long side, and a full square
     frame stops at 13, since four corners weigh more than a circle as wide.
     Signs (arrows, letters, levels) take the size of the sign beside them, and
     a frame drawn with fitted rails is measured on the render instead."""
     runs = drawing["parts"]
-    if any(op not in "BVPCKLGUQ" for op,*_ in runs) or all(op in "LGK" for op,*_ in runs):
+    if name in SMALL or drawing.get("family") == "letter" or any(op not in "BVPCKUQ"+STRAIGHT for op,*_ in runs) or all(op in "K"+STRAIGHT for op,*_ in runs):
         return []
     size = lambda cloud: [max(axis)-min(axis) for axis in zip(*cloud)]
     errors = []
@@ -462,8 +507,10 @@ def stature(name, drawing):
 
 
 # Outlines that hold a large solid because the solid is what they say.
-SOLID = {"stop": "a filled key", "status-alert": "a lit lamp", "pill": "the full half", "eclipse": "the shadow", "sunglasses": "dark glass",
-         "status-online": "a lit lamp", "picture-in-picture": "the window on top"}
+SOLID = {
+    "stop": "a filled key", "status-alert": "a lit lamp", "pill": "the full half", "sunglasses": "dark glass", "status-online": "a lit lamp",
+    "contrast": "the dark half", "select-all": "all of what is chosen",
+}
 SLAB = 2.75
 
 
@@ -473,7 +520,9 @@ def slab(name, drawing):
         return []
     errors = [f"a solid disc of radius {pts[1][0]:g}, at most {SLAB:g}" for op,_,_,pts in drawing["parts"]
               if op in "KD" and pts[1][0] > SLAB]
-    loops = [outline("P",pts) for op,_,_,pts in drawing["parts"] if op == "P"]
+    # A dot on a plate is a hole in it.
+    loops = [outline("P",pts) if op == "P" else [(pts[0][0]+pts[1][0]*math.cos(a*math.pi/12),pts[0][1]+pts[1][0]*math.sin(a*math.pi/12)) for a in range(24)]
+             for op,_,_,pts in drawing["parts"] if op in "PKDO"]
     edges = [(a,b) for loop in loops for a,b in zip(loop,loop[1:]+loop[:1])]
     for loop in loops:
         xs,ys = zip(*loop)
@@ -496,7 +545,7 @@ def air(drawing):
         plates = []
         for op,part,_,pts in runs:
             if op == "P":
-                loop = [cubic(pts[i:i+4],t/4) for i in range(0,len(pts)-1,3) for t in range(4)]
+                loop = dots_along(pts,4)[:-1]
                 plates.append((part,loop,box(loop)))
         for i,(a,p,(px,py,pX,pY)) in enumerate(plates):
             for b,q,(qx,qy,qX,qY) in plates[i+1:]:
@@ -508,18 +557,17 @@ def air(drawing):
                 if any(inner):
                     errors.append(f"two plates overlap near {p[0][0]:.1f},{p[0][1]:.1f}")
                     continue
-                gap = min(min(segment(v,*e) for v in one for e in zip(two,two[1:]+two[:1]))
-                          for one,two in ((p,q),(q,p)))
+                gap = min(apart(p,q+q[:1]),apart(q,p+p[:1]))
                 if .02 < gap < AIR-.06:
                     errors.append(f"{gap:.2f} between two plates near {q[0][0]:.1f},{q[0][1]:.1f}")
         # A mark inside a frame either joins its line or keeps clear of it.
         rims = [(loop+loop[:1],loop) for op,_,_,pts in runs if op == "V"
-                for loop in [[cubic(pts[i:i+4],t/9) for i in range(0,len(pts)-1,3) for t in range(9)]]]
+                for loop in [dots_along(pts,9)[:-1]]]
         for _,p,_ in plates:
             for edge,loop in rims:
                 if not all(within(v,loop) for v in p):
                     continue
-                gap = min(segment(v,*e) for v in p for e in zip(edge,edge[1:]))-PEN
+                gap = apart(p,edge)-PEN
                 if .02 < gap < RIM-.06:
                     errors.append(f"{gap:.2f} between a mark and its frame near {p[0][0]:.1f},{p[0][1]:.1f}")
     return errors
@@ -546,7 +594,7 @@ def stand(drawing):
                 (cx,cy),(r,_),(start,sweep) = pts[:3]
                 path = [(cx+(r-PEN/2)*math.cos(start+sweep*a/32),cy+(r-PEN/2)*math.sin(start+sweep*a/32)) for a in range(33)]
             elif op in "PVUQ":
-                path = [cubic(pts[i:i+4],t/8) for i in range(0,len(pts)-1,3) for t in range(8)]+[pts[-1]]
+                path = dots_along(pts,8)
             else:
                 path = [tuple(p) for p in pts]+([tuple(pts[0])] if op == "B" else [])
             dense = [(a[0]+(b[0]-a[0])*k/n,a[1]+(b[1]-a[1])*k/n)
@@ -565,9 +613,10 @@ def stand(drawing):
                     for j,b in other.items():
                         if i == j or (du == dv == 0 and i > j):
                             continue
-                        d,p,q = min((math.dist(p,q),p,q) for p in a for q in b)
                         key = (i,j) if i < j else (j,i)
+                        d = min([math.dist(p,q) for p in a for q in b])
                         if d < best.get(key,(near,))[0]:
+                            p,q = min((p,q) for p in a for q in b if math.dist(p,q) == d)
                             best[key] = (d,p,q) if i < j else (d,q,p)
         # An edge's ink lies on its inner side, a pen's on both.
         def ink(i,p):
@@ -599,7 +648,7 @@ def stand(drawing):
 def swells(drawing, grown=1.22):
     """A mark that swells stays inside its frame: one that stood clear of the
     line does not run into it, and one that is fixed to it does not come out."""
-    frames = [[cubic(pts[i:i+4],t/8) for i in range(0,len(pts)-1,3) for t in range(8)]
+    frames = [dots_along(pts,8)[:-1]
               for op,part,_,pts in drawing["parts"] if op == "V" and part == 0]
     errors = []
     for part in sorted({r[1] for r in drawing["parts"]}-{0}):
@@ -607,7 +656,7 @@ def swells(drawing, grown=1.22):
         x,y = drawing["pivots"][part] if part < len(drawing["pivots"]) else (8,8)
         peak = [(x+grown*(a-x),y+grown*(b-y)) for a,b in ink]
         for loop in frames:
-            depth = lambda cloud: min((1 if within(p,loop) else -1)*min(segment(p,*e) for e in zip(loop,loop[1:]+loop[:1])) for p in cloud)
+            depth = lambda cloud: min((1 if within(p,loop) else -1)*apart((p,),loop+loop[:1]) for p in cloud)
             rest,out = depth(ink),depth(peak)
             if (rest >= PEN+.4 and out < PEN+.1) or (0 <= rest < PEN and out < -.1):
                 errors.append(f"part {part} swells through its frame: {rest:.2f} from its edge at rest, {out:.2f} at the peak")
@@ -616,20 +665,25 @@ def swells(drawing, grown=1.22):
 
 def trace(op, pts):
     """The line a part's edge or pen follows, as points close together."""
+    return list(_traced(op,tuple(pts)))
+
+
+@lru_cache(512)    # (every rule asks it of the same drawing, one after the other)
+def _traced(op, pts):
     if op in "CHDKO":
         path = [(pts[0][0]+pts[1][0]*math.cos(a*math.pi/12),pts[0][1]+pts[1][0]*math.sin(a*math.pi/12)) for a in range(25)]
     elif op == "E":
         (cx,cy),(r,_),(start,sweep) = pts[:3]
         path = [(cx+(r-PEN/2)*math.cos(start+sweep*a/24),cy+(r-PEN/2)*math.sin(start+sweep*a/24)) for a in range(25)]
     elif op in "PVUTQF":
-        path = [cubic(pts[i:i+4],t/6) for i in range(0,len(pts)-1,3) for t in range(6)]+[pts[-1]]
+        path = dots_along(pts,6)
     else:
         path = [tuple(p) for p in pts]+([tuple(pts[0])] if op == "B" else [])
     out = []
     for a,b in zip(path,path[1:] or path):
         n = math.ceil(math.dist(a,b)/.4) or 1
         out.extend((a[0]+(b[0]-a[0])*k/n,a[1]+(b[1]-a[1])*k/n) for k in range(n))
-    return out+[tuple(path[-1])]
+    return (*out,tuple(path[-1]))
 
 
 def nib(op, pts, pen):
@@ -726,6 +780,12 @@ def struck(drawing):
     return errors
 
 
+def lines_alone(runs):
+    """A sign that is nothing but open pen lines. As the pen changes the whole sign gets a little larger or smaller about the
+    middle, so that its round ends keep the box and no line moves against another: an arrow's head stays even on its shaft."""
+    return all(k in "LSUT" and not (k == "U" and side) for k,_,side,_ in runs)
+
+
 def brought(drawing):
     """Whether the renderer brings the lines to the reach of the frame as one: a sign of lines alone, in one part. A
     disc with a hinge turns about it, so it stays where it is drawn."""
@@ -782,7 +842,7 @@ def _wedges(rows):
                 continue  # it does not arrive between the arms: a corner of something else
             if math.dist(back[0],tip) < SHORT-.01:
                 errors.append(f"the line runs up to the tip of the head at {tip[0]:g},{tip[1]:g} and pokes out of it when its end is square: stop it {SHORT:.1f} before")
-            white = min(min(segment(end,a,b) for a,b in zip(line,line[1:])) for end in (one,two))-PEN
+            white = apart((one,two),line)-PEN
             if white < MOUTH:
                 errors.append(f"the head at {tip[0]:g},{tip[1]:g} has {white:.2f} of white at its mouth: longer arms, or no line")
     return errors
@@ -845,9 +905,9 @@ def owned(drawing):
 def carries(drawing):
     """Whether the filled icon has marks of one part on a plate of another, so that they are cuts in it and all is one piece."""
     rows = drawing["solid"] or drawing["parts"]
-    plates = [(part,trace(op,pts)) for op,part,_,pts in rows if op in "BACVMPKHD"]
+    plates = [(part,trace(op,pts)) for op,part,_,pts in rows if op in "BACVMPKHDF"]
     return any(part and any(part != other and any(_within(p,rim) for p in trace(op,pts)) for other,rim in plates)
-               for op,part,_,pts in rows if op in "GQPKDOC")
+               for op,part,_,pts in rows if op in "GQPKDOIC")
 
 
 def loose(drawing):
@@ -891,7 +951,7 @@ def seam(drawing):
         for op,_,_,pts in runs:
             if op != "P":
                 continue
-            loop = [cubic(pts[i:i+4],t/4) for i in range(0,len(pts)-1,3) for t in range(4)]
+            loop = dots_along(pts,4)[:-1]
             for i in range(0,len(pts)-1,3):
                 a,b = pts[i],pts[i+3]
                 size = math.dist(a,b)
@@ -987,7 +1047,7 @@ def badges(name, drawing):
     """A plus or a cross whose arms are too short to leave white between them is a blot at 12 px."""
     small = []
     for solid in ("parts", "solid"):
-        lines = [pts for op,_,_,pts in drawing.get(solid) or () if op in "LG" and len(pts)==2]
+        lines = [pts for op,_,_,pts in drawing.get(solid) or () if op in STRAIGHT and len(pts)==2]
         for a, b in combinations(lines, 2):
             if math.dist(*[[(p[i]+q[i])/2 for i in (0,1)] for p,q in (a,b)]) > .02:
                 continue
@@ -1006,7 +1066,7 @@ def weight(drawing):
     for index,(op,_,_,pts) in enumerate(drawing["parts"]):
         if op != "P":
             continue
-        loop = [cubic(pts[i:i+4],t/8) for i in range(0,len(pts)-1,3) for t in range(8)]
+        loop = dots_along(pts,8)[:-1]
         edges = list(zip(loop,loop[1:]+loop[:1]))
         around = [shape for shape in plates if within(loop[0],shape) or within(shape[0],loop)]
         plates.append(loop)
@@ -1017,7 +1077,7 @@ def weight(drawing):
         elif width < PEN-.1:
             x0,y0,x1,y1 = box(loop)
             grid = [(x0+i/8,y0+j/8) for i in range(int((x1-x0)*8)+2) for j in range(int((y1-y0)*8)+2)]
-            width = 2*max((min(segment(p,*e) for e in edges) for p in grid if within(p,loop)),default=0)
+            width = 2*max((apart((p,),loop+loop[:1]) for p in grid if within(p,loop)),default=0)
         if width < PEN-.1:
             thin.append(f"P{index} is a line of {width:.2f}, the pen draws {PEN:g}")
     return thin
@@ -1062,9 +1122,24 @@ def clash(drawing):
             for j,other,b in plates[k+1:]:
                 if part != other or any(max(p[n] for p in x) <= min(p[n] for p in y) for n in (0,1) for x,y in ((a,b),(b,a))):
                     continue
-                deep = [sum(within(p,y) and min(segment(p,u,v) for u,v in zip(y,y[1:]+y[:1])) > .05 for p in x)/len(x) for x,y in ((a,b),(b,a))]
+                deep = [sum(within(p,y) and apart((p,),y+y[:1]) > .05 for p in x)/len(x) for x,y in ((a,b),(b,a))]
                 if any(0 < d < 1 for d in deep):
                     out.append(f"P{i} and P{j} lie on each other in part")
+    return out
+
+
+def drowned(drawing):
+    """A line of ink that lies in a body of the solid from end to end: black on black. What is meant to be seen there is cut out of it."""
+    rows = drawing.get("solid") or drawing["parts"]
+    bodies = [(op,outline(op,pts) if op != "B" else list(pts)) for op,_,_,pts in rows if op in "PVCHB"]
+    out = []
+    for index,(op,_,_,pts) in enumerate(rows):
+        if op in "LSUTFA" and pts[0] != pts[-1]:
+            spine = pts if op in "LSA" else [cubic(pts[i:i+4],t/6) for i in range(0,len(pts)-1,3) for t in range(7)]
+            ink = [(a[0]+(b[0]-a[0])*k/8+dx,a[1]+(b[1]-a[1])*k/8+dy) for a,b in zip(spine,spine[1:]) for k in range(9)
+                   for dx,dy in ((0,0),(.65,0),(-.65,0),(0,.65),(0,-.65))]
+            if all(sum(within(p,loop) for kind,loop in bodies if kind == "P")%2 or any(within(p,loop) for kind,loop in bodies if kind != "P") for p in ink):
+                out.append(f"{op}{index} is black on black in the solid")
     return out
 
 
@@ -1077,3 +1152,16 @@ def specks(name, drawing):
             if size < PEN-.02:
                 small.append(f"{op}{index} is a dot of {size:.2f}, at least {PEN:g}")
     return small
+
+
+def faults(name, drawing):
+    """Everything a drawing is held to, one line for each fault. The gate and the proof of a draft ask the same."""
+    # How a run is built is asked of every one. What the eye says is asked of what is there at rest.
+    gone = drawing.get("hidden") or ()
+    seen = dict(drawing, **{key: [run for run in drawing.get(key) or () if run[1] not in gone] for key in ("parts", "solid")}) if gone else drawing
+    for rule in (craft, cut):
+        yield from (f"{rule.__name__}: {fault}" for fault in rule(name, drawing))
+    for rule in (badges, slab, stature, specks):
+        yield from (f"{rule.__name__}: {fault}" for fault in rule(name, seen))
+    for rule in (air, stand, seam, tips, weight, pokes, clash, drowned, struck, thicker, heads):
+        yield from (f"{rule.__name__}: {fault}" for fault in rule(seen))

@@ -26,6 +26,8 @@ import sys
 import cv2 as cv
 import numpy as np
 
+from icon_sheet import cells
+
 SIZES = 10, 12, 14, 16, 20
 TILE = 32           # pixels of a tile, 25.2 units wide
 UNIT = 1.27        # pixels per unit: the reference was captured 1512 points wide and saved 1920
@@ -40,17 +42,12 @@ BARS = {
 }
 
 
-def tiles(path, count, pitch=192, edge=80, columns=20):
-    """One tile per icon of an overview sheet, TILE pixels wide, ink 1 on 0."""
-    sheet = 1-cv.imread(str(path), cv.IMREAD_GRAYSCALE).astype(np.float32)/255
-    sheet /= sheet.max()
-    out = []
-    half = round(3*TILE/UNIT)
-    for i in range(count):
-        x, y = edge+i % columns*pitch, edge+i//columns*pitch
-        cell = sheet[y+pitch//2-half:y+pitch//2+half, x+pitch//2-half:x+pitch//2+half]
-        out.append(shrink(cell, TILE))
-    return np.stack(out)
+def tiles(path, count):
+    """One tile per icon of an overview, TILE pixels wide, ink 1 on 0."""
+    ink = 1-cells(path)[:count].astype(np.float32)/255
+    ink /= ink.max()
+    middle, half = ink.shape[1]//2, round(3*TILE/UNIT)
+    return np.stack([shrink(cell, TILE) for cell in ink[:, middle-half:middle+half, middle-half:middle+half]])
 
 
 def shrink(image, size, offset=(0, 0)):
@@ -165,7 +162,7 @@ def main():
     args = parser.parse_args()
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import gen_invar_icons as gen
-    names = list(gen.MASTER_ORDER)
+    names = list(gen.masters())
     bar = bars(np.load(args.reference)) if args.reference else BARS
     if args.panel:
         rng = np.random.default_rng(args.seed)
