@@ -503,63 +503,95 @@ test "a_chart_canvas: a radar's rings asked by the million are as many as its ra
   assert_eq(most.shapes.length(), many.shapes.length())
 }
 
-///| Where the drawn marks of `t` reach up to: each bar's top along the plot (its rects wider and taller than a line).
-fn cc_test_bar_tops(t : ui::Tester) -> Array[Double] {
-  let out : Array[Double] = []
+///| Every edge of what is drawn in `t` of its values (rects wider and taller than a line): its start and end, its top and
+///| foot; and where its reference lines stand, those of `grid`'s colour.
+fn cc_test_edges(t : ui::Tester, grid : Int64) -> (Array[Double], Array[Double]) {
+  let marks : Array[Double] = []
+  let lines : Array[Double] = []
   for d in t.drawn() {
     for r in d.rects {
-      if r.w > 4.0 && r.h > 4.0 {
-        out.push(r.y)
+      if r.color == grid {
+        lines.push(if r.w > r.h { r.y } else { r.x })
+      } else if r.w > 4.0 && r.h > 4.0 {
+        marks.push(r.x)
+        marks.push(r.x + r.w)
+        marks.push(r.y)
+        marks.push(r.y + r.h)
       }
     }
   }
-  out
+  (marks, lines)
 }
 
-test "a_chart_canvas: bars turning to values of another scale never jump a step on their way, set out from where they are drawn, interrupted too" {
-  let of = fn(xs : Array[Double]) { chart_spec(ChartKind::Bar, series=[chart_series("in", xs)], domain_min=0.0) }
-  let sp = signals::signal(of([51.0, 30.0, 58.0, 44.0]))
-  let t = ui::Tester::tree(fn(root : view::View) {
-    let _ = root.box(fn(p : view::View) -> Unit {
-      let _ = p.fixed(400.0, 200.0)
-      let _ = ChartCanvas(p, spec=fn() { sp.get() }, palette=fn() { chart_palette_default() })
-    })
-  }, w=400.0, h=200.0)
-  t.set_frame_period(1000.0 / 240.0)
-  t.frame(ms=16.0)
-  t.frame(ms=16.0)
-  let last = signals::ref_new(cc_test_bar_tops(t))
-  debug_assert(last.v.length() == 4, "four bars: \{last.v.length()}")
-  let run = fn(frames : Int) -> Double {
-    let mut most = 0.0
-    for _i = 0; _i < frames; _i = _i + 1 {
-      if t.frame_as_host() {
-        debug_assert(t.frame_perf().laid == 0, "lays nothing out")
-        let now = cc_test_bar_tops(t)
-        for i in 0..<now.length() {
-          most = cc_max(most, (now[i] - last.v[i]).abs())
-        }
-        last.v = now
-      }
+test "a_chart_canvas: bars, a waterfall's steps and ranges turning to values of another scale never jump a step on their way, set out from where they are drawn, interrupted too, their lines where they end from the first frame" {
+  let bars = fn(xs : Array[Double]) -> ChartSpec { chart_spec(ChartKind::Bar, series=[chart_series("in", xs)], domain_min=0.0) }
+  // (from a total, up and down, to the sum of them)
+  let steps = fn(xs : Array[Double]) -> ChartSpec {
+    chart_spec(ChartKind::Waterfall, series=[chart_series("in", [xs[0], xs[1], -xs[2] / 2.0, 0.0], is_total=[true, false, false, true])])
+  }
+  // (none from zero: a low, a tick and a high each on its own)
+  let ranges = fn(xs : Array[Double]) -> ChartSpec {
+    let low : Array[Double] = []
+    let mid : Array[Double] = []
+    for x in xs {
+      low.push(x * 0.4)
+      mid.push(x * 0.7)
     }
-    most
+    chart_spec(ChartKind::LatencyRange, series=[chart_series("in", xs, lows=low, mids=mid)], horizontal=true, domain_min=0.0)
   }
-  // (past the step its axis is drawn to, both ways: to 75, then to 60)
-  for to in [[38.0, 64.0, 49.0, 57.0], [32.0, 48.0, 41.0, 55.0], [380.0, 640.0, 490.0, 570.0]] {
-    sp.set(of(to))
-    let most = run(240)
-    debug_assert(most > 0.0 && most < 5.0, "a frame moved a bar \{most}pt")
-    debug_assert(cc_test_host_frames(t, 1000.0) == 0, "at rest")
+  // (its lines in a colour nothing else is drawn in)
+  let pal = ChartPalette::{ ..chart_palette_default(), grid: 0x123456ffL }
+  // (each as far as it can go, a plot long, never faster than the move tempo takes it: a thirtieth of it a frame)
+  for kind in [("bars", bars, 200.0), ("steps", steps, 200.0), ("ranges", ranges, 400.0)] {
+    let (what, of, long) = kind
+    let fast = long / 30.0
+    let sp = signals::signal(of([51.0, 30.0, 58.0, 44.0]))
+    let t = ui::Tester::tree(fn(root : view::View) {
+      let _ = root.box(fn(p : view::View) -> Unit {
+        let _ = p.fixed(400.0, 200.0)
+        let _ = ChartCanvas(p, spec=fn() { sp.get() }, palette=fn() { pal })
+      })
+    }, w=400.0, h=200.0)
+    t.set_frame_period(1000.0 / 240.0)
+    t.frame(ms=16.0)
+    t.frame(ms=16.0)
+    let last = signals::ref_new(cc_test_edges(t, pal.grid).0)
+    debug_assert(last.v.length() == 16, "\{what}: four of them: \{last.v.length()}")
+    let run = fn(frames : Int) -> Double {
+      let mut most = 0.0
+      let mut stood : Option[Array[Double]] = None
+      for _i = 0; _i < frames; _i = _i + 1 {
+        if t.frame_as_host() {
+          debug_assert(t.frame_perf().laid == 0, "\{what}: lays nothing out")
+          let (now, lines) = cc_test_edges(t, pal.grid)
+          for i in 0..<now.length() {
+            most = cc_max(most, (now[i] - last.v[i]).abs())
+          }
+          last.v = now
+          debug_assert(lines.length() > 2 && stood.unwrap_or(lines) == lines, "\{what}: its lines moved on their way")
+          stood = Some(lines)
+        }
+      }
+      most
+    }
+    // (past the step its axis is drawn to, both ways: bars' to 75, then to 60)
+    for to in [[38.0, 64.0, 49.0, 57.0], [32.0, 48.0, 41.0, 55.0], [380.0, 640.0, 490.0, 570.0]] {
+      sp.set(of(to))
+      let most = run(240)
+      debug_assert(most > 0.0 && most < fast, "\{what}: a frame moved one \{most}pt")
+      debug_assert(cc_test_host_frames(t, 1000.0) == 0, "\{what}: at rest")
+    }
+    sp.set(of([38.0, 64.0, 49.0, 57.0]))
+    let a = run(12)
+    sp.set(of([90.0, 20.0, 70.0, 10.0]))
+    let b = run(240)
+    debug_assert(a < fast && b < fast, "\{what}: interrupted: \{a} \{b}")
+    // (at rest as one drawn there from the first)
+    let (_, hi, _) = chart_value_ticks(sp.untracked())
+    let b0 = chart_build_batch(sp.untracked(), 400.0, 200.0, 2.0, -1, 0.0, pal)
+    debug_assert(b0.domain_hi == hi, "\{what}: its own axis at rest")
+    t.dispose()
   }
-  sp.set(of([38.0, 64.0, 49.0, 57.0]))
-  let a = run(12)
-  sp.set(of([90.0, 20.0, 70.0, 10.0]))
-  let b = run(240)
-  debug_assert(a < 5.0 && b < 5.0, "interrupted: \{a} \{b}")
-  // (at rest as one drawn there from the first)
-  let (_, hi, _) = chart_value_ticks(sp.untracked())
-  let b0 = chart_build_batch(sp.untracked(), 400.0, 200.0, 2.0, -1, 0.0, chart_palette_default())
-  debug_assert(b0.domain_hi == hi, "its own axis at rest")
 }
 
 ///| The bars drawn in `t`, each its start, top, width and height, in order along the plot (rects no grid line or axis is).
