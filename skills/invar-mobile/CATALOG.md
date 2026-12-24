@@ -174,7 +174,7 @@ What comes over a screen: sheets, alerts, confirmations, popovers, toasts.
 | Component | Call (required~; optional) | Use it for | Not for |
 |---|---|---|---|
 | **Alert** 警告框<br>`alert.pion` | `Alert(host~)`<br>with `AlertHost` (`show`), `AlertAction`, `AlertField` | One question that must be answered, optionally with a text field; no actions given, one OK; the scrim takes no press. | What can be waved off (`ConfirmationDialog`); routine notices. |
-| **Confirmation Dialog** 确认对话框<br>`dialog.pion` | `ConfirmationDialog(host~)`<br>with `DialogHost` (`show`), `DialogAction` | Confirming what the person just asked for, above all what destroys; ×, the scrim and Back cancel. | Information with nothing to decide (`ToastOverlay`, `Banner`). |
+| **Confirmation Dialog** 确认对话框<br>`dialog.pion` | `ConfirmationDialog(host~)`<br>with `DialogHost` (`show`, `close`), `DialogAction` | Confirming what the person just asked for, above all what destroys; ×, the scrim and Back cancel (`on_cancel`). | Information with nothing to decide (`ToastOverlay`, `Banner`). |
 | **Dock Window** 停靠窗口<br>`dock_window.pion` | `DockWindow(host~, title~, content~; subtitle, actions, foot, under, back_closes)`<br>with `DockWindowHost` | Something that keeps running while the person goes on (a draft, a player, a task): a whole window or only its head docked on the foot. | A one-off task (`Sheet`). |
 | **Image Viewer** 图片查看器<br>`image_viewer.pion` | `ImageViewer(host~, source~, aspect~, label~; zoom_most, on_closed)`<br>with `ImageViewerHost` (`open(from?)`) | A photograph whole over the screen: pinch, double tap, pan, pull down to close, growing out of its thumbnail. | A picture in a list (`Thumbnail`); a strip to browse (`MediaStrip`). |
 | **Mood Sheet** 情绪面板<br>`mood_sheet.pion` | `MoodSheet(host~, value~, on_change~; on_end, words, detents, motion, presence, ahead, ahead_idle, …)`<br>with `MoodPoint`, `MoodWords` | The mood pad in a fitted sheet. | The pad in a page (`MoodPad`). |
@@ -342,7 +342,7 @@ An open menu or popover closes with its layer. An open dialog, sheet, drawer or 
 |---|---|---|
 | `ContextMenu(root, host~)` | `MenuHost::new()` | `show(from, items, long_press~, align_to?)`, `close()` |
 | `Sheet(root, host~, content~, …)` | `SheetHost::new()` | `open(detent~)`, `close()`, `is_open()` |
-| `ConfirmationDialog(root, host~)` | `DialogHost::new()` | `show(title~, message~, actions~, cancel_label~, icon?)` |
+| `ConfirmationDialog(root, host~)` | `DialogHost::new()` | `show(title~, message~, actions~, cancel_label~, icon?, on_cancel?)` (`false`: one is up already, nothing of this one is told), `close()` (a cancel), `is_open()` |
 | `Alert(root, host~)` | `AlertHost::new()` | `show(title~, message~, actions~, field?, icon?)` |
 | `ToastOverlay(root, host~)` | `ToastHost::new()` | `show(kind, text, ms~, detail~, action?)`, `hide()` |
 | `Popover(root, host~)` | `PopoverHost::new()` | `show(from~, label~, width~, content~)` |
