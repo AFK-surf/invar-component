@@ -729,7 +729,7 @@ written leading-dot: `kind={.Outline}`.
 | `desktop_tokens::Finish` | `Flat` · `Keycap` · `Soft` · `Hard` · `Tactile` |
 | `desktop_tokens::NeutralChroma` | `Whisper` · `Soft` · `Paper` |
 | `desktop_tokens::CtaSource` | `Ink` · `Accent` |
-| `desktop_tokens::MotionFeel` | `Instant` · `Restrained` · `Lively` |
+| `desktop_tokens::MotionFeel` | `Instant` · `Restrained` · `Lively` · `Brisk` |
 | `desktop_tokens::Contrast` | `Standard` · `High` |
 | `desktop_tokens::CanvasTone` | `Standard` · `OledBlack` · `ElevatedDark` · `RecessedLight` · `Branded` · `TintedLight` · `InsetLight` |
 | `desktop_tokens::RadiusOverride` | `Auto` · `None` · `Small` · `Medium` · `Large` |

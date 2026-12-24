@@ -1164,7 +1164,7 @@ def test_icon_ends():
     import icon_quality as quality
     from check_icon_ir import loose_hinges
 
-    drawn=lambda *parts,solid=(),pivots=((8,8),): dict(parts=list(parts),solid=list(solid),pivots=list(pivots))
+    drawn=lambda *parts,solid=(),pivots=((8,8),): dict(parts=list(parts),solid=list(solid),pivots=list(pivots),body=None,turned=[])
     # Two things that do not touch are three quarters apart, whatever draws them.
     slit=lambda y: quality.stand(drawn(ic.pen((2,4),(14,4)),ic.pen((2,y),(14,y))))
     assert slit(6) and not slit(6.25) and not slit(5)
