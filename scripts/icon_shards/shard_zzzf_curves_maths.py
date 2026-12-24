@@ -2,8 +2,8 @@
 from math import asin, degrees, sqrt
 
 from icon_bodies import FILE
-from icon_cut import PEN, apart, bar, box, cut, disc, ease, grow, join, pen, plates, poly, rails, shell, trim
-from icon_geom import bearing, belt, chain, circle_arc, circle_line_tangent, line, polar, spin
+from icon_cut import PEN, apart, arc, bar, box, common, cut, disc, ease, grow, join, pen, plates, poly, rails, round_, shell, trim
+from icon_geom import bearing, belt, chain, circle_arc, circle_circle_intersect, circle_line_tangent, line, polar, spin
 from icon_parts import bead, bend, curve, engraved, numeral
 
 
@@ -105,6 +105,27 @@ def players_and_pages(add):
                curve(1, line((x, y), (x+2, y)), circle_arc(x+2, y+r, r, -90, 90), line((x+2, y+2*r), (x, y+2*r))))
 
 
+def people_and_colours(add):
+    # Somebody, not a feeling: without the ring it is not `smile`. It is shown small, so eyes and mouth are plates and not lines of the pen.
+    eyes = [box(8+x-1.25, 1, 8+x+1.25, 7.75, 1.25) for x in (-3, 3)]
+    add('face', 'upright', *plates(0, *eyes, arc(8, 5.25, 8.5, 124, 56, 2.5)))
+    # An artist's brush in three pieces: a round tuft whose tip is drawn out by the stroke, the band that holds it, and a handle that is widest there.
+    # Band and handle are cut by circles about the tuft. The tip hangs between two more: one runs on from its belly, one is the hollow over it.
+    (x, y), r, tip = (5, 11.5), 2.75, (1, 12.5)
+    (belly, _), (hollow, _) = [min((circle_circle_intersect((x, y), a, tip, b, k) for k in (1, -1)), key=lambda c: c[0][1]) for a, b in ((4.5-r, 4.5), (r+3, 3))]
+    low, top = [(x+(c[0]-x)*k, y+(c[1]-y)*k) for c, k in ((belly, -r/(4.5-r)), (hollow, r/(r+3)))]
+    drawn = common(disc(*belly, 4.5), poly([(.5, 12.5), top, (x, y), low, (low[0], 16), (.5, 16)], 0))
+    tuft = ease(join(disc(x, y, r), cut(drawn, disc(*hollow, 3))), .25)
+
+    def along(*points):
+        return [(x+(a+b)*sqrt(.5), y+(b-a)*sqrt(.5)) for a, b in points]
+
+    band = ease(common(cut(disc(x, y, 5.75), disc(x, y, 3.75)), poly(along((0, -2.5), (9, -2.5), (9, 2.5), (0, 2.5)), 0)), .25)
+    cone = cut(round_((*along((12.25, 0))[0], 1.25), (*along((6.5, 0))[0], 2.5)), disc(x, y, 6.75))
+    handle = ease(common(cone, poly(along((4.75, -9), (20, -9), (20, 9), (4.75, 9)), 0)), .5)
+    add('paintbrush-round', 'square', *plates(0, band, handle), *plates(1, tuft), pivots=[(14, 2), (7, 9.5)])
+
+
 def draw(add):
     ends(add)
     turns(add)
@@ -112,3 +133,4 @@ def draw(add):
     signs(add)
     scales(add)
     players_and_pages(add)
+    people_and_colours(add)
