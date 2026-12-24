@@ -141,7 +141,7 @@ def talk(add):
     add('thread', 'tray', BUBBLE_SHELL, ('G', 1, 0, [(4.75, 5.25), (11.25, 5.25)]), ('G', 2, 0, [(4.75, 8.25), (8.25, 8.25)]))
     # Only the front one has a tail: a second one is a crumb beside the first. Both ends of the back one are a whole quarter of a circle.
     front, back = bubble(1, 5.25, 10.75, 12.75, 15, 2.5), box(4.5, 1, 15, 10.5, 2.5)
-    add('chats', 'square', *rails(0, yielding(back, front)), *shell(0, front), seated=True, solid=plates(0, ease(cut(back, grow(front)), .5), front))
+    add('chats', 'square', *rails(0, yielding(back, front)), *shell(0, front), pivots=[(1.6, 14.4)], seated=True, solid=plates(0, ease(cut(back, grow(front)), .5), front))
 
     # A round label with one side come off its backing. No face: with one it is a smile that lost a cheek.
     # Built about the diagonal, so both ends of the fold are alike. Line and slit lie on rows of pixels.
