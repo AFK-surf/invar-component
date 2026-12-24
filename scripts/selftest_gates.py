@@ -348,6 +348,24 @@ def test_unified_hygiene_merge_history():
         rc, out = run_hygiene(root, "--commits", main_sha)
         assert rc == 1, f"expected refs/pull/N/merge PR commit with open stub RED:\n{out}"
 
+    # A pull request commit an agent signed -> RED: the squash would name it in a trailer on main
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        git(root, "init", "-q", "-b", "main")
+        git(root, "config", "user.name", "Lin")
+        git(root, "config", "user.email", "lin@example.com")
+        git(root, "config", "commit.gpgsign", "false")
+        write_tree(root, {dpack: lucide, mpack: lucide})
+        git(root, "add", "-A")
+        git(root, "commit", "-q", "-m", "main base")
+        main_sha = git(root, "rev-parse", "HEAD")
+        git(root, "commit", "-q", "--allow-empty", "-m", "by a person")
+        rc, out = run_hygiene(root, "--commits", main_sha)
+        assert rc == 0, f"expected a person's commit GREEN:\n{out}"
+        git(root, "commit", "-q", "--allow-empty", "-m", "by an agent", "--author", "Agent <agent" + "@anthropic.com>")
+        rc, out = run_hygiene(root, "--commits", main_sha)
+        assert rc == 1 and "authored by an agent" in out, f"expected an agent's commit RED:\n{out}"
+
     # Unrelated-history merge where side-branch ever touched "iconists" must be RED even if in legacy-mobile-tip
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)

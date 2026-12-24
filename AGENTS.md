@@ -81,7 +81,7 @@ This extra run stays out of routine PR checks and CI.
 
 Public repository: no private paths, machine names, personal e-mail addresses, internal product names or tokens in
 files or commit messages (`scripts/check_hygiene.py`). Example data uses invented names and `example.com`. Commits carry
-no generated-by or co-author trailers. Only open-source icon sets are committed (never commit licensed Central Icons
+no generated-by or co-author trailers, and a person as their author: a squash names every other author in a trailer. Only open-source icon sets are committed (never commit licensed Central Icons
 path data; they reach local builds only via `INVAR_DESKTOP_ICONS=central bash scripts/deps_desktop_icons.sh` or
 `INVAR_MOBILE_ICONS=central bash scripts/deps_mobile_icons.sh`).
 
