@@ -307,7 +307,7 @@ of it and fails any perceptual centre pushed past its holder's middle (`optical-
   wide. A button in a field's suffix stands as far in from its end as from its top and foot, never past the words' pad.
 - A sign among letters (`⌘`, an arrow on a key cap) is a letter: `glyph_letter_shapes`, as wide a line as their stem and
   as tall as their capitals. A bare mark on a solid ground takes a semibold pen, an eighth fuller.
-- What draws a glyph's shapes itself takes them from `glyph_shapes_on`, draws them with `glyph_in_ink` and measures them
+- What draws a glyph's shapes itself takes them from `glyph_shapes_on`, draws them with `glyph_inked` and measures them
   with `glyph_clear`, so the suite's style, corners, stroke and paler body are kept: a tint of its own would fill the body
   in. A mark that stands for a state takes its pen from `status_pen`.
 - A state's colour is asked for on the ground it stands on (`status_on`, `tone_mark`); a fill on a fill is `fill_apart`.

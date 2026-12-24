@@ -579,5 +579,5 @@ A change to a public name adds its row here, in the pull request that makes it.
 | `invar_icons::invar_draw(id, scale, ink, width, optical, part, radius, sharp, solid)` | `invar_draw(id, scale, ink, width, look, optical=…, part=…)`: the last three are one `InvarLook`, `InvarLook::of(radius, hard=sharp, solid=…)` |
 | `invar_icons::invar_sharp(shapes)` | `invar_finish(shapes, size, look)`, which also leans what leans |
 | Mobile `Glyph(filled=, optical=true)` of `play` or `send`, centred as its lines whichever of the two it showed | centred as the one it shows: the solid triangle and the solid plane 1.5 of 24 units farther on. A `dx` of your own for it goes |
-| a mobile glyph's shapes on a node of your own, `.shapes(glyph_shapes_here(…)).tint(view::Live::By(ink))` | `glyph_in_ink(v, fn() { own.eval() }, ink)`, `own` being `glyph_shapes_here(…)`: a tint is one colour for all a node draws, and fills in the paler body of a look in two tones |
+| a mobile glyph's shapes on a node of your own, `.shapes(glyph_shapes_here(…)).tint(view::Live::By(ink))` | `glyph_inked(v, fn() { own.eval() }, ink)`, `own` being `glyph_shapes_here(…)`: a tint is one colour for all a node draws, and fills in the paler body of a look in two tones |
 | `mobile_ui::glyph_clear(name, size, weight)` | the same, and `style`, the library that draws it (`mobile_tokens::icon_style(v)`) |

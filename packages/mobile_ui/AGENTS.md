@@ -126,7 +126,7 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
   (`MobileIcons`). One the set lacks is drawn into the set by its rules, never by hand in a component: a state, a
   priority, a tick and a cross are the set's too (`Glyph`, `glyph_shapes_in`). `share` on a phone is `share-up`, the box
   with an arrow up out of it.
-- What draws a glyph's shapes itself takes them from `glyph_shapes_here`, draws them with `glyph_in_ink` and measures them
+- What draws a glyph's shapes itself takes them from `glyph_shapes_here`, draws them with `glyph_inked` and measures them
   with `glyph_clear(style=)`, so the look's library, corners, stroke and paler body are kept: a tint of its own would fill
   the body in.
 - An icon in a component is still: its other state (`IconTurn`, `eye_toggle_glyph`, `send_stop_glyph`) is there at once,
