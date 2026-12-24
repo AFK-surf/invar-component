@@ -125,7 +125,10 @@ A mass follows the pen: beside a hairline it is a little slimmer, and no part ge
 
 **Stance.** An icon leans about its middle and is drawn as much smaller as it needs to stay in its box. Right to left it is mirrored first and
 leant after, for the letters beside it lean the one way too. One that is turned is leant after its turn, so what opens ends level.
-What work turns round without end (a ring, an hourglass) stands upright, as a spinner does: its lean would go round with it.
+What work turns round without end on the desktop (`desktop_tokens::icon_spins`: `status-updating`, `status-busy`, `status-waiting`, `progress-ring`)
+stands upright, as a spinner does: its lean would go round with it. It does so however it is drawn, at rest and at work, by its bare
+shapes and as a file, or it would jump as the work begins (`IconVariant::for_icon` says how one icon is drawn in a look). A phone turns
+no icon round, and there these lean like any other.
 
 **Feel.** `MotionFeel::tempo` stretches the time of an act (`Lively` 1.15, `Brisk` .8), `MotionFeel::give` what it does besides its way: how far it winds
 up, passes its place and swings back (1.45 and .4). A door opens as wide in every feel. A thing that turns to land on itself still does.
