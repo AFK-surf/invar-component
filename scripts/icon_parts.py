@@ -32,7 +32,8 @@ def skin(part, shape):
     contour made smaller, which is even all round only where that is full, and in a tight hollow it closes. Here it is moved inwards, and what
     lies flush with it does so at every pen. `F` asks for two ends, so the line is parted by a hair in the middle of its longest side."""
     run = grow(shape, -PEN/2)[0]
-    i = max(range(len(run)), key=lambda k: _length(run[k]))
+    # (the first of those as long: which is longer in the last digit is another one on another machine)
+    i = max(range(len(run)), key=lambda k: round(_length(run[k]), 6))
     before, _, after = _split(run[i], [.498, .502])
     return 'F', part, 0, rail([after, *run[i+1:], *run[:i], before])
 

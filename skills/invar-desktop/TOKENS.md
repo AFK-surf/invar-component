@@ -812,10 +812,10 @@ suite, not the look: light or dark is the person's.
   significant, its colours as a `g` code's): `j1hxrz7l7k0tkc` is the default with Invar's icons cut square.
 - A finish past the first four (`finishes_e`, frozen: `Tactile`) is said in a `k` code (15 characters: the `j` code's
   places, then the later finish, the most significant, its colours as a `g` code's).
-- An icon variant past the first thirty (`icon_variants_j`, frozen: cut corners, two tones, a leaning stance) or a feel past
-  the first three (`motion_feels_e`, frozen: `Brisk`) is said in an `l` code (18 characters: the `k` code's places, then
-  two digits for the later variant and one for the later feel, each a place of its own, so either list may grow and
-  every `l` code reads as it did; its colours as a `g` code's): `l02z1oidd7k0tk2n1j` is the default with its icons in
+- An icon variant past the first thirty (`preset_variants_j`, frozen: cut corners, two tones, a leaning stance) or a feel past
+  the first three (`motion_feels_e`, frozen: `Brisk`) is said in an `l` code (17 characters: the `k` code's digits, then two
+  of its own that say both, the feel over the variant, so a later feel may be added and every `l` code reads as it did,
+  while a later variant asks for a code of its own; its colours as a `g` code's): `l02z1oidd7k0tk5uf` is the default with its icons in
   the `Athletic` manner.
 - The icon set counts in every one of them: the four open-source sets in the place they always had, Invar's in a block
   above every other place, so a code written before it reads as the set it said (`d000tkb` is the default with `Lucide`).

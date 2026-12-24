@@ -134,8 +134,8 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   body weight a 13-character `i` code (density and body weight its most significant places); one with an icon variant
   (`IconVariant`) past the default a 14-character `j` code (an `i` code's places, then the variant, of which it counts
   the first thirty); a finish past the first four (`Finish::Tactile`) a 15-character `k` code (a `j` code's places, then the
-  finish); a variant past those thirty or a feel past the first three (`MotionFeel::Brisk`) an 18-character `l` code (a
-  `k` code's places, then digits of their own for each); the `d`, `e`, `f` and `g` codes' tables are frozen, and an icon library past the first four counts in a
+  finish); a variant past those thirty or a feel past the first three (`MotionFeel::Brisk`) a 17-character `l` code (a
+  `k` code's digits, then two of its own for both); the `d`, `e`, `f` and `g` codes' tables are frozen, and an icon library past the first four counts in a
   block of its own above every other place, so every code ever written reads as it did) and as Pion (`to_pion`). Nothing
   else in the repository defines a preset, a code or a style table: the playground and the create page read this one.
 - `Theme::from_preset` is the one derivation (contrast kept, dark twins, presses); a theme keeps its preset
