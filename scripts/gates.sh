@@ -119,8 +119,13 @@ fi
 
 compiler="${PIONC:-pionc}"
 TOTAL_START="$(date +%s)"
+# (measured here, not for merging: what each second of the run leaves idle, and what runs in it)
+if [ -r /proc/stat ]; then
+  python3 -B scripts/idle_trace.py "$$" > "${RUNNER_TEMP:-/tmp}/idle.txt" 2>&1 &
+  idle_pid=$!
+fi
 tmpdir="$(mktemp -d)"
-trap 'rm -rf "$tmpdir"' EXIT
+trap 'rm -rf "$tmpdir"; [ -z "${idle_pid:-}" ] || kill "$idle_pid" 2> /dev/null || true' EXIT
 
 # Of the frames a motion paints alone, Invar's Tester builds again whole and compares the first, every such one after it and
 # the last: here and nowhere else, so a run on a machine and in CI is the same. INVAR_LOOKS_EVERY=1 compares every frame.
@@ -514,6 +519,7 @@ case "$scope" in
 esac
 
 wait_tasks
+[ -z "${idle_pid:-}" ] || sed "s/^/[idle] /" "${RUNNER_TEMP:-/tmp}/idle.txt"
 echo "[gates] batch-2 (parallel checks, scope=${scope}): $(( $(date +%s) - t2 ))s"
 
 # Run check_snippets.py serially after parallel read-only tasks because it writes/removes a temporary .pion file
