@@ -194,8 +194,8 @@ middles misleads the rule. An object made of lines alone takes the family `squar
 ### Adding an icon
 
 1. **Move it in**: the best draft goes into the newest shard, the last of `SHARDS` in `gen_invar_icons.py`.
-2. **List it**: one row in `scripts/invar_icons.txt`, in its category, beside its nearest relative. The month is the one
-   you add it in, and the page shows the newest month as "New". Search words are what someone types who does not know the
+2. **List it**: one row in `scripts/invar_icons.txt`, in its category, beside its nearest relative. The day is the one
+   it goes in, by UTC, the same for all you bring at once: the page shows the icons of the last day as "New icons". Search words are what someone types who does not know the
    name, at least three: other words for the thing (`trash` is also `delete remove bin`), what it is used for, what it
    belongs to (`apple` is a `fruit`), never the name again, and no more than fill the two lines a page keeps for them.
    A `*` gives the solid drawing a name of its own; that is for icons a control turns on, all others are filled through

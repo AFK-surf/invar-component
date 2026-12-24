@@ -515,7 +515,7 @@ def browsing():
         'pub fn invar_group_of() -> Array[Int] {',table([groups.index(row[n].group) for n in names()]),'}',
         '///| What else each of `invar_names` may be looked for by, the words apart by a space.',
         'pub fn invar_words() -> Array[String] {',table([' '.join(row[n].words) for n in names()]),'}',
-        '///| What the last month that brought new icons brought. Nothing while the set is as it began.',
+        '///| What came on the last day that brought new icons. Nothing while the set is as it began.',
         'pub fn invar_new() -> Array[String] {',table(icon_catalog.latest(CATALOG)),'}'])+'\n'
 
 
