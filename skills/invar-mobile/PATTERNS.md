@@ -276,7 +276,9 @@ that asks something, a swipe that deletes by itself.
 Rows lie flat on the canvas (`ListRow`, `NavRow`, `ToggleRow`, ...) or in a grey group (`WellGroup` + `WellRow`).
 A row's end mark says what a press does: `›` pushes, `⌃⌄` opens a menu, `↗` leaves the app, a switch is its own
 target. `SwipeRow` wraps any row with actions revealed by a swipe; one `SwipeHost` a list keeps at most one row open.
-From a few hundred rows on, the list is a `WindowedList`: a screenful of nodes whatever its length.
+From a few hundred rows on, the list is a `WindowedList`: a screenful of nodes whatever its length. A conversation says
+`follows_end=true, short_at_end=true` too: kept at its newest message, left where it is read once scrolled up
+(`docs/mobile/CATALOG.md`, "A chat's list"); never a `put` of your own as a message comes.
 
 ```pion
 ///| A long list of conversations: swipe to pin or archive, pull down to refresh.

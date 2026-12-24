@@ -237,10 +237,103 @@ How a screen is put together: surfaces and separators, the screen and its one sc
 | `NavRow(subtitle?, current?)` (`PushRow`) `›`, `MenuRow(subtitle?)` `⌃⌄`, `LinkRow` `↗`, `ValueRow`, `ToggleRow`, `SettingRow`, `CheckRow`, `RadioRow`, `DestructiveRow`, `LeadingCheckRow` (molecule `m_check_row`) | organism | Settings rows, each one call of `Row` (`NavRow`/`PushRow`/`MenuRow` accept optional `icon_ink`, defaulting to `Ink::Primary`); the trailing mark says what happens: push, menu, external link, tick, red. A `subtitle` is a second line under the title, the value and the mark on both lines' middle. `RadioRow(trailing_mark?)` draws a mark of the caller's before its tick, side by side (`Trailing::CheckCustom`); unsaid, the tick alone. `ToggleRow` / `SettingRow`: the control is the target, the row is not. `LeadingCheckRow`: non-button outer row with independent sibling targets — left `44/48` `Role::Checkbox` toggle (interactive or read-only) and right `gives_way` `Role::Button` body (title, subtitle, value, trailing, push chevron, optional `on_hold`) | 48, Callout 16 |
 | `WellGroup(label~)`, `WellRow(title~, icon?, badge?, trailing?, on_press?)`, `ReorderList(items~, on_move~, label~)` | organism | Grey groups on pages and inside sheets; reorder from the `≡` grip at once, or by a long press anywhere on a row | Well r24, `group_x` from the screen's or the sheet card's sides (16, 20 from 414 wide; never added twice), rows 52, glyph 24 at 16 in, words 56 in, a 1px cut from the upper row's words (56 or 16 in) to the well's end; lifted row 1.02, r12, overlay shadow, others make way on `m_move`; `reorder_moved(order, from, to)` applies a move; held 40 from the edge it scrolls at 0.4pt/ms |
 | `PeopleList` (organism `people_list`) | organism | Everyone an `AvatarStack` stands for, a `ListRow` each (avatar on the person's own tint, optional second line, press optional: none, no chevron), on a pushed page in its one vertical scroll (never in a sheet) | Rows reused as it scrolls (`View::scrolls_reused`), est 48 / 64; a row asks for its own person once per key: nodes and people asked stay a screenful's for a thousand; the keys (one per person, rebuilt as `total` changes) still grow with the count. A shorter `total` never asks past its end |
-| `WindowedList(keys~, row~, scroll~, rows~, top~, foot~, head?, empty?)`, `WindowedRows` (organism `windowed_list`, over `View::list_reused`) | organism | A long list (500, 10,000 rows) of which only the rows in sight and a few round them are made, rows that leave taken again for those that come; each row said by its own key, so rows put in, taken out or changed keep their row and the scroll its place; `empty` under the head with no rows | `Fixed(h)` rows held to `h`, or `Estimated(h)` placed by the estimate and measured once made; a screenful of nodes whatever its length; scrolling lays nothing out anew; one vertical scroll, never inside another |
+| `WindowedList(keys~, row~, scroll~, rows~, top~, foot~, head?, empty?, follows_end~, short_at_end~, place?)`, `WindowedRows` (organism `windowed_list`, over `View::scrolls_reused`) | organism | A long list (500, 10,000 rows) of which only the rows in sight and a few round them are made, rows that leave taken again for those that come; each row said by its own key, so rows put in, taken out or changed keep their row and the scroll its place; `empty` under the head with no rows; a chat's list keeps to its newest row with `follows_end` and `short_at_end` ("A chat's list", below) | `Fixed(h)` rows held to `h`, or `Estimated(h)` placed by the estimate and measured once made; a screenful of nodes whatever its length; scrolling lays nothing out anew; one vertical scroll, never inside another |
 | `SnapCarousel` + `SnapAlign`, `SnapCarouselMetrics`, `ValueCarousel`, `ValueCardItem` (organism `snap_carousel`) | organism | Horizontal snapping carousel reusing `a_across_window` (`AcrossSpans` / `across_window`) and upstream `Scroll::settle_to`: non-generic index-driven API (`count`, `key`, `item`), stable `key` as single identity across same-length reorders/prepends/deletions/`0 -> N`, single converged state machine queuing external `selected` during hold/glide without dropping or overwriting, neighbor peek (`SnapCenter` / `SnapLeading`), mid-glide finger catch & alignment, reactive viewport width changes (`320`/`393`/`430`/landscape), safe `Scroll` reuse across unmount, Reduce Motion immediate arrival, `Role::Slider` adjustable semantics. `ValueCarousel` composes `SnapCarousel` (`SnapLeading`) with visual `••••` and screen-reader privacy masking; its privacy toggle is one `IconButton` throughout, its eye struck through by its shape (`eye_toggle_glyph`) | Gap `12pt`, no edge fade for a peek up to `24pt`, peek `8pt` (`Center`: the card's sides on the text column, `page_x`) / `84pt` (`ValueCarousel` `Leading`), card `r_l` 24 (`Well`), concentric stage `r_m` 16 (`8pt` inset), card text padding `16pt`, photo `180pt`, theme stage `144pt`, value card `≥ 148pt`, bounded `PageDots` `7` max |
 | `SwipeDeck(host~, count~, height~, label~, left~, right~, card~)` + `SwipeDeckHost`, `SwipeDeckWay`, `SwipeDeckMark` (organism `swipe_deck`) | organism | A deck of cards thrown aside one by one, each way meaning something (`left`, `right`): keep or skip, sort photographs. Buttons beside it call the host (`throw_aside`, `back`), so a drag is never the only way | At most six cards made however many there are; those under look out 8 above the top one; thrown past 32% of its width or flicked; tilted on the compositor, `laid == 0`; Reduce Motion at once |
 | `SplitView(selected~, on_select~, sidebar~, detail~, empty~, sidebar_w~, wide_at~)` | organism | A sidebar and a detail side by side from `split_wide_at` (700pt; a lower `wide_at` holds only where both have their least, `split_sidebar_least` 240 and `split_detail_least` 360), one `NavStack` under it below that (the list, then the detail pushed; a swipe from the edge or Back to the list, then not the split view's) | Sidebar `split_sidebar_w`, a 1pt rule between; folded it keeps the detail chosen on the way back up |
+
+#### A chat's list
+
+A `WindowedList` that reads from its foot, as every long conversation does:
+
+| Say | What it does |
+|---|---|
+| `follows_end=true` | it opens at its newest row and stays there as rows come, as the last one grows, as `foot` or the keyboard changes. Scrolled up it stays where it is read, whatever comes, and follows again once it is back at its foot |
+| `short_at_end=true` | a few messages stand over the composer, not under the bar |
+| `scroll.follows_now()` | whether it follows now, followed: the button back to the newest is there while it does not |
+| `place.to_end(glide=true)` | back to the newest, followed from there; after the person sends, too. `place.bring(id)` goes to a message, clear of `top` |
+
+Nothing else moves the scroll: no `put` as a message comes, no height kept by the page. A message comes in a
+`view::transition`, so what is over it goes up to make room; words that grow need none. A finger that has not yet moved
+the list does not stop it: one that scrolls it does.
+
+```pion
+///| One message: its id, whether it is the person's, its words.
+#derive(Eq)
+struct MyMessage {
+  id : String
+  mine : Bool
+  text : String
+}
+
+///| A conversation read from its newest message: kept there as messages come and grow and the keyboard rises, left where
+///| it is read once the person scrolls up, a button there to go back.
+#render_thread
+pub fn MyLongChat(parent : view::View, messages : signals::Signal[Array[MyMessage]], on_send : (String) -> Unit) -> view::View {
+  mobile_ui::Screen(parent, children=fn(root : view::View) -> Unit {
+    let sc = view::Scroll::list()
+    let place : view::ListPlace[String] = view::ListPlace::new()
+    let tail = fn(v : view::View) -> Double { mobile_tokens::foot_of(v) + mobile_tokens::composer_h + mobile_tokens::sp_24 }
+    let ids = fn() {
+      let out : Array[String] = []
+      for m in messages.get() {
+        out.push(m.id)
+      }
+      out
+    }
+    let _ = mobile_ui::WindowedList(
+      root,
+      keys=ids,
+      scroll=sc,
+      place~,
+      follows_end=true,
+      short_at_end=true,
+      top=fn(v : view::View) -> Double { mobile_ui::nav_bar_room(v) },
+      foot=tail,
+      empty=fn(e : view::View) -> Unit { let _ = mobile_ui::EmptyState(e, icon="chat", title=fn() { "Say hello" }) },
+      row=fn(r : view::View, key : () -> String) -> Unit {
+        let _ = mobile_ui::Spacer(r, h=fn() { mobile_tokens::sp_24 })
+        // (a row is taken again for another message: which side it is on is followed, as its words are)
+        for mine in [true, false] {
+          r.show(fn() { my_message(messages, key()).mine == mine }, fn(b : view::View) -> Unit {
+            let side = if mine { mobile_ui::MessageSide::Mine } else { mobile_ui::MessageSide::Theirs }
+            let _ = mobile_ui::MessageBubble(b, text=fn() { my_message(messages, key()).text }, side~)
+          }, at_once=true)
+        }
+      },
+    )
+    let _ = mobile_ui::NavBar(root, title=fn() { "Lin Park" }, scrolled=fn() { sc.drawn_now() })
+    let _ = mobile_ui::EasingEdge(root, top=false, height=0.0, reach=tail, scroll=fn() { Some(sc) })
+    // (the composer has the screen's foot: to the button that room is the system's, so it stands over the composer and
+    // goes down behind it)
+    let _ = mobile_ui::ScreenLayer(root, children=fn(l : view::View) -> Unit {
+      mobile_tokens::provide_safe_area(l, 0.0, signals::untracked(fn() { mobile_tokens::foot_of(root) }) + mobile_tokens::composer_h)
+      let _ = mobile_ui::FAB(l, icon="arrow-down", label=fn() { "Back to newest" }, kind=mobile_ui::FabKind::Floating, hidden=fn() { sc.follows_now() }, on_press=fn() { place.to_end(glide=true) })
+    })
+    let _ = mobile_ui::Composer(root, field=ui::Field::new(), on_add=fn() { () }, on_send=fn(s : String) {
+      on_send(s)
+      place.to_end(glide=true)
+    })
+  })
+}
+
+///| The message called `id`.
+fn my_message(messages : signals::Signal[Array[MyMessage]], id : String) -> MyMessage {
+  for m in messages.get() {
+    if m.id == id {
+      return m
+    }
+  }
+  MyMessage::{ id, mine: false, text: "" }
+}
+
+///| A message come: said in a transition, what is over it goes up to make room, never a cut.
+fn my_message_came(messages : signals::Signal[Array[MyMessage]], m : MyMessage) -> Unit {
+  let all = messages.untracked().copy()
+  all.push(m)
+  view::transition(fn() { messages.set(all) })
+}
+```
 
 ### Menus and actions
 

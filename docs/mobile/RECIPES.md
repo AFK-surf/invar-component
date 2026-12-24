@@ -207,6 +207,9 @@ pub fn MyChat(parent : view::View) -> view::View {
 }
 ```
 
+A conversation of more than a few screens, or one that must stay at its newest message as others come, is a
+`WindowedList` with `follows_end`: the whole page is in [CATALOG.md](CATALOG.md), "A chat's list".
+
 In full: `assistant_home` in `packages/mobile_pages/src/assistant.pion` (replies with `MessageActions`, an empty chat's
 greeting in a `ScreenLayer` with `EmptyState`, an `IconGroup` and menu in the bar, `assistant_tail`).
 
