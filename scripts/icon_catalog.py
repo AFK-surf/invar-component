@@ -1,12 +1,11 @@
-"""Reads scripts/invar_icons.txt, the one list of the set: names, categories, order, days and search words."""
+"""Reads scripts/invar_icons.txt, the one list of the set: names, categories, order and search words."""
 from collections import namedtuple
-from datetime import date
 from pathlib import Path
 import re
 import textwrap
 
 LIST = Path(__file__).resolve().parent/'invar_icons.txt'
-ROW = re.compile(r'([a-z0-9]+(?:-[a-z0-9]+)*)(\*?)\s+(\d{4}-\d{2}-\d{2})((?:\s+[a-z0-9]+)*)')
+ROW = re.compile(r'([a-z0-9]+(?:-[a-z0-9]+)*)(\*?)((?:\s+[a-z0-9]+)*)')
 HEAD = re.compile(r'\[([^\[\]]+)\]\s+([a-z0-9-]+)')
 SOLID = '-filled'
 # Fewer search words than this, and a person who does not know the name does not find the icon.
@@ -15,7 +14,7 @@ WORDS_LEAST = 3
 WORDS_LINE = 28
 
 # `solid`: the filled drawing can be asked for by a name of its own.
-Icon = namedtuple('Icon', 'name group solid day words')
+Icon = namedtuple('Icon', 'name group solid words')
 # `groups`: each category and the icon that stands for it.
 Catalog = namedtuple('Catalog', 'icons groups')
 
@@ -38,12 +37,8 @@ def read(text):
             continue
         row = ROW.fullmatch(line)
         if not row:
-            raise fail(f'`{line}` is not `name  2026-01-31  search words`')
-        name, solid, day, words = row.groups()
-        try:
-            date.fromisoformat(day)
-        except ValueError:
-            raise fail(f'{name}: there is no day {day}') from None
+            raise fail(f'`{line}` is not `name  search words`')
+        name, solid, words = row.groups()
         words = tuple(words.split())
         if group is None:
             raise fail(f'{name} stands in no category')
@@ -54,7 +49,7 @@ def read(text):
         if len(set(words)) < len(words) or set(words) & set(name.split('-')):
             raise fail(f'{name}: a search word is there twice, or is in the name already')
         seen.add(name)
-        icons.append(Icon(name, group, bool(solid), day, words))
+        icons.append(Icon(name, group, bool(solid), words))
     for group, cover in groups.items():
         if not any(i.name == cover and i.group == group for i in icons):
             raise ValueError(f'{LIST.name}: {cover} stands for {group}, and is none of its icons')
@@ -64,19 +59,6 @@ def read(text):
 def names(icons):
     """What an app may ask for. The solid name comes after its outline."""
     return [n for i in icons for n in ([i.name, i.name+SOLID] if i.solid else [i.name])]
-
-
-def latest(icons):
-    """What came on the last day that brought any. The set as it began is not news."""
-    days = sorted({i.day for i in icons})
-    return [i.name for i in icons if i.day == days[-1]] if len(days) > 1 else []
-
-
-def late(icons, before):
-    """Icons `before` does not have, listed under a day before its last: nobody would be shown that they are new."""
-    had = {i.name for i in before}
-    last = max((i.day for i in before), default='')
-    return [i.name for i in icons if i.name not in had and i.day < last]
 
 
 def unsaid(icons):
