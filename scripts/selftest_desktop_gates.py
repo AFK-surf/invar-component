@@ -1223,6 +1223,16 @@ def test_icon_ends():
     disc=lambda x,r: ic.plates(0,ic.disc(x,8,r))
     for other,part,bad in ((disc(10,4),0,True),(disc(6,1),0,False),(disc(13,1),0,False),(ic.plates(1,ic.disc(10,8,4)),1,False)):
         assert bool(quality.clash(drawn(*disc(6,4),*other)))==bad,(other[0][3][0],part)
+    # Two parts of one body that ends where the other begins are one ink: no corner there is a corner of the drawing. Any further in they
+    # lie on each other, and any further off both corners are seen.
+    whole,core=ic.ease(ic.join(ic.disc(8,8,4),ic.box(8,6.5,15,9.5,1)),.5),ic.disc(8,8,4)
+    for grown,bad in ((.0005,""),(-.5,"overlap"),(.5,"ends in a point")):
+        ink=[*ic.plates(0,core),*ic.plates(1,ic.cut(whole,ic.grow(core,grown)))]
+        met=" ".join([*quality.cut("probe",dict(parts=ink)),*quality.air(dict(parts=ink,solid=[])),*quality.tips(dict(parts=ink))])
+        assert (bad in met) if bad else not met,(grown,met)
+    # A thorn that only touches another part is one.
+    thorn=[*ic.plates(0,ic.box(2,10,14,14)),("P",1,0,_closed([(6,3),(10,3),(8,10)]))]
+    assert any("8.00,10.00" in fault for fault in quality.tips(dict(parts=thorn))) and any("8.00,10.00" in fault for fault in quality.cut("probe",dict(parts=thorn)))
     # A line of ink inside a body of the solid is not seen: it is cut out there. One that looks out is seen, and so is one in a hole.
     box,tick=ic.plates(0,ic.box(2,2,14,14)),[(5,8),(7,10),(11,6)]
     for kind,rows,bad in (("L",box,True),("S",box,True),("G",box,False),("L",ic.plates(0,ic.cut(ic.box(2,2,14,14),ic.disc(8,8,4.5))),False)):
@@ -1252,6 +1262,14 @@ def test_icon_ends():
         mark_=[(line[0],1,0,line[1])] if line else mark(1)
         assert any("goes over its rim" in fault for fault in said("Roll(360.0)",drawn(*body,*mark_)))==bad,line
     assert "needs 2 parts" in said("Trail(Swung,0.0,0.0,8.0,67.0)",drawn(*body))[0] and not said("Trail(Swung,0.0,0.0,8.0,67.0)",drawn(*body,*mark(2),pivots=[(8,2),(8,8)]))
+    # What rolls about its length has its pivots on that, and a fin on either side.
+    fins=lambda x: (*ic.plates(1,ic.box(11,9,14,13)),*ic.plates(2,ic.box(x,9,x+3,13)),*ic.plates(3,ic.disc(8,15,1)))
+    hull=ic.shell(0,ic.box(5,2,11,13))
+    for x,pivot,bad in ((2,(8,14),None),(11,(8,14),"on either side"),(2,(9,14),"beside the line")):
+        faults_=said("Launch(0.0,0.0)",drawn(*hull,*fins(x),pivots=[(8,8)]*3+[pivot]))
+        assert bool(faults_)==bool(bad) and all(bad in fault for fault in faults_),(x,pivot,faults_)
+    assert "beside the line" in said("Wield(Flick,45.0,1.5)",drawn(*body,*mark(2),pivots=[(4,12),(8,9)]))[0]
+    assert not said("Wield(Flick,45.0,1.5)",drawn(*body,*mark(2),pivots=[(4,12),(9,7)]))
     # A wheel is seen to turn by what is on it, and white is not seen on a line, nor black on a disc.
     wheel,spoke=[*body,("K",0,0,[(8,8),(3,0)])],[(6,8),(10,8)]
     for kind,bad in (("G",False),("S",True)):

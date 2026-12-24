@@ -540,6 +540,13 @@ def slab(name, drawing):
     return errors
 
 
+def meet(ink, i, before, after):
+    """Whether run `i` goes along the edge of another part's plate on one side of the corner between two of its curves. Two parts that go
+    apart as they move are one ink where they meet, so a corner of one of them there is none of the drawing. One that only touches is."""
+    edges = [dots_along(pts,24) for op,part,_,pts in ink if op == "P" and part != ink[i][1]]
+    return any(all(apart((cubic(run,t),),edge) < .01 for t in (0,.5,1)) for run in (before,after) for edge in edges)
+
+
 def air(drawing):
     """Plates stand one unit apart, or three quarters where a mark is tight.
     Closer they fuse at 16 pt, and two that overlap cancel each other, since the fills of a part are even-odd."""
@@ -549,7 +556,7 @@ def air(drawing):
         for op,part,_,pts in runs:
             if op == "P":
                 loop = dots_along(pts,4)[:-1]
-                plates.append((part,loop,box(loop)))
+                plates.append((pts,loop,box(loop)))
         for i,(a,p,(px,py,pX,pY)) in enumerate(plates):
             for b,q,(qx,qy,qX,qY) in plates[i+1:]:
                 if px-AIR > qX or qx-AIR > pX or py-AIR > qY or qy-AIR > pY:
@@ -558,6 +565,10 @@ def air(drawing):
                 if len(p) == inner[0] or len(q) == inner[1]:
                     continue  # a hole
                 if any(inner):
+                    # So few points of an edge lie beside it. Two parts of one body share theirs, and there they are none on the other.
+                    fine = dots_along(a,24),dots_along(b,24)
+                    if not any(within(v,y[:-1]) and apart((v,),y) > .02 for x,y in (fine,fine[::-1]) for v in x):
+                        continue
                     errors.append(f"two plates overlap near {p[0][0]:.1f},{p[0][1]:.1f}")
                     continue
                 gap = min(apart(p,q+q[:1]),apart(q,p+p[:1]))
@@ -989,7 +1000,9 @@ def seam(drawing):
 def cut(name, drawing):
     """Radii off the ladder, and joints that are neither tangent nor declared."""
     errors = []
-    for index,(op,_,_,pts) in enumerate(drawing["parts"]+drawing.get("solid",[])):
+    looks = [(ink,i) for ink in (drawing["parts"],drawing.get("solid",[])) for i in range(len(ink))]
+    for index,(ink,i) in enumerate(looks):
+        op,_,_,pts = ink[i]
         radii = []
         if op in "PVUTFQ":
             runs = [pts[j:j+4] for j in range(0,len(pts)-3,3)]
@@ -1003,7 +1016,7 @@ def cut(name, drawing):
             for p,q in joints:
                 u,v = _sub(p[3],p[2]),_sub(q[1],q[0])
                 turn = abs(math.degrees(math.atan2(_cross(u,v),_dot(u,v))))
-                if turn > .5 and (turn < 40 or name not in CORNERS):
+                if turn > .5 and (turn < 40 or name not in CORNERS) and not meet(ink,i,p,q):
                     errors.append(f"{op}{index} breaks its tangent by {turn:.1f} at {p[3][0]:.2f},{p[3][1]:.2f}")
         elif op in "EYM" and name not in ELLIPSES:
             radii = [pts[j][0] for j in range(int(op=="Y")+1,len(pts)-1,3)]
@@ -1021,21 +1034,24 @@ def tips(drawing):
     a pen ends: in a circle. The size is measured at every outward corner from
     its radius and the angle it turns through."""
     found = []
-    for index,(op,_,_,pts) in enumerate(drawing["parts"]+list(drawing.get("solid",[]))):
+    looks = [(ink,i) for ink in (drawing["parts"],drawing.get("solid",[])) for i in range(len(ink))]
+    for index,(ink,i) in enumerate(looks):
+        op,_,_,pts = ink[i]
         if op not in "BVP" or math.dist(pts[0],pts[-1]) > 1e-6:
             continue
-        runs = [pts[j:j+4] for j in range(0,len(pts)-3,3)]
-        runs = [r for r in runs if math.dist(r[0],r[3]) > 1e-6]
-        way = 1 if sum(_cross(a[0],a[3]) for a in runs) > 0 else -1
+        curves = [pts[j:j+4] for j in range(0,len(pts)-3,3)]
+        curves = [r for r in curves if math.dist(r[0],r[3]) > 1e-6]
+        way = 1 if sum(_cross(a[0],a[3]) for a in curves) > 0 else -1
         corners = []  # turn, radius, place, position in the loop
-        for i,r in enumerate(runs):
+        for j,r in enumerate(curves):
             u,v = _sub(r[1],r[0]),_sub(r[3],r[2])
             bend = way*math.atan2(_cross(u,v),_dot(u,v))
             radius = math.dist(r[0],r[3])/2/max(math.sin(abs(bend)/2),1e-9) if abs(bend) > .02 else 99
             corners.append((bend,radius,cubic(r,.5)) if radius < TIP and bend > 0 else None)
-            w = _sub(runs[(i+1)%len(runs)][1],runs[(i+1)%len(runs)][0])
+            after = curves[(j+1)%len(curves)]
+            w = _sub(after[1],after[0])
             hard = way*math.atan2(_cross(v,w),_dot(v,w))
-            corners.append((hard,0.,r[3]) if hard > .1 else (0,0,None))
+            corners.append((hard,0.,r[3]) if hard > .1 and not meet(ink,i,r,after) else (0,0,None))
         # Neighbouring small arcs are one end.
         n,start = len(corners),next((i for i,c in enumerate(corners) if c is None),0)
         run = []

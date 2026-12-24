@@ -1,7 +1,7 @@
 """What carries people, and what stands beside the way."""
 from icon_cut import box, cut, disc, ease, join, mirror, oval, pen, plates, poly, round_, shell, turn
 from icon_geom import fillet_chain, spin
-from icon_parts import bead, bend, drop, steady, wall, wave
+from icon_parts import bead, bend, drop, parted, steady, wall, wave
 from icon_shards.shard_f_things import feet
 from icon_shards.shard_z_traffic import car_seat
 
@@ -29,9 +29,12 @@ def aloft(add):
     hull = poly([(5, 1), (11, 1), (11, 12.5), (5, 12.5)], [3, 3, .25, .25])
     wing = poly([(5.9, 4.5), (5.9, 12.5), (1, 12.5), (1, 10)], [.25, .25, .75, 1])
     both = poly([(5, 1), (11, 1), (11, 5.5), (15, 10), (15, 12.5), (1, 12.5), (1, 10), (5, 5.5)], [3, 3, .75, 1, .75, .75, 1, .75])
-    jets = [pen((x, 11.75), (x, 14.25), part=i) for i, x in enumerate((6.5, 9.5), 1)]
-    add('space-shuttle', 'square', *shell(0, hull), *steady(0, wing, mirror(wing)), *jets, pivots=[(8, 8), (6.5, 12.5), (9.5, 12.5)],
-        solid=(*plates(0, both), ('G', 0, 0, [(8, 4.5), (8, 10)]), *jets))
+    # Its wings are parts of their own, that go round the hull as it rolls. In the solid they have the corner that leads over to it.
+    wings = lambda left, right: (*steady(1, right), *steady(2, left))
+    core, *sides = parted(both, hull)
+    jets = [pen((x, 11.75), (x, 14.25), part=3) for x in (6.5, 9.5)]
+    add('space-shuttle', 'square', *shell(0, hull), *wings(wing, mirror(wing)), *jets, pivots=[(8, 8), (8, 8), (8, 8), (8, 12.5), (8, 7.25)],
+        solid=(*steady(0, core), *wings(*sides), ('G', 4, 0, [(8, 4.5), (8, 10)]), *jets))
     # It stands beside its terminal. Alone, a wide cab on a shaft is a basin, and the mast its tap.
     cab, pane = [(1, 3), (11, 3), (9.25, 8.5), (2.75, 8.5)], poly([(3.75, 4.75), (8.25, 4.75), (7.75, 6.75), (4.25, 6.75)], .5)
     rest = pen((6, 1.75), (6, 3.5)), *[pen((x, 8), (x, 13.75)) for x in (4.25, 7.75)], bend([(1.75, 14.25), (14.25, 14.25), (14.25, 10.75), (7.75, 10.75)], [0, .5, 1, 0])
