@@ -1,6 +1,6 @@
 """Badges, shields, receipts, parcels, a shop and layers with a mark."""
 from icon_bodies import (
-    CORNER, LID, PARCEL, SEAL, SHIELD, bang, cross, dot, hours, lightning, little_heart, loupe, minus, parcel, plus, query, small_cog, tick)
+    CORNER, LID, PARCEL, SEAL, SHIELD, bang, cross, hours, lightning, little_heart, loupe, minus, parcel, plus, query, small_cog, tick)
 from icon_cut import box, cut, disc, ease, grow, pen, plates, rails
 from icon_parts import bend, dome, yielding
 from icon_shards.shard_zq_money import RECEIPT, low_percent
@@ -8,12 +8,10 @@ from icon_shards.shard_zr_shopping_parcels import shop
 
 
 def badges(add):
-    # The hook of `shield-question`, for a smaller one has a pinhole under the bold pen, and its dot a fifth of a unit nearer: so there are three
-    # quarters of a unit over it, under the dot and between the two.
-    ask = query(8, 6.45, 1.75)[0], *dot(8, 11)
+    # The hook of the question is a quarter less than in a shield, so there is a whole unit over it, under the dot and between the two.
     # The percent sign is the high one of `receipt-percent`. That of `percent-circle` comes too near to the clefts.
     for name, mark in (('plus', plus(8, 8)), ('minus', minus(8, 8)), ('x', cross(8, 8)), ('alert', bang(5, 8, 10.75, 1)),
-                       ('question', ask), ('percent', low_percent(8, 8, (2, 2.25), (1.25, 2.25)))):
+                       ('question', query(8, 6.4, 1.5)), ('percent', low_percent(8, 8, (2, 2.25), (1.25, 2.25)))):
         SEAL.holds(add, 'badge-'+name, *mark, seated=False, soft=True)
 
 

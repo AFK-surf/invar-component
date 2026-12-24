@@ -1,7 +1,7 @@
 """Telephones, computers and the screens one works at: what each of them is, and how it is when it is checked, in trouble, locked, struck off
 or playing."""
 from dataclasses import replace
-from icon_bodies import CORNER, FRAME, LAPTOP, MONITOR, PHONE, arrow, bang, cross, open_frame, padlock, play_mark, plus, seat, tick
+from icon_bodies import CORNER, FRAME, LAPTOP, MONITOR, PHONE, arrow, bang, cross, low_bang, open_frame, padlock, play_mark, plus, seat, tick
 from icon_cut import SLASH, bar, box, common, cut, disc, ease, grow, pen, plates, poly, rails, shell, shift
 from icon_parts import bead, behind, bend, engraved, moored, steady, yielding
 
@@ -138,12 +138,6 @@ def drives(add):
         pivots=[(8, 8), (14, 8)], solid=(*plates(0, ease(cut(whole, bar((0, 7.5), (16, 7.5)), disc(4.5, 10.5, 1)), .5)), *mark))
 
 
-def alert(y):
-    """An exclamation mark for a white that is 8 high. `bang` has a dot of 2, which beside a stem so short was the larger half of the sign.
-    This one is as wide as the stem, and under the bold pen the mark gets shorter and not wider than its white has room for."""
-    return (('I', 1, 1.75, [(8, y-2.375), (8, y-.125)]*2+[(8, y-1.875), (8, y-.625)]), ('O', 1, 0, [(8, y+2.375), (.75, 0), (8, y+1.875), (.875, 0)]))
-
-
 def before(add, name, body, base, y, room, front, solid):
     """A screen and what stands before its lower right corner, about (12, y), both on one ground. The screen gives way as that of `devices`
     does, and what carries it is over where its own wall is."""
@@ -167,8 +161,9 @@ def screens(add):
     for name, body in (('laptop', LAPTOP), ('monitor', MONITOR)):
         x, y = body.middle
         body.holds(add, name+'-check', *tick(x, y))
-        # Half a unit taller, for the stem of the mark.
-        replace(body, outline=[(u, 12 if v > 1 else 1) for u, v in body.outline], middle=(x, y+.25)).holds(add, name+'-alert', *alert(y+.25))
+        # Half a unit taller, for the stem of the mark. It has more than a unit of white over it and under its dot, as the tick has.
+        replace(body, outline=[(u, 12 if v > 1 else 1) for u, v in body.outline], middle=(x, y+.25)).holds(
+            add, name+'-alert', *low_bang(x, y+.25, 3.25, 1))
     # The triangle of `video-player`, here and in the television.
     clip = lambda y: play_mark(5.75, y, 5.25, 5.5)
     MONITOR.holds(add, 'monitor-play', *plates(1, clip(6.25)))

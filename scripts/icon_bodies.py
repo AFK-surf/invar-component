@@ -189,8 +189,9 @@ def dot(x, y, r=1, part=1):
 
 def query(x, y, r=2, part=1):
     """A question mark as a mark, 5.5 wide and as high as the chevrons of `user-switch`: `y` is the middle of its hook. The hook ends on
-    the axis of the dot, without the turn into a stem. Under the cut corner of a page it takes the hook of `help-circle`, of 1.75."""
-    hook = circle_arc(x, y, r, -155, 60)
+    the axis of the dot, without the turn into a stem. Under the cut corner of a page it takes the hook of `help-circle`, of 1.75. The least
+    is one of 1.5, for a seal and a bubble: it begins a little later, or a heavy pen shuts its mouth."""
+    hook = circle_arc(x, y, r, -155 if r > 1.5 else -140, 60)
     end = x, y+r/sin(radians(60))
     return [curve(part, hook, line(hook[-1], end)), *dot(x, end[1]+2.7, part=part)]
 
@@ -250,6 +251,15 @@ def bang(top, bottom, dot, part=0, x=8):
     tight = [(x, top + 0.5), (x, bottom - 0.375)]
     return (('I', part, HEAVIEST, [(x, top), (x, bottom), (x, top), (x, bottom)] + tight),
             ('K', part, 0, [(x, dot), (1, 0)]))
+
+
+def low_bang(x, y, stem=3, gap=.75, part=1):
+    """An exclamation mark about its middle, for a white that is no more than 8 high. `bang` has a dot of 2, which beside a stem so short was the
+    larger half of the sign. This dot is as wide as its stem at every pen, and the stem about twice as long, or at 12 px they are two dots. Under the
+    bold pen the walls come nearer, and stem and dot draw together."""
+    half = (stem+gap+PEN)/2
+    top, foot, base = y-half+PEN/2, y-half+stem-PEN/2, y+half-PEN/2
+    return [('I', part, 1.75, [(x, top), (x, foot)]*2+[(x, top+.25), (x, foot-.25)]), ('O', part, 0, [(x, base), (.75, 0), (x, base-.25), (.875, 0)])]
 
 
 def percent(x, y, part=1):

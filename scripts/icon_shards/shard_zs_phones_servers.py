@@ -2,8 +2,8 @@
 from math import atan2, degrees
 
 from dataclasses import replace
-from icon_bodies import (CELL, CORNER, LAPTOP, MONITOR, PHONE, POLE, bang, before, carved, cross, lightning, open_frame, plus, seat, small_cog,
-                         tick)
+from icon_bodies import (CELL, CORNER, LAPTOP, MONITOR, PHONE, POLE, bang, before, carved, cross, lightning, low_bang, open_frame, plus, seat,
+                         small_cog, tick)
 from icon_cut import (SLASH, apart, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, rails, round_, shell, solid,
                       turn)
 from icon_geom import chain, circle_arc, fillet_chain, line, polar, spin
@@ -265,11 +265,9 @@ def power(add):
 def draw_phones_and_screens(add):
     phones(add)
     computers(add)
-    # The case and the aerial of `tv-play`, and the mark of `monitor-alert`: its dot is as wide as its stem. The white is less high here, and so are
-    # both: with the dot of `bang` beside so short a stem the mark was a colon.
+    # The case and the aerial of `tv-play`, and the mark of `calendar-alert`, for the white is about as high as there.
     case, aerial = box(1, 4.5, 15, 14.75, 2.25), bend([(5, 1.75), (8, 4.75), (11, 1.75)], .25)
-    add('tv-alert', 'square', *shell(0, case), aerial, ('I', 1, 1.75, [(8, 7.625), (8, 9.375)]*2+[(8, 8), (8, 9)]),
-        ('O', 1, 0, [(8, 11.625), (.75, 0), (8, 11.375), (.875, 0)]), pivots=[(8, 8), (8, 9.625)])
+    add('tv-alert', 'square', *shell(0, case), aerial, *low_bang(8, 9.625), pivots=[(8, 8), (8, 9.625)])
 
 
 def draw_servers_and_printers(add):

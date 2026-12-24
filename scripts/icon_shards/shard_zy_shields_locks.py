@@ -1,5 +1,5 @@
 """What is guarded and how: shields and locks with their marks, a seal, and a heart and talks behind a lock."""
-from icon_bodies import CHAT, SEAL, SHIELD, Body, carved, cross, little_heart, lock_bow, minus, padlock, plus, query, tick
+from icon_bodies import CHAT, SEAL, SHIELD, Body, carved, cross, little_heart, lock_bow, low_bang, minus, padlock, plus, query, tick
 from icon_cut import PEN, box, common, cut, ease, grow, pen, plates, rail, rails, shell
 from icon_parts import bend, steady, yielding
 from icon_shards.shard_o_dates_talk import bubble
@@ -16,8 +16,9 @@ def shields(add):
     # writing at 16 px, and mittens under a bold pen.
     x, y = 8, 7.75
     SHIELD.holds(add, 'shield-swap', *[pen((x-2, y-s*1.625), (x, y-s*3.375), (x+2, y-s*1.625), part=1) for s in (1, -1)], turn=(x, y), seated=False)
-    # The marks have the size they have on a page. The hook of the question is that of `file-question`: the crest leaves no room for a wider one.
-    for name, mark in (('x', cross(x, y)), ('plus', plus(x, y)), ('minus', minus(x, y)), ('question', query(x, 6, 1.75))):
+    # The marks have the size they have on a page. The hook of the question is that of `file-question`: the crest leaves no room for a wider one. It
+    # hangs so low that there is a whole unit between it and either slope of the crest.
+    for name, mark in (('x', cross(x, y)), ('plus', plus(x, y)), ('minus', minus(x, y)), ('question', query(x, 6.25, 1.75))):
         SHIELD.holds(add, 'shield-'+name, *mark, turn=(x, y), seated=False)
     # Without a tick the edge alone says what it is, so it is that of `badge-check` to the letter.
     add('seal', SEAL.family, SEAL.wall(), pivots=[SEAL.pivot], seated=False, soft=True)
@@ -28,17 +29,12 @@ def shields(add):
 LOCK = Body('upright', ((2, 5.5), (14, 5.5), (14, 15), (2, 15)), (8, 10.25), 10, (lock_bow(0),))
 
 
-def alert(x, top, foot, dot):
-    """The exclamation mark of `monitor-alert` for a white that is only 6.5 high: its dot is as wide as its stem at every pen, or at 12 px they
-    are two dots. Under the bold pen the walls come nearer, and stem and dot draw together by as much."""
-    return [('I', 1, 1.75, [(x, top), (x, foot)]*2+[(x, top+.25), (x, foot-.25)]), ('O', 1, 0, [(x, dot), (.75, 0), (x, dot-.25), (.875, 0)])]
-
-
 def locks(add):
     x, y = LOCK.middle
     # Plus and minus are a quarter shorter than on a page, so the plus has the air of the cross above and below it.
-    # The plus goes round and the cross does not: upright, half way, its arms are at the wall.
-    for name, mark in (('alert', alert(x, 8.5, 9.75, 12)), ('check', tick(x, y-.125)), ('x', cross(x, y)), ('plus', plus(x, y, 1.75)),
+    # The plus goes round and the cross does not: upright, half way, its arms are at the wall. The white is only 6.5 high, so the stem of the
+    # exclamation mark is a quarter shorter than in a folder. Any less and it is a colon.
+    for name, mark in (('alert', low_bang(x, y, 2.75)), ('check', tick(x, y-.125)), ('x', cross(x, y)), ('plus', plus(x, y, 1.75)),
                        ('minus', minus(x, y, 1.75))):
         LOCK.holds(add, 'lock-'+name, *mark, seated=False)
     # `lock` with the dashes of `square-dashed`, a pen's width apart. Bow and shoulders are one piece, for they are what a lock is known by: with a gap
@@ -64,11 +60,12 @@ def beside_a_lock(add):
 def chats(add):
     # `chats`, and the front one is so large that a mark has its air. It has the round corners of `chat` and as long a tail as there: with smaller
     # ones the two were sheets of paper. Of the one behind there is no room for a corner on the left, where its line ends straight, as that of
-    # `windows`, and its plate has a small corner, or it began in a horn. Its foot turns in as there.
+    # `windows`, and its plate has a small corner, or it began in a horn. Its foot turns in as there. The mark is that of `lock-alert`.
     front, back = bubble(1, 3.5, 11, 13, 15, 3.25), box(4.5, 1, 15, 11, [.75, 3.25, 2.25, 2.25])
-    mark = alert(6, 6.5, 7.75, 10)
+    at = 6, 8.375
+    mark = low_bang(*at, 2.75)
     add('chats-alert', 'square', bend([(5.25, 1.75), (14.25, 1.75), (14.25, 10.25), (12.75, 10.25)], [0, 2.5, 1.5, 0]), *shell(0, front), *mark,
-        pivots=[(8, 8), (6, 8.25)], solid=(*plates(0, ease(cut(back, grow(front)), .5), front), *carved(mark)))
+        pivots=[(8, 8), at], solid=(*plates(0, ease(cut(back, grow(front)), .5), front), *carved(mark)))
 
 
 def draw(add):
