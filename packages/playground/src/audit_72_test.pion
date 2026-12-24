@@ -86,9 +86,16 @@ fn a72_name(tree : view::Tree, d : view::Drawn) -> String {
   }
 }
 
+///| Drawn heights already include the scale, while the clip extension is local to its view.
+fn a72_clip_h(tree : view::Tree, c : view::Drawn) -> Double {
+  let past = if c.clips && !c.clips_self { tree.clips_past_of(c.id) * tree.drawn_scale(c.id) } else { 0.0 }
+  a72_max(0.0, c.h + past)
+}
+
 ///| `hs[i]`'s box cut to what clips it between it and `stop` (an index in `hs`, not counted; `-1` all the way out):
 ///| what of it can be seen there, `(x, y, w, h)`. What scrolls round it cuts it too (scrolled away, unseen).
 fn a72_cut_to(hs : Array[(view::Drawn, Int, Bool)], i : Int, stop : Int) -> (Double, Double, Double, Double) {
+  let tree = ui::view_tree()
   let d = hs[i].0
   let mut x0 = d.x
   let mut y0 = d.y
@@ -104,7 +111,11 @@ fn a72_cut_to(hs : Array[(view::Drawn, Int, Bool)], i : Int, stop : Int) -> (Dou
       }
       if c.clips_way != 2 {
         y0 = a72_max(y0, c.y)
-        y1 = a72_min(y1, c.y + c.h)
+        let ch = match tree {
+          Some(t) => a72_clip_h(t, c)
+          None => c.h
+        }
+        y1 = a72_min(y1, c.y + ch)
       }
     }
     p = hs[p].1
@@ -144,17 +155,62 @@ fn a72_spread(blur : Double, scale : Double) -> Double {
 ///| Whether `hs[p]` is a phone's screen (said `Screen`, itself or what holds it): its edges cut what stands on it as a
 ///| device's glass does (a bar's shadow at the screen's top, a floating button's at its corner), never a fault.
 fn a72_screen(tree : view::Tree, hs : Array[(view::Drawn, Int, Bool)], p : Int) -> Bool {
-  // (the screen itself, or what clips as the screen does inside it: an app's own page as big as its screen)
   let c = hs[p].0
   let mut q = p
+  let mut prev = p
   while q >= 0 {
     let s = hs[q].0
     if tree.said_label(s.id) == "Screen" {
-      return q == p || q == hs[p].1 || ((c.x - s.x).abs() < 1.0 && (c.y - s.y).abs() < 1.0 && (c.w - s.w).abs() < 1.0 && (c.h - s.h).abs() < 1.0)
+      if q == p || q == hs[p].1 {
+        return true
+      }
+      // A padded screen can leave clipping to its surface. A clip covering all the glass cuts nothing more.
+      let glass = if !(s.clips || s.clips_self) && prev != q && (hs[prev].0.clips || hs[prev].0.clips_self) { hs[prev].0 } else { s }
+      let gh = a72_clip_h(tree, glass)
+      let ch = a72_clip_h(tree, c)
+      let x_covers = c.clips_way == 1 || (c.x <= glass.x + 1.0 && c.x + c.w >= glass.x + glass.w - 1.0)
+      let y_covers = c.clips_way == 2 || (c.y <= glass.y + 1.0 && c.y + ch >= glass.y + gh - 1.0)
+      return x_covers && y_covers
     }
+    prev = q
     q = hs[q].1
   }
   false
+}
+
+test "audit72: a scaled clip only counts as the screen if it covers the glass" {
+  // The surface is narrower than its parent. It is the glass only when the parent leaves clipping to it.
+  for sample in [(false, 0.0, 80.0, true), (false, 0.0, 60.0, false), (false, 8.0, 80.0, false), (true, 0.0, 80.0, false)] {
+    let (outer, top, past, covers) = sample
+    let t = ui::Tester::tree(fn(root : view::View) {
+      let _ = root.box(fn(screen : view::View) -> Unit {
+        let _ = screen.fixed(160.0, 120.0).scale(view::Live::Is(0.5)).clips(view::Live::Is(outer)).says(view::Live::Is(Some(view::said(view::Role::Group, label="Screen"))))
+        let _ = screen.box(fn(glass : view::View) -> Unit {
+          let _ = glass.fixed(120.0, 120.0).clips(view::Live::Is(true))
+          let _ = glass.box(fn(bar : view::View) -> Unit {
+            let _ = bar
+            .over(view::Live::Is(true), edges=(Some(0.0), Some(top), Some(0.0), None))
+            .height(view::Live::Is(Some(40.0)))
+            .clips(view::Live::Is(true))
+            .clips_past(view::Live::Is(past))
+            .says(view::Live::Is(Some(view::said(view::Role::Group, label="Bar"))))
+          })
+        })
+      })
+    }, w=300.0, h=200.0, platform=0)
+    mobile_audit::walk_on(t, 2)
+    let tree = a72_tree()
+    let hs = tree.drawn_held()
+    let mut found = false
+    for i in 0..<hs.length() {
+      if tree.said_label(hs[i].0.id) == "Bar" {
+        found = true
+        debug_assert(a72_screen(tree, hs, i) == covers, "outer \{outer}, top \{top}, past \{past}")
+      }
+    }
+    debug_assert(found, "the bar is in the screen")
+    t.dispose()
+  }
 }
 
 ///| The sides of `hs[i]`'s shadow cut by what clips round it (`window`, when given, counted as one more clip; what
@@ -180,15 +236,16 @@ fn a72_shadow_cut(tree : view::Tree, hs : Array[(view::Drawn, Int, Bool)], i : I
   let mut seen_f = false
   while p >= 0 {
     let c = hs[p].0
-    if (c.clips || c.clips_self) && c.w > 0.5 && c.h > 0.5 && a72_screen(tree, hs, p) {
-      // (a phone's screen: what is past it is past the device, the rest of the way out not asked)
-      return out.join("; ")
-    }
-    if (c.clips || c.clips_self) && c.w > 0.5 && c.h > 0.5 {
+    let ch = a72_clip_h(tree, c)
+    if (c.clips || c.clips_self) && c.w > 0.5 && ch > 0.5 {
+      if a72_screen(tree, hs, p) {
+        // (what is past the screen is past the device)
+        return out.join("; ")
+      }
       let by = a72_name(tree, c)
       let down = tree.is_scroller(c.id)
       // (one as wide or as tall as what clips it is its ground, not a floating thing: as Invar's audit skips it)
-      let full = d.w >= c.w - 2.0 || d.h >= c.h - 2.0
+      let full = d.w >= c.w - 2.0 || d.h >= ch - 2.0
       if !full && c.clips_way != 1 {
         if !seen_l && d.x >= c.x - 0.5 {
           side("left", d.x - c.x, need.0, by)
@@ -204,9 +261,10 @@ fn a72_shadow_cut(tree : view::Tree, hs : Array[(view::Drawn, Int, Bool)], i : I
           side("top", d.y - c.y, need.1, by)
           seen_t = true
         }
-        if !seen_f && d.y + d.h <= c.y + c.h + 0.5 {
-          side("foot", c.y + c.h - (d.y + d.h), need.3, by)
-          seen_f = true
+        if !seen_f && d.y + d.h <= c.y + ch + 0.5 {
+          let foot_room = c.y + ch - (d.y + d.h)
+          side("foot", foot_room, need.3, by)
+          seen_f = ch <= c.h || (need.3 > 0.5 && foot_room + 0.5 < need.3)
         }
       }
     }
@@ -4709,4 +4767,31 @@ test "audit72 r22: ReorderList detail toggles Show archived (4->3->4) with laid 
   cut.end()
   shadows.end()
   a72_shown()
+}
+
+test "audit72: an extended inner clip can leave a shadow cut by the outer card's foot" {
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(card : view::View) -> Unit {
+      let _ = card.fixed(180.0, 106.0).clips(view::Live::Is(true))
+      let _ = card.box(fn(bar : view::View) -> Unit {
+        let _ = bar.fixed(180.0, 100.0).clips(view::Live::Is(true)).clips_past(view::Live::Is(10000.0))
+        let _ = bar.box(fn(disc : view::View) -> Unit {
+          let _ = disc
+          .over(view::Live::Is(true), edges=(Some(40.0), Some(56.0), None, None))
+          .fixed(44.0, 44.0)
+          .ground(view::Live::Is(0xFFFFFFFFL))
+          .shadow(view::Live::Is((8.0, 4.0, 0x0000003FL)))
+        })
+      })
+    })
+  }, w=300.0, h=200.0, platform=0)
+  mobile_audit::walk_on(t, 2)
+  let tree = a72_tree()
+  let hs = tree.drawn_held()
+  let mut cut = ""
+  for i in 0..<hs.length() {
+    if hs[i].0.shadow.0 > 0.0 { cut = a72_shadow_cut(tree, hs, i, None) }
+  }
+  debug_assert(cut.contains("foot"), "shadow has only 6pt below it: \{cut}")
+  t.dispose()
 }
