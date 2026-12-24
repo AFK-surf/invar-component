@@ -114,7 +114,11 @@ def pull_heads(repo, commit, ask):
 
 
 def snapshot_of(root, repo, name, head, workflow, ask):
-    """The snapshot that a green run of `workflow` on `head`, of this repository's own pull request, kept as `name`, or None."""
+    """The snapshot that a green run of `workflow` on `head`, of this repository's own pull request, kept as `name`, or None.
+
+    A first attempt that wrote one had every test pass, though it was cut off after it: run again once and green, no attempt
+    of it had a test fail. Of a third attempt nobody knows what the second one's tests said.
+    """
     for artifact in json.loads(ask("api", f"repos/{repo}/actions/artifacts?name={name}&per_page=10"))["artifacts"]:
         origin = artifact["workflow_run"]
         # A fork's run keeps its artifacts here too.
@@ -122,9 +126,10 @@ def snapshot_of(root, repo, name, head, workflow, ask):
                 or origin["head_repository_id"] != origin["repository_id"]):
             continue
         run = json.loads(ask("api", f"repos/{repo}/actions/runs/{origin['id']}"))
-        # Run again, it is green by its last attempt, and the snapshot may be an earlier one's.
-        if (run["event"], run["status"], run["conclusion"], run["path"], run["run_attempt"]) != (
-                "pull_request", "completed", "success", workflow, 1):
+        if (run["event"], run["status"], run["conclusion"], run["path"]) != ("pull_request", "completed", "success", workflow):
+            continue
+        # (both times are GitHub's own, in one format; `run_started_at` is the last attempt's)
+        if run["run_attempt"] != 1 and not (run["run_attempt"] == 2 and artifact["created_at"] < run["run_started_at"]):
             continue
         with tempfile.TemporaryDirectory(dir=root) as into:
             ask("run", "download", str(origin["id"]), "--repo", repo, "--name", name, "--dir", into)

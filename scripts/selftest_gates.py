@@ -101,6 +101,26 @@ def test_cross_paradigm_gate():
         rc, out = run_cross(root)
         assert rc == 0, f"expected clean monorepo + playground GREEN:\n{out}"
 
+        # The playground's native entry reaches both through it alone; a package of any other name does not -> RED
+        def entry(name, more="", code=""):
+            write_tree(root, {
+                f"packages/{name}/pion.toml": f'[package]\nname = "{name}"\n[dependencies]\ninvar_playground = {{ path = "../playground" }}\n{more}',
+                f"packages/{name}/src/main.pion": f'import "invar_playground"\n{code}pub fn main() -> Unit {{ () }}\n',
+            })
+            said = run_cross(root)
+            shutil.rmtree(root / "packages" / name)
+            return said
+
+        rc, out = entry("playground_window")
+        assert rc == 0, f"expected the playground's window GREEN:\n{out}"
+        for name, more, code in (
+            ("playground_other", "", ""),
+            ("playground_window", 'mobile_ui = { path = "../mobile_ui" }\n', ""),
+            ("playground_window", "", 'import "desktop_ui"\n'),
+        ):
+            rc, out = entry(name, more, code)
+            assert rc == 1 and "[DEP_CROSS_PARADIGM]" in out and name in out, f"expected {name} {more}{code} RED:\n{out}"
+
     # desktop manifest -> mobile_tokens -> RED
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
@@ -897,10 +917,12 @@ def check_ci_tested():
                     return json.dumps([said])
                 if args[1].startswith(f"repos/o/r/actions/artifacts?name=ran-{head}&"):
                     of = {"id": 7, "repository_id": 1, "head_repository_id": 1, "head_sha": head, **(origin or {})}
-                    return json.dumps({"artifacts": [{"name": f"ran-{head}", "expired": False, "workflow_run": of, **(artifact or {})}]})
+                    return json.dumps({"artifacts": [] if artifact == "none" else [
+                        {"name": f"ran-{head}", "expired": False, "created_at": "2026-01-02T10:03:00Z", "workflow_run": of, **(artifact or {})}]})
                 if args[1] == "repos/o/r/actions/runs/7":
                     return json.dumps({"event": "pull_request", "status": "completed", "conclusion": "success",
-                                       "path": ".github/workflows/mine.yml", "run_attempt": 1, **(run or {})})
+                                       "path": ".github/workflows/mine.yml", "run_attempt": 1,
+                                       "run_started_at": "2026-01-02T10:00:00Z", **(run or {})})
                 return "[]"
 
             def since(sha):
@@ -921,12 +943,31 @@ def check_ci_tested():
     for bad in (dict(pull={"merged_at": None}), dict(pull={"merge_commit_sha": base}), dict(source={"id": 2}),
                 dict(pull={"base": {"ref": "other", "repo": {"id": 1}}}), dict(pull={"head": {"sha": head, "repo": None}}),
                 dict(artifact={"name": "other"}), dict(artifact={"expired": True}), dict(artifact={"workflow_run": None}),
-                dict(origin={"head_repository_id": 2}), dict(origin={"head_sha": base}), dict(run={"event": "push"}), dict(run={"conclusion": "failure"}), dict(run={"run_attempt": 2}),
+                dict(origin={"head_repository_id": 2}), dict(origin={"head_sha": base}), dict(run={"event": "push"}), dict(run={"conclusion": "failure"}),
                 dict(run={"status": "in_progress", "conclusion": None}), dict(run={"path": ".github/workflows/other.yml"}),
                 dict(text="{"), dict(text=kept.replace("true", "false")), dict(text=kept.replace("env_fp", "env")),
                 dict(fails="pulls"), dict(fails="artifacts"), dict(fails="download"), dict(commits=()), dict(dry="{"),
                 dict(dry=json.dumps(snap(package(a="9")))), dict(key=False, text=json.dumps(snap(package(a="9"))))):
         assert ask_main(**bad) is None, bad
+
+    # Run again and green by the second attempt
+    again = {"run_attempt": 2, "run_started_at": "2026-01-02T10:05:00Z"}
+    # The first had every test pass, kept its snapshot and was cut off
+    assert ask_main(run=again) == want
+    # The first had a test fail: what there is was left by the second
+    assert ask_main(run=again, artifact={"created_at": "2026-01-02T10:08:00Z"}) is None
+    # The first was cut off before its tests were through: neither left one
+    assert ask_main(run=again, artifact="none") is None
+    # Nothing says when the snapshot was left, or when the last attempt began
+    for unsaid in (dict(artifact={"created_at": None}, run=again), dict(run={**again, "run_started_at": None})):
+        assert ask_main(**unsaid) is None, unsaid
+    # A third attempt: the second may have had a test fail
+    assert ask_main(run={**again, "run_attempt": 3}) is None
+    # A later attempt leaves none, and none takes the place of the first's
+    for name in ("ci.yml", "macos.yml"):
+        flow = Path(SCRIPT_DIR, "..", ".github", "workflows", name).read_text(encoding="utf-8")
+        step = flow.split("- name: Keep the snapshot of this run for main\n")[1].split("- name:")[0]
+        assert "github.run_attempt == 1 &&" in step and "overwrite" not in step, (name, step)
 
     # What main got since, a merge one commit of it, the last ten at most
     with tempfile.TemporaryDirectory() as td:
@@ -1073,7 +1114,9 @@ def test_gates_native_only_phases():
     """What main's macOS job runs in two steps: the checks and the tests' build, then the tests alone."""
     playground = "--only-pkg packages/playground"
 
-    def run(*args, system="Darwin"):
+    drawn = 'echo png > "$PG_SHOTS/$PG_ONLY.png"'
+
+    def run(*args, system="Darwin", red="nothing", window=drawn):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             write_tree(root, {
@@ -1082,8 +1125,13 @@ def test_gates_native_only_phases():
                 "bin/pionc": """#!/bin/bash
 echo "$*" >> "$STUB_LOG"
 case " $* " in
-  *" $STUB_RED "*) exit 1 ;;
+  *" $STUB_RED "*) echo "said by the red one" >&2; exit 1 ;;
 esac
+if [ "$1" = build ]; then
+  printf '#!/bin/bash\n%s\n' "$STUB_WINDOW" > "$3"
+  chmod +x "$3"
+  exit 0
+fi
 echo '{"ok":true,"passed":2,"failed":0,"total":2,"deps_skipped":9,"tests":[]}'
 """,
                 "bin/uname": f"#!/bin/bash\necho {system}\n",
@@ -1094,26 +1142,39 @@ echo '{"ok":true,"passed":2,"failed":0,"total":2,"deps_skipped":9,"tests":[]}'
                 (root / "bin" / name).chmod(0o755)
             log = root / "asked"
             env = {k: v for k, v in os.environ.items() if k not in ("REACH_PREFIX", "REACH_KEY", "GITHUB_EVENT_NAME", "GITHUB_REF")}
-            red = args[0] if args[0] == "--no-run" else "nothing"
             env.update(PIONC=str(root / "bin" / "pionc"), PATH=f"{root / 'bin'}:{os.environ['PATH']}", STUB_LOG=str(log),
-                       STUB_RED=red, INVAR_LOOKS_EVERY="7", RUNNER_TEMP=td)
-            r = subprocess.run(["bash", str(root / "scripts" / "gates.sh"), "--native-only", *(a for a in args if a != red)],
+                       STUB_RED=red, STUB_WINDOW=window, INVAR_LOOKS_EVERY="7", RUNNER_TEMP=td)
+            r = subprocess.run(["bash", str(root / "scripts" / "gates.sh"), "--native-only", *args],
                                cwd=root, env=env, capture_output=True, text=True)
             asked = log.read_text().splitlines() if log.exists() else []
-            return r.returncode, [a.replace(td, "T") for a in asked]
+            return r.returncode, [a.replace(td, "T") for a in asked], r.stdout + r.stderr
 
-    rc, asked = run("--ci-prepare")
+    rc, asked, out = run("--ci-prepare")
     built = f"test -D INVAR_LOOKS_EVERY=7 --no-run --write-reach T/pion-reach-now.json {playground}"
-    assert rc == 0 and asked[0] == "check --json" and asked[-1] == built, (rc, asked)
-    assert "check --json packages/playground" in asked and sum(a.startswith("test ") for a in asked) == 1, asked
+    assert rc == 0 and "check --json" in asked and built in asked, (rc, asked, out)
+    assert {"check --json packages/playground", "check --json packages/playground_window"} <= set(asked), asked
+    assert sum(a.startswith("test ") for a in asked) == 1, asked
+    # The app is linked whole, and draws
+    assert sum(a.startswith("build ") and a.endswith(" packages/playground_window") for a in asked) == 1, asked
+    assert "playground window: linked and drawn" in out, out
+    for window in ("exit 3", "exit 0", drawn + "; exit 1"):
+        rc, _, out = run("--ci-prepare", window=window)
+        assert rc != 0 and "FAILED task: playground_window" in out and "linked and drawn" not in out, (window, rc, out)
     # The same package and definitions as were built, or what passed would not be known again
-    rc, asked = run("--ci-test")
+    rc, asked, _ = run("--ci-test")
     assert rc == 0 and asked == [f"test -D INVAR_LOOKS_EVERY=7 --json --timings {playground}"], (rc, asked)
-    # RED: tests that do not build
-    rc, asked = run("--no-run", "--ci-prepare")
-    assert rc != 0 and asked[-1] == built, (rc, asked)
+    # RED, whichever of those side by side it is, and all that each had to say is there
+    for red, task in (("--no-run", "test_build"), ("packages/desktop_shots", "native_checks"), ("build", "playground_window")):
+        rc, asked, out = run("--ci-prepare", red=red)
+        assert rc != 0 and f"FAILED task: {task}" in out and "said by the red one" in out, (red, rc, out)
+        assert built in asked and "[gates] test build:" in out and "+ pionc check --json packages/mobile_films" in out, (red, asked, out)
+    # The same of a pull request, whose tests run beside the checks
+    for red, task in (("--only-pkg", "playground_tests"), ("packages/playground_window", "native_checks")):
+        rc, asked, out = run(red=red)
+        assert rc != 0 and f"FAILED task: {task}" in out and "said by the red one" in out, (red, rc, out)
+        assert "+ pionc test " in out and "+ pionc check --json packages/mobile_films" in out, (red, out)
     for args, system in ((("--ci-test",), "Linux"), (("--ci-prepare", "--scope", "mobile"), "Darwin")):
-        rc, asked = run(*args, system=system)
+        rc, asked, _ = run(*args, system=system)
         assert rc == 2 and asked == [], (args, system, rc, asked)
 
 

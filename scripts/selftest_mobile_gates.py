@@ -435,7 +435,8 @@ def test_playground_strict_gate():
     gates_code = "\n".join(line.split("#", 1)[0] for line in gates_raw.splitlines())
     assert "packages/playground/registry.py" in gates_code, "gates.sh missing registry.py check"
     assert "--partial" not in gates_code, "gates.sh must never pass --partial to registry.py"
-    assert "gate check --json packages/playground" in gates_code, "gates.sh missing native playground check"
+    assert "gate check --json packages/playground\n" in gates_code, "gates.sh missing native playground check"
+    assert "gate check --json packages/playground_window\n" in gates_code, "gates.sh missing the playground window's check"
     assert "gate check --target wasm32 --json packages/playground" in gates_code, "gates.sh missing wasm32 playground check"
     assert "gate test --json packages/playground" not in gates_code, "gates.sh must not run single-package playground test without --deps"
 
@@ -800,14 +801,14 @@ def test_gates_arguments():
             "check --json packages/mobile_films",
         }
         if os.path.isdir(os.path.join(check_layers.ROOT, "packages", "playground")):
-            native.add("check --json packages/playground")
+            native |= {"check --json packages/playground", "check --json packages/playground_window"}
             native |= own
         assert set(calls) == native, f"--native-only --scope mobile ran {calls}"
 
         if os.path.isdir(os.path.join(check_layers.ROOT, "packages", "playground")):
             r_pg, calls_pg = run("--native-only", "--scope", "playground")
             assert r_pg.returncode == 0, f"--native-only --scope playground: rc={r_pg.returncode} {r_pg.stdout}{r_pg.stderr}"
-            assert set(calls_pg) == {"check --json packages/playground"} | own, f"--native-only --scope playground ran {calls_pg}"
+            assert set(calls_pg) == {"check --json packages/playground", "check --json packages/playground_window"} | own, f"--native-only --scope playground ran {calls_pg}"
 
         for args in (["--bogus"], ["--native-only", "--list"], ["--commits"], ["--native-only", "--commits", "HEAD"]):
             r, calls = run(*args)
