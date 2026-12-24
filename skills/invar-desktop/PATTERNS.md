@@ -478,7 +478,8 @@ What makes this right:
 - A chart stands in a `ChartContainer` (title, description, optional `end` and `foot`). Series are
   `chart_data(key, values, label=…)`, more than one named under the plot by the chart itself (`legend=false` where
   something else names them); colours come from the preset's chart colour (`ChartTone::C1 … C5`), never picked by hand.
-  The axis takes the same `format` as the table.
+  The axis takes the same `format` as the table. The plot ends on the card's own content edge: no margin round it by
+  hand.
 - `MetricCard` is a figure, its change and a sparkline; `change` is a share (0.124 is 12.4%), coloured by
   `up_is_good`. `StatCard` is the same without the sparkline. Their figures are as heavy as the preset's display
   weight says (700 by default, 800 or 900 under `DisplayWeight::Bold` or `Black`): pass no weight.
