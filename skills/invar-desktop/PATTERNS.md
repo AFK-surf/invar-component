@@ -295,7 +295,10 @@ pub fn ProjectActions(parent : view::View, on_delete~ : () -> Unit) -> view::Vie
   let rename = desktop_ui::DialogHost::new()
   let confirm = desktop_ui::AlertDialogHost::new()
   let filters = desktop_ui::SheetHost::new()
-  let name = ui::Field::new(text="Launch plan")
+  let called = signals::signal("Launch plan")
+  let name = ui::Field::new()
+  let tried = signals::signal(false)
+  let nameless = fn() { name.text() == "" }
   let view_open = signals::signal(false)
   let owner : signals::Signal[Option[String]] = signals::signal(None)
   let done = signals::signal(true)
@@ -304,17 +307,27 @@ pub fn ProjectActions(parent : view::View, on_delete~ : () -> Unit) -> view::Vie
     [
       desktop_ui::MenuEntry::header("Project"),
       desktop_ui::MenuEntry::item("Rename…", icon="pencil", mods=[desktop_tokens::KeyMod::Command], key="R", on_press=fn() {
+        name.set(called.get())
+        tried.set(false)
         rename.show(title=fn() { "Rename project" }, message=fn() { "Links to it keep working." }, actions=[
           desktop_ui::DialogAction::new(fn() { "Cancel" }, on_press=fn() { () }),
-          desktop_ui::DialogAction::new(fn() { "Rename" }, on_press=fn() { () }, kind=desktop_ui::DialogActionKind::Primary),
+          // (an answer that may be refused: `closes` is asked once `on_press` is done, and the dialog stays while it says no)
+          desktop_ui::DialogAction::new(fn() { "Rename" }, kind=desktop_ui::DialogActionKind::Primary, closes=fn() { !nameless() }, on_press=fn() {
+            tried.set(true)
+            if !nameless() {
+              called.set(name.text())
+            }
+          }),
         ], body=fn(v) {
-          let _ = desktop_ui::Input(v, field=name, label=fn() { "Project name" }, size=desktop_tokens::FieldSize::S)
+          let _ = desktop_ui::Field(v, label=fn() { "Name" }, error=fn() { if tried.get() && nameless() { Some("Give it a name") } else { None } }, children=fn(f) {
+            let _ = desktop_ui::Input(f, field=name, label=fn() { "Name" })
+          })
         })
       }),
       desktop_ui::MenuEntry::check("Show completed", checked=fn() { done.get() }, on_toggle=fn(v) { done.set(v) }),
       desktop_ui::MenuEntry::rule(),
       desktop_ui::MenuEntry::item("Delete…", icon="trash", destructive=true, on_press=fn() {
-        confirm.show(title=fn() { "Delete “Launch plan”?" }, message=fn() { "Its 24 files go for good. This can’t be undone." }, confirm_label=fn() { "Delete project" }, on_confirm=on_delete)
+        confirm.show(title=fn() { "Delete “\{called.get()}”?" }, message=fn() { "Its 24 files go for good. This can’t be undone." }, confirm_label=fn() { "Delete project" }, on_confirm=on_delete)
       }),
     ]
   }
@@ -339,7 +352,7 @@ pub fn ProjectActions(parent : view::View, on_delete~ : () -> Unit) -> view::Vie
     // (the modal layers: one of each for the page, opened from anywhere through its host)
     let _ = desktop_ui::Sheet(row, host=filters, title=fn() { "Filters" }, description=fn() { "Narrow the board down." }, actions=[
       desktop_ui::DialogAction::new(fn() { "Reset" }, on_press=fn() { owner.set(None) }),
-      desktop_ui::DialogAction::new(fn() { "Apply" }, on_press=fn() { filters.close() }, kind=desktop_ui::DialogActionKind::Primary),
+      desktop_ui::DialogAction::new(fn() { "Done" }, on_press=fn() { () }, kind=desktop_ui::DialogActionKind::Primary),
     ], children=fn(v) {
       // (a select inside a sheet: its card floats over the sheet, Escape closes the card first, then the sheet)
       let _ = desktop_ui::Select(v, label=fn() { "Owner" }, placeholder=fn() { "Anyone" }, options=fn() {
@@ -380,7 +393,8 @@ What the library does for you, and what you must not undo:
 - Escape closes the innermost first. With the sheet above open and its select open, Escape closes the select and the
   keys are back on the select; Escape again closes the sheet and the keys are back on the button that opened it
   (held by the test in §7).
-- Focus goes into a modal as it opens (its first control: a sheet's ×; an alert's Cancel) and is kept in it; nothing
+- Focus goes into a modal as it opens and is kept in it: to the first control of what it holds (a dialog's field, ready
+  to be typed in), else to its first answer (an alert's Cancel), else to its ×; nothing
   under it takes a press, a key or the focus. A popover, a palette and a menu take it as they open too (a hover card, a
   tip and a navigation menu do not: ↓ goes into its panel). On the first frame any of them closes the focus is back on
   what opened it, or on what had it before where code did; its ring shows only where the keys were used last. Never call
@@ -696,7 +710,7 @@ test "overlays: Escape closes the innermost first and the keys go back to what o
   }, w=1280.0, h=800.0, dark=false, platform=0)
   let _ = t.frames(30, ms=16.0)
   let focus = fn() -> String { match t.focused() { Some(n) => n.label; None => "" } }
-  let sheet_up = fn() -> Bool { t.query(view::Role::Button, label="Apply") is Some(_) }
+  let sheet_up = fn() -> Bool { t.query(view::Role::Button, label="Done") is Some(_) }
   // (the sheet, opened with the keys: Tab onto its button, Return)
   t.tab()
   let _ = t.frames(4, ms=16.0)
@@ -704,11 +718,8 @@ test "overlays: Escape closes the innermost first and the keys go back to what o
   t.key(ui::key_code_enter)
   let _ = t.frames(60, ms=16.0)
   debug_assert(sheet_up(), "the sheet is up")
-  debug_assert(focus() == "Close", "the keys went into the sheet, onto its first control: \{focus()}")
-  // (the select inside it, reached by Tab and opened with ↓: Escape closes the select alone, the keys back on its trigger)
-  t.tab()
-  let _ = t.frames(4, ms=16.0)
-  debug_assert(focus() == "Owner", "Tab reaches the select: \{focus()}")
+  debug_assert(focus() == "Owner", "the keys went into the sheet, onto the first control of what it holds: \{focus()}")
+  // (that select opened with ↓: Escape closes the select alone, the keys back on its trigger)
   t.key(ui::key_code_down)
   let _ = t.frames(30, ms=16.0)
   t.key(ui::key_escape)
