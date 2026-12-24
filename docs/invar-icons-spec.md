@@ -200,18 +200,18 @@ What stands in the world acts as it does there: by what holds it, by who moves i
 | free, whole | `Carry`, `Hop`, `Toss`, `Turn`, `Swell`, `Dip`, `Talk` | goes the way it points; in the air nothing pushes it, so it rises and falls in a parabola and keeps its spin |
 | in an open box, or loose above it | `Peek` | the box stands; who is in it ducks and pops up behind the rim, which hides what is lower, and never shows more than is drawn; what is loose is thrown up one after the other, keeps its spin in the air, and lands as it lay after one turn round its own middle |
 | on a hook, a foot or a grip | `Rock`, `Ring`, `Weigh`, `Slosh` | one hinge, that of the drawing; the far end goes 2.3 units at most, so a long arm swings through fewer degrees; what is poured in stays level, and what hangs from a beam stays plumb |
-| a part on a rail | `Go`, `Pair`, `Knobs`, `Catch` | keeps its rail and stops at its end |
+| a part on a rail | `Go`, `Pair`, `Knobs`, `Catch` | keeps its rail and stops at its end; where a rail breaks round its knob (`Knobs`: a slider, a caret in a field) each end of it gets as much longer as the knob goes away from it, so the white round the knob stays as wide |
 | a part on a hinge | `Hinge`, `Open`, `Snip`, `Fold` | in the plane, or out of it; what comes nearer is seen larger. A leaf that is drawn open is turned on from there, not from shut (`Open` takes both angles), and what it hides is drawn in the picture as a hidden part and seen as far as the leaf has bared it |
 | an edge that is fixed | `Stretch`, `Grow`, `Write`, `Draw`, `Mark` | the edge it stands on is there all the time, and a pen goes with the end of its line |
-| on an axle | `Spin`, `Rotor`, `Globe`, `Facets`, `Wring`, `Twist`, `Twirl`, `Iris` | goes one way, and ends where it lands on itself; `Twist` draws back five degrees first, the rings of `Twirl` slide to and fro, and `Iris` shuts fast and opens slowly, a little past its place, to stop as it stood |
+| on an axle | `Spin`, `Rotor`, `Globe`, `Facets`, `Swivel`, `Wring`, `Twist`, `Twirl`, `Iris` | goes one way, and ends where it lands on itself; what is round about an upright axle (`Swivel`) stands in its outline and goes half round, its handles one before it and one behind, its mark out over one rim and in over the other; `Twist` draws back five degrees first, the rings of `Twirl` slide to and fro, and `Iris` shuts fast and opens slowly, a little past its place, to stop as it stood |
 | in a window that looks for something | `Aim` | the window closes on what stands in it, holds it while the beam goes over it from edge to edge, and springs open again |
 | not at all: it flows | `Flow` with an `IconLaw` | runs along its own line and comes out of the thing it comes from, never back and never all gone at once |
-| not at all: it sends or glows | `Wave`, `Rays`, `Flicker`, `Twinkle`, `Signal`, `Flash`, `Bolt`, `Laid`, `Sound`, `Pulse`, `Rise`, `Blink` | from the source outwards, one after the other |
+| not at all: it sends or glows | `Wave`, `Rays`, `Flicker`, `Twinkle`, `Signal`, `Flash`, `Bolt`, `Laid`, `Sound`, `Pulse`, `Rise`, `Blink` | from the source outwards, one after the other; a flame stands on its foot and bends to its tip, more the higher and faster the smaller, each tongue in its own time |
 
 | Who moves it | Drives | What comes after |
 | --- | --- | --- |
 | nobody, it is a sign | `Sign`, `Quick` | a little too far home, and there |
-| a hand | `Hand`, `Leaf`, `Over`, `Swung`, `Rubs`, `Scribbles`, `Stab`, `Button` | what slides stops where it was; what stands open is opened, pressed a little past its place and let go; a page is turned right over; what is swung is taken back first; what is worked to and fro keeps its stroke until it stops |
+| a hand | `Hand`, `Leaf`, `Over`, `Swung`, `Rubs`, `Scribbles`, `Stab`, `Button` | what slides stops where it was; what stands open is opened, pressed a little past its place and let go; a page is turned right over, out of the one wall of the book and into the other; what is swung is taken back first; what is worked to and fro keeps its stroke until it stops |
 | a machine | `Motor`, `Axle`, `Beam`, `Buzz` | as fast all the way, and nothing after |
 | its own weight | `Weight`, `Latch`, `Blow`, `Stick` | fastest where it hits, and off again by what the thing gives back |
 | a spring | `Coil`, `Springs` | in at once and drawn out by hand, or bobbing until it is at rest |
@@ -229,7 +229,7 @@ The rhythm was measured frame by frame, at 60 frames a second, on the icon anima
 | `Sign`, `Quick` | 83, 250, 383, 517; crest 167, counter 283, rest 400 | arrows, marks that answer at once |
 | `Swung` | gather 150, crest 333, counter 467, rest 600 | what has a body and is swung |
 | `Hand`, `Motor` | out 267, shut 533; out 250, held to 383, home 667 | doors, drawers, lids; barriers, arms |
-| `Leaf`, `Over` | open 267, past its place 533, rest 700; over in 667 | doors, flaps and lids that are drawn open; pages |
+| `Leaf`, `Over` | open 267, past its place 533, rest 700; over in 600, at one pace | doors, flaps and lids that are drawn open; pages |
 | `Weight`, `Latch` | up 250, down 417; a weight jumps once by an eighth, to 533 | what is lifted and let go |
 | `Blow` | raised 200, down 300 | hammers, axes, knives |
 | `Hook`, `Gust` | 3.5 to 4 swings of 133 to 183 | what hangs, what is rooted |
@@ -238,6 +238,7 @@ The rhythm was measured frame by frame, at 60 frames a second, on the icon anima
 | `icon_quarter_turn` | 67 to 433, cubic (.69, 0, .68, 1) | a plus or a cross |
 | `icon_lift`, `icon_write` | 0 to 133, 133 to 350, cubic (.4, 0, .3, 1) | strokes written anew; rows keep 45 % of their length, a single stroke 30 % |
 | `icon_next_wisp` | 66 apart | rain, steam, confetti |
+| `icon_flame` | licks of 300 for one as tall as its icon, less by the fourth root of its height, for 750; its tip 0.45 of a lick after its foot | whatever burns |
 
 Parts answer 33 to 100 ms apart, never the whole drawing at once. What was pushed once swings at most three times, each smaller than the last; what is driven or worked by hand keeps its stroke until it stops. Only what has a body goes past its place; strokes and changes of state stop dead. The first and the last frame are the drawing at rest, the pen has its width in every frame, and an act that has begun is played to its end. A thicker pen leaves less white between the parts, so a part that goes a way goes that much less far (`IconTrack::spared`). Nothing that stood clear of its neighbour touches it on the way, except what is meant to: a stamp, a hammer, a letter in its tray.
 

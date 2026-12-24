@@ -88,7 +88,7 @@ def picture(area, size):
 def judge(name, drawing):
     """What the gates and the eye would say of one drawing."""
     out = list(quality.faults(name, drawing))
-    count = 1+max(part for _, part, *_ in drawing["parts"])
+    count = 1+max(part for _, part, *_ in drawing["parts"]+list(drawing["solid"]))
     if len(drawing["pivots"]) not in (0, count):
         out.append(f"pivots: {len(drawing['pivots'])} for {count} parts, give one for each, or a single one that holds them all")
     area = ink(drawing)

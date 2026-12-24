@@ -9,7 +9,7 @@ slash and badge in this shard has the same bones.
 import icon_geom as geo
 from math import asin, atan2, cos, degrees, pi, radians, sin, sqrt
 
-from icon_bodies import BUBBLE_SHELL, CHAT, RING, bang, envelope, lock_bow, person, shield_line
+from icon_bodies import BUBBLE_SHELL, CHAT, RING, bang, envelope, eye_line, lock_bow, open_eye, person, shield_line
 from icon_cut import SLASH, apart, bar, box, common, cut, disc, ease, grow, plates, poly, rails, ribbon, solid
 from icon_parts import bowl, yielding
 from icon_quality import HEAVIEST, HOLDS, PEN
@@ -106,12 +106,6 @@ def _cross_cut(h=2.75, w=0.75):
         cap = geo.circle_arc(*e, w, f - 90, f + 90)
         parts += [geo.line(parts[-1][-1] if parts else start, a), cap, geo.line(cap[-1], end)]
     return geo.chain(*parts, closed=True)
-
-
-def _lens(R=7.75, f=1, half=7):
-    """Two equal circles meeting in a lens, its corners eased by one circle."""
-    drop = sqrt((R - f) ** 2 - (half - f) ** 2)
-    return geo.belt((8, 8 + drop, R), (8 + half - f, 8, f), (8, 8 - drop, R), (8 - half + f, 8, f))
 
 
 def bell(r, low, flare, half, lip=.75):
@@ -272,9 +266,10 @@ def draw(add):
     blade = ('L', 0, 0, [(8.7, 7.3), (1.75, 14.25)]), *[('S', 0, 0, [(x, 16-x), (x+1.75, 17.75-x)]) for x in (3.5, 5.75)]
     add('key', 'square', ('C', 0, 0, [(11, 5), (4, 0)]), *blade, pivots=[(11, 5)],
         solid=(*plates(0, cut(disc(11, 5, 4), disc(11, 5, 1.5))), *blade), body=())
-    add('eye', 'strip', ('V', 0, 0, _lens()), ('K', 0, 0, [(8, 8), (1.75, 0)]))
+    lines, full, white = open_eye()
+    add('eye', 'strip', *lines, solid=full, turned=[white])
     # A shut eye has no pupil. The strike goes through its middle: half of it would hang on the strike as a dark lump.
-    add('eye-off', 'strip', ('V', 0, 0, _lens()), ('X', 2, *SLASH[2:]))
+    add('eye-off', 'strip', ('V', 0, 0, eye_line(8, 8)), ('X', 2, *SLASH[2:]))
     # One line, bent as tightly in its two steps as at its tips. The wall of a body swings round a step in a wide arc, and the white
     # in this was a star.
     bolt = geo.fillet_chain([(9.75, 1.375), (2.5, 9.25), (6.25, 9.25), (6.25, 14.625), (13.5, 6.75), (9.75, 6.75)], .25, True)

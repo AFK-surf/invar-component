@@ -1,11 +1,10 @@
 """What a doctor uses and looks after."""
 from math import asin, degrees, sqrt
 
-from icon_bodies import dot, knuckles
+from icon_bodies import dot, knuckles, open_eye
 from icon_cut import apart, bar, box, cut, disc, ease, mirror, pen, plates, rail, round_, shift, turn
 from icon_geom import chain, circle_arc, circle_circle_intersect, fillet_chain, line, polar, spin, valley
 from icon_parts import bend, drop, lean, leaned, skin
-from icon_shards.shard_zj_sparkles import lens
 
 
 def aids(add):
@@ -61,7 +60,8 @@ def medicine(add):
     halves = lambda x, y, r, a: plates(0, *apart(ease(cut(disc(x, y, r), bar(polar(x, y, 9, a), polar(x, y, 9, a+180))), .5)))
     small = halves(11.75, 4.25, 3.25, 45)
     add('tablets', 'square', ('C', 0, 0, [(5.5, 10.25), (4.5, 0)]), pen((1.75, 10.25), (9.25, 10.25)), *small, solid=(*halves(5.5, 10.25, 4.5, 0), *small))
-    add('eye-drops', 'square', ('V', 0, 0, lens(8, 11)), *dot(8, 11, 1.5, 0), *plates(1, drop(8, 3.75, 1.75, 1)), pivots=[(8, 15), (8, 1)])
+    (lines, full, white), tear = open_eye(8, 10.75, 6), plates(1, drop(8, 3.5, 1.75, 1))
+    add('eye-drops', 'square', *lines, *tear, pivots=[(8, 15), (8, 1)], solid=(*full, *tear), turned=[white])
 
 
 def draw(add):
