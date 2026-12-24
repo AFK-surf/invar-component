@@ -245,7 +245,8 @@ pub fn MyWindow(parent : view::View, chrome~ : mobile_ui::SystemChromeHost) -> v
         mobile_ui::TabItem::new("Inbox", icon="bell", badge=fn() { if unread.get() { mobile_ui::BadgeKind::Dot } else { mobile_ui::BadgeKind::NoBadge } }),
       ]
     }
-    // (the system's places are there over a pushed page too: going to one goes back to its first page)
+    // (the system's places are there over a pushed page too: going to another leaves it. A press on the place on screen is
+    // not told here: the stack goes back to its first page, or that page to its top, as in the shell's own bar)
     let go = fn(i : Int) -> Unit {
       pages.pop_to_root()
       tab.set(i)

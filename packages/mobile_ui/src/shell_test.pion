@@ -1,5 +1,7 @@
+import "hostapi"
 import "mobile_audit"
 import "mobile_tokens"
+import "nav"
 import "signals"
 import "ui"
 import "view"
@@ -690,6 +692,156 @@ test "shell: its action where the system draws the tabs stands clear of the syst
     debug_assert(pressed.v == 39, "\{name}: its end is pressed: \{pressed.v}")
     guard room.v is Some(v) else { abort("built") }
     signals::untracked(fn() { debug_assert(shell_foot(v) >= pose.h - y - 0.01, "\{name}: what a page stands at its foot is told of the button: \{shell_foot(v)}") })
+    t.dispose()
+  }
+}
+
+///| One screen on every device: a stack of pages over a shell of two tabs, the first a page of rows, the second a stack of
+///| its own in the tab; a sheet over it all with a stack in it (`inner`). On a phone its shell draws the tabs, on a device
+///| whose system draws them the system does.
+struct ShellTestAgain {
+  host : SystemChromeHost
+  chosen : signals::Signal[Int]
+  over : nav::NavController[String]
+  own : nav::NavController[String]
+  sheet : SheetHost
+  inner : nav::NavController[String]
+  did : Array[String]
+}
+
+///|
+fn ShellTestAgain::new() -> ShellTestAgain {
+  ShellTestAgain::{ host: SystemChromeHost::new(), chosen: signals::signal(0), over: nav::NavController::new("root", ""), own: nav::NavController::new("root", ""), sheet: SheetHost::new(), inner: nav::NavController::new("root", ""), did: [] }
+}
+
+///| `system`: which pose of a device whose system draws the tabs; `None` a phone, whose shell does.
+fn ShellTestAgain::on(self : ShellTestAgain, system : Option[String]) -> ui::Tester {
+  let pose = match system {
+    Some(name) => system_chrome_test_pose(name)
+    None => SystemChromeTestPose::{ name: "phone", w: 390.0, h: 844.0, top: 59.0, bottom: 34.0, right: 0.0, corners: [55.0, 55.0, 55.0, 55.0] }
+  }
+  let rows = fn(col : view::View, name : String) {
+    for i in 0..<40 {
+      let _ = col.box(fn(row) {
+        let _ = row.height(view::Live::Is(Some(48.0))).padding(view::Live::Is((20.0, 14.0, 20.0, 0.0)))
+        let _ = Label(row, text=fn() { "\{name} \{i}" }, style=mobile_tokens::TextStyle::Callout)
+      })
+    }
+  }
+  system_chrome_test_on(pose, able=system is Some(_), fn(p) {
+    ui::on_message(hostapi::system_channel, fn(json, _b) { let _ = self.host.said(json) })
+    let tabs = fn() { [TabItem::new("Inbox", icon="inbox"), TabItem::new("Issues", icon="check-circle")] }
+    let held = fn(b : view::View) {
+      let _ = b.box(fn(v) {
+        let _ = v.height(view::Live::Is(Some(200.0)))
+        let _ = NavStack(v, nav=self.inner, root=fn(b) { let _ = Label(b, text=fn() { "In the sheet" }) }, page=fn(b, route) { let _ = Label(b, text=fn() { "In the sheet, \{route}" }) })
+      })
+    }
+    let go = fn(i : Int) {
+      self.did.push("go \{i}")
+      self.chosen.set(i)
+    }
+    let _ = SystemChrome(p, host=self.host, places=tabs, selected=fn() { self.chosen.get() }, on_select=go, children=fn(root) {
+      let _ = NavStack(root, nav=self.over, root=fn(base) {
+        let _ = MobileShell(base, tabs~, selected=fn() { self.chosen.get() }, on_select=go, presence=SheetPresence::new(), page=fn(col, tab) {
+          if tab == 0 {
+            rows(col, "Inbox")
+          } else {
+            let _ = col.box(fn(v) {
+              let _ = v.height(view::Live::Is(Some(300.0)))
+              let _ = NavStack(v, nav=self.own, root=fn(b) { let _ = Label(b, text=fn() { "Issues first" }) }, page=fn(b, route) { let _ = Label(b, text=fn() { "Issues \{route}" }) })
+            })
+            rows(col, "Issues")
+          }
+        })
+      }, page=fn(v, route) { let _ = Label(v, text=fn() { "Over \{route}" }) })
+      let _ = Sheet(root, host=self.sheet, detents=[Detent::Medium], content=held)
+    })
+  })
+}
+
+///| The tab `at` pressed where it is drawn, by the shell or by the system.
+fn ShellTestAgain::press(_self : ShellTestAgain, t : ui::Tester, system : Option[String], at : Int) -> Unit {
+  if system is Some(_) {
+    system_chrome_test_said(t, "tab/\{at}")
+  } else {
+    t.click(view::Role::Tab, label=["Inbox", "Issues"][at])
+  }
+  mobile_audit::walk_on(t, 90)
+}
+
+test "shell: the tab on screen pressed again takes its page to its top, whoever draws the tabs, and is not gone to again" {
+  for system in [None, Some("outer84"), Some("land"), Some("up")] {
+    let app = ShellTestAgain::new()
+    let t = app.on(system)
+    let top = shell_test_words_y(t, "Inbox 8").unwrap_or(-1000.0)
+    shell_test_scroll(t, 114.0)
+    let down = shell_test_words_y(t, "Inbox 8").unwrap_or(-1000.0)
+    debug_assert(down < top - 100.0, "\{system.unwrap_or("phone")}: taken down, \{top} to \{down}")
+    app.press(t, system, 0)
+    let back = shell_test_words_y(t, "Inbox 8").unwrap_or(-1000.0)
+    debug_assert((back - top).abs() < 0.5, "\{system.unwrap_or("phone")}: at its top again: \{back}, not \{top}")
+    debug_assert(app.did.length() == 0, "\{system.unwrap_or("phone")}: gone to nowhere: \{app.did.join(",")}")
+    mobile_audit::assert_idle_quiet(t, ms=2000.0, most=0, label="pressed again")
+    // (another tab is gone to as ever, and leaves the one before where it was)
+    shell_test_scroll(t, 114.0)
+    app.press(t, system, 1)
+    app.press(t, system, 0)
+    let kept = shell_test_words_y(t, "Inbox 8").unwrap_or(-1000.0)
+    debug_assert(app.did == ["go 1", "go 0"] && (kept - down).abs() < 0.5, "\{system.unwrap_or("phone")}: \{app.did.join(",")}, kept at \{kept}, not \{down}")
+    t.dispose()
+  }
+}
+
+test "shell: the tab on screen pressed again goes back to the first page of a stack in it, all the way, and to its top on the next press" {
+  for system in [None, Some("outer84"), Some("land"), Some("up")] {
+    let app = ShellTestAgain::new()
+    app.chosen.set(1)
+    let t = app.on(system)
+    let top = shell_test_words_y(t, "Issues 6").unwrap_or(-1000.0)
+    app.own.push("one", "one")
+    app.own.push("two", "two")
+    mobile_audit::walk_on(t, 90)
+    shell_test_scroll(t, 114.0)
+    let down = shell_test_words_y(t, "Issues 6").unwrap_or(-1000.0)
+    // (a stack of a tab that is not on screen has no say)
+    app.press(t, system, 0)
+    app.press(t, system, 0)
+    debug_assert(signals::untracked(fn() { app.own.depth() }) == 3, "\{system.unwrap_or("phone")}: another tab's stack left alone")
+    app.press(t, system, 1)
+    app.press(t, system, 1)
+    debug_assert(signals::untracked(fn() { app.own.depth() }) == 1, "\{system.unwrap_or("phone")}: its first page")
+    let still = shell_test_words_y(t, "Issues 6").unwrap_or(-1000.0)
+    debug_assert((still - down).abs() < 0.5, "\{system.unwrap_or("phone")}: left where it was: \{still}, not \{down}")
+    app.press(t, system, 1)
+    let back = shell_test_words_y(t, "Issues 6").unwrap_or(-1000.0)
+    debug_assert((back - top).abs() < 0.5, "\{system.unwrap_or("phone")}: then its top: \{back}, not \{top}")
+    t.dispose()
+  }
+}
+
+test "shell: the system's tab on screen pressed again goes back to the first page of a stack round the shell, then to its top; a sheet is put away first" {
+  for name in ["outer84", "land", "up"] {
+    let app = ShellTestAgain::new()
+    let system = Some(name)
+    let t = app.on(system)
+    let top = shell_test_words_y(t, "Inbox 8").unwrap_or(-1000.0)
+    shell_test_scroll(t, 114.0)
+    let down = shell_test_words_y(t, "Inbox 8").unwrap_or(-1000.0)
+    app.over.push("one", "one")
+    app.over.push("two", "two")
+    mobile_audit::walk_on(t, 90)
+    app.sheet.open()
+    app.inner.push("deep", "deep")
+    mobile_audit::walk_on(t, 90)
+    app.press(t, system, 0)
+    debug_assert(!signals::untracked(fn() { app.sheet.open.get() }) && signals::untracked(fn() { app.over.depth() }) == 1, "\{name}: the sheet put away, the first page back")
+    debug_assert(signals::untracked(fn() { app.inner.depth() }) == 2, "\{name}: the sheet's own stack left alone")
+    let still = shell_test_words_y(t, "Inbox 8").unwrap_or(-1000.0)
+    debug_assert((still - down).abs() < 0.5, "\{name}: left where it was: \{still}, not \{down}")
+    app.press(t, system, 0)
+    let back = shell_test_words_y(t, "Inbox 8").unwrap_or(-1000.0)
+    debug_assert((back - top).abs() < 0.5 && app.did.length() == 0, "\{name}: then its top: \{back}, not \{top}; \{app.did.join(",")}")
     t.dispose()
   }
 }
