@@ -196,7 +196,7 @@ export function select(el, { onChange = () => {}, draw }) {
       return el.dataset.v;
     },
     set value(v) {
-      put(v);
+      put(String(v));
     },
   };
 }
