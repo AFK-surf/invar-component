@@ -94,15 +94,17 @@ selected and skipped counts separately. `main` runs every static gate and saves 
 clean pull request run of this repository keeps its snapshot, for two weeks, under its commit and Pion. `main` looks at
 those of the pull requests merged since its own snapshot, the last ten commits at most (`scripts/ci_reach.py --tested`),
 and runs the tests that passed in none of them by the fingerprint they have now: what two changes reach together, and not
-what a pull request already ran on the same code, though `main` moved on in between. A fork, a run that is not green or
+what a pull request already ran on the same code, though `main` moved on in between. A fork, a run that is not green at its first attempt or
 an error there adds nothing, which leaves `main` more to run and never less. It publishes a new snapshot only after a
 clean run. Local gates still run every test in scope.
 One macOS job (`macOS arm64`, `macos.yml`)
 runs full `--native-only`: the native checks and the Playground's own tests (its app links the system's windows, so Linux
 skips them and says so). It compares the Playground tests against a verified `reach-snap-v1` snapshot saved on `main`
-only (missing or invalid snapshot, a new pin or toolchain runs all tests; unchanged runs such as `scripts/`, `.github/`
+only (missing or invalid snapshot, a new pin or toolchain runs all tests in a pull request; unchanged runs such as `scripts/`, `.github/`
 or `docs/` skip them all, while edits inside dependency sources still run all Playground tests because the app links
-native host/film code). On pull requests, it runs where changes touch `packages/playground/`, `scripts/`, `.github/`, or
+native host/film code). On `main` it goes the Linux job's way: it builds the tests, saves the compiled objects, looks at
+what passed in this job of the pull requests merged since, and runs the rest, so a pin a pull request brought in is
+tested once. On pull requests, it runs where changes touch `packages/playground/`, `scripts/`, `.github/`, or
 a `pion.toml` or `pion.lock`, skips the planner (`macos-gate`), and records an exact-tree receipt step
 `Verified main tree <tree> (<PION_SHA>)` after `Run native gates` passes on same-repository pull requests targeting
 `main`. On pushes to `main`, `macos-gate` (`Plan macOS run`, Ubuntu, `timeout-minutes: 2`, fail-closed via

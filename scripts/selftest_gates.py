@@ -865,6 +865,8 @@ def check_ci_tested():
         ([ours, snap(package(env="f", b="2", c="3"))], [package(env="f", b="2", c="3")]),
         ([ours, snap(package(env="f", b="old"), package(name="other", d="4"))], [package(a="1"), package(name="other", d="4")]),
         ([ours, snap(package(a="1"), package(name="other", d="5"))], [package(a="1")]),
+        # Even: the first given
+        ([snap(package(env="f", a="1")), ours], [package(env="f", a="1")]),
         # A test of the same name and code in another package is another test
         ([snap(package(name="gone", a="1"))], []),
         ([], []),
@@ -894,30 +896,32 @@ def check_ci_tested():
                             "head": {"sha": head, "repo": {"id": 1, **(source or {})}}, **(pull or {})}
                     return json.dumps([said])
                 if args[1].startswith(f"repos/o/r/actions/artifacts?name=ran-{head}&"):
-                    of = {"id": 7, "repository_id": 1, "head_repository_id": 1, **(origin or {})}
+                    of = {"id": 7, "repository_id": 1, "head_repository_id": 1, "head_sha": head, **(origin or {})}
                     return json.dumps({"artifacts": [{"name": f"ran-{head}", "expired": False, "workflow_run": of, **(artifact or {})}]})
                 if args[1] == "repos/o/r/actions/runs/7":
                     return json.dumps({"event": "pull_request", "status": "completed", "conclusion": "success",
-                                       "path": ".github/workflows/ci.yml", **(run or {})})
+                                       "path": ".github/workflows/mine.yml", "run_attempt": 1, **(run or {})})
                 return "[]"
 
             def since(sha):
                 assert sha == (base if key else ""), sha
                 return list(commits)
 
-            said = ci_reach.tested(root, "o/r", "pin-", mine, "ran-", ask, since)
+            said = ci_reach.tested(root, "o/r", "pin-", mine, "ran-", ".github/workflows/mine.yml", ask, since)
             # What it answers names the file it left, and with no answer main's own still does
             assert not (said or key) or ci_reach.baseline(root, "pin-", said or mine) == path, said
             return said and json.loads(path.read_text())
 
-    want = snap(package(a="1", b="2"))
+    # A new environment in which the pull request ran all that main's old snapshot has: the pull request's
+    assert ask_main(text=json.dumps(snap(package(env="f", a="1")))) == snap(package(env="f", a="1"))
+    want = snap(package(b="2", a="1"))
     assert ask_main() == want and ask_main(key=False) == snap(package(b="2"))
     # One pull request found and the next question unanswered: the first is kept
     assert ask_main(commits=(merged, "d" * 40), fails="d" * 40) == want
     for bad in (dict(pull={"merged_at": None}), dict(pull={"merge_commit_sha": base}), dict(source={"id": 2}),
                 dict(pull={"base": {"ref": "other", "repo": {"id": 1}}}), dict(pull={"head": {"sha": head, "repo": None}}),
                 dict(artifact={"name": "other"}), dict(artifact={"expired": True}), dict(artifact={"workflow_run": None}),
-                dict(origin={"head_repository_id": 2}), dict(run={"event": "push"}), dict(run={"conclusion": "failure"}),
+                dict(origin={"head_repository_id": 2}), dict(origin={"head_sha": base}), dict(run={"event": "push"}), dict(run={"conclusion": "failure"}), dict(run={"run_attempt": 2}),
                 dict(run={"status": "in_progress", "conclusion": None}), dict(run={"path": ".github/workflows/other.yml"}),
                 dict(text="{"), dict(text=kept.replace("true", "false")), dict(text=kept.replace("env_fp", "env")),
                 dict(fails="pulls"), dict(fails="artifacts"), dict(fails="download"), dict(commits=()), dict(dry="{"),
@@ -1063,6 +1067,54 @@ esac
     # Elsewhere: not run, and said so
     rc, asked, out = run("all", system="Linux")
     assert rc == 0 and asked == [] and "playground tests: skipped on Linux" in out, (rc, asked, out)
+
+
+def test_gates_native_only_phases():
+    """What main's macOS job runs in two steps: the checks and the tests' build, then the tests alone."""
+    playground = "--only-pkg packages/playground"
+
+    def run(*args, system="Darwin"):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            write_tree(root, {
+                "pion.toml": f'invar = {{ git = "https://github.com/AFK-surf/invar.git", rev = "{"a" * 40}" }}\n',
+                "packages/playground/src/main.pion": "",
+                "bin/pionc": """#!/bin/bash
+echo "$*" >> "$STUB_LOG"
+case " $* " in
+  *" $STUB_RED "*) exit 1 ;;
+esac
+echo '{"ok":true,"passed":2,"failed":0,"total":2,"deps_skipped":9,"tests":[]}'
+""",
+                "bin/uname": f"#!/bin/bash\necho {system}\n",
+            })
+            (root / "scripts").mkdir()
+            shutil.copy2(os.path.join(SCRIPT_DIR, "gates.sh"), root / "scripts" / "gates.sh")
+            for name in ("pionc", "uname"):
+                (root / "bin" / name).chmod(0o755)
+            log = root / "asked"
+            env = {k: v for k, v in os.environ.items() if k not in ("REACH_PREFIX", "REACH_KEY", "GITHUB_EVENT_NAME", "GITHUB_REF")}
+            red = args[0] if args[0] == "--no-run" else "nothing"
+            env.update(PIONC=str(root / "bin" / "pionc"), PATH=f"{root / 'bin'}:{os.environ['PATH']}", STUB_LOG=str(log),
+                       STUB_RED=red, INVAR_LOOKS_EVERY="7", RUNNER_TEMP=td)
+            r = subprocess.run(["bash", str(root / "scripts" / "gates.sh"), "--native-only", *(a for a in args if a != red)],
+                               cwd=root, env=env, capture_output=True, text=True)
+            asked = log.read_text().splitlines() if log.exists() else []
+            return r.returncode, [a.replace(td, "T") for a in asked]
+
+    rc, asked = run("--ci-prepare")
+    built = f"test -D INVAR_LOOKS_EVERY=7 --no-run --write-reach T/pion-reach-now.json {playground}"
+    assert rc == 0 and asked[0] == "check --json" and asked[-1] == built, (rc, asked)
+    assert "check --json packages/playground" in asked and sum(a.startswith("test ") for a in asked) == 1, asked
+    # The same package and definitions as were built, or what passed would not be known again
+    rc, asked = run("--ci-test")
+    assert rc == 0 and asked == [f"test -D INVAR_LOOKS_EVERY=7 --json --timings {playground}"], (rc, asked)
+    # RED: tests that do not build
+    rc, asked = run("--no-run", "--ci-prepare")
+    assert rc != 0 and asked[-1] == built, (rc, asked)
+    for args, system in ((("--ci-test",), "Linux"), (("--ci-prepare", "--scope", "mobile"), "Darwin")):
+        rc, asked = run(*args, system=system)
+        assert rc == 2 and asked == [], (args, system, rc, asked)
 
 
 def test_gates_native_only_reach():
@@ -1366,6 +1418,7 @@ def main():
         ("a node drawn by a motion of its own that does not say so (MOTION_NOT_OWNED)", test_motion_owned_gate),
         ("upgrade.py puts words and lists in functions where the compiler asks for one", test_upgrade_puts_right),
         ("gates.sh --native-only runs the playground's own tests in every scope on macOS and no others, red where one is", test_gates_run_the_playground_tests),
+        ("gates.sh --native-only builds, then tests, in main's two steps, on macOS with the whole workspace alone", test_gates_native_only_phases),
         ("gates.sh --native-only uses verified reach snapshots (PR read, main write, fail-closed)", test_gates_native_only_reach),
     ]
     for name, fn in unified:
