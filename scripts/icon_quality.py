@@ -448,11 +448,11 @@ def carved(rows):
     for op,_,_,pts in rows:
         if op == "P":
             plates.append(dots_along(pts,4)[:-1])
-        elif op in "VCH":
+        elif op in "VCHKD":
             shells.append(outline(op,pts))
         elif op == "B":
             shells.append(list(pts))
-        elif op not in "LAGSUTQEKD":
+        elif op not in "LAGSUTQE":
             return list(rows)  # a kind whose body is not known here
     out = []
     for op,part,side,pts in rows:
@@ -913,12 +913,17 @@ def owned(drawing):
     return out
 
 
-def carries(drawing, marks="GQPKDOIC"):
-    """Whether the filled icon has marks (of these kinds) of one part on a plate of another, so that they are cuts in it and all is one piece."""
+def carried(drawing, marks="GQPKDOIC"):
+    """The marks (of these kinds) one part of the filled icon has on a plate of another."""
     rows = drawing["solid"] or drawing["parts"]
     plates = [(part,trace(op,pts)) for op,part,_,pts in rows if op in "BACVMPKHDF"]
-    return any(part and any(part != other and any(_within(p,rim) for p in trace(op,pts)) for other,rim in plates)
-               for op,part,_,pts in rows if op in marks)
+    return (row for row in rows if row[1] and row[0] in marks
+            and any(row[1] != other and any(_within(p,rim) for p in trace(row[0],row[3])) for other,rim in plates))
+
+
+def carries(drawing):
+    """Whether it has any, so that they are cuts in it and all is one piece."""
+    return next(carried(drawing),None) is not None
 
 
 def loose(drawing):
@@ -1142,7 +1147,7 @@ def clash(drawing):
 def drowned(drawing):
     """A line of ink that lies in a body of the solid from end to end: black on black. What is meant to be seen there is cut out of it."""
     rows = drawing.get("solid") or drawing["parts"]
-    bodies = [(op,outline(op,pts) if op != "B" else list(pts)) for op,_,_,pts in rows if op in "PVCHB"]
+    bodies = [(op,outline(op,pts) if op != "B" else list(pts)) for op,_,_,pts in rows if op in "PVCHKDB"]
     out = []
     for index,(op,_,_,pts) in enumerate(rows):
         if op in "LSUTFA" and pts[0] != pts[-1]:

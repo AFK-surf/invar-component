@@ -359,7 +359,7 @@ def things(add):
     add('lifebuoy', 'disc', ring_(8, 8, 7), ring_(8, 8, 3.5), *[pen(polar(8, 8, 2.75, a), polar(8, 8, 6.25, a)) for a in (45, 135, 225, 315)],
         solid=plates(0, *apart(ease(cut(disc(8, 8, 7), disc(8, 8, 2.75), *[turn(bar((-1, 8), (17, 8), AIR), a) for a in (45, 135)]), .25))))
     add('pi', 'square', pen((1.75, 3.75), (14.25, 3.75)), pen((5, 3.75), (5, 13)), bend([(10.75, 3.75), (10.75, 13), (13.25, 13)], [0, 1.75, 0]))
-    add('dart', 'square', ('U', 0, 0, circle_arc(7, 9, 5.25, 0, 270)), bead(7, 9, 1.25), pen((7, 9), (13.75, 2.25), part=1), bend([(10.75, 2), (10.75, 5.25), (14, 5.25)], [0, .5, 0], 1), pivots=[(7, 9)] * 2)
+    add('dart', 'square', ('U', 0, 0, circle_arc(7, 9, 5.25, 0, 270)), bead(7, 9, 1.25), pen((7, 9), (13.75, 2.25), part=1), bend([(10.75, 2), (10.75, 5.25), (14, 5.25)], [0, .5, 0], 1), pivots=[(7, 14.25), (7, 9)])
     bat = turn(ease(join(disc(8, 5, 5.25), box(6, 9, 10, 16, [0, 0, 1.5, 1.5])), .75), -45)
     edge = leaned(0, (3.75, 6.25), (12.25, 6.25), angle=-45)
     add('table-tennis', 'square', *shell(0, bat), edge, bead(2.75, 13, 1.5, 1), pivots=[(8, 8)], solid=(*plates(0, *apart(ease(cut(bat, turn(bar((0, 6.5), (16, 6.5)), -45)), .25))), bead(2.75, 13, 1.5, 1)))

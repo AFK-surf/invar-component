@@ -1240,6 +1240,18 @@ def test_icon_ends():
     assert "beside itself" in said("Spin(120.0)",drawn(("B",0,3,teeth)))[0] and not said("Spin(120.0)",drawn(("B",0,3,geo.reaching(teeth,3))))
     assert "its hinge" in said("Spin(180.0)",drawn(*long,pivots=[(8,8.04)]))[0]
     assert said("Pulse(Quick,0.15)",drawn(*body,*mark(3.75))) and not said("Pulse(Quick,0.15)",drawn(*body,*mark(2.5)))
+    # What runs along a line is a line of the pen. Cut out of a plate it stands still, and only an area comes out in two pieces.
+    for word in ("Flow(Climbs,1.25)","Press(Bursts,1.0,0.0,1.5,0.0)"):
+        for kind,run,bad in (("G",[(5,8),(11,8)],True),("Q",[(5,8),(7,6),(9,10),(11,8)],True),("Q",[(5,8),(7,6),(9,10),(5,8)],False),("L",[(5,8),(11,8)],False)):
+            assert any("a line that flows" in fault for fault in said(word,dict(drawn(*body,*mark(1),("L",2,0,[(5,8),(11,8)])),solid=[*body,(kind,2,0,run)])))==bad,(word,kind)
+    # A wheel is seen to turn by what is on it, and white is not seen on a line, nor black on a disc.
+    wheel,spoke=[*body,("K",0,0,[(8,8),(3,0)])],[(6,8),(10,8)]
+    for kind,bad in (("G",False),("S",True)):
+        assert bool(said("Ride(1.5)",dict(drawn(*wheel,("L",1,0,spoke)),hidden=(1,),solid=[*wheel[-1:],(kind,1,0,spoke)])))==bad,kind
+    assert [op for op,*_ in quality.carved([*wheel[-1:],("G",1,0,spoke)])]==["K","G"]
+    # What bends with marks cut out of it bends as one, so it stands on one foot.
+    white=("G",1,0,[(5,8),(11,8)])
+    assert said("Sway(Gust(150.0),11.0,40.0)",drawn(*body,white,pivots=[(8,14),(8,8)])) and not said("Sway(Gust(150.0),11.0,40.0)",drawn(*body,white,pivots=[(8,14),(8,14)]))
     # A line on an object is carved out of the body, and drawn with the pen where there is none.
     kinds=[op for op,*_ in quality.carved([*body,("G",0,0,[(5,8),(11,8)]),("G",0,0,[(0,1),(0,15)])])]
     assert kinds==["V","G","L"]

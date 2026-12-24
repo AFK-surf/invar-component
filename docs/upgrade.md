@@ -568,7 +568,6 @@ A change to a public name adds its row here, in the pull request that makes it.
 | `icon_bolt`, each pair a time and how much is seen by then | each pair the time from which and the time to which the mark is gone |
 | `icon_go`, `icon_quick`, `icon_shut`, `icon_rattle`, `icon_roll`, `icon_tap`, `icon_no`, `icon_blow`, `icon_thump`, `icon_scan`, `icon_push`, `icon_breath`, `icon_swell`, `icon_gesture_rattle` | `IconDrive::at(ms)` of the one that moves it |
 | `icon_yield(name, back)` | `icon_yield(back)` |
-| `IconBody::turn`, `icon_body_of(turn=)` | none: a part alone is turned out of its plane (`IconPose::turn`) |
 | `invar_icons::invar_rotation(id, part)` | none: a part is drawn at the angle it stands at |
 | `desktop_tokens::icon_busy_hinge` | removed; `status-busy` turns through `ui::cycle_spin(..., in_box=true)` about the icon box center |
 | `desktop_ui::menu_dot`, `desktop_tokens::menu_dot_d` | none: a `MenuRadio` row without `lead` now draws a `check` glyph (matching `MenuCheck` and `MenuRadio` with `lead`) |
@@ -583,5 +582,5 @@ A change to a public name adds its row here, in the pull request that makes it.
 | `mobile_ui::glyph_clear(name, size, weight)` | the same, and `style`, the library that draws it (`mobile_tokens::icon_style(v)`) |
 | `desktop_tokens::icon_flame`, the walk of a flame that swelled | `icon_licked(ms, high, beside, tall, far)`: where a point of a flame is, by how high it is in it |
 | a `match` over `desktop_tokens::IconGesture` or `IconEdge` with no arm for the rest | new are `IconGesture::Swivel(face)`, what is round about an upright axle and goes half round it, and `IconEdge::Beside(reach)`, behind the body it goes round |
-| a `match` over `desktop_tokens::IconGesture` with no arm for the rest | new are `Sway(drive, most, twist)` and `Flutter(most)`, what is held by one end or edge and bends; `Ride(way)`, what rolls on wheels; `Keys(degrees)`, what is played with two thumbs; `Press(law, far, x, y, degrees)`, a head under a finger and what it lets out; `Rattle(degrees)`; `Shine(degrees)` |
+| a `match` over `desktop_tokens::IconGesture` with no arm for the rest | new are `Sway(drive, most, twist)` and `Flutter(most)`, what is held by one end or edge and bends; `Ride(way)`, what rolls on wheels; `Keys(degrees)`, what is played with two thumbs; `Press(law, far, x, y, degrees)`, a head under a finger and what it lets out; `Rattle(degrees)`; `Shine(degrees)`. The `Sway`, `Rattle` and `Press` of old are other gestures, told above |
 | `desktop_tokens::IconBody::{ … }` written out | it has a `lean` and a `turn` too: `icon_body_of(lean=, turn=)` |

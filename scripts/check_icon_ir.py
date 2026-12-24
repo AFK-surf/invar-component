@@ -190,8 +190,12 @@ def loose_hinges(gesture, masters):
         elif word in ("Facets","Shine") or word == "Flow" and said[0] == "Gleams":
             if shown := set(range(1,count))-set(drawing["hidden"]):
                 yield f"{name}: parts {sorted(shown)} are there at rest, and {said[0] if word == 'Flow' else word} are not"
-        elif word == "Flow" and icons.carries(drawing,"G"):
+        elif word in ("Flow","Press") and any(tuple(pts[0]) != tuple(pts[-1]) for *_,pts in icon_quality.carried(drawing,"GQI")):
             yield f"{name}: a line that flows is cut out of a plate, and only an area can come out of one in two pieces"
+        elif word == "Ride" and (black := icon_quality.drowned(drawing)):
+            yield f"{name}: what turns with a wheel is not seen on it: {black[0]}"
+        elif word in ("Sway","Flutter") and icons.carries(drawing) and len(set(hinges)) > 1:
+            yield f"{name}: it bends, with marks cut out of it, in one piece, and stands on {len(set(hinges))} hinges"
     if "pub fn icon_framed(" not in gesture:
         return
     framed = re.findall(r'"([^"]+)"',gesture.split("pub fn icon_framed(",1)[1].split("=> true",1)[0])

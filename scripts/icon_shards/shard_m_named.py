@@ -82,7 +82,7 @@ def gear(add):
     tank = box(5.5, 5.5, 13.5, 15, [3.25, 3.25, 1.25, 1.25])
     hose, lever = (bend([(9.5, 6.25), (9.5, 3.5)], []), bend([(9.5, 3.5), (2.75, 3.5), (2.75, 9)], [0, 2.5, 0])), bend([(9.5, 3.5), (13.5, 2)], [], 2)
     horn = poly([(1.75, 8), (3.75, 8), (4.5, 12), (1, 12)], .75)
-    foam = plates(1, *[disc(x, y, .75) for x, y in ((1.25, 14.5), (3, 14.75), (4.75, 14.25))])
+    foam = plates(1, *[disc(x, y, .5) for x, y in ((1.25, 13.75), (2.75, 14.5), (4.25, 13.75))])
     add('extinguisher', 'upright', wall(0, tank), *hose, *steady(0, horn), *foam, lever, hidden=(1,), pivots=[(8, 15), (2.75, 10.75), (9.5, 3.5)], solid=(*plates(0, tank), *hose, *plates(0, horn), *foam, lever), soft=True)
     # The panels lie on the body, line on line, and are as large as it is: small and on a rod they were a dumb-bell. One wave, of its middle.
     bus = turn(box(5.5, 4.25, 10.5, 11.75, 1), 45)

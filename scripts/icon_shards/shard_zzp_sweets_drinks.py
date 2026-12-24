@@ -177,12 +177,12 @@ def cups(add):
         pivots=[(8, 10), (8, 3.5)],
         solid=(pen((3.25, 6.25), (12.75, 6.25)), dome, *straw, ('B', 0, (8, .5), [(2.75, 8), (13.25, 8), (12.5, 15), (3.5, 15)]), *[dot(x, y+.5, 1) for x, y in pearls]))
 
-    # Tall, and a little narrower at the brim: with straight sides and its bubbles on one plumb line it was a traffic light. The bubbles stay
-    # over each other while the glass goes, and beside a heavy pen they stand in the middle, or they touch its walls.
+    # Tall, and a little narrower at the brim: with straight sides and its bubbles on one plumb line it was a traffic light. The bubbles
+    # stand in the middle, or beside a heavy pen they touch its walls.
     flute, stem = poly([(5, 1), (11, 1), (11.75, 11.5), (4.25, 11.5)], [.5, .5, 3.25, 3.25]), (pen((8, 11), (8, 14.25)), pen((5.25, 14.25), (10.75, 14.25)))
-    # Each comes from where the one below it was.
+    # They come out of the foot and the wall of the glass. From the place of the one below, the upper one ran into it.
     bubbles = (8.25, 4.5), (7.75, 7.75)
-    add('champagne', 'upright', *shell(0, flute), *stem, *[('O', i, 0, [(x, y), (.75, 0), (8, y), (.75, 0)]) for i, (x, y) in enumerate(bubbles, 1)], pivots=[(8, 11.5), bubbles[1], (8, 10)],
+    add('champagne', 'upright', *shell(0, flute), *stem, *[('O', i, 0, [(x, y), (.75, 0), (8, y), (.75, 0)]) for i, (x, y) in enumerate(bubbles, 1)], pivots=[(8, 11.5), (10, 8), (8, 10)],
         solid=(*plates(0, flute), *stem, *[q for i, b in enumerate(bubbles, 1) for q in hole(disc(*b, .75), i)]))
 
     # Its neck is a dark sleeve and its label a dark band. An outlined neck with a line below is the bottle.

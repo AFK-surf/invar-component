@@ -88,7 +88,7 @@ def land(add):
     add('dunes', 'square', *shell(0, body), *steady(0, ease(common(grow(body, -.5), east))), sun,
         solid=(*plates(0, *apart(ease(cut(body, ribbon(crest))))), sun))
 
-    # The pole goes on for the mouth of the sock, as that of `flag` does for its cloth, and the sock turns about it.
+    # The pole goes on for the mouth of the sock, as that of `flag` does for its cloth, and the sock is fast to it: a wave runs from there to its loose end.
     stripe = lambda x: ('G', 1, 0, [(x, 2.5+.14*(x-2)), (x, 9.5-.18*(x-2))])
     add('windsock', 'square', ('A', 0, 0, [(2, 14.25), (2, 3.75)]), ('B', 1, 6, [(2, 1.75), (14.5, 3.5), (14.5, 8), (2, 10.25)]),
         stripe(6.25), stripe(10.25), pivots=[(2.75, 14.25), (2.75, 6)])

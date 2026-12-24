@@ -392,7 +392,7 @@ def objects(add):
         solid=(('U', 1, 0, frame(14.25)), *plates(2, leaf), sill))
     gong = ('U', 0, 0, circle_arc(8, 13, 5.25, 180, 360)), bend([(1.75, 13), (14.25, 13)], [])
     # The knob goes down into its neck, which stands, and the sound leaves the bell on both sides of it.
-    neck, press = pen((8, 6.5), (8, 7.75)), (pen((8, 4.75), (8, 6.5), part=2), pen((6.75, 4.75), (9.25, 4.75), part=2))
+    neck, press = bend([(8, 6.5), (8, 7.75)], []), (bend([(8, 4.75), (8, 6.5)], [], 2), bend([(6.75, 4.75), (9.25, 4.75)], [], 2))
     sound = [pen(polar(8, 13, 8.25, a), polar(8, 13, 10.25, a), part=1) for a in (-128, -52)]
     add('service-bell', 'tray', *gong, neck, *sound, *press, hidden=(1,), pivots=[(8, 13), (8, 13), (8, 5)], solid=(*plates(0, dome(8, 13, 6)), gong[1], neck, *sound, *press))
 
