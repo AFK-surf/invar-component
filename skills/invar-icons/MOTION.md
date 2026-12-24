@@ -105,10 +105,10 @@ python3 scripts/check_icon_motion.py --out out --shots "$SHOTS"
 ```
 
 It draws every icon 240 times a second, 203 large pictures: nothing may lose three quarters of its ink, change by more than a
-fifth between two frames, or end anywhere but on its drawing. It does not see whether an act is true. `INVAR_LOOK` and
-`INVAR_FEEL=brisk` have it do the same in another style. The limits are those of the default style, and a finer line or a quicker
-act goes a little past them: there only a name counts that it did not give before the change. Not `lively`: there the pictures end
-after 732 ms of an act, and a longer one is reported though it lands.
+fifth between two frames, act so little that nobody sees it (a hundredth of its ink), or end anywhere but on its drawing. It does
+not see whether an act is true. `INVAR_LOOK` and `INVAR_FEEL` have it do the same in another style. The limits are those of the
+default style, and a finer line or a quicker act goes a little past them: there only a name counts that it did not give before
+the change.
 
 ## 5 What reviews found, and the rule each left behind
 

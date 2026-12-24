@@ -13,11 +13,12 @@ from gen_invar_icons import names
 COLUMNS = 24    # `shots_icons_columns`
 SCALE = 4
 SIDE = 32 * SCALE
-STEPS = 202
 # A stroke that is written anew keeps 0.3 of its length and a wave as much of its ink, so nothing is ever gone.
 LEAST = 0.25
 # What may change from one frame of 240 to the next. The corner of a sheet that turns into a tick comes closest.
 MOST = 0.2
+# What an act has to change at its height, as a share of the ink, or nobody sees it.
+SEEN = 0.01
 
 
 def capture(binary, out):
@@ -47,9 +48,11 @@ def measure(out):
         blocks = image.reshape(rows, SIDE, COLUMNS, SIDE).transpose(0, 2, 1, 3)
         return blocks.reshape(rows * COLUMNS, -1)[:n]
 
+    # As many as the feel takes for the longest act: 202 in the usual one.
+    steps = max((int(p.stem[5:]) for p in out.glob("step-*.png")), default=0)
     ink, changes, distance = [], [], []
     peak, most = np.zeros(n), np.zeros(n)
-    for step in range(STEPS + 1):
+    for step in range(steps + 1):
         image = cv.imread(str(out / f"step-{step}.png"), cv.IMREAD_GRAYSCALE)
         if image is None or image.shape != (rows * SIDE, COLUMNS * SIDE):
             raise ValueError(f"Missing or invalid grid at frame {step}")
@@ -83,14 +86,15 @@ def measure(out):
         astray = scripted and end_lsb[j] > 1
         jumps = changes[:,j] * (ink[:-1,j]+ink[1:,j]) / (2*max(1e-9, ink[0,j]))
         missing, abrupt = ratio < LEAST, delta > MOST
-        yield dict(name=name, parts="|".join(actions), active=active,
+        unseen = active and peak[j] / (255 * SCALE ** 2) < SEEN * ink[0, j]
+        yield dict(name=name, parts="|".join(actions), active=active, frames=steps + 1,
                    script_return_lsb=int(end_lsb[j]) if scripted else None,
                    ink_start=ink[0, j], ink_end=ink[-1, j], ink_min=ink[:, j].min(),
                    ink_fraction=ratio, max_changed_area=peak[j] / (255 * SCALE ** 2),
                    adjacent_delta=delta, delta_frame=1 + changes[:, j].argmax(),
                    threshold_distance=distance[:, j].max(), distance_frame=1 + distance[:, j].argmax(),
                    peak_relative_to_rest=jumps.max(),
-                   failed=bool(missing or abrupt or astray or active != moved or min(ink[0,j],ink[-1,j]) <= 0))
+                   failed=bool(missing or abrupt or unseen or astray or active != moved or min(ink[0,j],ink[-1,j]) <= 0))
 
 
 def main():
@@ -108,7 +112,7 @@ def main():
         writer = csv.DictWriter(stream, list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
-    print(f'{len(rows)} names, {sum(r["active"] for r in rows)} moving, {len(rows)*(STEPS+1)} samples')
+    print(f'{len(rows)} names, {sum(r["active"] for r in rows)} moving, {len(rows)*rows[0]["frames"]} samples')
     print(f'Minimum ink {min(r["ink_fraction"] for r in rows):.2%}, '
           f'maximum adjacent change {max(r["adjacent_delta"] for r in rows):.2%}')
     failed = [r["name"] for r in rows if r["failed"]]
