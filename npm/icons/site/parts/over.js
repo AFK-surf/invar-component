@@ -20,7 +20,7 @@ const bend = (corner) => {
 
 export const html = () => `
   <header>
-    ${said(["144 looks", "144 种样子"], "h2")}
+    ${said(["Compare the looks", "对比样子"], "h2")}
     <input type="range" class="ui-slider" min="0" max="1000" value="0" aria-label="Spread" data-zh-label="摊开程度">
     <p class="count"></p>
   </header>
@@ -93,9 +93,9 @@ export function start(page, el) {
     const piles = steps.map((n) => mean(144 / n));
     const d = upright ? 1 : 0;
     const apart = (n) => Math.abs(piles[n][1][d] - piles[n][0][d]);
-    const big = upright ? Math.min(w * 1.12, 620) : 580;
+    const big = upright ? Math.min(w * 0.9, 460) : 440;
     const low = upright ? big * 0.9 : high;
-    room = { w, high, low, piles, small, big, mid: [w / 2, (upright ? low : high) / 2], sizes: [big, Math.min(big, apart(1) * 1.08), apart(2) * 1.08, small], dpr: Math.min(2, devicePixelRatio || 1) };
+    room = { w, high, low, piles, small, big, mid: [w / 2, (upright ? low : high) / 2], sizes: [big, Math.min(big * 0.8, apart(1) * 1.08), apart(2) * 1.08, small], dpr: Math.min(2, devicePixelRatio || 1) };
     canvas.width = Math.round((w + 2 * BLEED) * room.dpr);
     canvas.style.width = `${w + 2 * BLEED}px`;
     canvas.height = Math.round((high + 2 * BLEED) * room.dpr);

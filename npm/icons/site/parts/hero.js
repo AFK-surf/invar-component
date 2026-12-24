@@ -11,7 +11,7 @@ const ink = (see, name, at) => {
 const whole = (look) => ({ ...look, lean: +(look.stance === "leaning") });
 
 export const html = (see) => `
-  <h1>${said(["The line stays.", "线不变"])} ${said(["The look is yours.", "样子随你"])}</h1>
+  ${said(["One drawing, 144 looks", "一份线稿，144 种样子"], "h1")}
   <div class="stage">
     <svg id="pen" class="new" viewBox="-20 -20 520 520" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="${first}"><g>${ink(see, first, whole(plain))}</g><path class="line" pathLength="1" d="${see.line(first, SIZE, plain)}"/></svg>
   </div>`;

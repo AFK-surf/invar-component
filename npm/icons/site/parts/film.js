@@ -14,7 +14,7 @@ const lineOf = (look) => ({ ...look, fill: "outlined", stroke: 1.5, corner: { "r
 const lasts = (svg) => parseFloat(svg.match(/dur="([\d.]+)ms"/)?.[1]) || 0;
 
 export const html = (see) => `
-  ${said(["Like the real thing", "动得像它自己"], "h2")}
+  ${said(["Motion, frame by frame", "逐帧看动效"], "h2")}
   <button type="button" class="large" aria-label="Pause" data-zh-label="暂停"><div>${see.draw(reel[0], LARGE)}</div><svg class="line" viewBox="0 0 ${LARGE} ${LARGE}" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="${see.line(reel[0], LARGE, plain)}"/></svg></button>
   <div class="plate" role="slider" tabindex="0" aria-label="Moment of the act" data-zh-label="动作的时刻" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
     <div class="frames">${Array.from({ length: FRAMES }, (_, i) => `<i style="--at:${i}"></i>`).join("")}</div>
