@@ -1,39 +1,38 @@
-// Six things, each marked in the style that suits it. A press on one has the whole page wear it.
-import { esc, mannerOf, manners, opens, presets, said } from "../views.js";
+// Six sheets of stickers, one to a style: to be looked at, and moving as they are.
+import { manners, opens, presets, said } from "../views.js";
 
-/** Each thing, by its style: `icon(name, size)` is drawn in that style, `t` says it in both languages. */
-const t = (en, zh) => said([en, zh]);
-const things = {
-  plain: (icon) => `<span class="panel">${[["wifi", "Network", "网络"], ["bell", "Alerts", "通知"], ["globe", "Language", "语言"], ["lock", "Privacy", "隐私"]].map(([name, en, zh]) => `<span>${icon(name, 20)}${t(en, zh)}${icon("chevron-right", 16)}</span>`).join("")}</span>`,
-  playful: (icon) => `<span class="stickers">${[["dog", 56], ["ice-cream", 40], ["rocket", 64], ["guitar", 48], ["balloon", 40]].map(([name, size]) => `<span>${icon(name, size)}</span>`).join("")}</span>`,
-  athletic: (icon) => `<span class="watch"><span>${icon("timer", 20)}<em>24:06</em></span><strong>5:24</strong><span>${icon("heart-pulse", 24)}<em>148</em>${icon("flame", 24)}<em>312</em></span></span>`,
-  technical: (icon) => `<span class="plate">${[["plug", "5 V"], ["bluetooth", "5.4"], ["thermometer", "0–40 °C"], ["droplet", "IP 67"], ["cpu", "64 bit"], ["recycle", "PCB"]].map(([name, text]) => `<span>${icon(name, 32)}<em>${text}</em></span>`).join("")}</span>`,
-  soft: (icon) => `<span class="clock"><strong>22:40</strong><span>${["moon", "alarm-clock", "music", "lamp"].map((name) => `<span>${icon(name, 24)}</span>`).join("")}</span></span>`,
-  editorial: (icon) => `<span class="contents"><strong>${t("Contents", "目录")}</strong>${[["leaf", "Garden", "园艺", 12], ["wine", "Table", "餐桌", 34], ["plane", "Away", "远行", 58], ["book-open", "Reading", "阅读", 76]].map(([name, en, zh, page]) => `<span>${icon(name, 24)}${t(en, zh)}<em>${page}</em></span>`).join("")}</span>`,
+/** Drawn as at 24 px and shown enlarged: drawn large, the thin pen and the thick one come close to each other. */
+const AT = 24;
+/** The stickers of each style: `[icon, its size, x, y, width, height, turn]`. One white, one shadow, about one weight in all
+ * six; only what is on them and how they are cut (app.css) is the style's own. */
+const sheets = {
+  // squares, set about one point
+  plain: [["compass", 64, 4, 4, 124, 124], ["calendar", 48, 136, 36, 92, 92], ["folder", 32, 236, 68, 60, 60], ["message-circle", 40, 48, 136, 80, 80], ["image", 56, 136, 136, 108, 108]],
+  // round, stuck on by hand
+  playful: [["dog", 56, 13, 17, 116, 116, -8], ["ice-cream", 40, 137, 9, 80, 80, 10], ["rocket", 64, 131, 97, 132, 132, 6], ["guitar", 48, 27, 143, 96, 96, 12], ["balloon", 32, 225, 41, 62, 62, -6]],
+  // on the run
+  athletic: [["footprints", 64, 26, 8, 136, 116], ["timer", 48, 168, 32, 104, 92], ["trophy", 40, 6, 132, 88, 76], ["heart-pulse", 56, 99, 132, 124, 104], ["flame", 32, 236, 132, 62, 56]],
+  // by the grid, corners off
+  technical: [["cpu", 72, 34, 8, 152, 152], ["plug", 40, 194, 8, 72, 72], ["bluetooth", 40, 194, 88, 72, 72], ["thermometer", 40, 34, 168, 72, 72], ["ruler", 40, 114, 168, 152, 72]],
+  // pebbles
+  soft: [["moon", 64, 2, 22, 136, 116], ["cloud", 40, 143, 10, 92, 80], ["teapot", 72, 134, 97, 142, 124], ["lamp", 48, 30, 144, 98, 92], ["alarm-clock", 32, 241, 38, 62, 60]],
+  // paper, upright
+  editorial: [["book-open", 64, 13, 0, 116, 152], ["leaf", 48, 137, 40, 86, 112], ["pen", 32, 231, 72, 56, 80], ["camera", 40, 57, 160, 72, 88], ["wine", 40, 137, 160, 86, 88]],
 };
 
 export const html = (see) => `
-  ${opens(["Six styles", "六种风格"], ["Each suits a different thing. Choose one and every icon on the page follows.", "每种风格各有合适的去处。选一种，整页图标随之改变。"])}
-  <div class="things" role="radiogroup" aria-label="Style" data-zh-label="风格">${manners.map(([id, ...both]) => {
-    const icon = (name, size) => `<b data-n="${name}" data-at="${size}">${see.draw(name, size, presets.get(id))}</b>`;
-    return `<button type="button" role="radio" data-v="${id}" aria-checked="${id === "plain"}" tabindex="${id === "plain" ? 0 : -1}" aria-label="${esc(both[0])}" data-zh-label="${esc(both[1])}"><span class="ground" aria-hidden="true">${things[id](icon)}</span><span class="name" aria-hidden="true">${said(both)}</span></button>`;
-  }).join("")}</div>`;
+  ${opens(["Six styles", "六种风格"], ["Six ready combinations of corner, stroke, fill and stance.", "转角、线宽、填充和姿态的六种现成搭配。"])}
+  <ul class="sheets">${manners.map(([id, ...both]) => {
+    const sticker = ([name, size, x, y, w, h, turn]) => `<span style="left:${x}px;top:${y}px;width:${w}px;height:${h}px${turn ? `;rotate:${turn}deg` : ""}"><b data-n="${name}" style="width:${size}px">${see.draw(name, AT, presets.get(id))}</b></span>`;
+    return `<li data-v="${id}"><div class="ground" aria-hidden="true"><div class="sheet">${sheets[id].map(sticker).join("")}</div></div>${said(both, "h3")}</li>`;
+  }).join("")}</ul>`;
 
 export function start(page, el) {
-  const box = el.querySelector(".things");
-  const stir = (one) => {
-    if (page.calm.matches) return;
-    for (const b of one.querySelectorAll("[data-n]")) page.play(b, b.dataset.n, +b.dataset.at, presets.get(one.dataset.v));
+  const stir = (e, touch) => {
+    const one = e.target.closest(".ground");
+    if (!one || page.calm.matches || (e.pointerType === "touch") !== touch || (!touch && one.contains(e.relatedTarget))) return;
+    for (const b of one.querySelectorAll("[data-n]")) page.play(b, b.dataset.n, AT, presets.get(one.parentNode.dataset.v));
   };
-  page.choice(box, (v) => page.set({ look: presets.get(v) }));
-  box.addEventListener("pointerover", (e) => {
-    const one = e.target.closest("button");
-    if (one && e.pointerType !== "touch" && !one.contains(e.relatedTarget)) stir(one);
-  });
-  box.addEventListener("click", (e) => (e.pointerType === "touch" || !e.detail) && e.target.closest("button") && stir(e.target.closest("button")));
-  page.wear(el, () => {
-    // (a look of one's own is none of the six)
-    for (const b of box.children) b.ariaChecked = b.dataset.v === mannerOf(page.of.look);
-    page.stop(box, box.querySelector("[aria-checked=true]") ?? box.firstChild);
-  });
+  el.addEventListener("pointerover", (e) => stir(e, false));
+  el.addEventListener("click", (e) => stir(e, true));
 }

@@ -116,21 +116,17 @@ const warm = (motion) => {
 let said;
 const page = {
   see, calm, later, choice, pick, rove, stop, stepOf,
-  /** What is chosen: an icon, and the look the whole page wears. */
+  /** What is chosen in the sheet: an icon, which other parts show too, and the look the sheet has. The rest of the page stays plain. */
   of: { name: "camera", look: plain },
   /** Somebody is here: a hand on the page, or a while gone by. What the first screen can do without waits for it. */
   woken: new Promise((up) => {
     for (const what of ["scroll", "pointermove", "touchstart", "keydown"]) addEventListener(what, up, { once: true, passive: true });
     setTimeout(up, 4000);
   }),
-  /** Whether anybody has chosen yet. */
-  touched: false,
   zh: () => +(document.documentElement.lang === "zh-CN"),
   t: (en, zh) => (page.zh() ? zh : en),
-  count: (n) => String(n).replace(/\B(?=(\d{3})+$)/g, ","),
   /** Chooses a name, a look, or both. */
   set(what) {
-    page.touched = true;
     page.of = { ...page.of, ...what };
     dock();
     for (const one of worn) tell(one);
@@ -146,15 +142,22 @@ const page = {
   onLang: (f) => langs.push(f),
   /** The engine's own motion, once it is there: `(name, size, look) -> svg` that moves by itself, "" for one that stands still. */
   motion: () => (page.engine ??= Promise.all([bytesOf("acts").then((r) => r.arrayBuffer()), whole]).then(async ([wasm, { index, blob }]) => warm(await motionOf(wasm, index, blob))).catch(() => () => "")),
-  /** Plays the icon in `at` once, in the look it wears: what stands in `at` is drawn anew. */
-  async play(at, name, size, look = page.of.look) {
+  /** Plays the icon in `at` once: what stands in `at` is drawn anew. */
+  async play(at, name, size, look = plain) {
     if (at.until > performance.now()) return;
     at.until = Infinity;
-    const svg = drawnAt(await page.motion(), name, size, look);
+    const motion = await page.motion();
+    // (drawn anew in another look meanwhile, it is left alone)
+    if (at.until !== Infinity) return;
+    const svg = drawnAt(motion, name, size, look);
     at.until = 0;
     if (!svg) return;
     at.innerHTML = svg;
-    at.until = performance.now() + (parseFloat(svg.match(/dur="([\d.]+)ms"/)?.[1]) || 800);
+    const ms = parseFloat(svg.match(/dur="([\d.]+)ms"/)?.[1]) || 800;
+    at.until = performance.now() + ms;
+    // (some acts end as something else, a lock open: once that has been seen, the icon is itself again)
+    const acted = at.firstChild;
+    setTimeout(() => acted.parentNode === at && (at.innerHTML = see.draw(name, size, look)), ms + 700);
   },
   async copy(text, button) {
     let done = true;
@@ -171,9 +174,9 @@ const page = {
     $("said").textContent = done ? page.t("Copied", "已复制") : page.t("Could not copy", "复制失败");
     const mark = button?.querySelector("b");
     if (!mark || !done) return;
-    mark.innerHTML = see.draw("check", 16, page.of.look);
+    mark.innerHTML = see.draw("check", 16);
     clearTimeout(said);
-    said = setTimeout(() => (mark.innerHTML = see.draw("copy", 16, page.of.look)), 1400);
+    said = setTimeout(() => (mark.innerHTML = see.draw("copy", 16)), 1400);
   },
 };
 const langs = [];
@@ -182,7 +185,7 @@ const langs = [];
 const selects = Object.fromEntries(
   ["manner", ...Object.keys(axes)].map((id) => [
     id,
-    select($(`d-${id}`), { draw: (name, size) => see.draw(name, size, page.of.look), onChange: (v) => page.set({ look: id === "manner" ? presets.get(v) : { ...page.of.look, [id]: id === "stroke" ? +v : v } }) }),
+    select($(`d-${id}`), { draw: (name, size) => see.draw(name, size), onChange: (v) => page.set({ look: id === "manner" ? presets.get(v) : { ...page.of.look, [id]: id === "stroke" ? +v : v } }) }),
   ]),
 );
 function dock() {
@@ -204,12 +207,8 @@ $("dock").addEventListener("keydown", (e) => {
 });
 $("d-copy").addEventListener("click", (e) => page.copy(see.draw(page.of.name, 24, page.of.look).replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"'), e.currentTarget));
 
-/* Every `<b data-i="name" data-s="size">` is an icon of the set. It wears the page's look... */
-for (const box of document.querySelectorAll(".top, main > section, footer"))
-  page.wear(box, () => {
-    for (const b of box.querySelectorAll("[data-i]")) b.innerHTML = see.draw(b.dataset.i, +(b.dataset.s ?? 16), page.of.look);
-  });
-/* ...and moves as a pointer comes over it, or over the button or link it stands in; a finger taps. */
+/* Every `<b data-i="name" data-s="size">` is an icon of the set, drawn at build. It moves as a pointer comes over it, or over
+   the button or link it stands in; a finger taps. */
 const host = (e) => e.target.closest?.("a, button, label, summary") ?? e.target.closest?.("[data-i]");
 const stir = (el) => {
   if (calm.matches) return;
