@@ -82,11 +82,13 @@ def openings(add):
     # The box and the cord of `blinds`, and one cloth for its slats. In a window with a pull on its hem it is a keyhole, without one `house-window`.
     roll, cord = box(1, 1, 15, 4, .75), (pen((13.5, 3.5), (13.5, 9.75)), *plates(0, disc(13.5, 11, 1.5)))
     add('roller-shade', 'square', *plates(0, roll), *cord, bend([(2.5, 3.5), (2.5, 12.25), (10.25, 12.25), (10.25, 3.5)], [0, .75, .75, 0], 1),
-        pivots=[(8, 2), (6.375, 4)], solid=(*plates(0, roll), *cord, *plates(1, box(1.75, 5, 11, 13, [.25, .25, .75, .75]))))
+        pivots=[(8, 2), (6.375, 4)], solid=(*plates(0, roll), *cord, *plates(1, box(1.75, 5, 11, 13, [.25, .25, .75, .75]))),
+        body=plates(1, box(2.5, 3, 10.25, 12.25, [0, 0, .75, .75])))
     # `garage` with its first slat alone.
     gable, bay = poly([(8, 1), (15, 4.5), (15, 15), (1, 15), (1, 4.5)], [.75, 1, .75, .75, 1]), box(4, 6.75, 12, 17, [.5, .5, 0, 0])
     add('garage-open', 'square', ('A', 0, 4, [(1, 14.25), (1, 4.5), (8, 1), (15, 4.5), (15, 14.25)]), *plates(1, bar((4.5, 8.25), (11.5, 8.25))),
-        solid=(*plates(0, ease(cut(gable, bay))), *plates(1, box(5, 7.75, 11, 9.5, .25))))
+        solid=(*plates(0, ease(cut(gable, bay))), *plates(1, box(5, 7.75, 11, 9.5, .25))),
+        body=plates(0, ease(cut(poly([(1, 14.25), (1, 4.5), (8, 1), (15, 4.5), (15, 14.25)], [0, 1, .75, 1, 0]), box(4.5, 8.25, 11.5, 17, 0)))))
     # Two wings that meet under one arch, between posts that stand higher. More bars are a cage, and posts as broad as those of `fence` run into
     # the arch and make a black slab of each side. The arch is flat, or it leaves a needle of white beside each post.
     posts = [pen((x, 1.75), (x, 14.25)) for x in (1.75, 14.25)]

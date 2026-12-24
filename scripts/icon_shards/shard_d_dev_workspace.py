@@ -118,12 +118,11 @@ def draw(add):
         solid=C.plates(0, *C.apart(C.ease(C.cut(brain(), C.box(7.5, 0, 8.5, 16, 0), *[C.ribbon(run) for run in folds(1, 10.25)]), .5))))
     # Two pins a side. The die is one solid square: a ring there has no core. It is two pens wide and leaves as much air
     # round it as the frame is thick with a heavy pen: a wider one and its frame ran into a knot.
-    add('cpu', 'square',
-        ('B', 0, 10, [(3, 3), (13, 3), (13, 13), (3, 13)]),
-        ('P', 1, 0, shell(G.fillet_chain([(6.5, 6.5), (9.5, 6.5), (9.5, 9.5), (6.5, 9.5)], .75, closed=True))),
-        *[('L', 0, 0, p) for q in (6, 10) for p in (
-            [(q, 1.75), (q, 3)], [(q, 14.25), (q, 13)], [(1.75, q), (3, q)], [(14.25, q), (13, q)])],
-    )
+    # Filled, two lines run on through a small body each way are a hash: it is as wide as the one of `cpu-sparkle`.
+    die = ('P', 1, 0, shell(G.fillet_chain([(6.5, 6.5), (9.5, 6.5), (9.5, 9.5), (6.5, 9.5)], .75, closed=True)))
+    legs = [('L', 0, 0, p) for q in (6, 10) for p in ([(q, 1.75), (q, 3)], [(q, 14.25), (q, 13)], [(1.75, q), (3, q)], [(14.25, q), (13, q)])]
+    frame = lambda a: ('B', 0, 10, [(a, a), (16-a, a), (16-a, 16-a), (a, 16-a)])
+    add('cpu', 'square', frame(3), die, *legs, solid=(frame(2.5), die, *legs))
     # An open-end spanner: a round head, a jaw at 45 degrees and a handle not half as wide, one closed line.
     def wrench(head=5, grip=2.25, neck=2, tip=1, open=40):
         """The sides of the jaw point at the middle of the head, so its tips are square ends. Between parallel sides they are

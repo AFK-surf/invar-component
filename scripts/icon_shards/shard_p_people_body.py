@@ -37,8 +37,9 @@ def people(add):
     # The child stands before the other, whose shoulder gives way: two whole people side by side were as narrow as pegs.
     adult, child = ('K', 0, 0, [(5.75, 4), (2.5, 0)]), person(12, 1.75, 9.75, 14.25, base=14.25, legs=.5)
     kid = torso(12, 13.75, 3, 18)
+    behind = lambda r, foot: max(apart(ease(cut(torso(5.75, 12.75, r, foot), grow(kid)), .75)), key=lambda s: area(s[0]))
     add('family', 'square', adult, *rails(0, trim(arch(5.75, 12.75, 4, 14.25), grow(kid, 1.5+PEN/2))[:1]), *child,
-        solid=(adult, *plates(0, max(apart(ease(cut(torso(5.75, 12.75, 4.75, 15), grow(kid)), .75)), key=lambda s: area(s[0]))), *child))
+        solid=(adult, *plates(0, behind(4.75, 15)), *child), body=plates(0, behind(4, 14.25), torso(12, 13.75, 2.25, 14.25)))
     # An upright key on the ground of the person, shorter than they are. The ring stays open in the solid, or it is a second head.
     # The head is as high as that of `user-check`.
     add('passkey', 'square', *person(5.25, 2.25, 1.75, 8.75, base=13.25, legs=1), curve(1, circle_arc(11.75, 6, 2.25, 90, 450)),
@@ -66,7 +67,8 @@ def people(add):
     # Both look the same way. They share one wall: with a wall each and air between them there is no room for a pupil that stands free.
     ball = lambda x: ('U', 0, 0, chain(circle_arc(x, 5.75, 3.25, 180, 360), line((x+3.25, 5.75), (x+3.25, 10.25)), circle_arc(x, 10.25, 3.25, 0, 180),
                                        line((x-3.25, 10.25), (x-3.25, 5.75)), closed=True))
-    add('eyes', 'square', ball(4.75), ball(11.25), *[('K', 1, 0, [(x, 9.5), (1.25, 0)]) for x in (5.25, 11.75)], pivots=[(8, 8), (8, 9)])
+    add('eyes', 'square', ball(4.75), ball(11.25), *[('K', 1, 0, [(x, 9.5), (1.25, 0)]) for x in (5.25, 11.75)], pivots=[(8, 8), (8, 9)],
+        turned=[(4.75, 4.5), (11.25, 4.5)])
     # Forehead, nose and jaw, each one round, and no more steps than that: with a chin and a neck of its own the face was a stair. The curl
     # begins in its middle, as it is drawn, and stands in the middle of the skull. It is one turn: a longer one closes up at 12 px. The side
     # of the `F` lies past the box: none of its points is moved as the pen changes, or the forehead gets a dent.

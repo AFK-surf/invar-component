@@ -44,7 +44,8 @@ def home(add):
     arch = bend([(3, 14.25), (3, 4.75), (13, 4.75), (13, 14.25)], [0, 4.5, 4.5, 0])
     fire, ember = [round_((8.5, y-3, .5), (8, y, 2), (6.5, y-1.5, .5), (7.4, y-1.5, -.25)) for y in (10.5, 10.25)]
     add('fireplace', 'square', shelf, hearth, arch, *steady(1, fire), pivots=[(8, 14), (8, 12.5)],
-        solid=(shelf, *plates(0, cut(box(2.25, 3.5, 13.75, 15, [.25, .25, .75, .75]), box(4.25, 5.75, 11.75, 13.25, [3.25, 3.25, .5, .5]))), *steady(1, ember)))
+        solid=(shelf, *plates(0, cut(box(2.25, 3.5, 13.75, 15, [.25, .25, .75, .75]), box(4.25, 5.75, 11.75, 13.25, [3.25, 3.25, .5, .5]))), *steady(1, ember)),
+        body=plates(0, box(3, 4.75, 13, 14.25, [4.5, 4.5, 0, 0])))
     add('home-energy', 'square', HOUSE, *steady(1, bolt(8, 8.75)), pivots=[(8, 8), (8, 9)],
         solid=(HOUSE, *[('Q', 1, 0, rail(loop, True)) for loop in bolt(8, 8.75)]))
 
@@ -137,7 +138,7 @@ def house(add):
     # The tube of `thermometer`, and up and down in the place of its scale, clear of the bulb. A dial with a point on its rim is a sign with news.
     steps = [bend([(10.25, 6.25+s*2), (12.25, 6.25+s*4), (14.25, 6.25+s*2)], [0, .25, 0], i) for i, s in ((1, -1), (2, 1))]
     add('thermostat', 'square', wall(0, tube(4.75)), *plates(0, disc(4.75, 11.25, 1.25)), *steps, pivots=[(4.75, 8), (12, 3.5), (12, 9)],
-        solid=(*plates(0, cut(tube(4.75), mercury(4.75))), *steps))
+        solid=(*plates(0, cut(tube(4.75), mercury(4.75))), *steps), turned=[(4.75, 5)])
 
     # The collars are lines as the pipe is: as blocks they close it to a bar. They stand out by a whole pen, or they are four knobs.
     collars, leak = [curve(0, line((x, 1.75), (x, 8.75))) for x in (1.75, 14.25)], plates(1, drop(8, 12.75, 2.25, 8.75, .75))

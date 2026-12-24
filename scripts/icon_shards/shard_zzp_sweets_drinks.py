@@ -185,7 +185,7 @@ def cups(add):
 
     # Its neck is a dark sleeve and its label a dark band. An outlined neck with a line below is the bottle.
     neck, body = [box(6.5, 1, 9.5, y, [.5, .5, .25, .25]) for y in (6.5, 7)], box(4.25, 5.25, 11.75, 15, [3.25, 3.25, 1.5, 1.5])
-    add('wine-bottle', 'upright', *shell(0, body), *plates(0, neck[0], box(5, 8.75, 11, 11.5, .25)),
+    add('wine-bottle', 'upright', *shell(0, body), *plates(0, neck[0], box(4.75, 8.75, 11.25, 11.5, .25)),
         solid=(*plates(0, ease(join(body, neck[1]), .5)), *[('G', 0, 0, [(3, y), (13, y)]) for y in (8.25, 12)]))
 
     jug = poly([(1.25, 1), (10, 1), (10, 4.25), (11.75, 8), (11.75, 15), (1.75, 15), (1.75, 8), (3.75, 4.75)], [1, .75, 2, 3, 2.5, 2.5, 3, 2])

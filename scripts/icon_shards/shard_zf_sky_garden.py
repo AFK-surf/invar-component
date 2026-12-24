@@ -5,7 +5,7 @@ from icon_bodies import CORNER, cross, hours, sparkle
 from icon_cut import (
     HALO, PEN, almond, apart, area, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, rail, rails, round_, shell, trim, turn)
 from icon_geom import arrowhead, chain, circle_arc, line, polar, round_arrow, spin
-from icon_parts import along, bead, behind, bend, cloud, curve, drop, gust, lean, leaned, lobed, mercury, moored, sickle, steady, tube
+from icon_parts import along, bead, behind, bend, clear_of, cloud, curve, drop, gust, lean, leaned, lobed, mercury, moored, sickle, steady, tube
 
 # The sky of `cloud-rain`, and a lower one where what falls needs the room.
 SKY, LOW = cloud((4, 6.5, 3), (8, 5, 4), (12, 6.5, 3)), cloud((3.75, 5.75, 2.75), (8, 4.75, 3.75), (12.25, 5.75, 2.75))
@@ -111,7 +111,7 @@ def globes(add):
     far = disc(8+hub, 8, bow)
     land = [p for half in (cut(BALL, grow(far, .5)), common(BALL, grow(far, -.5))) for p in apart(cut(half, grow(clock), bar((-2, 8), (9, 8))))]
     add('globe-clock', 'disc', *rails(0, trim(circle_arc(8, 8, 6.25, 0, 360), room)), *rails(0, [left]), *hours(10.75, 10.75),
-        pivots=[(8, 8), (10.75, 10.75)], solid=(*plates(0, *[ease(p, .5) for p in land if area(p[0]) > 8]), *hours(10.75, 10.75)))
+        pivots=[(8, 8), (10.75, 10.75)], solid=(*plates(0, *[ease(p, .5) for p in land if area(p[0]) > 8]), *hours(10.75, 10.75)), body=(*clear_of(BALL, clock), *plates(0, disc(10.75, 10.75, 3.875))))
 
 
 def draw_weather(add):
@@ -136,7 +136,7 @@ def draw_weather(add):
     # Half a unit less of cloud than `cloud-lightning` has: the rain beside the bolt is that of `cloud-rain`, or it was two crumbs.
     bolt, open_, plate = bolted(cloud((4, 7, 3), (8, 5, 4), (12, 7, 3)))
     rain = fall(3.25, 11.75, 14.25, 0), fall(12.75, 11.75, 14.25, 0)
-    add('cloud-thunderstorm', 'square', *open_, *rain, *plates(1, bolt), pivots=[(8, 5), (8, 11)], solid=(*plate, *rain, *plates(1, bolt)))
+    add('cloud-thunderstorm', 'square', *open_, *rain, *plates(1, bolt), pivots=[(8, 5), (8, 11)], solid=(*plate, *rain, *plates(1, bolt)), soft=(0,))
 
     # The half sun of `cloud-sun-rain` behind a cloud a little wider, and the bolt of `cloud-lightning`, shorter, so that there is air over it. The
     # cloud opens along its first stroke, and on the other side as far as the bend needs.
@@ -146,7 +146,7 @@ def draw_weather(add):
     mouth = grow(poly([(7.25, 9), (1.75, 18.5), (10.25, 18.5)], 0), PEN/2)
     skin = trim(rail(grow(low, -PEN/2)[0], True), grow(mouth, HALO))
     add('cloud-sun-lightning', 'square', *rails(0, skin), *rails(0, moored(sun, low)), *glow, bolt,
-        pivots=[(6.5, 8), (6.75, 11.5)], solid=(*plates(0, ease(cut(low, grow(mouth)), .5), *behind(sun, low)), *glow, bolt))
+        pivots=[(6.5, 8), (6.75, 11.5)], solid=(*plates(0, ease(cut(low, grow(mouth)), .5), *behind(sun, low)), *glow, bolt), soft=(0,))
 
     # The cloud and the rain of `cloud-sun-rain`. The moon is whole and stands clear of the cloud: with its belly cut away, two horns are left.
     low, moon = cloud((3.25, 8.75, 2.25), (6.25, 7.5, 3), (9.5, 8.75, 2.25)), sickle(12.5, 3.25, 2.75, 2.5, 2.25)
@@ -179,7 +179,8 @@ def draw_weather(add):
     filled = *plates(0, cut(glass, mercury(4.75))), *plates(1)
     sun = bead(10.25, 5.25, 2), *[pen(polar(10.25, 5.25, 3.75, a), polar(10.25, 5.25, 4, a)) for a in (-60, 0, 60)]
     for name, mark in (('sun', sun), ('snowflake', flake(11.75, 5.25))):
-        add(f'thermometer-{name}', 'square', *shell(0, glass), *bulb, *mark, pivots=[(8, 8), (4.75, 11.25)], solid=(*filled, *mark))
+        add(f'thermometer-{name}', 'square', *shell(0, glass), *bulb, *mark, pivots=[(8, 8), (4.75, 11.25)], solid=(*filled, *mark),
+            turned=[(4.75, 5)])
 
     # As wide as the sign needs and no more: its dots stand clear of the stroke and of the wall at every pen, and the drop keeps its slope.
     tear, eye = drop(8, 9.25, 5.75, 1), (8, 9.25)

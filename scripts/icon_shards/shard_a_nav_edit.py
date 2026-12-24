@@ -420,11 +420,11 @@ def draw(add):
         ('L', 1, 0, [(1.75, 8.25), (14.25, 8.25)]),
         ('L', 2, 0, [(1.75, 12.75), (14.25, 12.75)]),
     )
-    add('search', 'disc',
-        ('C', 0, 0, [(6.75, 6.75), (5.75, 0)]),
-        ('L', 1, 0, [(10.25, 10.25), (14.25, 14.25)]),
-        pivots=[(14.25, 14.25)] * 2,
-    )
+    # A solid glass with nothing on it is a bat. It stays a glass, as it is in every icon that has one beside it, with a rim as heavy
+    # as a solid is.
+    grip = ('L', 1, 0, [(10.25, 10.25), (14.25, 14.25)])
+    add('search', 'disc', ('C', 0, 0, [(6.75, 6.75), (5.75, 0)]), grip, pivots=[(14.25, 14.25)] * 2,
+        solid=(*plates(0, cut(disc(6.75, 6.75, 5.75), disc(6.75, 6.75, 3))), grip), body=plates(0, disc(6.75, 6.75, 5.75)))
     add('zoom-in', 'disc',
         ('C', 0, 0, [(6.75, 6.75), (5.75, 0)]),
         ('L', 1, 0, [(10.25, 10.25), (14.25, 14.25)]),

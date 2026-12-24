@@ -25,8 +25,8 @@ def constrained(name, drawing):
         if (center==(8,8) and radius==(7,7) and abs(abs(arc[1])-math.tau)<1e-6
                 and parts[1][3]==[(8,8),(3.5,0)]):
             return "14-unit circular rail around a concentric 7-unit disk"
-    if name == "clock" and ops == "CGGG" and parts[0][3] == [(8,8),(7,0)] and all(math.dist(p,(8,8))<.1 for p in parts[3][3]):
-        # Each hand turns about the centre, so each is a line that begins there, and the dot between them stays.
+    if name == "clock" and ops == "CGG" and parts[0][3] == [(8,8),(7,0)]:
+        # Each hand turns about the centre, so each is a line that begins there.
         (center, hour), (axle, minute) = parts[1][3], parts[2][3]
         dx, dy = hour[0]-8, hour[1]-8
         if (tuple(center) == tuple(axle) == (8,8) and minute[0] == 8 and dx > 0 and dy > 0

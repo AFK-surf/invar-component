@@ -48,7 +48,7 @@ def street(add):
     # The spokes are lines, so they have the rim's pen at every weight. They end where both the lightest and the boldest rim cover them.
     spokes = ('S', 0, 0, [(2.1, 8), (13.9, 8)]), ('S', 0, 0, [(8, 8), (8, 13.9)])
     panes = cut(disc(8, 8, 5), join(box(0, 7, 16, 9, 0), box(7, 8, 9, 16, 0), disc(8, 8, 2.5)))
-    add('steering-wheel', 'disc', *shell(0, rim), *spokes, *plates(0, disc(8, 8, 2)), pivots=[(8, 8)], solid=plates(0, cut(rim, *apart(ease(panes)))))
+    add('steering-wheel', 'disc', *shell(0, rim), *spokes, *plates(0, disc(8, 8, 2)), pivots=[(8, 8)], solid=plates(0, cut(rim, *apart(ease(panes)))), body=())
     # The base is a plate: on a line, the dome with its rays was a sun that rises.
     lamp = curve(0, line((4.25, 13), (4.25, 9.25)), circle_arc(8, 9.25, 3.75, 180, 360), line((11.75, 9.25), (11.75, 13)))
     base, rays = box(2, 12, 14, 15, 1), [pen(polar(8, 9.25, 6.5, a), polar(8, 9.25, 7.5, a), part=1) for a in (-90, -42, -138)]

@@ -98,11 +98,12 @@ def inboxes(add):
     # closed tray, up and down were the same blot at 12 px.
     dip = lambda x, y: [(x, y), (5.125, y), (6.375, y+1.25), (9.625, y+1.25), (10.875, y), (16-x, y)]
     lip = 'U', 0, 0, fillet_chain(dip(2.75, 9.5), [0, 1.5, 1.25, 1.25, 1.5, 0])
-    air = solid(fillet_chain([*dip(-4, 8.75), (20, -4), (-4, -4)], [0, 1.5, 1.25, 1.25, 1.5, 0, 0, 0], True))
-    walls, front = ('A', 0, 14, [(1.75, 7), (.25, 14.5), (15.75, 14.5), (14.25, 7)]), plates(0, ease(cut(case(7, 0), air), .75))
+    air = lambda y: solid(fillet_chain([*dip(-4, y), (20, -4), (-4, -4)], [0, 1.5, 1.25, 1.25, 1.5, 0, 0, 0], True))
+    walls, front = ('A', 0, 14, [(1.75, 7), (.25, 14.5), (15.75, 14.5), (14.25, 7)]), plates(0, ease(cut(case(7, 0), air(8.75)), .75))
+    held = plates(0, cut(grow(poly([(1.75, 7), (14.25, 7), (15.75, 14.5), (.25, 14.5)], [0, 0, 2.9, 2.9]), -PEN/2), air(9.5)))
     for name, tail, tip, way in (('inbox-down', 1.75, 7.25, 90), ('inbox-up', 7.25, 1.75, -90)):
         shaft = ('L', 1, 0, [(8, tail), polar(8, tip, -.75, way)]), ('L', 1, 0, arrowhead((8, tip), way, 2.5))
-        add(name, 'square', walls, lip, *shaft, pivots=[(8, 8), (8, 4.5)], solid=(*front, *shaft))
+        add(name, 'square', walls, lip, *shaft, pivots=[(8, 8), (8, 4.5)], solid=(*front, *shaft), body=held)
     # The dot of `mail-dot` says that something is in it. A row in the tray was a minus, and a sheet that stood in it was a helmet at 16 px.
     spot, r = (13.25, 2.75), 1.75
     well = lambda x: fillet_chain([(x, 9), (5, 9), (6.375, 10.625), (9.625, 10.625), (11, 9), (16-x, 9)], [0, 1.75, 1.5, 1.5, 1.75, 0])

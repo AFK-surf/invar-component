@@ -12,8 +12,9 @@ import icon_catalog
 from gen_desktop_icons import read_map
 from icon_corners import corners
 from icon_draw import FIT
-from icon_geom import clockwise_shell
+from icon_geom import clockwise_shell, line
 from icon_place import held, placed, standing
+import icon_tones
 from icon_quality import brought, carries, carved, lines_alone, loose, owned
 
 from icon_shards import (
@@ -219,8 +220,14 @@ CATALOG, GROUPS = icon_catalog.read(icon_catalog.LIST.read_text())
 MASTER_ORDER = tuple(i.name for i in CATALOG)
 PAIRS = {i.name for i in CATALOG if i.solid}
 GROUP = {i.name: i.group for i in CATALOG}
-# What lives has no corners, only points that are tighter than a pen.
 SOFT = {'Nature', 'Faces'}
+
+
+def living(name):
+    """What lives has no corners, only points that are tighter than a pen: beasts, faces and hands."""
+    return GROUP[name] in SOFT or name.split('-')[0] in ('hand', 'thumbs') and GROUP[name] in ('Communication', 'Commerce', 'Editing')
+
+
 # The low digit selects geometry. The next selects the paint operation.
 PRIMITIVES = ("Poly", "Cubic", "Arc", "Circle", "Cut")
 ROLES = ("shell", "rail", "symbol", "spot", "rim", "axis", "strike", "break", "ring", "inset-mark", "inset-dot", "open-outline-closed-fill")
@@ -232,7 +239,9 @@ KINDS = dict(B=("Poly","shell"), L=("Poly","axis"), A=("Poly","rim"),
              M=("Arc","shell"), X=("Cut","strike"), Z=("Cut","axis"), J=("Cut","break"),
              # Open cubic centreline. Only the filled silhouette spans its ends.
              F=("Cubic","open-outline-closed-fill"),
-             I=("Poly","inset-mark"), O=("Circle","inset-dot"))
+             I=("Poly","inset-mark"), O=("Circle","inset-dot"),
+             # The rest of the way round a body, from the end of the line before it to its start (`icon_tones.bed`).
+             N=("Poly","rail"))
 
 
 class Side(float):
@@ -249,6 +258,9 @@ class Side(float):
         value.crown = crown
         return value
 
+    def __getnewargs__(self):
+        return float(self), self.crown
+
 
 def fitted(family):
     return family in FIT
@@ -264,10 +276,14 @@ def master(name):
     return dict(_drawn(name))
 
 
-def drawing(name, family, *parts, pivots=(), dx=0, hidden=(), solid=(), seated=True, dark=False, soft=False):
+def drawing(name, family, *parts, pivots=(), dx=0, hidden=(), solid=(), seated=True, dark=False, soft=False, body=None, turned=()):
     """What a call of `add` in a shard comes to: the lines end in the walls they meet, and an object is on its seat.
     What is `dark` is a plate in the outline too, and what is cut out of it is cut out of both.
-    What is `soft`, as a bow or a string, has no corners that the setting could make hard (`icon_corners`)."""
+    What is `soft`, as a bow or a string, has no corners that the setting could make hard, or its parts that are named so
+    have none (`icon_corners`).
+    `body` is what lies in the paler ink when it is toned, where its lines and its solid do not say it (`icon_tones`): shells
+    and plates, or an empty row for a drawing that goes round nothing. `turned` has a point in every white of which its solid
+    says the wrong thing."""
     if not parts or family not in FRAMES:
         raise ValueError(name)
     # `solid` replaces the parts when the icon is filled. A closed Q in it
@@ -286,7 +302,7 @@ def drawing(name, family, *parts, pivots=(), dx=0, hidden=(), solid=(), seated=T
     # A sign of lines alone is fitted to the size of its frame; an object keeps the size it is drawn at.
     assert not (seated and fitted(family) and all(k in "LSEUT" for k,*_ in parts+solid)), f"{name}: draw it in a square frame"
     assert not dark or not solid and all(k in "PGQ" for k,*_ in parts), name
-    g = dict(family=family, parts=parts, pivots=pivots, dx=dx, hidden=hidden, solid=solid, dark=dark, soft=soft)
+    g = dict(family=family, parts=parts, pivots=pivots, dx=dx, hidden=hidden, solid=solid, dark=dark, soft=soft, body=body if body is None else list(body), turned=list(turned))
     g['solid'] = owned(g)
     return placed(g) if seated else g
 
@@ -400,7 +416,7 @@ def dotted_frame(parts):
             and all(k in "KG" and len(pts)==2 for k,_,_,pts in marks))
 
 
-def record(name, g, off=None):
+def record(name, g, tones, bed=(), off=None):
     """One drawing as it is written down. No drawing asks about another, but for `off`: what is struck through in one of the two
     is drawn alike in both, so the line can travel between them."""
     count=1+max(p[1] for p in g['parts'])
@@ -415,23 +431,36 @@ def record(name, g, off=None):
     grouped=grouped and (g['dark'] or any(k in 'BCMVHF' for k,_,_,_ in g['parts']) or any(k in 'BCMVHFP' for k,_,_,_ in g['solid']))
     batch=not struck and dotted_frame(g['parts'])
     flags=int(family=='square')+2*grouped+4*clipped+8*axes+16*struck+32*batch+64*g['dark']
-    blob=one(count)+one(len(g['parts'])+len(g['solid']))+one(flags)+coord(g['dx'])
+    under=g['body'] or [('P',part,0,[way[0],*(q for a,b in zip(way,way[1:]+way[:1]) for q in line(a,b)[1:])]) for part,at,way in bed if at is None]
+    led={at: ('N',part,0,way) for part,at,way in bed if at is not None}
+    blob=one(count)+one(len(g['parts'])+len(g['solid'])+len(under)+len(led))+one(flags)+coord(g['dx'])
     span=FIT.get(family,14)
     blob+=coord(span/2)+one(sum(1<<part for part in loose(g) if part < 6))
     pivots=g['pivots'] or [(8,8)]*count
     assert len(pivots)==count,f"{name}: {len(pivots)} pivots for {count} parts"
     for x,y in pivots:
         blob+=coord(x+2)+coord(y+2)    # it may lie outside: what the wind brings comes from there
-    rows=[(g['parts'],bool(g['solid']),run) for run in g['parts']]+[(g['solid'],2,run) for run in g['solid']]
-    looks=[[(k,part,side,clockwise_shell(pts) if k in 'VP' else pts) for k,part,side,pts in look] for look in (g['parts'],g['solid'])]
-    soft=g['soft'] or GROUP[name] in SOFT
-    bends=corners(*looks,soft=soft)
+    # (the bed first, so that what is cut out of the drawing is cut out of it)
+    rows=[(look,when,run) for look,when in ((under,2),(g['parts'],bool(g['solid'])),(g['solid'],2)) for run in look]
+    looks=[[(k,part,side,clockwise_shell(pts) if k in 'VP' else pts) for k,part,side,pts in look] for look in (g['parts'],g['solid'],under)]
+    soft=g['soft'] or living(name)
+    bends=[*(corners(looks[2],soft=soft) if g['body'] else [[]]*len(under)),*corners(*looks[:2],soft=soft)]
     alone={when: lines_alone(runs) for runs,when in ((g['parts'],bool(g['solid'])),(g['solid'],2))}
-    for (siblings,when,(kind,part,side,pts)),bent in zip(rows,bends):
-        if alone[when]:    # every line of such a sign keeps to the box by one rule, wherever it lies
+    inks=[*[icon_tones.BODY]*len(under),*tones,*[icon_tones.PLAIN]*len(g['solid'])]
+    drawn=[(*row,bent,ink) for row,bent,ink in zip(rows,bends,inks)]
+    for at in sorted(led,reverse=True):    # (a body that goes along a line is told right after it)
+        i=len(under)+at
+        drawn[i]=(*drawn[i][:4],icon_tones.BODY)
+        drawn.insert(i+1,(under,2,led[at],[],icon_tones.BODY))
+    for siblings,when,(kind,part,side,pts),bent,ink in drawn:
+        if alone[when] and kind!='N':    # every line of such a sign keeps to the box by one rule, wherever it lies
             kind={'S':'L','U':'T'}.get(kind,kind)
         primitive,role=KINDS[kind]
-        internal=interior_run((kind,part,side,pts),siblings)
+        run=(kind,part,side,pts)
+        internal=interior_run(run,siblings)
+        held=held_end(next(r for r in siblings if r[3] is pts),siblings) if internal and primitive!='Circle' else None
+        if held==-1:
+            pts,bent=pts[::-1],[(len(pts)//3-at-n,n,least) for at,n,least in reversed(bent)]
         if kind in ('V', 'P'):
             pts = clockwise_shell(pts)
         if kind=='A' and any(r[0]=='J' and r[1]==part for r in g['parts']):
@@ -444,9 +473,9 @@ def record(name, g, off=None):
         if primitive=='Arc':
             assert len(pts)>=3+2*legs and (len(pts)-2*legs)%3==0
         crown = getattr(side,'crown',1)
-        legs = legs or crown==.5
+        legs = legs or crown==.5 or held is not None
         internal = internal or crown==0
-        blob+=one(PRIMITIVES.index(primitive)+8*legs+16*(part in g["hidden"])+32*internal)+one(ROLES.index(role)+16*when)+one(part+16*(len(pts)//89))+one(len(pts)%89)+coord(side)
+        blob+=one(PRIMITIVES.index(primitive)+8*legs+16*(part in g["hidden"])+32*internal)+one(ROLES.index(role)+12*(ink+3*when))+one(part+16*(len(pts)//89))+one(len(pts)%89)+coord(side)
         straight=straights(primitive,pts)
         if straight:
             blob+=one(sum(straight))
@@ -465,6 +494,14 @@ def record(name, g, off=None):
     return blob
 
 
+def held_end(run, siblings):
+    """Of a free mark that begins or ends where another does, as one hand of a clock: which end that is, 0 or -1. It stays
+    there as the mark draws in, or the two part under a bold pen. None: neither does, or both."""
+    marks = [r for r in siblings if r is not run and r[0] in "GQSULT" and interior_run(r,siblings)]
+    shared = [end for end in (0,-1) if any(min(dist(run[3][end],r[3][k]) for k in (0,-1)) < .02 for r in marks)]
+    return shared[0] if len(shared) == 1 and dist(run[3][0],run[3][-1]) > .02 else None
+
+
 def compile_library():
     shared=[row[0] for row in read_map(ROOT/'scripts/desktop_icon_map.txt')]
     keys=names()
@@ -474,9 +511,12 @@ def compile_library():
     blob=''
     offsets={}
     drawings = masters()
+    tones = icon_tones.kept(drawings)
+    if tones is None:
+        raise ValueError("the tones are those of other drawings, run scripts/gen_invar_icons.py")
     for name,g in drawings.items():
         offsets[name]=len(blob)
-        blob+=record(name,g,drawings.get(name+'-off'))
+        blob+=record(name,g,*tones[name],off=drawings.get(name+'-off'))
     index=''
     for n in lookup:
         v=0 if n not in keys else 1+offsets[n.removesuffix('-filled')]
@@ -530,6 +570,8 @@ FILES = {ROOT/'packages/invar_icons/src'/name: make
          for name,make in (('data.pion',source),('list.pion',browsing))}
 
 if __name__=='__main__':
+    if icon_tones.kept(masters()) is None:
+        icon_tones.keep(masters())
     for path,make in FILES.items():
         path.write_text(make())
     print(f"{len(CATALOG)} icons and {len(PAIRS)} solid names, {len(icon_catalog.latest(CATALOG))} of them new")

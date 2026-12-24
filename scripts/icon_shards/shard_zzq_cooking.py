@@ -25,7 +25,7 @@ def fire_and_current(add):
     body, vent = box(1.5, 5, 14.5, 15, [4, 4, 2.5, 2.5]), curve(1, circle_arc(12.5, 2.25, 2, 142, 218))
     add('rice-cooker', 'square', *shell(0, body), seam((2.25, 9.25), (13.75, 9.25)), *dot(8, 11.75, .75, 0), vent, pivots=[(8, 14), (10.75, 5.5)])
     # As wide as it is high, on the feet of `toaster`, with a display. Narrow, and with a dot over its grip, it was a penguin and a robot.
-    tower, grip = box(1.5, 1, 14.5, 14, [4.5, 4.5, 2.5, 2.5]), box(6.5, 7, 9.5, 11, [.25, .25, 1.5, 1.5])
+    tower, grip = box(1.5, 1, 14.5, 14, [4.5, 4.5, 2.5, 2.5]), box(6.5, 6.75, 9.5, 11, [.25, .25, 1.5, 1.5])
     add('air-fryer', 'square', *shell(0, tower), seam((2.25, 6.75), (13.75, 6.75)), *plates(0, grip), seam((6.75, 4.25), (9.25, 4.25)),
         *[pen((x, 13), (x, 14.25)) for x in (4.25, 11.75)])
     # The head is thicker over its post, and the hook goes down into the bowl. With a head as thick all along it was a coffee machine. Head and

@@ -61,7 +61,8 @@ def feet(add):
     add('sandal', 'square', *pair, *plates(0, *[box(x-2.5, 4.75, x+2.5, 8.25, .25) for x in (4.25, 11.75)]),
         solid=(*pair, *[slit((x-3, y), (x+3, y)) for x in (4.25, 11.75) for y in (4.25, 8.75)]))
     sole = round_((8, 5.25, 4.25), (8, 12, 3))
-    add('flip-flop', 'narrow', wall(0, sole), bend([(5.1, 8.5), (8, 4.75), (10.9, 8.5)], [0, .5, 0]), solid=plates(0, *engraved(sole, bend([(2, 12.5), (8, 4.75), (14, 12.5)], [0, .5, 0]))))
+    add('flip-flop', 'narrow', wall(0, sole), bend([(5.1, 8.5), (8, 4.75), (10.9, 8.5)], [0, .5, 0]), solid=plates(0, *engraved(sole, bend([(2, 12.5), (8, 4.75), (14, 12.5)], [0, .5, 0]))),
+        soft=True)
 
 
 def pebble(left, right, top, low):
@@ -77,7 +78,7 @@ def head(add):
     (puff, middle), stalk = pebble((4.5, 8.75, 3.5), (11.75, 6.5, 2.75), 7.5, 12), pen((8.55, 3), (8.2, 1.6))
     band = turn(box(5, 6, 12.25, 13.25, [.25, .25, 1, 1]), -10, (8, 9))
     add('beret', 'square', wall(0, puff), *plates(0, *apart(ease(cut(band, grow(puff, -.75))))), stalk,
-        solid=(*plates(0, puff, ribbon(circle_arc(*middle, 14, 88, 62), 2)), stalk))
+        solid=(*plates(0, puff, ribbon(circle_arc(*middle, 14, 88, 62), 2)), stalk), body=shell(0, puff))
     add('hair-clip', 'square', *shell(0, round_((5, 11, 4), (13.25, 2.75, 1.75))), slit((5, 11), (9.5, 6.5)))
 
 

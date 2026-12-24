@@ -76,7 +76,7 @@ def others(add):
     # What one lies on is drawn over what carries it. One line for both was a chair, or a table with a stick.
     frame = pen((1.75, 10.75), (14.25, 10.75)), pen((3.75, 10.75), (3.75, 14.25)), pen((12.25, 10.75), (12.25, 14.25))
     pad = poly([(1, 3.5), (3, 1.75), (7, 6.5), (15, 6.5), (15, 9), (5.75, 9)], [.75, .75, .5, 1, 1, 1])
-    add('lounge-chair', 'square', *frame, bend([(2.25, 2.75), (6.5, 7.75), (14.25, 7.75)], [0, 1, 0]), solid=(*frame, *plates(0, pad)))
+    add('lounge-chair', 'square', *frame, bend([(2.25, 2.75), (6.5, 7.75), (14.25, 7.75)], [0, 1, 0]), solid=(*frame, *plates(0, pad)), body=())
 
 
 def street(add):

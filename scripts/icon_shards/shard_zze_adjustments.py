@@ -92,7 +92,7 @@ def tools(add):
     # The stamp of `stamp` over the dashed edge of what it has not put down yet. With a dashed line under it, it was still that.
     grip = ease(join(round_((8, 3.25, 2.25), (8, 6, 1.5)), box(3.5, 5.75, 12.5, 9.75, [1.25, 1.25, .75, .75])), .5)
     place = [bend([(x, 11.5), (x, 14.25), (8+(x-8)*.55, 14.25)], [0, 1.75, 0]) for x in (2, 14)]
-    ground = *place, pen((7.25, 14.25), (8.75, 14.25))
+    ground = *place, bend([(7.25, 14.25), (8.75, 14.25)], [])
     add('clone-stamp', 'square', *ground, *shell(1, grip), pivots=[(8, 8), (8, 9.75)], solid=(*ground, *plates(1, grip)))
     # `pipette`, a little shorter and moved out of the way of the sparkle, which stands over its long side as with `pencil-sparkle`.
     x, star = 1.25, (3.75, 3.75)

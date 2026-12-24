@@ -5,7 +5,7 @@ from icon_bodies import (CORNER, PAD, RAISED, RING, arrow, before, calendar, car
                          padlock, plus, small_cog, tick)
 from icon_cut import AIR, HALO, PEN, SLASH, apart, bar, box, cut, disc, ease, grow, join, pen, plates, poly, rail, ribbon, shell, shift, turn
 from icon_geom import arrowhead, circle_arc, fillet_chain, line, polar, round_arrow
-from icon_parts import bend, curve, numeral, star, steady
+from icon_parts import bend, clear_of, curve, numeral, star, steady
 from icon_quality import HOLDS
 from icon_shards.shard_za_phones_screens import alert
 from icon_shards.shard_zd_folders_editing import pad
@@ -55,7 +55,8 @@ def dated(add, name, *mark, shape=None, middle=(8, 9.75), carves=()):
 
 def gives_way(add, name, mark, pivot, *room, sheet):
     """A calendar that gives way to a mark with a body of its own over its lower right, as it does to the clock."""
-    add(name, 'square', *open_frame(PAPER, 11, *room), BAND, PEGS, *mark, pivots=[(8, 8), pivot], solid=(*plates(0, HEAD, sheet), PEGS, *mark))
+    add(name, 'square', *open_frame(PAPER, 11, *room), BAND, PEGS, *mark, pivots=[(8, 8), pivot], solid=(*plates(0, HEAD, sheet), PEGS, *mark),
+        body=clear_of(poly(PAPER, 2.75), *room))
 
 
 def dial(add, name, mark, spot, r, face=(8, 8, 7), quick=3.5, slow=2.25, hub=None, bells=()):

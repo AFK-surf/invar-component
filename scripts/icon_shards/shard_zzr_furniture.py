@@ -23,7 +23,7 @@ def beds(add):
     rungs = pen((9.75, 8.75), (14.25, 8.75), (14.25, 5.75), (1.75, 5.75), (1.75, 11.75), (14.25, 11.75), (14.25, 8.75))
     pillows = steady(0, *[box(3.75, y, 7.25, y+2.5, [.75, .75, .25, .25]) for y in (3.25, 9.25)])
     quilts = [pen((1.75, y+.5), (9.75, y+.5), (9.75, y+1), (1.75, y+1)) for y in (5.75, 11.75)]
-    add('bunk-bed', 'square', *posts, rungs, *pillows, solid=(*posts, rungs, *quilts, *pillows))
+    add('bunk-bed', 'square', *posts, rungs, *pillows, solid=(*posts, rungs, *quilts, *pillows), body=())
     # Bars between two posts are a fence, and with one end higher than the other the back of a chair. Both ends are as high and lean out alike, and it
     # stands on the rockers of `rocking-chair`. Two bars, or at 12 px they are grey. In the solid its three whites are slits, and the corners of the
     # basket lie under the ends.
@@ -40,7 +40,7 @@ def seats(add):
     leg = stroke((4.5, 8.25), (3.75, 13.25))
     cushion = poly([(1.6, 1.25), (4.1, 1), (5.9, 6.5), (13.5, 6.5), (13.5, 9), (3.9, 9)], [1, 1, .5, 1, .75, .75])
     add('rocking-chair', 'square', bend([(2.5, 1.75), (4.5, 8.25), (12, 8.25), (12.5, 13.25)], [0, .75, .75, 0]), leg, ROCKER, pivots=[ROLLS],
-        solid=(leg, stroke((12, 8.25), (12.5, 13.25)), *plates(0, cushion), ROCKER))
+        solid=(leg, stroke((12, 8.25), (12.5, 13.25)), *plates(0, cushion), ROCKER), body=())
     # The seat is a mass, or its legs under one line are a trestle. A round seat seen from above was a jellyfish once it was filled.
     add('stool', 'square', *plates(0, box(2.5, 1, 13.5, 4, 1.25)), pen((4.75, 3.5), (2.75, 14.25)), pen((11.25, 3.5), (13.25, 14.25)), pen((3.75, 9.75), (12.25, 9.75)))
 
