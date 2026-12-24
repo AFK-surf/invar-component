@@ -268,7 +268,7 @@ Every screen uses these; the playground shows them only as part of other entries
 | Page stack | `NavStack(nav~, root~, page~)` | Pushed pages over a `nav::NavController[String]`; edge swipe back on iOS, Back on Android. |
 | The one scroll | `ScrollColumn(top~, foot~, children~; scroll, gap)` | A screen's single vertical scroll, kept clear of bars by `top` / `foot`. |
 | Layer | `ScreenLayer(children~; shown, top, foot)` | A layer over the whole screen between its bars (each tab's bar, a greeting over an empty chat). |
-| Side inset | `PageInset(children~; side, above, below, least, centered)` | Lays what it holds in from the sides. `InsetSide`: `TextColumn` 20, `Chrome` 16, `WellInset` (`group_x`), `SheetSide`, `Flush`. |
+| Side inset | `PageInset(children~; side, above, below, gap, least, centered)` | Lays what it holds in from the sides. `InsetSide`: `TextColumn` 20, `Chrome` 16, `WellInset` (`group_x`), `SheetSide`, `Flush`. |
 | Padding | `Padded(children~; x, y, top, bottom, centered)` | Padding by steps of the spacing ladder where no role fits. |
 | Gaps | `Gap(step~; axis)`, `Spacer(h~)` | A gap of one ladder step; a gap that follows something else (a bar's room). |
 | Foot | `FootBar(children~)` | What stands on the screen's foot over what scrolls: a round button beside the one commit. |
