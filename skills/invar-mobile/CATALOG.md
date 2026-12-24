@@ -264,7 +264,7 @@ Every screen uses these; the playground shows them only as part of other entries
 | Block | Call | What it does |
 |---|---|---|
 | Screen | `Screen(children~)`, `screen(v)` | The canvas, as big as its holder. |
-| App shell | `MobileShell(tabs~, selected~, on_select~, page~, presence~; action)` | Tabs, each on its own kept scroll; the tab bar the look says (the floating capsule, or the docked bar, with or without names: `tab_bar_of(v)`); an optional action (`(icon, label, on_press)`: a circle beside the capsule, an accent disc at the docked bar's end). A page's room under its last row is the shell's (`shell_page_tail`: past the capsule and its soft edge, or past the docked bar). |
+| App shell | `MobileShell(tabs~, selected~, on_select~, page~, presence~; action, backdrop)` | Tabs, each on its own kept scroll; the tab bar the look says (the floating capsule, or the docked bar, with or without names: `tab_bar_of(v)`); an optional action (`(icon, label, on_press)`: a circle beside the capsule, an accent disc at the docked bar's end). A page's room under its last row is the shell's (`shell_page_tail`: past the capsule and its soft edge, or past the docked bar). |
 | Page stack | `NavStack(nav~, root~, page~)` | Pushed pages over a `nav::NavController[String]`; edge swipe back on iOS, Back on Android. |
 | The one scroll | `ScrollColumn(top~, foot~, children~; scroll, gap)` | A screen's single vertical scroll, kept clear of bars by `top` / `foot`. |
 | Layer | `ScreenLayer(children~; shown, top, foot)` | A layer over the whole screen between its bars (each tab's bar, a greeting over an empty chat). |

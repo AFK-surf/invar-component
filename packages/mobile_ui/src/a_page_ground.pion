@@ -1,0 +1,209 @@
+///| A page's own ground (`PageGround`): what is drawn behind all a page holds, a tint or a glow at its top, and goes on to
+///| the window's own side where the system's bars stand down it (`system_frame`). What a page holds, and what takes a press,
+///| ends where those bars begin, and so does the page's own drawing; its ground there is drawn again behind the bars, cut to
+///| where they stand, as much of it as there is of the page on screen. Only of a page that comes to that side: a pane with
+///| another beside it draws nothing there, nor in the other.
+
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "ui_context"
+import "view"
+
+///| How much of a page is on screen: whether any (`on`, followed), how much of it now (`part`, `0` to `1`, followed, by the
+///| clock of the view given: a page of a stack as it slides in, or is uncovered), and how far off its place it is as last
+///| placed (`off`): what its ground comes to goes by where it belongs, not by where a slide has it.
+struct PageSeen {
+  on : () -> Bool
+  part : (view::View) -> Double
+  off : () -> (Double, Double)
+}
+
+///|
+let page_seen_ctx : ui_context::Context[PageSeen] = ui_context::Context::new(fn() { PageSeen::{ on: fn() { true }, part: fn(_at : view::View) { 1.0 }, off: fn() { (0.0, 0.0) } } })
+
+///| The page in `v` is on screen while `on` says so (followed), as much of it as `part` and `off` its place, and only as what
+///| holds `v` is. Call it before `v` holds anything.
+fn page_seen_while(v : view::View, on : () -> Bool, part~ : (view::View) -> Double = fn(_at : view::View) { 1.0 }, off~ : () -> (Double, Double) = fn() { (0.0, 0.0) }) -> Unit {
+  let was = page_seen_ctx.untracked(v)
+  page_seen_ctx.provide_is(
+    v,
+    PageSeen::{
+      on: fn() { on() && (was.on)() },
+      part: fn(at : view::View) -> Double { part(at) * (was.part)(at) },
+      off: fn() -> (Double, Double) {
+        let (x, y) = off()
+        let (was_x, was_y) = (was.off)()
+        (x + was_x, y + was_y)
+      },
+    },
+  )
+}
+
+///| One page's ground as the box round the screen (`PageGrounds`) draws it again: what draws it, how far in from the
+///| window's left and right it stands, how far down, how wide and how tall (`at`), which of the box's sides (left, right) it comes to, and how much of its page is on screen.
+struct PageGroundOf {
+  serial : Int
+  draw : (view::View) -> Unit
+  at : signals::Signal[(Double, Double, Double, Double, Double)]
+  meets : signals::Signal[(Bool, Bool)]
+  seen : PageSeen
+}
+
+///| The grounds of the pages in a box that keeps clear of the system's bars: `sides`, how much it leaves them at the left and
+///| the right of `window` (followed); `told`, how many came and went.
+struct PageGrounds {
+  window : view::View
+  sides : () -> (Double, Double)
+  all : Array[PageGroundOf]
+  told : signals::Signal[Int]
+}
+
+///|
+let page_grounds_ctx : ui_context::Context[Option[PageGrounds]] = ui_context::Context::new(fn() { None })
+
+///| What draws in `window`, behind what it holds next, the grounds of the pages in there under the system's bars down its
+///| `sides` (followed): nothing where there are none. Given to what is held by `page_grounds_ctx`.
+fn page_grounds_under(window : view::View, sides : () -> (Double, Double)) -> PageGrounds {
+  let grounds = PageGrounds::{ window, sides, all: [], told: signals::signal(0) }
+  let serials = fn() -> Array[Int] {
+    let _ = grounds.told.get()
+    let (l, r) = sides()
+    if l <= 0.0 && r <= 0.0 {
+      return []
+    }
+    let out : Array[Int] = []
+    for g in grounds.all {
+      out.push(g.serial)
+    }
+    out
+  }
+  let _ = window.each(serials, fn(serial : Int) { serial }, fn(slot : view::View, serial : signals::Signal[Int]) -> Unit {
+    let _ = slot.over(view::Live::Is(true)).points(view::Live::Is(false)).hides(view::Live::Is(true))
+    for g in grounds.all {
+      if g.serial == serial.untracked() {
+        for left in [true, false] {
+          slot.show(fn() { page_ground_wide(sides(), left) > 0.0 && (if left { g.meets.get().0 } else { g.meets.get().1 }) }, fn(at : view::View) -> Unit { page_ground_strip(at, sides, g, left) }, at_once=true)
+        }
+      }
+    }
+  }, at_once=true)
+  grounds
+}
+
+///| How wide the bars at one of `sides` are.
+fn page_ground_wide(sides : (Double, Double), left : Bool) -> Double {
+  if left { sides.0 } else { sides.1 }
+}
+
+///| Ground `g` in `at`, laid over the window: drawn where it stands in it, cut to the bars at one side, as much as its page is on
+///| screen.
+fn page_ground_strip(at : view::View, sides : () -> (Double, Double), g : PageGroundOf, left : Bool) -> Unit {
+  let _ = at
+  .over_at(view::Live::By(fn() { (if left { Some(0.0) } else { None }, Some(0.0), if left { None } else { Some(0.0) }, Some(0.0)) }))
+  .width(view::Live::By(fn() { Some(page_ground_wide(sides(), left)) }))
+  .clip()
+  .alpha(view::Live::By(fn() { if (g.seen.on)() { (g.seen.part)(at) } else { 0.0 } }))
+  let _ = at.box(fn(ground : view::View) -> Unit {
+    let _ = ground
+    .over_at(view::Live::By(fn() {
+      let (l, r, y, _, _) = g.at.get()
+      if left { (Some(l), Some(y), None, None) } else { (None, Some(y), Some(r), None) }
+    }))
+    .width(view::Live::By(fn() { Some(g.at.get().3) }))
+    .height(view::Live::By(fn() { Some(g.at.get().4) }))
+    page_ground_put(ground, g.draw)
+  })
+}
+
+///| What `draw` draws, over all of `v` and as much further at its left and right as `past` says (followed).
+fn page_ground_put(v : view::View, draw : (view::View) -> Unit, past~ : () -> (Double, Double) = fn() { (0.0, 0.0) }) -> Unit {
+  let _ = v.box(fn(all : view::View) -> Unit {
+    let _ = all
+    .over_at(view::Live::By(fn() {
+      let (l, r) = past()
+      (Some(-l), Some(0.0), Some(-r), Some(0.0))
+    }))
+    .points(view::Live::Is(false))
+    draw(all)
+  })
+}
+
+///| In `v`, which scrolls, a `PageGround` is a box of what `v` holds and no more: it goes with the rest, and ends with the page.
+///| Call it before `v` holds anything.
+fn page_ground_scrolled(v : view::View) -> Unit {
+  page_grounds_ctx.provide_is(v, None)
+}
+
+///| A page's own ground over `parent`, from side to side of it, `height` tall from its top (followed; as tall as it, unless
+///| said), drawn by `draw` over all of the view it is given: what stands behind the page. It takes no press and is read out by
+///| nothing. In a `SystemChrome` whose system draws its bars down a side the page comes to, it is as much wider and goes on
+///| under them to the window's side, coming and going there with its page; `draw` is called once more for that, so it only
+///| draws. Anywhere else a box and no more.
+///|
+///| It stands still: in a `NavBar(backdrop=)`, a `MobileShell(backdrop=)`, or behind the page. Put in the column of a
+///| `MobileShell`'s tab or a `ScrollColumn` it scrolls with that, and ends where the system's bars begin.
+///|
+///| Known limit: while one page of a `NavStack` goes over another, both with a ground of one colour, that colour is up to a
+///| quarter fainter under the bars half way (the one goes out as the other comes in).
+#render_thread
+pub fn PageGround(parent : view::View, height? : () -> Double, draw~ : (view::View) -> Unit) -> view::View {
+  parent.box(fn(v : view::View) -> Unit {
+    let _ = v
+    .over_at(view::Live::Is((Some(0.0), Some(0.0), Some(0.0), if height is Some(_) { None } else { Some(0.0) })))
+    .points(view::Live::Is(false))
+    .hides(view::Live::Is(true))
+    match height {
+      Some(h) => { let _ = v.height(view::Live::By(fn() { Some(h()) })) }
+      None => ()
+    }
+    match page_grounds_ctx.untracked(v) {
+      None => page_ground_put(v, draw)
+      Some(grounds) => page_ground_reaches(v, grounds, draw)
+    }
+  })
+}
+
+///| `draw` in `v`, a page's ground, one of `grounds` for as long as it is there: as wide as on to the window's side wherever the
+///| page comes to a side the system's bars are at, and cut to the page here (what is past it is drawn under the bars).
+fn page_ground_reaches(v : view::View, grounds : PageGrounds, draw : (view::View) -> Unit) -> Unit {
+  let serial = grounds.told.untracked() + 1
+  let g = PageGroundOf::{ serial, draw, at: signals::signal((0.0, 0.0, 0.0, 0.0, 0.0)), meets: signals::signal((false, false)), seen: page_seen_ctx.untracked(v) }
+  // (how far past the page: nothing where it does not come to that side)
+  let past = fn() -> (Double, Double) {
+    let (l, r) = (grounds.sides)()
+    let (at_l, at_r) = g.meets.get()
+    (if at_l { l } else { 0.0 }, if at_r { r } else { 0.0 })
+  }
+  // (at the page's sides alone, as a bar is cut)
+  let _ = v.clips(view::Live::By(fn() { past() != (0.0, 0.0) })).clips_past(view::Live::Is(mobile_tokens::navbar_clip_past))
+  page_ground_put(v, draw, past~)
+  let _ = v.on_layout(fn(_x, _y, _w, _h) {
+    let (left, top, wide, _) = grounds.window.placed_window_now()
+    let (off_x, off_y) = (g.seen.off)()
+    let (drawn_x, drawn_y, w, h) = v.placed_window_now()
+    let (x, y) = (drawn_x - off_x, drawn_y - off_y)
+    let (from, to) = (x - left, x + w - left)
+    let (l, r) = signals::untracked(fn() { (grounds.sides)() })
+    let meets = ((from - l).abs() < 0.5, (to - (wide - r)).abs() < 0.5)
+    if g.meets.untracked() != meets {
+      g.meets.set(meets)
+    }
+    let (past_l, past_r) = signals::untracked(past)
+    let at = (from - past_l, wide - to - past_r, y - top, w + past_l + past_r, h)
+    if g.at.untracked() != at {
+      g.at.set(at)
+    }
+  })
+  grounds.all.push(g)
+  grounds.told.set(serial)
+  let _ = v.owns(fn() {
+    for i, had in grounds.all {
+      if had.serial == serial {
+        let _ = grounds.all.remove(i)
+        break
+      }
+    }
+    grounds.told.set(grounds.told.untracked() + 1)
+  })
+}
