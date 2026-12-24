@@ -194,7 +194,8 @@ first screen (weight 600, optical size 32): new words there need it cut anew. Bo
 `packages/desktop_tokens/fonts/OFL-Inter.txt`.
 
 Icons move by the engine itself: `site/motion.wasm.gz` is `animated_glyph_svg` of `desktop_ui`, with what it calls and
-nothing else. After a gesture or the code of a motion changes, run from the repository root:
+nothing else. After an icon is added or taken away (the build stops until then), or a gesture or the code of a motion
+changes, run from the repository root:
 
 ```sh
 . packages/playground/pion-env.sh && python3 npm/icons/site/motion.py

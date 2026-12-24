@@ -3,11 +3,12 @@
 The npm package draws still icons. What moves here is desktop_ui itself, built for the web. Whole, it would bring every
 component along, so only what the motion calls is taken from the sources, declaration by declaration, into a package that
 lasts as long as this runs. The drawings are left out: the page has them, and tells them.
-Run it after a drawing's gesture or the motion's code changes:
+Run it after an icon is added or taken away, or a drawing's gesture or the motion's code changes:
 
     . packages/playground/pion-env.sh && python3 npm/icons/site/motion.py
 """
 import gzip
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -133,6 +134,9 @@ def main():
         wasm = out.read_bytes()
     packed = gzip.compress(wasm, 9, mtime=0)
     (HERE / 'motion.wasm.gz').write_bytes(packed)
+    # The engine knows an icon by its number, and the page tells the drawings by number too: build.mjs holds the two alike.
+    numbers = (ROOT / 'packages/invar_icons/src/data.pion').read_text().split('fn invar_index()')[0]
+    (HERE / 'motion.numbers').write_text(hashlib.sha256(numbers.encode()).hexdigest() + '\n')
     print(f'{len(taken)} declarations, {len(wasm)} bytes, {len(packed)} packed')
 
 

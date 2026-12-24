@@ -1,5 +1,6 @@
 // Builds the page of the set: `npm run site` writes site/dist. index.html is the first screen, whole in itself, and the words
 // of the rest; it asks for rest.css and the faces, app.js, the drawings (set.js), and the engine (acts.js) once something is to move.
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { build, transform } from "esbuild";
@@ -21,6 +22,9 @@ const icons = await Promise.all(
 const set = { groups: catalog.iconGroups, icons: catalog.iconNames.map((name, i) => [name, catalog.iconGroupOf[i], catalog.iconWords[i]]) };
 // The drawings go once, as the engine has them: the still ones are cut out of them, and the motion is told them whole.
 const source = read("invar_icons/src/data.pion", packages).toString();
+// (numbered otherwise since the engine was built, an icon would turn into another as it moves)
+if (createHash("sha256").update(source.split("fn invar_index()")[0]).digest("hex") !== read("motion.numbers").toString().trim())
+  throw new Error("the icons are numbered anew: build the engine again with npm/icons/site/motion.py (see README.md)");
 const written = (name) =>
   source.match(new RegExp(`fn ${name}\\(\\) -> String \\{ "((?:[^"\\\\]|\\\\.)*)" \\}`))[1].replace(/\\u\{([0-9a-f]+)\}|\\(.)/g, (_, code, c) => (code ? String.fromCharCode(parseInt(code, 16)) : c));
 const [index, blob] = [written("invar_index"), written("invar_blob")];
