@@ -1,8 +1,6 @@
 // What every part of the page draws with: by the build once, so it is there before any script runs, and by app.js after.
 // Words stand in English with the Chinese beside them in `data-zh`; to change language is to change texts, not drawings.
-import { invar_draw, invar_finish } from "../dist/draw.js";
-import { outline } from "../dist/path.js";
-import { invarPen, renderIconData, renderIconSvg, resolveVariant } from "../dist/svg.js";
+import { renderIconData, renderIconSvg, resolveVariant } from "../dist/svg.js";
 
 export const manners = [["plain", "Default", "默认"], ["playful", "Playful", "活泼"], ["athletic", "Athletic", "运动"], ["technical", "Technical", "科技"], ["soft", "Soft", "柔和"], ["editorial", "Editorial", "杂志"]];
 export const words = {
@@ -39,7 +37,6 @@ export const opens = (title, lead) => `<header class="opens">${said(title, "h2")
 /** Choices of which one is taken: `[value, [en, zh], icon?]` each. */
 export const radios = (items, at) =>
   items.map(([value, both, icon]) => `<button type="button" role="radio" aria-checked="${value === at}" tabindex="${value === at ? 0 : -1}" data-v="${value}"${icon ? ` aria-label="${both[0]}"${both[0] === both[1] ? "" : ` data-zh-label="${both[1]}"`}>${icon}` : both[0] === both[1] ? `>${both[0]}` : ` data-zh="${both[1]}">${both[0]}`}</button>`).join("");
-const levels = { "r0-sharp": [0, "hard"], "r0-round": [0, "round"], r1: [1, "round"], r2: [2, "round"], r3: [3, "round"], c1: [1, "bevel"], c2: [2, "bevel"], c3: [3, "bevel"] };
 
 export function views(iconOf, set) {
   const memo = new Map();
@@ -56,22 +53,9 @@ export function views(iconOf, set) {
   }
   /** What is drawn, as numbers: { strokeWidth, paths: [{ d, solid, evenOdd, opacity }] }. */
   const data = (name, size, as = plain) => renderIconData(iconOf(name), { ...as, size });
-  /** A look on the way to another: `stroke` anywhere from 1 to 2 and `lean` from 0 to 1. */
-  function between(name, size, { corner, fill, stroke, lean }) {
-    const icon = iconOf(name);
-    const drawing = fill === "filled" && icon.filled ? icon.filled : icon;
-    const width = invarPen(1.5 * stroke, size);
-    const look = { level: levels[corner][0], edge: levels[corner][1], mass: fill, lean: lean * 0.14 };
-    const lines = invar_draw(drawing.rail, drawing.solid, size / 24, 255, width, drawing === icon ? look : { ...look, mass: "outlined" });
-    return { strokeWidth: width, paths: invar_finish(lines, size, look).map((s) => ({ d: s.outlines.map(outline).join(""), solid: !s.stroke, evenOdd: s.even_odd, opacity: +(((s.stroke || s.fill) & 255) / 255).toFixed(3) })) };
-  }
-  /** The line itself, down the middle of the ink: the icon as an outline of round ends, whose strokes run where the look's do. */
-  const line = (name, size, { corner, lean = 0 }) =>
-    between(name, size, { corner: { "r0-sharp": "r0-round", c1: "r1", c2: "r2", c3: "r3" }[corner] ?? corner, fill: "outlined", stroke: 1.5, lean }).paths.filter((p) => !p.solid).map((p) => p.d).join("");
+  /** The line itself, down the middle of the ink. */
+  const line = (name, size) => data(name, size).paths.filter((p) => !p.solid).map((p) => p.d).join("");
   /** Paths as SVG, in the pen of the <g> or <svg> about them. */
   const inked = ({ paths }) => paths.map((p) => `<path d="${p.d}"${p.solid ? ` fill="currentColor" stroke="none"${p.evenOdd ? ' fill-rule="evenodd"' : ""}` : ""}${p.opacity && p.opacity < 0.998 ? ` opacity="${p.opacity}"` : ""}/>`).join("");
-  // (worked out when asked for: the page has the set a while after it has this)
-  let groups;
-  const members = () => (groups ??= set.groups.map((_, g) => set.icons.filter(([, own]) => own === g).map(([name]) => name)));
-  return { draw, data, between, line, inked, members, set };
+  return { draw, data, line, inked, set };
 }

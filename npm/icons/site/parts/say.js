@@ -197,7 +197,7 @@ export function start(page, el) {
   let wait;
 
   const nameOf = (one) => taken.get(one.text.toLowerCase()) ?? one.names[0];
-  const draw = (name) => see.draw(name, 24, page.of.look);
+  const draw = (name) => see.draw(name, 24);
   const buttonOf = (one) => line.children[now.indexOf(one)]?.querySelector("button");
   const keyOf = (one) => (one.names ? `${one.before}${one.text} ${nameOf(one)} ${one.after}` : `${one.text}\n`);
 
@@ -205,7 +205,6 @@ export function start(page, el) {
     button.style = sides(draw(name));
     button.firstChild.outerHTML = mark(name, draw(name));
   };
-  page.wear(line, () => now.forEach((one, i) => one.names && (line.children[i].querySelector("button").style = sides(draw(nameOf(one))))));
 
   /** The word last chosen: the arrows go on from it. */
   function look(one) {
@@ -323,7 +322,7 @@ export function start(page, el) {
   });
   // (somebody may have written there before the set was here)
   if (!ready[0].includes(field.value)) set(field.value), (sample = -1);
-  else if (page.zh() || page.of.look !== plain) say(0);
+  else if (page.zh()) say(0);
 
   // (what the ready sentences are drawn with, drawn while there is time: a press has only to set them)
   for (const both of ready)

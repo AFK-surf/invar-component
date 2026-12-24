@@ -1,5 +1,5 @@
 // The looks side by side: the four choices a look is made of, each with all its values, on one icon. What is not being
-// chosen stands as it is worn, so to choose one is to see every other change with it.
+// chosen stands as it was last chosen, so to choose one is to see every other change with it.
 import { axes, opens, plain, said, valuesOf, words } from "../views.js";
 
 // Drawn as at 24 px, where icons are used, and shown enlarged: the pen is fitted to the size, and past 48 the three strokes are one.
@@ -21,9 +21,14 @@ export const html = (see) => `
 export function start(page, el) {
   const { see } = page;
   const groups = [...el.querySelectorAll("[data-axis]")];
-  for (const group of groups) page.choice(group, (v) => page.set({ look: { ...page.of.look, [group.dataset.axis]: group.dataset.axis === "stroke" ? +v : v } }));
-  page.wear(el, () => {
-    const { name, look } = page.of;
+  let look = plain; // of this comparison, and of nothing else
+  for (const group of groups) page.choice(group, (v) => {
+    look = { ...look, [group.dataset.axis]: group.dataset.axis === "stroke" ? +v : v };
+    show();
+  });
+  page.wear(el, show);
+  function show() {
+    const { name } = page.of;
     for (const group of groups) {
       const { axis } = group.dataset;
       for (const button of group.children) {
@@ -33,5 +38,5 @@ export function start(page, el) {
         button.firstChild.innerHTML = drawn(see, name, look, axis, axis === "stroke" ? +button.dataset.v : button.dataset.v);
       }
     }
-  });
+  }
 }

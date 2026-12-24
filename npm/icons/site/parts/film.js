@@ -1,6 +1,6 @@
 // What moves, as Marey and Muybridge took it down: one act laid out frame by frame, and the same moment of it seen large.
 // One act after another is shown; a hand on the plate holds the moment, a press on the large one stops the film.
-import { code, plain, said } from "../views.js";
+import { plain, said } from "../views.js";
 
 export const reel = ["teapot", "scissors", "umbrella", "megaphone", "box-open", "rocket", "bell", "windmill", "hammer", "butterfly", "door-open", "trophy"];
 const LARGE = 480; // the first, as it rests
@@ -9,15 +9,13 @@ const FRAMES = 13; // (film.css leaves out some of them where there is less room
 const REST = 900; // between one showing and the next
 const TWICE = 2; // how often each act is shown
 
-/** The look in which the line of another runs: an outline of round ends (views.js, `line`). */
-const lineOf = (look) => ({ ...look, fill: "outlined", stroke: 1.5, corner: { "r0-sharp": "r0-round", c1: "r1", c2: "r2", c3: "r3" }[look.corner] ?? look.corner });
 const lasts = (svg) => parseFloat(svg.match(/dur="([\d.]+)ms"/)?.[1]) || 0;
 
 export const html = (see) => `
   <header>${said(["Frame by frame", "逐帧查看"], "h3")}${said(["Drag along the frames, or press the icon to hold it.", "沿画格拖动查看，点图标可暂停。"], "p")}</header>
-  <button type="button" class="large" aria-label="Pause" data-zh-label="暂停"><div>${see.draw(reel[0], LARGE)}</div><svg class="line" viewBox="0 0 ${LARGE} ${LARGE}" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="${see.line(reel[0], LARGE, plain)}"/></svg></button>
+  <button type="button" class="large" aria-label="Pause" data-zh-label="暂停"><div>${see.draw(reel[0], LARGE)}</div><svg class="line" viewBox="0 0 ${LARGE} ${LARGE}" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="${see.line(reel[0], LARGE)}"/></svg></button>
   <div class="plate" role="slider" tabindex="0" aria-label="Moment of the act" data-zh-label="动作的时刻" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-    <div class="frames">${Array.from({ length: FRAMES }, (_, i) => `<i style="--at:${i}"></i>`).join("")}</div>
+    <div class="frames">${Array.from({ length: FRAMES }, () => `<i></i>`).join("")}</div>
   </div>`;
 
 export function start(page, el) {
@@ -30,7 +28,6 @@ export function start(page, el) {
   let shown = frames; // the frames there is room for
   let live = []; // the large drawings, which follow the moment
   let cur = -1;
-  let box = { left: 0, w: 1 };
 
   const seek = (svg, t) => svg.setCurrentTime(Math.min(t, ms) / 1000);
   function at(t) {
@@ -110,7 +107,11 @@ export function start(page, el) {
     halt();
     timer = setTimeout(run, 500);
   };
-  const under = (e) => hold(Math.max(0, Math.min(1, (e.clientX - box.left) / box.w)) * ms);
+  const under = (e) => {
+    const r = shown[0].parentNode.getBoundingClientRect();
+    const half = r.width / shown.length / 2;
+    hold(Math.max(0, Math.min(1, (e.clientX - r.left - half) / (r.width - 2 * half))) * ms);
+  };
   plate.addEventListener("pointerdown", (e) => {
     if (e.pointerType !== "mouse") plate.setPointerCapture(e.pointerId);
     under(e);
@@ -133,52 +134,45 @@ export function start(page, el) {
   const breath = () => new Promise(requestAnimationFrame);
   async function film(name) {
     const it = ++mine;
-    const { look } = page.of;
     const motion = await page.motion();
-    const drawn = [];
-    // (an act is worked out in a few ms: a frame of the page to each)
-    for (const as of [look, lineOf(look)]) {
-      await breath();
-      if (it !== mine) return;
-      drawn.push(motion(name, ACT, as));
-    }
+    await breath();
+    if (it !== mine) return;
+    const drawn = motion(name, ACT, plain);
     // (no engine, no film)
-    el.classList.toggle("none", !drawn[0]);
-    if (!drawn[0]) return;
+    el.classList.toggle("none", !drawn);
+    if (!drawn) return;
     halt();
-    const other = `${name} ${code(look)}` !== showing;
-    if (!showing.startsWith(`${name} `)) times = 0;
-    showing = `${name} ${code(look)}`;
-    ms = lasts(drawn[0]);
-    large.innerHTML = `<div>${drawn[0]}</div>${drawn[1].replace("<svg", '<svg class="line"')}`;
+    const other = name !== showing;
+    if (other) times = 0;
+    showing = name;
+    ms = lasts(drawn);
+    large.innerHTML = `<div>${drawn}</div>${drawn.replace("<svg", '<svg class="line"')}`;
     live = [...large.querySelectorAll("svg")];
     for (const svg of live) svg.pauseAnimations(), seek(svg, 0);
     if (other && !calm.matches) large.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: "ease-out" });
     await breath();
     if (it !== mine) return;
-    const strip = new DOMParser().parseFromString(drawn[0].replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"'), "image/svg+xml").documentElement;
+    const strip = new DOMParser().parseFromString(drawn.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"'), "image/svg+xml").documentElement;
     for (const f of frames) f.replaceChildren(document.importNode(strip, true));
+    now = paused ? ms : 0;
     lay();
-    say(0);
+    say(now);
     run();
   }
   /** Gives each frame its moment, by how many there is room for. */
   function lay() {
     shown = frames.filter((f) => f.offsetWidth);
     if (!shown.length) return;
-    const r = shown[0].parentNode.getBoundingClientRect();
-    const each = r.width / shown.length;
-    box = { left: r.left + each / 2, w: each * (shown.length - 1) };
-    if (ms)
+    // (the strip comes a frame after its length is known)
+    if (ms && shown[0].firstChild)
       shown.forEach((f, i) => {
         f.firstChild.pauseAnimations();
         seek(f.firstChild, (ms * i) / (shown.length - 1));
       });
     cur = -1;
-    at(paused ? ms : now);
+    at(Math.min(now, ms));
   }
   new ResizeObserver(lay).observe(plate);
-  page.wear(large, () => film(reel[reeled]));
   page.onLang(() => (word(), say(now)));
   word();
   film(reel[0]);

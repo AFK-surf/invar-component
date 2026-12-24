@@ -114,7 +114,7 @@ export function start(page, el) {
   /* One of them: named at the foot and moving as it is pointed at, chosen by a press */
   const of = (e) => e.target.closest("[data-n]");
   const tell = (b) => (name.textContent = b?.dataset.n ?? page.of.name);
-  const stir = (b) => page.calm.matches || page.play(b, b.dataset.n, 24);
+  const stir = (b) => page.calm.matches || page.play(b, b.dataset.n, 24, page.of.look);
   cells.addEventListener("pointerover", (e) => {
     const b = of(e);
     if (e.pointerType === "touch" || !b || b.contains(e.relatedTarget)) return;
