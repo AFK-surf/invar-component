@@ -118,20 +118,23 @@ export function outline([line, closed]: [number[], boolean]) {
       q = p[end];
     if (arc) {
       const [x, y, r] = arc;
-      function sweepAngle() {
+      function sweepAngle(of: typeof angle) {
         let sweep = 0;
         for (let k = start; k < end; k++) {
           const dx = p[k][0] - x,
             dy = p[k][1] - y,
             ex = p[k + 1][0] - x,
             ey = p[k + 1][1] - y;
-          sweep += angle(dx * ey - dy * ex, dx * ex + dy * ey);
+          sweep += of(dx * ey - dy * ex, dx * ex + dy * ey);
         }
         return sweep;
       }
       // A single segment ends at the original point. Only a subdivided arc
       // needs a newly calculated endpoint.
-      const sweep = sweepAngle();
+      // The engine's own atan2 is near enough to tell that no endpoint is
+      // wanted, unless the sweep lies at the very limit.
+      let sweep = sweepAngle(Math.atan2);
+      if (Math.abs(sweep) > sweepLimit - 0.000001) sweep = sweepAngle(angle);
       const count = Math.ceil(Math.abs(sweep) / sweepLimit),
         from = count > 1 ? angle(at[1] - y, at[0] - x) : 0;
       for (let i = 1; i <= count; i++) {
