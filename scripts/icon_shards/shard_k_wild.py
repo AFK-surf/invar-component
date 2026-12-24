@@ -19,8 +19,9 @@ def nature(add):
     add('duck', 'square', *shell(0, body), *plates(0, bill, look), pivots=[(8, 13)], solid=plates(0, cut(ease(join(body, bill), .5), look)))
     # The head and the two outer arms are one line, so no wall ends where an arm begins.
     hood, eyes = curve(0, fillet_chain([(1.75, 12), (4, 12), (4, 1.75), (12, 1.75), (12, 12), (14.25, 12)], [0, 1.75, 4, 4, 1.75, 0])), [disc(6.5, 6, .75), disc(9.5, 6, .75)]
-    arms = [curve(0, fillet_chain([(8-s*1.25, 9.25), (8-s*1.25, 14.25), (8-s*3.75, 14.25)], [0, 1.75, 0])) for s in (1, -1)]
-    add('octopus', 'square', hood, pen((4, 9.25), (12, 9.25)), *arms, *plates(0, *eyes), solid=(hood, *arms, *plates(0, cut(box(4, 1.75, 12, 10, [4, 4, .25, .25]), *eyes))))
+    arms = [curve(1, fillet_chain([(8-s*1.25, 9.25), (8-s*1.25, 14.25), (8-s*3.75, 14.25)], [0, 1.75, 0])) for s in (1, -1)]
+    add('octopus', 'square', hood, pen((4, 9.25), (12, 9.25)), *arms, *plates(0, *eyes), pivots=[(8, 8), (8, 9.25)],
+        solid=(hood, *arms, *plates(0, cut(box(4, 1.75, 12, 10, [4, 4, .25, .25]), *eyes))))
     # One line all round: it comes down from the fluke, goes along the belly and the back, and ends in itself at the root of the tail.
     way = (7.25, 8, 5.25), (5.75, 9.25, 4), (10, 3.25, -3), (12.5, 3.25+sqrt(3**2-2.5**2), 0)
     fluke, look = ease(join(*[almond(12.5+s*1.3, 2.5, 1.9, 2.25, -s*30) for s in (-1, 1)]), .5), disc(4.75, 9, .75)

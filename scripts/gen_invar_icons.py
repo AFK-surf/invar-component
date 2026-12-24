@@ -405,7 +405,7 @@ def record(name, g, tones, bed=(), off=None):
     rows=[(look,when,run) for look,when in ((under,2),(g['parts'],bool(g['solid'])),(g['solid'],2)) for run in look]
     looks=[[(k,part,side,clockwise_shell(pts) if k in 'VP' else pts) for k,part,side,pts in look] for look in (g['parts'],g['solid'],under)]
     soft=g['soft'] or living(name)
-    bends=[*(corners(looks[2],soft=soft) if g['body'] else [[]]*len(under)),*corners(*looks[:2],soft=soft)]
+    bends=[*(corners(looks[2],soft=soft) if g['body'] else [[]]*len(under)),*corners(*looks[:2],soft=soft,hidden=g['hidden'])]
     alone={when: lines_alone(runs) for runs,when in ((g['parts'],bool(g['solid'])),(g['solid'],2))}
     inks=[*[icon_tones.BODY]*len(under),*tones,*[icon_tones.PLAIN]*len(g['solid'])]
     drawn=[(*row,bent,ink) for row,bent,ink in zip(rows,bends,inks)]

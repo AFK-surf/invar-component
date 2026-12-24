@@ -22,7 +22,7 @@ def writing(add):
     below = turn(box(-10, 7, 40, 40, 0), 30, (11, 7))
     vane = ease(common(disc(4, -.5, 11), disc(13.25, 8.5, 8)), .75)
     vane = ease(cut(vane, cut(below, disc(-1, -2, 14))), .5)
-    add('quill', 'square', pen((1.75, 14.25), (6.25, 14.25)), *shell(1, vane), pen((6.4, 9.5), (4.25, 11.5), part=1), pivots=[(8, 8), (8, 7.5)])
+    add('quill', 'square', pen((1.75, 14.25), (6.25, 14.25)), *shell(1, vane), pen((6.4, 9.5), (4.25, 11.5), part=1), pivots=[(8, 8), (4.25, 11.5)])
     # The body of a felt pen is as thick as two pencils, its cap and its tip are dark, and the tip is cut slanting. The body stands out by a whole
     # unit where the tip begins: by half of one its round corners left a nick there, and with none it was `pencil`.
     along = lambda *points: leaned(0, *points)

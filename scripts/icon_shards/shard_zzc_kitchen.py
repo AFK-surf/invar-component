@@ -54,8 +54,8 @@ def eating_out(add):
 
 def tools(add):
     # Three sizes, the smallest a dot: as a ring it had a pinhole. One gleam, in the largest.
-    add('bubbles', 'square', ('C', 0, 0, [(6, 10), (5, 0)]), ('C', 0, 0, [(12.25, 3.75), (2.75, 0)]), *plates(0, disc(13.75, 10.75, 1.25)),
-        ('Q', 0, 0, circle_arc(6, 10, 1.75, 180, 270)), pivots=[(8, 8)])
+    add('bubbles', 'square', *plates(0, disc(13.75, 10.75, 1.25)), ('C', 1, 0, [(12.25, 3.75), (2.75, 0)]), ('C', 2, 0, [(6, 10), (5, 0)]),
+        ('Q', 2, 0, circle_arc(6, 10, 1.75, 180, 270)), pivots=[(13.75, 10.75), (12.25, 3.75), (6, 10)])
     # The worm is one line whose slopes are alike, as the front of a screw is seen. It swings wide and lies flat, so there is white between its
     # turns under a heavy pen. Bars of their own under the handle were a spring.
     worm = bend([(8, 3), (8, 4.75), (12, 6), (4, 8.5), (12, 11), (4, 13.5), (8, 14.75)], [0, .75, 1, 1, 1, 1, 0])

@@ -248,9 +248,12 @@ def small(add):
     add('barcode', 'square', *plates(0, *bars_))
     # Low and round, with a knob on the lid. A tall body with a stick on it is an oil lamp.
     pot, knob = box(4.5, 5.5, 12.5, 14, [4, 4, 3, 3]), disc(8.5, 4.75, 1.25)
-    ear = curve(0, line((5.5, 12.25), (4.25, 12.25)), circle_arc(4.25, 9.75, 2.5, 90, 270), line((4.25, 7.25), (6, 7.25)))
-    spout = curve(0, circle_arc(10.75, 7.5, 3.5, 75, 0))
-    add('teapot', 'square', *shell(0, pot), *plates(0, knob), ear, spout, pivots=[(8, 9)], solid=(*plates(0, ease(join(pot, knob), .25)), ear, spout))
+    ear = curve(2, line((5.5, 12.25), (4.25, 12.25)), circle_arc(4.25, 9.75, 2.5, 90, 270), line((4.25, 7.25), (6, 7.25)))
+    spout = curve(2, circle_arc(10.75, 7.5, 3.5, 75, 0))
+    # It leaves the spout where that is when the pot is tipped.
+    tea = steady(1, drop(14.25, 13, 1, 11.25))
+    add('teapot', 'square', *shell(2, pot), *plates(2, knob), ear, spout, *tea, hidden=(1,), pivots=[(8, 14), (14.25, 10.5), (8, 9)],
+        solid=(*plates(2, ease(join(pot, knob), .25)), ear, spout, *tea))
     # Caught in the turn: upright, three blades over a mast read as an aeroplane. The blades are the hub where they meet.
     hub, base = (8.5, 6.25), (pen((8.5, 6.25), (8.5, 14.25)), pen((6, 14.25), (11, 14.25)))
     blades = [curve(1, line(hub, polar(*hub, 5, a))) for a in (-75, 45, 165)]

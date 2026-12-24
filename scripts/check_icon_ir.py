@@ -135,11 +135,11 @@ def gestures(gesture):
 # How many parts an act needs before it has anything to move against the rest.
 PARTS = {"Catch": 2, "Slosh": 2, "Weigh": 4, "Go": 2, "Pair": 2, "Stretch": 2, "Rotor": 2, "Globe": 4, "Snip": 2, "Knobs": 3, "Swivel": 3, "Twirl": 3,
          "Iris": 2, "Aim": 2, "Signal": 3, "Wave": 2, "Rays": 2, "Mark": 2, "Peek": 2,
-         "Keys": 3, "Shine": 2, "Rattle": 2, "Press": 3}
+         "Keys": 3, "Shine": 2, "Rattle": 2, "Press": 3, "Trail": 2, "Roll": 2}
 # Acts of marks one after the other: only these ask whether part zero is a frame.
 STAGGERED = {"Twinkle", "Laid", "Write", "Rise", "Grow", "Sound", "Flow"}
 # What swings or tilts does it about a point that is written down. The middle of the box is nobody's hinge.
-HINGED = {"Talk", "Rock", "Slosh", "Ring", "Weigh", "Hinge", "Open", "Stretch", "Fold", "Wave", "Rays", "Peek", "Sway", "Flutter", "Rattle", "Press"}
+HINGED = {"Talk", "Rock", "Slosh", "Ring", "Weigh", "Hinge", "Open", "Stretch", "Fold", "Wave", "Rays", "Peek", "Sway", "Flutter", "Trail", "Rattle", "Press"}
 
 
 def turned(word, said):
@@ -192,6 +192,9 @@ def loose_hinges(gesture, masters):
                 yield f"{name}: parts {sorted(shown)} are there at rest, and {said[0] if word == 'Flow' else word} are not"
         elif word in ("Flow","Press") and any(tuple(pts[0]) != tuple(pts[-1]) for *_,pts in icon_quality.carried(drawing,"GQI")):
             yield f"{name}: a line that flows is cut out of a plate, and only an area can come out of one in two pieces"
+        elif word == "Roll" and any(part and (op not in "PKQ" or op == "Q" and tuple(pts[0]) != tuple(pts[-1]))
+                                   for op,part,_,pts in drawing["parts"]+drawing["solid"]):
+            yield f"{name}: a line of the pen lies on a ball that rolls, and only an area goes over its rim"
         elif word == "Ride" and (black := icon_quality.drowned(drawing)):
             yield f"{name}: what turns with a wheel is not seen on it: {black[0]}"
         elif word in ("Sway","Flutter") and icons.carries(drawing) and len(set(hinges)) > 1:
