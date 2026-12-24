@@ -1,0 +1,220 @@
+///| What holds on a device whose system draws the app's bars itself (its places and the front page's actions, handed over
+///| with `hostapi::nav_bar`): nothing is shown twice, nothing of the app's stands under those bars, and what was handed
+///| over is what they can draw. Read off what the host was handed last (`Tester::nav_said`), so a screen that hands over
+///| nothing passes.
+
+import "halt"
+import "hostapi"
+import "mobile_tokens"
+import "ui"
+import "view"
+
+///| One control handed to the system: what it is called and said, its icon, and whether it was handed as a button of the page
+///| (a group that may fold into a menu) or as one of the app's places (one that may not).
+struct SystemChromeSaid {
+  page : Bool
+  id : String
+  title : String
+  icon : String
+}
+
+///| The words `name` of a JSON object, `""` where it has none.
+fn system_chrome_words(of : Map[String, hostapi::JsonValue], name : String) -> String {
+  match of.get(name) {
+    Some(hostapi::JsonValue::JString(s)) => s
+    _ => ""
+  }
+}
+
+///| The controls the host was handed last, in their order, and the one said to be chosen (`hostapi::NavBar::to_json`).
+fn system_chrome_said(json : String) -> (Array[SystemChromeSaid], String) {
+  let out : Array[SystemChromeSaid] = []
+  guard hostapi::json_parse(json) is Some(hostapi::JsonValue::JObject(bar)) else { return (out, "") }
+  guard bar.get("groups") is Some(hostapi::JsonValue::JArray(groups)) else { return (out, "") }
+  for g in groups {
+    guard g is hostapi::JsonValue::JObject(group) && group.get("items") is Some(hostapi::JsonValue::JArray(items)) else { continue }
+    let page = match group.get("foldable") {
+      Some(hostapi::JsonValue::JBool(b)) => b
+      _ => false
+    }
+    for i in items {
+      if i is hostapi::JsonValue::JObject(item) {
+        out.push(SystemChromeSaid::{ page, id: system_chrome_words(item, "id"), title: system_chrome_words(item, "title"), icon: system_chrome_words(item, "icon") })
+      }
+    }
+  }
+  (out, system_chrome_words(bar, "selected"))
+}
+
+///| What the system does something of its own for: ids it takes for controls it knows.
+let system_chrome_not_heads : Array[String] = ["act/", "menu/", "page/who/", "place/"]
+
+///|
+let system_chrome_not_tails : Array[String] = ["/attention", "side/close", "chat/more"]
+
+///| What is wrong with an icon's text (`mobile_ui::nav_icon_text`), a line each: a word that is no number, a record of no
+///| kind there is or of fewer points than it says, a point off the grid of 24 by more than one, or nothing in it.
+pub fn nav_icon_faults(text : String) -> Array[String] {
+  let out : Array[String] = []
+  let numbers : Array[Double] = []
+  if text == "" {
+    return ["no icon"]
+  }
+  for word in text.split(" ") {
+    let word = word.to_string()
+    match audit_parse_num(word, 0) {
+      Some((x, end)) if end == word.length() => numbers.push(x)
+      _ => return ["\"\{word}\" is no number"]
+    }
+  }
+  let mut i = 0
+  let mut drawn = 0
+  while i < numbers.length() {
+    let kind = numbers[i]
+    if i + 2 >= numbers.length() {
+      out.push("a record cut short after \{i} numbers")
+      break
+    }
+    let (width, points) = (numbers[i + 1], numbers[i + 2])
+    // (how many points there are, before any is read by it: none but a whole number, no more than are there)
+    let left = numbers.length() - i - 3
+    if points < 0.0 || points != points.floor() || 2.0 * points > left.to_double() {
+      out.push("a record of kind \{kind} says \{points} points and has \{left / 2}")
+      break
+    }
+    let n = points.to_int()
+    if ![0.0, 1.0, 2.0, 4.0, 5.0, 7.0].contains(kind) {
+      out.push("a record of kind \{kind}")
+      break
+    }
+    if kind == 4.0 && (n != 0 || width < 0.0 || width > 1.0) {
+      out.push("how opaque: \{width}, with \{n} points")
+    }
+    if kind != 4.0 {
+      drawn = drawn + 1
+      if n < (if kind == 0.0 { 1 } else { 2 }) {
+        out.push("a record of kind \{kind} with \{n} points")
+      }
+    }
+    for k in 0..<(2 * n) {
+      let x = numbers[i + 3 + k]
+      if x < -1.0 || x > 25.0 {
+        out.push("a point at \{x}, off the grid")
+      }
+    }
+    i = i + 3 + 2 * n
+  }
+  if drawn == 0 && out.length() == 0 {
+    out.push("nothing drawn")
+  }
+  out
+}
+
+///| Whether the button `id` is not the front page's, whatever it is called: in what is open over the page, which no button of
+///| the page's own is under, or in the bar of a pane beside it, which draws its own (`mobile_tokens::own_bar_ctx`).
+fn system_chrome_apart(tree : view::Tree, id : view::NodeId) -> Bool {
+  if tree.modal_top() is Some(_) {
+    return true
+  }
+  match tree.view_of(id) {
+    Some(v) => mobile_tokens::own_bar_ctx.untracked(v)
+    None => false
+  }
+}
+
+///| What breaks a screen whose bars the system draws, in the frame drawn last, each said. None where it was handed
+///| nothing: the app's bars are its own.
+pub fn system_chrome_faults(t : ui::Tester) -> Array[String] {
+  let out : Array[String] = []
+  let (handed, chosen) = system_chrome_said(t.nav_said())
+  if handed.length() == 0 {
+    return out
+  }
+  // (1) what was handed over: each known by a name of its own that the system takes for nothing else, and with an icon
+  // it can draw (what has none stays on the page)
+  let ids : Map[String, Bool] = Map::new()
+  for item in handed {
+    if ids.contains(item.id) {
+      out.push("handed twice: \{item.id}")
+    }
+    ids.set(item.id, true)
+    // (the system makes tabs of the one kind and a bar's buttons of the other, whatever they are called)
+    let of_place = item.id.starts_with("tab/")
+    // (`page/who/` is the system's own, said below)
+    let of_page = (item.id.starts_with("page/") && !item.id.starts_with("page/who/")) || item.id.starts_with("lead/")
+    if (item.page && of_place) || (!item.page && of_page) {
+      out.push("\{item.id} is handed as \{if item.page { "a button of the page" } else { "a place" }}")
+    }
+    for head in system_chrome_not_heads {
+      if item.id.starts_with(head) {
+        out.push("an id the system does something else for: \{item.id}")
+      }
+    }
+    for tail in system_chrome_not_tails {
+      if item.id.ends_with(tail) {
+        out.push("an id the system does something else for: \{item.id}")
+      }
+    }
+    if item.id == "settings" {
+      out.push("an id the system does something else for: \{item.id}")
+    }
+    for f in nav_icon_faults(item.icon) {
+      out.push("the icon of \{item.id}: \{f}")
+    }
+    if item.title == "" {
+      out.push("no name: \{item.id}")
+    }
+  }
+  let mut there = chosen == ""
+  for item in handed {
+    there = there || (!item.page && item.id == chosen)
+  }
+  if !there {
+    out.push("the one chosen is no place: \{chosen}")
+  }
+  // (2) nothing shown twice: no tab bar of the app's own, no button on the page in front the system's bars have
+  guard ui::view_tree() is Some(tree) else { return out }
+  let bars = ui::system_bars()
+  let (sw, sh) = t.size()
+  for n in tree.said_order() {
+    guard n.said is Some(said) && n.allowed && !n.hidden && pressed_roles.contains(said.role) else { continue }
+    // (as much of it as what holds it lets be seen)
+    let (x0, y0, x1, y1) = tree.seen_bounds(n.id)
+    let (nx, ny, nw, nh) = n.rect
+    let (x, y) = (nx.max(x0), ny.max(y0))
+    let (w, h) = ((nx + nw).min(x1) - x, (ny + nh).min(y1) - y)
+    if w <= 0.0 || h <= 0.0 {
+      continue
+    }
+    for item in handed {
+      if item.title == said.label && said.role == (if item.page { view::Role::Button } else { view::Role::Tab }) && !system_chrome_apart(tree, n.id) {
+        out.push("shown twice: \"\{said.label}\" is the system's (\{item.id}) and stands at (\{x}, \{y}) \{w}×\{h}")
+      }
+    }
+    // (3) nothing to press or to read under the bars down a side (what is laid over the whole window, a scrim, aside)
+    let over_all = w >= sw - 0.5 && h >= sh - 0.5
+    if !over_all && (x < bars.left - 0.5 || x + w > sw - bars.right + 0.5) {
+      out.push("under the system's bars: \{said.role.to_string()} \"\{said.label}\" at (\{x}, \{y}) \{w}×\{h}")
+    }
+  }
+  for g in t.glyphs_seen() {
+    let (x0, y0, x1, y1) = g
+    if x0 < bars.left - 0.5 || x1 > sw - bars.right + 0.5 {
+      out.push("under the system's bars: words at (\{x0}, \{y0}) to (\{x1}, \{y1})")
+      break
+    }
+  }
+  out
+}
+
+///| Fails the test with every fault `system_chrome_faults` finds, under `label`.
+pub fn assert_system_chrome(t : ui::Tester, label~ : String = "") -> Unit {
+  let faults = system_chrome_faults(t)
+  if faults.length() > 0 {
+    let mut s = "system_chrome \{label}: \{faults.length()} fault(s)"
+    for f in faults {
+      s = s + "\n  " + f
+    }
+    halt::saying(s, loc="mobile_audit/system_chrome.pion")
+  }
+}

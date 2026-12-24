@@ -149,13 +149,13 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
   name (`mobile_audit::told_faults` fails any left out). Two controls on one screen never have one name. One thing is told
   once (`mobile_audit::told_twice`): what a group says of itself is hidden where it is drawn, or the group says nothing.
   A component's own keys are `on_focused_key` (its keys only while the focus is in it); `on_key` is the whole
-  window's (`scripts/check_mobile_arch.py`: `WINDOW_KEY`): an overlay's Escape (`base.pion`), a docked window's, an
-  open action button's and a showing tip's (`tooltip.pion`), no other. The window's keymap is the app's: `View::keymap`
+  window's (`scripts/check_mobile_arch.py`: `WINDOW_KEY`): an overlay's Escape (`base.pion`) and a showing tip's
+  (`tooltip.pion`), no other. The window's keymap is the app's: `View::keymap`
   replaces all of it, so no component calls it (`WINDOW_KEYMAP`). What a pointer chooses is `on_pointer_moved`, never a
   reaction to `pointed()`, true too for what is scrolled under a pointer that stays still (`POINTER_STILL`).
   What opens over a screen says where the focus goes as it opens (`OverlayFocus`:
-  `First`, `This`, `Keeps`), an argument `base_overlay_modal` asks for; one modal on its own says it with
-  `base_overlay_focus` (`MODAL_FOCUS`). It is given back as that sets out to go. What a key's focus is on shows one
+  `First`, `This`, `Keeps`), an argument of the one way to be modal, `base_overlay_modal`, or
+  `base_overlay_up` for what stays there closed (`MODAL_ONE_PLACE`), which says how it is put away too. It is given back as that sets out to go. What a key's focus is on shows one
   ring (`a_focus_ring.pion`, the only file that draws it), had from `pressable` / `adjustable` / `choice_pressed` with nothing
   said; a part that draws its own look says `focus_ring_on`. None for a finger. What a finger cannot see (a tray closed,
   a page not chosen) takes no focus, said by its holder's `View::presses`, never by `disabled`: a control turned off
