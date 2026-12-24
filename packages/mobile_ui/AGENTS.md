@@ -1,4 +1,4 @@
-# Working in invar-component (Mobile)
+# Working in invar-ui (Mobile)
 
 Rules for anyone (person or agent) changing this repository. Keep them true in what you change.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unified architecture gate orchestrator for invar-component (Desktop + Mobile).
+"""Unified architecture gate orchestrator for invar-ui (Desktop + Mobile).
 
 Always runs `scripts/check_cross_paradigm.py` (zero-waiver Desktop/Mobile isolation),
 `scripts/check_followed_size.py` (no size read where only what is followed may be) and `scripts/check_motion_owned.py`

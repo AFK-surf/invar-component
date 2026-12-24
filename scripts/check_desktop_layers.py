@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Layer gate: tokens, then atoms, then molecules, then organisms, and only atoms paint.
 
-The layers of `invar-component`, each reading only those under it:
+The layers of `invar-ui`, each reading only those under it:
 
 - `desktop_tokens`: values (colours, ladders, springs). Reads no component package.
 - atoms (`desktop_ui/src/a_*.pion`, `base.pion`, `direction.pion`, `text.pion`, and `words.pion`, the table of what components say): the only files that call `view`'s styling API

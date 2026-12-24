@@ -1,6 +1,6 @@
 ---
 name: invar-icons
-description: Draw, redraw, animate, restyle or review icons of the Invar icon set in invar-component (scripts/icon_shards, desktop_icon_pack, icon_gesture, IconVariant, IconManner). Use when an icon has to be added, looks ugly, is misread, blurs at 12 or 16 px, feels too literal, sits off centre, moves badly or falls behind the quality of Linear's icons, when it has to be decided whether and how an icon moves, when a product wants the set in a style of its own (playful, athletic, technical, soft, editorial) or a style draws an icon wrong, when a whole set needs a review round, and when a rule of the drawing language or a check changes. Not for choosing an existing icon in a screen (invar-desktop) and not for mobile icons (invar-mobile).
+description: Draw, redraw, animate, restyle or review icons of the Invar icon set in invar-ui (scripts/icon_shards, desktop_icon_pack, icon_gesture, IconVariant, IconManner). Use when an icon has to be added, looks ugly, is misread, blurs at 12 or 16 px, feels too literal, sits off centre, moves badly or falls behind the quality of Linear's icons, when it has to be decided whether and how an icon moves, when a product wants the set in a style of its own (playful, athletic, technical, soft, editorial) or a style draws an icon wrong, when a whole set needs a review round, and when a rule of the drawing language or a check changes. Not for choosing an existing icon in a screen (invar-desktop) and not for mobile icons (invar-mobile).
 ---
 
 # invar-icons

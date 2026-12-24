@@ -1,11 +1,11 @@
-# Invar Components playground
+# Invar UI playground
 
 The web and desktop playground of Invar's component libraries: every Desktop and Mobile component (from this
 repository's `packages/desktop_*` and `packages/mobile_*`) on a card and a fully interactive detail, the
 sidebar's sections with the continuous hover preview, six languages, light,
 dark and liquid glass.
 
-Live: <https://afk-surf.github.io/invar-component/>
+Live: <https://afk-surf.github.io/invar-ui/>
 
 ## Pins
 
@@ -42,13 +42,14 @@ these too, on `main` and on a pull request that changes the playground), `storag
 `test_deploy_webgpu.py`, the WebGPU build (`web.sh`), a release by `deploy.py`, then real Chrome on WebGPU against it:
 `webgpu_smoke.mjs` (WebGPU backend, no console error, a picture that is not blank) and `r17_verify.mjs` (a reload's
 first paint against the GPU's first frame, at most 1 of 255 apart). Node and Chrome for Testing are fetched into
-`~/.cache/invar-component-tools` when the machine has none.
+`~/.cache/invar-ui-tools` when the machine has none.
 
 ## Publishing
 
 `<out_dir>/site` is the whole of the `gh-pages` branch (`.nojekyll` included): content-hashed assets with their
-`.gz` / `.gzb` / `.br` twins and the boot `index.html`. Its storage keys (`invar-component-playground-*`,
-`invar-component-pg-*`) are this site's own, apart from other playgrounds served from the same origin.
+`.gz` / `.gzb` / `.br` twins and the boot `index.html`. Its storage keys (`invar-ui-playground-*`,
+`invar-ui-pg-*`) are this site's own, apart from other playgrounds served from the same origin.
+If neither settings key exists, the playground copies settings from the previous site once, leaving its keys untouched.
 
 ## Desktop
 

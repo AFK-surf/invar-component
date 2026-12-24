@@ -1,4 +1,4 @@
-# Working in invar-component
+# Working in invar-ui
 
 Rules for anyone (person or agent) changing this repository. Keep them true in what you change. Desktop components for
 [Invar](https://github.com/AFK-surf/invar), in pure Pion.

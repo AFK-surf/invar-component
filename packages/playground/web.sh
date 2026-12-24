@@ -48,7 +48,7 @@ fn main() -> Unit {
   let data = web_take(mb_web_playground_load())
   clip_hook.f = Some(fn(s : String) { let _ = mb_web_clipboard_copy(str_data_ptr(s), s.length().to_int64()) })
   url_hook.f = Some(fn(u : String) { let _ = mb_web_open_url(str_data_ptr(u), u.length().to_int64()) })
-  ui::run("Invar Components", fn(root) {
+  ui::run("Invar UI", fn(root) {
     let st = Playground(root, initial=data, save=fn(key, line) {
       mb_web_playground_save(str_data_ptr(key), key.length().to_int64(), str_data_ptr(line), line.length().to_int64())
     }, routed=fn(hash) { mb_web_playground_push(str_data_ptr(hash), hash.length().to_int64()) })
@@ -112,7 +112,7 @@ minify_args=()
 if [ "${INVAR_WEB_JS_MINIFY:-1}" != "0" ]; then
   minify_args=(--minify-js)
 fi
-python3 "$stage/tools/scripts/invar" web build --pkg "$PWD/$stage" --out "$out" --title "Invar Components" "${minify_args[@]}" --opt --json
+python3 "$stage/tools/scripts/invar" web build --pkg "$PWD/$stage" --out "$out" --title "Invar UI" "${minify_args[@]}" --opt --json
 # (the wasm sets its words in the Inter it carries: the build's font file is not served)
 rm -f "$out/inter.woff2" "$out/inter.woff2.gz" "$out/inter.woff2.br"
 # (the demos' photos: each asked for as it is first drawn, none ahead)
