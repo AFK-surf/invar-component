@@ -1,9 +1,10 @@
 """How a line ends and turns, how a move eases, signs of mathematics, and the two scales of a thermometer."""
 from math import asin, degrees, sqrt
 
-from icon_cut import PEN, apart, bar, box, cut, disc, ease, grow, join, pen, plates, poly, rails, trim
+from icon_bodies import FILE
+from icon_cut import PEN, apart, bar, box, cut, disc, ease, grow, join, pen, plates, poly, rails, shell, trim
 from icon_geom import bearing, belt, chain, circle_arc, circle_line_tangent, line, polar, spin
-from icon_parts import bead, bend, curve, numeral
+from icon_parts import bead, bend, curve, engraved, numeral
 
 
 def knot(x, y, half=2.5):
@@ -87,9 +88,27 @@ def scales(add):
         add(name, 'square', ring, *letter, pivots=[(8, 8)], seated=False)
 
 
+def players_and_pages(add):
+    # The two letters every player has. The c of `subtitles` would be two dashes: this one says that there are words, that one where they stand.
+    card, letters = box(1.5, 1.5, 14.5, 14.5, 2.25), [curve(0, circle_arc(x, 8, 1.5, -50, -310)) for x in (6, 10.5)]
+    add('captions', 'square', *shell(0, card), *letters, solid=plates(0, *engraved(card, *letters)))
+    # `external-link` the other way: the arrow comes in where the frame is open.
+    add('window-dock', 'square', ('A', 0, 11, [(4, 9.75), (4, 15), (15, 15), (15, 4), (9.75, 4)]),
+        ('L', 1, 0, [(2.375, 2.375), (6.1, 6.1)]), ('L', 1, 0, [(6.75, 2.25), (6.75, 6.75), (2.25, 6.75)]))
+    # The cover and the leaves of `book`, with its title in place of the ribbon.
+    cover, leaves = box(2.25, 1, 13.75, 15, 2.25), box(2.25, 10.5, 13.75, 15, [2.25, .5, 2.25, 2.25])
+    title = pen((5.5, 4.25), (10.5, 4.25)), pen((5.5, 7.25), (8.25, 7.25))
+    add('book-text', 'upright', *shell(0, cover), *shell(0, leaves), *title, solid=plates(0, *engraved(cover, pen((4, 11.5), (15, 11.5)), *title)))
+    # The letter of `parking`, a little smaller. All three letters are a grey row at 16 px.
+    x, y, r = 6.25, 5.5, 1.75
+    FILE.holds(add, 'file-pdf', pen((x, 11.5), (x, y), part=1),
+               curve(1, line((x, y), (x+2, y)), circle_arc(x+2, y+r, r, -90, 90), line((x+2, y+2*r), (x, y+2*r))))
+
+
 def draw(add):
     ends(add)
     turns(add)
     moves(add)
     signs(add)
     scales(add)
+    players_and_pages(add)
