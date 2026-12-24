@@ -744,7 +744,7 @@ pub fn MyQuiz(parent : view::View) -> view::View {
     let _ = mobile_ui::EasingEdge(root, top=false, height=0.0, reach=my_commit_room, past=fn() { mobile_ui::scroll_past_foot(sc) })
     my_commit(root, "Check", fn() { () })
     let _ = mobile_ui::NavBar(root, title=fn() { "Lesson 3" }, scrolled=fn() { sc.drawn_now() }, leading=fn(l : view::View) -> Unit {
-      let _ = mobile_ui::IconButton(l, icon="x", label=fn() { "Close" }, on_press=fn() { () })
+      let _ = mobile_ui::IconButton(l, icon="close", label=fn() { "Close" }, on_press=fn() { () })
     })
   })
 }

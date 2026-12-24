@@ -585,3 +585,4 @@ A change to a public name adds its row here, in the pull request that makes it.
 | Desktop `Field`: an `error` too long for its line was cut | it goes on to the next line, and the page under it moves down |
 | `StatStrip` (phone): a label too long for its place was cut | up to two lines |
 | A phone page in a browser that says nothing of its safe area began at the window's very top | it begins `platform_web_top` under it (`safe_top`); on iOS, Android and in a test nothing turns |
+| `desktop_native_faults`, `mobile_native_faults` said nothing of a glyph asked for by a name no icon has (nothing is drawn for it) | they name it, and the nearest names there are (`invar_icons::invar_near`): `"house"` is `"home"`, `"person"` is `"user"`, `"x"` is `"close"` |
