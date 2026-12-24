@@ -61,6 +61,8 @@ def listed(browsing, before=None, catalog=icons.CATALOG):
         yield f"{name}: its search words take more than two lines of {icon_catalog.WORDS_LINE} letters, keep those a person types"
     for name in icon_catalog.gone(catalog, before or []):
         yield f"{name}: a public name is never taken out or renamed, give it search words instead"
+    for name in icon_catalog.late(catalog, before or []):
+        yield f"{name}: icons came after the day it is listed under, list it under the day it goes in"
 
 
 def list_at(base):
@@ -70,7 +72,9 @@ def list_at(base):
     if fork.returncode:
         raise SystemExit(f"check_icon_ir: no common commit with {base}: {fork.stderr.strip()}")
     old = git("show", f"{fork.stdout.strip()}:scripts/{icon_catalog.LIST.name}")
-    return icon_catalog.read(old.stdout).icons if old.returncode == 0 else []
+    # (a list of before 2026-12-24 says the month alone)
+    text = re.sub(r"(?m)^([a-z0-9*-]+ +\d{4}-\d{2})(?= |$)", r"\1-01", old.stdout)
+    return icon_catalog.read(text).icons if old.returncode == 0 else []
 
 
 def shadowed_actions(source):

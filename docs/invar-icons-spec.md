@@ -1,6 +1,6 @@
 # Invar desktop icons
 
-Use `IconStyle::Invar` on the suite to select the drawings. It is the default of the suite. The list of the set is `scripts/invar_icons.txt`: one row for each icon, with its category, the month it came and its search words. Everything that counts or lists icons is generated from it. Related names may share a construction. All names in the public semantic map resolve to native drawings. A filled alias selects the solid partner even inside an outlined suite. The matrix shows each name's underlying construction under both fill choices. An alias therefore does not count as another independent design.
+Use `IconStyle::Invar` on the suite to select the drawings. It is the default of the suite. The list of the set is `scripts/invar_icons.txt`: one row for each icon, with its category, the day it came and its search words. Everything that counts or lists icons is generated from it. Related names may share a construction. All names in the public semantic map resolve to native drawings. A filled alias selects the solid partner even inside an outlined suite. The matrix shows each name's underlying construction under both fill choices. An alias therefore does not count as another independent design.
 
 ## Browser
 
