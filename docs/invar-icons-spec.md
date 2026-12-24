@@ -63,7 +63,7 @@ On a phone the same words are in `mobile_tokens`, with that library's names for 
 | R1, R2, R3 | Outer radius 10%, 17% and 25% of the construction side. A corner its edge cannot hold drops to the next quarter unit |
 | C1, C2, C3 | The same three sizes, cut by one straight edge as long as the round's radius, with square ends |
 | Outlined, Filled, Toned | Closed rail, or its solid outer silhouette with semantic counters, or the rail over its body in 22% of the ink (`invar_pale`) |
-| Upright, Leaning | As drawn, or the top 14% of the height over the foot (`icon_lean`), about the middle, and as much smaller as it takes to stay in the box |
+| Upright, Leaning | As drawn, or the top 14% of the height over the foot (`invar_lean`), about the middle, and as much smaller as it takes to stay in the box. A glyph whose node is turned leans once it is turned (`invar_leant_turned`): a chevron turned down is the leaning chevron down |
 
 **Cut corners.** Every cut of an icon is the same cut: its edge is between 1.25 and 2.25 master units long whatever the angle, takes a fifth of the side beside it at most, and is left out where the corner is as good as cut already (`invar_cut_leg`). A tip under sixty degrees is cut straight across where one of the usual cuts would be as wide, and no farther in than its round would come: a star is as large in every look. A square end, there and in R0Sharp, goes on past its last point by .785 of half the pen, which gives it the ink of a round end, and stops in the middle of a line it runs into (`invar_end_reach`). Lines that end in one place are joined into one before they are widened (`invar_joined`), so there is one corner there and no burr. All of it is worked out in every frame of a motion as at rest.
 
