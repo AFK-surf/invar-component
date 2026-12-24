@@ -82,7 +82,7 @@ thing takes are Layer A; the numbers are the `Native` feel.
 | `m_composer_shrink` | 1.0 | 0.14 | 2014 | and shrinking |
 | `m_amount_in` / `_out` / `_move` | 1.0 | 0.20 / 0.13 / 0.18 | 987 / 2336 / 1218 | a figure coming, going, the rest closing in |
 | `m_disclosure` / `_close` | 1.0 | 0.35 / 0.20 | 322 / 987 | a disclosure group opening, closing |
-| `m_reorder` | 1.0 | 0.35 | 322 | rows making way for a carried row |
+| `m_reorder` | 1.0 | 0.35 | 322 | rows making way for a carried row, or for one put in or taken out, the group's foot with them |
 | `m_tabbar_lift_in` | 0.8 | 0.16 | 1542 | the tab pill lifting |
 | `m_tabbar_fly` | 0.85 | 0.30 | 439 | the pill flying to the chosen tab |
 | `m_tabbar_lift_out` | 1.0 | 0.30 | 439 | the pill settling |
