@@ -2,7 +2,10 @@
 import { plain, said } from "../views.js";
 
 const SIZE = 480;
-const first = "camera";
+/** What is shown, one after another: all of them move, and fill their place. */
+const turns = ["camera", "bell", "teapot", "rocket", "umbrella"];
+const first = turns[0];
+const REST = 1600; // before an act, and after it
 
 const ink = (see, name) => {
   const drawn = see.data(name, SIZE);
@@ -33,10 +36,10 @@ export function start(page, el) {
 
   /** Its own motion, at this size: the ink moves by the engine, and the line is back when it rests. */
   async function act() {
-    if (pen.until > performance.now()) return;
+    if (pen.until > performance.now()) return pen.until - performance.now();
     const mine = ++run;
     const svg = (await page.motion())(shown, 48, plain);
-    if (!svg || mine !== run) return;
+    if (!svg || mine !== run) return 0;
     const ms = parseFloat(svg.match(/dur="([\d.]+)ms"/)?.[1]) || 800;
     body.innerHTML = `<g transform="scale(${SIZE / 48})" stroke-width="${svg.match(/stroke-width="([^"]+)"/)[1]}">${svg.replace(/^<svg[^>]*>|<\/svg>$/g, "")}</g>`;
     pen.classList.remove("new");
@@ -48,19 +51,40 @@ export function start(page, el) {
       pen.classList.remove("acting");
       put();
     }, ms);
+    return ms;
   }
   pen.addEventListener("pointerenter", (e) => e.pointerType !== "touch" && !calm.matches && act());
   pen.addEventListener("click", act);
 
-  page.wear(el, () => {
-    if (page.of.name === shown) return;
-    shown = page.of.name;
+  /* By itself: an act, a rest, the next icon, while it is in sight. */
+  let clock;
+  let seen = false;
+  let motion = false;
+  const after = (ms, f) => (clearTimeout(clock), (clock = setTimeout(f, ms)));
+  const awake = () => seen && motion && !calm.matches && !document.hidden;
+  const play = async () => after((await act()) + REST, next);
+  async function next() {
+    if (!awake()) return;
+    // (one played by hand meanwhile is seen to its end)
+    if (pen.until > performance.now()) return after(pen.until - performance.now() + REST, next);
+    await pen.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: "ease-in", fill: "forwards" }).finished;
     run++;
-    pen.classList.remove("acting");
     pen.until = 0;
+    pen.classList.remove("acting");
+    shown = turns[(turns.indexOf(shown) + 1) % turns.length];
     pen.ariaLabel = shown;
     put();
     line.setAttribute("d", see.line(shown, SIZE));
-    if (!calm.matches) pen.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: "ease-out" });
-  });
+    for (const one of pen.getAnimations()) one.cancel();
+    pen.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 240, easing: "ease-out" });
+    go();
+  }
+  function go(rest = REST) {
+    clearTimeout(clock);
+    if (awake()) after(rest, play);
+  }
+  new IntersectionObserver(([e]) => ((seen = e.isIntersecting), go()), { threshold: 0.5 }).observe(pen);
+  document.addEventListener("visibilitychange", () => go());
+  calm.addEventListener("change", () => go());
+  page.woken.then(page.motion).then(() => ((motion = true), go(0)));
 }
