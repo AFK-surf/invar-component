@@ -186,7 +186,9 @@ These four icons remain upright even when the selected style leans.
 ## The page of the set
 
 `npm run site` builds `site/dist/index.html`, the page that shows the set: one file with its fonts, icons and motion
-inside, to be served from anywhere. Its icons are drawn by this package. Those that move are written by the engine into
+inside, to be served from anywhere. Its icons are drawn by this package, those it opens with as it is
+built (`site/views.js`). `site/InterVariable.woff2` is the Latin of Inter 4, under the licence in
+`packages/desktop_tokens/fonts/OFL-Inter.txt`. The icons that move are written by the engine into
 `site/motion.json.gz`. After a drawing or a gesture of one in `site/picks.json` changes, run from the repository root:
 
 ```sh
