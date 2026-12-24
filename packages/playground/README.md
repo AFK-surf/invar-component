@@ -47,7 +47,8 @@ first paint against the GPU's first frame, at most 1 of 255 apart). Node and Chr
 ## Publishing
 
 `<out_dir>/site` is the whole of the `gh-pages` branch (`.nojekyll` included): content-hashed assets with their
-`.gz` / `.gzb` / `.br` twins and the boot `index.html`. Its storage keys (`invar-ui-playground-*`,
+`.gz` / `.gzb` / `.br` twins and the boot `index.html`, with the page of the icons (`npm run site` in `npm/icons`) in
+`icons/`, served at <https://afk-surf.github.io/invar-ui/icons/>. Its storage keys (`invar-ui-playground-*`,
 `invar-ui-pg-*`) are this site's own, apart from other playgrounds served from the same origin.
 If neither settings key exists, the playground copies settings from the previous site once, leaving its keys untouched.
 
