@@ -1,6 +1,6 @@
 # @invar-ui/icons
 
-2,398 [Invar icons](https://afk-surf.github.io/invar-ui/#/icons) as tree-shakable ESM with TypeScript declarations.
+2,404 [Invar icons](https://afk-surf.github.io/invar-ui/#/icons) as tree-shakable ESM with TypeScript declarations.
 The package draws each icon synchronously at the requested size. React and Vue are optional peers.
 
 ```sh
@@ -182,6 +182,16 @@ all six manners at 24 per icon), then the ten variant matrices in test order.
 For a full dump include all six manners and append matrices for
 `status-updating`, `status-busy`, `status-waiting` and `progress-ring`.
 These four icons remain upright even when the selected style leans.
+
+## The page of the set
+
+`npm run site` builds `site/dist/index.html`, the page that shows the set: one file with its fonts, icons and motion
+inside, to be served from anywhere. Its icons are drawn by this package. Those that move are written by the engine into
+`site/motion.json.gz`. After a drawing or a gesture of one in `site/picks.json` changes, run from the repository root:
+
+```sh
+. packages/playground/pion-env.sh && python3 npm/icons/site/motion.py
+```
 
 ## First release with npm OIDC
 
