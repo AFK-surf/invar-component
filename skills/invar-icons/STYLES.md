@@ -108,7 +108,8 @@ A mass follows the pen: beside a hairline it is a little slimmer, and no part ge
 - 22 % is as pale as is still seen on both grounds, and as dark as a hairline beside it at 16 px allows. At 30 % the body was as loud as the line.
 
 **Stance.** An icon leans about its middle and is drawn as much smaller as it needs to stay in its box. Right to left it is mirrored first and
-leant after, for the letters beside it lean the one way too.
+leant after, for the letters beside it lean the one way too. One that is turned is leant after its turn, so what opens ends level.
+What work turns round without end (a ring, an hourglass) stands upright, as a spinner does: its lean would go round with it.
 
 **Feel.** `MotionFeel::tempo` stretches the time of an act (`Lively` 1.15, `Brisk` .8), `MotionFeel::give` what it does besides its way: how far it winds
 up, passes its place and swings back (1.45 and .4). A door opens as wide in every feel. A thing that turns to land on itself still does.
