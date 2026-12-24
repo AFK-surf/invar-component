@@ -10,7 +10,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 D=packages/playground
 out=$(mkdir -p "${1:-target/verify}" && cd "${1:-target/verify}" && pwd)
-INVAR_REV=bd02546b32eb0485ba5fc363a0743d2ee069db3f
+INVAR_REV=40aed00581c03b55c64d418d8a089a502ab86110
 tools=$HOME/.cache/invar-ui-tools
 mkdir -p "$tools"
 step() { printf '\n== %s (%s)\n' "$1" "$(date -u +%H:%M:%S)"; }
