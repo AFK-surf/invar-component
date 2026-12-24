@@ -1,0 +1,641 @@
+///| How a clip timeline (`ClipTimeline`) goes: what a hand on it holds, where each clip stands meanwhile, and what is told
+///| as it is let go of. Nothing here lays anything out: a clip is where its ways (`ClipWays`, in seconds) put it.
+///|
+///| The clips are the app's. A hand moves only how they are drawn; let go, it tells what was asked for, and the clips go
+///| from where they are drawn to where the app's clips have them now: into their new places where it took it, back where
+///| it did not. Clips changed under a hand that holds one (undone, taken away) call the hold off: they are not the ones it
+///| was taken from.
+
+import "desktop_tokens"
+import "headless"
+import "motion"
+import "signals"
+import "view"
+
+///| What the hand holds: the playhead, an end of a clip (its last where `true`), a whole clip.
+#derive(Eq)
+enum ClipHold {
+  None
+  Head
+  End(String, Bool)
+  Whole(String)
+}
+
+///| One clip as it is drawn: where it begins (s along the film), how far each of its ends stands off where its length has
+///| it (s), the clip those were said for, and how many show it.
+struct ClipWays {
+  x : motion::NodeWay
+  first : motion::NodeWay
+  last : motion::NodeWay
+  mut clip : TimelineClip
+  mut uses : Int
+}
+
+///| What all the parts of one timeline share.
+struct ClipBoard {
+  root : view::View
+  clips : () -> Array[TimelineClip]
+  // (where each begins, in seconds, and one more: where the last ends)
+  starts : () -> Array[Double]
+  at : () -> Double
+  fps : Double
+  off : () -> Bool
+  // (whether all of the film is kept in sight, however long it is made)
+  whole : () -> Bool
+  scroll : view::Scroll
+  // (what scrolls, and how wide it is)
+  port : signals::Ref[Option[view::View]]
+  room : signals::Signal[Double]
+  // (how wide a second is)
+  scale : signals::Signal[Double]
+  // (the room made before the film and after it, in points, for an end drawn out past it: none but while one is)
+  before : signals::Signal[Double]
+  after : signals::Signal[Double]
+  // (where what scrolls has been put as room was made before the film, till that is laid out)
+  mut making : Option[Double]
+  // (from where to where the film is drawn, in seconds: the sound's ground)
+  film_from : motion::NodeWay
+  film_to : motion::NodeWay
+  // (where the playhead is drawn, in seconds)
+  head : motion::NodeWay
+  // (from where to where along the film what is made is, in points: told anew each time it is scrolled a share of its room)
+  mut seen : () -> (Double, Double)
+  hold : signals::Signal[ClipHold]
+  // (how far the end held has been moved, in seconds along the film)
+  pulled : signals::Signal[Double]
+  // (where in the clips the one held whole would land)
+  mut landing : Int
+  // (where the hand is across the window, and where along the film it took what it holds from)
+  mut hand : Double
+  mut grab : Double
+  // (what an end's clip is cut to by now)
+  mut cut : (Double, Double)
+  mut edging : Double
+  // (how near either side of what is seen the hand makes it scroll: no nearer than it was taken, till it has been further)
+  mut near : (Double, Double)
+  ways : Map[String, ClipWays]
+  // (the clips as they were last followed)
+  mut known : Array[TimelineClip]
+  on_seek : (Double) -> Unit
+  on_trim : (String, Double, Double) -> Unit
+  on_move : (String, Int) -> Unit
+  on_scrub : (Bool) -> Unit
+  on_trimming : (Option[TimelineFrame]) -> Unit
+}
+
+///|
+fn clip_timeline_within(x : Double, lo : Double, hi : Double) -> Double {
+  if x > hi { if hi < lo { lo } else { hi } } else if x > lo { x } else { lo }
+}
+
+///| Where each of `clips` begins one after another, and where the last ends.
+fn clip_timeline_starts(clips : Array[TimelineClip]) -> Array[Double] {
+  let out : Array[Double] = [0.0]
+  let mut all = 0.0
+  for c in clips {
+    all = all + c.length()
+    out.push(all)
+  }
+  out
+}
+
+///| `clips` with no `id` twice: the first of them stands.
+fn clip_timeline_told_apart(clips : Array[TimelineClip]) -> Array[TimelineClip] {
+  let had : Map[String, Bool] = Map::new()
+  let out : Array[TimelineClip] = []
+  for c in clips {
+    if !had.contains(c.id) {
+      had.set(c.id, true)
+      out.push(c)
+    }
+  }
+  out
+}
+
+///| The clips any of which lies within `from … upto` (s), from where each begins (`starts`): the first, one past the last.
+fn clip_timeline_range(starts : Array[Double], from : Double, upto : Double) -> (Int, Int) {
+  let n = starts.length() - 1
+  // (how many begin before `x`)
+  let before = fn(x : Double) -> Int {
+    let mut lo = 0
+    let mut hi = n
+    while lo < hi {
+      let mid = (lo + hi) / 2
+      if starts[mid] < x { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+  }
+  let first = before(from) - 1
+  (if first < 0 { 0 } else { first }, before(upto))
+}
+
+///| What the clip `c` is cut to with its end (`last`) or its beginning moved `by` seconds along the film: on whole frames of
+///| the film (`fps` a second, as fast as the clip is played), never shorter than one, never past what it was taken from.
+///| Moved by less than half a frame it is as it was.
+fn clip_timeline_trimmed(c : TimelineClip, last~ : Bool, by~ : Double, fps~ : Double) -> (Double, Double) {
+  let longer = if last { by } else { -by }
+  let long = c.length()
+  if !((by * fps).abs() >= 0.5) || (longer < 0.0 && long * fps <= 1.0) {
+    return (c.from, c.to)
+  }
+  let frames = ((long + longer) * fps).round().max(1.0)
+  let of_source = frames / fps * c.speed
+  if last {
+    let most = if c.whole > c.to { c.whole } else { c.to }
+    (c.from, (c.from + of_source).min(most))
+  } else {
+    let least = if c.from < 0.0 { c.from } else { 0.0 }
+    ((c.to - of_source).max(least), c.to)
+  }
+}
+
+///| Where the clip `k` of those beginning at `starts` lands, drawn from `at` on (s): past each before it whose middle its
+///| beginning has not come to, past each after it whose middle its end has gone past.
+fn clip_timeline_landing(starts : Array[Double], k : Int, at : Double) -> Int {
+  let n = starts.length() - 1
+  let upto = at + starts[k + 1] - starts[k]
+  let mut out = 0
+  for j in 0..<n {
+    let middle = (starts[j] + starts[j + 1]) / 2.0
+    if (j < k && at >= middle) || (j > k && upto > middle) {
+      out = out + 1
+    }
+  }
+  out
+}
+
+///| Whether `a` and `b` are the same clips cut the same way in the same order, whatever they are called.
+fn clip_timeline_same(a : Array[TimelineClip], b : Array[TimelineClip]) -> Bool {
+  if a.length() != b.length() {
+    return false
+  }
+  for i, x in a {
+    let y = b[i]
+    if x.id != y.id || x.from != y.from || x.to != y.to || x.speed != y.speed {
+      return false
+    }
+  }
+  true
+}
+
+///| The place of the clip `id`, `-1` none.
+fn ClipBoard::place(self : ClipBoard, id : String) -> Int {
+  for i, c in signals::untracked(self.clips) {
+    if c.id == id {
+      return i
+    }
+  }
+  -1
+}
+
+///| How long the film is, in seconds (followed).
+fn ClipBoard::long(self : ClipBoard) -> Double {
+  let s = (self.starts)()
+  s[s.length() - 1]
+}
+
+///| Where the film begins in what scrolls, in points (followed).
+fn ClipBoard::lead(self : ClipBoard) -> Double {
+  desktop_tokens::clip_timeline_lead + self.before.get()
+}
+
+///| How far what scrolls is scrolled.
+fn ClipBoard::scrolled(self : ClipBoard) -> Double {
+  match self.making {
+    Some(at) => at
+    None => signals::untracked(fn() { self.scroll.drawn_now() })
+  }
+}
+
+///| How far the window's point `wx` is across what is seen.
+fn ClipBoard::across(self : ClipBoard, wx : Double) -> Double {
+  match self.port.v {
+    Some(p) => wx - p.rect().0
+    None => wx
+  }
+}
+
+///| Where the clip at `i` begins as things are held now (s): its own place, or round what a hand cuts or carries.
+fn ClipBoard::seat(self : ClipBoard, i : Int) -> Double {
+  let s = signals::untracked(self.starts)
+  match self.hold.untracked() {
+    End(id, true) => if i > self.place(id) { s[i] + self.pulled.untracked() } else { s[i] }
+    Whole(id) => {
+      let k = self.place(id)
+      if k < 0 || i == k {
+        s[i]
+      } else if i > k && i <= self.landing {
+        s[i] - (s[k + 1] - s[k])
+      } else if i < k && i >= self.landing {
+        s[i] + (s[k + 1] - s[k])
+      } else {
+        s[i]
+      }
+    }
+    _ => s[i]
+  }
+}
+
+///| The ways of the clip `c` at `i`, for `v`, which shows it: those it is drawn by already, else new ones at its place.
+///| Let go of with the last that shows it.
+fn ClipBoard::ways_of(self : ClipBoard, v : view::View, c : TimelineClip) -> ClipWays {
+  let w = match self.ways.get(c.id) {
+    Some(w) => w
+    None => {
+      let i = self.place(c.id)
+      let w = ClipWays::{
+        x: motion::NodeWay::new(if i < 0 { 0.0 } else { self.seat(i) }),
+        first: motion::NodeWay::new(0.0),
+        last: motion::NodeWay::new(0.0),
+        clip: c,
+        uses: 0,
+      }
+      self.ways.set(c.id, w)
+      w
+    }
+  }
+  w.uses = w.uses + 1
+  let _ = v.owns(fn() {
+    w.uses = w.uses - 1
+    if w.uses == 0 {
+      w.x.stop()
+      w.first.stop()
+      w.last.stop()
+      if self.ways.get(c.id) is Some(now) && physical_equal(now, w) {
+        self.ways.remove(c.id)
+      }
+    }
+  })
+  w
+}
+
+///| From where to where the film is as things are held now (s): longer by the end drawn out of it.
+fn ClipBoard::film_drawn(self : ClipBoard) -> (Double, Double) {
+  let s = signals::untracked(self.starts)
+  let long = s[s.length() - 1]
+  let by = self.pulled.untracked()
+  match self.hold.untracked() {
+    End(_, true) => (0.0, long + by)
+    End(id, false) => {
+      let k = self.place(id)
+      (if k < 0 || s[k] + by > 0.0 { 0.0 } else { s[k] + by }, long)
+    }
+    _ => (0.0, long)
+  }
+}
+
+///| Every clip but what the hand holds off to where it stands now, from where it is drawn.
+fn ClipBoard::settle(self : ClipBoard) -> Unit {
+  let hold = self.hold.untracked()
+  let reach = self.scale.untracked()
+  let go = fn(way : motion::NodeWay, to : Double) {
+    if way.target() != to {
+      // (turned back on its way too: a clip taken out and put back at once)
+      desktop_tokens::make_way(way, self.root, to, desktop_tokens::m_clip_timeline, reach~, marks_turn=true)
+    }
+  }
+  signals::untracked(fn() {
+    let (from, to) = self.film_drawn()
+    go(self.film_from, from)
+    go(self.film_to, to)
+    for i, c in (self.clips)() {
+      if self.ways.get(c.id) is Some(w) {
+        if hold != ClipHold::Whole(c.id) {
+          go(w.x, self.seat(i))
+        }
+        if hold != ClipHold::End(c.id, false) && hold != ClipHold::End(c.id, true) {
+          go(w.first, 0.0)
+          go(w.last, 0.0)
+        }
+      }
+    }
+  })
+}
+
+///| `way`, drawn at the same place as at the moment `t`, told from another: `now` there, going as fast as it went.
+fn ClipBoard::told_from(self : ClipBoard, way : motion::NodeWay, now : Double, t : Double) -> Unit {
+  if way.goes_at(t) {
+    let to = signals::untracked(fn() { way.target() }) + now - way.value_at(t)
+    desktop_tokens::put_way_at(way, self.root, now, to, desktop_tokens::m_clip_timeline, t, reach=self.scale.untracked(), tint=0.0, gives=false)
+  } else {
+    way.put(now)
+  }
+}
+
+///| The app's clips as they are now taken over: each drawn on from just where it is drawn, its pictures under the same
+///| points.
+fn ClipBoard::take_over(self : ClipBoard) -> Unit {
+  let now = signals::untracked(self.clips)
+  if !clip_timeline_same(now, self.known) {
+    let t = self.root.cause_at()
+    for c in now {
+      if self.ways.get(c.id) is Some(w) {
+        let was = w.clip
+        w.clip = c
+        if was.from != c.from || was.to != c.to || was.speed != c.speed {
+          let (x, first, last) = (w.x.value_at(t), w.first.value_at(t), w.last.value_at(t))
+          let to = if was.speed == c.speed { x + (c.from - was.from) / c.speed } else { x }
+          if to != x {
+            self.told_from(w.x, to, t)
+          }
+          self.told_from(w.first, x + first - to, t)
+          self.told_from(w.last, x + was.length() + last - to - c.length(), t)
+        }
+      }
+    }
+  }
+  self.known = now
+}
+
+///| The app's clips as they are now taken over, each off to its place.
+fn ClipBoard::follow(self : ClipBoard) -> Unit {
+  self.take_over()
+  self.settle()
+}
+
+///| `follow` as an end is let go of, `gone`: how much longer the film has been made at its first end (s). The room made for
+///| what was drawn out of the film is taken back with everything standing still in what is seen, as far as it can scroll:
+///| not at all where all of the film is kept in sight.
+fn ClipBoard::closes(self : ClipBoard, gone : Double) -> Unit {
+  self.take_over()
+  let (before, after) = (self.before.untracked(), self.after.untracked())
+  let scale = self.scale.untracked()
+  if (before != 0.0 || after != 0.0) && scale > 0.0 {
+    let at = self.scrolled() - before
+    let far = desktop_tokens::clip_timeline_lead + signals::untracked(fn() { self.long() }) * scale + desktop_tokens::clip_timeline_tail - self.room.untracked()
+    let to = if signals::untracked(self.whole) { at.max(0.0) } else { clip_timeline_within(at + gone * scale, 0.0, far.max(0.0)) }
+    self.before.set(0.0)
+    self.after.set(0.0)
+    self.making = None
+    self.scroll.put(to)
+    if to != at {
+      let t = self.root.cause_at()
+      let by = (to - at) / scale
+      for way in [self.film_from, self.film_to] {
+        self.told_from(way, way.value_at(t) + by, t)
+      }
+      for c in signals::untracked(self.clips) {
+        if self.ways.get(c.id) is Some(w) { self.told_from(w.x, w.x.value_at(t) + by, t) }
+      }
+    }
+  }
+  self.settle()
+}
+
+///| Where along the film the window's point `wx` across is (s).
+fn ClipBoard::along(self : ClipBoard, wx : Double) -> Double {
+  let scale = self.scale.untracked()
+  if scale > 0.0 {
+    (self.across(wx) - signals::untracked(fn() { self.lead() }) + self.scrolled()) / scale
+  } else {
+    0.0
+  }
+}
+
+///| `t` on a whole frame of the film.
+fn ClipBoard::on_frame(self : ClipBoard, t : Double) -> Double {
+  let long = signals::untracked(fn() { self.long() })
+  clip_timeline_within((t * self.fps).round() / self.fps, 0.0, long)
+}
+
+///| The hand taking `what` at `wx`; `off`: how far along the film the hand is past what it takes hold of.
+fn ClipBoard::take(self : ClipBoard, what : ClipHold, wx : Double, off~ : Double) -> Unit {
+  self.hand = wx
+  self.grab = off
+  self.near = (0.0, 0.0)
+  self.goes_near(wx)
+  self.pulled.set(0.0)
+  match what {
+    End(id, _) | Whole(id) => {
+      let k = self.place(id)
+      guard k >= 0 else { return }
+      let c = signals::untracked(self.clips)[k]
+      self.landing = k
+      self.cut = (c.from, c.to)
+      self.known = signals::untracked(self.clips)
+    }
+    _ => ()
+  }
+  self.hold.set(what)
+}
+
+///| The hand at `wx`: as near a side as that it makes nothing scroll yet.
+fn ClipBoard::goes_near(self : ClipBoard, wx : Double) -> Unit {
+  let x = self.across(wx)
+  let near = desktop_tokens::clip_timeline_edge
+  self.near = (self.near.0.max(clip_timeline_within(x, 0.0, near)), self.near.1.max(clip_timeline_within(self.room.untracked() - x, 0.0, near)))
+}
+
+///| Room made in what scrolls for the end held, drawn out past the film's own, as the hand at that side has it go on: as
+///| far as the clip can be drawn out, a room at a time, so it is laid out anew once a room and not as it goes.
+fn ClipBoard::make_room(self : ClipBoard) -> Unit {
+  guard self.hold.untracked() is End(id, last) && self.edging != 0.0 && (self.edging > 0.0) == last else { return }
+  let k = self.place(id)
+  guard k >= 0 else { return }
+  let c = signals::untracked(self.clips)[k]
+  let start = signals::untracked(self.starts)[k]
+  let scale = self.scale.untracked()
+  let room = self.room.untracked()
+  let had = if last { self.after } else { self.before }
+  let (drawn, most) = if last {
+    (self.pulled.untracked(), (c.whole - c.to) / c.speed)
+  } else {
+    (-self.pulled.untracked() - start, c.from / c.speed - start)
+  }
+  // (an end within the film's own needs none)
+  guard drawn > 0.0 else { return }
+  let was = had.untracked()
+  // (no more than half a room left of it: more)
+  let next = (most * scale).min(drawn * scale + room).ceil()
+  guard next > was && next.min(drawn * scale + room / 2.0) > was else { return }
+  if last {
+    had.set(next)
+  } else {
+    self.making = Some(self.scrolled() + next - was)
+    had.set(next)
+    self.scroll.grew_above(next - was)
+  }
+}
+
+///| The room made laid out: what is seen scrolls on by it, as the hand has it.
+fn ClipBoard::room_made(self : ClipBoard) -> Unit {
+  if self.making is Some(_) {
+    self.making = None
+    self.scroll.edge_toward(self.edging)
+    self.carry()
+  }
+}
+
+///| What the hand holds brought to where the hand is.
+fn ClipBoard::carry(self : ClipBoard) -> Unit {
+  let to = self.along(self.hand) - self.grab
+  match self.hold.untracked() {
+    None => ()
+    Head => {
+      let t = self.on_frame(to)
+      if t != signals::untracked(self.at) {
+        (self.on_seek)(t)
+      }
+    }
+    End(id, last) => {
+      let k = self.place(id)
+      guard k >= 0 && self.ways.get(id) is Some(w) else { return }
+      let c = signals::untracked(self.clips)[k]
+      let cut = clip_timeline_trimmed(c, last~, by=to, fps=self.fps)
+      if cut == self.cut {
+        self.make_room()
+        return
+      }
+      self.cut = cut
+      let d = if last { (cut.1 - c.to) / c.speed } else { (cut.0 - c.from) / c.speed }
+      self.pulled.set(d)
+      if last {
+        w.last.put(d)
+        for i, other in signals::untracked(self.clips) {
+          if i > k && self.ways.get(other.id) is Some(o) {
+            o.x.put(self.seat(i))
+          }
+        }
+      } else {
+        w.first.put(d)
+      }
+      let (from, upto) = self.film_drawn()
+      self.film_from.put(from)
+      self.film_to.put(upto)
+      self.make_room()
+      (self.on_trimming)(Some(self.cut_frame(id, c.speed, last)))
+    }
+    Whole(id) => {
+      let k = self.place(id)
+      guard k >= 0 && self.ways.get(id) is Some(w) else { return }
+      let s = signals::untracked(self.starts)
+      let x = clip_timeline_within(to, 0.0, s[s.length() - 1] - (s[k + 1] - s[k]))
+      w.x.put(x)
+      let landing = clip_timeline_landing(s, k, x)
+      if landing != self.landing {
+        self.landing = landing
+        self.settle()
+      }
+    }
+  }
+}
+
+///| The picture at the end being cut: the first of what is left, or the last of it.
+fn ClipBoard::cut_frame(self : ClipBoard, id : String, speed : Double, last : Bool) -> TimelineFrame {
+  let (from, to) = self.cut
+  TimelineFrame::{ clip: id, at: if last { (to - speed / self.fps).max(from) } else { from } }
+}
+
+///| The hand moved to `wx`: what it holds with it, and near a side of what is seen, on past it.
+fn ClipBoard::hand_to(self : ClipBoard, wx : Double) -> Unit {
+  guard self.hold.untracked() != ClipHold::None else { return }
+  self.hand = wx
+  self.carry()
+  self.goes_near(wx)
+  let x = self.across(wx)
+  let share = fn(past : Double) -> Double { clip_timeline_within(past / desktop_tokens::clip_timeline_edge, 0.0, 1.0) }
+  let speed = (share(x - (self.room.untracked() - self.near.1)) - share(self.near.0 - x)) * desktop_tokens::clip_timeline_edge_speed
+  if speed != self.edging {
+    self.edging = speed
+    // (room before the film not laid out yet: once it is, `room_made`)
+    if self.making is None { self.scroll.edge_toward(speed) }
+    self.make_room()
+  }
+}
+
+///| What the hand held no longer held, and told so where that was said as it went.
+fn ClipBoard::drop_hold(self : ClipBoard) -> ClipHold {
+  let was = self.hold.untracked()
+  self.hold.set(ClipHold::None)
+  if self.edging != 0.0 {
+    self.edging = 0.0
+    self.scroll.edge_toward(0.0)
+  }
+  match was {
+    Head => (self.on_scrub)(false)
+    End(_, _) => (self.on_trimming)(None)
+    _ => ()
+  }
+  was
+}
+
+///| Let go of, going `speed` points a second: what it was brought to told, the clips off to where the app has them then.
+fn ClipBoard::set_down(self : ClipBoard, speed~ : Double) -> Unit {
+  let cut = self.cut
+  let landing = self.landing
+  match self.drop_hold() {
+    End(id, last) => {
+      let k = self.place(id)
+      let mut gone = 0.0
+      if k >= 0 {
+        let c = signals::untracked(self.clips)[k]
+        if (c.from, c.to) != cut {
+          (self.on_trim)(id, cut.0, cut.1)
+          let k = self.place(id)
+          if !last && k >= 0 {
+            gone = ((c.from - signals::untracked(self.clips)[k].from) / c.speed).max(0.0)
+          }
+        }
+      }
+      self.closes(gone)
+    }
+    Whole(id) => {
+      let k = self.place(id)
+      if k >= 0 && landing != k {
+        (self.on_move)(id, landing)
+      }
+      // (into its place as fast as the hand went)
+      let now = self.place(id)
+      if now >= 0 && self.ways.get(id) is Some(w) {
+        let to = self.seat(now)
+        let from = w.x.value_at(self.root.cause_at())
+        let scale = self.scale.untracked()
+        let v = desktop_tokens::move_handoff(speed / scale, to - from, response=desktop_tokens::reorder_response)
+        desktop_tokens::go_way(w.x, self.root, to, desktop_tokens::m_clip_timeline, reach=scale, tint=0.0, velocity=v)
+      }
+      self.follow()
+    }
+    _ => ()
+  }
+}
+
+///| Called off: nothing told, everything back where it was.
+fn ClipBoard::call_off(self : ClipBoard) -> Unit {
+  if self.hold.untracked() != ClipHold::None {
+    let _ = self.drop_hold()
+    self.closes(0.0)
+  }
+}
+
+///| `from … to` along the film (s) brought into sight, where they are not: the beginning of what is too long for the room.
+fn ClipBoard::show(self : ClipBoard, from : Double, to : Double) -> Unit {
+  let scale = self.scale.untracked()
+  let room = self.room.untracked()
+  let lead = desktop_tokens::clip_timeline_lead
+  let near = desktop_tokens::clip_timeline_edge
+  let at = signals::untracked(fn() { self.scroll.drawn_now() })
+  let (a, b) = signals::untracked(fn() { (from * scale + self.lead(), to * scale + self.lead()) })
+  if a - lead < at || b - a > room - lead - near {
+    self.scroll.put(a - lead)
+  } else if b + near > at + room {
+    self.scroll.put(b + near - room)
+  }
+}
+
+///| What of a drag on `v` is the board's, once `what` says it takes hold of something: `off` how far the hand is past it.
+fn ClipBoard::takes_drag(self : ClipBoard, d : view::Drag, what : () -> ClipHold, off : (Double) -> Double, starts : () -> Unit) -> Unit {
+  let mine = fn() -> Bool { self.hold.untracked() == what() }
+  match d.kind {
+    view::DragIs::Down =>
+    if !signals::untracked(self.off) && self.hold.untracked() == ClipHold::None {
+      self.take(what(), d.wx, off=off(self.along(d.wx)))
+      if mine() { starts() }
+    }
+    view::DragIs::Moved => if mine() { self.hand_to(d.wx) }
+    view::DragIs::Up => if mine() {
+      self.hand_to(d.wx)
+      self.set_down(speed=d.vx() * 1000.0)
+    }
+    view::DragIs::Off => if mine() { self.call_off() }
+  }
+}
