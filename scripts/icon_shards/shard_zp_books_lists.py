@@ -128,7 +128,7 @@ def notes(add):
 def clouds(add):
     # Not in the middle of the cloud but between its two clefts, as far from the one as from the other and from the base: two arms point at them.
     # On the base line of `cloud`, for the one takes the place of the other.
-    CLOUD_BODY.holds(add, 'cloud-x', *cross(8.875, 8.6875), turn=(8.875, 8.6875), seated=False)
+    CLOUD_BODY.holds(add, 'cloud-x', *cross(8.6875, 8.5625), turn=(8.6875, 8.5625), seated=False)
     # Higher than `cloud`, as the folder behind a lock is. The right lobe goes with the corner.
     high = shift(solid(cloud_line()), 0, -1.5)
     x, y, hub = 12, 11, 11

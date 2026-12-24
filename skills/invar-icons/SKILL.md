@@ -94,6 +94,8 @@ needs an answer in a few words ("the home bar belongs at the bottom") or a mend.
 - A mark stands in the middle of the white it is seen in, not of the frame: under a calendar's band that is half a unit
   higher than under none, and in the solid, where the band is parted by a slit, the field is another one.
 - Marks in a row are about as far from each other as from the wall. Two strokes in a mug go towards the middle.
+- A mark that stands free in a frame has a unit of white on every side, and as much over it as under: the heavy pen takes half of it
+  away. Where there is no room, take the smaller mark or a roomier body (`CLOUD_BODY`), never the nearer wall. `stand` refuses under .7.
 - White has a least width of about 1 unit, .75 at the narrowest. A frame of outer width w has w-3 inside, so a chimney,
   a handle or a spout is 4 wide, not 3.
 - Lines meet at 45 to 90 degrees or run on as a tangent. A flat angle leaves a hump on one side and a needle of white on
@@ -150,7 +152,7 @@ out of a body. Give no width: a width in a call is a second weight.
 | A part fixed to another | `rails(part, moored(shape, body))`: its line ends inside the body's wall. A gap says "two things" |
 | A part behind another | `behind(shape, front)` in the solid: an even slit keeps both readable |
 | Lines on a solid | `engraved(body, *lines)` |
-| One more of a family (a page, a folder, a cloud, a screen that is checked, locked, in trouble) | a `Body` of `icon_bodies.py` that `holds` a mark in its white or `yields` a corner to it, and the marks there: `tick`, `plus`, `minus`, `cross`, `bang`, `arrow`, `padlock`, `hours`, `loupe`, `play_mark`, `sparkle`. A mark has one size everywhere |
+| One more of a family (a page, a folder, a cloud, a screen that is checked, locked, in trouble) | a `Body` of `icon_bodies.py` that `holds` a mark in its white or `yields` a corner to it, and the marks there: `tick`, `plus`, `minus`, `cross`, `bang` (`low_bang` where the white is under 8 high), `arrow`, `padlock`, `hours`, `loupe`, `play_mark`, `sparkle`. A mark has one size everywhere |
 | Something off or missing | `SLASH` behind the parts; for a long thing on either diagonal, the whole drawing and a small cross where it leaves room: along the strike it is lost under it, across it the two are a pair of scissors. Two things with the strike between them are a percent sign |
 | A leaning object | draw it upright, then `lean(shape)` and `leaned(part, ...)` |
 

@@ -17,7 +17,7 @@ from icon_cut import (
 from icon_geom import (
     arrowhead, belt, chain, circle_arc, circle_circle_intersect, clockwise_shell, fillet_chain, fit_box, gear_from_circles, line, polar, reaching,
     rising, valley)
-from icon_parts import bend, curve, spark, steady, yielding
+from icon_parts import bend, cloud, curve, spark, steady, yielding
 from icon_quality import HEAVIEST
 
 # ---------------------------------------------------------------- bodies
@@ -431,7 +431,8 @@ def parcel(add, name, mark, notch, *room):
 
 FILE = Body('upright', PAGE, (8, 8.25), 10)
 DIRECTORY = Body('tray', FOLDER, (8, 8.75), 11)
-CLOUD_BODY = Body('tray', cloud_line(), (8.25, 8.25))
+# The crown and the right lobe are a quarter larger than those of `cloud`: what points into its clefts, as a cross does, would run into them.
+CLOUD_BODY = Body('tray', shell(0, cloud((4.5, 10, 3.5), (8.75, 7, 4.75), (11.75, 10.25, 3.25)))[0][3], (8.5, 8.125))
 CHAT = Body('tray', BUBBLE_OUTLINE, (8, 6.875), pivot=(2, 14))
 SHIELD = Body('upright', shield_line(), (8, 7.625))
 SEAL = Body('disc', seal_line())

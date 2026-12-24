@@ -96,7 +96,7 @@ def inside(add):
     # The waves stand in the glass. Coming through its lower edge, as on a switch, they left crumbs of it. The glass is a third
     # wider than it is high: nearly square, it was a slice of toast.
     glass = ease(common(cut(disc(8, 16.25, 14), disc(8, 28, 16)), poly([(3.75, -1), (12.25, -1), (15.95, 16), (.05, 16)], 0)), 1.25)
-    warm = [wisp(x, 7.375, i, 1, 52) for i, x in ((1, 6), (2, 10))]
+    warm = [wisp(x, 7.375, i, 1.25, 40) for i, x in ((1, 6), (2, 10))]
     add('defrost', 'square', *shell(0, glass), *[('Q', *w[1:]) for w in warm], pivots=[(8, 8), (6, 10), (10, 10)])
     block = poly([(4, 4.5), (10.5, 4.5), (10.5, 7.5), (15, 7.5), (15, 14), (7, 14), (4, 11.5)], [1, 1, .25, 1, 1.25, .75, .75])
     cap, fan = [pen((7.25, 1.75), (7.25, 5)), pen((4.75, 1.75), (9.75, 1.75))], [pen((1.75, 9), (4.5, 9)), pen((1.75, 6.5), (1.75, 11.5))]
