@@ -67,7 +67,8 @@ def pets(add):
     wires = [('Q', 0, 0, chain(line((8-s*2, 14), (8-s*2, 10.25)), circle_arc(8+s*6, 10.25, 8, 90+s*90, 90+s*130))) for s in (1, -1)]
     foot = pen((1.75, 14.25), (14.25, 14.25))
     add('bird-cage', 'upright', dome, *wires, foot, ring_(8, 3.25, 2.25), pivots=[(8, 1.75)],
-        solid=(dome, *[('G', 0, WHOLE, [(x, y), (x, 12)]) for x, y in ((5, 8.25), (8, 7), (11, 8.25))], foot, curve(0, circle_arc(8, 3.25, 1.5, 90, 450))))
+        solid=(dome, *[('G', 0, WHOLE, [(x, y), (x, 12)]) for x, y in ((5, 8.25), (8, 7), (11, 8.25))], foot, curve(0, circle_arc(8, 3.25, 1.5, 90, 450))),
+        body=())
     # The bone of `bone` at half its size.
     bowl, treat = poly([(2.5, 3.5), (13.5, 3.5), (15, 13), (1, 13)], [.75, .75, 1.75, 1.75]), ease(join(
         box(5.75, 7.25, 10.25, 9.25, 0), *[disc(8+s*2.25, 8.25+t*.875, 1.25) for s in (1, -1) for t in (1, -1)]), .25)

@@ -271,7 +271,7 @@ def draw(add):
     # it is a magnifier or a fork. The solid keeps the hole: without it, it is a paddle.
     blade = ('L', 0, 0, [(8.7, 7.3), (1.75, 14.25)]), *[('S', 0, 0, [(x, 16-x), (x+1.75, 17.75-x)]) for x in (3.5, 5.75)]
     add('key', 'square', ('C', 0, 0, [(11, 5), (4, 0)]), *blade, pivots=[(11, 5)],
-        solid=(*plates(0, cut(disc(11, 5, 4), disc(11, 5, 1.5))), *blade))
+        solid=(*plates(0, cut(disc(11, 5, 4), disc(11, 5, 1.5))), *blade), body=())
     add('eye', 'strip', ('V', 0, 0, _lens()), ('K', 0, 0, [(8, 8), (1.75, 0)]))
     # A shut eye has no pupil. The strike goes through its middle: half of it would hang on the strike as a dark lump.
     add('eye-off', 'strip', ('V', 0, 0, _lens()), ('X', 2, *SLASH[2:]))
@@ -310,8 +310,6 @@ def draw(add):
     add('clock', 'disc', RING,
         ('G', 1, 0, [(8, 8), (9.95, 9.125)]),
         ('G', 2, 0, [(8, 8), (8, 4.5)]),
-        # Under a bold pen both hands draw in, from the middle too. This stays there and keeps their elbow round.
-        ('G', 0, 0, [(8, 8), (8, 7.95)]),
     )
     add('timer', 'upright',
         ('C', 0, 0, [(8, 9.5), (5.5, 0)]),
@@ -447,8 +445,7 @@ def draw(add):
         ('K', 1, 0, [(8, 6), (2.25, 0)]),
         ('U', 0, 0, geo.circle_arc(8, 15, 4.5, 212, 328)),
         pivots=[(8, 8), (8, 6)],
-        solid=(RING, ('K', 1, 0, [(8, 5.5), (2.25, 0)]), ('Q', 0, 0, _bust_hole())),
-    )
+        solid=(RING, ('K', 1, 0, [(8, 5.5), (2.25, 0)]), ('Q', 0, 0, _bust_hole())), turned=[(8, 13)])
     # The shoulders come down upright, well inside the round corners: with an arc that ran out in them there was a wedge on each side.
     add('square-user', 'square',
         ('B', 0, 13, [(1.5, 1.5), (14.5, 1.5), (14.5, 14.5), (1.5, 14.5)]),
@@ -457,8 +454,7 @@ def draw(add):
         pivots=[(8, 8), (8, 6.25)],
         solid=(('B', 0, 13, [(1.5, 1.5), (14.5, 1.5), (14.5, 14.5), (1.5, 14.5)]),
                ('K', 1, 0, [(8, 6), (2, 0)]),
-               ('Q', 0, 0, geo.chain(geo.circle_arc(8, 13, 3.75, 180, 360), geo.line((11.75, 13), (4.25, 13)), closed=True))),
-    )
+               ('Q', 0, 0, geo.chain(geo.circle_arc(8, 13, 3.75, 180, 360), geo.line((11.75, 13), (4.25, 13)), closed=True))), turned=[(8, 12.5)])
     # The ring opens where the plus stands, as the square does for its own. The eyes are lower and nearer to each other than those of `smile`,
     # so that the face stays in the middle and the plus has air.
     eyes, grin, more = [(6.25, 7), (9.75, 7)], geo.circle_arc(8, 8.5, 2.5, 35, 145), [('L', 1, 0, [(11.25, 3.25), (14.25, 3.25)]), ('L', 1, 0, [(12.75, 1.75), (12.75, 4.75)])]

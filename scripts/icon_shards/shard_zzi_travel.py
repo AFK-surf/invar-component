@@ -15,7 +15,8 @@ def afloat(add):
     # The bridge stands at the stern and higher than the load, whose boxes are solid: as frames they had no white. It stays open in the solid,
     # where a third block was one more box.
     keel, bridge = ('B', 0, 6, [(1, 9), (15, 9), (12.75, 15), (3.25, 15)]), ('A', 0, 5, [(2.5, 9.5), (2.5, 1), (8, 1), (8, 9.5)])
-    add('cargo-ship', 'square', keel, bridge, *plates(0, box(9, 5.5, 14.25, 8, .5), box(9, 2, 12.5, 4.5, .5)), pivots=[(8, 11.5)])
+    add('cargo-ship', 'square', keel, bridge, *plates(0, box(9, 5.5, 14.25, 8, .5), box(9, 2, 12.5, 4.5, .5)), pivots=[(8, 11.5)],
+        turned=[(5.25, 5)])
 
 
 def aloft(add):
@@ -34,7 +35,8 @@ def aloft(add):
     # It stands beside its terminal. Alone, a wide cab on a shaft is a basin, and the mast its tap.
     cab, pane = [(1, 3), (11, 3), (9.25, 8.5), (2.75, 8.5)], poly([(3.75, 4.75), (8.25, 4.75), (7.75, 6.75), (4.25, 6.75)], .5)
     rest = pen((6, 1.75), (6, 3.5)), *[pen((x, 8), (x, 13.75)) for x in (4.25, 7.75)], bend([(1.75, 14.25), (14.25, 14.25), (14.25, 10.75), (7.75, 10.75)], [0, .5, 1, 0])
-    add('control-tower', 'square', ('B', 0, 3, cab), *rest, pivots=[(8, 8)], solid=(*plates(0, cut(poly(cab, .75), pane)), *rest))
+    add('control-tower', 'square', ('B', 0, 3, cab), *rest, pivots=[(8, 8)], solid=(*plates(0, cut(poly(cab, .75), pane)), *rest),
+        turned=[(6, 5.75), (6, 11), (11, 12.5)])
     # The seat of the car, and the one window that only a plane has. Its ring stays open in the solid.
     body, head, _ = car_seat()
     add('plane-seat', 'square', *shell(0, body), *plates(0, head), wall(0, box(9.5, 1, 15, 8.5, 2.75)), pivots=[(8, 8)])
@@ -55,7 +57,7 @@ def on_rails(add):
     horse = ease(join(round_((4.5, 10, 1.75), (9.75, 10, 1.75)), round_((9.5, 9.25, 1.75), (11.25, 6.25, 1)), round_((11.5, 6.5, 1), (13.25, 8, .75))), .5)
     legs = [pen((x, 10.75), (foot, 14.25), part=1) for x, foot in ((4, 2.5), (9.75, 11.5))]
     roof = fillet_chain([(1.75, 3.25), (8, 1.75), (14.25, 3.25)], [0, 1, 0])
-    add('merry-go-round', 'square', ('F', 0, 0, roof), pen((8, 2), (8, 14.25)), *steady(1, horse), *legs, pivots=[(8, 8)]*2)
+    add('merry-go-round', 'square', ('F', 0, 0, roof), pen((8, 2), (8, 14.25)), *steady(1, horse), *legs, pivots=[(8, 8)]*2, body=())
 
 
 def kerbside(add):

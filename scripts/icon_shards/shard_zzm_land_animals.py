@@ -85,7 +85,7 @@ def draw_birds(add):
     # The body closes where the neck leaves the breast, and the neck goes on from there in the same line.
     breast, nape = (13.5, 9.25), (8.25, 6.5)
     at = lambda t: (breast[0]+(nape[0]-breast[0])*t, breast[1]+(nape[1]-breast[1])*t)
-    body = fillet_chain([at(.5), (6.5, 9.5), (1.75, 7), (2.25, 14), (13.5, 14), breast, at(.55)], [0, 2, .75, 4, 3, 2, 0])
+    body = fillet_chain([at(.5), (6.5, 9.5), (1.75, 7), (2.25, 14), (13.5, 14), breast, at(.45)], [0, 2, .75, 4, 3, 2, 0])
     neck = fillet_chain([at(.5), nape, (8.25, 1.75), (10.5, 1.75)], [0, 1.75, 1.75, 0])
     add('swan', 'square', ('F', 0, 0, body), *crook(neck, 11.25), pivots=[(8, 13)])
 

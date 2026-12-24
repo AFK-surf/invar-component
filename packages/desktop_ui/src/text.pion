@@ -529,13 +529,13 @@ pub fn Glyph(
         Some((if rtl { 0.0 - x } else { x }, y))
       })
     }
-    match filled {
+    let drawn_now : () -> Array[paint::Shape] = match filled {
       // (drawn in the suite's icon style, or `style` where said, with its style-specific optical offset applied to the
       // shapes so switching styles never touches layout; made again only as one of the five switches: a theme turned
       // light or dark keeps the outlines it has)
       None => {
         let made : signals::Ref[Option[((desktop_tokens::IconStyle, Double, desktop_tokens::OpticalStrength, String, Bool, desktop_tokens::IconVariant), Array[paint::Shape])]] = signals::ref_new(None)
-        let _ = g.shapes(view::Live::By(fn() {
+        fn() {
           let of = made_of()
           match made.v {
             Some((was, p)) if was == of => p
@@ -545,12 +545,12 @@ pub fn Glyph(
                 Some(p) => p
                 None => text_glyph_shapes_opt(st, name, d, weight, optical, k, variant~)
               }
-              let p = if rtl { text_mirrored(p, d) } else { p }
+              let p = if rtl { text_mirrored(p, d, lean=variant.look().lean) } else { p }
               made.v = Some((of, p))
               p
             }
           }
-        }))
+        }
       }
       Some(is_filled) => {
         // (both made once per icon style, size, optical strength, corners and pen, with each variant's own optical shift;
@@ -558,26 +558,24 @@ pub fn Glyph(
         let made : signals::Ref[Option[((desktop_tokens::IconStyle, Double, desktop_tokens::OpticalStrength, String, Bool, desktop_tokens::IconVariant), (Array[paint::Shape], Array[paint::Shape]))]] = signals::ref_new(
           None,
         )
-        let _ = g.shapes(view::Live::By(fn() {
+        fn() {
           let of = made_of()
           let (outline_shapes, filled_shapes) = match made.v {
             Some((was, p)) if was == of => p
             _ => {
               let (st, d, k, name, rtl, variant) = of
               let p = text_pair_shapes_opt(st, name, d, weight, optical, k, variant~)
-              let p = if rtl { (text_mirrored(p.0, d), text_mirrored(p.1, d)) } else { p }
+              let lean = variant.look().lean
+              let p = if rtl { (text_mirrored(p.0, d, lean~), text_mirrored(p.1, d, lean~)) } else { p }
               made.v = Some((of, p))
               p
             }
           }
           if is_filled() { filled_shapes } else { outline_shapes }
-        }))
+        }
       }
     }
-    let _ = match ink_by {
-      Some(f) => g.tint(view::Live::By(f))
-      None => g.tint(view::Live::By(fn() { glyph_ink_on(g, ink) }))
-    }
+    glyph_in_ink(g, drawn_now, match ink_by { Some(f) => f; None => fn() { glyph_ink_on(g, ink) } }, fn() { glyph_toned(g) })
     match turn {
       // (a turn is seen in the mirror too: a `chevron-right` a quarter on points down either way)
       Some(f) => { let _ = g.turn(view::Live::By(fn() { if drawn().1 { -f() } else { f() } })) }
@@ -784,7 +782,9 @@ fn text_translate_shapes(shapes : Array[paint::Shape], odx : Double, ody : Doubl
 }
 
 ///| `shapes`, drawn in a square `size` across, seen in a mirror: every point as far from its right as it was from its left.
-fn text_mirrored(shapes : Array[paint::Shape], size : Double) -> Array[paint::Shape] {
+///| What leans (`lean`, as they were drawn with) leans the same way after it: the mirror leans as they do, and a page's icons
+///| all lean to one side whichever way it reads, as its letters do.
+fn text_mirrored(shapes : Array[paint::Shape], size : Double, lean~ : Double = 0.0) -> Array[paint::Shape] {
   let out : Array[paint::Shape] = []
   for sh in shapes {
     let outlines : Array[(Array[Double], Bool)] = []
@@ -793,7 +793,7 @@ fn text_mirrored(shapes : Array[paint::Shape], size : Double) -> Array[paint::Sh
       let seen : Array[Double] = []
       let mut i = 0
       while i + 1 < pts.length() {
-        seen.push(size - pts[i])
+        seen.push(size - pts[i] - 2.0 * lean * (pts[i + 1] - 0.5 * size))
         seen.push(pts[i + 1])
         i = i + 2
       }
@@ -814,6 +814,11 @@ fn text_base_name(name : String, size : Double, weight : icons::IconWeight) -> S
   }
 }
 
+///| How a suite draws what is not chosen: in lines, over its paler body where the suite has two tones.
+fn text_unfilled(variant : desktop_tokens::IconVariant) -> desktop_tokens::IconVariant {
+  if variant.fill == desktop_tokens::IconFill::Toned { variant } else { { ..variant, fill: desktop_tokens::IconFill::Outlined } }
+}
+
 ///| Resolve a filled partner before selecting the optical table or rail evaluator.
 fn text_variant_name(name : String, variant : desktop_tokens::IconVariant) -> String {
   if variant.fill == desktop_tokens::IconFill::Filled && desktop_icon_pack::has_icon(desktop_icon_pack::IconStyle::Invar, name+"-filled") {
@@ -829,11 +834,11 @@ fn text_invar_shapes(name : String, size : Double, weight : icons::IconWeight, o
   let resolved = text_variant_name(name,variant)
   guard desktop_icon_pack::icon_pack(st,resolved) is Some(g) else { return None }
   if invar_icons::invar_parts(g.id)==0 {return None}
-  let solid = variant.fill == desktop_tokens::IconFill::Filled && resolved == name && !name.ends_with("-filled")
+  // (a drawing that is a solid one by its own name needs none)
+  let look = if resolved == name && !name.ends_with("-filled") { variant.look() } else { { ..variant.look(), mass: invar_icons::InvarMass::Outline } }
   let s = size / 24.0
-  let sharp = variant.corner == desktop_tokens::IconCorner::R0Sharp
   let balanced=optical==desktop_tokens::Optical::Auto && strength==desktop_tokens::OpticalStrength::Balanced
-  let shapes=invar_icons::invar_draw(g.id,s,255L,pen.unwrap_or(text_invar_pen(size,weight,variant)),balanced,part,variant.level(),sharp,solid,rails~,placed?=placed)
+  let shapes=invar_icons::invar_draw(g.id,s,255L,pen.unwrap_or(text_invar_pen(size,weight,variant)),look,optical=balanced,part=part,rails~,placed?=placed)
   if balanced || optical==desktop_tokens::Optical::Off {return Some(shapes)}
   let (dx,dy)=text_grid_shift(resolved,size,weight,optical,strength)
   Some(text_translate_shapes(shapes,dx,dy))
@@ -982,7 +987,7 @@ fn text_pair_shapes_opt(
   if !size.is_finite() || size <= 0.0 { return ([], []) }
   let base = text_base_name(name, size, weight)
   if style == desktop_tokens::IconStyle::Invar {
-    if text_invar_shapes(base, size, weight, optical, strength, variant={ ..variant, fill: desktop_tokens::IconFill::Outlined }) is Some(a) {
+    if text_invar_shapes(base, size, weight, optical, strength, variant=text_unfilled(variant)) is Some(a) {
       if text_invar_shapes(base, size, weight, optical, strength, variant={ ..variant, fill: desktop_tokens::IconFill::Filled }) is Some(b) { return (a, b) }
     }
   }
@@ -1731,7 +1736,7 @@ pub fn glyph_shapes_on(
 ) -> Array[paint::Shape] {
   let (name, turned) = glyph_drawn(v, name)
   let shapes = animated_glyph_enlarged(text_shapes_here(v, name, size, weight, optical), enlarged)
-  if turned { text_mirrored(shapes, size * enlarged) } else { shapes }
+  if turned { text_mirrored(shapes, size * enlarged, lean=text_variant_here(v).look().lean) } else { shapes }
 }
 
 ///| `glyph_shapes_on` of the very drawing `name`, whichever way `v` reads.
@@ -1741,12 +1746,12 @@ fn text_shapes_here(v : view::View, name : String, size : Double, weight : icons
 }
 
 ///| `name` drawn as a letter of the words beside it, `size` square where `v` stands: the suite's icon style and corners
-///| (tracked), its lines `pen` points wide, whatever the suite's own stroke is, and never filled. A sign among letters (a
-///| key's `⌘` in a shortcut) is one of them: its line is their stem, which no icon stroke turns.
+///| (tracked), its lines `pen` points wide, whatever the suite's own stroke is, never filled and upright. A sign among
+///| letters (a key's `⌘` in a shortcut) is one of them: its line is their stem, which no icon stroke turns.
 pub fn glyph_letter_shapes(v : view::View, name : String, size : Double, pen : Double) -> Array[paint::Shape] {
   let style = desktop_tokens::icon_style(v)
   if style == desktop_tokens::IconStyle::Invar {
-    let variant = { ..desktop_tokens::icon_variant(v), fill: desktop_tokens::IconFill::Outlined }
+    let variant = { ..desktop_tokens::icon_variant(v), fill: desktop_tokens::IconFill::Outlined, stance: desktop_tokens::IconStance::Upright }
     let drawn = text_invar_shapes(name, size, icons::IconWeight::Medium, desktop_tokens::Optical::Off, desktop_tokens::OpticalStrength::Balanced, variant~, pen=pen)
     if drawn is Some(shapes) {
       return shapes

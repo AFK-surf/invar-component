@@ -572,3 +572,6 @@ A change to a public name adds its row here, in the pull request that makes it.
 | `invar_icons::invar_rotation(id, part)` | none: a part is drawn at the angle it stands at |
 | `desktop_tokens::icon_busy_hinge` | removed; `status-busy` turns through `ui::cycle_spin(..., in_box=true)` about the icon box center |
 | `desktop_ui::menu_dot`, `desktop_tokens::menu_dot_d` | none: a `MenuRadio` row without `lead` now draws a `check` glyph (matching `MenuCheck` and `MenuRadio` with `lead`) |
+| `invar_icons::invar_draw(id, scale, ink, width, optical, part, radius, sharp, solid)`, `invar_sharp` | `invar_draw(id, scale, ink, width, look, optical=, part=)`: `InvarLook::of(radius, hard=, solid=)` says its corners and its fill, `InvarLook::usual()` those of the set |
+| `IconVariant::{ corner, stroke, fill }` written whole | the same, and `stance: IconStance::Upright`; or `{ ..IconVariant::default(), … }` |
+| `icon_variants()` of 30, `motion_feels` of three | 144 and four: cut corners (`C1` to `C3`), `IconFill::Toned`, `IconStance::Leaning` and `MotionFeel::Brisk` are among them, so a `match` on one takes them too |

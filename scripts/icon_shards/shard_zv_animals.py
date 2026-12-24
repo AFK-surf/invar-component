@@ -206,7 +206,7 @@ def draw_pond_and_egg(add):
                                                       (-1, 17)], [0, *[.5]*5, 0, 0, 0])), .5) for deep in (9.5, 9)]
     rest = (*rails(0, trim(circle_arc(8, 5.5, 3.75, 90, 450), grow(cup, -.3))),
             *plates(0, poly([(11.25, 3), (15, 4.5), (11.25, 6)], [.25, .5, .25]), disc(9, 5, .75)))
-    add('chick', 'square', *shell(0, cup), *rest, pivots=[(8, 15)], solid=(*steady(0, mass), *rest))
+    add('chick', 'square', *shell(0, cup), *rest, pivots=[(8, 15)], solid=(*steady(0, mass), *rest), turned=[(6.5, 5)])
 
 
 def draw_sea_and_air(add):

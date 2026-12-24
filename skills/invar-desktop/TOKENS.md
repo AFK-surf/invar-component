@@ -809,6 +809,8 @@ suite, not the look: light or dark is the person's.
   significant, its colours as a `g` code's): `j1hxrz7l7k0tkc` is the default with Invar's icons cut square.
 - A finish past the first four (`finishes_e`, frozen: `Tactile`) is said in a `k` code (15 characters: the `j` code's
   places, then the later finish, the most significant, its colours as a `g` code's).
+- An icon variant past the first thirty (cut corners, two tones, leaning) or a feel past the first three
+  (`motion_feels_e`, frozen: `Brisk`) is said in an `l` code (17 characters: the `k` code's digits, then two of its own).
 - The icon set counts in every one of them: the four open-source sets in the place they always had, Invar's in a block
   above every other place, so a code written before it reads as the set it said (`d000tkb` is the default with `Lucide`).
 - Every code ever written reads as it did: a `d` code reads every later choice at its default, an `e` code every

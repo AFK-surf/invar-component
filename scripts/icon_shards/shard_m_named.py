@@ -45,7 +45,8 @@ def fare(add):
     bottle, milk = bend([(5, 6), (5, 14.25), (11, 14.25), (11, 6)], [0, 2, 2, 0]), bend([(5, 10), (11, 10)], [0, 0])
     # Solid, the milk is black and the glass over it empty. Parted by a slit, the lower half is a bowl.
     full = ease(cut(box(4.25, 6.5, 11.75, 15, [.25, .25, 2.75, 2.75]), box(5.75, 5, 10.25, 9.25, 0)), .25)
-    add('baby-bottle', 'upright', bottle, milk, collar, *steady(1, teat), pivots=[(8, 15)], solid=(*plates(0, full), collar, *steady(1, teat)), soft=True)
+    add('baby-bottle', 'upright', bottle, milk, collar, *steady(1, teat), pivots=[(8, 15)], solid=(*plates(0, full), collar, *steady(1, teat)), soft=True,
+        turned=[(8, 8)])
 
 
     # The seaweed is as tall as the rice is deep. Taller it is the side of a puck, and lower the roll is a doughnut.
@@ -200,7 +201,7 @@ def small(add):
     sauce = ribbon(chain(circle_arc(6, 9.5, 2.5, 180+LEVEL, 360-LEVEL), circle_arc(10, 6.5, 2.5, 180-LEVEL, LEVEL)))
     halves, sausage = apart(ease(cut(bun, box(-1, 4.75, 17, 11.25, 0)), .75)), plates(1, turn(cut(link, sauce), -45))
     add('hot-dog', 'square', *rails(0, [spin(run, -45) for run in yielding(bun, link)]), *sausage, pivots=[(8, 8)],
-        solid=(*plates(0, *[turn(h, -45) for h in halves]), *sausage))
+        solid=(*plates(0, *[turn(h, -45) for h in halves]), *sausage), body=())
     tiles = [box(x, y, x+4, y+4, .75) for x, y in ((6, 3.25), (11, 3.25), (1, 8.25), (6, 8.25))]
     add('tetromino', 'square', *plates(0, *tiles))
     bone, pips = lean(box(3.25, 1.25, 12.75, 14.75, 2)), [lean(disc(x, y, 1)) for x, y in ((6.5, 4.5), (9.5, 5.5), (8, 11))]

@@ -9,6 +9,7 @@ from math import asin, cos, degrees, radians, sqrt
 from icon_bodies import knuckles
 from icon_cut import (AIR, HALO, PEN, almond, apart, arc, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly,
                       rail, rails, round_, shell, trim, turn)
+from icon_bodies import basket
 from icon_geom import arrowhead, chain, circle_arc, circle_circle_intersect, fillet_chain, line, polar, spin, valley
 from icon_parts import TAU, behind, bend, cloud, curve, dome, drop, gust, moored, steady, steam
 
@@ -67,7 +68,7 @@ def commerce(add):
     frame = bend([(1.75, 1.75), (3.25, 1.75), (4.75, 11.25), (13.25, 11.25)], [0, .75, .75, 0])
     wheels = plates(0, disc(5.75, 14, 1), disc(12.25, 14, 1))
     add('shopping-cart', 'square', frame, bend([(3.75, 4.5), (14.25, 4.5), (13.25, 11.25)], [0, .75, 0]), *wheels,
-        solid=(frame, *plates(0, poly([(5.25, 4), (15, 4), (14, 9.5), (6.25, 9.5)], [.25, .75, .75, .25])), *wheels))
+        solid=(frame, *plates(0, poly([(5.25, 4), (15, 4), (14, 9.5), (6.25, 9.5)], [.25, .75, .75, .25])), *wheels), body=basket())
     tub = poly([(1, 6), (15, 6), (13.75, 15), (2.25, 15)], [.75, .75, 1.75, 1.75])
     slats = [bar((x, 8.75), (x, 12.25)) for x in (5.25, 8, 10.75)]
     grips = [('L', 1, 0, [(8+s*3.75, 6.5), (8+s*1.75, 1.75)]) for s in (-1, 1)]
@@ -303,7 +304,7 @@ def food(add):
         solid=(pen((1.75, 7), (14.25, 7)), *plates(0, ease(common(dish, box(0, 8.75, 16, 16, 0)), .5)), steam(6), steam(10, 2)))
     waist = 5+sqrt(5**2-3.25**2)  # where the hollow of 1.5 below the crust touches it
     toast = round_((4.5, 5, 3.5), (11.5, 5, 3.5), (14.75, waist, -1.5), (11.5, 13.25, 1.75), (4.5, 13.25, 1.75), (1.25, waist, -1.5))
-    add('bread', 'square', *shell(0, toast), solid=plates(0, toast))
+    add('bread', 'square', *shell(0, toast), solid=plates(0, toast), soft=True)
     cheese = poly([(1, 7), (10, 1), (15, 7), (15, 14), (1, 14)], [.5, 1.5, .75, 1.5, 1.5])
     slab = [bar((0, 7.25), (16, 7.25), AIR, False), disc(5.5, 10.75, 1.25), disc(10.75, 10.25, 1), disc(9.75, 14, 1.25)]
     add('cheese', 'square', *shell(0, cheese), pen((2, 7.25), (14, 7.25)), *plates(1, disc(5.75, 10.25, 1), disc(10.25, 10.25, .75)),

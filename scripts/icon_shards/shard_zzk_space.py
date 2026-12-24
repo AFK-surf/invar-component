@@ -109,7 +109,7 @@ def skies(add):
     bolt = pen((7.25, 9), (5.5, 12), (8, 12), (6.75, 14.25), part=1)
     mouth = grow(poly([(7.25, 9), (1.75, 18.5), (10.25, 18.5)], 0), PEN/2)
     add('cloud-moon-lightning', 'square', *plates(0, moon), *rails(0, trim(rail(grow(low, -PEN/2)[0], True), grow(mouth, HALO))), bolt,
-        pivots=[(6.5, 8), (6.75, 11.5)], solid=(*plates(0, moon, ease(cut(low, grow(mouth)), .5)), bolt))
+        pivots=[(6.5, 8), (6.75, 11.5)], solid=(*plates(0, moon, ease(cut(low, grow(mouth)), .5)), bolt), soft=(0,))
 
 
 def draw(add):

@@ -2,7 +2,7 @@
 from math import acos, cos, degrees, pi
 
 from icon_bodies import CORNER, RING, carved, cross, dot, five_star, heart_line, little_heart, minus, play_mark, plus, tick
-from icon_cut import apart, bar, box, common, cut, disc, ease, grow, join, pen, plates, poly, shell, trim
+from icon_cut import apart, bar, box, common, cut, disc, ease, grow, join, oval, pen, plates, poly, shell, trim
 from icon_geom import belt, circle_arc, ellipse_arc, fillet_chain, polar, rising
 from icon_parts import bead, star
 from icon_shards.shard_zc_text_math import plain

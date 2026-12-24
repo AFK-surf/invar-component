@@ -150,7 +150,7 @@ def marked(add):
     glass, gem = (5.5, 9), (12, 4)
     marks = ('S', 0, 0, [(8.5, 12), (10.75, 14.25)]), *steady(1, sparkle(*gem))
     add('search-sparkle', 'square', *shell(0, disc(*glass, 4.5)), *marks, pivots=[(8, 8), gem],
-        solid=(curve(0, circle_arc(*glass, 3.75, 45, 404)), *marks))
+        solid=(curve(0, circle_arc(*glass, 3.75, 45, 404)), *marks), turned=[glass])
     lens, grip = disc(6.75, 6.75, 5.75), pen((10.25, 10.25), (14.25, 14.25))
     add('search-x', 'disc', *shell(0, lens), grip, *carved(cross(6.75, 6.75)), pivots=[(8, 8), (6.75, 6.75)])
     # The star stands as far in as beside the glass, and the pencil is shorter and goes down and to the right to keep clear of it. As in

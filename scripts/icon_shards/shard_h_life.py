@@ -88,7 +88,8 @@ def travel(add):
     x, y = circle_circle_intersect((9, 1.5), 6.5, (8, 6.5), 3.75, -1)[0]
     fire, heart = round_((9, 1.5, .5), (12.25, 2, -2.5), (8, 6.5, 3.25), (x, y, 7)), round_((8.25, 5.25, .5), (8, 7, 1.25))
     logs = [curve(0, line((8-s*5.25, 11), (8+s*5.25, 14.25))) for s in (1, -1)]
-    add('campfire', 'square', *shell(1, fire), *logs, pivots=[(8, 14), (8, 10)], solid=(*plates(1, cut(fire, heart)), *logs))
+    add('campfire', 'square', *shell(1, fire), *logs, pivots=[(8, 14), (8, 10)], solid=(*plates(1, cut(fire, heart)), *logs),
+        turned=[(8, 6.5)])
 
 
 def health(add):

@@ -85,7 +85,7 @@ def yard(add):
     deck = curve(0, circle_arc(*hubs[0], r, 0, -90), circle_arc(4, 10.25, .5, 90, 180), top,
                  circle_arc(12.5, 10.25, .5, 0, 90), circle_arc(*hubs[1], r, -90, -180))
     add('lawn-mower', 'square', ('F', *deck[1:]), pen((5.75, 12.5), (10.75, 12.5)), *[('U', 0, 0, circle_arc(*p, r, 90, 450)) for p in hubs],
-        pen((4.25, 8.75), (1.75, 1.75)), pivots=[(8, 8)])
+        pen((4.25, 8.75), (1.75, 1.75)), pivots=[(8, 8)], turned=list(hubs))
 
     # Rolled up, each turn 1.5 apart. In two bends it was the `snake`.
     y, turns = 4.5, [line((8.5, 4.5), (6.5, 4.5))]

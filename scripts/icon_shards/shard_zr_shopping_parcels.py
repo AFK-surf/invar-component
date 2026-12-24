@@ -1,7 +1,7 @@
 """Bags, carts and shops, and the way of a parcel."""
 from math import dist
 
-from icon_bodies import Body, CORNER, LID, PARCEL, TYRE, arrow, carved, cross, hours, little_heart, loupe, minus, padlock, parcel, plus, tick
+from icon_bodies import Body, CORNER, LID, PARCEL, TYRE, arrow, basket, carved, cross, hours, little_heart, loupe, minus, padlock, parcel, plus, tick
 from icon_cut import PEN, SLASH, apart, bar, box, cut, disc, ease, grow, join, pen, plates, poly, rail, rails, shell, solid, trim
 from icon_geom import arrowhead, belt, circle_arc, line, polar
 from icon_parts import bend, curve, moored, ring_, yielding
@@ -36,7 +36,7 @@ def cart(add, name, mark):
     k, aside = .75 if mark in (plus, minus) else 1, .5 if mark is tick else 0
     low = [(kind, part, side, [(x+aside+k*a, y+k*b) for a, b in run]) for kind, part, side, run in mark(0, 0)]
     add(name, 'square', bend([*RUN, (14.25, 4.5)], [0, .75, .75, .75, 0]), *wheels, *mark(x-aside, y), pivots=[(8, 8), (x, y)],
-        solid=(bend(RUN, [0, .75, .75, 0]), *wheels, *plates(0, LOAD), *carved(low, True)))
+        solid=(bend(RUN, [0, .75, .75, 0]), *wheels, *plates(0, LOAD), *carved(low, True)), body=basket())
 
 
 def shop(add, name, mark, edge, turn=CORNER):
@@ -145,7 +145,8 @@ def yard(add):
     goods = lambda y, w: [box(x, y, x+w, 14.25, .75) for x in (7.5-w, 8.5)]
     add('warehouse', 'square', ('A', 0, 4, [(.75, 13.5), (.75, 5.75), (8, 2.75), (15.25, 5.75), (15.25, 13.5)]), pen((4.25, 8), (11.75, 8)),
         *plates(0, *goods(10.25, 3.75)),
-        solid=(*plates(0, ease(cut(hall, box(3, 7, 13, 17, [.5, .5, 0, 0]))), *goods(10.5, 3.5)), pen((4.75, 8.75), (11.25, 8.75))))
+        solid=(*plates(0, ease(cut(hall, box(3, 7, 13, 17, [.5, .5, 0, 0]))), *goods(10.5, 3.5)), pen((4.75, 8.75), (11.25, 8.75))),
+        body=plates(0, poly([(.75, 13.75), (.75, 5.75), (8, 2.75), (15.25, 5.75), (15.25, 13.75)])))
     # On the ropes of a crane. On the ground it was a grille. The ropes come down at 45 degrees; in the solid they end deeper, for a thin
     # pen takes the edge of the plate in, and their round ends were shoulders on it.
     case, ribs = box(1, 7, 15, 14.75, 1), (4.875, 8, 11.125)
@@ -167,7 +168,7 @@ def draw_shopping(add):
     low, wheels = bend([(4, 6.5), (4.75, 11.25), (9, 11.25)], [0, .75, 0]), plates(0, disc(5.5, 14, 1), disc(9.5, 14, 1))
     rim = bend([(5, 4.5), (14.25, 4.5), (13.5, 9.5)], [0, .75, 0])
     load = poly([(6.5, 4), (15, 4), (14, 9.5), (12, 9.5)], [.5, .75, .75, .5])
-    add('shopping-cart-off', 'square', low, rim, *wheels, SLASH, solid=(low, *plates(0, load), *wheels, SLASH))
+    add('shopping-cart-off', 'square', low, rim, *wheels, SLASH, solid=(low, *plates(0, load), *wheels, SLASH), body=basket())
 
     for name, mark in (('plus', plus), ('minus', minus), ('check', tick)):
         BASKET.holds(add, 'basket-'+name, *mark(*BASKET.middle))

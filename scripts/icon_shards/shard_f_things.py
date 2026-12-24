@@ -58,7 +58,8 @@ def travel(add):
           [bar((3, 7), (13, 7))], splay)
     wire = [bar((3.25, 7.75), (12.75, 7.75)), bar((4.5, 1.5), (11.5, 1.5))]
     add('tram', 'upright', *shell(0, box(3, 3.5, 13, 13, 2)), *plates(0, *wire), *plates(1, disc(8, 10, .75)), *splay,
-        solid=(*plates(0, cut(box(3, 3.5, 13, 13, 2), box(4.5, 5, 7.5, 8.75, .5), box(8.5, 5, 11.5, 8.75, .5), disc(8, 11, .75)), wire[1]), *plates(1), *splay))
+        solid=(*plates(0, cut(box(3, 3.5, 13, 13, 2), box(4.5, 5, 7.5, 8.75, .5), box(8.5, 5, 11.5, 8.75, .5), disc(8, 11, .75)), wire[1]), *plates(1), *splay),
+        body=plates(0, box(3.75, 7.75, 12.25, 12.25, [0, 0, 1.25, 1.25])))
     # The hull is deep enough for a white field under the heavy pen, and the sails keep their size under the light one.
     sheets = [poly([(8.5, 1), (14, 8.5), (8.5, 8.5)], [.5, .75, .5]), poly([(7.5, 3), (7.5, 8.5), (2.75, 8.5)], [.5, .5, .75])]
     keel = poly([(1, 9.5), (15, 9.5), (12.75, 15), (3.25, 15)], [.75, .75, 2, 2])
@@ -259,7 +260,7 @@ def play(add):
     pennant = poly([(9.75, 1), (15.25, 3.75), (9.75, 6.5)], [.5, .75, .5])
     add('golf', 'square', *rails(0, trim(chain(circle_arc(11.75, 12.5, 1.75, -90, 90), line((11.75, 14.25), (4.25, 14.25)), circle_arc(4.25, 12.5, 1.75, 90, 270), line((4.25, 10.75), (11.75, 10.75)), closed=True), grow(box(7.25, 1, 8.75, 12, 0), HALO))),
         ('L', 0, 0, [(8, 1.75), (8, 11.75)]), *plates(1, pennant), pivots=[(8, 13), (9.75, 3.75)],
-        solid=(*plates(0, ease(cut(box(1.75, 10.5, 14.25, 15, 2.25), grow(box(7.25, 1, 8.75, 12.25, [0, 0, .75, .75]))))), ('L', 0, 0, [(8, 1.75), (8, 11.5)]), *plates(1, pennant)))
+        solid=(*plates(0, ease(cut(box(1.75, 10.5, 14.25, 15, 2.25), grow(box(7.25, 1, 8.75, 12.25, [0, 0, .75, .75]))))), ('L', 0, 0, [(8, 1.75), (8, 11.5)]), *plates(1, pennant)), body=())
     # Leant over, or they are the eyes and the mouth of a face.
     holes = [(7, 5), (10.5, 6), (7, 8.5)]
     add('bowling', 'disc', ('C', 0, 0, [(8, 8), (7, 0)]), *[bead(*p, 1, 1) for p in holes], pivots=[(8, 8)],
@@ -319,7 +320,7 @@ def objects(add):
     aerial = bend([(5, 1.75), (8, 4.75), (11, 1.75)], .25, 1)
     dials = lambda x: [disc(x, 8, .75), disc(x, 11, .75)]
     add('tv', 'square', *shell(0, set_), aerial, *plates(0, *dials(11.5)), pivots=[(8, 10), (8, 4.75)],
-        solid=(*plates(0, cut(set_, box(3, 6.5, 10, 12.75, 1), *dials(12.25))), aerial))
+        solid=(*plates(0, cut(set_, box(3, 6.5, 10, 12.75, 1), *dials(12.25))), aerial), body=plates(0, set_))
     wireless = box(1, 5.75, 15, 14.75, 1.75)
     cone_, slot = disc(5.75, 10.25, 1.75), bar((9.5, 10.25), (12.25, 10.25))
     aerial = pen((4.5, 6.25), (9, 1.75), part=1)
@@ -327,14 +328,15 @@ def objects(add):
         solid=(*plates(0, cut(wireless, cone_, slot)), aerial))
     whole = poly([(1, 4.25), (7.25, 4.25), (11.5, 1), (11.5, 13), (7.25, 9.75), (1, 9.75)], [2.75, .5, 1, 1, .5, 2.75])
     grip, voice = bend([(3.75, 9), (3.75, 14.25), (7.5, 14.25), (7.5, 9.25)], [0, 1.25, 1.25, 0]), ('U', 1, 0, circle_arc(10.5, 7, 3.75, -38, 38))
-    add('megaphone', 'square', wall(0, whole), grip, voice, pivots=[(4, 8), (10.5, 7)], solid=(*plates(0, whole), grip, voice))
+    add('megaphone', 'square', wall(0, whole), grip, voice, pivots=[(4, 8), (10.5, 7)], solid=(*plates(0, whole), grip, voice),
+        turned=[(5.6, 12)])
     # The board is a line as well, so the cap ends on its axis and the tassel hangs from its corner.
     rhomb = [(8, 2.5), (14.25, 5.5), (8, 8.5), (1.75, 5.5)]
     board = grow(poly(rhomb, 0), PEN/2)
     robe = ease(cut(box(4, 6, 12, 13, [0, 0, 3.25, 3.25]), grow(board)), .5)
     tassel = ('L', 1, 0, [(14.25, 5.5), (14.25, 9.5)])
     add('graduation-cap', 'tray', ('L', 0, 0, rhomb+rhomb[:1]), bend([(4.75, 7), (4.75, 12.25), (11.25, 12.25), (11.25, 7)], [0, 2.5, 2.5, 0]), tassel, pivots=[(8, 8), (14.25, 6)],
-        solid=(*plates(0, board, robe), tassel))
+        solid=(*plates(0, board, robe), tassel), body=plates(0, poly(rhomb, 0), box(4.75, 6, 11.25, 12.25, [0, 0, 2.5, 2.5])))
     tee = [(5.25, 1.5), (8, 4), (10.75, 1.5), (15.25, 4), (14, 8), (12, 8), (12, 14.5), (4, 14.5), (4, 8), (2, 8), (.75, 4)]
     add('shirt', 'square', rim(0, tee, [.75, 2.75, .75, .75, .75, .25, .75, .75, .25, .75, .75]), solid=plates(0, poly(tee, [.75, 2, .75, 1, 1, .25, 1, 1, .25, 1, 1])))
     nap, hold = box(1, 1, 12.25, 6, 1), box(5.75, 11, 8.75, 15, [.25, .25, 1, 1])
@@ -350,9 +352,10 @@ def objects(add):
         ('U', 0, 0, fillet_chain([(8, 8), (15.5, 13.5), (.5, 13.5)], [1, 1.25, 1.25], True)), pivots=[(8, 2.5)])
     gable = poly([(8, 1), (15, 4.5), (15, 15), (1, 15), (1, 4.5)], [.75, 1, .75, .75, 1])
     bay = box(4, 6.75, 12, 17, [.5, .5, 0, 0])
+    walls = [(1.75, 14.25), (1.75, 5), (8, 1.75), (14.25, 5), (14.25, 14.25)]
     # Slats and walls are lines of one kind, so they keep one pitch and one ground at every pen.
-    add('garage', 'square', bend([(1.75, 14.25), (1.75, 5), (8, 1.75), (14.25, 5), (14.25, 14.25)], [0, 1, .75, 1, 0]), *[bend([(4.75, y), (11.25, y)], [], 1) for y in (8.25, 11.25, 14.25)],
-        solid=(*plates(0, ease(cut(gable, bay))), *plates(1, *[box(5, y, 11, y+1.75, .25) for y in (7.75, 10.5, 13.25)])))
+    add('garage', 'square', bend(walls, [0, 1, .75, 1, 0]), *[bend([(4.75, y), (11.25, y)], [], 1) for y in (8.25, 11.25, 14.25)],
+        solid=(*plates(0, ease(cut(gable, bay))), *plates(1, *[box(5, y, 11, y+1.75, .25) for y in (7.75, 10.5, 13.25)])), body=plates(0, poly(walls, [0, 1, .75, 1, 0])))
     orb = disc(8, 6.75, 5.75)
     plinth = ease(cut(box(3, 10, 13, 15, [0, 0, 1.25, 1.25]), grow(orb)), .5)
     glint = spark(8, 6.75, 2.5)

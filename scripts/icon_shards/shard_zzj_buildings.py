@@ -46,7 +46,8 @@ def faiths(add):
     court = lambda *run: ('A', 0, 3, list(run))
     dome, hall = curve(0, ball(degrees(asin(2.25/3.25)))), ('B', 0, (3, 0), [(1, 9.5), (15, 9.5), (15, 15), (1, 15)])
     add('mosque', 'square', court((1, 3.25), (1, 15), (15, 15), (15, 3.25)), pen((1.75, 9.25), (14.25, 9.25)), dome, nib, *way,
-        solid=(court((1, 3.25), (1, 15), (5, 15)), court((11, 15), (15, 15), (15, 3.25)), hall, ('F', 0, 0, ball(12)), nib, *hole))
+        solid=(court((1, 3.25), (1, 15), (5, 15)), court((11, 15), (15, 15), (15, 3.25)), hall, ('F', 0, 0, ball(12)), nib, *hole),
+        body=plates(0, box(1.75, 9.25, 14.25, 14.25, 0), disc(8, 7, 3.25)))
     # Each storey is plumb and narrower than the one under it: two walls that leaned through all three roofs were a pylon. The walls are one
     # line, and its steps lie in the roofs. In the solid each roof carries the storey over it, and air parts them: all in one it was a fir tree.
     rows, wide = (4.25, 7.75, 11.25), (1.75, 2.75, 3.75)
@@ -59,9 +60,9 @@ def faiths(add):
 def towers(add):
     # Slim, on a wide ground: that it is tall is told by what lies beside it. The panes are those of `building`. Its wall is a line that ends on
     # the ground's own: a closed one looked out under it at a thin pen.
-    block = [(4.25, FOOT), (4.25, 6.25), (6.25, 6.25), (6.25, 3.75)]
-    block = 'F', 0, 0, fillet_chain([*block, *[(16-x, y) for x, y in block[::-1]]], [0, .25, 1, .25, .25, 1, .25, 0])
-    add('skyscraper', 'upright', block, pen((8, 1.75), (8, 3.75)), GROUND, *steady(0, *[box(7, y, 9, y+2, .5) for y in (7.25, 10.25)]))
+    block = lambda foot: [(4.25, foot), (4.25, 6.25), (6.25, 6.25), (6.25, 3.75), (9.75, 3.75), (9.75, 6.25), (11.75, 6.25), (11.75, foot)]
+    add('skyscraper', 'upright', ('F', 0, 0, fillet_chain(block(FOOT), [0, .25, 1, .25, .25, 1, .25, 0])), pen((8, 1.75), (8, 3.75)), GROUND,
+        *steady(0, *[box(7, y, 9, y+2, .5) for y in (7.25, 10.25)]), body=plates(0, poly(block(14.25), 0)))
     # Two steps and a stone. The stone of the solid stands clear of them, as wide as its line is. The lines of the outline are bends, which stay
     # where they are at every pen: the stone looked out under its step.
     steps = bend([(3.75, 11.25), (12.25, 11.25)], []), bend([(1.75, 14.25), (14.25, 14.25)], [])

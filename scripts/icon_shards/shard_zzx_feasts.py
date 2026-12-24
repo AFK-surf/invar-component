@@ -64,7 +64,7 @@ def halloween(add):
     at = lambda p, q, y: (p[0]+(y-p[1])/(q[1]-p[1])*(q[0]-p[0]), y)
     # The band is a mass down to the brim: as one line across the cone it was the letter A.
     cone, brim = ('F', 0, 0, fillet_chain([a, top, tip, chin, b], [0, 1.75, .75, 2.5, 0])), curve(0, circle_arc(8, -6.75, 20, 71.75, 108.25))
-    add('witch-hat', 'square', cone, brim, *plates(0, poly([at(a, top, 9.5), at(b, chin, 9.5), b, a], .25)),
+    add('witch-hat', 'square', cone, brim, *plates(0, poly([at(a, top, 9.5), at(b, chin, 9.5), b, on_brim(8), a], .25)),
         solid=(cone, brim, ('G', 0, 0, [at(a, top, 9), at(b, chin, 9)])))
     # Narrow at the rim, and wide under it. The bubbles rise out of it one after the other, a small one and a large one higher up: of one size they were
     # the eyes of a frog.

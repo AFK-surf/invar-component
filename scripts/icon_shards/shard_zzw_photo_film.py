@@ -80,7 +80,7 @@ def pictures(add):
     card, window = [(2, 1), (14, 1), (14, 15), (2, 15)], box(4, 3, 12, 10.75, .75)
     sky = ease(cut(window, poly([(-2.75, 16), (6.5, 6.75), (15.75, 16)], [0, 1.25, 0])), .25)
     add('instant-photo', 'upright', ('B', 0, 8, card), pen((2.75, 10.75), (13.25, 10.75)), bend([(3, 9), (5.75, 6.25), (10.25, 10.75)], [0, 1.25, 0]), bead(10.25, 5, 1.25),
-        solid=(*plates(0, cut(poly(card, 2), sky)), bead(9.75, 5.25, 1.25)))
+        solid=(*plates(0, cut(poly(card, 2), sky)), bead(9.75, 5.25, 1.25)), turned=[(4.5, 3.5)])
     # The rings of `notebook` with the hill and the sun of `image` on the page, the other way round: on the side of the rings the slit of the
     # solid ran into one of them.
     add('photo-album', 'square', ('B', 0, 8, [(2.5, 1.5), (15, 1.5), (15, 14.5), (2.5, 14.5)]), *[pen((1.75, y), (3.25, y)) for y in (5, 11)],

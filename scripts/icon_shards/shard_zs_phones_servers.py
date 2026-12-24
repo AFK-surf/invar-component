@@ -93,7 +93,8 @@ def printers(add):
     feed, case = ('B', 0, 5, [(4.5, 1), (11.5, 1), (11.5, 4), (4.5, 4)]), ('A', 0, 9, [(2.75, 12), (1, 12), (1, 5), (15, 5), (15, 12), (13.25, 12)])
     lid = poly([(1, 5), (15, 5), (15, 12), (12.5, 12), (12.5, 8), (3.5, 8), (3.5, 12), (1, 12)], [2.5, 2.5, 1, 1, .5, .5, 1, 1])
     for name, mark in (('check', tick(*at)), ('off', cross(*at))):
-        add('printer-'+name, 'square', paper, case, *mark, pivots=[(8, 8), at], solid=(feed, *plates(0, lid), *mark))
+        add('printer-'+name, 'square', paper, case, *mark, pivots=[(8, 8), at], solid=(feed, *plates(0, lid), *mark),
+            body=plates(0, box(4.5, 1, 11.5, 5, 1)))
     # It is known by how it builds: a head that hangs from its beam and runs along it, and under it one layer upon the other. The upper one is as long
     # as the head has come. What it makes was three crumbs as a cube, and as a block under an arch a doorway.
     rows = (1.75, 14.25, 1.75), (4.25, 8, 8.25), (4.25, 11.75, 11.25), (1.75, 14.25, 14.25)
@@ -204,7 +205,8 @@ def lamps(add):
     tilt = degrees(atan2(back[1]-elbow[1], back[0]-elbow[0]))
     near, far, *mouth = [(back[0]+x, back[1]+y) for x, y in spin([(-1.25, 0), (1.25, 0), (3.75, 4.5), (-3.75, 4.5)], tilt, (0, 0))]
     whole = bend([foot, elbow, far, *mouth, near], [0, .5, .5, .5, .5, 0])
-    add('desk-lamp', 'square', stand, whole, pivots=[foot], solid=(stand, whole, *plates(0, grow(poly([near, far, *mouth], .5), .25))))
+    add('desk-lamp', 'square', stand, whole, pivots=[foot], solid=(stand, whole, *plates(0, grow(poly([near, far, *mouth], .5), .25))),
+        body=plates(0, poly([near, far, *mouth], .5)))
 
 
 def carried(add):

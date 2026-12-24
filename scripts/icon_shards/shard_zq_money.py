@@ -3,7 +3,7 @@ from icon_bodies import Body, CORNER, FILE, SHIELD, arrow, carved, cross, dot, m
 from icon_cut import apart, bar, box, common, cut, disc, ease, grow, inked, join, pen, plates, poly, rail, rails, round_, shell, shift, turn
 from icon_geom import arrowhead, belt, chain, circle_arc, line, polar, spin
 from icon_parts import behind, bend, engraved, lean, moored, ring_, star, yielding
-from icon_shards.shard_ze_people_hands import way
+from icon_shards.shard_ze_people_hands import flesh, way
 
 
 def across(points):
@@ -134,7 +134,7 @@ def draw_wallets_and_coins(add):
 def draw_savings(add):
     # ------------------------------------------------------------ The coin
     at = 10.25, 4
-    add('hand-coin', 'square', OFFER, *plates(1, small_coin(*at)), pivots=[(8, 8), (at[0], 1)], solid=plates(0, OFFERED)+plates(1, small_coin(*at)))
+    add('hand-coin', 'square', OFFER, *plates(1, small_coin(*at)), pivots=[(8, 8), (at[0], 1)], solid=plates(0, OFFERED)+plates(1, small_coin(*at)), body=plates(0, flesh(OFFER)))
     # One large circle over two smaller ones, so that it is round and still stands on something. The cloth above the knot is in one with it: a slit
     # there made a lid of it.
     sack = round_((8, 9.5, 5.5), (10.5, 11, 4), (5.5, 11, 4))

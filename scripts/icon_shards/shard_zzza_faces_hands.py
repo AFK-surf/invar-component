@@ -2,8 +2,8 @@
 from math import sqrt
 
 from icon_bodies import RING, carved, little_heart
-from icon_cut import (PEN, arc, bar, box, common, cut, disc, ease, grow, mirror, pen, plates, poly, rails, ribbon, round_, trim, turn)
-from icon_geom import circle_arc, fillet_chain
+from icon_cut import (PEN, arc, bar, box, common, cut, disc, ease, grow, mirror, pen, plates, poly, rails, ribbon, round_, solid, trim, turn)
+from icon_geom import chain, circle_arc, fillet_chain, line
 from icon_parts import bead
 
 
@@ -43,7 +43,7 @@ def faces(add):
     temples = [bar((8+s*6.25, brow), (8+s*(reach-.5), brow)) for s in (-1, 1)]
     grin = arc(8, 7.75, 4, 118, 62, PEN)
     add('nerd', 'disc', RING, *plates(0, grin), *rails(0, lenses), *plates(0, *temples), pivots=[(8, 8)],
-        solid=(*plates(0, cut(HEAD, grin)), *carved(rails(0, lenses)), *carved(plates(0, *temples))))
+        solid=(*plates(0, cut(HEAD, grin)), *carved(rails(0, lenses)), *carved(plates(0, *temples))), turned=[(6, 7), (10, 7)])
     # The kiss has left the face and stands where a body carries its mark. As the mouth itself the heart was an open laugh at 16 px.
     x, y, r = 12.25, 11.25, 1.5
     room = grow(round_((x-r, y, r), (x+r, y, r), (x, y+2.5*r-.75, .75)))
@@ -92,7 +92,9 @@ def hands(add):
     knuckles = [way([(x, 7 if i else 7.75), (x, 2.5), (x+3, 2.5), (x+3, 4)], 1.5, 1.5) for i, x in enumerate((2, 5, 8))]
     fingers = [box(x, 1.75, x+2.5, 8.5, 1.25) for x in (1.5, 5, 8.5)]
     add('hand-fist', 'square', *plates(0, *knuckles, way([(11, 7), (11, 2.5), (14, 2.5), (14, FOOT), (2, FOOT), (2, 10.75), (8.5, 10.75)], 1.5, 1.5, 3.5, 1.5, 1.5)),
-        solid=plates(0, *fingers, round_((13.25, 3, 1.25), (10.25, 10.75, 4.25), (4.25, 12.25, 2.75), (11.5, 9, -.5))))
+        solid=plates(0, *fingers, round_((13.25, 3, 1.25), (10.25, 10.75, 4.25), (4.25, 12.25, 2.75), (11.5, 9, -.5))),
+        body=plates(0, solid(chain(*[circle_arc(x, 4, 1.5, 180, 360) for x in (3.5, 6.5, 9.5, 12.5)], line((14, 4), (14, FOOT-3.5)), circle_arc(10.5, FOOT-3.5, 3.5, 0, 90),
+                                   line((10.5, FOOT), (3.5, FOOT)), circle_arc(3.5, FOOT-1.5, 1.5, 90, 180), line((2, FOOT-1.5), (2, 4)), closed=True))))
     # The same fingers half shut, all of one height: a middle one that stood out was a rude sign.
     thumb = (5.75, FOOT), (1.75, 9.25)
     knuckles = [way([(x, low), (x, 3.75), (x+3.25, 3.75), (x+3.25, 5.25)], 1.5, 1.5) for x, low in ((4.75, 8), (8, 7.25))]
@@ -108,7 +110,7 @@ def hands(add):
                   (9.25, 9.5, -.5), (5, 8.5, .5))
     add('hand-peace', 'square', pen((3.75, 1.75), (5.75, 8.25)), pen((10.75, 1.75), (8.75, 8.25)),
         *plates(0, way([(11.5, 7.75), (13.75, 7.75), (13.75, FOOT), (3.25, FOOT), (3.25, 10.75), (8.5, 10.75)], 1.5, 3.5, 1.5, 1.5)),
-        solid=plates(0, palm))
+        solid=plates(0, palm), body=plates(0, poly([(5.5, 7.75), (13.75, 7.75), (13.75, FOOT), (3.25, FOOT), (3.25, 10.75)], [0, 1.5, 3.5, 1.5, .5])))
     # The hand that points, its finger leant to the thumb, and between the two tips the grain they pick up.
     grain, finger = bead(2, 2.25, 1), turn(way([(5.75, 9.25), (5.75, 3), (8.75, 3), (8.75, 9.25)], 1.5, 1.5), -20, (7.25, 9.25))
     add('hand-pinch', 'square', *plates(0, finger, way([(8, 6.75), (11.5, 6.75), (11.5, 9)], 1.5), heel(11.5, 7.5, (6.25, FOOT), (2.25, 9.75), (1.75, 6))), grain,

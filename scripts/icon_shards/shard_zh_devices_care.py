@@ -90,7 +90,7 @@ def controls(add):
     key, less = box(1, 3.5, 7.5, 12.5, [3, .5, .5, 3]), box(2, 7.25, 6.5, 8.75, .75)
     more = ease(join(mirror(less), box(11, 5.75, 12.5, 10.25, .75)), .25)
     add('stepper', 'square', pen((8, 4.25), (8, 11.75)), *minus(3.5, 8, 1.75, 0), *plus(12.5, 8, 1.75), pivots=[(8, 8), (12.5, 8)],
-        solid=(*plates(0, cut(key, less)), *plates(1, cut(mirror(key), more))))
+        solid=(*plates(0, cut(key, less)), *plates(1, cut(mirror(key), more))), body=())
     # The scale is a line, as that of `gauge` is: with dots round it the knob was `brightness-low`. The knob is a mass, and its mark is cut out
     # of it as wide as the pen, for the usual cut is lost between so much ink.
     knob = cut(disc(8, 8, 4), inked(bar(polar(8, 8, .25, -45), polar(8, 8, 3, -45))))
@@ -138,7 +138,8 @@ def ward(add):
     vials = [bend([(x, 2), (x, 14.25), (x+4, 14.25), (x+4, 2)], [0, 2, 2, 0]) for x in (2.25, 9.75)]
     lips = [pen((x, 1.75), (x+5, 1.75)) for x in (1.75, 9.25)]
     full = [cut(box(x, 1.25, x+5.5, 15, [.25, .25, 2.75, 2.75]), box(x+2, 4.25, x+3.5, y, .75)) for x, y in ((1.5, 12.5), (9, 9.25))]
-    add('test-tubes', 'square', *vials, *lips, *plates(0, box(9.75, 9.75, 13.75, 14.25, [.25, .25, 2, 2])), solid=(*plates(0, *full), *lips))
+    add('test-tubes', 'square', *vials, *lips, *plates(0, box(9.75, 9.75, 13.75, 14.25, [.25, .25, 2, 2])), solid=(*plates(0, *full), *lips),
+        turned=[(4.25, 8)])
 
 
 def senses(add):

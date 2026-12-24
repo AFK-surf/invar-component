@@ -58,7 +58,7 @@ def boards(add):
     add('clipboard-copy', 'square', ('A', 0, 10, [(4.5, 2.5), (1, 2.5), (1, 15), (12.5, 15), (12.5, y+2.5)]),
         ('A', 0, 10, [(9, 2.5), (12.5, 2.5), (12.5, y-2.5)]), *plates(0, box(4, 1, 9.5, 4.5, 1.25)), *arrow(9.75, y, 180, 4.5),
         pivots=[(8, 8), (9.75, y)],
-        solid=(*steady(0, board(5.9), solid(clip[3])), *carved(arrow(8, 10.45, 180, 2.75, 2.25))))
+        solid=(*steady(0, board(5.9), solid(clip[3])), *carved(arrow(8, 10.45, 180, 2.75, 2.25))), body=shell(0, box(1, 2.5, 12.5, 15, 2.5)))
 
 
 # The cover of `book` and the leaves at its foot. The same a little smaller and further to the upper left, for what stands before its corner.

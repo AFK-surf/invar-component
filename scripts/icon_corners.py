@@ -21,6 +21,7 @@ TURN = 15, 168
 # The widest circle of a frame, and of a body, where a wider one is the form of the thing.
 WIDEST = 4.5
 TIGHT = 1.25
+TIP = 140, .75  # what lives has fingers and a tail, and they are round at their ends: so much of a turn, and no tighter
 BOWED = 12.   # wider than that it is a side that bows, not a round
 # A bend in the middle of an open line that is wider than this is an arm or a hose.
 ARM = 2.25
@@ -38,6 +39,8 @@ MITRE = 1.7
 SPILL = .9
 # What is left of the white between a corner and what stands before it.
 WHITE = .75
+# The middles of two circles that run round each other, drawn to the ladder and not to each other.
+MIDDLE = .4
 STEPS = 80
 SQUARE = 88   # the end of a bar: cut like the end of a line
 
@@ -133,6 +136,14 @@ def _together(line, at):
     return abs(turn)
 
 
+def _wave(line, at):
+    """Whether a bend that is wider than the pen is one of an even wave: each side of it leads into its like, turned over."""
+    one = line.bends[at]
+    beside = [None if i is None or line.bends[i].r else _next(line, i, way) for way in (-1, 1) for i in [_next(line, at, way)]]
+    like = [abs(b.r-one.r) < .1 and abs(b.turn+one.turn) < 5 for i in beside if i is not None for b in [line.bends[i]]]
+    return one.r > TIGHT and not line.closed and bool(like) and all(like)
+
+
 def _level(bend):
     """Whether a bend is a right angle that stands level, as those of a frame are."""
     return all(min(abs(x),abs(y)) < .05 for x,y in bend.ways) and abs(bend.turn) > 85
@@ -151,14 +162,19 @@ def _alone(line, at, mass):
         return "end" if turn < 192 and r <= bar and all(b and not b.r for b in beside) else "form"
     whole = _together(line, at)
     # (the end of a bar may be two corners that all but meet)
-    if r > WIDEST or whole > max(140, turn+20) and not (mass and r <= BAR and _level(one) and len(line.bends) == 8):
+    if r > WIDEST or whole > max(140, turn+20) and not (mass and r <= BAR and turn > 60 and whole < 192):
         return "form"
     # What is much tighter than the bend itself is the broken edge of a cut.
     beside = [None if b and 0 < b.r < r/WIDER else b for b in beside]
     along = [b for b in beside if b and b.r and (b.turn > 0) == (one.turn > 0)]
+    # (a plate as low as its two corners has them beside each other, and one of them may be small)
+    if len(along) == 1 and mass and _level(one) and _level(along[0]):
+        return "corner"
     if len(along) == 2 or along and (along[0].r < 4*r or r > 2):
         return "form"
-    if r >= 1 and any(b and 0 < b.r < WIDER*r for b in (_bent(line, at, way) for way in (-1, 1))):
+    if r >= 1 and not _level(one) and any(b and 0 < b.r < WIDER*r for b in (_bent(line, at, way) for way in (-1, 1))):
+        return "form"
+    if _wave(line, at):
         return "form"
     if None in beside:
         return "cut" if any(b and not b.r for b in beside) else "form"
@@ -178,7 +194,8 @@ def _body(line, kinds):
         return kinds
     def meets(at):
         beside = [_next(line, at, way) for way in (-1, 1)]
-        return all(i is not None and not line.bends[i].r and line.bends[i].long >= 2*line.bends[at].r for i in beside)
+        long = line.bends[at].r*(1 if _level(line.bends[at]) else 2)
+        return all(i is not None and not line.bends[i].r and line.bends[i].long >= long for i in beside)
     return ["form" if k == "corner" and b.r > TIGHT and (not line.closed or b.turn*side > 0) and not meets(i) else k
             for i, (k, b) in enumerate(zip(kinds, line.bends))]
 
@@ -192,7 +209,7 @@ def _out(bend):
 
 def around(one, two):
     """Whether two bends are the same corner, or one runs round the other at the width of a gap, of a line or of a road."""
-    return dist(one.middle, two.middle) < .2 and abs(one.r-two.r) < 3.6 and dist(_out(one), _out(two)) < .3
+    return dist(one.middle, two.middle) < MIDDLE and abs(one.r-two.r) < 3.6 and dist(_out(one), _out(two)) < .3
 
 
 def _declared(points, r, closed):
@@ -209,21 +226,33 @@ def _declared(points, r, closed):
             yield Bend(i, 1, (a,b), (on,(q[0]+b[0]*far,q[1]+b[1]*far)), degrees(turn), r, r*abs(turn), (on[0]-side*a[1]*r, on[1]+side*a[0]*r))
 
 
+def _notch(line, kind, i):
+    """The valley between two teeth: what cuts into a body and runs from one corner straight into the next is as hard."""
+    bend = line.bends[i]
+    if not line.closed or kind[i] != "form" or bend.r > ARM or not 95 < abs(bend.turn) < 150 or (bend.turn > 0) == (line.inside > 0):
+        return False
+    return all(kind[j % len(kind)] == "corner" and line.bends[j % len(kind)].turn*bend.turn < 0 for j in (i-1, i+1))
+
+
 def verdicts(rows, soft=False):
     """For every row the contour and what each of its bends is, or None where the row is no chain of cubics.
-    `rows`: those of the outline and of the solid together, since one says what the other has lost."""
+    `rows`: those of the outline and of the solid together, since one says what the other has lost. `soft`: whether the
+    drawing is, or the parts of it that are."""
+    gentle = [soft if isinstance(soft, bool) else row[1] in soft for row in rows]
     lines = [contour(points) if kind in "PVUTQF" else None for kind,_,_,points in rows]
     kinds = [line and _body(line, [_alone(line, i, row[0] in "PQF") for i in range(len(line.bends))]) for line,row in zip(lines,rows)]
-    if soft:
-        kinds = [line and ["form" if k == "end" or k in ("corner","cut") and b.r >= TIGHT else k for k,b in zip(kind,line.bends)]
-                 for line,kind in zip(lines,kinds)]
+    kinds = [["form" if k == "end" or k in ("corner","cut") and b.r >= (TIP[1] if abs(b.turn) > TIP[0] else TIGHT) else k
+              for k,b in zip(kind,line.bends)] if line and soft else kind for line,kind,soft in zip(lines,kinds,gentle)]
     known = [(b,k) for line,kind in zip(lines,kinds) if line for b,k in zip(line.bends,kind) if k in ("corner","form")]
     known += [(b,"corner") for kind,_,side,points in rows if kind in "BGAL" and side for b in _declared(points, side/4, kind in "BG")]
 
-    def settled(line, bend, kind):
-        if kind not in ("cut","form") or abs(bend.turn) > TURN[1]:
-            return kind
+    def settled(line, bend, kind, soft):
         near = {k for b,k in known if around(b,bend)}
+        if abs(bend.turn) > TURN[1]:
+            # (an arch in a wall is as narrow as a bar where the pen has taken its share: the outline says what it is)
+            return "form" if near == {"form"} else kind
+        if kind not in ("cut","form"):
+            return kind
         if "corner" in near:
             return "corner"
         if kind == "form" or near:
@@ -232,7 +261,14 @@ def verdicts(rows, soft=False):
         # something, which would have said that it is a corner.
         frame = _level(bend) and not soft and (not line.closed or (bend.turn > 0) == (line.inside > 0))
         return "corner" if bend.r <= TIGHT or frame else "form"
-    return [(line, [settled(line,b,k) for b,k in zip(line.bends,kind)]) if line else None for line,kind in zip(lines,kinds)]
+
+    def whole(line, kind, soft):
+        now = [settled(line,b,k,soft) for b,k in zip(line.bends,kind)]
+        # (what a gap has left of a corner is as round as those of the same plate that it has left whole)
+        rounds = [b.r for b,k in zip(line.bends,now) if k == "corner" and b.r > TIGHT]
+        now = ["corner" if k == "cut" and abs(b.turn) < 91 and any(abs(r-b.r) < .1 for r in rounds) else j for b,k,j in zip(line.bends,kind,now)]
+        return ["corner" if _notch(line,now,i) else k for i,k in enumerate(now)]
+    return [(line, whole(line,kind,soft)) if line else None for line,kind,soft in zip(lines,kinds,gentle)]
 
 
 def _least(bend, others, box):
@@ -264,11 +300,24 @@ def corners(*looks, soft=False):
     return [corner for rows in looks for corner in _kept(rows, [next(found) for _ in rows])]
 
 
+def _ends(line, kinds, own):
+    """Two corners with next to nothing between them are the end of a bar, as one round end is, and are cut as one."""
+    n = len(line.bends)
+    for i in range(n if line.closed else n-2):
+        one, gap, two = (line.bends[(i+k)%n] for k in range(3))
+        if n > 4 and not gap.r and one.r and abs(one.r-two.r) < .1 and one.r+gap.long/2 <= BAR and gap.long < ONE*one.r and kinds[i] == kinds[(i+2)%n] == "corner" \
+                and TURN[1] < abs(one.turn+two.turn) < 192 and all(not line.bends[(i+k)%n].r for k in (-1, 3)):
+            own = [c for c in own if c[0] not in (one.start, two.start)]+[(one.start, one.pieces+gap.pieces+two.pieces, SQUARE)]
+    return own
+
+
 def _kept(rows, found):
     """The corners of one look, whose verdicts are `found`: each as round as what else is drawn there asks."""
     paths = [trace(kind,points) for kind,_,_,points in rows]
     cloud = [p for path in paths for p in path]
     box = [f((p[i] for p in cloud), default=8) for f in (min,max) for i in (0,1)]
+    # The bends of every row: of a curve all it has, of a frame the corners it says.
+    bent = [one[0].bends if one else [*_declared(points, side/4, kind in "BG")] if kind in "BGA" and side else () for (kind,_,side,points), one in zip(rows, found)]
     out = []
     for at, one in enumerate(found):
         own = []
@@ -278,8 +327,9 @@ def _kept(rows, found):
                     own.append((bend.start, bend.pieces, SQUARE))
                 elif kind == "corner":
                     # (what goes round the same corner makes room for it)
-                    others = [p for i,path in enumerate(paths) if i != at and not (found[i] and any(around(b,bend) for b in found[i][0].bends)) for p in path]
+                    others = [p for i,path in enumerate(paths) if i != at and not any(around(b,bend) for b in bent[i]) for p in path]
                     own.append((bend.start, bend.pieces, _least(bend, others, box)))
+            own = _ends(one[0], one[1], own)
             # Two that are alike stay alike: neither shoulder of a plug is harder than the other.
             alike = {at: (round(b.r*4), round(abs(b.turn)/5)) for b in one[0].bends for at in [b.start]}
             own = [(at, n, least if least == SQUARE else max(l for a,_,l in own if l != SQUARE and alike[a] == alike[at])) for at,n,least in own]
