@@ -567,6 +567,7 @@ SHADOW_TABLE = "shadow.pion"
 SHADOW_ALLOWED = {
     f"{TOKENS_SRC}/a_surface.pion": "shadow_switch",
     f"{TOKENS_SRC}/kbd.pion": "kbd_lip",
+    f"{TOKENS_SRC}/buttons.pion": "shimmer_light",
     f"{TOKENS_SRC}/slider.pion": "slider_knob_shadow",
     f"{TOKENS_SRC}/liquid_glass.pion": "liquid_shadow liquid_lens_shadow",
     f"{UI_SRC}/base.pion": "lift",
