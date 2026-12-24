@@ -284,6 +284,11 @@ What to mind:
 - One `NavBar` may stand for every place, its `actions` following the one chosen: a press on its way as the place turns is
   done for neither, though both have a button of that name.
 - `NavBar(leading=, trailing=)` hands nothing over: the page draws its buttons itself, in a row of their own, there too.
+- What a page cannot do now is still said, `disabled`: the page draws it faded, and the system's bar, which has no such look,
+  leaves it out till it can be done. `back_shown` takes the way back away alike (while a page is edited, say), the bar's button
+  alone: the swipe from the edge and the system's Back still go back. Ask `nav_bar_room` with `leads` the same as
+  `back_shown`, or give the bar a `room` and it is told. Under a large title the bar is made again as `back_shown` turns, so a
+  button in it loses the keyboard's focus; under an inline one it keeps it.
 - Ids are the app's own words for its places (`place_ids`) and actions; a few the system keeps for itself. `assert_system_chrome` in a
   test says so, and that nothing is shown twice or lies under the bars. A test plays such a device with a
   `ui::Tester` whose system draws the bars, its corners each said, and the bars posted on the system's channel
