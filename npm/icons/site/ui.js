@@ -235,13 +235,14 @@ export function segmented(el, onChange = () => {}) {
     }
   };
   const pick = (i) => {
-    if (i === on()) return;
+    if (all[i].getAttribute("aria-checked") === "true") return;
     put(all[i].dataset.v);
     onChange(all[i].dataset.v);
   };
   el.addEventListener("keydown", (e) => {
     const n = all.length;
-    const i = { ArrowRight: on() + 1, ArrowDown: on() + 1, ArrowLeft: on() - 1 + n, ArrowUp: on() - 1 + n, Home: 0, End: n - 1 }[e.key];
+    const none = !el.querySelector("[aria-checked=true]");
+    const i = none && /^Arrow(Right|Down)$/.test(e.key) ? 0 : { ArrowRight: on() + 1, ArrowDown: on() + 1, ArrowLeft: on() - 1 + n, ArrowUp: on() - 1 + n, Home: 0, End: n - 1 }[e.key];
     if (i === undefined || e.ctrlKey || e.metaKey || e.altKey) return;
     e.preventDefault();
     pick(i % n);
@@ -294,60 +295,4 @@ export function segmented(el, onChange = () => {}) {
       put(v);
     },
   };
-}
-
-let tip;
-let tipOf = null;
-let wait = 0;
-let left = -1e9;
-/** `text` (words, `[en, zh]`, or what gives either) told of `el` once the pointer has rested on it half a second; at once by the keys, or from another's. */
-export function tooltip(el, text) {
-  const show = () => {
-    if (!el.isConnected) return;
-    if (!tip) {
-      tip = document.body.appendChild(document.createElement("div"));
-      tip.className = "ui-tip";
-      tip.popover = "manual";
-      tip.role = "tooltip";
-    }
-    const both = typeof text === "function" ? text() : text;
-    tip.textContent = Array.isArray(both) ? both[+document.documentElement.lang.startsWith("zh")] : both;
-    // (from another's it is there at once, whole)
-    tip.classList.toggle("now", tipOf !== null || performance.now() - left < 300);
-    if (tip.matches(":popover-open")) tip.hidePopover();
-    tip.showPopover();
-    tipOf = el;
-    const r = el.getBoundingClientRect();
-    const over = r.top - 6 - tip.offsetHeight >= 8;
-    tip.style.setProperty("--from", `calc(var(--ui-tip-rise) * ${over ? 1 : -1})`);
-    tip.style.left = `${clamp(r.left + (r.width - tip.offsetWidth) / 2, 8, document.documentElement.clientWidth - 8 - tip.offsetWidth)}px`;
-    tip.style.top = `${over ? r.top - 6 - tip.offsetHeight : r.bottom + 6}px`;
-  };
-  const hide = () => {
-    clearTimeout(wait);
-    if (tipOf !== el) return;
-    tipOf = null;
-    left = performance.now();
-    tip.classList.remove("now");
-    tip.hidePopover();
-  };
-  el.addEventListener("pointerenter", (e) => {
-    if (e.pointerType === "touch") return;
-    clearTimeout(wait);
-    if (tipOf || performance.now() - left < 300) show();
-    else wait = setTimeout(show, 500);
-  });
-  el.addEventListener("pointerleave", hide);
-  el.addEventListener("pointerdown", hide);
-  el.addEventListener("focusin", (e) => e.target.matches(":focus-visible") && show());
-  el.addEventListener("focusout", hide);
-  el.addEventListener("keydown", (e) => e.key === "Escape" && hide());
-}
-
-/** The filled part of `<input type="range" class="ui-slider">` kept to its value; called again after the value is set by script. */
-export function slider(input) {
-  const fill = () => input.style.setProperty("--at", (input.value - (input.min || 0)) / ((input.max || 100) - (input.min || 0)));
-  input.addEventListener("input", fill);
-  fill();
-  return fill;
 }

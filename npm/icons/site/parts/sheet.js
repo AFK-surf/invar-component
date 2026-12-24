@@ -1,14 +1,15 @@
 // The whole set on one sheet. Under a mouse it is a poster, read through a glass; under a thumb, a band that slides sideways,
 // so that the page still scrolls by it. Both are the same cells, drawn on canvas from paths that are kept.
-import { code, groupsZh, said } from "../views.js";
+import { own as chineseOf } from "./say.js";
+import { code, groupsZh, opens } from "../views.js";
 
 const INK = "#0d0d0d";
 const band = "(max-width: 719px), (hover: none)";
 
 export const html = (see, facts) => `
-  ${said([`${facts.total.toLocaleString("en-US")} icons`, `${facts.total.toLocaleString("en-US")} 个图标`], "h2")}
+  ${opens([`${facts.total.toLocaleString("en-US")} icons`, `${facts.total.toLocaleString("en-US")} 个图标`], [`${see.set.groups.length} groups on one sheet. Search by name or meaning, choose one, copy its SVG.`, `${see.set.groups.length} 个分类，一张总图。中英文都能搜，选中后可复制 SVG。`])}
   <div class="bar">
-    <label class="ui-field large"><b data-i="search"></b><input id="find" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" placeholder="Name or meaning" data-zh-placeholder="英文名称或含义，如 calendar" aria-label="Search the icons" data-zh-label="搜索图标"><button type="button" class="ui-clear" id="unfind" aria-label="Clear" data-zh-label="清除" hidden><b data-i="close" data-s="12"></b></button></label>
+    <label class="ui-field large"><b data-i="search"></b><input id="find" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" placeholder="Name or meaning" data-zh-placeholder="名称或含义，如 日历" aria-label="Search the icons" data-zh-label="搜索图标"><button type="button" class="ui-clear" id="unfind" aria-label="Clear" data-zh-label="清除" hidden><b data-i="close" data-s="12"></b></button></label>
     <p class="count" role="status"></p>
   </div>
   <div class="field"><div class="wide"><div class="pane">
@@ -493,14 +494,16 @@ export function start(page, el) {
       return light(region === null ? null : members[region]);
     }
     // How well each word is met: by the name's first word, another of its words, the meaning, the category.
-    const met = ([, own, words, group, zh], q) => (own[0] === q ? 0 : own[0].startsWith(q) ? 1 : own.some((w) => w.startsWith(q)) ? 2 : words.some((w) => w.startsWith(q)) ? 3 : group.startsWith(q) || zh.includes(q) ? 4 : NaN);
+    // (a Chinese word stands for the icons it is said by in a sentence)
+    const said = new Map(asked.filter((q) => /[\u4e00-\u9fff]/.test(q)).map((q) => [q, new Set([...chineseOf].filter(([word]) => word.startsWith(q)).map(([, name]) => name))]));
+    const met = ([name, own, words, group, zh], q) => (said.get(q)?.has(name) ? 1 : own[0] === q ? 0 : own[0].startsWith(q) ? 1 : own.some((w) => w.startsWith(q)) ? 2 : words.some((w) => w.startsWith(q)) ? 3 : group.startsWith(q) || zh.includes(q) ? 4 : NaN);
     const whole = asked.join("-");
     const found = parts.flatMap((p, i) => {
       const rank = p[0] === whole ? -1 : asked.reduce((sum, q) => sum + met(p, q), 0);
       return Number.isNaN(rank) ? [] : [[i, rank]];
     });
     found.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
-    count.textContent = found.length ? page.t(`${page.count(found.length)} of ${page.count(total)}`, `${page.count(found.length)} / ${page.count(total)}`) : page.t("Nothing by that word. Try a plainer one.", "没有找到，换个词试试。");
+    count.textContent = found.length ? page.t(`${page.count(found.length)} of ${page.count(total)}`, `${page.count(found.length)} / ${page.count(total)}`) : page.t("No icons found", "没有找到");
     light(found.map(([i]) => i));
   }
   find.addEventListener("input", search);
@@ -587,6 +590,8 @@ export function start(page, el) {
     layout();
     // (a window drawn narrow goes from one to the other, and what was lit is lit there its own way)
     if (was !== undefined && was !== slide) (region = null), away(), search();
+    // (somebody may have written there before the set was here)
+    if (was === undefined && find.value) search();
   }).observe(field);
   page.onLang(() => {
     layout();

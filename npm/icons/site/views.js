@@ -11,7 +11,7 @@ export const words = {
     "r0-sharp": ["Square", "直角"], "r0-round": ["Round ends", "直角圆头"], r1: ["Round 1", "圆角 1"], r2: ["Round 2", "圆角 2"],
     r3: ["Round 3", "圆角 3"], c1: ["Cut 1", "切角 1"], c2: ["Cut 2", "切角 2"], c3: ["Cut 3", "切角 3"],
   },
-  fill: { outlined: ["Outline", "线性"], toned: ["Duotone", "双色"], filled: ["Filled", "填充"] },
+  fill: { outlined: ["Outline", "线性"], toned: ["Duotone", "双色调"], filled: ["Filled", "面性"] },
   stance: { upright: ["Upright", "正立"], leaning: ["Slanted", "前倾"] },
 };
 export const axes = { stroke: ["Stroke", "线宽"], corner: ["Corner", "转角"], fill: ["Fill", "填充"], stance: ["Stance", "姿态"] };
@@ -29,12 +29,13 @@ export const code = (l) => [l.corner, l.stroke, l.fill, l.stance].join();
 export const presets = new Map(manners.map(([id]) => [id, resolveVariant({ manner: id })]));
 export const plain = presets.get("plain");
 export const mannerOf = (look) => manners.find(([id]) => code(presets.get(id)) === code(look))?.[0];
-export const lookSaid = (l, zh) => [words.corner[l.corner][zh], `${axes.stroke[zh]} ${l.stroke}`, words.fill[l.fill][zh], words.stance[l.stance][zh]].join(" · ");
 export const install = "npm install @invar-ui/icons";
 export const esc = (s) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
 /** `[en, zh]` as an element that changes with the language. */
 export const said = ([en, zh], tag = "span", more = "") => (en === zh ? `<${tag}${more}>${en}</${tag}>` : `<${tag}${more} data-zh="${zh}">${en}</${tag}>`);
+/** How a chapter opens: what it says, and one sentence for it. */
+export const opens = (title, lead) => `<header class="opens">${said(title, "h2")}${said(lead, "p")}</header>`;
 /** Choices of which one is taken: `[value, [en, zh], icon?]` each. */
 export const radios = (items, at) =>
   items.map(([value, both, icon]) => `<button type="button" role="radio" aria-checked="${value === at}" tabindex="${value === at ? 0 : -1}" data-v="${value}"${icon ? ` aria-label="${both[0]}"${both[0] === both[1] ? "" : ` data-zh-label="${both[1]}"`}>${icon}` : both[0] === both[1] ? `>${both[0]}` : ` data-zh="${both[1]}">${both[0]}`}</button>`).join("");
@@ -53,7 +54,6 @@ export function views(iconOf, set) {
     }
     return svg;
   }
-  const known = (name, size, as) => memo.has(`${name} ${size} ${code(as)}`);
   /** What is drawn, as numbers: { strokeWidth, paths: [{ d, solid, evenOdd, opacity }] }. */
   const data = (name, size, as = plain) => renderIconData(iconOf(name), { ...as, size });
   /** A look on the way to another: `stroke` anywhere from 1 to 2 and `lean` from 0 to 1. */
@@ -73,5 +73,5 @@ export function views(iconOf, set) {
   // (worked out when asked for: the page has the set a while after it has this)
   let groups;
   const members = () => (groups ??= set.groups.map((_, g) => set.icons.filter(([, own]) => own === g).map(([name]) => name)));
-  return { draw, known, data, between, line, inked, members, set, iconOf };
+  return { draw, data, between, line, inked, members, set };
 }

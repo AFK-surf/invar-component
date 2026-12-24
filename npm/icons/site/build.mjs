@@ -50,7 +50,7 @@ const total = icons.length;
 const acting = catalog.iconNames.filter((name) => motion(name, 16, plain));
 // (those quick to work out, for the parts that play many at once: what turns in many small steps is not)
 const quick = acting.filter((name) => !/^(status-|loader|radar|progress)/.test(name) && motion(name, 48, plain).length < 6000);
-const facts = { total, moves: acting.length, still: total - acting.length, moving: quick };
+const facts = { total, moves: acting.length, moving: quick };
 
 const face = (family, src, weight) => `@font-face{font-family:"${family}";font-weight:${weight};font-display:swap;src:url(${src})}`;
 const small = async (css) => (await transform(css, { loader: "css", minify: true, charset: "utf8" })).code.trim();
@@ -79,7 +79,7 @@ const parts = {
 };
 let page = read("index.html")
   .toString()
-  .replace(/\{(total|moves|still)\}/g, (_, fact) => facts[fact].toLocaleString("en-US"))
+  .replace(/\{(total|moves)\}/g, (_, fact) => facts[fact].toLocaleString("en-US"))
   .replace("<!--licences-->", () => `<script type="text/plain" id="licences">\nInvar Icons: ${read("../LICENSE")}\nThe typefaces of this page:\n${licences}</script>`);
 for (const [name, text] of Object.entries(parts)) page = page.replace(`/*${name}*/`, () => text);
 const byName = new Map(icons.map((icon, i) => [icon.name, { ...icon, group: catalog.iconGroupOf[i], words: catalog.iconWords[i] }]));
@@ -89,8 +89,8 @@ const start = {
   ...Object.fromEntries(Object.entries(sections).map(([id, part]) => [id, part.html(see, facts)])),
   lang: segmentedHtml([["en", ["EN", "EN"]], ["zh", ["中文", "中文"]]], "en", { id: "lang", label: ["Language", "语言"] }),
   dock:
-    select("manner", ["Manner", "风格"], [...manners.map(([id, ...both]) => [id, both]), ["", ["Custom", "混搭"]]], "plain") +
-    `<div class="d-four" id="d-four">${["corner", "stroke", "fill", "stance"].map((id) => select(id, axes[id], valuesOf(id).map((v) => [v, words[id][v]]), plain[id])).join("")}</div>`,
+    select("manner", ["Style", "风格"], [...manners.map(([id, ...both]) => [id, both]), ["", ["Custom", "混搭"]]], "plain"),
+  four: `<div class="d-four" id="d-four">${["corner", "stroke", "fill", "stance"].map((id) => select(id, axes[id], valuesOf(id).map((v) => [v, words[id][v]]), plain[id])).join("")}</div>`,
 };
 for (const [id, html] of Object.entries(start)) {
   if (!page.includes(`<!--${id}-->`)) throw new Error(`index.html has no place for ${id}`);
