@@ -139,6 +139,8 @@ def snapshot_of(root, repo, name, head, workflow, ask):
         if (run["event"], run["status"], run["conclusion"], run["path"]) != ("pull_request", "completed", "success", workflow):
             continue
         attempts = run["run_attempt"]
+        if type(attempts) is not int or attempts < 1:
+            continue
         if attempts != 1 and not all(kept_one(repo, origin["id"], attempt, ask) for attempt in range(1, attempts + 1)):
             continue
         with tempfile.TemporaryDirectory(dir=root) as into:
