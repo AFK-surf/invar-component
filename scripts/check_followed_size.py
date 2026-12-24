@@ -15,12 +15,12 @@ A reading of one moment, meant so, is said so: `signals::untracked(fn() { v.laid
 `[SIZE_LAID_AGAIN]`: `laid_window_now()` or `laid_place_now()` written straight in what `.on_layout(...)` is told by. Each
 lays the tree out as it is now, so once another's `on_layout` has set what the layout reads, each that asks lays the whole
 tree out again: a page of a hundred, a hundred layouts. `untracked` is no way round it. Say instead what the layout just
-done placed: what `on_layout` is told, `placed_window_now()`, or `laid_size()`, which there reads the size just placed.
+done placed: `placed_window_now()`, or `laid_size()`, which there reads the size just placed.
 
-`[SIZE_AS_DRAWN]`: a width or a height `.on_layout(...)` tells, taken without the place it comes with. It is how big the
-thing is drawn: 96 of the 120 it is laid out in on a card drawn at 80 %, so what is laid out by it is too short there and
-right everywhere else. Say instead `base_sized(v, fn(w, h) { ... })`, told how big it is laid out, or read `laid_size()`
-there. With the place it is where the thing stands in the window, beside another's `rect()`: as drawn, and meant so.
+`[SIZE_AS_DRAWN]`: a number `.on_layout(...)` tells, taken. All four are where and how big the thing is drawn: 96 of the
+120 it is laid out in on a card drawn at 80 %, so what is laid out by them is wrong there and right everywhere else. That
+it was laid out is what `on_layout` is for. How big: `base_sized(v, fn(w, h) { ... })` in a library, or `laid_size()`
+there. Where: `placed_window_now()`, or where a finger meets it, as drawn and meant so, `rect()`.
 
 Not seen: a reading in a closure or a function that a followed one calls (nothing in the text says who calls it).
 
@@ -96,15 +96,15 @@ def size_faults(root=ROOT):
                 line = text.count("\n", 0, at) + 1
                 faults.append(
                     f"[SIZE_LAID_AGAIN] {rel}:{line}: `{read}()` in `on_layout` lays the whole tree out again, once for each "
-                    f"that asks: what `on_layout` is told, `placed_window_now()`, or `laid_size()` for how big"
+                    f"that asks: `placed_window_now()`, or `laid_size()` for how big"
                 )
             for m in TOLD_RE.finditer(text):
                 names = [one.split(":")[0].strip() for one in m.group(1).split(",")]
-                if len(names) == 4 and all(n.startswith("_") for n in names[:2]) and not all(n.startswith("_") for n in names[2:]):
+                if not all(n.startswith("_") for n in names):
                     line = text.count("\n", 0, m.start()) + 1
                     faults.append(
-                        f"[SIZE_AS_DRAWN] {rel}:{line}: the size `on_layout` tells is as drawn, smaller in what is drawn smaller: "
-                        f"`base_sized(v, fn(w, h) {{ ... }})`, or `laid_size()` there"
+                        f"[SIZE_AS_DRAWN] {rel}:{line}: what `on_layout` tells is as drawn, smaller in what is drawn smaller: "
+                        f"`laid_size()` there or `base_sized(v, fn(w, h) {{ ... }})` for how big, `placed_window_now()` for where"
                     )
     return faults
 
