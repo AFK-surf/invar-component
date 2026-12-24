@@ -501,8 +501,9 @@ pub fn Footnote(
 ///| a chevron turned down stands as the set's own down does); `dx` and `dy` nudge it for optical centring, and `optical`
 ///| centres it automatically via `glyph_optical_offset(name, size, weight)` (both solid-ink centroids such as
 ///| `play-filled` / `delete-left-filled` and directional stroked glyphs such as `chevron-*`, `arrow-*`, `play`,
-///| `alert-triangle`, `delete-left`, `send`, `log-out`). When `filled` is given, both outline and filled shapes are
-///| prepared once at build time and swapped on the same node only when the boolean flips.
+///| `alert-triangle`, `delete-left`, `send`, `log-out`). `filled`, where given, says whether what it stands for is chosen:
+///| in lines till it is, whatever the look fills, and solid then, each drawn as it is first shown and kept; the one node
+///| takes the other only as the answer turns.
 #render_thread
 pub fn Glyph(
   parent : view::View,
@@ -533,25 +534,25 @@ pub fn Glyph(
     // (as the library `style` draws it, and centred as that has it: its margin stands, so a library turned lays nothing out)
     let made = fn(style : mobile_tokens::MobileIcons) -> () -> Array[paint::Shape] {
       let (style, lean) = if turn is Some(_) { text_upright(style) } else { (style, 0.0) }
-      let put = fn(shapes : Array[paint::Shape], name : String, style : mobile_tokens::MobileIcons) -> () -> Array[paint::Shape] {
+      let put = fn(draw : () -> Array[paint::Shape], name : String, style : mobile_tokens::MobileIcons) -> () -> Array[paint::Shape] {
         let (sx, sy) = if optical { glyph_optical_offset(name, size, weight, style~) } else { (odx, ody) }
         match turn {
           // (what leans leans once it is turned: drawn anew as it turns, and nothing else is)
-          Some(f) if lean != 0.0 => fn() { icon_morph_moved(invar_icons::invar_leant_turned(shapes, size, lean, f()), sx - odx, sy - ody) }
-          _ => {
-            let shapes = icon_morph_moved(shapes, sx - odx, sy - ody)
-            fn() { shapes }
+          Some(f) if lean != 0.0 => {
+            let shapes = icon_morph_once(draw)
+            fn() { icon_morph_moved(invar_icons::invar_leant_turned(shapes(), size, lean, f()), sx - odx, sy - ody) }
           }
+          _ => icon_morph_once(fn() { icon_morph_moved(draw(), sx - odx, sy - ody) })
         }
       }
       match filled {
         Some(is_filled) => {
-          let (outline_shapes, filled_shapes) = glyph_pair_shapes(name, size, weight, style~)
-          let open = put(outline_shapes, text_open_name(name, size, weight), text_unfilled(style))
-          let solid = put(filled_shapes, name, text_filled_as(style, mobile_tokens::IconFill::Filled))
+          let base = text_open_name(name, size, weight)
+          let open = put(fn() { text_pair_open(style, base, size, weight) }, base, text_unfilled(style))
+          let solid = put(fn() { text_pair_solid(style, base, size, weight) }, name, text_filled_as(style, mobile_tokens::IconFill::Filled))
           fn() { if is_filled() { solid() } else { open() } }
         }
-        None => put(glyph_shapes_in(style, name, size, weight), name, style)
+        None => put(fn() { glyph_shapes_in(style, name, size, weight) }, name, style)
       }
     }
     let drawn : view::Live[Array[paint::Shape]] = if mobile_tokens::icons_said(g) {
@@ -561,7 +562,7 @@ pub fn Glyph(
     } else {
       view::Live::Is(glyph_shapes(name, size, weight))
     }
-    glyph_in_ink(g, drawn, match ink_by { Some(f) => f; None => fn() { ink_on(g, ink) } })
+    text_in_ink(g, drawn, match ink_by { Some(f) => f; None => fn() { ink_on(g, ink) } })
     match turn {
       Some(f) => { let _ = g.turn(view::Live::By(f)) }
       None => ()
@@ -625,19 +626,33 @@ fn glyph_pale(sh : paint::Shape) -> Bool {
   sh.fill != 0L && (sh.fill & 0xFFL) < 0xFFL
 }
 
-///| What the glyph `g` draws, in its ink (followed). A node's tint is one colour for all it holds and knows no paler one:
-///| where the look has two tones, each shape carries the ink itself, as pale as it is.
+///| `g` draws the glyph `shapes` (followed), as the look says its library where `g` stands, in `ink` (followed). What draws
+///| a glyph's shapes itself (`glyph_shapes_here`, `eye_toggle_shapes`) draws them with this, never with a tint of its own: a
+///| node's tint is one colour for all it holds and knows no paler one, and where the look has two tones each shape carries
+///| the ink itself, as pale as it is. Outlines are worked out again as they change, never as the ink alone does.
 #render_thread
-fn glyph_in_ink(g : view::View, shapes : view::Live[Array[paint::Shape]], ink : () -> Int64) -> Unit {
-  let _ = match shapes {
-    By(f) => {
-      let toned = fn() { text_invar_variant(mobile_tokens::icon_style(g)).fill == mobile_tokens::IconFill::Toned }
-      g
-      .shapes(view::Live::By(fn() { if toned() { text_inked(f(), ink()) } else { f() } }))
-      .tint(view::Live::By(fn() { if toned() { 0L } else { ink() } }))
-    }
-    _ => g.shapes(shapes).tint(view::Live::By(ink))
+pub fn glyph_in_ink(g : view::View, shapes : () -> Array[paint::Shape], ink : () -> Int64) -> Unit {
+  text_in_ink(g, view::Live::By(shapes), ink)
+}
+
+///| `glyph_in_ink` for shapes that may stand once and for all: those follow nothing.
+#render_thread
+fn text_in_ink(g : view::View, shapes : view::Live[Array[paint::Shape]], ink : () -> Int64) -> Unit {
+  if !mobile_tokens::icons_said(g) {
+    let _ = g.shapes(shapes).tint(view::Live::By(ink))
+    return
   }
+  let toned = fn() { text_invar_variant(mobile_tokens::icon_style(g)).fill == mobile_tokens::IconFill::Toned }
+  // (what keeps them beside an ink that changes is made as the first look in two tones is: a tint needs none)
+  let kept : signals::Ref[Option[() -> Array[paint::Shape]]] = signals::ref_new(None)
+  let lines = fn() {
+    let f = match kept.v { Some(f) => f; None => g.memo(fn() { shapes.eval() }) }
+    kept.v = Some(f)
+    f()
+  }
+  let _ = g
+  .shapes(view::Live::By(fn() { if toned() { text_inked(lines(), ink()) } else { shapes.eval() } }))
+  .tint(view::Live::By(fn() { if toned() { 0L } else { ink() } }))
 }
 
 ///| `shapes`, each in `ink` and as pale as it is.
@@ -652,7 +667,7 @@ fn text_inked(shapes : Array[paint::Shape], ink : Int64) -> Array[paint::Shape] 
 
 ///| What stands in the ring of the Invar icon `name` where `v` stands (tracked), the ring `d` across: `check-circle`'s
 ///| tick, `x-circle`'s cross, `info`'s `i`, laid on a disc a component draws itself, its line the `Semibold` pen, as every
-///| mark on a solid ground: in lines, whatever the look fills. In black (tinted when drawn).
+///| mark on a solid ground: in lines, whatever the look fills. In black (inked by `glyph_in_ink`).
 fn glyph_in_ring(v : view::View, name : String, d : Double) -> Array[paint::Shape] {
   // (a ring is `14` of an icon's `16`; the pen is that of a small icon, grown with the disc as its ring would be)
   let size = d * 16.0 / 14.0
@@ -748,13 +763,12 @@ pub fn glyph_pair_shapes(
   style~ : mobile_tokens::MobileIcons = mobile_tokens::MobileIcons::invar(),
 ) -> (Array[paint::Shape], Array[paint::Shape]) {
   let base = text_open_name(name, size, weight)
-  let style = text_unfilled(style)
-  let outline = glyph_shapes_in(style, base, size, weight)
-  let filled = match text_style_shapes(style, base + "-filled", size, weight) {
-    Some(s) => s
-    None => text_pair_filled(style, base, outline, size, weight)
-  }
-  (outline, filled)
+  (text_pair_open(style, base, size, weight), text_pair_solid(style, base, size, weight))
+}
+
+///| `base`, a glyph's name in lines, as the library `style` draws it where it is not chosen.
+fn text_pair_open(style : mobile_tokens::MobileIcons, base : String, size : Double, weight : icons::IconWeight) -> Array[paint::Shape] {
+  glyph_shapes_in(text_unfilled(style), base, size, weight)
 }
 
 ///| What `name` is called in lines: `star` for `star-filled`, where there is such a glyph; any other name is that already.
@@ -767,25 +781,25 @@ fn text_open_name(name : String, size : Double, weight : icons::IconWeight) -> S
   }
 }
 
-///| `base`'s filled counterpart where its library names none: Invar draws any icon solid; what that leaves as it was
-///| takes a heavier line. A name Invar does not draw either is its `outline`.
-fn text_pair_filled(
-  style : mobile_tokens::MobileIcons,
-  base : String,
-  outline : Array[paint::Shape],
-  size : Double,
-  weight : icons::IconWeight,
-) -> Array[paint::Shape] {
-  let variant = text_invar_variant(style)
-  guard text_invar_shapes(base, size, weight, { ..variant, fill: mobile_tokens::IconFill::Outlined }) is Some(open) else { return outline }
-  guard text_invar_shapes(base, size, weight, { ..variant, fill: mobile_tokens::IconFill::Filled }) is Some(solid) else { return outline }
-  if solid != open {
-    return solid
+///| `base` where it is chosen: its library's own solid twin. Where that names none, Invar draws any icon solid, and what that
+///| leaves as it was takes a heavier line. A name Invar does not draw either stays as it is in lines.
+fn text_pair_solid(style : mobile_tokens::MobileIcons, base : String, size : Double, weight : icons::IconWeight) -> Array[paint::Shape] {
+  let style = text_unfilled(style)
+  if text_style_shapes(style, base + "-filled", size, weight) is Some(twin) {
+    return twin
   }
-  glyph_shapes_in(style, base, size, icons::IconWeight::Semibold)
+  let variant = text_invar_variant(style)
+  match (
+    text_invar_shapes(base, size, weight, { ..variant, fill: mobile_tokens::IconFill::Outlined }),
+    text_invar_shapes(base, size, weight, { ..variant, fill: mobile_tokens::IconFill::Filled }),
+  ) {
+    (Some(open), Some(solid)) if solid != open => solid
+    (Some(_), Some(_)) => glyph_shapes_in(style, base, size, icons::IconWeight::Semibold)
+    _ => glyph_shapes_in(style, base, size, weight)
+  }
 }
 
-///| A glyph's shapes in black (tinted when drawn): Invar's own icon. A name the set lacks is looked for in the pack
+///| A glyph's shapes in black (inked by `glyph_in_ink`): Invar's own icon. A name the set lacks is looked for in the pack
 ///| (`glyph_pack`), then among the framework's.
 pub fn glyph_shapes(name : String, size : Double, weight : icons::IconWeight) -> Array[paint::Shape] {
   for style in [mobile_tokens::MobileIcons::invar(), mobile_tokens::MobileIcons::Pack] {
@@ -824,13 +838,14 @@ pub fn shapes_clear(shapes : Array[paint::Shape], size : Double) -> (Double, Dou
   (if lo > 0.0 { lo } else { 0.0 }, if size - hi > 0.0 { size - hi } else { 0.0 })
 }
 
-///| The clear room before and after the ink of the glyph `name` drawn `size` square at `weight` (`shapes_clear`).
-pub fn glyph_clear(name : String, size : Double, weight : icons::IconWeight) -> (Double, Double) {
-  text_glyph_clear_in(mobile_tokens::MobileIcons::invar(), name, size, weight)
-}
-
-///| The same room in the library that draws the glyph, with the same fallback for a missing name.
-fn text_glyph_clear_in(style : mobile_tokens::MobileIcons, name : String, size : Double, weight : icons::IconWeight) -> (Double, Double) {
+///| The clear room before and after the ink of the glyph `name` drawn `size` square at `weight` by the library `style`
+///| (`shapes_clear` of `glyph_shapes_in`): the look's own, `mobile_tokens::icon_style`, for a glyph that is drawn in it.
+pub fn glyph_clear(
+  name : String,
+  size : Double,
+  weight : icons::IconWeight,
+  style~ : mobile_tokens::MobileIcons = mobile_tokens::MobileIcons::invar(),
+) -> (Double, Double) {
   shapes_clear(glyph_shapes_in(style, name, size, weight), size)
 }
 

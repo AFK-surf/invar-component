@@ -119,10 +119,16 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
 - A capsule of a glyph and words balances optical center of gravity (`mobile_tokens::capsule_sides` with `glyph_clear`
   and `lead_glyph`/`trail_glyph`, targeting `capsule_glyph_ink(pad)` = `0.75 * pad` with a `pad / 3` floor);
   `mobile_audit` measures the ink of every capsule a screen draws and rejects geometric equality (`optical weight`).
+  A component says that end once, with `glyph_end` (`a_glyph_end.pion`): its `side()` is the room laid
+  out, measured in the look's own library, and `holds(glyph)` keeps the ink there as the look turns to another, nothing
+  laid out.
 - Glyphs are Invar's own (`packages/invar_icons`, `docs/invar-icons-spec.md`) unless a look says another library
   (`MobileIcons`). One the set lacks is drawn into the set by its rules, never by hand in a component: a state, a
   priority, a tick and a cross are the set's too (`Glyph`, `glyph_shapes_in`). `share` on a phone is `share-up`, the box
   with an arrow up out of it.
+- What draws a glyph's shapes itself takes them from `glyph_shapes_here`, draws them with `glyph_in_ink` and measures them
+  with `glyph_clear(style=)`, so the look's library, corners, stroke and paler body are kept: a tint of its own would fill
+  the body in.
 - An icon in a component is still: its other state (`IconTurn`, `eye_toggle_glyph`, `send_stop_glyph`) is there at once,
   unless an app says icons move (`mobile_tokens::provide_icon_motion`); no component says it for itself. A glyph that
   turns goes on `icon_way_on`. Only what runs while work does goes on (a spinner).

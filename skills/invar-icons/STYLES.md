@@ -113,8 +113,9 @@ A mass follows the pen: beside a hairline it is a little slimmer, and no part ge
 
 **Body.**
 - A solid is built and not inverted: plates with air between them ([SKILL.md](SKILL.md), Outline and solid).
-- A glyph that is told whether it is chosen (`Glyph(filled=)`, and with it a phone's tab bar; there a heart and a bookmark too) is
-  not filled before it is, whatever the style says, and solid then. In `Toned` the one at rest has its paler body under its lines.
+- A glyph that is told whether it is chosen (`Glyph(filled=)`, and with it a phone's tab bar; there a heart, a bookmark and the
+  empty stars of a rating too) is not filled before it is, whatever the style says, and solid then. In `Toned` the one at rest has
+  its paler body under its lines.
 - The desktop's tabs, sidebar and segmented control draw both states as the style says. In `Filled` they are solid at rest too, and
   so is a star or a heart that is given (`AnimatedGlyph(active=)`): there the ink says which is chosen.
 - In two tones the outline stands over *its own solid* in the paler ink. A white that the lines close in is body as a whole or
