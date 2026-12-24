@@ -1,10 +1,8 @@
 """Files and folders with a mark, and what is moved into them and out of them."""
-from math import sqrt
-
 from icon_bodies import (
-    BESIDE, CORNER, DIRECTORY, FILE, LEAF, RAISED, arrow, bang, before, carved, crest, cross, dot, little_heart, loupe, low_bang, note, open_frame,
-    percent, phone_line, play_mark, seat, small_link, tick)
-from icon_cut import HALO, PEN, SLASH, apart, box, cut, disc, ease, grow, join, pen, plates, poly, rail, round_, shell
+    BESIDE, CORNER, DIRECTORY, FILE, LEAF, RAISED, arrow, bang, before, carved, crest, cross, dot, eye_line, little_heart, loupe, low_bang, note,
+    open_frame, percent, phone_line, play_mark, seat, small_link, tick)
+from icon_cut import HALO, PEN, SLASH, apart, box, cut, disc, ease, grow, join, pen, plates, poly, rail, round_, shell, solid
 from icon_geom import arrowhead, circle_arc, fillet_chain, polar, round_arrow
 from icon_parts import CORNER_MARKS, bead, bend, curve, dome, engraved
 from icon_shards.shard_o_dates_talk import letter
@@ -20,11 +18,9 @@ def upright_key(x, y, part=1):
 
 
 def small_eye(x, y, part=1):
-    """`eye` at half its size, 7 across: two equal circles that meet in a lens, solid as the small padlock is, with a hole for the pupil. With a
-    white round the pupil as in the large one there were three greys at 12 px."""
-    half, r, tip = 3.5, 4, .75
-    drop = sqrt((r-tip)**2-(half-tip)**2)
-    return plates(part, cut(round_((x, y+drop, r), (x+half-tip, y, tip), (x, y-drop, r), (x-half+tip, y, tip)), disc(x, y, 1)))
+    """`eye` at half its size, 7 across, solid as the small padlock is, with a hole for the pupil. With a white round the pupil as in the large
+    one there were three greys at 12 px."""
+    return plates(part, cut(solid(eye_line(x, y, 3.5)), disc(x, y, 1)))
 
 
 def rosette(x, y, part=1):

@@ -2,10 +2,11 @@
 from functools import partial
 from math import asin, degrees, sqrt
 
-from icon_bodies import Body, CLOUD_BODY, FRAME, LAPTOP, LEAF, PHONE, RAISED, before, carved, dot, open_frame, person, phone_line, shield_line, sparkle
+from icon_bodies import (
+    Body, CLOUD_BODY, FRAME, LAPTOP, LEAF, PHONE, RAISED, before, carved, dot, open_eye, open_frame, person, phone_line, shield_line, sparkle)
 from icon_cut import (
     AIR, HALO, apart, bar, box, common, cut, disc, ease, fold, grow, mirror, oval, pen, plates, poly, rails, ribbon, shell, shift, solid, trim, turn)
-from icon_geom import arrowhead, belt, circle_arc, clockwise_shell, fillet_chain, gear_from_circles, line, polar, stadium
+from icon_geom import arrowhead, circle_arc, clockwise_shell, fillet_chain, gear_from_circles, line, polar, stadium
 from icon_parts import CORNER_MARKS, bead, bend, cloud, curve, spark, steady, yielding
 from icon_shards.shard_o_dates_talk import letter
 from icon_shards.shard_q_struck_marked import WINDOW, near_hill
@@ -27,18 +28,12 @@ def elbows(x=6.5, y=9.5, half=2.75, reach=4.75):
     return [bend([(x-half*s, y-reach*s), (x-half*s, y+half*s), (x+reach*s, y+half*s)], [0, 1.5, 0]) for s in (1, -1)]
 
 
-def lens(x, y, half=6.5, r=7.5, tip=.75):
-    """The lens of `eye` about x, y, a unit less wide."""
-    drop = sqrt((r-tip)**2-(half-tip)**2)
-    return belt((x, y+drop, r), (x+half-tip, y, tip), (x, y-drop, r), (x-half+tip, y, tip))
-
-
 def helped(add):
     """The sparkle stands beside a thing that is whole. A pointer, an eye and two brackets are known by their ends, and those are what it
     would have taken off them."""
-    def beside(name, *body, star=STAR, solid=None):
+    def beside(name, *body, star=STAR, solid=None, **more):
         gem = plates(1, sparkle(*star))
-        add(name, 'square', *body, *gem, pivots=[(8, 8), star], **({'solid': (*solid, *gem)} if solid else {}))
+        add(name, 'square', *body, *gem, pivots=[(8, 8), star], **({'solid': (*solid, *gem)} if solid else {}), **more)
 
     beside('text-sparkle', *[pen((1.75, y), (x, y)) for x, y in ((7.25, 3.75), (14.25, 8.75), (9.25, 13.75))])
     # A word that dies away: each bar is shorter than the one before it, and so the sparkle has its place.
@@ -46,7 +41,8 @@ def helped(add):
     # The pointer of `mouse-pointer`, by four fifths.
     beside('cursor-sparkle', ('B', 0, 4, [(1+.8*x, 4.25+.8*y) for x, y in ((0, 0), (13.25, 5), (7.25, 7.25), (5, 13.25))]))
     beside('crop-sparkle', *elbows())
-    beside('eye-sparkle', ('V', 0, 0, lens(7.5, 10.5)), *dot(7.5, 10.5, 1.5, 0))
+    lines, full, white = open_eye(7, 10.75, 6)
+    beside('eye-sparkle', *lines, solid=full, turned=[white])
     # In the frame, as everything is that `scan` finds. Over a corner it took that corner's place, and three corners are no frame.
     beside('scan-sparkle', *CORNER_MARKS, star=(8, 8))
     # Over the long side, as with `pencil-sparkle`: at the end of the block it was a spark that flew off it. A frame is stretched to its box and

@@ -298,7 +298,9 @@ def drawing(name, family, *parts, pivots=(), dx=0, hidden=(), solid=(), seated=T
     # One hinge holds every part, so an object turns as one piece.
     if len(pivots) == 1:
         pivots = list(pivots)*(1+max(p for _,p,*_ in parts))
-    assert {p for _,p,*_ in solid} <= {p for _,p,*_ in parts}, name
+    # A mark that only the solid has, as what is on the face of a cup, is numbered after all that both have.
+    known = {p for _,p,*_ in parts}
+    assert all(p in known or p > max(known) for _,p,*_ in solid), name
     # A sign of lines alone is fitted to the size of its frame; an object keeps the size it is drawn at.
     assert not (seated and fitted(family) and all(k in "LSEUT" for k,*_ in parts+solid)), f"{name}: draw it in a square frame"
     assert not dark or not solid and all(k in "PGQ" for k,*_ in parts), name
@@ -378,7 +380,7 @@ def dotted_frame(parts):
 def record(name, g, tones, bed=(), off=None):
     """One drawing as it is written down. No drawing asks about another, but for `off`: what is struck through in one of the two
     is drawn alike in both, so the line can travel between them."""
-    count=1+max(p[1] for p in g['parts'])
+    count=1+max(p[1] for p in g['parts']+g['solid'])
     family=g['family']
     # Winding cuts must stay on the same even-odd shape as the shell.
     # A mark that stands beside the plates and not on one is a part like any other.

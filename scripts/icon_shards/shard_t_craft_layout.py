@@ -81,9 +81,12 @@ def paint(add):
 
 
 def writing(add):
-    beam = pen((8.75, 1.75), (8.75, 14.25), part=1), *[pen((6.75, y), (10.75, y), part=1) for y in (1.75, 14.25)]
-    add('rename', 'square', *open_frame([(1, 4), (15, 4), (15, 12), (1, 12)], 8, box(7.5, 0, 10, 16, 0)), *beam, pivots=[(8, 8), (8.75, 8)],
-        solid=(*plates(0, ease(cut(box(1, 4, 15, 12, 2), box(7, 0, 10.5, 16, 0)), .5)), *beam))
+    # The two halves of the field are the ends of a rail and the caret runs between them, so each is held by its outer wall.
+    beam = pen((8.75, 1.75), (8.75, 14.25), part=2), *[pen((6.75, y), (10.75, y), part=2) for y in (1.75, 14.25)]
+    walls = open_frame([(1, 4), (15, 4), (15, 12), (1, 12)], 8, box(7.5, 0, 10, 16, 0))
+    halves = lambda rows: [(op, i, side, run) for i, (op, _, side, run) in enumerate(sorted(rows, key=lambda row: min(row[3])))]
+    add('rename', 'square', *halves(walls), *beam, pivots=[(1.75, 8), (14.25, 8), (8.75, 8)],
+        solid=(*halves(plates(0, ease(cut(box(1, 4, 15, 12, 2), box(7, 0, 10.5, 16, 0)), .5))), *beam))
     # Words are struck out at two places. One block in a text is a chip or a word that is marked.
     # A bar gets thicker with the lines and never longer, so a row keeps one middle and all of them the same two edges. What is left of the
     # text in such a row is as thick as a line at every pen (one more than `HOLDS`): the end of a line goes out to the box under a thin pen,

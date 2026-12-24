@@ -139,11 +139,21 @@ def generate():
             f'import {{ icon }} from "../generated/data/{name}.js";\n'
             'export { icon };\n'
             f'export const {symbol}: IconComponent = /* @__PURE__ */ createIcon(icon);\n')
+        yield f"vue/{name}.ts", (
+            'import { createVueIcon, type VueIconComponent } from "../vue.js";\n'
+            f'import {{ icon }} from "../generated/data/{name}.js";\n'
+            'export { icon };\n'
+            f'export const {symbol}: VueIconComponent = /* @__PURE__ */ createVueIcon(icon);\n')
         exports[symbol] = name
     yield "generated/index.ts", (
         'export type { IconProps, IconComponent } from "../react.js";\n'
         'export type { Variant, IconOptions, IconData, IconPath, IconRenderResult } from "../svg.js";\n' +
         "".join(f'export {{ {sym} }} from "../icons/{name}.js";\n'
+                for sym, name in exports.items()))
+    yield "generated/vue-index.ts", (
+        'export { createVueIcon, type VueIconProps, type VueIconComponent } from "../vue.js";\n'
+        'export type { Variant, IconOptions, IconData, IconPath, IconRenderResult } from "../svg.js";\n' +
+        "".join(f'export {{ {sym} }} from "../vue/{name}.js";\n'
                 for sym, name in exports.items()))
     words, groups = array("words"), array("group_of")
     catalog = dict(iconNames=list(exports.values()), iconGroups=array("groups"),
@@ -167,7 +177,7 @@ def main():
             raise SystemExit(f"missing or stale: {path}")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content)
-    for folder in ("icons", "generated"):
+    for folder in ("icons", "vue", "generated"):
         for path in (OUT / folder).rglob("*.ts"):
             if path not in expected:
                 if check:

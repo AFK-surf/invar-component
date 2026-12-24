@@ -1,14 +1,14 @@
 # @invar-ui/icons
 
 2,398 [Invar icons](https://afk-surf.github.io/invar-ui/#/icons) as tree-shakable ESM with TypeScript declarations.
-The package draws each icon synchronously at the requested size. React is an optional peer.
+The package draws each icon synchronously at the requested size. React and Vue are optional peers.
 
 ```sh
 npm install @invar-ui/icons
 ```
 
 This package is ESM-only. Use TypeScript moduleResolution "Bundler" or
-"NodeNext". The parametric engine costs about 17 KB gzipped for a small
+"NodeNext". The parametric engine costs about 19 KB gzipped for a small
 selection with React external. Unused icons contribute zero bytes with
 tree shaking. In Node without a bundler, import directly from
 `@invar-ui/icons/icons/arrow-right` to skip the barrel. Alias exports that
@@ -61,7 +61,69 @@ function AppIcon({ icon: Icon, ...props }: IconProps & { icon: IconComponent }) 
 const alertIcon = <AppIcon icon={Bell} title="Notifications" />;
 ```
 
-## SVG without React
+## Vue 3.3+
+
+Vue >= 3.3 is an optional peer. A Vue 2 project using only `/svg` or
+`/web-component` may still see npm ERESOLVE. Override the peer rule or
+install with `--legacy-peer-deps` after reviewing the dependency tree.
+
+```vue
+<script setup lang="ts">
+import { Bell } from "@invar-ui/icons/vue";
+import { ArrowRight } from "@invar-ui/icons/vue/arrow-right";
+</script>
+
+<template>
+  <Bell :size="20" title="Alerts" manner="soft" />
+  <ArrowRight aria-label="Next" />
+</template>
+```
+
+Bind numeric sizes with `:size`. Attributes and events pass through to the
+SVG. The default slot follows the paths. Use `createVueIcon(icon)` from
+`@invar-ui/icons/vue` to turn an individual data import into a component.
+
+## Web Components
+
+Register only the icons you use. This works with native HTML, Svelte,
+Solid, Angular and Astro without a React or Vue runtime.
+
+```js
+import { defineInvarIcon, renderIconElement } from "@invar-ui/icons/web-component";
+import { icon as arrow } from "@invar-ui/icons/data/arrow-right";
+import { icon as bell } from "@invar-ui/icons/data/bell";
+
+defineInvarIcon([arrow]);
+defineInvarIcon({ alarm: bell });
+const next = renderIconElement(document, arrow, { title: "Next" });
+if (next) document.body.appendChild(next);
+```
+
+```html
+<invar-icon name="arrow-right" size="20" color="navy"></invar-icon>
+<invar-icon name="alarm" title="Notifications"></invar-icon>
+```
+
+Array entries use their original names. Object keys supply aliases.
+Registration merges entries for the same tag and updates connected icons.
+The first registration chooses the tag and DOM mode. Pass
+`{ tagName: "app-icon", shadow: false }` as the second argument for light DOM.
+An open shadow root is the default. Later calls that omit `shadow` keep
+the original mode, even across bundles. An explicit conflicting mode throws.
+
+Use HTML attributes or DOM properties for `name`, `size`, `corner`, `stroke`,
+`fill`, `stance`, `manner` and `color`. Solid's `name={n()}` and Angular's
+`[name]="n"` both update the icon. Assign an element's `.icon` property to
+override its name with icon data. Set it to `null` to resume name lookup.
+Unknown names render nothing. On the server registration returns
+`undefined`. The DOM helper builds SVG nodes directly and returns `null`
+when there are no paths.
+
+React, Vue, the custom element and the DOM helper fall back to size 24 for
+invalid sizes. The string renderers return an empty string for an explicitly
+invalid size. All use 24 when size is omitted.
+
+## Standalone SVG
 
 ```ts
 import { icon } from "@invar-ui/icons/data/arrow-right";
@@ -77,6 +139,31 @@ takes a design width on the 24-unit grid. The engine caches 256 geometry results
 For search, import `iconNames`, `iconWords`, `iconGroupOf`, `iconGroups` and
 `iconCovers` from `@invar-ui/icons/catalog`. For icon index i, its group name is
 `iconGroups[iconGroupOf[i]]`.
+
+## SVG sprite
+
+```ts
+import { icon as arrow } from "@invar-ui/icons/data/arrow-right";
+import { icon as bell } from "@invar-ui/icons/data/bell";
+import { renderIconSprite } from "@invar-ui/icons/svg";
+
+const sheet = renderIconSprite([arrow, bell], { prefix: "nav-", size: 20 });
+```
+
+Include the sheet once in the page markup, then reference each symbol by ID.
+The default prefix is `invar-icon-`. Duplicate IDs appear once. Set the
+color on the host SVG.
+
+```html
+<svg width="20" height="20" color="navy" aria-label="Next" role="img">
+  <use href="#nav-arrow-right" />
+</svg>
+```
+
+These renderers produce static paths. For animated SMIL SVG, export the
+animation from the [Playground](https://afk-surf.github.io/invar-ui/#/icons).
+For a hover interaction in React, use `onMouseEnter` on a client component
+and provide a matching keyboard focus handler.
 
 ## Development
 

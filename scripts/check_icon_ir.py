@@ -133,7 +133,7 @@ def gestures(gesture):
 
 
 # How many parts an act needs before it has anything to move against the rest.
-PARTS = {"Catch": 2, "Slosh": 2, "Weigh": 4, "Go": 2, "Pair": 2, "Stretch": 2, "Rotor": 2, "Globe": 4, "Snip": 2, "Knobs": 6, "Twirl": 3,
+PARTS = {"Catch": 2, "Slosh": 2, "Weigh": 4, "Go": 2, "Pair": 2, "Stretch": 2, "Rotor": 2, "Globe": 4, "Snip": 2, "Knobs": 3, "Swivel": 3, "Twirl": 3,
          "Iris": 2, "Aim": 2, "Signal": 3, "Wave": 2, "Rays": 2, "Mark": 2, "Peek": 2}
 # Acts of marks one after the other: only these ask whether part zero is a frame.
 STAGGERED = {"Twinkle", "Laid", "Write", "Rise", "Grow", "Sound", "Flow"}
@@ -165,7 +165,7 @@ def loose_hinges(gesture, masters):
         if name not in masters:
             continue
         drawing = masters[name]
-        count = 1+max(part for _,part,*_ in drawing["parts"])
+        count = 1+max(part for _,part,*_ in drawing["parts"]+drawing["solid"])
         hinges = drawing["pivots"] or [(8,8)]*count
         angle = turned(word,said)
         # What is carried without rolling has no hinge to speak of: it only goes there and back.

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { promisify } from "node:util";
+import { execFile, execFileSync } from "node:child_process";
+import { readFileSync, cpSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -14,39 +15,59 @@ function fixture(from, to = from) {
   rmSync(dest, { recursive: true, force: true });
   cpSync(resolve("node_modules", from), dest, { recursive: true });
 }
-function check(source) {
+async function check(label, source) {
   writeFileSync(join(cwd, "check.tsx"), source);
-  for (const mode of ["NodeNext", "Bundler"]) {
-    console.log("strict", mode);
-    run(
-      resolve("node_modules/.bin/tsc"),
-      "--strict",
-      "--noEmit",
-      "--target",
-      "ES2022",
-      "--moduleResolution",
-      mode,
-      "--module",
-      mode === "Bundler" ? "ESNext" : mode,
-      "--jsx",
-      "react-jsx",
-      "check.tsx",
-    );
-  }
+  await Promise.all(
+    ["NodeNext", "Bundler"].map(async (mode) => {
+      console.log(label, "strict", mode);
+      await promisify(execFile)(
+        resolve("node_modules/.bin/tsc"),
+        [
+          "--strict",
+          "--noEmit",
+          "--target",
+          "ES2022",
+          "--moduleResolution",
+          mode,
+          "--module",
+          mode === "Bundler" ? "ESNext" : mode,
+          "--jsx",
+          "react-jsx",
+          ...(label === "Vue" ? ["--jsxImportSource", "vue"] : []),
+          "check.tsx",
+        ],
+        { cwd },
+      ).catch((error) => {
+        console.error(error.stdout);
+        throw error;
+      });
+    }),
+  );
 }
 try {
+  // CI tests the exact archive used for the concurrent publication dry run.
+  const reuse = process.env.INVAR_ICONS_USE_PACK === "1";
   const [pack] = JSON.parse(
-    execFileSync("npm", ["pack", "--silent", "--json", "--pack-destination", cwd], { maxBuffer: 8000000 }),
+    reuse
+      ? readFileSync("release/pack.json", "utf8")
+      : execFileSync("npm", ["pack", "--silent", "--json", "--pack-destination", cwd], {
+          maxBuffer: 16000000,
+        }),
   );
+  if (reuse) {
+    assert.match(pack.filename, /^invar-ui-icons-[a-zA-Z0-9.+-]+\.tgz$/);
+    cpSync(join("release", pack.filename), join(cwd, pack.filename));
+  }
   console.log(pack.size, pack.unpackedSize, pack.entryCount);
   const { iconNames } = await import("../dist/generated/catalog.js");
   const files = new Set(pack.files.map((f) => f.path));
-  for (const ext of ["js", "d.ts"]) {
-    assert.equal(
-      [...files].filter((f) => f.startsWith("dist/icons/") && f.endsWith("." + ext)).length,
-      iconNames.length,
-    );
-  }
+  for (const folder of ["icons", "vue", "generated/data"])
+    for (const ext of ["js", "d.ts"]) {
+      assert.equal(
+        [...files].filter((f) => f.startsWith("dist/" + folder + "/") && f.endsWith("." + ext)).length,
+        iconNames.length,
+      );
+    }
   writeFileSync(join(cwd, "package.json"), '{"private":true,"type":"module"}');
   run("npm", "install", "--offline", "--no-audit", "--no-fund", "--ignore-scripts", "./" + pack.filename);
   cpSync("test/inputs.mjs", join(cwd, "inputs.mjs"));
@@ -58,8 +79,22 @@ try {
  const result:IconRenderResult=renderIconData(icon)
  const path:IconPath=result.paths[0]
  renderIconSvg(icon,{size:16})
+ import {renderIconSprite,type IconSpriteOptions} from '@invar-ui/icons/svg'
+ import {defineInvarIcon,renderIconElement} from '@invar-ui/icons/web-component'
+ const spriteOptions:IconSpriteOptions={prefix:"ui-"}
+ renderIconSprite([icon],spriteOptions)
+ renderIconElement(document,icon,{title:"Next"})
+ const Tag=defineInvarIcon({next:icon})
+ if(Tag) {
+   const element=new Tag()
+   element.icon=icon
+   element.name="square"
+   element.size=20
+   const size:string|null=element.size
+   element.color=undefined
+ }
  `;
-  check(pure);
+  await check("framework-free", pure);
   run(
     "node",
     "--input-type=module",
@@ -90,6 +125,7 @@ try {
  import {ArrowRight as direct,icon} from '@invar-ui/icons/icons/arrow-right'
  import {ArrowRight} from '@invar-ui/icons/react'
  import {iconNames} from '@invar-ui/icons/catalog'
+ assert.throws(()=>import.meta.resolve("vue"))
  assert.equal(direct,ArrowRight)
  for(const size of [null,true,NaN,-Infinity,Infinity,-1,0,.004,"24",{}]){
    assert.equal(render(h(direct,{size,color:{}})),render(h(direct)))
@@ -110,6 +146,15 @@ try {
   for(const match of ['<svg','role="img"','<title>A &amp; B</title>','class="mark"','margin:2px','<path'])assert.ok(svg.includes(match),svg)
  }
  `;
+  const react = `
+      import {ArrowRight, type IconProps} from '@invar-ui/icons'
+      import {Bell} from '@invar-ui/icons/react'
+      import {ArrowRight as Direct} from '@invar-ui/icons/icons/arrow-right'
+      import {createRef} from 'react'
+      const p:IconProps={corner:'r0-sharp',stroke:'1.5',fill:'toned',stance:'leaning'}
+      const view=<ArrowRight {...p} title={Direct.iconName} ref={createRef<SVGSVGElement>()}/>
+      const bell=<Bell/>
+    `;
   fixture("csstype");
   for (const major of [18, 19]) {
     const suffix = major === 18 ? "18" : "";
@@ -119,18 +164,7 @@ try {
     if (major === 18) fixture("@types/prop-types");
     fixture("scheduler");
     run("node", "--input-type=module", "-e", ssr);
-    check(
-      pure +
-        `
-      import {ArrowRight, type IconProps} from '@invar-ui/icons'
-      import {Bell} from '@invar-ui/icons/react'
-      import {ArrowRight as Direct} from '@invar-ui/icons/icons/arrow-right'
-      import {createRef} from 'react'
-      const p:IconProps={corner:'r0-sharp',stroke:'1.5',fill:'toned',stance:'leaning'}
-      const view=<ArrowRight {...p} title={Direct.iconName} ref={createRef<SVGSVGElement>()}/>
-      const bell=<Bell/>
-    `,
-    );
+    await check("React " + major, pure + react);
   }
   run(
     "node",
@@ -143,26 +177,143 @@ try {
  assert.equal(ArrowRight.render({},null).type,'svg')
  `,
   );
-  const result = await build({
-    stdin: { contents: 'export {ArrowRight,Bell,Search} from "@invar-ui/icons"', resolveDir: cwd },
-    bundle: true,
-    minify: true,
-    format: "esm",
-    external: ["react"],
-    write: false,
-    metafile: true,
-  });
-  const bytes = result.outputFiles[0].contents;
-  console.log("minified", bytes.length, "gzip", gzipSync(bytes).length);
-  const inputs = Object.values(result.metafile.outputs)[0].inputs;
-  for (const dir of ["icons", "generated/data"]) {
-    const kept = Object.entries(inputs)
-      .filter(([path, info]) => info.bytesInOutput && path.includes("/dist/" + dir + "/"))
-      .map(([path]) => path.split("/").pop())
-      .sort();
-    assert.deepEqual(kept, ["arrow-right.js", "bell.js", "search.js"]);
+  for (const path of ["react", "react-dom", "@types"])
+    rmSync(join(cwd, "node_modules", path), { recursive: true, force: true });
+  // Copy the locked Vue runtime and its transitive dependencies without React.
+  const lock = JSON.parse(readFileSync("package-lock.json", "utf8"));
+  const required = new Set(["vue", "@vue/server-renderer"]);
+  for (const name of required) {
+    fixture(name);
+    for (const dep of Object.keys(lock.packages["node_modules/" + name].dependencies ?? {}))
+      required.add(dep);
   }
-  assert.doesNotMatch(Buffer.from(bytes).toString(), /["'](anchor|rocket)["']|useContext|use client/);
+  // Mount with Vue's development renderer and the native tag checks used by runtime-dom.
+  run(
+    "node",
+    "--input-type=module",
+    "-e",
+    `
+    process.env.NODE_ENV="development"
+    const {createRenderer,h}=await import("vue")
+    const {isHTMLTag,isSVGTag,isMathMLTag}=await import("@vue/shared")
+    const icons=await import("@invar-ui/icons/vue")
+    const {iconNames}=await import("@invar-ui/icons/catalog")
+    const {default:assert}=await import("node:assert/strict")
+    const renderer=createRenderer({
+      createElement:()=>({}),insert(){},patchProp(){},remove(){},
+      createText:()=>({}),createComment:()=>({}),setText(){},setElementText(){},
+      parentNode:()=>null,nextSibling:()=>null
+    })
+    function mount(components){
+      const warnings=[]
+      const app=renderer.createApp({render:()=>h("div",components.map(c=>h(c)))})
+      app.config.isNativeTag=name=>isHTMLTag(name)||isSVGTag(name)||isMathMLTag(name)
+      app.config.warnHandler=message=>warnings.push(message)
+      app.mount({})
+      app.unmount()
+      return warnings
+    }
+    assert.match(mount([{...icons.Link,name:"link"}]).join(" "),/reserved|built-in/i)
+    const components=Object.values(icons).filter(c=>c.iconName)
+    assert.equal(components.length,iconNames.length)
+    assert.deepEqual(mount(components),[])
+    console.log("Vue dev mounts",components.length,"warnings 0, link control detected")
+  `,
+  );
+  const vue = `
+    import {h} from "vue"
+    import {ArrowRight as VueArrow,createVueIcon,type VueIconProps,type VueIconComponent} from "@invar-ui/icons/vue"
+    import {Bell as VueBell,icon as bellData} from "@invar-ui/icons/vue/bell"
+    const next:VueIconComponent=createVueIcon(icon)
+    const props:VueIconProps={stroke:"1.5",size:20,fill:"filled",title:VueArrow.iconName}
+    h(VueArrow,props)
+    h(VueBell,{title:bellData.name})
+  `;
+  run(
+    "node",
+    "--input-type=module",
+    "-e",
+    String.raw`
+    import assert from "node:assert/strict"
+    import {h} from "vue"
+    import {renderToString} from "@vue/server-renderer"
+    import {ArrowRight,Square,createVueIcon} from "@invar-ui/icons/vue"
+    import {ArrowRight as Direct,icon} from "@invar-ui/icons/vue/arrow-right"
+    assert.throws(()=>import.meta.resolve("react"))
+    assert.throws(()=>import.meta.resolve("@types/react/package.json"))
+    assert.equal(Direct,ArrowRight)
+    assert.equal(ArrowRight.iconName,"arrow-right")
+    assert.equal(Direct.displayName,icon.name)
+    const render=(props={},type=ArrowRight)=>renderToString(h(type,props))
+    const normal=await render()
+    assert.equal(await render({},createVueIcon(icon)),normal)
+    for(const size of [null,0,NaN,-1,Infinity,.004,"24",{}])assert.equal(await render({size,color:{}}),normal)
+    for(const key of ['stroke-width','stroke-linecap','stroke-linejoin','aria-hidden'])assert.ok(normal.includes(key+'="'),normal)
+    assert.doesNotMatch(normal,/strokeWidth|strokeLinecap|strokeLinejoin|fillRule/)
+    assert.match(await render({fill:'filled'},Square),/fill-rule="evenodd"/)
+    for(const attr of ['aria-label','aria-labelledby']){
+      const named=await render({[attr]:'Next'})
+      assert.match(named,/role="img"/)
+      assert.doesNotMatch(named,/aria-hidden/)
+    }
+    const svg=await renderToString(h(Direct,{title:'<script>&',size:13.333,class:'next',color:'red',role:'presentation'},{default:()=>h('desc','slot')}))
+    for(const text of ['class="next"','role="presentation"','viewBox="0 0 13.33 13.33"','stroke="red"','<title>&lt;script&gt;&amp;</title>','<desc>slot</desc>'])assert.ok(svg.includes(text),svg)
+    assert.ok(svg.indexOf('<title>')<svg.indexOf('<path')&&svg.indexOf('<path')<svg.indexOf('<desc>'))
+    assert.doesNotMatch(svg,/aria-hidden|<script>/)
+  `,
+  );
+  await check(
+    "Vue",
+    pure +
+      vue +
+      `
+    const p:VueIconProps={size:20,"aria-label":"Alerts",class:"x"}
+    const tsx=<VueBell id="b" class="c" aria-label="Alerts" tabindex={0} role="img" onClick={e=>{const event:MouseEvent=e; e.preventDefault()}}/>
+    // @ts-expect-error Invalid corners must not be widened by SVG attributes.
+    const invalid=<VueBell corner="INVALID"/>
+  `,
+  );
+  for (const name of ["react", "react-dom", "@types/react"]) fixture(name);
+  await check("React + Vue", pure + react + vue);
+  for (const [label, folder, contents] of [
+    ["react", "icons", 'export {ArrowRight,Bell,Search} from "@invar-ui/icons"'],
+    ["vue", "vue", 'export {ArrowRight,Bell,Search} from "@invar-ui/icons/vue"'],
+    [
+      "web-component",
+      null,
+      `
+      import {defineInvarIcon} from "@invar-ui/icons/web-component"
+      import {icon as a} from "@invar-ui/icons/data/arrow-right"
+      import {icon as b} from "@invar-ui/icons/data/bell"
+      import {icon as c} from "@invar-ui/icons/data/search"
+      defineInvarIcon([a,b,c])
+    `,
+    ],
+  ]) {
+    const result = await build({
+      stdin: { contents, resolveDir: cwd },
+      bundle: true,
+      minify: true,
+      format: "esm",
+      external: folder ? [label] : [],
+      write: false,
+      metafile: true,
+    });
+    const bytes = result.outputFiles[0].contents;
+    console.log(label, "minified", bytes.length, "gzip", gzipSync(bytes).length);
+    const inputs = Object.values(result.metafile.outputs)[0].inputs;
+    for (const dir of ["icons", "vue", "generated/data"]) {
+      const kept = Object.entries(inputs)
+        .filter(([path, info]) => info.bytesInOutput && path.includes("/dist/" + dir + "/"))
+        .map(([path]) => path.split("/").pop())
+        .sort();
+      assert.deepEqual(
+        kept,
+        dir === folder || dir === "generated/data" ? ["arrow-right.js", "bell.js", "search.js"] : [],
+      );
+    }
+    assert.doesNotMatch(Buffer.from(bytes).toString(), /["'](anchor|rocket)["']|useContext|use client/);
+  }
 } finally {
   rmSync(cwd, { recursive: true, force: true });
 }

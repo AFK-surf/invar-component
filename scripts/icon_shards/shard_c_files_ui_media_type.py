@@ -195,15 +195,18 @@ def draw(add):
     page[0], page[-1] = (x, y), (u, v)
     head = chain(page, [(16 - a, b) for a, b in reversed(page)])
     foot = [(a, b + 9.75) for a, b in reversed(head)]
-    book = C.shell(0, C.ease(C.solid(chain(head, line(head[-1], foot[0]), foot, line(foot[-1], head[0]), closed=True)), 2))
+    book = C.ease(C.solid(chain(head, line(head[-1], foot[0]), foot, line(foot[-1], head[0]), closed=True)), 2)
+    # The page that is turned lies on the right one before and on the left one after, along the axis of their walls, which hide it
+    # there: it comes out of the one wall and goes into the other. It is seen from the foot, so that it rises over the top as it
+    # stands up. In the plate only its edge is seen, which comes in over the rim and goes out over it.
+    turned = C.trim(C.rail(C.grow(book, -C.PEN/2)[0], True), C.box(-1, -1, 8, 17, 0))
+    book = C.shell(0, book)
     add('book-open', 'tray',
         *book,
         ('G', 1, 0, [(8, 5.25), (8, 13.25)]),
-        # The page that is turned lies on the right one before and on the left one after. It is a little narrower than the book, or its edge
-        # would be a second wall, and it is seen from the foot, so that it rises over the top as it stands up. In the plate only that edge is seen.
-        ('Q', 2, 0, fillet_chain([(8, 5.25), (12.75, 4), (12.75, 12), (8, 13.25)], [0, .5, .5, 0])),
+        *[('Q', 2, 0, run) for run in turned],
         pivots=[(8, 8), (8, 8), (8, 13.25)], hidden=(2,),
-        solid=(*book, ('G', 1, 0, [(8, 5.25), (8, 13.25)]), ('G', 2, 0, [(12.75, 2), (12.75, 14)])),
+        solid=(*book, ('G', 1, 0, [(8, 5.25), (8, 13.25)]), ('G', 2, 0, [(14.95, 2), (14.95, 14)])),
     )
     tape = C.bar((8, 0), (8, 9.75))
     add('package', 'square', *C.shell(0, PARCEL), ('G', 0, 0, [(2, 6.25), (14, 6.25)]), ('G', 0, 0, [(8, 2), (8, 9)]),

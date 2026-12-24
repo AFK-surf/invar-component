@@ -26,7 +26,7 @@ export type IconOptions = Partial<Omit<Variant, "stroke">> & {
   color?: string;
 };
 export function resolveVariant(options: IconOptions = {}): Variant {
-  const { manner, corner, stroke, fill, stance } = options;
+  const { manner, corner, stroke, fill, stance } = options ?? {};
   const base = typeof manner === "string" && Object.hasOwn(manners, manner) ? manners[manner] : plain;
   return {
     corner:
@@ -49,6 +49,8 @@ export function validSize(size: unknown): size is number {
 }
 const cache = new Map<string, IconRenderResult>();
 export function renderIconData(icon: IconData, options: IconOptions = {}): IconRenderResult {
+  if (!icon || typeof icon.rail !== "string" || !icon.rail) return empty;
+  options ??= {};
   const size = options.size === undefined ? 24 : options.size;
   if (!validSize(size)) return empty;
   const { corner, stroke, fill, stance: requested } = resolveVariant(options);
@@ -103,18 +105,35 @@ export function renderIconData(icon: IconData, options: IconOptions = {}): IconR
   cache.set(key, result);
   return result;
 }
-export function renderIconSvg(icon: IconData, options: IconOptions = {}) {
-  const { strokeWidth, paths } = renderIconData(icon, options);
-  if (!paths.length) return "";
-  const side = num(options.size ?? 24);
-  if (Number(side) <= 0) return "";
-  const color = (typeof options.color === "string" ? options.color : "currentColor")
+function escapeXml(value: string) {
+  return value
     .replaceAll("&", "&amp;")
     .replaceAll('"', "&quot;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll("'", "&apos;");
-  let out =
+}
+
+function pathMarkup(paths: readonly IconPath[], color: string, indent: string) {
+  let out = "";
+  for (const path of paths) {
+    out += indent + "<path";
+    if (path.solid)
+      out += ' fill="' + color + '" stroke="none"' + (path.evenOdd ? ' fill-rule="evenodd"' : "");
+    if (path.opacity) out += ' opacity="' + path.opacity + '"';
+    out += ' d="' + path.d + '"/>\n';
+  }
+  return out;
+}
+
+export function renderIconSvg(icon: IconData, options: IconOptions = {}) {
+  options ??= {};
+  const { strokeWidth, paths } = renderIconData(icon, options);
+  if (!paths.length) return "";
+  const side = num(options.size ?? 24);
+  if (Number(side) <= 0) return "";
+  const color = escapeXml(typeof options.color === "string" ? options.color : "currentColor");
+  const out =
     '<svg xmlns="http://www.w3.org/2000/svg" width="' +
     side +
     '" height="' +
@@ -128,12 +147,34 @@ export function renderIconSvg(icon: IconData, options: IconOptions = {}) {
     '" stroke-width="' +
     num(strokeWidth) +
     '" stroke-linecap="round" stroke-linejoin="round">\n';
-  for (const path of paths) {
-    out += "  <path";
-    if (path.solid)
-      out += ' fill="' + color + '" stroke="none"' + (path.evenOdd ? ' fill-rule="evenodd"' : "");
-    if (path.opacity) out += ' opacity="' + path.opacity + '"';
-    out += ' d="' + path.d + '"/>\n';
+  return out + pathMarkup(paths, color, "  ") + "</svg>\n";
+}
+
+export type IconSpriteOptions = Omit<IconOptions, "color"> & { prefix?: string };
+
+export function renderIconSprite(icons: readonly IconData[], options: IconSpriteOptions = {}): string {
+  if (!Array.isArray(icons)) return "";
+  options ??= {};
+  const size = options.size === undefined ? 24 : options.size;
+  if (!validSize(size)) return "";
+  const side = num(size);
+  const prefix = typeof options.prefix === "string" ? options.prefix : "invar-icon-";
+  const seen = new Set<string>();
+  let symbols = "";
+  for (const icon of icons) {
+    if (!icon || typeof icon.name !== "string" || !icon.name || typeof icon.rail !== "string" || !icon.rail)
+      continue;
+    const id = prefix + icon.name;
+    if (seen.has(id)) continue;
+    const { paths, strokeWidth } = renderIconData(icon, options);
+    if (!paths.length) continue;
+    seen.add(id);
+    symbols += `  <symbol id="${escapeXml(id)}" viewBox="0 0 ${side} ${side}" fill="none" stroke="currentColor" stroke-width="${num(strokeWidth)}" stroke-linecap="round" stroke-linejoin="round">\n`;
+    symbols += pathMarkup(paths, "currentColor", "    ") + "  </symbol>\n";
   }
-  return out + "</svg>\n";
+  return symbols
+    ? '<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="display:none" aria-hidden="true">\n' +
+        symbols +
+        "</svg>\n"
+    : "";
 }

@@ -3,6 +3,7 @@
     python3 scripts/icon_proof.py anchor kettle --out proof.png
     python3 scripts/icon_proof.py --trial draft.py --out proof.png [names]
     python3 scripts/icon_proof.py --crowded
+    python3 scripts/icon_proof.py --trial draft.py NAME --over kept.png --out over.png [--part 3.5,5,12.5,12]
     python3 scripts/icon_proof.py --render overview-light.png --blind DIR [names]
 
 The first form draws masters from their geometry, outline and solid side by side
@@ -10,7 +11,10 @@ and the outline at 16 and at 12 px. `--trial` takes a file with a `draw(add)` of
 drawing can be judged before it enters a shard, beside the masters that are named. Both print what the
 gates would say, whites too small to survive (`holes`), and how far each drawing
 sits from its optical middle. `--crowded` goes through the whole set and names the
-outlines with more small whites than 12 px can show. The last form cuts a native overview into numbered
+outlines with more small whites than 12 px can show. `--over` is for a drawing that has to keep the look of a
+picture (dark on white, outside the checkout): the two at one height over each other, grey where they agree,
+red where only the picture has ink, blue where only the drawing has. `--part` looks at one piece of it from
+near, brought to its own height: figures in a ring say nothing in the sum of the ring. The last form cuts a native overview into numbered
 sheets and keeps the key in DIR/key.json, for a reader who has not seen the names.
 
 Needs numpy, OpenCV and shapely, like the other offline audits. The ink comes from
@@ -84,7 +88,7 @@ def picture(area, size):
 def judge(name, drawing):
     """What the gates and the eye would say of one drawing."""
     out = list(quality.faults(name, drawing))
-    count = 1+max(part for _, part, *_ in drawing["parts"])
+    count = 1+max(part for _, part, *_ in drawing["parts"]+list(drawing["solid"]))
     if len(drawing["pivots"]) not in (0, count):
         out.append(f"pivots: {len(drawing['pivots'])} for {count} parts, give one for each, or a single one that holds them all")
     area = ink(drawing)
@@ -136,6 +140,41 @@ def sheet(art, columns=8):
     return page
 
 
+def overlaid(area, kept, part=None, size=1600):
+    """A picture and a drawing at one height over each other, and how much of the ink of both they share."""
+    def inked(image):
+        """The dark of an image, cut to its ink."""
+        dark = np.uint8(image < 128)
+        if not dark.any():
+            raise SystemExit("no ink to compare")
+        x, y, w, h = cv.boundingRect(dark)
+        return dark[y:y+h, x:x+w]*255
+
+    def cropped(dark, box):
+        high = len(dark)
+        x0, y0, x1, y1 = (round(v*high) for v in box)
+        piece = dark[max(y0, 0):y1, max(x0, 0):x1].copy()
+        _, marks = cv.connectedComponents(np.uint8(piece > 127))
+        cutoff = np.unique(np.concatenate((marks[0], marks[-1], marks[:, 0], marks[:, -1])))
+        piece[np.isin(marks, cutoff[cutoff > 0])] = 0  # what runs on past the piece is not of it
+        return inked(255-piece)
+    drawn = picture(area, size)
+    x, y, _, h = cv.boundingRect(np.uint8(drawn < 128))
+    new, old = inked(drawn), inked(kept)
+    if part:  # said in units of the drawing, and taken at the same place of both
+        box = [(v*size/16-start)/h for v, start in zip(part, (x, y, x, y))]
+        new, old = cropped(new, box), cropped(old, box)
+    high = 700
+    new, old = (cv.resize(im, (max(1, round(im.shape[1]*high/len(im))), high), interpolation=cv.INTER_AREA) > 127 for im in (new, old))
+    wide = max(new.shape[1], old.shape[1])
+    new, old = (np.pad(im, ((0, 0), ((wide-im.shape[1])//2, (wide-im.shape[1]+1)//2))) for im in (new, old))
+    page = np.full((high, wide, 3), 255, np.uint8)
+    page[new & old], page[old & ~new], page[new & ~old] = (70, 70, 70), (40, 40, 230), (230, 140, 40)
+    both = [cv.cvtColor(np.uint8(~im)*255, cv.COLOR_GRAY2BGR) for im in (old, new)]
+    gap = np.full((high, 40, 3), 255, np.uint8)
+    return np.pad(np.hstack([both[0], gap, both[1], gap, page]), ((20, 20), (20, 20), (0, 0)), constant_values=255), (new & old).sum()/(new | old).sum()
+
+
 def blind(render, folder, names, columns=10, rows=6, seed=1):
     """Numbered sheets of a native overview, shuffled, with the names kept apart."""
     order = list(gen.masters())
@@ -163,6 +202,8 @@ if __name__ == "__main__":
     parser.add_argument("names", nargs="*")
     parser.add_argument("--trial", type=Path, help="a file with a draw(add) of its own")
     parser.add_argument("--out", type=Path, help="where the proof sheet goes, outside the checkout")
+    parser.add_argument("--over", type=Path, help="a picture whose look one drawing has to keep")
+    parser.add_argument("--part", help="with --over, the piece to compare: left,top,right,bottom in units of 16")
     parser.add_argument("--render", type=Path, help="a native overview picture")
     parser.add_argument("--blind", type=Path, help="folder for numbered sheets cut from --render")
     parser.add_argument("--crowded", action="store_true", help="name the outlines of the set that close up at 12 px")
@@ -178,10 +219,22 @@ if __name__ == "__main__":
         blind(args.render, args.blind, args.names)
         raise SystemExit
     masters = gen.masters() if args.names or not args.trial else {}
-    chosen = {n: masters[n] for n in (args.names or masters)} | (trial(args.trial) if args.trial else {})
+    drafts = trial(args.trial) if args.trial else {}
+    if args.over:  # a name may be a draft's
+        masters, args.names = masters | drafts, args.names or list(drafts)
+        drafts = {}
+    chosen = {n: masters[n] for n in (args.names or masters)} | drafts
     for name, drawing in chosen.items():
         for line in judge(name, drawing):
             print(f"{name}: {line}")
+    if args.over:
+        kept = cv.imread(str(args.over), cv.IMREAD_GRAYSCALE)
+        if kept is None or len(chosen) != 1 or not args.out:
+            parser.error("--over takes a picture, one name and --out")
+        page, share = overlaid(ink(next(iter(chosen.values()))), kept, args.part and [float(v) for v in args.part.split(",")])
+        cv.imwrite(str(args.out), page)
+        print(f"{share:.0%} of the ink of both is the same, {args.out}")
+        raise SystemExit
     if args.out:
         cv.imwrite(str(args.out), sheet(chosen))
         print(f"{len(chosen)} drawings in {args.out}")

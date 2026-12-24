@@ -47,6 +47,23 @@ Three rules stand above all others.
 A picture someone sends is about its *idea*. Enlarge it, name its parts and what each is for, and draw those anew from the kit. Then lay both side by side
 and compare part by part: what is missing, what is another size, what sits elsewhere.
 
+### Keeping the look of an icon an app has now
+
+"Keep the one we have" is another task than a new icon. What is wanted is its proportions, not a better idea, and your eye is no measure of them: a 5
+a little too narrow looks right alone, and three rounds went by before the two were laid over each other.
+
+1. **Lay them over each other from the first draft on.** `icon_proof.py` with your draft as `--trial` and the kept picture as `--over` shows both and their
+   overlay. Look at the telling piece alone with `--part` (the figures and not their ring). Nothing goes to anyone before the red and the blue are thin
+   rims. The share it prints is for comparing two drafts, not a mark to reach: a heavier pen alone costs some of it.
+2. **Mend from the large to the small**: height and width of the whole, where the masses lie, the whites, then how each line ends.
+3. **Bends stay bends.** A straight line from a bowl to its end is what gives a copy away. A long bow is two or three circles, each inside the next, whose
+   centres lie as far apart as their radii differ: then no flat piece is left between them.
+4. **The helpers of the set are drawn for other sizes.** `numeral` is made for letters. In a ring, at half of that, take figures of their own
+   (`fifteen`). Where a rule of the set and the look to be kept exclude each other, name the exception in the check with its reason, and say so.
+5. **Say what stays different** and why: the pen, the least gap.
+6. **It is a drawing of its own**, circles and lines of the kit that were set until they fit. Never take over a path or its coordinates. If it comes close to
+   an outline of another set, tell the one who decides, before the merge.
+
 When someone corrects one icon, find the ones that are like it and correct those too, in the same change.
 
 ## 1 Before drawing: the one part that names it
@@ -67,7 +84,7 @@ by the sausage longer than its bun, a brush by its bristles. Draw that part larg
 
 | What | Units of 16 |
 |---|---|
-| Pen (`PEN`) | 1.5, round ends. Every line of ink, on an object as well as round it. There is no finer line |
+| Pen (`PEN`) | 1.5, round ends. Every line of ink, on an object as well as round it. There is no finer line; only figures inside a ring are plates with a stem of 1.25 (`FIGURES`) |
 | Gap between plates, and a line cut out of a plate (`AIR`) | 1. Never under .75 between two things that do not touch |
 | Cell or gap inside a frame | 1.5 where there is room. No room: fewer cells |
 | Radii | multiples of .25; a frame's corner is a quarter of its side |

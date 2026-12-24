@@ -3,8 +3,8 @@ keys of a game pad, and a signal on the air; how full a battery is, what feeds o
 from math import sqrt
 
 from .shard_c_files_ui_media_type import HEADSET
-from icon_bodies import CORNER, charged, cross, dot, open_frame, play_mark, seat, sparkle
-from icon_cut import (AIR, PEN, SLASH, bar, box, common, cut, disc, ease, grow, join, pen, plates, poly, rails, ring, round_, shell,
+from icon_bodies import CORNER, charged, cross, dot, open_eye, open_frame, play_mark, seat, sparkle
+from icon_cut import (AIR, PEN, SLASH, bar, box, common, cut, disc, ease, grow, join, pen, plates, poly, rails, ring, shell,
                       trim, turn)
 from icon_geom import circle_arc, line, polar
 from icon_parts import CORNER_MARKS, bead, behind, bend, curve, dome, marked, steady, wall, yielding
@@ -133,11 +133,9 @@ def signals(add):
             curve(1, line((x-bow, y+1), (x-bow, y-1)), circle_arc(x, y-1, bow, 180, 360), line((x+bow, y-1), (x+bow, y+1)))]
     add('wifi-lock', 'square', *[('U', 0, 0, circle_arc(8, 12, r, 232.5, 307.5)) for r in (10.25, 7.25)], *lock, pivots=[(8, 8), (x, y)])
 
-    # The eye of the set in the corners of `face-id`, a little wider open, so that its pupil is black at 12 px too. A round iris alone is
-    # the mark of a camera that finds its focus.
-    tip = sqrt(5.25**2-2**2)
-    eye = round_((8, 10, 6), (8+tip, 8, .75), (8, 6, 6), (8-tip, 8, .75))
-    add('iris-scan', 'square', *CORNER_MARKS, *shell(0, eye), *dot(8, 8, 1.5), pivots=[(8, 8)]*2)
+    # The eye of the set in the corners of `face-id`. A round iris alone is the mark of a camera that finds its focus.
+    lines, full, white = open_eye(half=5.5, pupil=1)
+    add('iris-scan', 'square', *CORNER_MARKS, *lines, pivots=[(8, 8)]*2, solid=(*CORNER_MARKS, *full), turned=[white])
 
     # `smartwatch`, a little larger and about the middle of the strike: it passes between case and strap at both ends, so that both straps stay
     # whole and either half is the other one turned. The case is two open lines. The lower one ends on its strap, which is cut along the

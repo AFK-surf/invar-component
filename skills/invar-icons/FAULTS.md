@@ -62,3 +62,6 @@ always a rule and not the drawing. A new kind of fault takes a row here in the c
 | A square is an octagon, a wheel a nut | the cut took too much of its side; a round was taken for a corner | a fifth of a side at most; `icon_corners.py`, or `soft` |
 | A leaning icon leans backwards on a page that reads from the right | it was leant first and mirrored after | `text_mirrored(lean=)`: the mirror leans as the letters do |
 | A solid looks like another thing in one style only (a magnifier is a bat) | the solid drawing filled a white that names it | the solid drawing: it keeps its glass |
+| "It does not follow the one we had" | judged side by side by eye; straight lines where it had bends; helpers made for another size | `icon_proof.py --over`, and "Keeping the look" in [SKILL.md](SKILL.md) |
+| Folds of a brain are crumbs, or eyes and a mouth | short lines of their own laid into the clefts | the drawing: a fold is the round of its lobe that runs on past the next one |
+| Figures in a ring are two blots | the pen of a letter at half its height | `fifteen`: plates with a stem of 1.25, named in `FIGURES` |
