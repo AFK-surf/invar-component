@@ -1,4 +1,4 @@
-# invar-component
+# invar-ui
 
 Desktop and mobile components for [Invar](https://github.com/AFK-surf/invar), written in pure Pion.
 
@@ -67,8 +67,8 @@ Raising a pin: [docs/upgrade.md](docs/upgrade.md) says what to change, the old w
 
 ```toml
 [dependencies]
-desktop_tokens = { git = "https://github.com/AFK-surf/invar-component.git", rev = "<sha>", subdir = "packages/desktop_tokens" }
-desktop_ui = { git = "https://github.com/AFK-surf/invar-component.git", rev = "<sha>", subdir = "packages/desktop_ui" }
+desktop_tokens = { git = "https://github.com/AFK-surf/invar-ui.git", rev = "<sha>", subdir = "packages/desktop_tokens" }
+desktop_ui = { git = "https://github.com/AFK-surf/invar-ui.git", rev = "<sha>", subdir = "packages/desktop_ui" }
 ```
 
 ```pion
@@ -81,8 +81,8 @@ desktop_tokens::provide_suite(root, fn() { preset.get() })
 
 ```toml
 [dependencies]
-mobile_tokens = { git = "https://github.com/AFK-surf/invar-component.git", rev = "<sha>", subdir = "packages/mobile_tokens" }
-mobile_ui = { git = "https://github.com/AFK-surf/invar-component.git", rev = "<sha>", subdir = "packages/mobile_ui" }
+mobile_tokens = { git = "https://github.com/AFK-surf/invar-ui.git", rev = "<sha>", subdir = "packages/mobile_tokens" }
+mobile_ui = { git = "https://github.com/AFK-surf/invar-ui.git", rev = "<sha>", subdir = "packages/mobile_ui" }
 ```
 
 ```pion

@@ -5,13 +5,13 @@
 # scripts/gates.sh), the web storage / deploy tests, the WebGPU build, a release published by deploy.py, and real Chrome
 # on WebGPU against it (webgpu_smoke.mjs, r17_verify.mjs). Leaves the site to publish in <out_dir>/site and every log in
 # <out_dir>. DEPS=1 also runs the workspace mobile packages' own tests. Node and Chrome for Testing are fetched into
-# ~/.cache/invar-component-tools when they are not on the machine (CHROME / a node on PATH win).
+# ~/.cache/invar-ui-tools when they are not on the machine (CHROME / a node on PATH win).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 D=packages/playground
 out=$(mkdir -p "${1:-target/verify}" && cd "${1:-target/verify}" && pwd)
 INVAR_REV=353ee32c10a4962c29d1ea2c3b269d785f82b096
-tools=$HOME/.cache/invar-component-tools
+tools=$HOME/.cache/invar-ui-tools
 mkdir -p "$tools"
 step() { printf '\n== %s (%s)\n' "$1" "$(date -u +%H:%M:%S)"; }
 
@@ -115,7 +115,7 @@ du -sh "$out/site" | tee -a "$out/deploy.log"
 
 step "real Chrome on WebGPU"
 serve=target/pg-serve
-rm -rf "$serve" && mkdir -p "$serve" && ln -s "$out/site" "$serve/invar-component"
+rm -rf "$serve" && mkdir -p "$serve" && ln -s "$out/site" "$serve/invar-ui"
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 # (`http.server` alone keeps 5 connections waiting and resets the rest: a page of photographs on a busy machine asks for more)
 python3 - "$port" "$serve" > "$out/http.log" 2>&1 <<'PY' &
@@ -127,7 +127,7 @@ PY
 server=$!
 trap 'kill "$server" 2> /dev/null || true' EXIT
 sleep 1
-base="http://127.0.0.1:$port/invar-component/"
+base="http://127.0.0.1:$port/invar-ui/"
 # (home's first screen pictured from this very site, for the boot page to show at once)
 node $D/shell_shots.mjs "$base" target/pg-shell 2>&1 | tee "$out/shell_shots.log"
 PG_DEPLOY_ROOT="$PWD/$root" python3 $D/deploy.py --shell target/pg-shell 2>&1 | tee -a "$out/shell_shots.log"

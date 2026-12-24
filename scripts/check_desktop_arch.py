@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Architecture and design-language gate for invar-component (zero tolerance, no waiver file).
+"""Architecture and design-language gate for invar-ui (zero tolerance, no waiver file).
 
 Reuses `scripts/check_layers.py`'s comment/string stripper and its layer names (the direction of the layers itself is
 `check_layers.py`'s). Every rule here is a fault the moment it appears:

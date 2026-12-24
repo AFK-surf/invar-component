@@ -148,7 +148,16 @@ const bootHtml = () => fs.readFileSync(path.join(root, "releases", "v4", "index.
 check("the page has its icon and its share picture, each served beside it", () => {
   const html = bootHtml();
   for (const f of ["favicon.svg", "favicon.png", "apple-touch-icon.png"]) assert.ok(html.includes(`href="./${f}"`), f);
-  assert.ok(html.includes('<meta property="og:image" content="https://afk-surf.github.io/invar-component/og.png">'));
+  assert.ok(html.includes("<title>Invar UI</title>"));
+  assert.ok(html.includes('<meta name="description" content="Invar UI: native-feeling GPU components for Pion and Invar, Mobile and Desktop.">'));
+  assert.ok(html.includes('<meta property="og:title" content="Invar UI">'));
+  assert.ok(html.includes('<meta property="og:url" content="https://afk-surf.github.io/invar-ui/">'));
+  assert.ok(html.includes('<link rel="canonical" href="https://afk-surf.github.io/invar-ui/">'));
+  assert.match(html, /delete.{0,5}["']invar-component-pg-v2["']/);
+  assert.match(html, /removeItem.{0,5}["']invar-component-pg-wasm-h["']/);
+  const publicHtml = html.replace(/(["'])invar-component-(?:playground-(?:v1|pending)|pg-(?:v2|wasm-h))\1/g, "");
+  assert.doesNotMatch(publicHtml, /invar-component|Invar Components/i);
+  assert.ok(html.includes('<meta property="og:image" content="https://afk-surf.github.io/invar-ui/og.png">'));
   assert.ok(html.includes('<meta name="twitter:card" content="summary_large_image">'));
   for (const f of ["favicon.svg", "favicon.png", "apple-touch-icon.png", "og.png"]) assert.ok(fs.statSync(path.join(root, "releases", "v4", f)).size > 0, f);
   const og = fs.readFileSync(path.join(root, "releases", "v4", "og.png"));
@@ -204,11 +213,12 @@ check("the palette's values are the ones the Pion sources hold", () => {
 });
 
 // The boot script run for real in a sandbox, up to its first paint: what it makes of localStorage, the link and the hash.
-function boot({ saved, search = "", hash = "", language = "en-US" }) {
+function boot({ entries = {}, saved, search = "", hash = "", language = "en-US" }) {
   const script = [...bootHtml().matchAll(/<script(?:[^>]*)>([\s\S]*?)<\/script>/g)].map(m => m[1]).filter(s => s.trim())[0];
   const meta = { a: { content: "#F2F2F2" }, setAttribute(k, v) { this.a[k] = String(v); }, getAttribute(k) { return this.a[k]; } };
   const de = { className: "", style: {}, dataset: {} };
-  const store = new Map(saved === undefined ? [] : [["invar-component-playground-v1", typeof saved === "string" ? saved : JSON.stringify(saved)]]);
+  const store = new Map(saved === undefined ? [] : [["invar-ui-playground-v1", typeof saved === "string" ? saved : JSON.stringify(saved)]]);
+  for (const [key, value] of Object.entries(entries)) store.set(key, JSON.stringify(value));
   const sandbox = {
     document: {
       readyState: "loading", documentElement: de, head: { appendChild() {} },
@@ -223,8 +233,21 @@ function boot({ saved, search = "", hash = "", language = "en-US" }) {
   };
   sandbox.window = sandbox;
   new (require("vm").Script)(script.replace(/\bimport\(/g, "imported(")).runInNewContext(sandbox);
-  return { de, color: meta.getAttribute("content") };
+  return { de, store, color: meta.getAttribute("content") };
 }
+check("boot: read previous settings only when both new keys are absent", () => {
+  const entries = {
+    "invar-component-playground-v1": ["pg dark 1"],
+    "invar-component-playground-pending": ["lang -1 ja"],
+  };
+  const b = boot({ entries });
+  assert.deepStrictEqual([b.de.className, b.de.dataset.lang], ["d", "ja"]);
+  for (const [k, v] of Object.entries(entries)) assert.strictEqual(b.store.get(k), JSON.stringify(v));
+  for (const key of ["invar-ui-playground-v1", "invar-ui-playground-pending"]) {
+    const { de } = boot({ entries: { ...entries, [key]: ["pg dark 0"] } });
+    assert.deepStrictEqual([de.className, de.dataset.lang], ["l", "en"]);
+  }
+});
 check("boot: [key, line] pairs dark, sidebar folded, Chinese", () => {
   const b = boot({ saved: [["pg dark", "pg dark 1"], ["pg side", "pg side 0"], ["lang -1", "lang -1 zh"]] });
   assert.strictEqual(b.de.className, "d");

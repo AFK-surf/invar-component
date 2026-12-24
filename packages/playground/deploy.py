@@ -263,7 +263,7 @@ def build_boot_html(manifest: dict, root: Path, keep_font_preload: bool = False)
 const M={manifest_json};
 const Y=window,D=document,K=location,W=WebAssembly,N=()=>performance.now(),F=n=>+n.toFixed(2);
 const q=new URLSearchParams(K.search),dk=q.get("dark"),pg=(q.get("pg")||"").split(","),cw=q.get("wasm");
-const LS_PG="invar-component-playground-v1",LS_WH="invar-component-pg-wasm-h";
+const LS_PG="invar-ui-playground-v1",LS_WH="invar-ui-pg-wasm-h";
 
 // 0ms synchronous theme / sidebar / language / route resolution before first paint.
 // Reads what storage.mjs writes: JSON of [key, line] pairs (also plain lines or {{key: line}}), the main key then the
@@ -271,9 +271,11 @@ const LS_PG="invar-component-playground-v1",LS_WH="invar-component-pg-wasm-h";
 // old `pg zh 1|0` over the language said (the bare `dark 1` / `side 0` / `glass 1` / `lang <tag>` still read).
 const LT=t=>{{t=String(t||"").toLowerCase();return t.startsWith("zh")?"zh":t.startsWith("ko")?"ko":t.startsWith("ja")?"ja":t.startsWith("de")?"de":t.startsWith("es")?"es":"en"}};
 let isDark=null,sideOpen=true,lang="",glass=false,said="",legacy="";
-for(const lk of[LS_PG,"invar-component-playground-pending"]){{
+const readSetting=k=>{{try{{return Y.localStorage?.getItem(k)}}catch{{return null}}}};
+let settings=[readSetting(LS_PG),readSetting("invar-ui-playground-pending")];
+if(settings.every(v=>v==null))settings=[readSetting("invar-component-playground-v1"),readSetting("invar-component-playground-pending")];
+for(const raw of settings){{
   try{{
-    const raw=Y.localStorage?.getItem(lk);
     if(!raw)continue;
     const v=JSON.parse(raw);
     const ls=Array.isArray(v)?v.map(e=>Array.isArray(e)?e[1]:e):(v&&typeof v==="object"?Object.values(v):[]);
@@ -368,7 +370,7 @@ const rawB=(q.get("INVAR_WEB_BACKEND")??q.get("MBUI_WEB_BACKEND")??"").trim().to
 const hasGpu=(()=>{{try{{const nav=Y.navigator||(typeof navigator!=="undefined"?navigator:null);return !!(nav?.gpu&&typeof nav.gpu.requestAdapter==="function")}}catch{{return false}}}})();
 const wantWgpu=!!M.webgpu&&hasGpu&&(rawB==="webgpu"||((!rawB||rawB==="auto")&&!isAutoFb()));
 
-const openCache=()=>{{try{{return "caches"in Y&&Y.caches?Y.caches.open("invar-component-pg-v2").catch(()=>null):Promise.resolve(null)}}catch{{return Promise.resolve(null)}}}};
+const openCache=()=>{{try{{return "caches"in Y&&Y.caches?Y.caches.open("invar-ui-pg-v2").catch(()=>null):Promise.resolve(null)}}catch{{return Promise.resolve(null)}}}};
 
 async function cleanPrefix(cache,keepUrl,re){{
   if(!cache)return;
@@ -651,10 +653,12 @@ const startApp=async()=>{{
         off("error",oe);off("unhandledrejection",or);
         dropShell();
         em({{phase:"ready",firstFrameMs:d,navToFirstFrameMs:p.navToFirstFrameMs}});
-        if(pendingCacheSave){{
-          const fn=pendingCacheSave;pendingCacheSave=null;
-          setTimeout(fn,80);
-        }}
+        const save=pendingCacheSave;pendingCacheSave=null;
+        setTimeout(()=>{{
+          try{{Y.caches?.delete?.("invar-component-pg-v2").catch(()=>{{}})}}catch{{}}
+          try{{Y.localStorage?.removeItem?.("invar-component-pg-wasm-h")}}catch{{}}
+          if(save)save();
+        }},80);
       }},
       onFrame(){{p.frameCount++;p.frameTimesMs=hb.frameTimes;p.memoryMB=mb()}}
     }});
@@ -685,17 +689,17 @@ else startApp();
         '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
         '<meta name="theme-color" content="#F2F2F2">'
         '<link rel="icon" href="./favicon.svg" type="image/svg+xml"><link rel="icon" href="./favicon.png" type="image/png" sizes="96x96">'
-        '<link rel="apple-touch-icon" href="./apple-touch-icon.png"><title>Invar Components</title>'
-        '<meta name="description" content="Invar Components: native-feeling GPU components for Pion and Invar, Mobile and Desktop.">'
-        '<meta property="og:title" content="Invar Components">'
+        '<link rel="apple-touch-icon" href="./apple-touch-icon.png"><title>Invar UI</title>'
+        '<meta name="description" content="Invar UI: native-feeling GPU components for Pion and Invar, Mobile and Desktop.">'
+        '<meta property="og:title" content="Invar UI">'
         '<meta property="og:type" content="website">'
         '<meta property="og:description" content="Interfaces, redrawn. Desktop and mobile components for apps built with Invar, drawn on the GPU.">'
-        '<meta property="og:image" content="https://afk-surf.github.io/invar-component/og.png">'
+        '<meta property="og:image" content="https://afk-surf.github.io/invar-ui/og.png">'
         '<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">'
         '<meta property="og:image:alt" content="Invar: interfaces, redrawn">'
         '<meta name="twitter:card" content="summary_large_image">'
-        '<meta property="og:url" content="https://afk-surf.github.io/invar-component/">'
-        '<link rel="canonical" href="https://afk-surf.github.io/invar-component/">'
+        '<meta property="og:url" content="https://afk-surf.github.io/invar-ui/">'
+        '<link rel="canonical" href="https://afk-surf.github.io/invar-ui/">'
         f'{preloads}'
         f'<script>{boot_js}</script>'
         '<style>'

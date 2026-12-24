@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unified layer gate orchestrator for invar-component (Desktop + Mobile).
+"""Unified layer gate orchestrator for invar-ui (Desktop + Mobile).
 
 Dispatches to `scripts/check_desktop_layers.py` and `scripts/check_mobile_layers.py` according to `--scope`.
 

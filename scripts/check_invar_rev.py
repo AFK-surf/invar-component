@@ -1,5 +1,5 @@
 """Check that every manifest and lock file pins Invar at the root pion.toml's one rev,
-that no manifest or lock file still references the retired external AFK-surf/invar-mobile.git repository, and that
+that no manifest or lock file still references the retired mobile or component repository, and that
 every CI workflow and the playground's tools name one Pion compiler (`PION_SHA`).
 
 The tool packages (desktop_shots, desktop_bench, mobile_shots, mobile_films, mobile_bench, playground) are not
@@ -14,7 +14,7 @@ import re
 import sys
 
 INVAR_GIT = "https://github.com/AFK-surf/invar.git"
-RETIRED_MOBILE_RE = re.compile(r"AFK-surf/invar-mobile(?:\.git)?(?=$|[\s\"'/?#])", re.I)
+RETIRED_REPO_RE = re.compile(r"AFK-surf/(?:invar-mobile|invar-component)(?:\.git)?(?=$|[\s\"'/?#])", re.I)
 MANIFEST_REV = re.compile(r'"' + re.escape(INVAR_GIT) + r'"\s*,\s*rev\s*=\s*"([^"]*)"')
 PION_SHA = re.compile(r"\bPION_SHA(?::\s*|=\$\{PION_SHA:-)([0-9a-f]{40})\b")
 ANY_INVAR = re.compile(re.escape(INVAR_GIT))
@@ -62,8 +62,8 @@ def check_invar_rev(root=None):
     locks = [p for p in [root_lock] + sorted((root / "packages").glob("*/pion.lock")) if p.exists()]
     for path in manifests:
         text = path.read_text(encoding="utf-8")
-        if RETIRED_MOBILE_RE.search(text):
-            faults.append(f"{path.relative_to(root)}: still references retired external AFK-surf/invar-mobile (use local path)")
+        if retired := RETIRED_REPO_RE.search(text):
+            faults.append(f"{path.relative_to(root)}: still references retired external {retired.group()} (use local path)")
         try:
             revs = manifest_revs(path, root)
         except ValueError as e:
@@ -74,8 +74,8 @@ def check_invar_rev(root=None):
                 faults.append(f"{path.relative_to(root)}: invar rev {rev}, the root's {pinned}")
     for path in locks:
         text = path.read_text(encoding="utf-8")
-        if RETIRED_MOBILE_RE.search(text):
-            faults.append(f"{path.relative_to(root)}: still locks retired external AFK-surf/invar-mobile (regenerate lock)")
+        if retired := RETIRED_REPO_RE.search(text):
+            faults.append(f"{path.relative_to(root)}: still locks retired external {retired.group()} (regenerate lock)")
         entries = lock_revs(path)
         if not entries:
             faults.append(f"{path.relative_to(root)}: no AFK-surf/invar package locked")
