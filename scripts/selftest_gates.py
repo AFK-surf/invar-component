@@ -1094,7 +1094,7 @@ echo '{"ok":true,"passed":2,"failed":0,"total":2,"deps_skipped":9,"tests":[]}'
                 (root / "bin" / name).chmod(0o755)
             log = root / "asked"
             env = {k: v for k, v in os.environ.items() if k not in ("REACH_PREFIX", "REACH_KEY", "GITHUB_EVENT_NAME", "GITHUB_REF")}
-            red = args[0] if args[0] == "--no-run" else "nothing"
+            red = args[0] if args[0] in ("--no-run", "packages/mobile_films") else "nothing"
             env.update(PIONC=str(root / "bin" / "pionc"), PATH=f"{root / 'bin'}:{os.environ['PATH']}", STUB_LOG=str(log),
                        STUB_RED=red, INVAR_LOOKS_EVERY="7", RUNNER_TEMP=td)
             r = subprocess.run(["bash", str(root / "scripts" / "gates.sh"), "--native-only", *(a for a in args if a != red)],
@@ -1104,14 +1104,20 @@ echo '{"ok":true,"passed":2,"failed":0,"total":2,"deps_skipped":9,"tests":[]}'
 
     rc, asked = run("--ci-prepare")
     built = f"test -D INVAR_LOOKS_EVERY=7 --no-run --write-reach T/pion-reach-now.json {playground}"
-    assert rc == 0 and asked[0] == "check --json" and asked[-1] == built, (rc, asked)
-    assert "check --json packages/playground" in asked and sum(a.startswith("test ") for a in asked) == 1, asked
+    # (at once: which is asked for first is not told)
+    checks = ["check --json", *(f"check --json packages/{p}" for p in
+              ("desktop_bench", "desktop_shots", "mobile_bench", "mobile_films", "mobile_shots", "playground"))]
+    assert rc == 0 and sorted(asked) == [*checks, built], (rc, asked)
     # The same package and definitions as were built, or what passed would not be known again
     rc, asked = run("--ci-test")
     assert rc == 0 and asked == [f"test -D INVAR_LOOKS_EVERY=7 --json --timings {playground}"], (rc, asked)
     # RED: tests that do not build
     rc, asked = run("--no-run", "--ci-prepare")
-    assert rc != 0 and asked[-1] == built, (rc, asked)
+    assert rc != 0 and built in asked, (rc, asked)
+    # RED: a package that does not check, whether its tests build or pass
+    for args in (("packages/mobile_films", "--ci-prepare"), ("packages/mobile_films",)):
+        rc, asked = run(*args)
+        assert rc != 0 and sum(a.startswith("test ") for a in asked) == 1, (args, rc, asked)
     for args, system in ((("--ci-test",), "Linux"), (("--ci-prepare", "--scope", "mobile"), "Darwin")):
         rc, asked = run(*args, system=system)
         assert rc == 2 and asked == [], (args, system, rc, asked)

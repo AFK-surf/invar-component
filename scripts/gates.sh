@@ -400,7 +400,8 @@ if [ -n "$ci_phase" ]; then
   fi
 fi
 
-if [ "$native_only" = 1 ]; then
+native_checks() {
+  local t0
   t0="$(date +%s)"
   case "$scope" in
     all)
@@ -441,11 +442,27 @@ if [ "$native_only" = 1 ]; then
       ;;
   esac
   echo "[gates] native-check: $(( $(date +%s) - t0 ))s"
+}
+
+# The native checks and `$@` at once, both to their end, red where either is: a check of the whole workspace keeps one core
+# busy, the tests' build all of them. (Each in a shell of its own, waited for: `"$@" || ...` would put `set -e` off in it.)
+beside_native_checks() {
+  local checks work rc=0
+  native_checks &
+  checks="$!"
+  "$@" &
+  work="$!"
+  wait "$work" || rc=1
+  wait "$checks" || rc=1
+  return "$rc"
+}
+
+if [ "$native_only" = 1 ]; then
   if [ "$ci_phase" = --ci-prepare ]; then
-    build_tests --only-pkg packages/playground
+    beside_native_checks build_tests --only-pkg packages/playground
     exit 0
   fi
-  task_playground_tests
+  beside_native_checks task_playground_tests
   echo "[gates] total (native-only, scope=${scope}): $(( $(date +%s) - TOTAL_START ))s"
   exit 0
 fi
