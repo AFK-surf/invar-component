@@ -71,6 +71,9 @@ Raising a pin: [docs/upgrade.md](docs/upgrade.md) says what to change, the old w
 [dependencies]
 desktop_tokens = { git = "https://github.com/AFK-surf/invar-ui.git", rev = "<sha>", subdir = "packages/desktop_tokens" }
 desktop_ui = { git = "https://github.com/AFK-surf/invar-ui.git", rev = "<sha>", subdir = "packages/desktop_ui" }
+
+[native]
+allow_deps = ["halt", "host", "hostapi"]
 ```
 
 ```pion
@@ -85,6 +88,9 @@ desktop_tokens::provide_suite(root, fn() { preset.get() })
 [dependencies]
 mobile_tokens = { git = "https://github.com/AFK-surf/invar-ui.git", rev = "<sha>", subdir = "packages/mobile_tokens" }
 mobile_ui = { git = "https://github.com/AFK-surf/invar-ui.git", rev = "<sha>", subdir = "packages/mobile_ui" }
+
+[native]
+allow_deps = ["halt", "host", "hostapi"]
 ```
 
 ```pion

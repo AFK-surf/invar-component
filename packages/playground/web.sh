@@ -11,7 +11,7 @@ stage=$(mktemp -d packages/playground-web.XXXXXXXX)
 trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/src"
 # (the web's host, of the Invar the playground pins)
-sed -e '/^mobile_audit =/d' -e '/^hostapi = /{' -e p -e 's@^hostapi = @host_web = @' -e 's@packages/hostapi"@packages/host_web"@' -e '}' "$pkg/pion.toml" > "$stage/pion.toml"
+sed -e '/^mobile_audit =/d' -e '/^hostapi = /{' -e p -e 's@^hostapi = @host_web = @' -e 's@packages/hostapi"@packages/host_web"@' -e '}' -e 's@^allow_deps = \["halt", @&"host_web", @' "$pkg/pion.toml" > "$stage/pion.toml"
 cp "$pkg/pion.lock" "$stage/pion.lock" 2>/dev/null || true
 cp -R "$pkg/fonts" "$stage/fonts"
 # (the face the Colors page carries in itself)
@@ -35,27 +35,30 @@ extern "C" fn mb_web_playground_route() -> Ptr = "mb_web_playground_route"
 extern "C" fn mb_web_playground_push(hash : Ptr, n : Int64) -> Unit = "mb_web_playground_push"
 extern "C" fn mb_web_open_url(url : Ptr, n : Int64) -> Int = "mb_web_open_url"
 
-///|
-fn web_take(ptr : Ptr) -> String {
-  let s = cstr_to_str(ptr)
-  ptr_free(ptr)
-  s
+///| The words of a C string the page made, freed here: `ptr` is one, and nobody else keeps it.
+unsafe fn web_take(ptr : Ptr) -> String {
+  unsafe {
+    let s = cstr_to_str(ptr)
+    ptr_free(ptr)
+    s
+  }
 }
 
 ///|
 fn main() -> Unit {
   host_web::install()
   let _ = hostapi::set_color_gamut(hostapi::ColorGamut::DisplayP3)
-  let data = web_take(mb_web_playground_load())
-  clip_hook.f = Some(fn(s : String) { let _ = mb_web_clipboard_copy(str_data_ptr(s), s.length().to_int64()) })
-  url_hook.f = Some(fn(u : String) { let _ = mb_web_open_url(str_data_ptr(u), u.length().to_int64()) })
+  // (each call below hands over a string's own bytes and their count, which the page copies before it returns)
+  let data = unsafe { web_take(mb_web_playground_load()) }
+  clip_hook.f = Some(fn(s : String) { let _ = unsafe { mb_web_clipboard_copy(str_data_ptr(s), s.length().to_int64()) } })
+  url_hook.f = Some(fn(u : String) { let _ = unsafe { mb_web_open_url(str_data_ptr(u), u.length().to_int64()) } })
   ui::run("Invar UI", fn(root) {
     let st = Playground(root, initial=data, save=fn(key, line) {
-      mb_web_playground_save(str_data_ptr(key), key.length().to_int64(), str_data_ptr(line), line.length().to_int64())
-    }, routed=fn(hash) { mb_web_playground_push(str_data_ptr(hash), hash.length().to_int64()) })
+      unsafe { mb_web_playground_save(str_data_ptr(key), key.length().to_int64(), str_data_ptr(line), line.length().to_int64()) }
+    }, routed=fn(hash) { unsafe { mb_web_playground_push(str_data_ptr(hash), hash.length().to_int64()) } })
     // (Back and Forward: the hash the page was told, read as a frame begins)
     let _ = ui::on_before_frame(fn() {
-      let r = web_take(mb_web_playground_route())
+      let r = unsafe { web_take(mb_web_playground_route()) }
       if r != "" {
         st.follow_route(r, fn(id) { entry_of(id) is Some(_) })
       }
