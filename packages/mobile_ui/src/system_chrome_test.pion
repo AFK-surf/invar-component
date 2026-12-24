@@ -53,6 +53,8 @@ struct SystemChromeTestApp {
   chosen : signals::Signal[Int]
   shown : signals::Signal[Bool]
   filters : signals::Signal[Bool]
+  off : signals::Signal[Bool]
+  leads : signals::Signal[Bool]
   title : signals::Signal[String]
   stack : nav::NavController[String]
   menu : MenuHost
@@ -67,6 +69,8 @@ fn SystemChromeTestApp::new() -> SystemChromeTestApp {
     chosen: signals::signal(0),
     shown: signals::signal(true),
     filters: signals::signal(false),
+    off: signals::signal(false),
+    leads: signals::signal(true),
     title: signals::signal("Overview"),
     stack: nav::NavController::new("home", "Home"),
     menu: MenuHost::new(),
@@ -94,7 +98,7 @@ fn SystemChromeTestApp::place_ids(_self : SystemChromeTestApp) -> Array[String] 
 ///|
 fn SystemChromeTestApp::actions(self : SystemChromeTestApp) -> Array[BarAction] {
   [
-    BarAction::new("search", icon="search", label=fn() { "Find" }, on_press=fn(_v) { self.did.push("search") }),
+    BarAction::new("search", icon="search", label=fn() { "Find" }, on_press=fn(_v) { self.did.push("search") }, disabled=fn() { self.off.get() }),
     BarAction::new("filters", icon="filter", label=fn() { "Filters" }, on_press=fn(_v) { self.did.push("filters") }, dot=fn() { self.filters.get() }),
     BarAction::new("hidden", icon="trash", label=fn() { "Hidden" }, on_press=fn(_v) { self.did.push("hidden") }, shown=fn() { false }),
     BarAction::new("more", icon="more-horizontal", label=fn() { "More" }, on_press=fn(v) {
@@ -149,7 +153,7 @@ fn SystemChromeTestApp::view(self : SystemChromeTestApp, parent : view::View, mo
             })
           }
         })
-        let _ = NavBar(v, title=fn() { route }, back=fn() { let _ = self.stack.pop() }, bare=route == "camera", actions=fn() {
+        let _ = NavBar(v, title=fn() { route }, back=fn() { let _ = self.stack.pop() }, back_shown=fn() { self.leads.get() }, bare=route == "camera", actions=fn() {
           [BarAction::new("edit", icon="compose", label=fn() { "Edit" }, on_press=fn(_v) { self.did.push("edit") })]
         })
       })
@@ -332,6 +336,77 @@ test "system_chrome: a press on a place, an action or the way back is done once;
   mobile_audit::walk_on(t, 60)
   debug_assert(app.did.length() == 4 && app.did[3] == "edit" && system_chrome_test_ids(t)[0] == "page/search", "back to the first page's")
   t.dispose()
+}
+
+test "system_chrome: an action turned off is not handed over, and is again as it is on; a press on it meanwhile does nothing, however it was known" {
+  let app = SystemChromeTestApp::new()
+  let t = system_chrome_test_on(system_chrome_test_pose("outer84"), fn(p) { app.view(p) })
+  let raw = system_chrome_test_raw(t)[0]
+  let press = fn() { t.post(hostapi::system_channel, "{\"nav\":\"\{raw}\",\"at\":[396,120,56,56]}") }
+  debug_assert(system_chrome_test_plain(raw) == "page/search", "on, it is there")
+  // (pressed as it is turned off, the system not told yet; and turned off as the press is on its way)
+  app.off.set(true)
+  press()
+  let _ = t.frames(3, ms=16.0)
+  app.off.set(false)
+  let _ = t.frames(3, ms=16.0)
+  press()
+  app.off.set(true)
+  let _ = t.frames(3, ms=16.0)
+  debug_assert(app.did.length() == 0, "turned off, not done: \{app.did.join(",")}")
+  debug_assert(!system_chrome_test_ids(t).contains("page/search") && system_chrome_test_ids(t)[0] == "page/filters", "nor handed over: \{system_chrome_test_ids(t).join(" ")}")
+  press()
+  let _ = t.frames(3, ms=16.0)
+  debug_assert(app.did.length() == 0, "nor done by the name it had")
+  system_chrome_test_holds(t, "an action turned off")
+  app.off.set(false)
+  let _ = t.frames(3, ms=16.0)
+  debug_assert(system_chrome_test_ids(t)[0] == "page/search", "on again, it is back")
+  system_chrome_test_press(t, "page/search")
+  debug_assert(app.did == ["search"], "and pressed: \{app.did.join(",")}")
+  t.dispose()
+}
+
+test "system_chrome: a way back not shown is not handed over and a press on it does nothing; the edge's swipe and the system's Back take the page all the same" {
+  for able in [true, false] {
+    let app = SystemChromeTestApp::new()
+    let t = system_chrome_test_on(system_chrome_test_pose("outer84"), able~, fn(p) { app.view(p) })
+    let there = fn() -> Bool {
+      if able { system_chrome_test_ids(t)[0] == "lead/back" } else { system_chrome_test_buttons(t).contains("Back") }
+    }
+    let push = fn() {
+      app.stack.push("detail", "Detail")
+      mobile_audit::walk_on(t, 60)
+    }
+    push()
+    debug_assert(there(), "shown, able=\{able}")
+    if able {
+      let raw = system_chrome_test_raw(t)[0]
+      let press = fn() { t.post(hostapi::system_channel, "{\"nav\":\"\{raw}\",\"at\":[396,120,56,56]}") }
+      // (pressed as it goes, the system not told yet; and once it is told)
+      app.leads.set(false)
+      press()
+      let _ = t.frames(3, ms=16.0)
+      press()
+      mobile_audit::walk_on(t, 60)
+      debug_assert(app.stack.depth() == 2 && system_chrome_test_ids(t)[0] == "page/edit", "not done, nor handed over: \{system_chrome_test_ids(t).join(" ")}")
+      system_chrome_test_holds(t, "no way back")
+    }
+    app.leads.set(false)
+    mobile_audit::walk_on(t, 60)
+    debug_assert(!there(), "not shown, able=\{able}")
+    nav_stack_panes_test_swipe(t, 6.0, 294.0)
+    debug_assert(app.stack.depth() == 1, "swiped back from, able=\{able}")
+    push()
+    t.back()
+    mobile_audit::walk_on(t, 60)
+    debug_assert(app.stack.depth() == 1, "taken by Back, able=\{able}")
+    push()
+    app.leads.set(true)
+    let _ = t.frames(3, ms=16.0)
+    debug_assert(there(), "shown again, able=\{able}")
+    t.dispose()
+  }
 }
 
 test "system_chrome: handed over as it changes and at no other time" {
