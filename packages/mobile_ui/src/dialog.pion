@@ -44,6 +44,8 @@ pub struct DialogHost {
   actions : signals::Ref[() -> Array[DialogAction]]
   cancel_label : signals::Ref[Option[() -> String]]
   show_close : signals::Ref[Bool]
+  // (what the ask that is up is told as it is cancelled: taken by the first thing that ends it, so told once at most)
+  on_cancel : signals::Ref[Option[() -> Unit]]
 }
 
 ///| What a floating card on its way down hands the one asked then: how far up it is (`shown`), how far it is drawn
@@ -62,6 +64,8 @@ struct DialogPresentation {
   asked : signals::Signal[Int]
   owner : OverlayOwner
   closing : signals::Ref[Option[() -> Unit]]
+  /// The ask `closing` sends down: `asked`, or the one before it while the next one's card is not made yet.
+  made : signals::Ref[Int]
   going : signals::Ref[Option[DialogGoing]]
 }
 
@@ -124,6 +128,7 @@ fn DialogPresentation::new() -> DialogPresentation {
     asked: signals::signal(0),
     owner: OverlayOwner::new(),
     closing: ui::ref_new(None),
+    made: ui::ref_new(0),
     going: ui::ref_new(None),
   }
 }
@@ -139,10 +144,16 @@ fn DialogPresentation::open(self : DialogPresentation) -> Unit {
   self.asked.set(self.asked.untracked() + 1)
 }
 
-///|
+///| Whether the ask that is up has its card.
+fn DialogPresentation::has_card(self : DialogPresentation) -> Bool {
+  self.closing.v is Some(_) && self.made.v == self.asked.untracked()
+}
+
+///| Send down the card of the ask that is up. Asked on the way down of the one before and its card not made yet, it is
+///| taken back: the one before goes on down as it was.
 fn DialogPresentation::close(self : DialogPresentation) -> Unit {
   match self.closing.v {
-    Some(close) => close()
+    Some(close) => if self.has_card() { close() } else { self.asked.set(self.made.v) }
     None => self.opened.set(false)
   }
 }
@@ -190,13 +201,23 @@ pub fn DialogHost::new() -> DialogHost {
     actions: ui::ref_new(fn() { [] }),
     cancel_label: ui::ref_new(None),
     show_close: ui::ref_new(true),
+    on_cancel: ui::ref_new(None),
   }
 }
 
 ///| Ask `actions` (followed till it goes down; under `title` and `message`, where given, and `icon` in `icon_ink` over
 ///| them), the × at its top end said `cancel_label` (omitted when `show_close` is `false`; the scrim and system
-///| Back still cancel). Asked while one is up, that one stays as it is; asked while one is on its way down, it
-///| takes that one's place, turning back up from where that one is drawn.
+///| Back still cancel).
+///|
+///| Gives whether it was asked. `true`: it ends one way, told once, the moment it starts down: the choice pressed (its
+///| `on_press`), or `on_cancel` for the ×, the scrim, the system's Back, `Escape` and `DialogHost::close`. Either may ask
+///| the next: one on its way down gives its place to the one asked then, which turns back up from where that one is
+///| drawn. `false`: a confirmation of this host is up already and not yet answered; that one stays as it is, and nothing
+///| of this one is ever told, so a second press of the button that asks cancels nothing.
+///|
+///| A page that goes with its confirmation up does not end it: the host holds it (`is_open`), and it is up again once a
+///| `ConfirmationDialog` of the host is back; `close` ends it meanwhile, as a cancel. A page that goes for good, its host
+///| with it, calls `close` as it goes, or nobody is told.
 pub fn DialogHost::show(
   self : DialogHost,
   title~ : () -> String = fn() { "" },
@@ -206,9 +227,10 @@ pub fn DialogHost::show(
   show_close~ : Bool = true,
   icon? : String,
   icon_ink~ : Ink = Ink::Primary,
-) -> Unit {
+  on_cancel? : () -> Unit,
+) -> Bool {
   if !self.presentation.can_open() {
-    return
+    return false
   }
   self.title.v = title
   self.message.v = message
@@ -219,14 +241,32 @@ pub fn DialogHost::show(
   self.actions.v = actions
   self.cancel_label.v = cancel_label
   self.show_close.v = show_close
+  self.on_cancel.v = on_cancel
   view::transition(fn() {
     self.presentation.open()
   })
+  true
 }
 
-///| Send it down as a cancel would; it is closed once out of sight.
+///| Cancel it: sent down as the × does, `on_cancel` told, closed once out of sight. Nothing where none is up, or it is on
+///| its way down already.
 pub fn DialogHost::close(self : DialogHost) -> Unit {
+  let drawn = self.presentation.has_card()
   self.presentation.close()
+  // (asked, its card not made yet or gone with its page: there is none to send down)
+  if !drawn {
+    self.cancelled()
+  }
+}
+
+///| Tells the ask that is up it was cancelled, unless it has ended already.
+fn DialogHost::cancelled(self : DialogHost) -> Unit {
+  let told = self.on_cancel.v
+  self.on_cancel.v = None
+  match told {
+    Some(f) => f()
+    None => ()
+  }
 }
 
 ///| Whether it is up (followed): from its showing till it is out of sight (on its way down too, though the system's
@@ -278,12 +318,16 @@ fn dialog_up(s : view::View, host : DialogHost, mount : DialogMount) -> Unit {
       } else {
         ButtonKind::Secondary
       }
-      answers.push(DialogAnswer::{ label: a.label, kind, run: a.on_press })
+      // (answered, it is cancelled by nothing after)
+      answers.push(DialogAnswer::{ label: a.label, kind, run: fn() {
+        host.on_cancel.v = None
+        (a.on_press)()
+      } })
     }
     answers
   }
   let said = said_or(title, said_or(message, fn() { words_here(s).common.confirm }))
-  dialog_present(mount, s, view::Role::Dialog, said, true, fn() { true }, fn() { () }, fn(col, answer, cancel, closing) {
+  dialog_present(mount, s, view::Role::Dialog, said, true, fn() { true }, fn() { host.cancelled() }, fn(col, answer, cancel, closing) {
     dialog_card(col, mount.room_w, icon, title, message, fn() { if show_close { Some(cancel_label()) } else { None } }, cancel, None, follow_until(answers, closing), answer)
   })
 }
@@ -502,6 +546,7 @@ fn dialog_present(
     let _ = base_overlay_modal(s, fn() { !closing.get() }, focus=card(col, answer, cancel, fn() { closing.get() }), on_dismiss=cancel)
   })
   host.closing.v = Some(cancel)
+  host.made.v = self.ask
 }
 
 ///| How far the card in `col` stands in from its room's sides (`room_w` wide: `dialog_side_in`) and up from its foot (the

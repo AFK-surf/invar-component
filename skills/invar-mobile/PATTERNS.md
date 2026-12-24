@@ -252,6 +252,10 @@ What cannot be undone asks in a `ConfirmationDialog` (the floating card off the 
 The destructive answer is said `destructive=true` and is drawn filled in the danger colour. What was done is told by
 a toast. A question that must be answered and cannot be waved off is an `Alert` (`AlertHost::show`).
 
+What waits for the answer is told of it either way: `show(on_cancel=)` runs for every way out that is no choice (×, the
+scrim, Back, `Escape`, `close()`), so exactly one of the choices' `on_press` and `on_cancel` runs, once. `show` gives
+`false` where one is up already: that ask was never made, and nothing of it runs.
+
 ```pion
 ///| Asks, then runs `gone` and says so.
 fn my_ask_delete(dialog : mobile_ui::DialogHost, toast : mobile_ui::ToastHost, gone : () -> Unit) -> Unit {
