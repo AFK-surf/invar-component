@@ -15,7 +15,7 @@ Construction helpers below compute points from proportions; no outline is copied
 from math import cos, dist, hypot, pi, sin, tan
 
 from icon_bodies import cross, five_star, pencil
-from icon_cut import HALO, bar, box, cut, disc, ease, grow, plates, poly, rail, rails, shell, solid, trim
+from icon_cut import HALO, PEN, SLASH, apart, bar, box, cut, disc, ease, grow, plates, poly, rail, rails, shell, solid, trim
 from icon_geom import (
     arrowhead, belt, chain, chase, circle_arc, clockwise_shell, concentric_clip, fillet_chain, line as segment, polar, rising, round_arrow, valley)
 from icon_parts import curve, steady
@@ -88,14 +88,12 @@ def _paperclip():
     return concentric_clip(8, 8, 3, 4.0, angle=-45, inner_end=2.6, tail=-4.4)
 
 
-def _pin(k=1., guard=5.6):
+def _pin(head=(6.1, 2.3), guard=(-.5, 4.6), tip=-8.84):
     """A push pin on the diagonal, cut from circles: a head, a wider guard, and on either side one large hollow from the one
-    to the other. The needle ends inside the wall of the guard at every pen. `k` draws it smaller into the upper left."""
-    head, foot = (6.1, 2.3, 1), (-.5, guard - 1, 1)
-    side = [head, (*valley(head[:2], 1, foot[:2], 1, 5, -1), -5), foot]
-    body, needle = ([(1.75 + k * (x - 1.75), 1.75 + k * (y - 1.75)) for x, y in rising(run)] for run in (
-        belt(*side, *[(u, -v, r) for u, v, r in reversed(side)]), segment((foot[0] - .25 / k, 0), (-8.84, 0))))
-    return ('V', 0, 0, clockwise_shell(body)), ('U', 0, 0, needle)
+    to the other. The needle ends inside the wall of the guard at every pen. Each is how far along the pin, and how far off its axis."""
+    side = [(*head, 1), (*valley(head, 1, guard, 1, 5, -1), -5), (*guard, 1)]
+    body, needle = belt(*side, *[(u, -v, r) for u, v, r in reversed(side)]), segment((guard[0] - .25, 0), (tip, 0))
+    return ('V', 0, 0, clockwise_shell(rising(body))), ('U', 0, 0, rising(needle))
 
 
 def _quill(half=1.25, tip=-3.6, end=8.2, cone=2.25):
@@ -591,12 +589,18 @@ def draw(add):
         pivots=[(8, 8), (9.75, 9.75)],
         solid=(*plates(0, ease(cut(back, grow(front)), .5)), *shell(0, front), tick),
     )
-    # A strike takes the inner ends of a link, and without them it is no chain; along the guard of a pin it leaves two sticks
-    # that cross. So both stay whole, step back into the upper left and leave the corner to a cross.
+    # A strike takes the inner ends of a link, and without them it is no chain. So it stays whole, steps back into the upper left and
+    # leaves the corner to a cross.
     away = cross(12.5, 12.5)
     link_a, link_b = _hooks(2, 4.25, .5, -3.85, middle=6.75)
     add('link-off', 'square', ('U', 0, 0, link_a), ('U', 0, 0, link_b), *away, pivots=[(8, 8), (12.5, 12.5)])
-    add('pin-off', 'square', *_pin(.75, 5.2), *away, pivots=[(8, 8), (12.5, 12.5)])
+    # Struck between its head and its guard, and clear of the strike on both sides: joined to it on one, the head was a house on a slope.
+    side = [(4.5, 2.25, 1.5), (*valley((4.5, 2.25), 1.5, (-2.5, 3.25), 1.75, 4, -1), -4), (-2.5, 3.25, 1.75)]
+    body = solid(rising(belt(*side, *[(u, -v, r) for u, v, r in reversed(side)])))
+    band = lambda w: poly(rising([(-w, -12), (w, -12), (w, 12), (-w, 12)]), 0)
+    needle, strike = ('U', 0, 0, rising(segment((-3.75, 0), (-8.25, 0)))), ('L', 1, 0, SLASH[3])
+    add('pin-off', 'square', *[('U', 0, 0, run) for loop in grow(body, -PEN/2) for run in trim(rail(loop, True), band(2.25))], needle, strike,
+        solid=(*plates(0, *apart(ease(cut(body, band(HALO))))), needle, strike))
     add('highlighter', 'square',
         *_highlighter()[0],
         ('L', 1, 0, [(1.75, 14.25), (7.25, 14.25)]),

@@ -183,12 +183,15 @@ def draw_figures(add):
     # In the middle of its box a 1 stands too far to the right, in the middle of its weight too far to the left. It stands between the two, and
     # its hinge keeps it there: a sign without one is brought to the middle of its box.
     add('digit-1', 'disc', *numeral(1, 9.25-5.25*7/8, 13.25, 5.25, 10.5, 0), pivots=[(8, 8)], seated=False)
-    # `back-10` and `forward-10` with a 5 for the 0, which ends where the 0 did. It begins a quarter further on, for its side is straight.
-    # The white under its flag and its mouth stay open in the bold setting.
-    for name, left, x in (('back-15', True, 2.75), ('forward-15', False, 3.75)):
-        run, head = round_arrow(start=188, left=left)
-        add(name, 'disc', *numeral(1, x, 14.25, 3, 6, 0), *five(x+5.25, 14.25, 3.75, 6, 1.75, 3.25), ('U', 1, 0, run), ('S', 1, 0, head),
-            pivots=[(8, 8), (8, 8)], seated=False)
+    # A whole ring round the figures: `back-10` and `forward-10` are an arc over theirs, which is half as high as this in a row of players' signs.
+    # The head is a solid one, for an open one has its lower arm in the figures. It stands at the top, where the ring is level. The figures have
+    # a round field, so the flag of the 1 is short and low, and there is a unit of white between the two.
+    x, y, r, half = 8, 8.5, 6, 2.25
+    for name, s in (('back-15', 1), ('forward-15', -1)):
+        side = lambda run: [(8+s*(u-8), v) for u, v in run]
+        head = poly(side([(8.75, y-r-2.5), (8.75, y-r+2.5), (5.75, y-r)])[::s], .5)
+        add(name, 'disc', ('L', 0, 0, [(4.75, y-half+1), (5.875, y-half), (5.875, y+half)]), *five(8.375, y+half, 2.625, 2*half, 1.5),
+            ('U', 1, 0, side(circle_arc(x, y, r, -90, 222))), *plates(1, head), pivots=[(x, y), (x, y)], seated=False)
 
 
 def draw(add):

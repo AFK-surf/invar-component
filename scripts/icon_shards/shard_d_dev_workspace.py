@@ -47,6 +47,9 @@ def draw(add):
         ('L', 1, 0, [(5.25, 11), (5.25, 8.25)]),
         ('L', 2, 0, [(8.75, 11), (8.75, 2.75)]),
         ('L', 3, 0, [(12.25, 11), (12.25, 5.5)]),
+        # The place that is chosen is known by its fill, so the solid has broad bars: there is no body here to fill.
+        solid=(('A', 0, 8, [(1, 1.75), (1, 15), (14.25, 15)]),
+               *[row for i, (x, y) in enumerate(((4, 7.5), (7.5, 2), (11, 4.75)), 1) for row in C.plates(i, C.box(x, y, x+2.5, 12, .75))]),
     )
     add('chart-line', 'tray',
         ('A', 0, 8, [(1, 1.75), (1, 15), (14.25, 15)]),
@@ -103,19 +106,20 @@ def draw(add):
         ('K', 2, 0, [(10.25, 10), (1.25, 0)]),
         pivots=[(8, 8), (5.75, 10), (10.25, 10)],
     )
-    # Two halves, each three equal circles, and in every cleft between two of them a fold that runs in from the wall. Loose in
-    # the middle of a half a fold is an eye, and one to a half is a brow.
-    def brain():
-        half = [(10.5, 4, 3), (12, 8, 3), (10.5, 12, 3)]
-        lobes = half + [(16 - x, y, r) for x, y, r in reversed(half)]
-        return C.round_(*[w for p, q in zip(lobes, lobes[1:] + lobes[:1]) for w in (p, (*G.valley(p[:2], p[2], q[:2], q[2], .5, -1), -.5))])
+    # Two halves, each four lobes: a small one at the top, and the largest low at the side and at the foot. In every cleft between two of them
+    # is a short fold that runs in from the wall. Longer, the folds are eyes and a mouth.
+    half = [(10, 3.5, 2.5), (11.75, 6, 2.5), (12.25, 9.375, 2.75), (10.5, 12, 3)]
+    cleft = lambda p, q: (*G.valley(p[:2], p[2], q[:2], q[2], .5, -1), -.5)
+    lobes = half + [(16 - x, y, r) for x, y, r in reversed(half)]
+    brain = C.round_(*[w for p, q in zip(lobes, lobes[1:] + lobes[:1]) for w in (p, cleft(p, q))])
 
-    def folds(start, end):
-        # Along the line on which the two circles meet, then level.
-        run = G.fillet_chain([(11.25 + 4 * start, 6 - 1.5 * start), (11.25, 6), (end, 6)], [3.5])
-        return [[(8 + s * (x - 8), 8 + t * (y - 8)) for x, y in run] for s in (1, -1) for t in (1, -1)]
-    add('brain', 'square', wall(0, brain()), ('L', 0, 0, [(8, 3.25), (8, 12.75)]), *[('U', 0, 0, run) for run in folds(.35, 10.5)],
-        solid=C.plates(0, *C.apart(C.ease(C.cut(brain(), C.box(7.5, 0, 8.5, 16, 0), *[C.ribbon(run) for run in folds(1, 10.25)]), .5))))
+    def folds(start, more=0):
+        for p, q, (u, v, end) in zip(half, half[1:], ((-.6, .8, 2.375), (-1, .1, 2), (-1, 0, 2.75))):
+            x, y, _ = cleft(p, q)
+            for s in (1, -1):
+                yield [(8 + s * (x + t * u - 8), y + t * v) for t in (start, end+more)]
+    add('brain', 'square', wall(0, brain), ('L', 0, 0, [(8, 3.25), (8, 12.75)]), *[('L', 0, 0, run) for run in folds(1.25)],
+        solid=C.plates(0, *C.apart(C.ease(C.cut(brain, C.box(7.5, 0, 8.5, 16, 0), *[C.bar(*run) for run in folds(-1)])))))
     # Two pins a side. The die is one solid square: a ring there has no core. It is two pens wide and leaves as much air
     # round it as the frame is thick with a heavy pen: a wider one and its frame ran into a knot.
     # Filled, two lines run on through a small body each way are a hash: it is as wide as the one of `cpu-sparkle`.

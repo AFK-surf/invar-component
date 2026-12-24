@@ -1,6 +1,6 @@
 """What is kept, and what is done with it: the pages of a file, then folders, clouds, drives, bins, boxes and parcels."""
 from icon_bodies import Body, CORNER, DIRECTORY, FILE, FOLDER, arrow, carved, cross, dot, loupe, minus, note, padlock, parcel, play_mark, plus, tick
-from icon_cut import PEN, SLASH, box, cut, disc, ease, plates, poly, rail, rails
+from icon_cut import PEN, SLASH, box, cut, disc, ease, fold, join, plates, poly, rail, rails
 from icon_geom import arrowhead, chain, circle_arc, fillet_chain, line, polar, round_arrow
 from icon_parts import cloud, dome, yielding
 from icon_quality import HEAVIEST
@@ -42,11 +42,10 @@ def files(add):
     # 12 px. The lines lie on whole and half units, so all of them are sharp at 16 pt on a fine screen.
     grid = lambda kind, x, y, z: [(kind, 1, 0, run) for run in ([(3, y), (13, y)], [(3, z), (13, z)], [(x, y), (x, 14)])]
     FILE.holds(add, 'file-table', *grid('L', 7.25, 6.75, 10.25), solid=(FILE.wall(), *grid('G', 7.5, 7.5, 11.5)))
-    # The zip runs out of the page's upper edge into its pull. Teeth beside it are loose crumbs at 12 px. The slot is as large
-    # as the pull allows, or that is a lock. The line ends in the head of the pull, and is still in it when that has run up a little.
-    # It leaves the flat of the edge, half a unit from the middle: where the cut corner begins, it left a needle of white.
-    pull = cut(box(5.125, 5.75, 9.875, 11.75, 1.75), box(6.625, 7.75, 8.375, 10, .75))
-    FILE.holds(add, 'file-zip', ('L', 0, 0, [(7.5, 2), (7.5, 6.25)]), *plates(1, pull))
+    # The teeth of a zip that runs up from the lower edge, in one piece: loose, they were crumbs at 12 px. A folded corner says page, so the
+    # teeth may stand beside the middle.
+    teeth = join(*[box((4.75, 6.375)[i % 2], 7+1.625*i, (6.625, 8.25)[i % 2], 8.625+1.625*i+(.2 if i < 3 else 0), 0) for i in range(4)])
+    add('file-zip', FILE.family, FILE.wall(), fold(0, 8.75, 6.25, 13.25, 1.25), *plates(1, ease(teeth)), pivots=[FILE.pivot, FILE.middle])
 
 
 def unit(y):
