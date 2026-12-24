@@ -636,7 +636,7 @@ pub fn NameLabel(
     .shrink(view::Live::Is(0.0))
     .says(view::Live::By(fn() { Some(view::said(view::Role::Text, label=said())) }))
     let wide = fn(name : String) -> Double { steady_width(holder, name, style) }
-    let room = holder.memo(fn() -> Double { chart_widest(chart_widths(names.get(), wide)) })
+    let room = holder.memo(fn() -> Double { chart_widest(names.get(), wide) })
     let gap = if end { Some(fn() { room() - wide(said()) }) } else { None }
     let _ = steady_line(holder, said, room, style~, ink~, gap?=gap)
   })
@@ -955,111 +955,49 @@ pub fn chart_tip_x(x : Double, w : Double, room : Double, inset : Double) -> Dou
 
 // ── Plots ────────────────────────────────────────────────────────────────────
 
-///| The names of a plot's bands (`names`, followed; a bar chart's) under it, each in the middle of its band; beside it, each
-///| level with its band, where `across` (a horizontal bar chart's). As they change, the ones there fade out where they stand, then the new ones
-///| fade in, one after the other on one way (`words_turn_out`, `words_turn_in`), so two names are never seen over one
-///| another. Laid out once, at the change; then only opacities move, and the row that left is let go of. Changed back on its
-///| way it turns back from where it is drawn; changed to others before the new ones came, those take their place. With
-///| motion reduced they change at once. Beside the bands (`across`) they take the room their longest does: as that changes,
-///| they and the bands (`lead`, in points: how far after its place the plot is drawn to start) are drawn from where they
-///| stood to where they are laid out, on the bars' own move. `kept`: the plot's own room round the bands (`chart_plot_room`).
-fn chart_band_names(parent : view::View, names : () -> Array[String], across : Bool, lead : motion::NodeWay, kept : ChartPadding) -> Unit {
-  let _ = parent.box(fn(holder : view::View) -> Unit {
-    let _ = holder.shrink(view::Live::Is(0.0))
-    let way = motion::NodeWay::new(1.0)
-    let cur = signals::signal(signals::untracked(names))
-    let old : signals::Signal[Array[String]] = signals::signal([])
-    // (how tall their holder was as they stood in it: gone from a plot of fewer bands, each fades where it stood)
-    let old_h = signals::signal(0.0)
-    holder.reacts(names, fn(now : Array[String]) -> Unit {
-      let was = cur.untracked()
-      if now == was {
-        return
-      }
-      let t = holder.cause_at()
-      let k = way.value_at(t)
-      let back = now == old.untracked()
-      cur.set(now)
-      if signals::untracked(fn() { ui::reduced_motion() }) || !holder.was_placed() {
-        way.put(1.0)
-        return
-      }
-      // (the ones before still leaving: the ones coming, not seen yet, are these instead)
-      if k < 0.5 && !back {
-        return
-      }
-      old.set(was)
-      old_h.set(holder.placed_window_now().3)
-      // (one unit of it: each of the two fades is half of it)
-      desktop_tokens::put_way_at(way, holder, 1.0 - k, 1.0, desktop_tokens::Motion::Small.enter(), t, tint=2.0)
-    }, at_start=false)
-    let _ = holder.owns(fn() { way.stop() })
-    let _ = holder.box(fn(row : view::View) -> Unit {
-      let _ = row.grow(view::Live::Is(1.0)).alpha(view::Live::By(fn() { words_turn_in(way.shown(row)) }))
-      chart_band_cells(row, fn() { cur.get() }, across, kept)
-    })
-    if across {
-      let _ = holder.grow(view::Live::Is(1.0))
-      holder.laid_before_moves()
-      holder.reacts(fn() { cur.get() }, fn(_now : Array[String]) -> Unit {
-        if !holder.was_placed() {
-          return
-        }
-        let by = holder.placed_window_now().2 - holder.laid_window_now().2
-        if by == 0.0 {
-          return
-        }
-        if signals::untracked(fn() { ui::reduced_motion() }) {
-          lead.put(0.0)
-          return
-        }
-        let t = holder.cause_at()
-        desktop_tokens::make_way_from(lead, holder, lead.value_at(t) + by, chart_morph_spring(), t)
-      }, at_start=false)
-      let _ = desktop_tokens::moved_by_way(holder, lead, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) { (lead.value_at(t), 0.0) })
-      let _ = holder.owns(fn() { lead.stop() })
-    }
-    holder.show(fn() { way.goes(holder) }, at_once=true, fn(gone : view::View) -> Unit {
-      // (names beside the bands stand against them, as wide and as tall as they were)
-      let _ = gone
-      .over(view::Live::Is(true)).over_logical(view::Live::Is((Some(0.0), Some(0.0), if across { None } else { Some(0.0) }, if across { None } else { Some(0.0) })))
-      .height(view::Live::By(fn() { if across { Some(old_h.get()) } else { None } }))
-      .points(view::Live::Is(false))
-      .hides(view::Live::Is(true))
-      .alpha(view::Live::By(fn() { words_turn_out(way.shown(gone)) }))
-      chart_band_cells(gone, fn() { old.get() }, across, kept)
-    })
-  })
+///| A name round a plot: where what it names stands (along the plot's foot a share of its width, `0` its start and `1` its
+///| end; beside it, points down from its top), and what that is called.
+#derive(Eq)
+struct ChartName {
+  at : Double
+  text : String
 }
 
-///| The cells of `chart_band_names` in `row`: one a name, an even share of the bands each (`kept`: the plot's own room
-///| round them, `chart_plot_room`).
-fn chart_band_cells(row : view::View, names : () -> Array[String], across : Bool, kept : ChartPadding) -> Unit {
-  if across {
-    let _ = row.padding_logical(view::Live::Is((kept.top, desktop_tokens::chart_axis_gap, kept.bottom, 0.0)))
-  } else {
-    let _ = row.row(view::Live::Is(true)).padding(view::Live::Is((kept.left, desktop_tokens::chart_axis_gap, kept.right, 0.0)))
+///| The names of a plot's bands (a bar chart's), in their order along it, each in the middle of its own.
+fn chart_names_of_bands(names : Array[String]) -> Array[ChartName] {
+  let out : Array[ChartName] = []
+  for i, text in names {
+    out.push(ChartName::{ at: (i.to_double() + 0.5) / names.length().to_double(), text })
   }
-  row.each(fn() {
-    let out : Array[(Int, String)] = []
-    for i, c in names() {
-      out.push((i, c))
-    }
-    out
-  }, fn(e : (Int, String)) -> Int { e.0 }, at_once=true, fn(cell : view::View, e : signals::Signal[(Int, String)]) -> Unit {
-    chart_band_cell(cell, fn() { e.get().1 }, across)
-  })
+  out
 }
 
-///| A band's name in its cell: in the middle of its share of the bands, against them where they lie `across`.
-fn chart_band_cell(cell : view::View, name : () -> String, across : Bool) -> Unit {
-  let _ = cell.grow(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0))).min_width(view::Live::Is(Some(0.0)))
-  if across {
-    let _ = cell.lies_along(view::Live::Is(view::Lies::Middle)).lines_up(view::Live::Is(Some(view::Along::End)))
-  } else {
-    let _ = cell.lines_up(view::Live::Is(Some(view::Along::Middle)))
+///| The names of a plot's points (a line's, an area's), spread evenly along it (`chart_point_share`).
+fn chart_names_of_points(names : Array[String]) -> Array[ChartName] {
+  let out : Array[ChartName] = []
+  for i, text in names {
+    out.push(ChartName::{ at: chart_point_share(i, names.length()), text })
   }
-  let _ = Caption(cell, text=name, ink=Ink::Tertiary, lines=Lines::One, centered=!across)
+  out
+}
+
+///| The names of a plot's values, from its lowest reference line to its highest, in figures `format` writes.
+fn chart_names_of_values(spec : ChartSpec, format : FigureFormat) -> Array[ChartName] {
+  let (lo, hi, lines) = chart_value_ticks(spec)
+  let out : Array[ChartName] = []
+  for v in lines {
+    out.push(ChartName::{ at: if hi > lo { (v - lo) / (hi - lo) } else { 0.0 }, text: figure_text(v, format) })
+  }
+  out
+}
+
+///| `names`, each `at` from `from` to `from + span` by its share of the way.
+fn chart_names_down(names : Array[ChartName], from : Double, span : Double) -> Array[ChartName] {
+  let out : Array[ChartName] = []
+  for name in names {
+    out.push(ChartName::{ ..name, at: from + name.at * span })
+  }
+  out
 }
 
 ///| Which of `n` points a plot names under it, at most `most`: every `step`th from the first (the least step that keeps
@@ -1134,196 +1072,18 @@ pub fn chart_point_names_most_in(n : Int, most : Int, room : Double, w : Double,
   1
 }
 
-///| What a plot's point names are laid out from: each set of names, the points of it any count of names may name (`between`,
-///| the first and the last apart), its widest name (whole points) and how `wide` each is; as many `slots` as the most of `between`, and whether there is a name at all.
-struct PointNames {
-  sets : Array[Array[String]]
-  between : Array[Array[Int]]
-  widest : Array[Double]
-  wide : Array[Array[Double]]
-  slots : Int
-  any : Bool
-}
-
-///| The point of set `p` that slot `m` names, `-1` where none.
-fn PointNames::point(self : PointNames, p : Int, m : Int) -> Int {
-  if p < self.between.length() && m < self.between[p].length() { self.between[p][m] } else { -1 }
-}
-
-///| Where along the plot that point stands, `-1` where none.
-fn PointNames::share(self : PointNames, p : Int, m : Int) -> Double {
-  let i = self.point(p, m)
-  if i < 0 { -1.0 } else { chart_point_share(i, self.sets[p].length()) }
-}
-
-///| What set `p` calls the point `at` picks of it, and how wide that is (none where it picks none).
-fn PointNames::name(self : PointNames, p : Int, at : (Int) -> Int) -> (String, Double) {
-  let i = if p < self.sets.length() { at(p) } else { -1 }
-  if i < 0 { ("", 0.0) } else { (self.sets[p][i], self.wide[p][i]) }
-}
-
-///| How wide the widest of those is, whichever the set.
-fn PointNames::room(self : PointNames, at : (Int) -> Int) -> Double {
-  let all : Array[Double] = []
-  for p in 0..<self.sets.length() {
-    all.push(self.name(p, at).1)
+///| The names a plot `room` wide has under its points, and how wide each may be: the first, the last and as many spread
+///| evenly between as stand clear of one another (`chart_point_names_most_in`), at most `chart_point_names_most`, none
+///| wider than a label's share of the plot, so the first and the last always stand clear.
+fn chart_names_fit_points(names : Array[ChartName], room : Double, widest : Double) -> (Array[ChartName], Double) {
+  let most = label_most(room)
+  let (n, gap) = (names.length(), desktop_tokens::chart_point_names_gap)
+  let w = cc_min(widest.ceil(), most)
+  let out : Array[ChartName] = []
+  for i in chart_point_name_indices(n, chart_point_names_most_in(n, desktop_tokens::chart_point_names_most, room, w, gap)) {
+    out.push(names[i])
   }
-  chart_widest(all)
-}
-
-///| How `wide` each of `names` is.
-fn chart_widths(names : Array[String], wide : (String) -> Double) -> Array[Double] {
-  let out : Array[Double] = []
-  for name in names {
-    out.push(wide(name))
-  }
-  out
-}
-
-///| The largest of `all`, `0` of none.
-fn chart_widest(all : Array[Double]) -> Double {
-  let mut most = 0.0
-  for w in all {
-    if w > most {
-      most = w
-    }
-  }
-  most
-}
-
-///|
-fn point_names_plan(parent : view::View, sets : Array[Array[String]], most : Int) -> PointNames {
-  let between : Array[Array[Int]] = []
-  let widest : Array[Double] = []
-  let wide : Array[Array[Double]] = []
-  let mut slots = 0
-  let mut any = false
-  for s in sets {
-    let n = s.length()
-    any = any || n > 0
-    let seen : Array[Bool] = Array::make(if n > 0 { n } else { 0 }, false)
-    for k in 1..<(most + 1) {
-      for i in chart_point_name_indices(n, k) {
-        seen[i] = true
-      }
-    }
-    let mid : Array[Int] = []
-    for i in 1..<(if n > 1 { n - 1 } else { 1 }) {
-      if seen[i] {
-        mid.push(i)
-      }
-    }
-    between.push(mid)
-    if mid.length() > slots {
-      slots = mid.length()
-    }
-    let own = chart_widths(s, fn(name) { steady_width(parent, name, desktop_tokens::TextStyle::Caption) })
-    widest.push(chart_widest(own).ceil())
-    wide.push(own)
-  }
-  PointNames::{ sets, between, widest, wide, slots, any }
-}
-
-///| The names of a plot's points (a line's, an area's) under it, spread evenly along it (`chart_point_name_indices`): the
-///| first at the plot's start, the last at its end, each between centred under its point; as many as stand clear of one
-///| another (`chart_point_names_gap` apart) in the plot's width (`chart_point_names_most_in`), at most
-///| `chart_point_names_most`. `sets` holds a set of names a period, `at` says the period shown (a plot of one:
-///| `[categories]`), followed. Every point any width may name has a line of its own (`steady_line`), only
-///| shown or not as the width and the period say; another period puts each at its own point at once (never slid past
-///| another, words never crossing): nothing laid out. `kept`: the plot's own room at its two sides (`chart_plot_room`).
-fn chart_point_names(parent : view::View, sets : () -> Array[Array[String]], at : () -> Int, kept : ChartPadding) -> Unit {
-  let most = desktop_tokens::chart_point_names_most
-  let plan = signals::computed_by(fn(_was : Option[PointNames]) -> PointNames { point_names_plan(parent, sets(), most) }, same=fn(a : PointNames, b : PointNames) -> Bool { a.sets == b.sets && a.wide == b.wide })
-  let set_at = fn() -> Int {
-    let i = at()
-    let n = plan.get().sets.length()
-    if i < 0 || n == 0 { 0 } else if i >= n { n - 1 } else { i }
-  }
-  parent.show(fn() { plan.get().any }, at_once=true, contents=true, fn(parent : view::View) -> Unit {
-    let _ = parent.box(fn(names : view::View) -> Unit {
-      let _ = names.shrink(view::Live::Is(0.0)).padding(view::Live::Is((kept.left, desktop_tokens::chart_axis_gap, kept.right, 0.0))).presses(view::Live::Is(false))
-      let _ = names.by_room(fn(line : view::View, room : view::Room) -> Unit {
-        let _ = line.presses(view::Live::Is(false))
-        // (a name no wider than a label's share of the plot, so its first and its last always stand clear)
-        let name_most = fn() -> Double { label_most(room.width()) }
-        // (whether the period shown names its `i`th point in the room the plot has now: read as it is drawn)
-        let named = fn(p : Int, i : Int) -> Bool {
-          let of = plan.get()
-          let n = of.sets[p].length()
-          let w = if of.widest[p] < name_most() { of.widest[p] } else { name_most() }
-          let k = chart_point_names_most_in(n, most, room.width(), w, desktop_tokens::chart_point_names_gap)
-          chart_point_name_indices(n, k).contains(i)
-        }
-        // (the point `at` picks of the period's set, on a line of `on` as wide as the widest it picks of any; seen while
-        // `seen` says so of it)
-        let name_of = fn(on : view::View, at : (PointNames, Int) -> Int, seen : (Int, Int) -> Bool, stands : view::Lies) -> Unit {
-          let now = fn() -> (String, Double) {
-            let of = plan.get()
-            of.name(set_at(), fn(p) { at(of, p) })
-          }
-          let wide = fn() -> Double {
-            let of = plan.get()
-            let w = of.room(fn(p) { at(of, p) })
-            if w < name_most() { w } else { name_most() }
-          }
-          let gap = if stands == view::Lies::End {
-            Some(fn() {
-              let left = wide() - now().1
-              if left > 0.0 { left } else { 0.0 }
-            })
-          } else {
-            None
-          }
-          let _ = steady_line(on, fn() { now().0 }, wide, style=desktop_tokens::TextStyle::Caption, ink=Ink::Tertiary, gap?=gap, centered=stands == view::Lies::Middle, lines=Lines::One).alpha(view::Live::By(fn() {
-            let (of, p) = (plan.get(), set_at())
-            let i = if p < of.sets.length() { at(of, p) } else { -1 }
-            if i >= 0 && seen(p, i) { 1.0 } else { 0.0 }
-          }))
-        }
-        // (the first, where there are two or more, in the flow, giving the line its height; the rest over it, across its
-        // whole width)
-        name_of(line, fn(of, p) { if of.sets[p].length() >= 2 { 0 } else { -1 } }, fn(_p, _i) { true }, view::Lies::Start)
-        line.each(fn() {
-          let ms : Array[Int] = []
-          for m in 0..<plan.get().slots {
-            ms.push(m)
-          }
-          ms
-        }, fn(m : Int) -> Int { m }, at_once=true, contents=true, fn(line : view::View, m : signals::Signal[Int]) -> Unit {
-          let m = m.untracked()
-          let _ = line.box(fn(slot : view::View) -> Unit {
-            let start = signals::untracked(fn() { plan.get().share(set_at(), m) })
-            // (put at its new point at once with its new name: names sliding past one another would cross words)
-            let way = motion::NodeWay::new(if start < 0.0 { 0.5 } else { start })
-            slot.reacts(fn() { plan.get().share(set_at(), m) }, fn(x : Double) {
-              if x >= 0.0 {
-                way.put(x)
-              }
-            }, at_start=false)
-            let _ = slot
-            .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), None))
-            .lines_up(view::Live::Is(Some(view::Along::Middle)))
-            .presses(view::Live::Is(false))
-            .focusable(view::Live::Is(false))
-            // (its middle on its point)
-            let _ = desktop_tokens::moved_by_way_on_pixels(slot, way, fn(w : Double, _h : Double, t : Double) -> (Double, Double) {
-              ((way.value_at(t) - 0.5) * w, 0.0)
-            })
-            name_of(slot, fn(of, p) { of.point(p, m) }, named, view::Lies::Middle)
-          })
-        })
-        let _ = line.box(fn(slot : view::View) -> Unit {
-          let _ = slot
-          .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), None))
-          .lines_up(view::Live::Is(Some(view::Along::End)))
-          .presses(view::Live::Is(false))
-          .focusable(view::Live::Is(false))
-          // (a plot of one names its point here)
-          name_of(slot, fn(of, p) { of.sets[p].length() - 1 }, fn(p, i) { i == 0 || named(p, i) }, view::Lies::End)
-        })
-      })
-    })
-  })
+  (out, most)
 }
 
 ///| Every how many of `count` value names down a plot `span` tall one is shown, so no two shown stand nearer than `line`
@@ -1360,97 +1120,183 @@ fn chart_value_names_step_across(count : Int, span : Double, w : Double) -> Int 
   step
 }
 
-///| The names of a plot's values (Linear Insights' axis: Caption, tabular, the tertiary grey), each level with its
-///| reference line, in figures `format` writes: down the start of a plot `down` tall, or, where `down` is unsaid (a
-///| sideways plot), across under it, the first from its line, the last up to its own, the rest about theirs. A node of
-///| words a line named, on a plot too short for every one every few of them, so none stand on another. As new values
-///| move the lines each slides to its own on the move tempo from where it is drawn (at once where there are more or fewer
-///| lines than before, none sliding across another), its words the new ones from the first frame: nothing laid out on
-///| its way. As wide as the widest name shown. `kept`: the plot's own room round the lines they name (`chart_plot_room`).
-fn chart_value_names(parent : view::View, spec : () -> ChartSpec, format : FigureFormat, kept : ChartPadding, down? : Double) -> Unit {
-  let init = signals::untracked(spec)
-  let across = down is None
-  let ph = down.unwrap_or(0.0) - kept.top - kept.bottom
-  let style = desktop_tokens::TextStyle::Caption
-  // (worked out once a change and told to every name as one: never a fan-out of the spec to each of them)
-  let ticks = signals::broadcast_signal(chart_value_ticks(init))
-  // (where line `k` stands: down the plot in points, or across it as a share)
-  let line_at = fn(tp : (Double, Double, Array[Double]), k : Int) -> Double {
-    let (lo, hi, ts) = tp
-    let share = if k < ts.length() && hi > lo { (ts[k] - lo) / (hi - lo) } else { 0.0 }
-    if across { share } else { kept.top + (1.0 - share) * ph }
-  }
-  // (`wide`: how wide it is, followed as the layout tells it: read across alone)
-  let make = fn(names : view::View, wide : () -> Double) -> Unit {
-    let _ = names
-    .shrink(view::Live::Is(0.0))
-    .presses(view::Live::Is(false))
-    .lines_up(view::Live::Is(Some(if across { view::Along::Start } else { view::Along::End })))
-    .height(view::Live::By(fn() { Some(down.unwrap_or(desktop_tokens::style_line_of(names, style))) }))
-    names.reacts(fn() { chart_value_ticks(spec()) }, fn(tp) { ticks.set(tp) }, at_start=false)
-    // (the lines named, each its place among them and its words)
-    let named = fn() -> Array[(Int, String)] {
-      let tp = ticks.get()
-      let texts : Array[String] = []
-      for v in tp.2 {
-        texts.push(figure_text(v, format))
-      }
-      let n = texts.length()
-      let step = if n <= 1 {
-        1
-      } else if across {
-        let mut w = 0.0
-        for text in texts {
-          let own = words_width(names, text, style, desktop_tokens::w_regular, tabular=true)
-          w = if own > w { own } else { w }
-        }
-        chart_value_names_step_across(n, line_at(tp, n - 1) * (wide() - kept.left - kept.right), w)
-      } else {
-        chart_value_names_step(n, ph, desktop_tokens::style_line_of(names, style))
-      }
-      let out : Array[(Int, String)] = []
-      for k, text in texts {
-        if k % step == 0 {
-          out.push((k, text))
-        }
-      }
-      out
+///| Every `step`th of `names`, from the first.
+fn chart_names_every(names : Array[ChartName], step : Int) -> Array[ChartName] {
+  let out : Array[ChartName] = []
+  for i, name in names {
+    if i % step == 0 {
+      out.push(name)
     }
-    names.each(named, fn(e : (Int, String)) -> Int { e.0 }, at_once=true, fn(slot : view::View, e : signals::Signal[(Int, String)]) -> Unit {
-      let k = e.untracked().0
-      let way = motion::NodeWay::new(line_at(ticks.untracked(), k))
-      let many = signals::ref_new(ticks.untracked().2.length())
-      slot.reacts(fn() { ticks.get() }, fn(tp) {
-        let n = tp.2.length()
-        if n == many.v {
-          desktop_tokens::go_way(way, slot, line_at(tp, k), desktop_tokens::m_move, reach=if across { signals::untracked(wide) } else { ph }, tint=0.0)
-        } else {
-          way.put(line_at(tp, k))
-        }
-        many.v = n
-      }, at_start=false)
-      // (all at the top, each as wide as its words: their holder as wide as the widest)
-      let _ = slot.height(view::Live::Is(Some(0.0))).shrink(view::Live::Is(0.0))
-      let name = Label(slot, text=fn() { e.get().1 }, style~, ink=Ink::Tertiary, tabular=true, lines=Lines::Clip)
-      let _ = name.shrink(view::Live::Is(0.0)).says(view::Live::By(fn() { Some(view::said(view::Role::Text, label=e.get().1)) }))
-      // (level with its line: its middle on it, but the two at an across plot's ends, which stay inside it)
-      let _ = desktop_tokens::moved_by_way_on_pixels(name, way, fn(w : Double, h : Double, t : Double) -> (Double, Double) {
-        if !across {
-          return (0.0, way.value_at(t) - h * 0.5)
-        }
-        // (the last one's end on its line's own far edge)
-        let before = if k == 0 { 0.0 } else if k == ticks.untracked().2.length() - 1 { w - desktop_tokens::graph_chart_grid_w } else { w / 2.0 }
-        (kept.left + way.value_at(t) * (wide() - kept.left - kept.right) - before, 0.0)
+  }
+  out
+}
+
+///| The names a plot `room` wide has under the reference lines of its values, none cut.
+fn chart_names_fit_values(names : Array[ChartName], room : Double, widest : Double) -> (Array[ChartName], Double) {
+  (chart_names_every(names, chart_value_names_step_across(names.length(), room, widest)), room)
+}
+
+///| The names a plot `room` wide has under its bands: every one, no wider than its band.
+fn chart_names_fit_bands(names : Array[ChartName], room : Double, _widest : Double) -> (Array[ChartName], Double) {
+  (names, room / names.length().to_double())
+}
+
+///| The words of `names`.
+fn chart_names_read(names : Array[ChartName]) -> Array[String] {
+  let out : Array[String] = []
+  for name in names {
+    out.push(name.text)
+  }
+  out
+}
+
+///| How wide the widest of `names` is, each as wide as `wide` says, `0` of none.
+fn chart_widest(names : Array[String], wide : (String) -> Double) -> Double {
+  let mut most = 0.0
+  for name in names {
+    most = cc_max(most, wide(name))
+  }
+  most
+}
+
+///| The names round a plot (`names`, followed), made in `holder` by `make`. As others come, those there fade where they
+///| stand before the new ones are seen, neither over the other, as any words that change in place (`words_turn_way`):
+///| laid out once, at the change. Names that read as before, only elsewhere, are there at once. `across`: they stand
+///| along all of `holder`'s width, else at its start.
+fn chart_names_turn(holder : view::View, names : () -> Array[ChartName], across~ : Bool, make : (view::View, () -> Array[ChartName]) -> Unit) -> Unit {
+  let was = signals::signal([])
+  let way = words_turn_way(holder, names, same=fn(a, b) { chart_names_read(a) == chart_names_read(b) }, leaves=fn(before) {
+    was.set(before)
+    true
+  })
+  let _ = holder.box(fn(on : view::View) -> Unit {
+    let _ = on.grow(view::Live::Is(1.0)).alpha(view::Live::By(fn() { words_turn_in(way.shown(on)) }))
+    make(on, names)
+  })
+  holder.show(fn() { way.goes(holder) }, at_once=true, fn(gone : view::View) -> Unit {
+    let _ = gone
+    .over(view::Live::Is(true))
+    .over_logical(view::Live::Is((Some(0.0), Some(0.0), None, if across { Some(0.0) } else { None })))
+    .points(view::Live::Is(false))
+    .hides(view::Live::Is(true))
+    .alpha(view::Live::By(fn() { words_turn_out(way.shown(gone)) }))
+    make(gone, fn() { was.get() })
+  })
+}
+
+///| A slot in `parent` for each of `names` (followed), known by which of them it is, made by `make`.
+fn chart_names_each(parent : view::View, names : () -> Array[ChartName], make : (view::View, () -> ChartName) -> Unit) -> Unit {
+  follow_eq(parent, names, fn(i, _name) { "\{i}" }, fn(line, name, _i) { let _ = line.box(fn(slot : view::View) -> Unit { make(slot, name) }) })
+}
+
+///| A name round a plot in `parent`: Caption, its figures one width, the tertiary grey, on one line, read out whole
+///| however little of it there is room for.
+fn chart_name_label(parent : view::View, name : () -> ChartName) -> view::View {
+  Label(parent, text=fn() { name().text }, style=desktop_tokens::TextStyle::Caption, ink=Ink::Tertiary, tabular=true, lines=Lines::One)
+  .says(view::Live::By(fn() { Some(view::said(view::Role::Text, label=name().text)) }))
+}
+
+///| Names under a plot (`names`, followed; `chart_names_turn`), `gap` under it: one at its very start from there, one at
+///| its very end up to there, the rest about their places. `fit` says which of them stand there in a room so wide, the
+///| widest of them so wide, and how wide each may be at most (told as it is laid out). They go with the plot where its
+///| start is led (`lead`). `kept`: the plot's own room at its start (`chart_plot_room`).
+fn chart_names_under(
+  parent : view::View,
+  names : () -> Array[ChartName],
+  fit : (Array[ChartName], Double, Double) -> (Array[ChartName], Double),
+  lead : motion::NodeWay,
+  kept : ChartPadding,
+  gap : Double,
+) -> Unit {
+  let style = desktop_tokens::TextStyle::Caption
+  let _ = parent.box(fn(holder : view::View) -> Unit {
+    let _ = holder.shrink(view::Live::Is(0.0)).presses(view::Live::Is(false))
+    chart_names_turn(holder, holder.memo(names), across=true, fn(on, names) {
+      let _ = on.padding(view::Live::Is((kept.left, gap, 0.0, 0.0)))
+      let widest = on.memo(fn() -> Double { chart_widest(chart_names_read(names()), fn(name) { steady_width(on, name, style) }) })
+      let _ = on.by_room(fn(line : view::View, room : view::Room) -> Unit {
+        let _ = line.height(view::Live::By(fn() { Some(desktop_tokens::style_line_of(line, style)) }))
+        let fitted = line.memo(fn() { fit(names(), room.width(), widest()) })
+        chart_names_each(line, fn() { fitted().0 }, fn(slot, name) {
+          let _ = slot
+          .over(view::Live::Is(true))
+          .over_logical(view::Live::By(fn() {
+            let at = name().at
+            let x = if at > 0.0 && at < 1.0 { desktop_tokens::on_pixels(slot, (at - 0.5) * room.width()) } else { 0.0 }
+            (Some(0.0), Some(-x), None, Some(x))
+          }))
+          .lines_up(view::Live::By(fn() {
+            let at = name().at
+            Some(if at <= 0.0 { view::Along::Start } else if at >= 1.0 { view::Along::End } else { view::Along::Middle })
+          }))
+          let _ = desktop_tokens::moved_by_way_on_pixels(slot, lead, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+            (lead.value_at(t) * (1.0 - signals::untracked(name).at), 0.0)
+          })
+          let _ = chart_name_label(slot, name).max_width(view::Live::By(fn() { Some(fitted().1) }))
+        })
       })
     })
-  }
-  let _ = parent.box(fn(names : view::View) -> Unit {
-    if across {
-      let _ = names.by_room(fn(line : view::View, room : view::Room) -> Unit { make(line, fn() { room.width() }) })
-    } else {
-      make(names, fn() { 0.0 })
-    }
   })
+}
+
+///| Names before a plot's start (`names`, followed; `chart_names_turn`), each level with what it names, up to `gap` from
+///| the plot: `tall` high (followed), as wide as the widest and no wider than `most` where said. As that changes they and
+///| the plot (`lead`: how far after its place the plot is drawn to start, in points) go from where they stood to where
+///| they are laid out, on the plot's own move.
+fn chart_names_beside(
+  parent : view::View,
+  names : () -> Array[ChartName],
+  tall : () -> Double,
+  lead : motion::NodeWay,
+  gap~ : Double = 0.0,
+  most? : () -> Double,
+) -> Unit {
+  let _ = parent.box(fn(holder : view::View) -> Unit {
+    let _ = holder.shrink(view::Live::Is(0.0)).presses(view::Live::Is(false)).height(view::Live::By(fn() { Some(tall()) }))
+    let names = holder.memo(names)
+    chart_names_turn(holder, names, across=false, fn(on, names) {
+      let _ = on.padding(view::Live::Is((0.0, 0.0, gap, 0.0))).max_width(view::Live::By(fn() { if most is Some(m) { Some(m()) } else { None } }))
+      chart_names_each(on, names, fn(slot, name) {
+        // (all at the top, each as wide as its words, so their holder is as wide as the widest: its middle on its line)
+        let _ = slot.height(view::Live::Is(Some(0.0))).shrink(view::Live::Is(0.0)).lines_up(view::Live::Is(Some(view::Along::End)))
+        let _ = chart_name_label(slot, name)
+        .shrink(view::Live::Is(0.0))
+        .margin(view::Live::By(fn() {
+          (0.0, desktop_tokens::on_pixels(slot, name().at - desktop_tokens::style_line_of(slot, desktop_tokens::TextStyle::Caption) * 0.5), 0.0, 0.0)
+        }))
+      })
+    })
+    holder.laid_before_moves()
+    holder.reacts(names, fn(_now) {
+      if !holder.was_placed() {
+        return
+      }
+      let by = holder.placed_window_now().2 - holder.laid_window_now().2
+      if by == 0.0 {
+        return
+      }
+      if signals::untracked(fn() { ui::reduced_motion() }) {
+        lead.put(0.0)
+        return
+      }
+      let t = holder.cause_at()
+      desktop_tokens::make_way_from(lead, holder, lead.value_at(t) + by, chart_morph_spring(), t)
+    }, at_start=false)
+    let _ = desktop_tokens::moved_by_way(holder, lead, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) { (lead.value_at(t), 0.0) })
+    let _ = holder.owns(fn() { lead.stop() })
+  })
+}
+
+///| The names of the values of a plot `height` tall before its start, each level with its reference line, on one too short
+///| for all of them every few (`chart_value_names_step`). `kept`: the plot's own room over and under its lines
+///| (`chart_plot_room`).
+fn chart_values_beside(parent : view::View, spec : () -> ChartSpec, format : FigureFormat, height : Double, lead : motion::NodeWay, kept : ChartPadding) -> Unit {
+  let high = height - kept.top - kept.bottom
+  chart_names_beside(parent, fn() {
+    let all = chart_names_of_values(spec(), format)
+    let step = chart_value_names_step(all.length(), high, desktop_tokens::style_line_of(parent, desktop_tokens::TextStyle::Caption))
+    chart_names_down(chart_names_every(all, step), kept.top + high, -high)
+  }, fn() { height }, lead)
 }
 
 ///| What a plot of `spec` keeps in its own place of the room its canvas has round what it draws (`ChartSpec::padding`,
@@ -1485,7 +1331,7 @@ fn chart_plot_canvas(
   on_select : (ChartHover) -> Unit,
   interactive~ : Bool = true,
   tall? : () -> Double,
-  lead? : (view::View) -> Double,
+  lead? : motion::NodeWay,
 ) -> Unit {
   let pad = signals::untracked(spec).padding
   let (start, end, foot) = (pad.left - kept.left, pad.right - kept.right, pad.bottom - kept.bottom)
@@ -1499,7 +1345,7 @@ fn chart_plot_canvas(
     on_hover=fn(h) { on_hover(placed(h)) },
     on_select=fn(h) { on_select(placed(h)) },
     label=label,
-    lead?=lead,
+    lead?=if lead is Some(way) { Some(fn(v : view::View) -> Double { way.shown(v) }) } else { None },
   )
   if tall is Some(h) {
     let _ = canvas.height(view::Live::By(fn() { Some(h() + foot) }))
@@ -1510,12 +1356,12 @@ fn chart_plot_canvas(
 }
 
 ///| What every plot of this file shares: the chart atom `height` tall drawing `spec` in the colours `tones` say (followed, read
-///| from the theme as it is drawn), told of the point under the pointer; a tooltip over it where `tooltip`; `names`
-///| beside it as `axis` says (`0` none, `1` under its bands, `2` beside its bands, `3` under its points, spread evenly:
-///| `chart_point_names`, of `point_names`' sets where said, `4` round it: `chart_radar_names`); a sideways one its values under it
-///| (`chart_value_names`, `down` unsaid); a plot named under its bands or its points (`1`, `3`) has
-///| its values named down its start (`chart_value_names`), but where its values are shares of a whole
-///| (`StackOffset::Expand`). `tones`, `categories` and `point_names`' sets are followed.
+///| from the theme as it is drawn), told of the point under the pointer; a tooltip over it where `tooltip`; `categories`
+///| named as `axis` says (`0` not at all, `1` under its bands, `2` beside its bands, `3` under its points, spread evenly,
+///| `4` round it: `chart_radar_names`); and with bands or points named, its values named on its other side
+///| (`chart_names_of_values`), but standing up where they are shares of a whole (`StackOffset::Expand`). `tones` and
+///| `categories` are followed. `named` (followed): whether room is kept under its points for their names, where there are
+///| any unless said.
 fn chart_plot(
   parent : view::View,
   spec : () -> ChartSpec,
@@ -1530,10 +1376,10 @@ fn chart_plot(
   label : () -> String,
   interactive : Bool,
   on_select : (ChartHover) -> Unit,
-  point_names? : (() -> Array[Array[String]], () -> Int),
+  named? : () -> Bool,
   tall? : () -> Double,
 ) -> view::View {
-  // (how far after its place the plot is drawn to start, in points: `0` but as the names beside it take other room)
+  // (how far after its place the plot is drawn to start, in points: `0` but as the names before it take other room)
   let lead = motion::NodeWay::new(0.0)
   // (worked out once a change, however many read them)
   let categories = {
@@ -1541,16 +1387,15 @@ fn chart_plot(
     fn() { own.get() }
   }
   let init = signals::untracked(spec)
-  let values_named = (axis == 1 || axis == 3) && init.stack_offset != headless_core::StackOffset::Expand
-  let kept = chart_plot_room(init, beside=values_named || axis == 2, under=axis != 0)
+  let values_beside = (axis == 1 || axis == 3) && init.stack_offset != headless_core::StackOffset::Expand
+  let beside = values_beside || axis == 2
+  let kept = chart_plot_room(init, beside~, under=axis != 0)
+  let gap = desktop_tokens::chart_axis_gap
   parent.box(fn(outer : view::View) -> Unit {
     // (a plot, its axes and its names one drawing, the same whichever way words run)
     let _ = reads_ltr(outer).shrink(view::Live::Is(0.0))
-    let named = fn(outer : view::View) -> Unit {
-      if values_named {
-        chart_value_names(outer, spec, format, kept, down=height)
-      }
-      chart_plot_column(outer, axis == 2 || values_named, fn(holder : view::View) -> Unit {
+    let plotted = fn(outer : view::View) -> Unit {
+      chart_plot_column(outer, beside, fn(holder : view::View) -> Unit {
         let hover = signals::signal(chart_hover_none())
         let _ = holder.box(fn(plot : view::View) -> Unit {
           // (as tall as it is drawn, however short its holder: what comes after it, its names and its legend, never on it)
@@ -1566,7 +1411,7 @@ fn chart_plot(
             on_select,
             interactive~,
             tall?=tall,
-            lead?=if axis == 2 { Some(fn(v : view::View) -> Double { lead.shown(v) }) } else { None },
+            lead?=if beside { Some(lead) } else { None },
           )
           // (under the tooltip)
           if axis == 4 {
@@ -1576,16 +1421,15 @@ fn chart_plot(
             let _ = ChartTooltip(plot, hover=fn() { hover.get() }, data~, categories~, format~, slices?=slices)
           }
         })
-        if axis == 2 {
-          chart_value_names(holder, spec, format, kept)
-        }
         if axis == 1 {
-          chart_band_names(holder, categories, false, lead, kept)
+          chart_names_under(holder, fn() { chart_names_of_bands(categories()) }, chart_names_fit_bands, lead, kept, gap)
+        } else if axis == 2 {
+          chart_names_under(holder, fn() { chart_names_of_values(spec(), format) }, chart_names_fit_values, lead, kept, 0.0)
         } else if axis == 3 {
-          match point_names {
-            Some((sets, at)) => chart_point_names(holder, sets, at, kept)
-            None => chart_point_names(holder, fn() { [categories()] }, fn() { 0 }, kept)
-          }
+          let named = named.unwrap_or(fn() { categories().length() > 0 })
+          holder.show(named, at_once=true, contents=true, fn(holder : view::View) -> Unit {
+            chart_names_under(holder, fn() { chart_names_of_points(categories()) }, chart_names_fit_points, lead, kept, gap)
+          })
         }
       })
     }
@@ -1593,18 +1437,17 @@ fn chart_plot(
       // (the names beside the bands a label's share of the row at most, cut past it: the bands always have the rest)
       let _ = outer.by_room(fn(row : view::View, room : view::Room) -> Unit {
         let _ = row.row(view::Live::Is(true))
-        let _ = row.box(fn(names : view::View) -> Unit {
-          // (as tall as the plot, its values' names under it left out, so each stands level with its band)
-          let _ = names.shrink(view::Live::Is(0.0)).height(view::Live::By(fn() { Some(tall.unwrap_or(fn() { height })()) })).max_width(view::Live::By(fn() { Some(label_most(room.width())) }))
-          chart_band_names(names, categories, true, lead, kept)
-        })
-        named(row)
+        let tall = tall.unwrap_or(fn() { height })
+        let bands = fn() { chart_names_down(chart_names_of_bands(categories()), kept.top, tall() - kept.top - kept.bottom) }
+        chart_names_beside(row, bands, tall, lead, gap~, most=fn() { label_most(room.width()) })
+        plotted(row)
       })
+    } else if values_beside {
+      let _ = outer.row(view::Live::Is(true))
+      chart_values_beside(outer, spec, format, height, lead, kept)
+      plotted(outer)
     } else {
-      if values_named {
-        let _ = outer.row(view::Live::Is(true))
-      }
-      named(outer)
+      plotted(outer)
     }
   })
 }
@@ -1646,7 +1489,7 @@ fn chart_over_legend(
 
 ///| A bar chart of `data` (a bar a series a category; piled where `stacked` or where series share a `stack`), across
 ///| where `horizontal`, its plot `height` tall, the names of `categories` under (or beside) its bands and, standing up,
-///| its values named down its start on their faint reference lines (`chart_value_names`), its legend under them where
+///| its values named down its start on their faint reference lines (`chart_names_of_values`), its legend under them where
 ///| `legend` and it holds more than one series (`chart_over_legend`: on top of `height`, as the names are), a tooltip
 ///| telling of the bar under the pointer in figures `format` writes. The bars turn into a new set of values on the move
 ///| tempo, from where they are drawn; `on_select` told of a bar pressed (or Enter on the one the arrows reached). As
@@ -1689,7 +1532,7 @@ pub fn BarChart(
 }
 
 ///| A line chart of `data` (a line a series, a point a category; a series said `dashed` drawn so), on `curve`, its plot
-///| `height` tall, `categories` named under its points (spread evenly, the first and last always: `chart_point_names`),
+///| `height` tall, `categories` named under its points (spread evenly, the first and last always),
 ///| its values named down its start, its legend under them where `legend` and it holds more than one series
 ///| (`chart_over_legend`: on top of `height`, as the names are), a tooltip telling of the points under the pointer. Its
 ///| plot ends on its box's own edge, the room of a point's mark past it, as `BarChart` says.
