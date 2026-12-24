@@ -31,18 +31,21 @@ pub enum AmountPairSide {
   To
 }
 
-///| Observable state owned by the caller for an `AmountPair`.
+///| Observable state owned by the caller for an `AmountPair`. What is typed is what the field of `anchor_side` holds, never
+///| rounded; the other field shows what that comes to. A host writes an amount as a hand does, into the field of its side
+///| (into both at once: `anchor_side` says which of the two is the one typed).
 pub struct AmountPairState {
   pub from_field : ui::Field
   pub to_field : ui::Field
   pub from_unit : signals::Signal[Int]
   pub to_unit : signals::Signal[Int]
   pub anchor_side : signals::Signal[AmountPairSide]
-  anchor_raw : signals::Ref[String]
   pub rate_ok : signals::Signal[Bool]
   pub over_max : signals::Signal[Bool]
   pub swap_count : signals::Signal[Int]
-  syncing : signals::Ref[Bool]
+  // (what the pair last read in each field or put there: one that holds something else has been typed in since)
+  from_known : signals::Ref[String]
+  to_known : signals::Ref[String]
 }
 
 ///|
@@ -53,11 +56,11 @@ pub fn AmountPairState::new(from_text~ : String = "", from_unit~ : Int = 0, to_u
     from_unit: signals::signal(from_unit),
     to_unit: signals::signal(to_unit),
     anchor_side: signals::signal(AmountPairSide::From),
-    anchor_raw: signals::ref_new(amount_raw(from_text)),
     rate_ok: signals::signal(true),
     over_max: signals::signal(false),
     swap_count: signals::signal(0),
-    syncing: signals::ref_new(false),
+    from_known: signals::ref_new(from_text),
+    to_known: signals::ref_new(""),
   }
 }
 
@@ -73,7 +76,37 @@ pub fn AmountPairState::to_raw(self : AmountPairState) -> String {
 
 ///| Current unrounded anchor `(side, raw)`.
 pub fn AmountPairState::anchor(self : AmountPairState) -> (AmountPairSide, String) {
-  (self.anchor_side.get(), self.anchor_raw.v)
+  match self.anchor_side.get() {
+    From => (AmountPairSide::From, self.from_raw())
+    To => (AmountPairSide::To, self.to_raw())
+  }
+}
+
+///| `shown` put into the field of `side` by the pair, its caret at the end: not typed there.
+fn AmountPairState::puts(self : AmountPairState, side : AmountPairSide, shown : String) -> Unit {
+  let (field, known) = match side {
+    From => (self.from_field, self.from_known)
+    To => (self.to_field, self.to_known)
+  }
+  known.v = shown
+  if field.text() != shown {
+    field.set(shown, caret=text::utf8_to_utf16_offset(shown, shown.length()))
+  }
+}
+
+///| Whether either field was typed in since the pair last read or wrote it, by hand or by the host: the anchor is the side
+///| typed in then (both: as `anchor_side` says).
+fn AmountPairState::takes_typed(self : AmountPairState) -> Bool {
+  let from = self.from_field.text()
+  let to = self.to_field.text()
+  let in_from = from != self.from_known.v
+  let in_to = to != self.to_known.v
+  self.from_known.v = from
+  self.to_known.v = to
+  if in_from != in_to {
+    self.anchor_side.set(if in_from { AmountPairSide::From } else { AmountPairSide::To })
+  }
+  in_from || in_to
 }
 
 ///| Convert `raw` from unit `from` to unit `to` via `amount_edit.pion`'s single bounded decimal core.
@@ -113,6 +146,14 @@ fn amount_pair_rate_text(
   }
 }
 
+///|
+fn amount_pair_other(side : AmountPairSide) -> AmountPairSide {
+  match side {
+    From => AmountPairSide::To
+    To => AmountPairSide::From
+  }
+}
+
 ///| Safe lookup of a unit at index `i`.
 fn amount_pair_unit_at(units : Array[AmountUnit], i : Int) -> Option[AmountUnit] {
   if i >= 0 && i < units.length() { Some(units[i]) } else { None }
@@ -128,13 +169,6 @@ struct AmountPairWay {
   title : Double
   clear : Double
   over : AmountPairSide
-}
-
-///| Set a field's text and caret (UTF-16) only when the text actually differs.
-fn amount_pair_set_field(field : ui::Field, shown : String) -> Unit {
-  if signals::untracked(fn() { field.text() }) != shown {
-    field.set(shown, caret=text::utf8_to_utf16_offset(shown, shown.length()))
-  }
 }
 
 ///| How much of the row that goes under the other is seen `down` of the way from `From`'s place to `To`'s: gone by where
@@ -209,130 +243,14 @@ pub fn AmountPair(
   // (the units it is said of, and whether they were so before: the rate itself moved)
   let rate_of = signals::ref_new((-1, -1))
   let rate_moved = signals::ref_new(false)
-  let notify_change = fn(side : AmountPairSide) {
+  let notify_change = fn() {
     match on_change {
-      Some(tell) => tell(signals::untracked(fn() { state.from_raw() }), signals::untracked(fn() { state.to_raw() }), side)
+      Some(tell) => {
+        let (from, to, side) = signals::untracked(fn() { (state.from_raw(), state.to_raw(), state.anchor_side.get()) })
+        tell(from, to, side)
+      }
       None => ()
     }
-  }
-  let update_over_max = fn(from_raw : String, cur_max : Option[String]) {
-    let over = match cur_max {
-      Some(m) => from_raw != "" && amount_compare_raw(from_raw, m) > 0
-      None => false
-    }
-    if signals::untracked(fn() { state.over_max.get() }) != over {
-      state.over_max.set(over)
-    }
-  }
-  let last_written_from : signals::Ref[String] = signals::ref_new(signals::untracked(fn() { state.from_field.text() }))
-  let last_written_to : signals::Ref[String] = signals::ref_new(signals::untracked(fn() { state.to_field.text() }))
-  let set_from = fn(shown : String) {
-    last_written_from.v = shown
-    amount_pair_set_field(state.from_field, shown)
-  }
-  let set_to = fn(shown : String) {
-    last_written_to.v = shown
-    amount_pair_set_field(state.to_field, shown)
-  }
-  // (recompute derived side, rate_ok and footer summary from ONE single rate sample under the syncing guard)
-  let sync_with = fn(fu : Int, tu : Int, r : Option[Option[Double]], cur_max : Option[String], write_anchor_field : Bool) {
-    if state.syncing.v {
-      return
-    }
-    state.syncing.v = true
-    let side = signals::untracked(fn() { state.anchor_side.get() })
-    let raw = state.anchor_raw.v
-    let units = signals::untracked(units)
-    match (amount_pair_unit_at(units, fu), amount_pair_unit_at(units, tu)) {
-      (Some(u_from), Some(u_to)) => {
-        let summary = amount_pair_rate_text(u_from, u_to, rules, separator~, rate?=r)
-        let ok = summary is Some(_)
-        let summary_text = match summary {
-          Some(s) => s
-          None => ""
-        }
-        if signals::untracked(fn() { rate_summary.get() }) != summary_text {
-          rate_moved.v = rate_of.v == (fu, tu)
-          rate_of.v = (fu, tu)
-          rate_summary.set(summary_text)
-        }
-        if signals::untracked(fn() { state.rate_ok.get() }) != ok {
-          state.rate_ok.set(ok)
-        }
-        match side {
-          From => {
-            if write_anchor_field {
-              set_from(amount_shown(raw, separator))
-            } else {
-              last_written_from.v = signals::untracked(fn() { state.from_field.text() })
-            }
-            if !ok || raw == "" {
-              set_to("")
-            } else {
-              match amount_pair_convert(raw, u_from, u_to, rules, rate?=r, invert=false) {
-                Some(to_raw) => set_to(amount_shown(to_raw, separator))
-                None => {
-                  state.rate_ok.set(false)
-                  set_to("")
-                }
-              }
-            }
-            update_over_max(raw, cur_max)
-          }
-          To => {
-            if write_anchor_field {
-              set_to(amount_shown(raw, separator))
-            } else {
-              last_written_to.v = signals::untracked(fn() { state.to_field.text() })
-            }
-            if !ok || raw == "" {
-              set_from("")
-              update_over_max("", cur_max)
-            } else {
-              match amount_pair_convert(raw, u_to, u_from, rules, rate?=r, invert=true) {
-                Some(from_raw) =>
-                match cur_max {
-                  Some(m) if clamp_max && amount_compare_raw(from_raw, m) > 0 => {
-                    mobile_tokens::haptic_reject()
-                    state.anchor_side.set(AmountPairSide::From)
-                    state.anchor_raw.v = m
-                    set_from(amount_shown(m, separator))
-                    match amount_pair_convert(m, u_from, u_to, rules, rate?=r, invert=false) {
-                      Some(clamped_to) => set_to(amount_shown(clamped_to, separator))
-                      None => set_to("")
-                    }
-                    update_over_max(m, cur_max)
-                  }
-                  _ => {
-                    set_from(amount_shown(from_raw, separator))
-                    update_over_max(from_raw, cur_max)
-                  }
-                }
-                None => {
-                  state.rate_ok.set(false)
-                  set_from("")
-                  update_over_max("", cur_max)
-                }
-              }
-            }
-          }
-        }
-      }
-      _ => {
-        if signals::untracked(fn() { rate_summary.get() }) != "" {
-          rate_summary.set("")
-        }
-        if signals::untracked(fn() { state.rate_ok.get() }) {
-          state.rate_ok.set(false)
-        }
-        match side {
-          From => set_to("")
-          To => set_from("")
-        }
-        update_over_max("", cur_max)
-      }
-    }
-    state.syncing.v = false
   }
   parent.box(fn(col : view::View) -> Unit {
     let stacked = kind == AmountPairKind::StackedCards
@@ -381,99 +299,91 @@ pub fn AmountPair(
       let tu = state.to_unit.get()
       read_rate(fu, tu)
     })
-    let sync_from_anchor = fn(write_anchor_field : Bool) {
-      let fu = signals::untracked(fn() { state.from_unit.get() })
-      let tu = signals::untracked(fn() { state.to_unit.get() })
-      let r = signals::untracked(rate_memo)
-      let cur_max = signals::untracked(read_max)
-      sync_with(fu, tu, r, cur_max, write_anchor_field)
-    }
-    let handle_edit = fn(side : AmountPairSide, raw : String, write_anchor_field : Bool) {
-      if state.syncing.v {
-        return
-      }
-      let mut next_raw = amount_raw(raw)
-      let mut rewrite = write_anchor_field
-      if side == AmountPairSide::From && clamp_max {
-        match signals::untracked(read_max) {
-          Some(m) if next_raw != "" && amount_compare_raw(next_raw, m) > 0 => {
-            mobile_tokens::haptic_reject()
-            next_raw = m
-            rewrite = true
+    // (what was typed since, taken; then the side it was not typed on, the line of the rate and whether it is past the
+    // most, all worked out from it at one rate. Whether anything was typed)
+    let work_out = fn() -> Bool {
+      signals::untracked(fn() {
+        signals::batch(fn() {
+          let typed = state.takes_typed()
+          let (fu, tu) = (state.from_unit.get(), state.to_unit.get())
+          let rate = rate_memo()
+          let most = read_max()
+          let pair = match (amount_pair_unit_at(units(), fu), amount_pair_unit_at(units(), tu)) {
+            (Some(from), Some(to)) => Some((from, to))
+            _ => None
           }
-          _ => ()
-        }
-      }
-      state.anchor_side.set(side)
-      state.anchor_raw.v = next_raw
-      sync_from_anchor(rewrite)
-      notify_change(signals::untracked(fn() { state.anchor_side.get() }))
+          let said = match pair {
+            Some((from, to)) => amount_pair_rate_text(from, to, rules, separator~, rate?=rate)
+            None => None
+          }
+          let text = said.unwrap_or("")
+          if rate_summary.get() != text {
+            rate_moved.v = rate_of.v == (fu, tu)
+            rate_of.v = (fu, tu)
+            rate_summary.set(text)
+          }
+          // (what `raw` of `side` comes to on the other; none where there is no rate, or none it can be worked out at)
+          let comes_to = fn(side : AmountPairSide, raw : String) -> Option[String] {
+            match pair {
+              Some((from, to)) if said is Some(_) =>
+              if raw == "" {
+                Some("")
+              } else {
+                match side {
+                  From => amount_pair_convert(raw, from, to, rules, rate?=rate, invert=false)
+                  To => amount_pair_convert(raw, to, from, rules, rate?=rate, invert=true)
+                }
+              }
+              _ => None
+            }
+          }
+          let past = fn(from : String) -> Bool { from != "" && most is Some(m) && amount_compare_raw(from, m) > 0 }
+          let anchor = state.anchor()
+          let mut side = anchor.0
+          let mut raw = anchor.1
+          let mut other = comes_to(side, raw)
+          // (never more than the most, where that is asked for: neither typed nor what is typed on the other side comes to)
+          if clamp_max && most is Some(m) && past(match side { From => if typed { raw } else { "" }; To => other.unwrap_or("") }) {
+            mobile_tokens::haptic_reject()
+            side = AmountPairSide::From
+            raw = m
+            state.anchor_side.set(side)
+            state.puts(side, amount_shown(m, separator))
+            other = comes_to(side, raw)
+          }
+          state.rate_ok.set(other is Some(_))
+          let shown = other.unwrap_or("")
+          state.puts(amount_pair_other(side), amount_shown(shown, separator))
+          state.over_max.set(past(match side { From => raw; To => shown }))
+          typed
+        })
+      })
     }
     let do_swap = fn() {
-      if state.syncing.v {
-        return
-      }
-      let fu = signals::untracked(fn() { state.from_unit.get() })
-      let tu = signals::untracked(fn() { state.to_unit.get() })
-      let next_side = match signals::untracked(fn() { state.anchor_side.get() }) {
-        From => AmountPairSide::To
-        To => AmountPairSide::From
-      }
-      state.from_unit.set(tu)
-      state.to_unit.set(fu)
-      state.anchor_side.set(next_side)
-      state.swap_count.set(signals::untracked(fn() { state.swap_count.get() }) + 1)
-      sync_from_anchor(true)
+      let (fu, tu) = signals::untracked(fn() { (state.from_unit.get(), state.to_unit.get()) })
+      let (side, raw) = signals::untracked(fn() { state.anchor() })
+      signals::batch(fn() {
+        state.from_unit.set(tu)
+        state.to_unit.set(fu)
+        state.anchor_side.set(amount_pair_other(side))
+        state.puts(amount_pair_other(side), amount_shown(raw, separator))
+        state.swap_count.set(signals::untracked(fn() { state.swap_count.get() }) + 1)
+        let _ = work_out()
+      })
       match on_swap {
         Some(tell) => tell(tu, fu)
         None => ()
       }
-      notify_change(next_side)
+      notify_change()
     }
-    // (initial sync on mount via rate_memo without firing on_change)
-    sync_from_anchor(false)
-    // (react to external changes in units, rate, or max via the same cached rate_memo; disposed on unmount)
+    // (as it is made: nothing told of it)
+    let _ = work_out()
+    // (then as anything it comes from changes, a hand's or the host's: what either field holds, the units, what they are
+    // called and measure, the rate, the most)
     col.reacts(
-      fn() {
-        let fu = state.from_unit.get()
-        let tu = state.to_unit.get()
-        let r = rate_memo()
-        let m = read_max()
-        (fu, tu, r, m)
-      },
-      fn(v) { sync_with(v.0, v.1, v.2, v.3, false) },
-      at_start=false,
-    )
-    // (what its units are called or measure changed: what is worked out and said of them again)
-    col.reacts(
-      fn() {
-        let out : Array[(String, Int64, Int64, Int)] = []
-        for u in units() {
-          out.push((u.short, u.num, u.den, u.places))
-        }
-        out
-      },
-      fn(_) { sync_from_anchor(false) },
-      at_start=false,
-    )
-    // (react to programmatic Field::insert / Field::set on either field without looping or overwriting anchor)
-    col.reacts(
-      fn() { state.from_field.text() },
-      fn(words : String) {
-        if !state.syncing.v && words != last_written_from.v {
-          last_written_from.v = words
-          handle_edit(AmountPairSide::From, amount_raw(words), false)
-        }
-      },
-      at_start=false,
-    )
-    col.reacts(
-      fn() { state.to_field.text() },
-      fn(words : String) {
-        if !state.syncing.v && words != last_written_to.v {
-          last_written_to.v = words
-          handle_edit(AmountPairSide::To, amount_raw(words), false)
-        }
+      fn() { (state.from_field.text(), state.to_field.text(), state.from_unit.get(), state.to_unit.get(), units(), (rate_memo(), read_max())) },
+      fn(_) {
+        if work_out() { notify_change() }
       },
       at_start=false,
     )
@@ -542,8 +452,8 @@ pub fn AmountPair(
         on_unit=fn(k : Int) {
           if k != signals::untracked(fn() { state.from_unit.get() }) {
             state.from_unit.set(k)
-            sync_from_anchor(false)
-            notify_change(signals::untracked(fn() { state.anchor_side.get() }))
+            let _ = work_out()
+            notify_change()
           }
         },
         menu~,
@@ -552,7 +462,6 @@ pub fn AmountPair(
         separator~,
         placeholder~,
         disabled~,
-        on_change=fn(raw : String) { handle_edit(AmountPairSide::From, raw, false) },
         on_done?=on_done,
         converts=false,
         keyboard~,
@@ -587,7 +496,12 @@ pub fn AmountPair(
                 disabled~,
                 on_press=fn() {
                   match signals::untracked(read_max) {
-                    Some(m) => handle_edit(AmountPairSide::From, m, true)
+                    Some(m) => {
+                      state.anchor_side.set(AmountPairSide::From)
+                      state.puts(AmountPairSide::From, amount_shown(m, separator))
+                      let _ = work_out()
+                      notify_change()
+                    }
                     None => ()
                   }
                 },
@@ -700,8 +614,8 @@ pub fn AmountPair(
         on_unit=fn(k : Int) {
           if k != signals::untracked(fn() { state.to_unit.get() }) {
             state.to_unit.set(k)
-            sync_from_anchor(false)
-            notify_change(signals::untracked(fn() { state.anchor_side.get() }))
+            let _ = work_out()
+            notify_change()
           }
         },
         menu~,
@@ -710,7 +624,6 @@ pub fn AmountPair(
         separator~,
         placeholder~,
         disabled~,
-        on_change=fn(raw : String) { handle_edit(AmountPairSide::To, raw, false) },
         on_done?=on_done,
         converts=false,
         keyboard~,
