@@ -892,7 +892,11 @@ esac
             for name in ("pionc", "uname"):
                 (root / "bin" / name).chmod(0o755)
             log = root / "asked"
-            env = {**os.environ, "PIONC": str(root / "bin" / "pionc"), "PATH": f"{root / 'bin'}:{os.environ['PATH']}",
+            base_env = {
+                k: v for k, v in os.environ.items()
+                if k not in ("REACH_PREFIX", "REACH_KEY", "RUNNER_TEMP", "GITHUB_EVENT_NAME", "GITHUB_REF", "GITHUB_OUTPUT")
+            }
+            env = {**base_env, "PIONC": str(root / "bin" / "pionc"), "PATH": f"{root / 'bin'}:{os.environ['PATH']}",
                    "STUB_LOG": str(log), "STUB_RED": red, "INVAR_LOOKS_EVERY": looks}
             r = subprocess.run(["bash", str(root / "scripts" / "gates.sh"), "--native-only", "--scope", scope],
                                cwd=root, env=env, capture_output=True, text=True)
@@ -915,6 +919,136 @@ esac
     # Elsewhere: not run, and said so
     rc, asked, out = run("all", system="Linux")
     assert rc == 0 and asked == [] and "playground tests: skipped on Linux" in out, (rc, asked, out)
+
+
+def test_gates_native_only_reach():
+    """`gates.sh --native-only` uses `ci_reach` for Playground tests: PR read mode, main write mode, fail-closed keys."""
+    import json
+
+    stub = r"""#!/bin/bash
+echo "$*" >> "$STUB_LOG"
+case " $* " in
+  *" test "*)
+    write_path=""
+    prev=""
+    for arg in "$@"; do
+      if [ "$prev" = "--write-reach" ]; then
+        write_path="$arg"
+      fi
+      prev="$arg"
+    done
+    if [ -n "$write_path" ]; then
+      if [ "$STUB_SNAP_VERIFIED" = "false" ]; then
+        echo '{"format":"reach-snap-v1","verified":false,"packages":[{"package":"invar_playground"}]}' > "$write_path"
+      else
+        echo '{"format":"reach-snap-v1","verified":true,"packages":[{"package":"invar_playground","rev":"new"}]}' > "$write_path"
+      fi
+    fi
+    if [ "$STUB_SELECTED" = "0" ]; then
+      echo '{"ok":true,"passed":0,"failed":0,"deps_skipped":9,"total":0,"tests":[],"selection":{"mode":"affected","packages":[{"package":"invar_playground","candidates":277,"selected":0,"skipped":277,"fallback_reason":null,"reasons":{"changed":0,"added":0,"fallback":0}}]}}'
+    else
+      tests_json="$(python3 -c 'import json; print(json.dumps([{"ok": True, "name": f"t{i}"} for i in range(2)]))')"
+      echo "{\"ok\":true,\"passed\":2,\"failed\":0,\"deps_skipped\":9,\"total\":2,\"tests\":$tests_json,\"isolated_reruns\":$STUB_RERUNS,\"selection\":{\"mode\":\"affected\",\"packages\":[{\"package\":\"invar_playground\",\"candidates\":2,\"selected\":2,\"skipped\":0,\"fallback_reason\":\"baseline_missing\",\"reasons\":{\"changed\":0,\"added\":0,\"fallback\":2}}]}}"
+    fi
+    ;;
+  *) echo '{"ok":true}' ;;
+esac
+"""
+
+    def setup(root):
+        write_tree(root, {
+            "pion.toml": f'invar = {{ git = "https://github.com/AFK-surf/invar.git", rev = "{"a" * 40}" }}\n',
+            "packages/playground/src/main.pion": "",
+            "bin/pionc": stub,
+            "bin/uname": "#!/bin/bash\necho Darwin\n",
+        })
+        (root / "scripts").mkdir()
+        shutil.copy2(os.path.join(SCRIPT_DIR, "gates.sh"), root / "scripts" / "gates.sh")
+        shutil.copy2(os.path.join(SCRIPT_DIR, "ci_reach.py"), root / "scripts" / "ci_reach.py")
+        for name in ("pionc", "uname"):
+            (root / "bin" / name).chmod(0o755)
+
+    def run_case(scope, event, ref, reach_key, snap_text, selected="0", reruns="0", verified="true"):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            setup(root)
+            runner_temp = root / "rtemp"
+            runner_temp.mkdir()
+            snap_path = runner_temp / "pion-reach.json"
+            if snap_text is not None:
+                snap_path.write_text(snap_text, encoding="utf-8")
+            gh_out = runner_temp / "gh_out"
+            log = root / "asked"
+            base_env = {
+                k: v for k, v in os.environ.items()
+                if k not in ("REACH_PREFIX", "REACH_KEY", "RUNNER_TEMP", "GITHUB_EVENT_NAME", "GITHUB_REF", "GITHUB_OUTPUT")
+            }
+            env = {
+                **base_env,
+                "PIONC": str(root / "bin" / "pionc"),
+                "PATH": f"{root / 'bin'}:{os.environ['PATH']}",
+                "STUB_LOG": str(log),
+                "STUB_SELECTED": selected,
+                "STUB_RERUNS": reruns,
+                "STUB_SNAP_VERIFIED": verified,
+                "REACH_PREFIX": "pion-reach-macos-v1-test-",
+                "REACH_KEY": reach_key,
+                "RUNNER_TEMP": str(runner_temp),
+                "GITHUB_EVENT_NAME": event,
+                "GITHUB_REF": ref,
+                "GITHUB_OUTPUT": str(gh_out),
+            }
+            r = subprocess.run(
+                ["bash", str(root / "scripts" / "gates.sh"), "--native-only", "--scope", scope],
+                cwd=root, env=env, capture_output=True, text=True,
+            )
+            asked = [a for a in log.read_text().splitlines() if a.startswith("test ")]
+            out_txt = gh_out.read_text(encoding="utf-8") if gh_out.exists() else ""
+            saved_snap = snap_path.read_text(encoding="utf-8") if snap_path.exists() else ""
+            return r.returncode, asked, r.stdout + r.stderr, out_txt, saved_snap, runner_temp
+
+    prefix = "pion-reach-macos-v1-test-"
+    base_snap = json.dumps({"format": "reach-snap-v1", "verified": True, "packages": [{"package": "invar_playground"}]})
+    with tempfile.TemporaryDirectory() as td:
+        p = Path(td) / "s.json"
+        p.write_text(base_snap, encoding="utf-8")
+        good_key = prefix + ("b" * 40) + "-" + ci_reach.digest(p)
+
+    # PR read mode with valid key: reads baseline, skips 277/277, does not write snapshot.
+    rc, asked, out, gh_out, _, rtemp = run_case("all", "pull_request", "refs/pull/1/merge", good_key, base_snap, selected="0")
+    assert rc == 0 and len(asked) == 1, (rc, asked, out)
+    assert f"--affected-from {rtemp / 'pion-reach.json'}" in asked[0] and "--write-reach" not in asked[0], asked[0]
+    assert "selected=0/277 skipped=277" in out and gh_out == "", (out, gh_out)
+
+    # PR read mode with missing key: fail-closed to missing path, runs all candidates.
+    rc, asked, out, gh_out, _, rtemp = run_case("playground", "pull_request", "refs/pull/1/merge", "", base_snap, selected="2")
+    assert rc == 0 and len(asked) == 1, (rc, asked, out)
+    assert "--affected-from " in asked[0] and str(rtemp / "pion-reach.json") not in asked[0] and "--write-reach" not in asked[0], asked[0]
+    assert "fallback=baseline_missing" in out and gh_out == "", (out, gh_out)
+
+    # PR read mode with tampered digest key: fail-closed warning and missing baseline.
+    bad_key = prefix + ("b" * 40) + "-" + ("0" * 64)
+    rc, asked, out, gh_out, _, rtemp = run_case("all", "pull_request", "refs/pull/1/merge", bad_key, base_snap, selected="2")
+    assert rc == 0 and len(asked) == 1, (rc, asked, out)
+    assert str(rtemp / "pion-reach.json") not in asked[0] and "unusable test snapshot" in out and gh_out == "", (asked[0], out, gh_out)
+
+    # main push write mode (scope=all): writes and publishes verified snapshot digest.
+    rc, asked, out, gh_out, saved_snap, rtemp = run_case("all", "push", "refs/heads/main", "", None, selected="2", reruns="0", verified="true")
+    assert rc == 0 and len(asked) == 1 and f"--write-reach {rtemp / 'pion-reach-next.json'}" in asked[0], (rc, asked, out)
+    assert gh_out.startswith("reach=") and len(gh_out.strip().split("=")[1]) == 64, gh_out
+    assert '"rev":"new"' in saved_snap, saved_snap
+
+    # main push write mode with isolated_reruns > 0: must NOT publish.
+    rc, _, out, gh_out, _, _ = run_case("all", "push", "refs/heads/main", "", None, selected="2", reruns="1", verified="true")
+    assert rc == 0 and gh_out == "" and "no clean, verified test snapshot to save" in out, (rc, out, gh_out)
+
+    # main push write mode with unverified snapshot: must NOT publish.
+    rc, _, out, gh_out, _, _ = run_case("all", "push", "refs/heads/main", "", None, selected="2", reruns="0", verified="false")
+    assert rc == 0 and gh_out == "" and "no clean, verified test snapshot to save" in out, (rc, out, gh_out)
+
+    # main push with scope=playground: read-only, must NOT pass --write-reach.
+    rc, asked, out, gh_out, _, _ = run_case("playground", "push", "refs/heads/main", "", None, selected="2")
+    assert rc == 0 and "--write-reach" not in asked[0] and gh_out == "", (rc, asked, out, gh_out)
 
 
 UPGRADE_LIBRARY = """///|
@@ -1081,6 +1215,7 @@ def main():
         ("a node drawn by a motion of its own that does not say so (MOTION_NOT_OWNED)", test_motion_owned_gate),
         ("upgrade.py puts words and lists in functions where the compiler asks for one", test_upgrade_puts_right),
         ("gates.sh --native-only runs the playground's own tests in every scope on macOS and no others, red where one is", test_gates_run_the_playground_tests),
+        ("gates.sh --native-only uses verified reach snapshots (PR read, main write, fail-closed)", test_gates_native_only_reach),
     ]
     for name, fn in unified:
         fn()

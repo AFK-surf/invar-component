@@ -93,7 +93,10 @@ selected and skipped counts separately. On a cache miss `main` saves compiled ob
 publishes a new snapshot only after a clean run. Local gates still run every test in scope.
 One macOS job (`macOS arm64`, `macos.yml`)
 runs `--native-only`: the native checks and the Playground's own tests (its app links the system's windows, so Linux
-skips them and says so). It runs on every push to `main`, and on a pull request only where that changes
+skips them and says so). It compares the Playground tests against a verified `reach-snap-v1` snapshot saved on `main`
+only (missing or invalid snapshot, a new pin or toolchain runs all tests; unchanged runs such as `scripts/`, `.github/`
+or `docs/` skip them all, while edits inside dependency sources still run all Playground tests because the app links
+native host/film code). It runs on every push to `main`, and on a pull request only where that changes
 `packages/playground/`, `scripts/`, `.github/`, or a `pion.toml` or `pion.lock`. A pull request that changes
 components and not the Playground gets no macOS run: run `scripts/gates.sh` on macOS before you push it, or its fault
 in the Playground is first seen on `main`. A component's test goes beside it in its package, never in the Playground;

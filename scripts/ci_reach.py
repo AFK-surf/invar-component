@@ -1,4 +1,4 @@
-"""Validate Pion's Linux workspace test selection and the snapshot saved by main."""
+"""Validate Pion's workspace and Playground test selection and the snapshot saved by main."""
 import hashlib
 import json
 import os
