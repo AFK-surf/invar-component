@@ -35,6 +35,9 @@ mobile_tokens = { git = "https://github.com/AFK-surf/invar-ui.git", rev = "<sha>
 mobile_ui = { git = "https://github.com/AFK-surf/invar-ui.git", rev = "<sha>", subdir = "packages/mobile_ui" }
 # tests: mobile_audit, from the same repository and rev
 
+[native]
+allow_deps = ["halt", "host", "hostapi"]
+
 [render_thread]
 enabled = true
 ```

@@ -19,6 +19,9 @@ the components are built against that revision's `view` and `ui`, and are tested
 mobile_tokens = { git = "https://github.com/AFK-surf/invar-ui.git", rev = "<sha>", subdir = "packages/mobile_tokens" }
 mobile_ui = { git = "https://github.com/AFK-surf/invar-ui.git", rev = "<sha>", subdir = "packages/mobile_ui" }
 view = { git = "https://github.com/AFK-surf/invar.git", rev = "<the rev invar-ui's pion.toml names>", subdir = "packages/view" }
+
+[native]
+allow_deps = ["halt", "host", "hostapi"]
 ```
 
 Nothing moves under a pinned commit: an app that stays on the 0.1 commit (and its Invar) keeps building as it did, and
