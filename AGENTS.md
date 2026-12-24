@@ -93,18 +93,27 @@ first narrow the scope by changed paths. Pion compares the tests in scope with a
 selected and skipped counts separately. On a cache miss `main` saves compiled objects before running tests, and
 publishes a new snapshot only after a clean run. Local gates still run every test in scope.
 One macOS job (`macOS arm64`, `macos.yml`)
-runs `--native-only`: the native checks and the Playground's own tests (its app links the system's windows, so Linux
+runs full `--native-only`: the native checks and the Playground's own tests (its app links the system's windows, so Linux
 skips them and says so). It compares the Playground tests against a verified `reach-snap-v1` snapshot saved on `main`
 only (missing or invalid snapshot, a new pin or toolchain runs all tests; unchanged runs such as `scripts/`, `.github/`
 or `docs/` skip them all, while edits inside dependency sources still run all Playground tests because the app links
-native host/film code). It runs on every push to `main`, and on a pull request only where that changes
-`packages/playground/`, `scripts/`, `.github/`, or a `pion.toml` or `pion.lock`. A pull request that changes
+native host/film code). On pull requests, it runs where changes touch `packages/playground/`, `scripts/`, `.github/`, or
+a `pion.toml` or `pion.lock`, skips the planner (`macos-gate`), and records an exact-tree receipt step
+`Verified main tree <tree> (<PION_SHA>)` after `Run native gates` passes on same-repository pull requests targeting
+`main`. On pushes to `main`, `macos-gate` (`Plan macOS run`, Ubuntu, `timeout-minutes: 2`, fail-closed via
+`scripts/ci_macos_reuse.py`) skips `macOS arm64` only when a real green `main` run finished within 4 hours, no cache or
+workflow input changed (`pion.toml`/`pion.lock`, `.github/workflows/macos.yml`, `scripts/ci_macos_reuse.py`,
+`scripts/gates.sh`, `scripts/ci_reach.py`, `scripts/ci-fetch-pion-prebuilt.sh`), and either every changed file is
+strictly non-native (`*.md`, `docs/**`, `skills/**`, `packages/npm-icons/**`, `THIRD_PARTY_NOTICES.md`, `LICENSE`,
+`LICENSE-*`, `.gitignore`, `.github/workflows/npm-icons-ci.yml`) or a same-repository pull request already passed
+`Run native gates` and the matching exact-tree receipt step. A pull request that changes
 components and not the Playground gets no macOS run: run `scripts/gates.sh` on macOS before you push it, or its fault
 in the Playground is first seen on `main`. A component's test goes beside it in its package, never in the Playground;
 a test of what the Playground itself shows, or of components of both paradigms side by side, goes in
 `packages/playground`; a package's test asks the system for nothing (a Tester plays its host), so it is the same on
-both. Both jobs have `timeout-minutes: 3`, a warning past 60 seconds, caches saved on `main` only, enforced by the org
-CI policy gate. Never raise the timeout and never split the job: keep the whole run fast. `scripts/gates.sh` prints
+both. All jobs have `timeout-minutes <= 3` (`macos-gate`: 2; `linux` and `macos`: 3), a warning past 60 seconds, caches
+saved on `main` only, enforced by the org CI policy gate. Never raise the timeout and never split the job: keep the
+whole run fast. `scripts/gates.sh` prints
 where the tests' time goes (each package's, and the twenty slowest tests). A test waits for something to be over with
 `walk_on(t, n)` (`desktop_audit` / `mobile_audit`), which draws only the frames a host would, not `Tester::frames`,
 which draws every one; many cases of one component share one scene.

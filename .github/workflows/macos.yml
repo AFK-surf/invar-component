@@ -26,8 +26,52 @@ env:
   PION_SHA: 3ce68b25c38f0c548c39889f92d0801c31f6e098
 
 jobs:
+  macos-gate:
+    name: Plan macOS run
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      run_macos: ${{ steps.plan.outputs.run_macos }}
+      reason: ${{ steps.plan.outputs.reason }}
+    steps:
+      - name: Record job start
+        run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          # Commits and trees of every branch, a file only when it is read: gh-pages alone holds half a gigabyte of them.
+          filter: blob:none
+
+      - name: Plan macOS run
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.sha }}
+          PION_SHA: ${{ env.PION_SHA }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+        run: python3 -B scripts/ci_macos_reuse.py
+
+      - name: Check 60s duration target
+        if: always()
+        run: |
+          ELAPSED=$(( $(date +%s) - JOB_START_EPOCH ))
+          echo "Job macos-gate duration: ${ELAPSED}s"
+          if [ "$ELAPSED" -gt 60 ]; then
+            echo "::warning title=CI duration > 60s::macos-gate took ${ELAPSED}s (target <= 60s, hard timeout 120s)"
+          fi
+
   macos:
     name: macOS arm64
+    needs: macos-gate
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || needs.macos-gate.result != 'success' || needs.macos-gate.outputs.run_macos != 'false') }}
     runs-on: macos-15
     timeout-minutes: 3
     steps:
@@ -89,14 +133,32 @@ jobs:
         id: gates
         env:
           REACH_KEY: ${{ steps.reach.outputs.cache-matched-key }}
-          EVENT: ${{ github.event_name }}
+        run: bash scripts/gates.sh --native-only
+
+      - name: Record reusable tree receipt
+        id: receipt
+        if: github.event_name == 'pull_request'
+        env:
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_BASE_REPO: ${{ github.event.pull_request.base.repo.full_name }}
         run: |
           set -euo pipefail
-          if [ "$EVENT" = pull_request ]; then
-            bash scripts/gates.sh --native-only --changed-from origin/main
-          else
-            bash scripts/gates.sh --native-only
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ] && [ "$GITHUB_BASE_REF" = "main" ] && [ "$PR_HEAD_REPO" = "$GITHUB_REPOSITORY" ] && [ "$PR_BASE_REPO" = "$GITHUB_REPOSITORY" ]; then
+            tree="$(git rev-parse 'HEAD^{tree}')"
+            if printf '%s\n' "$tree" | grep -Eq '^[0-9a-f]{40}$'; then
+              echo "reusable=true" >> "$GITHUB_OUTPUT"
+              echo "tree=$tree" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
           fi
+          echo "reusable=false" >> "$GITHUB_OUTPUT"
+          echo "tree=" >> "$GITHUB_OUTPUT"
+
+      - name: Verified main tree ${{ steps.receipt.outputs.tree }} (${{ env.PION_SHA }})
+        if: steps.receipt.outputs.reusable == 'true'
+        env:
+          TREE: ${{ steps.receipt.outputs.tree }}
+        run: echo "Verified exact tree ${TREE} on macOS arm64 for main"
 
       - name: Pack Pion CAS before saving
         if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
