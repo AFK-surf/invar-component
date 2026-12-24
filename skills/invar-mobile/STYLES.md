@@ -51,7 +51,11 @@ never a colour, a width or a radius of the app's. They are what makes a look one
 | 10. Button shape | `button_shape : MobileButtonShape` | `Capsule`, `Rounded` (a rounded key: `r_m` from 44 tall, `r_s` under, moved by the roundness) | the corners of every `Button`'s ground | heights and targets; round buttons, chips, segments, the tab bar and toasts stay round |
 | 11. Edge | `edge : MobileEdge` | `None`, `Subtle` (1pt hairline beside lifted shadow), `Crisp` (one 2pt line, the well's grey a step down) | a line round a card, a grey group and a field standing on the page | one inside another (told apart by its fill alone, never a box in a box); controls (no outlined button); its width and its colour |
 | 12. Display weight | `display_weight : DisplayWeight` | `Semibold`, `Bold`, `Black` | the weight of the `Display` figure, `LargeTitle`, `Title1` and a button's words | every other style; every size |
-| 13. Icons | `icons : MobileIcons`, or `with_icon_manner(IconManner)` | `Plain` (a round line of 1.5), `Playful` (a heavy round line over a paler body, `Lively`), `Athletic` (solid, cut, leaning, `Snappy`), `Technical` (a fine line, cut corners, over a paler body, `Snappy`), `Soft` (a heavy round line, `Lively`), `Editorial` (a fine line, nearly square); or each choice by itself in `Invar(IconVariant)`; or another library | how every glyph is drawn, and with a manner the feel of the look | what a glyph shows, its size and its target; a tab that is not chosen stays in lines |
+| 13. Icons | `icons : MobileIcons`, or `with_icon_manner(IconManner)` | `Plain` (a round line of 1.5, `Native`), `Playful` (a heavy round line over a paler body, `Lively`), `Athletic` (heavy, solid, cut, leaning, `Snappy`), `Technical` (a fine line, cut corners, over a paler body, `Snappy`), `Soft` (a heavy round line, `Lively`), `Editorial` (a fine line, nearly square, `Native`); or each choice by itself in `Invar(IconVariant)`; or another library | how every glyph is drawn, and with a manner the feel of the look | what a glyph shows, its size and its target; a chosen tab is solid, and one that is not is in lines, over its paler body where the look has two tones |
+
+One manner for one app; a part of a page has its own only where it is another product, a preview or a game in a chat
+(`provide_look(v, fn(p) { p.with_icon_manner(…) })`). Which one, and how one choice of a manner is said otherwise:
+`skills/invar-icons/STYLES.md`.
 
 What each choice works out to (measured at this revision):
 
@@ -115,7 +119,8 @@ across the foot adds `with_tab_bar(.Docked, labels=true)`.
 
 Turn one with `with_accent`, `with_brand`, `with_neutral`, `with_cta`, `with_roundness`, `with_finish`, `with_feel`,
 `with_faces(heading~, body~)`, `with_material`, `with_dark`, `inverted`, and `with_fill(fill, on?)`,
-`with_canvas`, `with_tab_bar(style, labels~)`, `with_button_shape`, `with_edge`, `with_display_weight`.
+`with_canvas`, `with_tab_bar(style, labels~)`, `with_button_shape`, `with_edge`, `with_display_weight`, `with_icons`, and
+`with_icon_manner(manner)` (the icons and the feel).
 `with_fill` says the fill and its words together: `with_fill(.Vivid)` alone lets the words be worked out, and a
 later `with_fill` without `on` forgets an earlier `on`.
 
@@ -257,7 +262,7 @@ One file an app. Everything a recipe below needs from it:
 
 ```pion
 ///| The app under `look`, light or dark as the system says: built once, at the root (a host's chrome: the one
-///| place that sizes a node). `provide_preset` gives the subtree its theme, its motion's feel and its material.
+///| place that sizes a node). `provide_preset` gives the subtree its theme, its motion's feel, its material and its icons.
 #render_thread
 pub fn MyLookRoot(parent : view::View, look~ : mobile_tokens::MobilePreset, app~ : (view::View) -> Unit) -> view::View {
   parent.box(fn(v : view::View) -> Unit {
@@ -328,7 +333,7 @@ Rules of the file:
 | a control in a tone | `Button(style=mobile_tokens::ButtonStyle::new(tone, emphasis))` | `Tone`: `Neutral`, `Ink`, `Accent`, `Danger`, `Positive`, `Warning`. `Emphasis`: `Solid` (its ground), `Tinted` (a 12% wash, 22% in dark), `Quiet` (the pill's grey, words in the tone), `Plain` (no ground). The kind still says its size, weight and haptic |
 | a card in a tone | `Surface(kind=Well, tone=SurfaceTone::Tinted(tone))` or `Solid(tone)` | the fill (`Solid(.Accent)`: `Theme::accent_fill`); on `Solid`, primary and accent inks become the tone's own words, secondary 72% and tertiary 52% of them, never under the floor |
 | a hero card's glow | `Surface(kind=Well, tone=SurfaceTone::Wash(tone))` | the tone's tint at the card's head going down into the card's own fill at its foot, as faint as `ink` and `ink2` still read on it; the one gradient a surface draws |
-| another look for a subtree | `provide_look(v, fn(p) { ... })` | a theme, a feel and a material worked out again from the turned preset |
+| another look for a subtree | `provide_look(v, fn(p) { ... })` | a theme, a feel, a material and the icons, all from the turned preset |
 
 Positive and warning words are darkened or lightened until they read Lc 60 as words (`tone_ink`); their bright
 colours stay for marks, tracks and solid grounds. Three traps: in a `Solid(.Accent)` card the commit is

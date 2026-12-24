@@ -32,8 +32,8 @@ Look at the real thing, or a film of it, and answer three questions. Never start
 |---|---|
 | a sign, a letter, a state, a building, furniture | `Rest`: a status that stirs looks changed |
 | goes the way it points | `Carry(Sign,..)` for the whole, `Go(Sign,..)` for the last part, `Pair` for two that go opposite ways |
-| hangs | `Rock(Hook(ms),..)`, `Hinge(Hook(ms),..)` for a part: one pivot, on the hook; long things swing slowly |
-| is swung or worked by hand | `Rock(Swung,..)`, `Hinge(Scribbles,..)`, `Carry(Rubs,..)`: the pivot is where the hand holds it |
+| hangs | `Rock(Hook(ms),..)`, `Hinge(Hook(ms),..)` for a part: one pivot, on the hook; long things swing slowly. With a clapper `Ring`: the clapper is part 1 and swings later, and the parts after it are what it sends out. A balance `Weigh`: its beam is part 1 |
+| is swung or worked by hand | `Rock(Swung,..)`, `Hinge(Scribbles,..)`, `Carry(Rubs,..)`: the pivot is where the hand holds it. A glass with something in it `Slosh`: what stays level is the last part |
 | is lifted and falls, or is driven into something | `Go(Weight,..)`, `Hinge(Weight,..)`, `Hinge(Blow(..),..)`: fastest where it hits |
 | sits on an axle | `Spin` by an angle at which it lands on itself, `Hinge(Axle,..)`, `Rotor`, `Globe`, and `Facets` for what is cut: the outline stands, its edges come round |
 | looks out of an open box | `Peek`: part 1 ducks behind the rim and pops up. It is drawn as far as it is seen, with a level lower edge, and its pivot is on that edge. The parts after it are loose: each is thrown up, turned once and caught, with its pivot in its own middle and white round it for the turn |
@@ -47,8 +47,9 @@ Look at the real thing, or a film of it, and answer three questions. Never start
 - **Lines that run along their own way** (rain, steam, a scan, a signature, a gleam) are the set's favourite act: the line is taken in at one end and comes
   out again at the other, without a break and without a jump. Use it for whatever flows, shines or is drawn. Not for a body: a wall that is
   wiped off and written again is a drawing being redone.
-- **Things of one kind act alike.** Before giving a word, look what its neighbours have (`packages/desktop_tokens/src/icon_gesture.pion`): all loudspeakers send, all lids
-  open the one way, `arrow-down` does what `arrow-up` does, downwards. If one of a kind is changed, all are.
+- **Things of one kind act alike.** Before giving a word, look what its neighbours have
+  (`packages/desktop_tokens/src/icon_gesture.pion`): a volume mark and a megaphone send, every box of a loudspeaker beats, a bin
+  and a pot lift their lid the one way, `arrow-down` does what `arrow-up` does, downwards. If one of a kind is changed, all are.
 - **A new icon needs a word, not a curve.** If no drive has the law, add one more drive with its walk to
   `packages/desktop_tokens/src/icon_drive.pion`; everything on that law then has it. A curve for one icon is a fault.
 
@@ -56,7 +57,8 @@ Look at the real thing, or a film of it, and answer three questions. Never start
 
 The flag on a mailbox is put up when there is post in it, and so it is drawn.
 
-1. *Does it do something?* Its flag goes down and up again. That is what it is for, it is one line, and its end goes three units. Yes.
+1. *Does it do something?* Its flag goes down and up again. That is what it is for, it is one line, and its end goes more than
+   five units. Yes.
 2. *What holds it?* A pin at the foot of the flag, so it turns about that in the plane: `Hinge`. *Who moves it?* It is laid down, stays
    there a moment and is put up: `Motor` goes, holds and comes back. *Where is the hinge?* Where the flag meets the box, on the axis of its line.
 3. In the shard the flag is the last part, and its hinge is the pivot of that part:
@@ -71,26 +73,42 @@ The flag on a mailbox is put up when there is post in it, and so it is drawn.
    "mailbox" => Hinge(Motor,-90.0)
    ```
 
-5. Generate, check (`check_icon_ir.py` knows how many parts a word needs and whether its hinge is written down), and film it.
+5. Generate, check (`check_icon_ir.py` knows how many parts a word needs and whether its hinge is written down), build the pictures
+   again ([SKILL.md](SKILL.md), Adding an icon) and film it, as below.
 
 That is all of it. Times, how far it passes its place, what a feel does to it, what happens in the solid, in two tones, leaning, right to left
 and with reduced motion belong to the words and are never said for an icon.
 
 ## 4 Looking at it
 
+A few icons by themselves, a picture every 33 ms (`step-0.png`, `step-8.png` and so on):
+
 ```bash
-python3 scripts/check_icon_motion.py --out out --shots "$SHOTS"
+DESKTOP_SHOTS_OUT=out DESKTOP_SHOTS_ONLY=icons INVAR_AUDIT=frames INVAR_CHAPTER="mailbox bell" INVAR_EVERY=8 "$SHOTS"
 ```
 
-It draws every moving icon 240 times a second: nothing may lose three quarters of its ink, change by more than a fifth between two frames, or
-end anywhere but on its drawing. `INVAR_LOOK=68` (its place among `icon_variants()`) and `INVAR_FEEL=lively` or `brisk` do the same in another
-style. It does not see whether the act is true. For that look at frames 33 ms apart, and once at 16 px:
+`INVAR_LOOK` draws them in another look, by its number among `icon_variants()`: `Plain` 18, `Playful` 34, `Athletic` 124,
+`Technical` 68, `Soft` 8, `Editorial` 24, and 0 is sharp corners with the heaviest pen. `INVAR_FEEL=lively` or `brisk` moves them
+in that feel. An icon is 96 pixels large there. Six times smaller it is one of 16 px, its line a fifth thinner than an app draws
+it. Look for this:
 
 - Parts that touch at rest touch in every frame, and parts that do not touch at rest never do. Look also at the heaviest
   pen and at sharp corners: a gap that holds at S1.5 closes at S2.
 - Look at the filled icon by itself. Its marks are cuts in a plate, and what works as a line can close a gap there.
 - Icons that stand side by side act in one language: the same word, amount and length, mirrored where they are mirrored.
-- The heaviest and liveliest style (`Playful`) goes furthest past its place: look whether that still fits.
+- The heaviest and liveliest style (`INVAR_LOOK=34 INVAR_FEEL=lively`) goes furthest past its place: look whether that still fits.
+
+Then the whole set, before it is handed in:
+
+```bash
+python3 scripts/check_icon_motion.py --out out --shots "$SHOTS"
+```
+
+It draws every icon 240 times a second, 203 large pictures: nothing may lose three quarters of its ink, change by more than a
+fifth between two frames, or end anywhere but on its drawing. It does not see whether an act is true. `INVAR_LOOK` and
+`INVAR_FEEL=brisk` have it do the same in another style. The limits are those of the default style, and a finer line or a quicker
+act goes a little past them: there only a name counts that it did not give before the change. Not `lively`: there the pictures end
+after 732 ms of an act, and a longer one is reported though it lands.
 
 ## 5 What reviews found, and the rule each left behind
 

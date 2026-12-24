@@ -27,7 +27,7 @@ Three rules stand above all others.
 2. **Every drawing is original.** Other sets are a list of ideas and a measure of quality. Never trace, never copy a
    coordinate, never commit a picture of someone else's icon. No company logos and no known characters.
 3. **One drawing, and nothing beside it.** No second drawing for a size, a style or a platform, and no icon's name in the renderer. What
-   differs there is asked of all icons alike.
+   differs there is asked of all icons alike. Only a solid may be drawn for itself, where the outline does not make a good one (step 5).
 
 ## From a wish to an icon in the set
 
@@ -36,11 +36,11 @@ Three rules stand above all others.
 | 1 Is it there? | Search `scripts/invar_icons.txt`, search words too. Often only a word is missing: add that | nothing in the set says it |
 | 2 Is it an icon? | One thing with one outline that a reader knows without its name. Not the mark of a brand or a company, a whole human figure, a sentence. Two ideas in one are a body with a mark in its corner | you can write "a reader knows it is a … by its …" |
 | 3 Has it relatives? | Take the body its relatives have (`icon_bodies.py`, the shard of the nearest one): a page, a cloud, a wheel looks the same everywhere | you know what is given and what is new |
-| 4 Draw | Ten drafts in a file outside the checkout, in the outline (`icon_proof.py --trial`). Squint: the best one is right at 12 px already | it is named right at 12 px by someone who was not told |
-| 5 The solid | Look at what the generator makes of it. Say `solid=` where a mark drowns or the outline of something else comes out | it is the same thing, and as heavy as its neighbours |
-| 6 The styles | All six manners in a row ([STYLES.md](STYLES.md), the sixty-second check). Say what the *thing* is where a rule cannot know (`soft`, `turned`, `body`) | it is the same thing six times |
-| 7 The motion | [MOTION.md](MOTION.md): first whether, then what holds it and who moves it. One word, or `Rest` | the film looks true, or it stands still |
-| 8 List it | One row in `scripts/invar_icons.txt`, a word in `icon_gesture`, whether it turns right to left (Adding an icon, below) | `check_icon_ir.py --strict` has nothing to say |
+| 4 Draw | Ten drafts in a file outside the checkout, in the outline (`icon_proof.py --trial`, Drawing below). Squint: the best one is right at 12 px already | it is named right at 12 px by someone who was not told |
+| 5 The solid | It stands beside the outline on the same proof. Say `solid=` where a mark drowns or the outline of something else comes out | it is the same thing, and as heavy as its neighbours |
+| 6 List it | Into the newest shard, a row in `scripts/invar_icons.txt`, whether it turns right to left, generate, build the pictures (Adding an icon, below). Until then only `--trial` knows it | `check_icon_ir.py --strict` has nothing to say |
+| 7 The styles | All six manners in a row ([STYLES.md](STYLES.md), the sixty-second check). Say what the *thing* is where a rule cannot know (`soft`, `turned`, `body`) | it is the same thing six times |
+| 8 The motion | [MOTION.md](MOTION.md): first whether, then what holds it and who moves it. One word in `icon_gesture`, or none and it rests | the film looks true, or it stands still |
 | 9 In its place | Beside words, in a list, a toolbar and a menu, light and dark, all three pens (Icons in the interface, below) | it is neither the first nor the last thing seen there |
 | 10 Hand it in | Before a commit, below: pictures, tests, gates | everything is green |
 
@@ -60,7 +60,8 @@ by the sausage longer than its bun, a brush by its bristles. Draw that part larg
   gone at 16 px and look nervous above.
 - Say the silhouette aloud. If it is also the silhouette of something else, change the silhouette, not the marks. A
   slice of melon standing on its rind is a traffic cone; lying on its side it is a melon.
-- Check for a neighbour in the set (`check_icon_similarity.py`, or the `identity` column of the size benchmark).
+- Check for a neighbour in the set: search `scripts/invar_icons.txt` for things of the same outline and lay the drafts beside them
+  (`icon_proof.py --trial`, section 3).
 
 ## 2 The numbers
 
@@ -108,21 +109,32 @@ needs an answer in a few words ("the home bar belongs at the bottom") or a mend.
 
 ## 3 Drawing
 
-A shard is a function `draw(add)` in `scripts/icon_shards/`. New objects go into the newest file.
+A shard is a file in `scripts/icon_shards/` with a function `draw(add)`. A draft is the same outside the checkout:
 
 ```python
-face = oval(8, 6, 7, 11, 2)                       # a shape: loops of straight lines and true circles
-roll = oval(8, 6, 7, 11, 2, 4.25)
-rice = grow(face, -1)
-add('sushi', 'square', *plates(0, cut(roll, rice)), *plates(1, oval(8, 6, 2, 3, .5)), pivots=[(8, 8)])
+from icon_cut import cut, grow, oval, plates
+
+
+def draw(add):
+    face = oval(8, 6, 7, 11, 2)                       # a shape: loops of straight lines and true circles
+    roll = oval(8, 6, 7, 11, 2, 4.25)
+    rice = grow(face, -1)
+    add('sushi', 'square', *plates(0, cut(roll, rice)), *plates(1, oval(8, 6, 2, 3, .5)), pivots=[(8, 8)])
 ```
 
-`add(name, family, *parts, pivots=, solid=, hidden=)`. Every part carries the number of the piece it moves
-with. `solid=` is the filled drawing; without it the shells are filled and the `G` and `Q` lines are carved out of them.
-`hidden=` names parts that are only there while the icon moves. `body=` and `turned=` say what lies in the paler ink of a style with two
-tones, where lines and solid do not ([STYLES.md](STYLES.md)). `dark=True` is a thing that is a plate in the outline too, such as
-sunglasses: its `G` and `Q` lines are cut out of it in both looks. `soft=True` is a thing whose rounds are what it is, such as a
-brace, a kettle, a shoulder or the bow of a gift: the corner setting leaves them round.
+The words come from four files of `scripts`: shapes, what combines them, `plates`, `shell`, `rails`, `pen`, `fold` and `SLASH`
+from `icon_cut`; `bend`, `curve`, `moored`, `behind`, `engraved`, `lean` and `leaned` from `icon_parts`; `arrowhead` and
+`round_arrow` from `icon_geom`; bodies, marks and `carved` from `icon_bodies`.
+
+`add(name, family, *parts, pivots=, solid=, hidden=)`. `family` is the frame the thing stands in (`FRAMES` in
+`gen_invar_icons.py`): `square`, `disc`, `upright` or `narrow` for what is higher than wide, `tray` or `strip` for what is wider
+than high; in doubt that of its nearest relative. Every part carries the number of the piece it moves with, and `pivots=` has one
+point for each piece, in the order of the numbers, or a single one that holds them all. `solid=` is the filled drawing; without it
+the shells are filled and the `G` and `Q` lines are carved out of them. `hidden=` names parts that are only there while the icon
+moves. `body=` and `turned=` say what lies in the paler ink of a style with two tones, where lines and solid do not
+([STYLES.md](STYLES.md)). `dark=True` is a thing that is a plate in the outline too, such as sunglasses: its `G` and `Q` lines are
+cut out of it in both looks. `soft=True` is a thing whose rounds are what it is, such as a brace, a kettle, a shoulder or the bow
+of a gift: the corner setting leaves them round.
 
 `bar`, `arc`, `ribbon` and `ring` are lines. The same line is 1.5 wide where `plates` inks it and 1 wide where `cut` takes it
 out of a body. Give no width: a width in a call is a second weight.
@@ -133,7 +145,8 @@ out of a body. Give no width: a width in a call is a second weight.
 | Combine | `join`, `cut`, `common`, then `ease` once at the end. `ease` takes hard corners off with circles |
 | Outline of a body | `shell(part, shape)`; solid: `plates(part, shape)` |
 | A turned-down corner | `fold(part, x, y, across, up)`: a line, not a plate |
-| Lines | `pen(p, q)`, `bend(points, radii)`, `curve(part, *arcs)`; inside a body `plates` with a `bar` or an `arc`, because the same line then cuts the solid |
+| Lines | `pen(p, q)`, `bend(points, radii)`, `curve(part, *arcs)` |
+| A line inside a body | `carved([pen(p, q)])`: ink in the outline and a cut in the solid. Or keep it in a name, `line = bar(p, q)`, ink it with `plates(0, line)` and take it out of the solid yourself: `solid=plates(0, cut(body, line))`. A `pen` or a `bar` alone is black on black there |
 | A part fixed to another | `rails(part, moored(shape, body))`: its line ends inside the body's wall. A gap says "two things" |
 | A part behind another | `behind(shape, front)` in the solid: an even slit keeps both readable |
 | Lines on a solid | `engraved(body, *lines)` |
@@ -141,22 +154,17 @@ out of a body. Give no width: a width in a call is a second weight.
 | Something off or missing | `SLASH` behind the parts; for a long thing on either diagonal, the whole drawing and a small cross where it leaves room: along the strike it is lost under it, across it the two are a pair of scissors. Two things with the strike between them are a percent sign |
 | A leaning object | draw it upright, then `lean(shape)` and `leaned(part, ...)` |
 
-Look before you build:
+Look before you build. Icons of the set that are named stand beside the drafts:
 
 ```bash
-python3 scripts/icon_proof.py --trial draft.py --out proof.png
+python3 scripts/icon_proof.py --trial draft.py bird-cage lantern --out proof.png
 ```
 
-It draws outline, solid and the 16 px size, and prints what the checks would say. Draft in a file outside the
-checkout, look at ten variants, and move the best one in. Then generate, check and render:
-
-```bash
-python3 scripts/gen_invar_icons.py
-```
-
-```bash
-python3 scripts/check_icon_ir.py --strict
-```
+It draws outline and solid, and small beside them the outline at 16 and 12 px. Its name stands under each, so for a reader who is
+not to be told call the drafts `a`, `b` and `c`. It prints what the gates would say, and four lines that stop nothing. `mass` is a
+question: lines and masses are mixed, is that meant? One icon in six has it, the sushi too. `seat` is said of signs, which keep
+the box of their neighbours. `holes` and `crowded` are whites that close up at small sizes, and hardly an icon of the set has
+them: draw fewer parts, each larger.
 
 Objects are seated by `icon_place`: the mean of the box's middle and the silhouette's middle goes to the centre of the
 square, by at most what the margin allows. The signs of a toolbar or a text keep the box their neighbours have: a file of
@@ -166,21 +174,39 @@ middles misleads the rule. An object made of lines alone takes the family `squar
 
 ### Adding an icon
 
-1. **Draw it**: `add(name, ...)` in the newest shard, as above.
+1. **Move it in**: the best draft goes into the newest shard, the last of `SHARDS` in `gen_invar_icons.py`.
 2. **List it**: one row in `scripts/invar_icons.txt`, in its category, beside its nearest relative. The month is the one
    you add it in, and the page shows the newest month as "New". Search words are what someone types who does not know the
    name, at least three: other words for the thing (`trash` is also `delete remove bin`), what it is used for, what it
    belongs to (`apple` is a `fruit`), never the name again, and no more than fill the two lines a page keeps for them.
    A `*` gives the solid drawing a name of its own; that is for icons a control turns on, all others are filled through
    the suite.
-3. **Give it a word** in `icon_gesture.pion` if it moves ([MOTION.md](MOTION.md)). Without one it rests.
-4. **Say whether it turns** right to left, if it is not its own mirror: in `desktop_tokens::glyph_mirrors`, or among the
-   ones that keep still in `glyph_mirror_test.pion`. What points along the reading but holds a figure or a tick is drawn
-   again under its name and `-rtl`: a row in `glyph_rtl_own` puts that one in its place, and it keeps still.
+3. **Say whether it turns** right to left, if it is not its own mirror: in `glyph_mirrors`
+   (`packages/desktop_tokens/src/optical.pion`), or among the ones that keep still, `glyph_mirror_test_keeps` in
+   `packages/desktop_ui/src/glyph_mirror_test.pion`. What points along the reading turns; what only happens to be lopsided keeps
+   still. What points along the reading but holds a figure or a tick is drawn again under its name and `-rtl`: a row in
+   `glyph_rtl_own` puts that one in its place, and it keeps still.
+4. **Generate and check**. Nothing else knows the set: categories, order, counts, search and the page are generated from the
+   list, and no test or text says how many there are.
 
-Then `python3 scripts/gen_invar_icons.py`. Nothing else knows the set: categories, order, counts, search and the page are
-generated from the list, and no test or text says how many there are. `check_icon_ir.py` says which of the first
-three steps is missing, the test the fourth.
+   ```bash
+   python3 scripts/gen_invar_icons.py
+   python3 scripts/check_icon_ir.py --strict --commits origin/main
+   ```
+
+5. **Build the pictures.** Every command here and in the other pages that says `$SHOTS` means this binary. The drawings and the words for
+   motion are inside it, so it is built again after each change of one.
+
+   ```bash
+   export SHOTS=/tmp/shots
+   (cd packages/desktop_shots && pionc build --release -o "$SHOTS" .)
+   ```
+
+6. **Give it a word** in `packages/desktop_tokens/src/icon_gesture.pion` if it moves ([MOTION.md](MOTION.md)). Without one it rests.
+
+The generator says when a drawing has no row or a row no drawing, `check_icon_ir.py` when the search words are too few or a word
+for motion does not fit the parts, and the test "glyph_mirrors" of `desktop_ui` when the third step is missing. A forgotten word
+stops nothing, for half of the set has none: with `--commits origin/main` the check names the new icons that rest.
 
 **A name is for good.** Apps ask for icons by name, so a row is never renamed or taken out, and the gate compares the list
 with the branch it goes into. A better name is a search word. A better drawing goes under the old name. If the thing itself is
@@ -210,6 +236,14 @@ An icon that is right on its sheet can still be wrong in a row. Judge it there: 
 chips, in light and dark, at all three strokes (`DESKTOP_SHOTS_ONLY=icons-ui`, scenes and sets in
 `packages/desktop_shots/src/shots_icons_ui.pion`). Ask five things of each picture: proportion, detail, does one mark stand out, where is the
 weight, is it balanced. What went wrong there was nearly always a rule of the components and not a drawing.
+
+A new icon is in none of these windows. This puts it into rows beside words, and with `INVAR_UI_TYPE=caption` at 12 pt:
+
+```bash
+DESKTOP_SHOTS_OUT=out DESKTOP_SHOTS_ONLY=icons-ui INVAR_UI_SCENE=subjects INVAR_CHAPTER="mailbox bell" "$SHOTS"
+```
+
+For the list, the toolbar and the menu write its name into the scene for as long as you look.
 
 - **Measure the ink of the glyph that is drawn**, not of the default set: `glyph_clear` reads the suite's style and pen.
 - **A gap is counted from the ink**, on both sides of a word: `glyph_leads` for the glyph before it, `glyph_trails` for the
@@ -242,8 +276,8 @@ to be.
 
 ## 7 Before a commit
 
-1. `python3 scripts/check_icon_ir.py --strict` and `python3 scripts/selftest_desktop_gates.py`. A new check comes with a
-   failing example in the selftest.
+1. `python3 scripts/check_icon_ir.py --strict --commits origin/main` and `python3 scripts/selftest_desktop_gates.py`. A new check
+   comes with a failing example in the selftest.
 2. The tests of `invar_icons`, `desktop_tokens`, `desktop_icon_pack` and `desktop_ui`, and `mobile_ui` after a change of the renderer.
 3. `python3 scripts/check_icon_motion.py --out DIR --shots BINARY` after any change of parts, pivots or gestures, and
    once in `INVAR_LOOK=68 INVAR_FEEL=brisk` after one of the renderer.

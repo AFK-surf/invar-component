@@ -101,7 +101,7 @@ said over every spring in one place, as a way sets out (`feel_spec`, inside `go_
 - What makes way for another never passes its end, in any feel, and all of it goes in one feel, the card's that
   changed shape (every reshape): two things side by side on two springs close on each other and part. The give is for
   what goes alone: a knob, a card that pops up, a glyph.
-- Anything but a spring (a tween by the clock) stays as said under `Lively`; a spring tuned to its look (a glass
+- Anything but a spring (a tween by the clock) stays as said under `Lively` and `Brisk`; a spring tuned to its look (a glass
   menu's morph) keeps its own landing (`lands=false`).
 - The acts of Invar's icons go in the same feel: an act takes `MotionFeel::tempo` of its time and does
   `MotionFeel::give` of what it does besides its way, winding up, passing its place, swinging back (`Lively` 1.45,

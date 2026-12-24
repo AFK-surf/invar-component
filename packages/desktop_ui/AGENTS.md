@@ -30,7 +30,7 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   spinner, a `loader`). Ask `icons_move`, or set out on `icon_way_on`, never `reduced_motion` alone.
 - Where icons move, one moves when what it stands for happens, never because a pointer passes: `AnimatedGlyph` with
   `active` for another state, `done` for an act that is done again and again, `act` with `brisk` and `place` where a place
-  is chosen (only what turns or opens acts there), `WorkMark` for the state of a piece of work. See "When an icon moves"
+  is chosen (only what turns or swings acts there), `WorkMark` for the state of a piece of work. See "When an icon moves"
   in the spec. `INVAR_UI_FILM=1 DESKTOP_SHOTS_ONLY=icons-ui` films all of them in one window.
 - `packages/invar_icons` holds the original Invar drawings; `packages/desktop_icon_pack` four imported open-source packs (Lucide ISC, Tabler MIT, Phosphor MIT, Remix
   Icon 4.8.0 Apache-2.0) and precomputed mathematical optical offsets (`icon_pack`, `pack_shapes_in`,

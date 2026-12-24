@@ -26,10 +26,13 @@ viewer drew them right.
 ## The benchmark by size
 
 `scripts/icon_bench.py` measures an overview sheet beside a reference set at 10, 12, 14, 16 and 20 px, through the same
-pipe and at four offsets to the pixel grid. The reference is an array of 32 x 32 tiles kept outside the checkout.
+pipe and at four offsets to the pixel grid. The reference is an array of 32 x 32 tiles kept outside the checkout; without it
+the bars written down in the script are used. The first command draws the sheets ([SKILL.md](SKILL.md), Adding an icon, says how
+`$SHOTS` is built): `overview-light.png`, `-dark`, `-filled`, `-sharp`, `-hairline`, `-heavy` and `-small`.
 
 ```bash
-python3 scripts/icon_bench.py before.png after.png --reference tiles.npy
+DESKTOP_SHOTS_OUT=out DESKTOP_SHOTS_ONLY=icons INVAR_AUDIT=overview "$SHOTS"
+python3 scripts/icon_bench.py before/overview-light.png out/overview-light.png --reference tiles.npy
 ```
 
 - `detail`: how much of the drawing can be read back from so few pixels

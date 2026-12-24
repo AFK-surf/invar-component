@@ -739,9 +739,11 @@ Its code is `d0s0tkr`.
 | `dark` | `false`, `true` | the look; the person's, said with `with_dark` |
 
 Builders, each returning a new preset: `with_dark`, `inverted` (the other look), `with_brand`, `with_brand_on`,
-`with_cta`, `with_edge`, `with_finish`, `with_feel`, `with_contrast`, `with_neutral`, `with_canvas_tone`,
-`with_radius`, `with_control_shape`, `with_menus(menu_look, menu_accent)`, `with_display_weight`,
-`with_fields(field_style, focus_style)`, `with_optical_strength`, `with_metrics`, `with_scrim_tone`, `with_density`, `with_body_weight`; `branded()` (a panel of it on its brand's deep colour) and `menu_preset()`
+`with_cta`, `with_cta_brand`, `with_edge`, `with_finish`, `with_feel`, `with_icon_manner(manner)` (the four icon choices
+and the feel), `with_contrast`, `with_neutral`, `with_canvas_tone`, `with_radius`, `with_control_shape`,
+`with_menus(menu_look, menu_accent)`, `with_display_weight`, `with_fields(field_style, focus_style)`,
+`with_optical_strength`, `with_metrics`, `with_scrim_tone`, `with_density`, `with_body_weight`, `with_leading`;
+`branded()` (a panel of it on its brand's deep colour) and `menu_preset()`
 (what a menu of it is drawn in); any other field through `SuitePreset::{ ..p, style: … }`.
 
 ### 10.3 What is derived

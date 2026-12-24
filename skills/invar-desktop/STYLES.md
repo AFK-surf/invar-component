@@ -309,14 +309,15 @@ from the word, by what the product is for:
 |---|---|---|---|
 | `Plain` (default) | tools, work | a round line of 1.5 | `Restrained` |
 | `Playful` | games, children, rewards | a heavy round line over a paler body | `Lively` |
-| `Athletic` | sport, speed, live scores | solid, cut corners, leaning forward | `Brisk` |
+| `Athletic` | sport, speed, live scores | heavy and solid, cut corners, leaning forward | `Brisk` |
 | `Technical` | instruments, engineering, terminals | a fine line with cut corners over a paler body | `Brisk` |
 | `Soft` | health, home, social | a heavy round line | `Lively` |
 | `Editorial` | reading, news | a fine line, nearly square | `Restrained` |
 
 One manner for one app, and the rest of the suite with it: round icons beside square buttons, or fine ones beside heavy
-titles, are wrong however good each is. `DESKTOP_SHOTS_ONLY=icons-manners` draws six small apps, each in its manner. More on
-choosing: `skills/invar-icons/STYLES.md`.
+titles, are wrong however good each is. A part of a page has a manner of its own only where it is another product, a
+preview or a game in a chat (§3, a part in another look). `DESKTOP_SHOTS_ONLY=icons-manners` draws six small apps, each in
+its manner. More on choosing, and one choice of a manner said otherwise: `skills/invar-icons/STYLES.md`.
 
 `display_weight` says how heavy the display words are: the titles (`Title1`, `Title2`, `Title3`: `Title(level=1…3)`
 and any `Label` in those styles) and a metric's figures (`MetricCard`, `StatCard`, `KpiChart`).
@@ -363,7 +364,7 @@ role into colours. An app passes no colour, width, radius or shadow to a compone
 | A media player's progress line | `Slider(look=desktop_tokens::SliderLook::Scrubber)` | the same 4pt track, its played part in the accent's fill (`Theme::accent_fill`: a brand's own colour), a 12pt round knob for the standard 16pt one; pressed, dragged and stepped by the keys as any slider |
 | A tab strip that carries the accent | `Tabs(tone=Tone::Accent)` | the underline in the tone, or the chosen pill washed with it |
 | A badge heavier or lighter than its kind | `Badge(emphasis=Emphasis::Solid)` or a lighter one | a solid capsule, or a soft wash |
-| A whole part of the screen in another look: a dark hero, a high-contrast panel, a partner's card, a panel on the brand's deep colour | `desktop_tokens::provide_look(v, fn(held) { held.inverted() })`, `.with_contrast(…)`, `.with_brand(seed)`, `.with_edge(…)`, `.branded()`, `.with_canvas_tone(…)` | the holder's preset changed and the theme made from it again, so its dark twin, contrast and presses come with it; a dialog or a menu opened inside takes it on. Call it before `v` holds anything |
+| A whole part of the screen in another look: a dark hero, a high-contrast panel, a partner's card, a panel on the brand's deep colour, a preview of another product | `desktop_tokens::provide_look(v, fn(held) { held.inverted() })`, `.with_contrast(…)`, `.with_brand(seed)`, `.with_edge(…)`, `.branded()`, `.with_canvas_tone(…)`, `.with_icon_manner(…)` | the holder's preset changed and the theme made from it again, so its dark twin, contrast and presses come with it; a dialog or a menu opened inside takes it on. Call it before `v` holds anything |
 
 `provide_look` changes a preset, never a colour. If what you need cannot be said as a preset or a role, it is missing
 from the library: §4 step 3.

@@ -899,6 +899,8 @@ def test_icon_ir():
     motion='pub fn icon_motion(name : String) {\n  "bell" => Script\n}'
     gesture='pub fn icon_gesture(name : String) {\n  "bell" | "ghost" => Dip\n}'
     assert list(check_icon_ir.stray_gestures(motion,gesture,["bell"]))==["icon_gesture: no icon called ghost","icon_gesture: bell already has a scene"]
+    # Of what is new the one with neither a word nor a scene is named. What was there before rests on purpose.
+    assert check_icon_ir.silent(motion,gesture,["bell","ghost","house","lamp"],["house"])==["lamp"]
     assert 'rail budget' in issues(points=check_icon_ir.MOST_POINTS*drawings+1)
     assert 'source budget' in issues(' '*(check_icon_ir.MOST_BYTES*drawings+1))
     assert 'stale drawing stream' in issues(data+' ')
