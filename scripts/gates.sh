@@ -19,8 +19,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# On a main cache miss, CI saves the compiled objects between these two steps.
-# The first step runs all checks and builds the tests. Only the second runs them.
+# On main, CI saves the compiled objects between these two steps, and looks at what passed in the merged pull requests.
+# The first step runs all checks and builds the tests. Only the second runs them. With --native-only: the macOS job's.
 ci_phase=""
 native_only=0
 scope=""
@@ -147,8 +147,8 @@ gate() {
     base="$(python3 -B scripts/ci_reach.py)"
     set -- "$@" --affected-from "${base:-$tmpdir/missing}"
     reach=read
-    # REACH_FOR_MAIN: ci.yml says it of a pull request of this repository to main, which looks at what passed in it,
-    # whatever its scope. Main's own snapshot is of the whole workspace.
+    # REACH_FOR_MAIN: ci.yml and macos.yml say it of a pull request of this repository to main, which looks at what
+    # passed in it, whatever its scope. Main's own snapshot is of the whole workspace.
     if [ "${REACH_FOR_MAIN:-}" = true ] ||
         { [ "$scope" = all ] && [ "${GITHUB_EVENT_NAME:-}" = push ] && [ "${GITHUB_REF:-}" = refs/heads/main ]; }; then
       reach=write
@@ -302,7 +302,7 @@ esac
 build_tests() {
   local started
   started="$(date +%s)"
-  set -- test -D "INVAR_LOOKS_EVERY=$looks_every" --no-run --write-reach "${RUNNER_TEMP:-$tmpdir}/pion-reach-now.json" ${tested[@]+"${tested[@]}"}
+  set -- test -D "INVAR_LOOKS_EVERY=$looks_every" --no-run --write-reach "${RUNNER_TEMP:-$tmpdir}/pion-reach-now.json" "$@"
   echo "+ pionc $*"
   local rc=0
   "$compiler" "$@" || rc=$?
@@ -383,12 +383,18 @@ task_playground_tests() {
 }
 
 if [ -n "$ci_phase" ]; then
-  if [ "$scope" != all ] || [ "$native_only" != 0 ] || [ "$(uname -s)" != Linux ]; then
-    echo "CI test phases need the whole Linux workspace" >&2
+  ci_system=Linux
+  if [ "$native_only" = 1 ]; then
+    ci_system=Darwin
+  fi
+  if [ "$scope" != all ] || [ "$(uname -s)" != "$ci_system" ]; then
+    echo "CI test phases need the whole workspace, on Linux or, with --native-only, on macOS" >&2
     exit 2
   fi
   if [ "$ci_phase" = --ci-test ]; then
-    gate test --json --timings
+    if [ "$native_only" = 0 ]; then
+      gate test --json --timings
+    fi
     task_playground_tests
     exit 0
   fi
@@ -435,6 +441,10 @@ if [ "$native_only" = 1 ]; then
       ;;
   esac
   echo "[gates] native-check: $(( $(date +%s) - t0 ))s"
+  if [ "$ci_phase" = --ci-prepare ]; then
+    build_tests --only-pkg packages/playground
+    exit 0
+  fi
   task_playground_tests
   echo "[gates] total (native-only, scope=${scope}): $(( $(date +%s) - TOTAL_START ))s"
   exit 0
@@ -462,7 +472,7 @@ t2="$(date +%s)"
 # The tests are built here, where the longest of the checks leave cores idle, and run after them. The build is the longest
 # line of work that no second core can take over, so the checks give way to it.
 if [ "$scope" != playground ]; then
-  spawn_task "test_build" build_tests
+  spawn_task "test_build" build_tests ${tested[@]+"${tested[@]}"}
 fi
 renice -n 5 -p "$$" > /dev/null
 spawn_task "doc_colors" task_doc_colors

@@ -21,6 +21,7 @@ import urllib.request
 
 MACOS_JOB_NAME = "macOS arm64"
 NATIVE_GATES_STEP = "Run native gates"
+MAIN_TESTS_STEP = "Run the prepared Playground tests"
 RECEIPT_STEP_PREFIX = "Verified main tree "
 WORKFLOW_FILE = "macos.yml"
 MAX_MAIN_CACHE_AGE_SECS = 14400
@@ -198,7 +199,8 @@ def find_latest_green_main_run(api_get, gh_repo, current_run_id):
             return None, "main_job_incomplete"
         if job.get("conclusion") == "skipped":
             continue
-        if job.get("conclusion") != "success" or not step_succeeded(job, NATIVE_GATES_STEP):
+        if job.get("conclusion") != "success" or not (
+                step_succeeded(job, NATIVE_GATES_STEP) and step_succeeded(job, MAIN_TESTS_STEP)):
             continue
         completed_at = parse_iso_utc(job.get("completed_at"))
         if completed_at is None:
@@ -349,7 +351,12 @@ def validate_workflow_text(text):
         "|| needs.macos-gate.result != 'success' || needs.macos-gate.outputs.run_macos != 'false') }}"
     )
     assert expected_if in macos, "macos fail-closed if mismatch"
-    assert "run: bash scripts/gates.sh --native-only" in macos, "macos must run gates.sh --native-only"
+    assert "            bash scripts/gates.sh --native-only\n" in macos, "a pull request must run gates.sh --native-only"
+    assert "            bash scripts/gates.sh --native-only --ci-prepare\n" in macos, "main must build before it tests"
+    assert f"      - name: {MAIN_TESTS_STEP}\n" in macos, "missing main's tests step name"
+    assert "        run: bash scripts/gates.sh --native-only --ci-test\n" in macos, "main must run the prepared tests"
+    assert (macos.index("Save Pion CAS") < macos.index("ci_reach.py --tested") < macos.index("--ci-test")
+            < macos.index("Save verified test snapshot")), "main saves its objects, looks at pull requests, then tests"
     assert "--changed-from" not in macos, "macos must not pass --changed-from"
     assert "PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}" in macos, "missing PR_HEAD_REPO"
     assert "PR_BASE_REPO: ${{ github.event.pull_request.base.repo.full_name }}" in macos, "missing PR_BASE_REPO"
@@ -406,6 +413,8 @@ def self_test():
 
     def ok_step(name, conclusion="success"):
         return {"name": name, "status": "completed", "conclusion": conclusion}
+
+    main_steps = [ok_step(NATIVE_GATES_STEP), ok_step(MAIN_TESTS_STEP)]
 
     def git(root, *args):
         subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
@@ -468,7 +477,7 @@ def self_test():
             return plan_macos_run(env=env, repo_root=root, api_get=api, now=now)
 
         main_ok = {"workflow_runs": [make_run(10, "push", base_sha, "2026-06-01T11:29:00Z")]}
-        main_jobs_ok = {10: make_jobs(10, base_sha, steps=[ok_step(NATIVE_GATES_STEP)])}
+        main_jobs_ok = {10: make_jobs(10, base_sha, steps=main_steps)}
         receipt = receipt_step_name(feat_tree, pion_sha)
 
         # Exact tree PR receipt hit + GITHUB_OUTPUT write.
@@ -505,20 +514,24 @@ def self_test():
         assert run_case(feat_sha, {"workflow_runs": [make_run(11, "push", base_sha, "2026-06-01T11:55:00Z")]}, pr_ok, {11: make_jobs(11, base_sha, conclusion="skipped")}) == (True, "main_cache_refresh")
 
         # Main cache > 4h forces refresh.
-        assert run_case(feat_sha, main_ok, pr_ok, {**jobs_ok, 10: make_jobs(10, base_sha, completed_at=stale_iso, steps=[ok_step(NATIVE_GATES_STEP)])}) == (True, "main_cache_refresh")
+        assert run_case(feat_sha, main_ok, pr_ok, {**jobs_ok, 10: make_jobs(10, base_sha, completed_at=stale_iso, steps=main_steps)}) == (True, "main_cache_refresh")
 
         # Cache/workflow input changes force run even with matching PR receipt.
         for sha, tree, prev in ((lock_sha, lock_tree, mixed_sha), (wf_sha, wf_tree, lock_sha), (gates_sha, gates_tree, wf_sha)):
             mr = {"workflow_runs": [make_run(10, "push", prev, "2026-06-01T11:29:00Z")]}
-            jm = {10: make_jobs(10, prev, steps=[ok_step(NATIVE_GATES_STEP)]), 20: make_jobs(20, "a" * 40, steps=[ok_step(NATIVE_GATES_STEP), ok_step(receipt_step_name(tree, pion_sha))])}
+            jm = {10: make_jobs(10, prev, steps=main_steps), 20: make_jobs(20, "a" * 40, steps=[ok_step(NATIVE_GATES_STEP), ok_step(receipt_step_name(tree, pion_sha))])}
             assert run_case(sha, mr, pr_ok, jm) == (True, "cache_inputs_changed")
 
         # Pure non-native changes skip; mixed docs with .pion or scripts/ does not skip.
         mr_feat = {"workflow_runs": [make_run(10, "push", feat_sha, "2026-06-01T11:29:00Z")]}
-        jm_feat = {10: make_jobs(10, feat_sha, steps=[ok_step(NATIVE_GATES_STEP)])}
+        jm_feat = {10: make_jobs(10, feat_sha, steps=main_steps)}
         assert run_case(docs_sha, mr_feat, {"workflow_runs": []}, jm_feat) == (False, "non_native_changes_only")
         mr_docs = {"workflow_runs": [make_run(10, "push", docs_sha, "2026-06-01T11:29:00Z")]}
-        jm_docs = {10: make_jobs(10, docs_sha, steps=[ok_step(NATIVE_GATES_STEP)])}
+        # A green main job that built the tests and did not run them vouches for nothing.
+        for steps in ([ok_step(NATIVE_GATES_STEP)], [ok_step(NATIVE_GATES_STEP), ok_step(MAIN_TESTS_STEP, conclusion="skipped")]):
+            built_only = {**jobs_ok, 10: make_jobs(10, base_sha, steps=steps)}
+            assert run_case(feat_sha, main_ok, pr_ok, built_only) == (True, "main_cache_refresh")
+        jm_docs = {10: make_jobs(10, docs_sha, steps=main_steps)}
         assert run_case(mixed_pion_sha, mr_docs, {"workflow_runs": []}, jm_docs) == (True, "no_reusable_pr_run")
         assert run_case(mixed_sha, mr_docs, {"workflow_runs": []}, jm_docs) == (True, "no_reusable_pr_run")
         assert run_case(mixed_sha, mr_docs, pr_ok, {**jm_docs, 20: make_jobs(20, "a" * 40, steps=[ok_step(NATIVE_GATES_STEP), ok_step(receipt_step_name(mixed_tree, pion_sha))])}) == (False, "exact_tree_pr_run_20")
@@ -540,7 +553,10 @@ def self_test():
         ("PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}", "PR_HEAD_REPO: ''"),
         ("Verified main tree ${{ steps.receipt.outputs.tree }} (${{ env.PION_SHA }})", "Verified other tree"),
         ("timeout-minutes: 3", "timeout-minutes: 4"),
-        ("run: bash scripts/gates.sh --native-only", "run: bash scripts/gates.sh --native-only --changed-from origin/main"),
+        ("            bash scripts/gates.sh --native-only\n", "            bash scripts/gates.sh --native-only --changed-from origin/main\n"),
+        ("--native-only --ci-prepare", "--native-only"),
+        (f"- name: {MAIN_TESTS_STEP}", "- name: Test"),
+        ("        run: bash scripts/gates.sh --native-only --ci-test\n", "        run: true\n"),
     ]
     for old, new in mutations:
         mutated = wf_text.replace(old, new, 1)
