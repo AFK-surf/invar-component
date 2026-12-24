@@ -9,7 +9,7 @@ Shared skeleton of this shard:
 - solid marks (stars, bars, the urgent tile) cut their counters as even-odd
   spots, one stroke width wide.
 """
-from math import dist, pi, sqrt
+from math import degrees, dist, pi, sqrt
 import icon_cut as C, icon_geom as G
 
 from icon_bodies import ASKS, BRANCH, FAR, NEAR, TRUNK, commit
@@ -106,20 +106,23 @@ def draw(add):
         ('K', 2, 0, [(10.25, 10), (1.25, 0)]),
         pivots=[(8, 8), (5.75, 10), (10.25, 10)],
     )
-    # Two halves, each four lobes: a small one at the top, and the largest low at the side and at the foot. In every cleft between two of them
-    # is a short fold that runs in from the wall. Longer, the folds are eyes and a mouth.
-    half = [(10, 3.5, 2.5), (11.75, 6, 2.5), (12.25, 9.375, 2.75), (10.5, 12, 3)]
+    # Two halves, each four lobes: a small one at the top, and the largest low at the side and at the foot. A fold is the round of a lobe that
+    # runs on past the next one into the white. As lines of their own, laid into the clefts, the folds were crumbs, and longer ones eyes and a mouth.
+    half = [(9.75, 3.5, 2.5), (11.5, 6, 2.75), (12, 9.5, 3), (10.5, 12, 3)]
     cleft = lambda p, q: (*G.valley(p[:2], p[2], q[:2], q[2], .5, -1), -.5)
     lobes = half + [(16 - x, y, r) for x, y, r in reversed(half)]
     brain = C.round_(*[w for p, q in zip(lobes, lobes[1:] + lobes[:1]) for w in (p, cleft(p, q))])
-
-    def folds(start, more=0):
-        for p, q, (u, v, end) in zip(half, half[1:], ((-.6, .8, 2.375), (-1, .1, 2), (-1, 0, 2.75))):
-            x, y, _ = cleft(p, q)
-            for s in (1, -1):
-                yield [(8 + s * (x + t * u - 8), y + t * v) for t in (start, end+more)]
-    add('brain', 'square', wall(0, brain), ('L', 0, 0, [(8, 3.25), (8, 12.75)]), *[('L', 0, 0, run) for run in folds(1.25)],
-        solid=C.plates(0, *C.apart(C.ease(C.cut(brain, C.box(7.5, 0, 8.5, 16, 0), *[C.bar(*run) for run in folds(-1)])))))
+    both = lambda run: (run, [(16 - x, y) for x, y in run])
+    folds, slits = [], []
+    for p, q, past in zip(half, half[1:], (.9, .8, 1.4)):
+        r, dent = p[2] - C.PEN/2, cleft(p, q)
+        meet, _ = G.circle_circle_intersect(p[:2], r, q[:2], q[2] - C.PEN/2, -1)
+        fold = G.circle_arc(*p[:2], r, G.bearing(p[:2], dent[:2]), G.bearing(p[:2], meet) + degrees(past/r))
+        folds += both(fold)
+        # Filled, a straight slit from the cleft to the end of the fold: bent as the fold is, it was a tear.
+        slits += [C.bar(*run, C.AIR) for run in both([tuple(3*a - 2*b for a, b in zip(dent, fold[-1])), fold[-1]])]
+    add('brain', 'square', wall(0, brain), ('L', 0, 0, [(8, 2.5), (8, 13)]), *[('U', 0, 0, run) for run in folds],
+        solid=C.plates(0, *C.apart(C.ease(C.cut(brain, C.box(7.5, 0, 8.5, 16, 0), *slits), .5))))
     # Two pins a side. The die is one solid square: a ring there has no core. It is two pens wide and leaves as much air
     # round it as the frame is thick with a heavy pen: a wider one and its frame ran into a knot.
     # Filled, two lines run on through a small body each way are a hash: it is as wide as the one of `cpu-sparkle`.

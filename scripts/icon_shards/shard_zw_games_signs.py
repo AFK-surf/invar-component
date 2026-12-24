@@ -114,6 +114,23 @@ def five(left, foot, wide, high, r, tail=None):
     return [('S', 0, 0, [(left+.9*wide, foot-high), (left, foot-high), (left, y-r)]), curve(0, line((left, y-r), (x, y-r)), *bowl)]
 
 
+def fifteen(y):
+    """A 15 about the height y, for the middle of a ring, as plates: a stem is 1.25 wide. With the pen these figures were two blots, for a ring
+    leaves them half the height of a letter. They are cut from circles all round and have no straight run but stems and bars: with straight ones
+    from the bowl to its ends the 5 was a hook. The flag of the 1 comes over a round shoulder. The stem of the 5 leans a little, its bowl
+    springs from the foot of the stem, widest at the right, and lies long and flat along the line before its tail turns up."""
+    at = lambda x, v, r: (x, y+v, r)
+    # From the shoulder down to a foot that is rounder than two corners make it, up to the crook, and round the flag.
+    one = round_(at(6.05, -1.8, .75), at(6.3, 2.15, .5), at(6.175, 1.93, .75), at(6.05, 2.15, .5), at(5.55, -1.36, 0), at(4.81, -1.4, .5), at(6, -1.3, 1.25))
+    top, heel, tail = (8.03, y-2.53), at(8.34, .05, .5), at(8.24, 1.55, .5)
+    back = min((circle_line_tangent(heel[:2], .5, top, side) for side in (-1, 1)), key=lambda p: p[0])
+    stem = poly([top, (11.4, y-2.53), (11.4, y-1.53), (8.94, y-1.53), (8.87, y), back], [.5, .5, .5, 0, 0, 0])
+    # The outside from the crook to the tail, then the white from the tail back to the heel.
+    bowl = round_(at(8.86, -.39, 0), at(9.9, .7, 1.5), at(9.87, .955, 1.75), at(9.62, .5, 2.25), at(8.7, 1.35, 1), tail,
+                  at(9.58, .7, -1), at(9.68, .935, -.75), at(9.58, 1.17, -1), heel)
+    return plates(0, one, join(stem, bowl))
+
+
 def figures(top=2, foot=14, r=3.25):
     """0 and 2 to 9 about the middle of the square. The 2 and the 3 are those of the headings. The bowls of the others are of one circle, a
     little wider than those of the 3. The 6 leaves its bowl as the 2 does, on the tangent and at the same slant, and the 9 is the 6 turned round."""
@@ -185,13 +202,13 @@ def draw_figures(add):
     add('digit-1', 'disc', *numeral(1, 9.25-5.25*7/8, 13.25, 5.25, 10.5, 0), pivots=[(8, 8)], seated=False)
     # A whole ring round the figures: `back-10` and `forward-10` are an arc over theirs, which is half as high as this in a row of players' signs.
     # The head is a solid one, for an open one has its lower arm in the figures. It stands at the top, where the ring is level. The figures have
-    # a round field, so the flag of the 1 is short and low, and there is a unit of white between the two.
-    x, y, r, half = 8, 8.5, 6, 2.25
+    # a round field and are drawn for it.
+    x, y, r = 8, 8.5, 6
     for name, s in (('back-15', 1), ('forward-15', -1)):
         side = lambda run: [(8+s*(u-8), v) for u, v in run]
         head = poly(side([(8.75, y-r-2.5), (8.75, y-r+2.5), (5.75, y-r)])[::s], .5)
-        add(name, 'disc', ('L', 0, 0, [(4.75, y-half+1), (5.875, y-half), (5.875, y+half)]), *five(8.375, y+half, 2.625, 2*half, 1.5),
-            ('U', 1, 0, side(circle_arc(x, y, r, -90, 222))), *plates(1, head), pivots=[(x, y), (x, y)], seated=False)
+        add(name, 'disc', *fifteen(y),
+            ('U', 1, 0, side(circle_arc(x, y, r, -90, 222))), *plates(1, head), pivots=[(x, y), (x, y)], seated=False, body=())
 
 
 def draw(add):
