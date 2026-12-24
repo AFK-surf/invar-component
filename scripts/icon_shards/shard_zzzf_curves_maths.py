@@ -134,3 +134,15 @@ def draw(add):
     scales(add)
     players_and_pages(add)
     people_and_colours(add)
+
+    # As in smartphone-off the strike meets a straight wall, leaving its
+    # lower bend out. The seam runs only from the strike to the right wall.
+    from icon_cut import SLASH
+
+    strike = (*SLASH[:3], [(2, 2), (14, 14)])
+    parcel = poly([(5, 1), (11, 1), (13.5, 5.5), (13.5, 15), (2.5, 15), (2.5, 5.5)], [1, 1, .75, 2, 2, .75])
+    seam = ('G', 0, 0, [(6.25, 6.25), (12.75, 6.25)])
+    tape = ('G', 0, 0, [(8, 1.75), (8, 8)])
+    add('package-out-of-stock', 'square', bend([(3.25, 7), (3.25, 14.25), (10.5, 14.25)], [0, 1.25, 0]),
+        bend([(4.25, 4.25), (5.5, 1.75), (10.5, 1.75), (12.75, 6.25), (12.75, 12.75)], [0, .5, .5, .5, 0]),
+        seam, tape, strike, solid=(*shell(0, parcel), seam, tape, strike))
