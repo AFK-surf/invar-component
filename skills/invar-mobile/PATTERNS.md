@@ -182,7 +182,7 @@ fn my_pushed_page(v : view::View, stack : nav::NavController[String], title : St
     let _ = mobile_ui::DestructiveRow(page, title=fn() { "Delete item" }, on_press=fn() { my_ask_delete(dialog, toast, fn() { let _ = stack.pop() }) })
   })
   // (the foot: the canvas easing in over what scrolls, then the one commit)
-  let _ = mobile_ui::EasingEdge(v, top=false, height=0.0, reach=tail, past=fn() { mobile_ui::scroll_past_foot(sc) })
+  let _ = mobile_ui::EasingEdge(v, top=false, height=0.0, reach=tail, scroll=fn() { Some(sc) })
   let _ = mobile_ui::FootBar(v, children=fn(f : view::View) -> Unit {
     // (the one commit takes what is left of the foot: the box that holds it gives way)
     let _ = f.box(fn(b : view::View) -> Unit {
@@ -393,7 +393,7 @@ pub fn MyChat(parent : view::View) -> view::View {
       }, at_once=true)
     })
     let _ = mobile_ui::NavBar(root, title=fn() { "Assistant" }, subtitle=fn() { "Quick answers" }, scrolled=fn() { sc.drawn_now() })
-    let _ = mobile_ui::EasingEdge(root, top=false, height=0.0, reach=tail, past=fn() { mobile_ui::scroll_past_foot(sc) })
+    let _ = mobile_ui::EasingEdge(root, top=false, height=0.0, reach=tail, scroll=fn() { Some(sc) })
     let _ = mobile_ui::Composer(root, field~, placeholder=fn() { "Ask anything" }, on_add=fn() { () }, on_send=fn(s : String) {
       let all = said.untracked().copy()
       all.push(s)
