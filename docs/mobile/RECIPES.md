@@ -210,6 +210,87 @@ pub fn MyChat(parent : view::View) -> view::View {
 In full: `assistant_home` in `packages/mobile_pages/src/assistant.pion` (replies with `MessageActions`, an empty chat's
 greeting in a `ScreenLayer` with `EmptyState`, an `IconGroup` and menu in the bar, `assistant_tail`).
 
+## 7. A device whose system lays the bars out: hand data, content box
+
+Some devices draw an app's tabs and its page's buttons in the system's own bars, down a side of the window or across its
+top and foot, and lay them out anew as the device is folded, opened or turned. The app hands over what they hold and lays
+its screen out in what they leave. Three things to do:
+
+- One `SystemChrome` round the whole screen, inside the theme, over everything that opens too (sheets, menus, toasts). It fills
+  the window from side to side and from top to foot, with nothing beside it: where the bars stand is told of the window.
+- Give its host the messages of the system's channel, from the app's own handler of it. A channel has one handler, the last
+  given: a screen that took it as it was built would take it from the app.
+- Say a page's buttons as data (`actions`, `back`), not `leading` / `trailing`: only what is said can be handed over. An
+  app has one `NavBar` for every device, and never asks which one it is on.
+
+```pion
+// (once, as the app starts, before its first window: the app's one handler of the channel, whatever else it hears there)
+pub fn my_app_hears(chrome : mobile_ui::SystemChromeHost) -> Unit {
+  ui::on_message(hostapi::system_channel, fn(json : String, _bytes : Option[Bytes]) -> Unit { let _ = chrome.said(json) })
+}
+
+#render_thread
+pub fn MyWindow(parent : view::View, chrome~ : mobile_ui::SystemChromeHost) -> view::View {
+  mobile_ui::Screen(parent, children=fn(root : view::View) -> Unit {
+    let menu = mobile_ui::MenuHost::new()
+    let pages = nav::NavController::new("root", "")
+    let tab = signals::signal(0)
+    let unread = signals::signal(true)
+    let tabs = fn() {
+      [
+        mobile_ui::TabItem::new("Today", icon="home"),
+        mobile_ui::TabItem::new("Inbox", icon="bell", badge=fn() { if unread.get() { mobile_ui::BadgeKind::Dot } else { mobile_ui::BadgeKind::NoBadge } }),
+      ]
+    }
+    // (the system's places are there over a pushed page too: going to one goes back to its first page)
+    let go = fn(i : Int) -> Unit {
+      pages.pop_to_root()
+      tab.set(i)
+    }
+    let _ = mobile_ui::SystemChrome(root, host=chrome, places=tabs, place_ids=fn() { ["today", "inbox"] }, selected=fn() { tab.get() }, on_select=go, children=fn(app : view::View) -> Unit {
+      let _ = mobile_ui::NavStack(app, nav=pages, root=fn(base : view::View) -> Unit {
+        let _ = mobile_ui::MobileShell(base, tabs~, selected=fn() { tab.get() }, on_select=fn(i) { tab.set(i) }, presence=mobile_ui::SheetPresence::new(), page=fn(col : view::View, _tab : Int) -> Unit {
+          let _ = mobile_ui::Spacer(col, h=fn() { mobile_ui::nav_bar_room(col, mode=mobile_ui::TitleMode::Large) - mobile_tokens::safe_top(col) })
+          let _ = mobile_ui::NavRow(col, title=fn() { "Morning run" }, on_push=fn() { pages.push("run", "run") })
+        })
+        // (its own button in the system's bar hands `on_press` where it stands, so the menu opens out of it)
+        let _ = mobile_ui::NavBar(base, title=fn() { "Today" }, mode=mobile_ui::TitleMode::Large, actions=fn() {
+          [
+            mobile_ui::BarAction::new("more", icon="more-horizontal", label=fn() { "More" }, on_press=fn(from : view::View) {
+              menu.show(from, fn() { [mobile_ui::MenuItem::new("Mark all read", on_press=fn() { unread.set(false) })] })
+            }),
+          ]
+        })
+      }, page=fn(v : view::View, _route : String) -> Unit {
+        let _ = mobile_ui::NavBar(v, title=fn() { "Morning run" }, back=fn() { let _ = pages.pop() })
+      })
+      let _ = mobile_ui::ContextMenu(app, host=menu)
+    })
+  })
+}
+```
+
+What to mind:
+
+- Nothing in the screen reads the system's bars or the window's width: it is laid out in the box it is given (`by_room`,
+  `base_overlay_room`). A scrim alone goes on under the bars. Known limit: a `NavBar(backdrop=)` of a colour of its own ends
+  where the system's bar down a side begins, the canvas under that bar.
+- `MobileShell` gives a tab's page a column whose padding is its own (the status bar, the foot): leave the bar's room with a
+  `Spacer` as above. `col.padding(...)` would take the shell's away, and the first row would stand under a bar at the top.
+- Pages kept side by side, or tabs with a `NavBar` each: say which is in front with `bar_seat_while(v, front)` before the
+  page is built. What is not in front draws its own buttons.
+- A press on the system's button for the page does what one on the page's own there would: nothing under a sheet or a menu,
+  nothing while the page is still coming or going. One on a place puts away what is open over the screen, then goes there.
+- One `NavBar` may stand for every place, its `actions` following the one chosen: a press on its way as the place turns is
+  done for neither, though both have a button of that name.
+- `NavBar(leading=, trailing=)` hands nothing over: the page draws its buttons itself, in a row of their own, there too.
+- Ids are the app's own words for its places (`place_ids`) and actions; a few the system keeps for itself. `assert_system_chrome` in a
+  test says so, and that nothing is shown twice or lies under the bars. A test plays such a device with a
+  `ui::Tester` whose system draws the bars, its corners each said, and the bars posted on the system's channel
+  (`packages/mobile_ui/src/system_chrome_test.pion`).
+
+In full: `showcase_window` in `packages/mobile_pages/src/showcase.pion`.
+
 ## More, in the example pages
 
 | Screen | Where |

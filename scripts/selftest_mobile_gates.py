@@ -547,7 +547,7 @@ def test_window_key_gate():
     assert rc == 0, f"expected on_focused_key and a comment to pass:\n{out}"
     rc, out = arch("number_pad.pion", "pub fn NumberPad(v : view::View, on_key : (Int) -> Unit) -> view::View { on_key(1)\n v }\n")
     assert rc == 0, f"expected a callback called on_key to pass:\n{out}"
-    rc, out = arch("fab.pion", own.replace("SwipeRow", "Fab"))
+    rc, out = arch("tooltip.pion", own.replace("SwipeRow", "Tooltip"))
     assert rc == 0, f"expected a whole-window file to pass:\n{out}"
     rc, out = arch("tooltip.pion", "pub fn Tooltip(r : view::View, m : view::Keymap) -> view::View { r.keymap(m) }\n")
     assert rc == 1 and "[WINDOW_KEYMAP]" in out and "tooltip.pion:2" in out, f"expected the window's keymap to fail in any file:\n{out}"
@@ -567,9 +567,34 @@ def test_window_key_gate():
 
     modal = "pub fn Panel(r : view::View) -> view::View { r.modal(view::Live::Is(true)) }\n"
     rc, out = arch("panel.pion", modal)
-    assert rc == 1 and "MODAL_FOCUS" in out and "panel.pion:2" in out, f"expected a modal saying no focus to fail:\n{out}"
-    rc, out = arch("panel.pion", modal.replace("{ r.modal", "{ base_overlay_focus(r, OverlayFocus::Keeps, fn() { true })\n r.modal"))
-    assert rc == 0, f"expected a modal saying its focus to pass:\n{out}"
+    by_one = modal.replace("r.modal(view::Live::Is(true))", "base_overlay_up(r, fn() { true }, focus=OverlayFocus::Keeps, on_dismiss=fn() { () })")
+    for name in ("panel.pion", "../../mobile_pages/src/panel.pion"):
+        rc, out = arch(name, modal)
+        assert rc == 1 and "MODAL_ONE_PLACE" in out and "panel.pion:2" in out, f"expected a modal of its own to fail in {name}:\n{out}"
+        rc, out = arch(name, by_one)
+        assert rc == 0, f"expected one by `base_overlay_up` to pass in {name}:\n{out}"
+
+
+def test_nav_bar_one_place_gate():
+    def arch(name, body):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            files = base_fixture()
+            files[f"packages/mobile_ui/src/{name}"] = 'import "view"\n' + body
+            write_tree(root, files)
+            return run_arch(root)
+
+    for call in ("nav_bar(bar)", "nav_bar_none()", "nav_bar_again()"):
+        body = f"pub fn Bar(v : view::View, bar : hostapi::NavBar) -> view::View {{ let _ = hostapi::{call}\n v }}\n"
+        for name in ("navbar.pion", "../../mobile_pages/src/system_chrome.pion"):
+            rc, out = arch(name, body)
+            assert rc == 1 and "[NAV_BAR_ONE_PLACE]" in out and f"{name.split('/')[-1]}:2" in out, f"expected `{call}` in {name} to fail:\n{out}"
+        for name in ("system_chrome.pion", "navbar_test.pion"):
+            rc, out = arch(name, body)
+            assert "[NAV_BAR_ONE_PLACE]" not in out, f"expected `{call}` in {name} to pass:\n{out}"
+    asks = "// hostapi::nav_bar_none()\npub fn Bar(v : view::View) -> Bool { hostapi::nav_bar_able() }\n"
+    rc, out = arch("navbar.pion", asks)
+    assert "[NAV_BAR_ONE_PLACE]" not in out, f"expected a comment and asking whether the system draws them to pass:\n{out}"
 
 
 def test_turned_off_gate():
@@ -1062,6 +1087,7 @@ def main():
         ("gates.sh compiler non-zero exit with ok=true JSON RED, exit 0 GREEN", test_compiler_nonzero_exit_fails_gate),
         ("window_w()/window_h() overlay whitelist gate RED/GREEN", test_window_size_whitelist_gate),
         ("keys: a component's own on_key RED; on_focused_key, a callback of that name, a whole-window file GREEN", test_window_key_gate),
+        ("one place talks to the system's bars: nav_bar said elsewhere RED; the one file, a comment, a test GREEN", test_nav_bar_one_place_gate),
         ("turned off: a public control, item or part that can be turned off and has no row RED; its row, a day's own question GREEN", test_turned_off_gate),
         ("design ladders: spacing/glyph/radius literal, ui local measure, round tier, weight literal RED/GREEN", test_design_ladder_gates),
         ("step fade gap: a tray_out_ms delay in mobile_ui RED, way out/comment/string/test GREEN", test_step_fade_gap_gate),
