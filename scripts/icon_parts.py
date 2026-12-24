@@ -43,6 +43,14 @@ def steady(part, *shapes):
     return [(op, i, HOLDS, run) for op, i, _, run in plates(part, *shapes)]
 
 
+def parted(whole, core):
+    """The core of a solid and what is joined to it on the left and on the right, for parts that move apart. Where they meet each has
+    the same points as the other, or a hair of white is seen between two that lie as they are drawn."""
+    skin = grow(core, .0005)
+    left, right = (cut(whole, skin, box(*side, 0)) for side in ((8, -4, 20, 20), (-4, -4, 8, 20)))
+    return common(whole, skin), left, right
+
+
 def bend(pts, r, part=0):
     """A pen line through points, every bend a circle."""
     return ("U", part, 0, fillet_chain(pts, r))

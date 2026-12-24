@@ -1,6 +1,7 @@
 """Fast data, reproducibility and evaluator checks. Does not build a consumer."""
 import argparse
 import csv
+import math
 import multiprocessing
 import re
 import subprocess
@@ -133,13 +134,13 @@ def gestures(gesture):
 
 
 # How many parts an act needs before it has anything to move against the rest.
-PARTS = {"Catch": 2, "Slosh": 2, "Weigh": 4, "Go": 2, "Pair": 2, "Stretch": 2, "Rotor": 2, "Globe": 4, "Snip": 2, "Knobs": 3, "Swivel": 3, "Twirl": 3,
+PARTS = {"Catch": 2, "Slosh": 2, "Weigh": 4, "Go": 2, "Pair": 2, "Stretch": 2, "Rotor": 2, "Globe": 4, "Snip": 2, "Knobs": 3, "Swivel": 3, "Launch": 4, "Wield": 2, "Twirl": 3,
          "Iris": 2, "Aim": 2, "Signal": 3, "Wave": 2, "Rays": 2, "Mark": 2, "Peek": 2,
          "Keys": 3, "Shine": 2, "Rattle": 2, "Press": 3, "Trail": 2, "Roll": 2}
 # Acts of marks one after the other: only these ask whether part zero is a frame.
 STAGGERED = {"Twinkle", "Laid", "Write", "Rise", "Grow", "Sound", "Flow"}
 # What swings or tilts does it about a point that is written down. The middle of the box is nobody's hinge.
-HINGED = {"Talk", "Rock", "Slosh", "Ring", "Weigh", "Hinge", "Open", "Stretch", "Fold", "Wave", "Rays", "Peek", "Sway", "Flutter", "Trail", "Rattle", "Press"}
+HINGED = {"Talk", "Rock", "Slosh", "Ring", "Weigh", "Hinge", "Open", "Stretch", "Fold", "Wave", "Rays", "Peek", "Sway", "Flutter", "Trail", "Rattle", "Press", "Launch", "Wield"}
 
 
 def turned(word, said):
@@ -195,6 +196,15 @@ def loose_hinges(gesture, masters):
         elif word == "Roll" and any(part and (op not in "PKQ" or op == "Q" and tuple(pts[0]) != tuple(pts[-1]))
                                    for op,part,_,pts in drawing["parts"]+drawing["solid"]):
             yield f"{name}: a line of the pen lies on a ball that rolls, and only an area goes over its rim"
+        elif word in ("Launch","Wield"):
+            # It is rolled about a line, and all that goes round goes round that one.
+            lean = math.radians(float(said[1]))
+            across = lambda p: (p[0]-hinges[0][0])*math.cos(lean)+(p[1]-hinges[0][1])*math.sin(lean)
+            if max(abs(across(p)) for p in hinges[:4]) > .05:
+                yield f"{name}: a pivot is beside the line it is rolled about"
+            sides = [{across(p) > 0 for op,q,_,pts in drawing["parts"] if q == part for p in icon_quality.trace(op,pts)} for part in (1,2)]
+            if word == "Launch" and (len(sides[0]) != 1 or len(sides[1]) != 1 or sides[0] == sides[1]):
+                yield f"{name}: parts 1 and 2 are its fins, one on either side of it"
         elif word == "Ride" and (black := icon_quality.drowned(drawing)):
             yield f"{name}: what turns with a wheel is not seen on it: {black[0]}"
         elif word in ("Sway","Flutter") and icons.carries(drawing) and len(set(hinges)) > 1:

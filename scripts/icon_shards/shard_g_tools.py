@@ -143,7 +143,9 @@ def tools(add):
         solid=plates(0, turn(ease(join(scoop, stem)), 45)))
     steel, hilt = diagonal(poly([(5.75, .5), (8, -1.75), (10.25, .5), (10.25, 10), (5.75, 10)], [.75, .5, .75, .25, .25]),
                            ease(join(bar((4.5, 11.75), (11.5, 11.75), PEN), box(7.25, 11.5, 8.75, 16, 0), disc(8, 15.75, 1.25))))
-    add('sword', 'diagonal', *shell(0, steel), *plates(0, hilt), pivots=[(4, 12)], solid=plates(0, cut(steel, turn(bar((8, 1.5), (8, 7.5)), 45)), hilt))
+    # The blade is flat and the hilt is not, so each is a part: they look different from their edge as it is rolled.
+    add('sword', 'diagonal', *shell(0, steel), *plates(1, hilt), pivots=[(4, 12), polar(8, 8, 3.75, 135)],
+        solid=(*plates(0, cut(steel, turn(bar((8, 1.5), (8, 7.5)), 45))), *plates(1, hilt)))
     iron = poly([(1, 3), (15, 3), (15, 6.5), (11, 7.75), (11, 14), (6, 14), (6, 7.75), (3.5, 7)], [.5, .75, 1, .75, .25, .25, .75, 1.5])
     foot = bar((3.5, 13.25), (13.5, 13.25))
     add('anvil', 'tray', *shell(0, iron), *plates(0, foot), solid=plates(0, ease(join(cut(iron, box(0, 13.25, 16, 15, 0)), foot), .5)))
