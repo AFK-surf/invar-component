@@ -66,7 +66,7 @@ literal back. Seven products' looks as literals: `warm_editorial()`, `brand_cons
 past its seed: `brand_ink` (light and dark: the accent's words, links and chosen marks as said, apart from its fill, a
 lime's forest green `#163300`), `tones` (`BrandTones`: `positive`, `danger`, `warning`, `info` as said, `on_vivid` the
 words on their solid keys in a vivid look), `switch_tint` (`SwitchTint::Positive` the library's green, `Accent`,
-`AccentFill`: `Theme::switch_on`), `brand_lip` (the lip under its key's fill), `docked_tab`, `row_dividers`, `icons` (`MobileIcons`: `Invar(IconCorner, IconStroke)`, the library's own and the default (`MobileIcons::invar()`), five corners and three lines of it; `Pack` Lucide, `Tabler` or `Phosphor`). `provide_preset(v, preset, brand?)` takes the
+`AccentFill`: `Theme::switch_on`), `brand_lip` (the lip under its key's fill), `docked_tab`, `row_dividers`, `icons` (`MobileIcons`: `Invar(IconVariant)`, the library's own and the default (`MobileIcons::invar()`), drawn as its `IconCorner`, `IconStroke`, `IconFill` and `IconStance` say; `with_icon_manner(IconManner)` says all four and the `feel` in one word; `Pack` Lucide, `Tabler` or `Phosphor`). `provide_preset(v, preset, brand?)` takes the
 face `MobileFace::Brand` is drawn in for that subtree. Past the
 colours (`look.pion`): `fill` (`AccentFill::Readable` the library's: a brand's solid ground in dark is its own colour, or the paler accent where that
 is fainter than `chosen_least`; `Vivid` the seed itself for every solid accent

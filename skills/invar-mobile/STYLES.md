@@ -20,11 +20,11 @@ Two things are kept apart everywhere in this skill ([SKILL.md](SKILL.md), "Two l
 | a style ("playful", "calm", "premium", "minimal", "dark") | The protocol below |
 | a brand (a colour, a typeface, "like our website") | The protocol below, the brand's colour as the seed |
 | a kind of product ("a wallet", "a kids' learning app", "a reading app") | The protocol below, from the nearest of the seven product presets |
-| a reference to match (a screenshot, an existing app, "1:1") | "Matching a reference 1:1" below: measure it into the twelve choices first, then the protocol |
+| a reference to match (a screenshot, an existing app, "1:1") | "Matching a reference 1:1" below: measure it into the thirteen choices first, then the protocol |
 
-## The twelve choices
+## The thirteen choices
 
-A phone's look is twelve closed choices and two seed colours. Each is a field of `mobile_tokens::MobilePreset`
+A phone's look is thirteen closed choices and two seed colours. Each is a field of `mobile_tokens::MobilePreset`
 (`preset.pion`, `look.pion`), each a short list of values, and a theme is only ever worked out of them
 (`Theme::from_preset`). Read a brief by writing down what it asks on each; a choice the brief does not mention keeps
 the nearest preset's value.
@@ -40,7 +40,7 @@ the nearest preset's value.
 | 5. Typeface | `heading : MobileFace`, `body : MobileFace` | `Inter`, `System`, `Brand` (the app's own, `provide_brand_face`) | the face titles (`LargeTitle` … `Title3`) and all other words are set in | sizes, line boxes, Dynamic Type, the 12pt floor |
 | 6. Motion feel | `feel : MobileFeel` | `Native`, `Snappy` (response x0.85), `Lively` (a place or a size lands at damping 0.8) | springs, where a way sets out (`go_way`, `put_way_at`) | 1:1 drags, the speed handed on, colours never overshooting, Reduce Motion |
 
-**Six a product opts into** (`look.pion`). Each is the library's own unless said, and each is one closed choice,
+**Seven a product opts into** (`look.pion`). Each is the library's own unless said, and each is one closed choice,
 never a colour, a width or a radius of the app's. They are what makes a look one product's and not a tinted default:
 
 | Opt-in | Field | Choices | What it turns | What it never turns |
@@ -51,6 +51,7 @@ never a colour, a width or a radius of the app's. They are what makes a look one
 | 10. Button shape | `button_shape : MobileButtonShape` | `Capsule`, `Rounded` (a rounded key: `r_m` from 44 tall, `r_s` under, moved by the roundness) | the corners of every `Button`'s ground | heights and targets; round buttons, chips, segments, the tab bar and toasts stay round |
 | 11. Edge | `edge : MobileEdge` | `None`, `Subtle` (1pt hairline beside lifted shadow), `Crisp` (one 2pt line, the well's grey a step down) | a line round a card, a grey group and a field standing on the page | one inside another (told apart by its fill alone, never a box in a box); controls (no outlined button); its width and its colour |
 | 12. Display weight | `display_weight : DisplayWeight` | `Semibold`, `Bold`, `Black` | the weight of the `Display` figure, `LargeTitle`, `Title1` and a button's words | every other style; every size |
+| 13. Icons | `icons : MobileIcons`, or `with_icon_manner(IconManner)` | `Plain` (a round line of 1.5), `Playful` (a heavy round line over a paler body, `Lively`), `Athletic` (solid, cut, leaning, `Snappy`), `Technical` (a fine line, cut corners, over a paler body, `Snappy`), `Soft` (a heavy round line, `Lively`), `Editorial` (a fine line, nearly square); or each choice by itself in `Invar(IconVariant)`; or another library | how every glyph is drawn, and with a manner the feel of the look | what a glyph shows, its size and its target; a tab that is not chosen stays in lines |
 
 What each choice works out to (measured at this revision):
 
@@ -120,7 +121,7 @@ later `with_fill` without `on` forgets an earlier `on`.
 
 ## The protocol: five steps
 
-1. **Read the brief into the twelve choices.** One line a choice: what was asked, and the preset value that says
+1. **Read the brief into the thirteen choices.** One line a choice: what was asked, and the preset value that says
    it. Words map like this: "warm, paper, cosy" to `Paper` or `Soft`; "clean, clinical, technical" to `Whisper`;
    "our colour in everything, tinted greys" to `BrandTint`; "premium, serious, trustworthy" to `cta: Ink` and `Crisp`
    or `Native`; "friendly, playful, young" to `Soft` corners, `Lifted`, `Lively`; "chunky, toy-like, game-like
@@ -128,7 +129,9 @@ later `with_fill` without `on` forgets an earlier `on`.
    precise" to `Snappy`; "editorial, literary" to a serif `Brand` heading on `Paper`; "the button in our real brand
    colour, as on the website" to `Vivid` with the brand's own `on`; "true black, OLED" to `OledBlack`; "a grey page
    with white cards" to `Tinted`; "a normal tab bar with labels" to `Docked` with names; "bordered cards, quiz
-   boxes" to `Crisp` edges; "big heavy numbers, loud headlines" to `Bold` or `Black`.
+   boxes" to `Crisp` edges; "big heavy numbers, loud headlines" to `Bold` or `Black`; icons "for a game" to `Playful`,
+   "for a sports app" to `Athletic`, "like a drawing board" to `Technical`, "warm, round" to `Soft`, "fine, like print" to
+   `Editorial` (`with_icon_manner`, said before `with_feel` where the two differ: a manner brings a feel).
 2. **Say it once, as a preset, in one file.** The app has one look file. It holds the preset (the only place a colour
    literal may appear: the brand's seed and the ink on it), the brand face's bytes, and the few components that say
    a look for part of a screen. The app's root provides it (`provide_preset`); nothing else in the app names a
@@ -169,6 +172,7 @@ these off them, as values:
 | a card's and a field's outline | is there a line round it, where it stands on the page? | a line: `Crisp` edge. None: `None` |
 | shadows under cards and floats | none, soft, deep | `Flat`, `Soft`, `Lifted` |
 | the tab bar | a capsule floating over the content, or a bar across the foot? names under the glyphs? | `with_tab_bar(.Floating or .Docked, labels=…)` |
+| the icons | the width of their line at 16pt, a corner of a square one, lines or solid or lines over a paler body, upright or leaning | the manner nearest to all of it, then what still differs in `IconVariant` |
 | the largest figure and the largest title | their weight against a 600 | 600: `Semibold`. 700: `Bold`. 800 or 900: `Black` |
 | the faces | the system's, a geometric sans close to Inter, or the brand's own | `System`, `Inter`, or `Brand` with the font's bytes |
 | how a sheet lands and a toggle moves | dead straight and quick, or with a little give | `Snappy`, `Native`, `Lively` |
@@ -1047,7 +1051,7 @@ the default look and the three with opt-ins).
 
 ## The adaptation note
 
-What goes with the pictures, every time a look was asked for. Short, and nothing left out: all twelve choices, each
+What goes with the pictures, every time a look was asked for. Short, and nothing left out: all thirteen choices, each
 with what it was turned to and why, then what the floor held.
 
 ```text
@@ -1066,6 +1070,7 @@ Tab bar               Docked, names   the system's bar, as the reference
 Button shape          Capsule         as measured
 Edge                  Subtle          one hairline round cards, groups and fields on the page
 Display weight        Black           the amount and the two largest titles 900, buttons 700
+Icons                 Plain           a round line of 1.5, as measured
 
 Held by the native floor, and what the library keeps its own:
 - #9FE870 reads Lc 22 on white. As words and glyphs it is drawn #599D1D in light and #A4E67C in dark.
@@ -1091,4 +1096,4 @@ frame pacing; the brand's face.
 - Words on every toned card read, and no accent control stands on the accent (in a vivid look, on the fill)?
 - Layer A green in the look: both platforms, light and dark, three widths, Dynamic Type 1.3, idle quiet, switch
   `laid == 0`?
-- Is the adaptation note there, with all twelve choices, each thing held back and what was done instead?
+- Is the adaptation note there, with all thirteen choices, each thing held back and what was done instead?

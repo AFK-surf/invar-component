@@ -138,10 +138,10 @@ Nothing, nine times in ten: `gen_invar_icons.py` finds corners and bodies by its
 
 | In `add(…)` | Say it when | For example |
 |---|---|---|
-| `soft=True`, or `soft='…'` with the letters of the parts | a round is what the thing is, though it is as tight as a corner | a kettle, a brace, the bow of a gift |
-| `turned=[(x, y)]` | one white is body in life and its solid has a window there, or the other way round. A point in that white | the glass of a camera, a fingernail |
-| `body=…` | the lines are too open to say what they go round | a cart's basket, a hand |
-| `body=()` | it goes round nothing, though its lines close | a knot, a snowflake |
+| `soft=True`, or `soft=(0,)` with the numbers of the parts | a round is what the thing is, though it is as tight as a corner | a kettle, a brace; the cloud over a lightning that keeps its corners |
+| `turned=[(x, y)]` | one white is body in life and its solid has a window there, or the other way round. A point in that white | the glass of an instant photo, what an empty battery has inside |
+| `body=…` | the lines are too open to say what they go round | the basket of a shopping cart, a hand |
+| `body=()` | it goes round nothing, though its lines close | a bird cage, a steering wheel |
 
 Beasts, faces and hands have no corners at all and need none of it: their category says so.
 

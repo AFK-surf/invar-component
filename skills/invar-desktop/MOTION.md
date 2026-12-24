@@ -91,6 +91,7 @@ said over every spring in one place, as a way sets out (`feel_spec`, inside `go_
 |---|---|---|---|---|
 | `Restrained` (default) | as said | critically damped: lands without passing its end | the same | most products |
 | `Lively` | `feel_lively_slower` 1.15 times slower: `Micro` 0.14 s, `Small` 0.18, `Medium` 0.25, `Large` 0.30 | where it was critically damped, damping `feel_lively_ratio` 0.8: a touch of give past its end, settling back | never passes its end | a consumer product that wants a little play |
+| `Brisk` | in `feel_brisk_quicker` 0.8 of its time: `Micro` 0.10 s, `Small` 0.13, `Medium` 0.18, `Large` 0.21 | as said: critically damped | the same | a product about speed, or an instrument |
 | `Instant` | none: `motion::Spec::Snap`, there at once, no fade | at once | at once | a terminal, a console, a brutalist look |
 
 - The feel is read once, untracked, as each way sets out (`motion_feel(n)`), so switching it draws nothing at all; a
@@ -102,6 +103,9 @@ said over every spring in one place, as a way sets out (`feel_spec`, inside `go_
   what goes alone: a knob, a card that pops up, a glyph.
 - Anything but a spring (a tween by the clock) stays as said under `Lively`; a spring tuned to its look (a glass
   menu's morph) keeps its own landing (`lands=false`).
+- The acts of Invar's icons go in the same feel: an act takes `MotionFeel::tempo` of its time and does
+  `MotionFeel::give` of what it does besides its way, winding up, passing its place, swinging back (`Lively` 1.45,
+  `Brisk` 0.4). `with_icon_manner` says a feel with the icons' look, for the two belong together.
 - Do not write a feel by hand: no spring of your own with a lower damping to make a control bounce. Say the feel in
   the preset and every way of the subtree follows.
 

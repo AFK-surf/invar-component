@@ -32,7 +32,7 @@ the same in every look. Where a row names a colour ("accent", "grey", "white"), 
 look; a product's preset draws the same role in its own colours ([STYLES.md](STYLES.md)). No component here takes a
 colour, a radius, a shadow or a spring: the ones that take a look take it by role (`Button`'s `style`, `Surface`'s
 `tone`). What a preset's opt-ins turn (a button's shape, lip and weight, a card's line, the accent's own fill, the
-tab bar, the canvas's tone) no component takes at all: it is read off the look ([STYLES.md](STYLES.md), "The twelve
+tab bar, the canvas's tone) no component takes at all: it is read off the look ([STYLES.md](STYLES.md), "The thirteen
 choices").
 
 ```pion

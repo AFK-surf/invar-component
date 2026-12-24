@@ -150,7 +150,7 @@ field is.
 | `button_shape` | `MobileButtonShape` | `Capsule` | `Capsule`, `Rounded` |
 | `edge` | `MobileEdge` | `None` | `None`, `Subtle` (1pt hairline), `Crisp` (2pt line) |
 | `row_dividers` | `Bool` | `true` | whether grouped rows are ruled |
-| `icons` | `MobileIcons` | `MobileIcons::invar()` | whose drawing the glyphs are: `Invar(IconCorner, IconStroke)` (Invar's own: `Sharp`, `Crisp`, `Small`, `Medium`, `Round`; `Fine`, `Regular`, `Bold`), `Pack` (Lucide), `Tabler`, `Phosphor`; a name a library lacks is Invar's |
+| `icons` | `MobileIcons` | `MobileIcons::invar()` | whose drawing the glyphs are: `Invar(IconVariant)` (Invar's own: `corner` `Sharp`, `Crisp`, `Small`, `Medium`, `Round`, or cut `CutSmall`, `CutMedium`, `CutLarge`; `stroke` `Fine`, `Regular`, `Bold`; `fill` `Outlined`, `Filled`, `Toned`; `stance` `Upright`, `Leaning`; all four and the feel in one word: `with_icon_manner`, [STYLES.md](STYLES.md)), `Pack` (Lucide), `Tabler`, `Phosphor`; a name a library lacks is Invar's |
 | `display_weight` | `DisplayWeight` | `Semibold` | `Semibold`, `Bold`, `Black` |
 
 Built with `MobilePreset::default()`, `warm_editorial()`, `brand_consumer(seed)`, `fintech_crisp()`,

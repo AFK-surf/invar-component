@@ -572,3 +572,9 @@ A change to a public name adds its row here, in the pull request that makes it.
 | `invar_icons::invar_rotation(id, part)` | none: a part is drawn at the angle it stands at |
 | `desktop_tokens::icon_busy_hinge` | removed; `status-busy` turns through `ui::cycle_spin(..., in_box=true)` about the icon box center |
 | `desktop_ui::menu_dot`, `desktop_tokens::menu_dot_d` | none: a `MenuRadio` row without `lead` now draws a `check` glyph (matching `MenuCheck` and `MenuRadio` with `lead`) |
+| `desktop_tokens::IconVariant::{ corner: …, stroke: …, fill: … }` written out | it has a `stance` too: say it from its default, `{ ..desktop_tokens::IconVariant::default(), corner: … }` |
+| a `match` over `desktop_tokens::IconCorner`, `IconFill` or `MotionFeel` with no arm for the rest | new are `C1`, `C2`, `C3`; `Toned`; `Brisk` |
+| `mobile_tokens::MobileIcons::Invar(corner, stroke)` | `Invar(variant)`, an `IconVariant`: `{ ..mobile_tokens::IconVariant::default(), corner: …, stroke: … }`, or a whole manner at once, `with_icon_manner(mobile_tokens::IconManner::Soft)` |
+| a `match` over `mobile_tokens::IconCorner` with no arm for the rest | new are `CutSmall`, `CutMedium`, `CutLarge` |
+| `invar_icons::invar_draw(id, scale, ink, width, optical, part, radius, sharp, solid)` | `invar_draw(id, scale, ink, width, look, optical=…, part=…)`: the last three are one `InvarLook`, `InvarLook::of(radius, hard=sharp, solid=…)` |
+| `invar_icons::invar_sharp(shapes)` | `invar_finish(shapes, size, look)`, which also leans what leans |

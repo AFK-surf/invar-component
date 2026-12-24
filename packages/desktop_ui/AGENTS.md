@@ -79,7 +79,8 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
     `shadow(Md)` and `Step(Md)` turn with it.
   - glyphs `g_12` … `g_24`, stroked `glyph_stroke` (1.5pt) at every size in the imported packs; Invar's own are drawn on
     a 24-unit grid with a 2.25-unit line, 1.5pt at `g_16`, and the pen grows with the root of the size
-    (`invar_icons::invar_pen`); the suite's `IconVariant` turns fill, stroke and corners. A control is a step of the one
+    (`invar_icons::invar_pen`); the suite's `IconVariant` turns corners, stroke, fill and stance, one `IconManner` all four
+    and the feel, and nothing else says how an icon looks (`skills/invar-icons/STYLES.md`). A control is a step of the one
     table `ControlStep` (`controls.pion`: 24 … 40, its words, glyph, padding `(h - 8) / 2`, gap and corner), read through
     `Theme::control`; a row a `row_*` step through `Theme::row_h`; what is neither (an avatar, a media app's 48 / 56
     round button) a `mark_*`. No component keeps a size table of its own; the ladder's own names never leave
@@ -131,9 +132,10 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
   strength or metrics a 12-character `h` code, its colours as a `g` code's (the metrics its most significant place, so
   an `h` code written before them reads as it did); one past an `h` code's canvas tones, the default scrim, density or
   body weight a 13-character `i` code (density and body weight its most significant places); one with an icon variant
-  (`IconVariant`: fill, stroke, corners) past the default a 14-character `j` code (an `i` code's places, then the
-  variant); a finish past the first four (`Finish::Tactile`) a 15-character `k` code (a `j` code's places, then the
-  finish); the `d`, `e`, `f` and `g` codes' tables are frozen, and an icon library past the first four counts in a
+  (`IconVariant`) past the default a 14-character `j` code (an `i` code's places, then the variant, of which it counts
+  the first thirty); a finish past the first four (`Finish::Tactile`) a 15-character `k` code (a `j` code's places, then the
+  finish); a variant past those thirty or a feel past the first three (`MotionFeel::Brisk`) an 18-character `l` code (a
+  `k` code's places, then digits of their own for each); the `d`, `e`, `f` and `g` codes' tables are frozen, and an icon library past the first four counts in a
   block of its own above every other place, so every code ever written reads as it did) and as Pion (`to_pion`). Nothing
   else in the repository defines a preset, a code or a style table: the playground and the create page read this one.
 - `Theme::from_preset` is the one derivation (contrast kept, dark twins, presses); a theme keeps its preset
@@ -176,7 +178,7 @@ under a regular sheet blurred, no bend, drawn once and at rest after) is a subtr
   out (`exit_share`). Every animation goes on from where it is drawn when interrupted; Reduce Motion arrives at once or
   fades. Every moving `NodeWay` goes through `moved_by_way`; every way is set going through `go_way` / `go_way_from` /
   `put_way_at` (`WAY_BYPASS`), where its landing and the subtree's feel are said (`feel_spec`: `Restrained` as said,
-  `Lively` slower with a give for what moves or sizes on its own, never a colour nor what makes way for another; `Instant` there at once), read once as
+  `Lively` slower with a give for what moves or sizes on its own, never a colour nor what makes way for another; `Brisk` quicker; `Instant` there at once), read once as
   it sets out.
 - What moves because another comes, goes or is carried past it (a list's rows, the well round them, what follows a word)
   goes through `make_way` / `make_way_from` (a room on `way_on`: `gives=false`), what is laid out once and drawn on

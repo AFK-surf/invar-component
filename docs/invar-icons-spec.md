@@ -4,11 +4,11 @@ Use `IconStyle::Invar` on the suite to select the drawings. It is the default of
 
 ## Browser
 
-Open **Icons** in the Playground, or `#/icons`. A category on the left, the icons in the middle, the chosen one on the right with its motion on a time line, its sizes and the code that draws it. Size (12, 14, 16, 18, 20, 24, 32; it opens at 16), stroke, fill, corner radius, line join and colour are chosen above the icons, for all of them; on a phone in the card its button opens. The name, an SVG, an SVG that moves and the Pion are copied as the page draws the icon at that moment, and the line is as wide as an app draws it at that size (`glyph_pen`, said beside the icon). `1×`, `2×` and `3×` only look closer. Autoplay lets the icons in sight act one after another, a few at a time. A search looks in the names and in the search words. `#/icons/<name>` opens one icon. The page reads the list above and holds nothing of its own, so a new icon is there as soon as it is generated.
+Open **Icons** in the Playground, or `#/icons`. A category on the left, the icons in the middle, the chosen one on the right with its motion on a time line, its sizes and the code that draws it. Size (12, 14, 16, 18, 20, 24, 32; it opens at 16), manner, stroke, fill, corner radius, join (square, round, cut), stance, feel and colour are chosen above the icons, for all of them; on a phone in the card its button opens. A manner sets the ones after it, and reads *Custom* once they are no manner's. The name, an SVG, an SVG that moves and the Pion are copied as the page draws the icon at that moment, and the line is as wide as an app draws it at that size (`glyph_pen`, said beside the icon). `1×`, `2×` and `3×` only look closer. Autoplay lets the icons in sight act one after another, a few at a time. A search looks in the names and in the search words. `#/icons/<name>` opens one icon. The page reads the list above and holds nothing of its own, so a new icon is there as soon as it is generated.
 
 ## Outside an app
 
-`glyph_svg(name, size~, variant~, ink?)` writes an icon as an SVG file, `animated_glyph_svg(name, size~, ms~, progress~, variant~, ink?)` one that plays its motion. Both are whole files: paste one into a page, save it, or open it in a drawing tool. Neither needs a script, a style sheet or an id, so the same one may stand on a page many times.
+`glyph_svg(name, size~, variant~, ink?)` writes an icon as an SVG file, `animated_glyph_svg(name, size~, ms~, progress~, variant~, feel~, ink?)` one that plays its motion. Both are whole files: paste one into a page, save it, or open it in a drawing tool. Neither needs a script, a style sheet or an id, so the same one may stand on a page many times.
 
 - Write it at the `size` it is shown at (24 unless said). The line grows slower than the icon: 1.5 at 16, 1.68 at 20, 1.84 at 24. A file of 24 scaled down to 16 has a line of 1.22, thinner than the app's.
 - Colour is `currentColor`, so an icon pasted into a page takes the colour of the words round it. In an `<img>` there are none: say `ink`.
@@ -25,28 +25,55 @@ Beside the working set (navigation, files, agents, code) the catalog covers ever
 
 ## Appearance
 
-Use `provide_look` to scope a variant to a subtree. For example, a view can draw compact square corners as follows.
+One skeleton serves every product. A drawing says what a thing is, and a style says five things over it for all icons alike: how heavy the line is, how it turns a corner and ends, what stands for the body, how the thing stands, and how it moves. What each choice may and may not do, which manner suits which product, and how a new choice is added is in [skills/invar-icons/STYLES.md](../skills/invar-icons/STYLES.md). This section is how they are built.
+
+A **manner** (`IconManner`) is one word for five that belong together, and the shortest way to a style:
+
+| `IconManner` | `corner` | `stroke` | `fill` | `stance` | `feel` | For |
+| --- | --- | --- | --- | --- | --- | --- |
+| `Plain` (default) | `R3` | `S1_5` | `Outlined` | `Upright` | `Restrained` | tools, work |
+| `Playful` | `R3` | `S2` | `Toned` | `Upright` | `Lively` | games, children |
+| `Athletic` | `C3` | `S2` | `Filled` | `Leaning` | `Brisk` | sport, speed |
+| `Technical` | `C2` | `S1` | `Toned` | `Upright` | `Brisk` | instruments, engineering |
+| `Soft` | `R3` | `S2` | `Outlined` | `Upright` | `Lively` | health, home, people |
+| `Editorial` | `R1` | `S1` | `Outlined` | `Upright` | `Restrained` | reading, set type |
+
+```pion
+desktop_tokens::provide_look(v, fn(p) { p.with_icon_manner(desktop_tokens::IconManner::Athletic) })
+```
+
+`SuitePreset::icon_manner` reads it back, and is nothing where the choices are no manner's. Each choice can be said by itself, for a whole suite or for a subtree. For example, a view can draw compact square corners as follows.
 
 ```pion
 desktop_tokens::provide_look(v, fn(p) {
   { ..p, icons: desktop_tokens::IconStyle::Invar,
-    icon_variant: desktop_tokens::IconVariant::{
-      corner: desktop_tokens::IconCorner::R0Sharp,
-      stroke: desktop_tokens::IconStroke::S1_5,
-      fill: desktop_tokens::IconFill::Outlined,
-    } }
+    icon_variant: { ..desktop_tokens::IconVariant::default(), corner: desktop_tokens::IconCorner::R0Sharp } }
 })
 ```
 
-The preset encodes the Cartesian product of five corners, three strokes and two fills. The default is R3, S1_5, Outlined. Revisions d through h keep their frozen tables, including the optical strength and metrics profile in h. Revision j appends a radix of 30 to i. It is emitted only for a non-default variant. The decoder rejects longer forms when a shorter revision can express the same choices.
+On a phone the same words are in `mobile_tokens`, with that library's names for the steps: `MobileIcons::Invar(IconVariant)` with `IconCorner` `Sharp`, `Crisp`, `Small`, `Medium`, `Round`, `CutSmall`, `CutMedium`, `CutLarge`, `IconStroke` `Fine`, `Regular`, `Bold`, and `MobilePreset::with_icon_manner`. A manner is the same look on both, and a test holds them together.
+
+`icon_variants()` lists the 144 looks: eight corners, three strokes, three fills and two stances. The default is R3, S1_5, Outlined, Upright. Shared codes say a look by its number in that list, so its order is frozen and new ones go to its end. The first thirty (round corners, outlined or filled, upright) are said in a `j` code, any other in an `l` code together with a feel past the first three, and neither is emitted for the default. The decoder rejects longer forms when a shorter revision can express the same choices.
 
 | Axis | Construction at 16 pt |
 | --- | --- |
 | S1, S1_5, S2 | 1, 1.5 and 1.75 pt. In a smaller icon S2 stays at 1.75 sixteenths of it, a heavier line would close its small whites. In a larger one the line grows with the root of the size, and S2 goes evenly from 1.75 pt at 16 to 2.24 pt at 20 (`invar_pen`). The drawings are checked up to 2 sixteenths |
-| R0Sharp | Radius 0, square join: square caps and continuous mitered outlines, bevel beyond four half-widths |
+| R0Sharp | Radius 0, square join: square ends and continuous mitered outlines, bevel beyond four half-widths |
 | R0Round | Radius 0, round join: joins and caps of radius half the stroke. A radius of 1 to 3 is always joined round |
 | R1, R2, R3 | Outer radius 10%, 17% and 25% of the construction side. A corner its edge cannot hold drops to the next quarter unit |
-| Outlined, Filled | Closed rail or its solid outer silhouette with semantic counters |
+| C1, C2, C3 | The same three sizes, cut by one straight edge as long as the round's radius, with square ends |
+| Outlined, Filled, Toned | Closed rail, or its solid outer silhouette with semantic counters, or the rail over its body in 22% of the ink (`invar_pale`) |
+| Upright, Leaning | As drawn, or the top 14% of the height over the foot (`icon_lean`), about the middle, and as much smaller as it takes to stay in the box |
+
+**Cut corners.** Every cut of an icon is the same cut: its edge is between 1.25 and 2.25 master units long whatever the angle, takes a fifth of the side beside it at most, and is left out where the corner is as good as cut already (`invar_cut_leg`). A tip under sixty degrees is cut straight across where one of the usual cuts would be as wide, and no farther in than its round would come: a star is as large in every look. A square end, there and in R0Sharp, goes on past its last point by .785 of half the pen, which gives it the ink of a round end, and stops in the middle of a line it runs into (`invar_end_reach`). Lines that end in one place are joined into one before they are widened (`invar_joined`), so there is one corner there and no burr. All of it is worked out in every frame of a motion as at rest.
+
+**Two tones.** The body under the lines is said by the drawing's own solid: its ink and the lines on it are one mass, and what is seen of that between the lines is body. A white the lines close in is all body or none of it is, so the ring of a life buoy is and its middle is not. The body goes on under its lines to their middle, so no hair of ground opens between them at any pen, and where an outline stops short for a badge or a strike the body stops with it. Bodies that lie over each other are one shape and never darker. `scripts/icon_tones.py` finds this when the set is generated and keeps it in `scripts/icon_tones.txt`, as digits for the lines that enclose it or as a way round: the generator reads that file and refuses to go on where it belongs to other drawings. What it cannot see a shard says with `turned` or `body`. As one state turns into another the body is what the lines enclose at that moment.
+
+**What is chosen.** `Filled` fills what stands by itself. A glyph with a state of its own, such as a tab's, is in lines until it is chosen, whatever the suite says, or the chosen one could not be told. In `Toned` both have their body, and the ink tells them apart.
+
+**Leaning** comes last, over the finished shapes (`invar_finish`), so a corner is a corner of the upright drawing and a pen as wide as ever. On a page that reads from the right a glyph is mirrored first and leans the same way after it, as the letters do.
+
+**Feel.** An act takes `MotionFeel::tempo` of its time, and does `MotionFeel::give` of what it does besides its way: gathering itself, passing its place, swinging back. The way itself is the drawing's and stays.
 
 **Corners drawn into a curve.** A frame says how long its side is and takes its corners from the table. A curve has them drawn into it: the shoulders of a cup, the tips of a crown, the ends of a thick bar. `scripts/icon_corners.py` finds them when the set is generated, once for all variants, and `data.pion` says for each at which piece of the curve it begins, how many pieces it has and how round it stays at least. The renderer only does what the record says (`invar_cornered`): the sides stay where they are and run on until they meet, and the circle between them gets smaller. At R3 every curve is exactly as drawn. Ovals, bowls, round ends, waves, hoses and arms are no corners, and neither is anything in **Nature** and **Faces** that is wider than the pen. A tip goes no further than nine tenths of a unit out of the box of the drawing and leaves three quarters of the white before it, so with square joins some tips keep a small round.
 
@@ -123,7 +150,7 @@ Silhouette, flow and likeness stay a matter for the eye. `scripts/icon_proof.py`
 
 The construction source is `scripts/gen_invar_icons.py`. It uses independently authored boxes, circular arcs, regular polygons and open rails. Comparisons informed the general design rules. No third-party path, coordinate tracing, per-reference width fitting or proprietary data is an input to generation. Shared names come from the public semantic map. Imported icon sets remain separate and retain their respective licenses. Similarity measurements are review aids and cannot establish legal clearance.
 
-Regenerate with `python3 scripts/gen_invar_icons.py`. It writes two files of `packages/invar_icons/src`: `data.pion`, the drawings, and `list.pion`, the list a browser shows, which an app that only draws icons never links. Each ID addresses a fixed four-character index entry. Each base record stores its frame compensation, optical correction, cap span, part pivots and tagged runs. The five operations are Poly, Cubic, Arc, Circle and Cut. Of a straight piece of a Cubic run only the end is stored: the run says before its points which of its pieces are straight, and the renderer sets the other two at the thirds. The paint role is independent of the operation. A cut processes every preceding fill and stroke in its scope, including open rails. A clipped ring has an open gap. A moving strike removes only the portion reached by its tip. A cubic stores its start and successive triples of controls and endpoints. Elliptical arcs store a center, two radii and a pair of angles, with an explicit bit for tangent legs and room for contiguous arcs. A polygon limits its corner radius to 0.45 times the shorter incident edge times the tangent of half the included angle. Cubic subdivision uses the second derivative bound on chord error. A coordinate takes two printable digits at 1/256 resolution in the 24-unit rendering grid. The evaluator uses 3–12 subdivisions per rounded corner and coalesces compatible contours. Overlapping knockout contours are united before a single even-odd subtraction from the shell. Expanded sharp outlines use the nonzero winding rule. Hidden rails belong only to an articulated part and are omitted from a complete resting drawing. The tested sizes are rendered from vectors directly at the requested resolution.
+Regenerate with `python3 scripts/gen_invar_icons.py`. It writes two files of `packages/invar_icons/src`: `data.pion`, the drawings, and `list.pion`, the list a browser shows, which an app that only draws icons never links. Each ID addresses a fixed four-character index entry. Each base record stores its frame compensation, optical correction, cap span, part pivots and tagged runs, each with the look it is drawn in (always, in an outline, in a solid, as a body) and what it is in two tones. The five operations are Poly, Cubic, Arc, Circle and Cut. Of a straight piece of a Cubic run only the end is stored: the run says before its points which of its pieces are straight, and the renderer sets the other two at the thirds. The paint role is independent of the operation. A cut processes every preceding fill and stroke in its scope, including open rails. A clipped ring has an open gap. A moving strike removes only the portion reached by its tip. A cubic stores its start and successive triples of controls and endpoints. Elliptical arcs store a center, two radii and a pair of angles, with an explicit bit for tangent legs and room for contiguous arcs. A polygon limits its corner radius to 0.45 times the shorter incident edge times the tangent of half the included angle. Cubic subdivision uses the second derivative bound on chord error. A coordinate takes two printable digits at 1/256 resolution in the 24-unit rendering grid. The evaluator uses 3–12 subdivisions per rounded corner and coalesces compatible contours. Overlapping knockout contours are united before a single even-odd subtraction from the shell. Expanded sharp outlines use the nonzero winding rule. Hidden rails belong only to an articulated part and are omitted from a complete resting drawing. The tested sizes are rendered from vectors directly at the requested resolution.
 
 Use the `F` paint role for an open cubic that needs a closed silhouette when filled. Supply the same centerline as `U` with a start point and one or more triples of control points and endpoints. Keep the ends distinct. The outline uses the normal caps. The solid silhouette follows the outside of that stroke and closes across its tips. Sharp caps retain their projected corners. An optional positive span fits the same rail before either operation.
 
@@ -243,7 +270,7 @@ DESKTOP_BENCH_RUNS=5 DESKTOP_BENCH_FRAMES=all DESKTOP_BENCH_ONLY=icons_ DESKTOP_
 python3 scripts/check_icon_frames.py "$OUT/perf.json"
 ```
 
-The visual audit compares the public view against direct evaluation on the same rasterizer. It checks all 30 variants at 16, 20 and 24 pt. A separate 1× pass samples coverage at the second percentile channel width. If several adjacent samples have that width, use the middle of the first run. The CSV also retains the first sample in scan order, which can fall on a cap. The distance transform uses 24 samples per design unit and requires opposed boundary normals. Unavailable ridges are left blank. For peer comparisons group by frame, outline or solid role, sorted rail types, number of parts and control point count. Compare to the arithmetic mean at identical size and variant, counting each base once. A single-member group has no peer evidence. Bare signs are reported separately. Outlined density limits scale with stroke. Solid area is measured against the convex hull. The audit reports geometric and pixel errors separately.
+The visual audit compares the public view against direct evaluation on the same rasterizer. It checks every variant at 16, 20 and 24 pt. A separate 1× pass samples coverage at the second percentile channel width. If several adjacent samples have that width, use the middle of the first run. The CSV also retains the first sample in scan order, which can fall on a cap. The distance transform uses 24 samples per design unit and requires opposed boundary normals. Unavailable ridges are left blank. For peer comparisons group by frame, outline or solid role, sorted rail types, number of parts and control point count. Compare to the arithmetic mean at identical size and variant, counting each base once. A single-member group has no peer evidence. Bare signs are reported separately. Outlined density limits scale with stroke. Solid area is measured against the convex hull. The audit reports geometric and pixel errors separately.
 
 A convex hull spans intentional air between rays, separate tracks and interrupted frames. These compound drawings have their own rows and retain raw ink fractions. For triangular frames at S1 and S2 the CSV keeps the linear extrapolation alongside a perimeter-based bound for the rim plus the area of any interior mark. The warning frame is a complete 14-unit triangle. Its internal mark has a shorter axis on the heaviest outline and is as thick as beside the usual one. All stroke settings record the same raw clearance measurements. The separate alpha-boundary table includes all samples whose coverage rounds to 128.
 

@@ -19,7 +19,7 @@ each other (`scripts/check_cross_paradigm.py`, zero waivers). Only `packages/pla
 
 | Package | What it holds |
 |---|---|
-| `packages/invar_icons` | [Invar's own icons](docs/invar-icons-spec.md), the default of Desktop and of Mobile: the drawings and what draws them at any size, line, corner and fill. It imports neither paradigm |
+| `packages/invar_icons` | [Invar's own icons](docs/invar-icons-spec.md), the default of Desktop and of Mobile: the drawings and what draws them at any size and in any style, from a work tool's to a game's ([styles](skills/invar-icons/STYLES.md)). It imports neither paradigm |
 
 ### Desktop (6 packages)
 
@@ -56,8 +56,8 @@ changing the library: [AGENTS.md](AGENTS.md) ([Desktop rules](packages/desktop_u
 [Mobile rules](packages/mobile_ui/AGENTS.md)).
 
 Building with the libraries (for people and agents): [skills/invar-desktop](skills/invar-desktop/SKILL.md) for desktop
-windows and [skills/invar-mobile](skills/invar-mobile/SKILL.md) for phone screens. Drawing icons:
-[skills/invar-icons](skills/invar-icons/SKILL.md).
+windows and [skills/invar-mobile](skills/invar-mobile/SKILL.md) for phone screens. Drawing, moving and
+styling icons: [skills/invar-icons](skills/invar-icons/SKILL.md).
 
 ## Use
 
