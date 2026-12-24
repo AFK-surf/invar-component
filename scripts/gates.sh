@@ -11,9 +11,8 @@
 #   --changed-from BASE  derive the minimal safe scope from `git diff --name-only --no-renames BASE...HEAD` (fail-open to all).
 #   --print-scope        print the resolved scope and exit 0 (useful for testing scope derivation).
 #
-# The playground's own tests run on macOS alone, whatever the scope (every scope is something it shows): its app links the
-# system's windows, which on Linux are GTK 4 and libepoxy, not on the CI image. Elsewhere they are said to be
-# skipped. `--only-pkg`: what the playground depends on is tested on its own (in CI by the Linux job: those tests ask the
+# The playground's own tests run on macOS alone, whatever the scope (every scope is something it shows). Elsewhere they are
+# said to be skipped. `--only-pkg`: what the playground depends on is tested on its own (in CI by the Linux job: those tests ask the
 # system for nothing, a Tester playing its host, and are the same on every machine). A pull request that changes
 # components and not the playground has them run by nobody but you: run this on macOS before pushing it.
 set -euo pipefail
@@ -80,7 +79,7 @@ derive_scope() {
         has_desktop=1 ;;
       packages/mobile_*|skills/invar-mobile|skills/invar-mobile/*|docs/mobile|docs/mobile/*)
         has_mobile=1 ;;
-      packages/playground|packages/playground/*)
+      packages/playground|packages/playground/*|packages/playground_window|packages/playground_window/*)
         has_playground=1 ;;
       *)
         force_all=1 ;;
@@ -363,8 +362,9 @@ task_playground_checks_all() {
     echo "+ python3 packages/playground/registry.py"
     python3 packages/playground/registry.py
   fi
-  gate fmt --check --json packages/playground/src/*.pion
+  gate fmt --check --json packages/playground/src/*.pion packages/playground_window/src/*.pion
   gate check --json packages/playground
+  gate check --json packages/playground_window
   gate check --target wasm32 --json packages/playground
 }
 
@@ -380,6 +380,51 @@ task_playground_tests() {
   t="$(date +%s)"
   gate test --json --timings --only-pkg packages/playground
   echo "[gates] playground-test: $(( $(date +%s) - t ))s"
+}
+
+# The native checks a scope asks for, the packages of their own side by side once the workspace is through.
+task_native_checks() {
+  local t
+  t="$(date +%s)"
+  # (tasks of its own: those of the caller are not its to wait for)
+  tmpdir="$(mktemp -d "$tmpdir/checks.XXXXXX")"
+  P_PIDS=()
+  P_LOGS=()
+  P_NAMES=()
+  if [ "$scope" != playground ]; then
+    gate check --json
+  fi
+  local tools=() p
+  case "$scope" in
+    all) tools=(desktop_shots desktop_bench mobile_shots mobile_bench mobile_films) ;;
+    desktop) tools=(desktop_shots desktop_bench) ;;
+    mobile) tools=(mobile_shots mobile_bench mobile_films) ;;
+  esac
+  if [ -d packages/playground ]; then
+    tools+=(playground playground_window)
+  fi
+  for p in ${tools[@]+"${tools[@]}"}; do
+    spawn_task "$p" gate check --json "packages/$p"
+  done
+  wait_tasks
+  echo "[gates] native-check: $(( $(date +%s) - t ))s"
+}
+
+# The playground's app linked whole, and one picture drawn by it: its tests link neither the system's windows nor the
+# native renderer. On CI's `main`, before the compiled objects are saved.
+task_playground_window() {
+  local t out="$tmpdir/window"
+  t="$(date +%s)"
+  mkdir "$out"
+  echo "+ pionc build -o $out/playground packages/playground_window"
+  "$compiler" build -o "$out/playground" packages/playground_window
+  echo "[gates] playground window: linked in $(( $(date +%s) - t ))s"
+  PG_SHOTS="$out" PG_ONLY=icons_light "$out/playground"
+  if [ ! -s "$out/icons_light.png" ]; then
+    echo "playground window: no picture was drawn" >&2
+    return 1
+  fi
+  echo "[gates] playground window: linked and drawn in $(( $(date +%s) - t ))s"
 }
 
 if [ -n "$ci_phase" ]; then
@@ -401,51 +446,16 @@ if [ -n "$ci_phase" ]; then
 fi
 
 if [ "$native_only" = 1 ]; then
-  t0="$(date +%s)"
-  case "$scope" in
-    all)
-      gate check --json
-      spawn_task "desktop_shots" gate check --json packages/desktop_shots
-      spawn_task "desktop_bench" gate check --json packages/desktop_bench
-      spawn_task "mobile_shots" gate check --json packages/mobile_shots
-      spawn_task "mobile_bench" gate check --json packages/mobile_bench
-      spawn_task "mobile_films" gate check --json packages/mobile_films
-      if [ -d packages/playground ]; then
-        spawn_task "playground_check" gate check --json packages/playground
-      fi
-      wait_tasks
-      ;;
-    desktop)
-      gate check --json
-      spawn_task "desktop_shots" gate check --json packages/desktop_shots
-      spawn_task "desktop_bench" gate check --json packages/desktop_bench
-      if [ -d packages/playground ]; then
-        spawn_task "playground_check" gate check --json packages/playground
-      fi
-      wait_tasks
-      ;;
-    mobile)
-      gate check --json
-      spawn_task "mobile_shots" gate check --json packages/mobile_shots
-      spawn_task "mobile_bench" gate check --json packages/mobile_bench
-      spawn_task "mobile_films" gate check --json packages/mobile_films
-      if [ -d packages/playground ]; then
-        spawn_task "playground_check" gate check --json packages/playground
-      fi
-      wait_tasks
-      ;;
-    playground)
-      if [ -d packages/playground ]; then
-        gate check --json packages/playground
-      fi
-      ;;
-  esac
-  echo "[gates] native-check: $(( $(date +%s) - t0 ))s"
+  # Side by side, as each leaves cores idle: the checks, and the build of the tests. Each says all it had to say, and
+  # one that fails fails the run.
+  spawn_task "native_checks" task_native_checks
   if [ "$ci_phase" = --ci-prepare ]; then
-    build_tests --only-pkg packages/playground
-    exit 0
+    spawn_task "test_build" build_tests --only-pkg packages/playground
+    spawn_task "playground_window" task_playground_window
+  else
+    spawn_task "playground_tests" task_playground_tests
   fi
-  task_playground_tests
+  wait_tasks
   echo "[gates] total (native-only, scope=${scope}): $(( $(date +%s) - TOTAL_START ))s"
   exit 0
 fi
@@ -456,8 +466,9 @@ if [ "$scope" = "playground" ]; then
   python3 scripts/check_invar_rev.py
   python3 scripts/check_cross_paradigm.py
   if [ -d packages/playground ]; then
-    gate fmt --check --json packages/playground/src/*.pion
+    gate fmt --check --json packages/playground/src/*.pion packages/playground_window/src/*.pion
     gate check --json packages/playground
+    gate check --json packages/playground_window
   fi
 else
   gate fmt --check --json

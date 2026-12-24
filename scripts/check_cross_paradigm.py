@@ -7,7 +7,8 @@ Desktop (`packages/desktop_*`) and Mobile (`packages/mobile_*`) are strictly iso
     through an intermediate package (`[DEP_CROSS_PARADIGM]`).
   - No `packages/mobile_*` manifest or `.pion` source (production or `*_test.pion`) may depend on or import any
     `desktop_*` package, directly, via aliases, or transitively (`[DEP_CROSS_PARADIGM]`).
-  - Only `packages/playground` may reach both `desktop_*` and `mobile_*`.
+  - Only `packages/playground` may reach both `desktop_*` and `mobile_*`, and `packages/playground_window`, its native
+    entry, through it alone: a component of either side named there is a fault.
   - No manifest may reference the retired mobile or component repositories (with or without `.git`).
 
 usage: python3 scripts/check_cross_paradigm.py [--root DIR]
@@ -19,6 +20,9 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# The one package beside the playground that shows what it shows.
+PLAYGROUND_WINDOW = "playground_window"
 
 _LEX_RE = re.compile(
     r"//[^\n]*|/\*|\*/|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'",
@@ -280,6 +284,14 @@ def cross_paradigm_faults(root=ROOT):
                     f"[DEP_CROSS_PARADIGM] mobile package `{pkg_name}` reaches desktop package via {' -> '.join(bad)}"
                 )
         else:
+            if pkg_name == PLAYGROUND_WINDOW:
+                own = dict(graph)
+                own[pkg_name] = graph[pkg_name] - {"playground"}
+                if bad := _bfs_find(own, pkg_name, paradigm_of):
+                    faults.append(
+                        f"[DEP_CROSS_PARADIGM] `{pkg_name}` may reach components through `playground` alone, not via {' -> '.join(bad)}"
+                    )
+                continue
             d_path = _bfs_find(graph, pkg_name, lambda t: paradigm_of(t) == "desktop")
             m_path = _bfs_find(graph, pkg_name, lambda t: paradigm_of(t) == "mobile")
             if d_path and m_path:
