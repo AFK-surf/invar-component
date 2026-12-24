@@ -962,6 +962,9 @@ def test_icon_corners():
     free, near = corners([("P",0,0,box)])[0], corners([("P",0,0,box),("P",0,0,[tuple(v+12.5 if i == 0 else v-3.5 for i,v in enumerate(p)) for p in plate(3,3,1)])])[0]
     assert [c[:2] for c in free] == [c[:2] for c in near] and len({c[2] for c in near}) == 1
     assert all(c[2] < STEPS for c in free) and near[0][2] > free[0][2]
+    # What comes only while it moves is not there to run into.
+    beside = [("P",0,0,box),("P",1,0,[tuple(v+12.5 if i == 0 else v-3.5 for i,v in enumerate(p)) for p in plate(3,3,1)])]
+    assert corners(beside)[0] == near and corners(beside,hidden=(1,))[0] == free
 
 
 def test_icon_list():
@@ -1241,9 +1244,14 @@ def test_icon_ends():
     assert "its hinge" in said("Spin(180.0)",drawn(*long,pivots=[(8,8.04)]))[0]
     assert said("Pulse(Quick,0.15)",drawn(*body,*mark(3.75))) and not said("Pulse(Quick,0.15)",drawn(*body,*mark(2.5)))
     # What runs along a line is a line of the pen. Cut out of a plate it stands still, and only an area comes out in two pieces.
-    for word in ("Flow(Climbs,1.25)","Press(Bursts,1.0,0.0,1.5,0.0)"):
+    for word in ("Flow(Climbs,1.25)","Press(Button,Bursts,1.0,0.0,1.5,0.0)"):
         for kind,run,bad in (("G",[(5,8),(11,8)],True),("Q",[(5,8),(7,6),(9,10),(11,8)],True),("Q",[(5,8),(7,6),(9,10),(5,8)],False),("L",[(5,8),(11,8)],False)):
             assert any("a line that flows" in fault for fault in said(word,dict(drawn(*body,*mark(1),("L",2,0,[(5,8),(11,8)])),solid=[*body,(kind,2,0,run)])))==bad,(word,kind)
+    # What goes over the rim of a ball is an area, and what trails is a part of its own.
+    for line,bad in (("L",[(6,8),(10,8)]),True),(("Q",[(5,8),(7,6),(9,10),(11,8)]),True),(("Q",[(5,8),(7,6),(9,10),(5,8)]),False),(None,False):
+        mark_=[(line[0],1,0,line[1])] if line else mark(1)
+        assert any("goes over its rim" in fault for fault in said("Roll(360.0)",drawn(*body,*mark_)))==bad,line
+    assert "needs 2 parts" in said("Trail(Swung,0.0,0.0,8.0,67.0)",drawn(*body))[0] and not said("Trail(Swung,0.0,0.0,8.0,67.0)",drawn(*body,*mark(2),pivots=[(8,2),(8,8)]))
     # A wheel is seen to turn by what is on it, and white is not seen on a line, nor black on a disc.
     wheel,spoke=[*body,("K",0,0,[(8,8),(3,0)])],[(6,8),(10,8)]
     for kind,bad in (("G",False),("S",True)):

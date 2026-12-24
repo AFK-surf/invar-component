@@ -368,8 +368,8 @@ def objects(add):
     add('crystal-ball', 'upright', *shell(0, orb), *steady(1, glint), *steady(0, plinth), pivots=[(8, 13), (8, 6.75)], solid=(*plates(0, cut(orb, glint), plinth), *plates(1)))
     # One outline from the handle to the hairs, and one line across it. Filled, the handle needs no white and is slimmer.
     brush = lambda x, r, s: poly([(x, 1), (16-x, 1), (16-x, 5.75), (13.75, 5.75), (13.75, 15), (2.25, 15), (2.25, 5.75), (x, 5.75)], [r, r, s, 1.5, 1, 1, 1.5, s])
-    hair = [bend([(3, 9.5), (13, 9.5)], []), *[bend([(x, 14.25), (x, 12)], []) for x in (6.25, 9.75)]]
-    add('brush', 'upright', wall(0, brush(5.75, 2.25, 1)), *hair, pivots=[(8, 2)], solid=plates(0, *engraved(brush(6.25, 1.75, .75), pen((0, 9.5), (16, 9.5)), *[pen((x, 12), (x, 17)) for x in (6.25, 9.75)])))
+    hair = [bend([(3, 9.5), (13, 9.5)], []), *[bend([(x, 14.25), (x, 12)], [], 1) for x in (6.25, 9.75)]]
+    add('brush', 'upright', wall(0, brush(5.75, 2.25, 1)), *hair, pivots=[(8, 2), (8, 9.5)], solid=plates(0, *engraved(brush(6.25, 1.75, .75), pen((0, 9.5), (16, 9.5)), *[pen((x, 12), (x, 17)) for x in (6.25, 9.75)])))
     # Brim, body and handle meet on their axes.
     pail = poly([(2.5, 7.5), (13.5, 7.5), (12.25, 15), (3.75, 15)], [.25, .25, 1.5, 1.5])
     brim, lift = bend([(2.5, 6), (13.5, 6)], []), ('U', 1, 0, circle_arc(8, 6, 4.25, 180, 360))

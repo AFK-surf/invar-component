@@ -90,8 +90,8 @@ def house(add):
     add('spool', 'square', *ends, *plates(0, *stubs), *[bend([(x, 3), (x, 13)], [0, 0]) for x in (4, 12)], *turns,
         solid=(*ends, *plates(0, *stubs, *apart(ease(cut(box(3.25, 3.5, 12.75, 12.5, 0), *gaps))))))
     handle, brush = leaned(0, (8, -.75), (8, 8)), lean(poly([(5.75, 7.25), (10.25, 7.25), (12.5, 14.75), (3.5, 14.75)], [1.25, 1.25, .75, .75]))
-    straws = [leaned(0, (8, 12), (8, 14.25), kind='G')]
-    add('broom', 'diagonal', *shell(0, brush), handle, *straws, pivots=[(11.5, 4.5)], solid=(*plates(0, ease(cut(brush, lean(bar((8, 10.75), (8, 19)))), .25)), handle))
+    straws = [leaned(1, (8, 12), (8, 14.25), kind='G')]
+    add('broom', 'diagonal', *shell(0, brush), handle, *straws, pivots=[(11.5, 4.5), spin([(8, 9)], 45)[0]], solid=(*plates(0, ease(cut(brush, lean(bar((8, 10.75), (8, 19)))), .25)), handle))
     # The back stands on the seat, and the legs stand further in. All in one line, posts and legs were a chair.
     back = bend([(2.75, 9.25), (2.75, 3), (13.25, 3), (13.25, 9.25)], [0, 1.25, 1.25, 0]), ('S', 0, 0, [(2.75, 6.125), (13.25, 6.125)])
     planks = [('S', 0, 0, line_) for line_ in ([(1.75, 9.25), (14.25, 9.25)], [(4.25, 9.25), (4.25, 13.5)], [(11.75, 9.25), (11.75, 13.5)])]
@@ -404,7 +404,10 @@ def things(add):
     beam = [pen((3.75, 3.75), (12.25, 3.75), part=1), *pans]
     add('scale', 'square', pen((8, 1.75), (8, 14.25)), pen((4.75, 14.25), (11.25, 14.25)), *beam, pivots=[(8, 14), (8, 3.75), (3.75, 3.75), (12.25, 3.75)])
     cone, peg = round_((3.75, 7, 2.5), (12.25, 7, 2.5), (8, 14.25, .75)), pen((8, 1.75), (8, 5))
-    add('spinning-top', 'upright', *shell(0, cone), peg, pen((3.25, 9.25), (12.75, 9.25)), pivots=[(8, 15)], solid=(*plates(0, *apart(ease(cut(cone, bar((0, 9), (16, 9))), .25))), peg), soft=True)
+    # What is painted round its belly, drawn where it is on the rim, which hides it there.
+    paint = lambda kind, place, top: [(kind, i, place, [(14, top), (14, 8.5)]) for i in (1, 2, 3)]
+    add('spinning-top', 'upright', *shell(0, cone), peg, pen((3.25, 9.25), (12.75, 9.25)), *paint('L', 0, 5.5), hidden=(1, 2, 3), pivots=[(8, 8)]*4,
+        solid=(*plates(0, *apart(ease(cut(cone, bar((0, 9), (16, 9))), .25))), peg, *paint('G', (0, 0), 5)), soft=True)
     # Pipe and bell are one line: it leaves the pipe on its tangent, goes round the rim and comes back.
     y, up = 6.75, 1.5+sqrt(6.25**2-5.75**2)
     bell = lambda out: [(7.5, y-5.25, out-5.25), (13.25, up, 1+out), (13.25, 2*y-up, 1+out), (7.5, y+5.25, out-5.25)]

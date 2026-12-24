@@ -230,7 +230,7 @@ def draw_sea_and_air(add):
     add('shark', 'square', ('U', 0, 0, swell(12.75)), *shell(1, blade), pivots=[(8, 13), (8, 9.75)])
     # No eyes and no scallops: with them it was `octopus` or `ghost`. All arms drift the same way.
     bell = dome(8, 8.5, 7, 1.5)
-    add('jellyfish', 'square', *shell(0, bell), *[ripple(x, 8, y) for x, y in ((4.25, 13.25), (8, 14.25), (11.75, 13.25))], pivots=[(8, 8)])
+    add('jellyfish', 'square', *shell(0, bell), *[ripple(x, 8, y, part=1) for x, y in ((4.25, 13.25), (8, 14.25), (11.75, 13.25))], pivots=[(8, 8), (8, 8.5)])
     # One line: a trough, the crest on its tangent and the curl inside the crest. The water below is that of `waves`; without it the line
     # is a breath of wind.
     crest = 9.5, 6.25, 4.5

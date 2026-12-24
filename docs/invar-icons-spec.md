@@ -140,7 +140,7 @@ The bar is the calm of the best product icon sets, Linear's above all: an icon s
 | `thicker` | a mark whose form for the heavy pen is thinner than the usual one |
 | `orbit` | a mark of running work that leaves the box as it goes round |
 | `heads` | an arrow head whose arms end closer than three quarters of a unit to its line, a line that runs up to the tip |
-| `loose_hinges`, `swells` | two hinges in one swing, a gesture without a mark to move, a mark that grows into its frame, a line that should flow and is cut out of a plate, a wheel whose line is not seen on it |
+| `loose_hinges`, `swells` | two hinges in one swing, a gesture without a mark to move, a mark that grows into its frame, a line that should flow and is cut out of a plate, a wheel whose line is not seen on it, a line on a ball that rolls |
 
 `scripts/icon_draw.py` draws an icon the way the renderer does, at any pen and filled, so that the tools measure what is seen: corners are round, slanted sides stand a little off the drawing, and a wall is thinner in the light setting. Given an overview of the shot suite, it says which icons differ from it. An overview goes on over several pictures (`overview-light.png`, `overview-light-2.png`), and `icon_sheet.py` reads them as one. `held` and `pokes` use the same wall.
 
@@ -201,15 +201,16 @@ What stands in the world acts as it does there: by what holds it, by who moves i
 | in an open box, or loose above it | `Peek` | the box stands; who is in it ducks and pops up behind the rim, which hides what is lower, and never shows more than is drawn; what is loose is thrown up one after the other, keeps its spin in the air, and lands as it lay after one turn round its own middle |
 | on a hook, a foot or a grip | `Rock`, `Ring`, `Weigh`, `Slosh` | one hinge, that of the drawing; the far end goes 2.3 units at most, so a long arm swings through fewer degrees; what is poured in stays level, and what hangs from a beam stays plumb |
 | by one end, or along one edge, and it gives | `Sway`, `Flutter` | what is held stays where it is, and all of it stays as long as it is; the further from there the more it is turned and the later. A leaf turns over to its side as the wind takes it. Through a cloth a wave runs from its mast to its loose edge, and what lies across it keeps its way |
+| whole, and part of it hangs loose | `Trail` | goes as in `Carry`; what hangs from it is fast at its root, and every point of it is where the stiff thing had it a while ago, the longer ago the further from there. What swims by a jet gets narrower as it lets that out |
 | on wheels | `Ride` | a wheel turns by what has rolled under it, so a small one turns faster; a line across it is there only while it turns; the wheels stay on the road, and what is on them hangs back as it sets off and leans forward as it is braked |
 | in two hands | `Keys` | a thumb presses one key and holds it a moment, the other thumb the other key twice; the whole tips under each, by how far the key is from its middle, and comes back a little too far |
-| under a finger | `Press` with an `IconLaw` | nothing comes out before the head is half way down; it leaves its mouth by its law, and what is thrown out goes apart in a cone; the vessel stands |
+| under a finger, or in a hand that tips it | `Press` with an `IconLaw` | nothing comes out before the head is half way down, or the pot half tipped; it leaves its mouth by its law, and what is thrown out goes apart in a cone; the vessel of a pump stands |
 | on its two ends, loose | `Rattle` | rocks from one end to the other, and neither sinks into what it lies on, which stands |
 | in the light, polished | `Shine` | is turned a little and back, and the light runs over its faces as far as it is turned: a narrow band and a broad one, off the upright, cut off at the edge of each face |
 | a part on a rail | `Go`, `Pair`, `Knobs`, `Catch` | keeps its rail and stops at its end; where a rail breaks round its knob (`Knobs`: a slider, a caret in a field) each end of it gets as much longer as the knob goes away from it, so the white round the knob stays as wide |
 | a part on a hinge | `Hinge`, `Open`, `Snip`, `Fold` | in the plane, or out of it; what comes nearer is seen larger. A leaf that is drawn open is turned on from there, not from shut (`Open` takes both angles), and what it hides is drawn in the picture as a hidden part and seen as far as the leaf has bared it |
 | an edge that is fixed | `Stretch`, `Grow`, `Write`, `Draw`, `Mark` | the edge it stands on is there all the time, and a pen goes with the end of its line |
-| on an axle | `Spin`, `Rotor`, `Globe`, `Facets`, `Swivel`, `Wring`, `Twist`, `Twirl`, `Iris` | goes one way, and ends where it lands on itself; what is round about an upright axle (`Swivel`) stands in its outline and goes half round, its handles one before it and one behind, its mark out over one rim and in over the other; `Twist` draws back five degrees first, the rings of `Twirl` slide to and fro, and `Iris` shuts fast and opens slowly, a little past its place, to stop as it stood |
+| on an axle, or a ball | `Spin`, `Roll`, `Rotor`, `Globe`, `Facets`, `Swivel`, `Wring`, `Twist`, `Twirl`, `Iris` | goes one way, and ends where it lands on itself; the marks of a ball that rolls away (`Roll`) go over its top and come up from under it, each as wide as it is drawn and as flat as the ball is round there; what is round about an upright axle (`Swivel`) stands in its outline and goes half round, its handles one before it and one behind, its mark out over one rim and in over the other; `Twist` draws back five degrees first, the rings of `Twirl` slide to and fro, and `Iris` shuts fast and opens slowly, a little past its place, to stop as it stood |
 | in a window that looks for something | `Aim` | the window closes on what stands in it, holds it while the beam goes over it from edge to edge, and springs open again |
 | not at all: it flows | `Flow` with an `IconLaw` | runs along its own line and comes out of the thing it comes from, never back and never all gone at once |
 | not at all: it sends or glows | `Wave`, `Rays`, `Flicker`, `Twinkle`, `Signal`, `Flash`, `Bolt`, `Laid`, `Sound`, `Pulse`, `Rise`, `Blink` | from the source outwards, one after the other; a flame stands on its foot and bends to its tip, more the higher and faster the smaller, each tongue in its own time |
@@ -245,9 +246,10 @@ The rhythm was measured frame by frame, at 60 frames a second, on the icon anima
 | `icon_lift`, `icon_write` | 0 to 133, 133 to 350, cubic (.4, 0, .3, 1) | strokes written anew; rows keep 45 % of their length, a single stroke 30 % |
 | `icon_next_wisp` | 66 apart | rain, steam, confetti |
 | `Sway`, `Flutter` | the loose end 60 after the one that is held; that of a cloth 200, in swings of 150 | leaves, flowers, tails, ribbons; flags |
+| `Trail` | the loose end 67 after its root for hairs, 150 in the water, 183 for a tail in the air | brushes, what swims with arms, a kite |
 | `Ride` | gathers speed to 250, is braked from 417, stands at 833 | whatever has wheels |
 | `Keys` | in by 67, held to 117, out by 233; the next one 217 later | what is played with two thumbs |
-| `Press` | `Button`; what it lets out leaves 50 after the finger | sprays, pumps, a bell on a desk |
+| `Press` | the drive it names (`Button`, `Motor` for a pot that is tipped); what it lets out leaves half a first step after the hand: 50, 125 | sprays, pumps, a bell on a desk, a teapot |
 | `Shine` | turned by 367, held to 433, back at 800 | glasses |
 | `icon_flame` | licks of 300 for one as tall as its icon, less by the fourth root of its height, for 750; its tip 0.45 of a lick after its foot | whatever burns |
 

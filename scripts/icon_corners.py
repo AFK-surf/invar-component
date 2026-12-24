@@ -293,11 +293,12 @@ def _least(bend, others, box):
     return next((i for i in range(STEPS) if fits(i/STEPS)), STEPS)
 
 
-def corners(*looks, soft=False):
+def corners(*looks, soft=False, hidden=()):
     """For every row its corners, as (first cubic, how many, how round at least in eightieths of the circle that is drawn,
-    or `SQUARE` for the end of a bar). `looks`: the rows of the outline, and those of the solid after them."""
+    or `SQUARE` for the end of a bar). `looks`: the rows of the outline, and those of the solid after them. `hidden`: the parts that
+    come only while it moves, and ask for no room."""
     found = iter(verdicts([row for rows in looks for row in rows], soft))
-    return [corner for rows in looks for corner in _kept(rows, [next(found) for _ in rows])]
+    return [corner for rows in looks for corner in _kept(rows, [next(found) for _ in rows], hidden)]
 
 
 def _ends(line, kinds, own):
@@ -311,9 +312,9 @@ def _ends(line, kinds, own):
     return own
 
 
-def _kept(rows, found):
+def _kept(rows, found, hidden=()):
     """The corners of one look, whose verdicts are `found`: each as round as what else is drawn there asks."""
-    paths = [trace(kind,points) for kind,_,_,points in rows]
+    paths = [trace(kind,points) if part not in hidden else [] for kind,part,_,points in rows]
     cloud = [p for path in paths for p in path]
     box = [f((p[i] for p in cloud), default=8) for f in (min,max) for i in (0,1)]
     # The bends of every row: of a curve all it has, of a frame the corners it says.
