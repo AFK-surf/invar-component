@@ -18,8 +18,9 @@
 ///| for a move), so a new order said while rows are still on their way takes them on from where they are.
 ///|
 ///| Rows come and go as `items` says: the well's foot, what holds the well and what stands beside it go with the rows
-///| that make way, a row put in seen as its place opens, one taken out gone before its place closes. All of them stand
-///| on the well's own ground, so none's grey is ever past its foot; only what is over others has a ground of its own.
+///| that make way, a row put in seen as its place opens, one taken out gone before its place closes, several under one
+///| another one after another, so their room is never bare of them all. All of them stand on the well's own ground, so
+///| none's grey is ever past its foot; only what is over others has a ground of its own.
 
 import "headless"
 import "mobile_tokens"
@@ -194,13 +195,19 @@ fn list_reorder_keyed(was : Array[String], titles : Array[String]) -> Array[Stri
   out
 }
 
+///| How much of its place, in rows, is open to `row` once its words stand clear in that: a line of Body as tall as it is
+///| set there, on the row's middle.
+fn list_reorder_clear(row : view::View) -> Double {
+  (1.0 + mobile_tokens::style_line_of(row, mobile_tokens::TextStyle::Body) / mobile_tokens::well_row_h) / 2.0
+}
+
 ///| One row's live handles kept by `ReorderList` so slot updates and long-press hit testing run without per-row global
-///| signal subscriptions. `room`: how much of its place is open to it, in rows (`1`: all of it, as at rest). `passes`:
-///| the way it is on takes it over other rows.
+///| signal subscriptions. `seen`: how much of it is seen as its place opens or closes (`1`, as at rest, or past it: all
+///| of it; `0` or short of it: none). `passes`: the way it is on takes it over other rows.
 struct ListReorderRow {
   row : view::View
   way : motion::NodeWay
-  room : motion::NodeWay
+  seen : motion::NodeWay
   passes : signals::Ref[Bool]
   grip : signals::Ref[Option[view::View]]
   take : (Double) -> Unit
@@ -454,46 +461,61 @@ fn list_reorder_in(
         }
       }
     }
-    // (how much of the place `p` is open, in rows: what the nearest of the rows that stay leave of it, and the well's
-    // foot under the last. For a row that comes there, where they are drawn now, either side of it once they are where
-    // they go; for one that goes from there, where they go, either side of it now)
-    let open_at = fn(p : Double, comes : Bool) -> Double {
-      let now = w.cause_at()
-      let n = order.untracked().length().to_double()
-      // (each side: where the nearest is picked by, and how far it leaves the place open)
-      let mut above = (-1.0, -1.0)
-      let mut below = if comes { (n, foot.value_at(now)) } else { (foot.value_at(now), n) }
+    // (how the place of a row on `way` that `comes` opens, or of one that goes closes: how many rows of it are open now,
+    // how many once all are where they go, how fast that goes. By the nearest of the rows that stay on either side, and
+    // the well's foot under the last: of the two the one that leaves it the less, now for one that comes, in the end for
+    // one that goes)
+    let opening = fn(way : motion::NodeWay, comes : Bool) -> (Double, Double, Double) {
+      let t = w.cause_at()
+      let pick = fn(edge : (Double, Double, Double)) -> Double { if comes { edge.1 } else { edge.0 } }
+      let its = (way.value_at(t), signals::untracked(fn() { way.target() }), way.speed_at(t))
+      let mut above = (-1.0, -1.0, 0.0)
+      let mut below = (foot.value_at(t), order.untracked().length().to_double(), foot.speed_at(t))
       for k in row_entries.keys() {
         let j = index_of(k)
         if j < 0 || were.v.get(k) is None || held.v == Some(k) {
           continue
         }
         if row_entries.get(k) is Some(entry) {
-          let (drawn, goes) = (entry.way.value_at(now), place_at(k, j))
-          let side = if comes { (goes, drawn) } else { (drawn, goes) }
-          if side.0 < p && side.0 > above.0 {
-            above = side
-          } else if side.0 > p && side.0 < below.0 {
-            below = side
+          let edge = (entry.way.value_at(t), place_at(k, j), entry.way.speed_at(t))
+          if pick(edge) < pick(its) && pick(edge) > pick(above) {
+            above = edge
+          } else if pick(edge) > pick(its) && pick(edge) < pick(below) {
+            below = edge
           }
         }
       }
-      list_reorder_min_of(p - above.1, below.1 - p)
+      let over = (its.0 - above.0, its.1 - above.1, its.2 - above.2)
+      let under = (below.0 - its.0, below.1 - its.1, below.2 - its.2)
+      if (if comes { over.0 < under.0 } else { over.1 < under.1 }) { over } else { under }
     }
-    // (`items` changed: a row taken out goes as its place closes, at once where another has that whole; one come back
-    // before it was let go comes again from as much of it as is seen)
+    // (a row put in or taken out, seen as its place opens or closes: none of it till its words stand clear in that, all of
+    // it once it is whole, or, one of several in one piece, a row further on, so that they come and go one after another,
+    // none in a single frame. One turned back on its way goes on from as much of it as is seen, one gone from sight comes
+    // where it goes; one whose place another leaves whole is there at once, and one whose place another takes whole gone)
+    let come_or_go = fn(entry : ListReorderRow, comes : Bool) {
+      let clear = signals::untracked(fn() { list_reorder_clear(entry.row) })
+      let seen = list_reorder_clamp(entry.seen.value_at(w.cause_at()), 0.0, 1.0)
+      let part = seen > 0.0 && seen < 1.0
+      if comes && seen == 0.0 {
+        entry.way.put(signals::untracked(fn() { entry.way.target() }))
+      }
+      let (open, end, speed) = opening(entry.way, comes)
+      if comes && open >= 1.0 && !part {
+        entry.seen.put(1.0)
+      } else if !comes && (end >= 1.0 || open <= clear) {
+        entry.seen.put(0.0)
+      } else if comes || signals::untracked(fn() { entry.seen.target() }) > 0.0 {
+        let per = if comes { 1.0 / (list_reorder_min_of(end, 2.0) - clear) } else { seen / (list_reorder_min_of(open, 2.0) - clear) }
+        let from = if part { seen } else { per * (open - clear) }
+        mobile_tokens::put_way_at(entry.seen, entry.row, from, per * (end - clear), mobile_tokens::m_reorder, w.cause_at(), velocity=per * speed, gives=false)
+      }
+    }
+    // (`items` changed: the rows it takes out go, and one come back before it was let go comes again)
     let come_and_go = fn() {
       for k in row_entries.keys() {
-        guard row_entries.get(k) is Some(entry) else { continue }
-        if index_of(k) < 0 {
-          let open = open_at(entry.way.value_at(w.cause_at()), false)
-          if open >= 1.0 {
-            entry.room.put(0.0)
-          } else {
-            mobile_tokens::make_way(entry.room, entry.row, list_reorder_min_of(open, 0.0), mobile_tokens::m_reorder, reach=rh, marks_turn=true)
-          }
-        } else if were.v.get(k) is None {
-          mobile_tokens::make_way(entry.room, entry.row, 1.0, mobile_tokens::m_reorder, reach=rh, marks_turn=true)
+        if row_entries.get(k) is Some(entry) && (index_of(k) < 0 || !were.v.contains(k)) {
+          come_or_go(entry, index_of(k) >= 0)
         }
       }
     }
@@ -641,7 +663,7 @@ fn list_reorder_in(
         }
       }
     })
-    w.each(mounted_keys, fn(k : String) -> String { k }, at_once=true, leave=mobile_tokens::leave_ms, fn(row : view::View, item : signals::Signal[String]) -> Unit {
+    w.each(mounted_keys, fn(k : String) -> String { k }, at_once=true, leave=mobile_tokens::reorder_leave_ms, fn(row : view::View, item : signals::Signal[String]) -> Unit {
       let key = item.untracked()
       let title = list_reorder_title(key)
       let way = motion::NodeWay::new(slot_for(key))
@@ -654,13 +676,8 @@ fn list_reorder_in(
       let raised = fn() -> Bool { lifted() || lift.target() > 0.0 || lift.goes(row) }
       let over = fn() -> Bool { raised() || (way.goes(row) && passes.v) }
       // (a row come among those there: seen as its place opens; one there from the start, or scrolled in, whole)
-      let room = motion::NodeWay::new(1.0)
-      if were.v.get(key) is None {
-        let open = open_at(way.target(), true)
-        if open < 1.0 {
-          mobile_tokens::make_way_from(room, row, open, mobile_tokens::m_reorder, row.cause_at(), to=1.0, reach=rh, marks_turn=true)
-        }
-      }
+      let comes = !were.v.contains(key)
+      let seen = motion::NodeWay::new(if comes { 0.0 } else { 1.0 })
       // (where the way it is on set out from, in rows; at rest, where it is)
       let set_out = fn() -> Double {
         let to = way.target()
@@ -873,7 +890,11 @@ fn list_reorder_in(
         sync_slots()
       }
       let grip_of : signals::Ref[Option[view::View]] = ui::ref_new(None)
-      row_entries.set(key, ListReorderRow::{ row, way, room, passes, grip: grip_of, take, reanchor, fall_back })
+      let entry = ListReorderRow::{ row, way, seen, passes, grip: grip_of, take, reanchor, fall_back }
+      row_entries.set(key, entry)
+      if comes {
+        come_or_go(entry, true)
+      }
       let _ = row.owns(fn() { row_entries.remove(key) })
       let _ = row
       .claims(fn(dx : Double, dy : Double) -> Bool {
@@ -918,7 +939,7 @@ fn list_reorder_in(
       }
       let _ = as_row(row, title=fn() { title }, leading=lead, trailing=Trailing::Grip(grip), density=RowDensity::Well)
       // (said after the row, in place of the dimming of one turned off, which none here is)
-      let _ = row.group_alpha(view::Live::By(fn() { mobile_tokens::reorder_row_seen(room.shown(row)) }))
+      let _ = row.group_alpha(view::Live::By(fn() { list_reorder_clamp(seen.shown(row), 0.0, 1.0) }))
       // (the cut over every row but the first, gone while it is lifted: from the words' column the row says (every
       // row of the group led alike, so the upper row's start is this one's, wherever the rows are put), drawn last. It
       // comes and goes as the row leaves the first place or takes it; on any other way, or held, the clock is not read)
