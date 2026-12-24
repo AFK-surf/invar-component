@@ -1,0 +1,242 @@
+///| Every icon of the set in one download: a zip that opens as one folder, `Invar icon`, with a folder of each icon's own in
+///| it: its SVG and, where it moves, one that plays its motion by itself. All as the page draws and moves them as the button
+///| is pressed (its size, look, feel and colour), and the files what the copy buttons give of one icon
+///| (`icons_copy.pion`). Which icons the page shows then says nothing here: the whole set comes.
+///|
+///| They are drawn a few a frame, and what is written is handed on in parts, so the page goes on as it was meanwhile and
+///| the file is never whole in the app's own memory.
+
+import "desktop_tokens"
+import "desktop_ui"
+import "hostapi"
+import "mobile_ui"
+import "signals"
+import "ui"
+import "view"
+import "zip"
+
+///| The folder the zip opens as, and the zip's own name before its ending.
+let icons_pack_folder : String = "Invar icon"
+
+///| How much of the time between two frames drawing them takes, so a frame's own work still fits beside it; at least and at
+///| most how long that is (ms), and how many a frame draws at most.
+let icons_pack_share : Double = 0.6
+
+///|
+let icons_pack_slice_least : Double = 2.5
+
+///|
+let icons_pack_slice_most : Double = 32.0
+
+///|
+let icons_pack_slice : Int = 48
+
+///| How long a frame draws them that comes `since` after the one before it (ms).
+fn icons_pack_slice_ms(since : Double) -> Double {
+  let ms = since * icons_pack_share
+  if ms < icons_pack_slice_least { icons_pack_slice_least } else if ms > icons_pack_slice_most { icons_pack_slice_most } else { ms }
+}
+
+///| What is written is handed on in parts of this many bytes.
+let icons_pack_part : Int = 262144
+
+///| How they are drawn and moved, as it was when the button was pressed.
+struct IconsPackLook {
+  size : Double
+  look : desktop_tokens::IconVariant
+  feel : desktop_tokens::MotionFeel
+  ink : Option[Int64]
+}
+
+///|
+fn icons_pack_look(s : IconsSt) -> IconsPackLook {
+  signals::untracked(fn() { IconsPackLook::{ size: s.points(), look: s.look.get(), feel: s.feel.get(), ink: s.ink.get() } })
+}
+
+///| An SVG file of `name`.
+pub fn icons_svg(name : String, size~ : Double, look~ : desktop_tokens::IconVariant, ink~ : Option[Int64]) -> String {
+  desktop_ui::glyph_svg(name, size~, variant=look, ink?=ink)
+}
+
+///| One that plays its motion by itself.
+pub fn icons_svg_moving(name : String, size~ : Double, look~ : desktop_tokens::IconVariant, feel~ : desktop_tokens::MotionFeel, ink~ : Option[Int64]) -> String {
+  let line = icons_line(name, feel~)
+  desktop_ui::animated_glyph_svg(name, size~, ms=line.whole, progress=fn(k) { line.progress(k) }, variant=look, feel~, ink?=ink)
+}
+
+///| What stands in the zip of `name`: each file's path in it and what is in the file.
+fn icons_pack_files(name : String, by : IconsPackLook) -> Array[(String, String)] {
+  let at = "\{icons_pack_folder}/\{name}/\{name}"
+  let out = [(at + ".svg", icons_svg(name, size=by.size, look=by.look, ink=by.ink))]
+  if desktop_tokens::icon_motion(name) != desktop_tokens::IconMotion::Still {
+    out.push((at + "-animated.svg", icons_svg_moving(name, size=by.size, look=by.look, feel=by.feel, ink=by.ink)))
+  }
+  out
+}
+
+///| The parts what is written is handed on in: one filled again and again.
+struct IconsPackPart {
+  keep : hostapi::Keep
+  held : Bytes
+  mut n : Int
+}
+
+///| What is held handed on; false where it could not be written.
+fn IconsPackPart::hands_on(self : IconsPackPart) -> Bool {
+  let n = self.n
+  self.n = 0
+  n == 0 || self.keep.append(self.held.slice(0, n))
+}
+
+///|
+fn IconsPackPart::takes(self : IconsPackPart, data : Bytes) -> Bool {
+  let mut from = 0
+  while from < data.length() {
+    let room = icons_pack_part - self.n
+    let left = data.length() - from
+    let n = if left < room { left } else { room }
+    data.blit_to(self.held, from, self.n, n)
+    self.n = self.n + n
+    from = from + n
+    if self.n == icons_pack_part && !self.hands_on() {
+      return false
+    }
+  }
+  true
+}
+
+///| One file of the zip written.
+fn icons_pack_write(z : zip::ZipStreamWriter, path : String, words : String, made : zip::DosDateTime) -> Result[Unit, zip::ZipError] {
+  z.begin_file_with_options(path, { ..zip::WriteOptions::default(), modified: made })?
+  z.write_data(words.to_bytes())?
+  z.end_file()
+}
+
+///| Every icon as it is drawn now, downloaded; pressed again while it is on its way, nothing.
+pub fn icons_pack_save(st : St) -> Unit {
+  let s = st.icons
+  if s.packing.untracked() {
+    return
+  }
+  let failed = fn() { st.say(signals::untracked(fn() { st.tr("Couldn’t download the icons", "图标下载失败") }), bad=true) }
+  let keep = match hostapi::keep_begin(icons_pack_folder + ".zip", "application/zip") {
+    Some(k) => k
+    None => {
+      failed()
+      return
+    }
+  }
+  let by = icons_pack_look(s)
+  let all = icons_catalog().all
+  let part = IconsPackPart::{ keep, held: Bytes::new(icons_pack_part), n: 0 }
+  let z = zip::ZipStreamWriter::new(fn(b) { if part.takes(b) { Ok(()) } else { Err("not kept") } })
+  // (a zip's times are the clock's on the wall where it was made)
+  let now = ui::wall_ms()
+  let made = zip::DosDateTime::from_unix((now / 1000.0).to_int64() + ui::utc_offset_min(now).to_int64() * 60L)
+  let hook = signals::ref_new(0)
+  let over = fn() {
+    ui::remove_before_frame(hook.v)
+    keep.end()
+    s.packing.set(false)
+  }
+  let mut next = 0
+  let mut written = false
+  let mut last = ui::work_clock_now()
+  s.packing.set(true)
+  hook.v = ui::on_before_frame(fn() {
+    if !written {
+      let from = ui::work_clock_now()
+      let most = icons_pack_slice_ms(from - last)
+      last = from
+      let mut n = 0
+      while next < all.length() && n < icons_pack_slice && (n == 0 || ui::work_clock_now() - from < most) {
+        for file in icons_pack_files(all[next].name, by) {
+          if icons_pack_write(z, file.0, file.1, made) is Err(_) {
+            over()
+            failed()
+            return
+          }
+        }
+        next = next + 1
+        n = n + 1
+      }
+      if next == all.length() {
+        if z.finish() is Err(_) || !part.hands_on() {
+          over()
+          failed()
+          return
+        }
+        keep.finish()
+        written = true
+      }
+    }
+    if written {
+      match keep.kept() {
+        // (the system asks where, or copies: it draws a frame as it is done)
+        Keeping => return
+        KeptAt(_) => {
+          over()
+          st.say(signals::untracked(fn() { st.tr("Icons downloaded", "图标已下载") }))
+          return
+        }
+        CalledOff => {
+          over()
+          return
+        }
+        Failed => {
+          over()
+          failed()
+          return
+        }
+      }
+    }
+    hostapi::request_frame_on()
+  }, owner="icons_pack")
+  hostapi::request_frame_on()
+}
+
+///| What the button says: what it does, and while it does it, that it is.
+fn icons_pack_word(st : St) -> String {
+  if st.icons.packing.get() { st.tr("Packing icons", "正在打包图标") } else { st.tr("Download all", "下载全部") }
+}
+
+///| The button on a desktop: with its words where there is room for them (`worded`, followed), else its glyph alone. A
+///| spinner stands in its place while they are on their way, the button there and with the keys all along.
+pub fn icons_pack_button(parent : view::View, st : St, worded~ : () -> Bool) -> Unit {
+  let going = fn() { st.icons.packing.get() }
+  let on_press = fn() { icons_pack_save(st) }
+  parent.pick(worded, fn(at, words) {
+    let _ = at.shrink(view::Live::Is(0.0))
+    if words {
+      let _ = desktop_ui::Button(at, label=fn() { st.tr("Download all", "下载全部") }, on_press~, icon="download", kind=desktop_ui::ButtonKind::Secondary, shape=desktop_tokens::ControlShape::Capsule, loading=going)
+    } else {
+      let _ = desktop_ui::IconButton(at, label=fn() { icons_pack_word(st) }, on_press~, kind=desktop_ui::IconButtonKind::Secondary, shape=desktop_ui::IconButtonShape::Round, mark=fn(m, size, _ink) {
+        m.pick(going, fn(slot, busy) {
+          let _ = if busy { desktop_ui::Spinner(slot, size~) } else { desktop_ui::Glyph(slot, name="download", size~) }
+        }, at_once=true)
+      })
+    }
+  }, at_once=true)
+}
+
+///| How wide it is with its words (followed).
+pub fn icons_pack_w(v : view::View, st : St) -> Double {
+  let m = desktop_tokens::theme(v).control(desktop_tokens::ControlStep::M)
+  2.0 * m.pad + m.glyph + m.gap + icons_word_w(v, st.tr("Download all", "下载全部"))
+}
+
+///| The button on a phone, its glyph a spinner while they are on their way.
+pub fn icons_pack_button_mobile(parent : view::View, st : St) -> Unit {
+  let _ = mobile_ui::IconButton(
+    parent,
+    label=fn() { icons_pack_word(st) },
+    on_press=fn() { icons_pack_save(st) },
+    kind=mobile_ui::IconButtonKind::Quiet,
+    tier=mobile_ui::RoundTier::Regular,
+    figure=fn(f, size, ink) {
+      f.pick(fn() { st.icons.packing.get() }, fn(slot, busy) {
+        let _ = if busy { mobile_ui::Spinner(slot, size~, ink~) } else { mobile_ui::Glyph(slot, name="download", size~, ink~, optical=true) }
+      }, at_once=true)
+    },
+  )
+}
