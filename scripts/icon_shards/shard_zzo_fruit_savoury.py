@@ -75,11 +75,11 @@ def vegetables(add):
 
 
 def meat(add):
-    # Two strips with the fat in each, their long edges one wave moved across. In lines alone they were two ribbons.
+    # Two strips with the fat in the middle of each, their long edges one wave moved across. In lines alone they were two ribbons.
     def strip(x):
         a, b = [spin(ripple(1.5, 14.5, x+d, 3, 3.25), -90) for d in (-2.625, 2.625)]
         body = ease(solid(chain(a, line(a[-1], b[-1]), b[::-1], line(b[0], a[0]), closed=True)), 1)
-        return *plates(0, body), ('Q', 0, (0, 0), spin(ripple(3.75, 12.25, x+.5, 3, 2.5), -90))
+        return *plates(0, body), ('Q', 0, (0, 0), spin(ripple(4.25, 11.75, x, 3, 2.5), -90))
     add('bacon', 'square', *strip(4.75), *strip(11.25), dark=True)
     # Tied off at both ends, and scored: smooth it is `banana`, and without its ends a loaf.
     at = lambda r, a: polar(1.5, 1.5, r, a)

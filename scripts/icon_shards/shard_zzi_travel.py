@@ -51,7 +51,7 @@ def on_rails(add):
         *[pen((8-w, y), (8+w, y)) for y, w in ((4.25, 3.75), (7.75, 5), (11.25, 6.25))], pivots=[(8, 8)])
     # Two riders in a car on its way down, for a loop is a ribbon at every size, and hills on posts are letters. An open car under two heads smiled.
     slope = 20
-    car = [turn(s, slope) for s in (poly([(2.5, 5.5), (13.25, 5.5), (12.25, 10.5), (3.5, 10.5)], [1, 1, 2, 2]), disc(5.5, 3, 1.5), disc(10.25, 3, 1.5))]
+    car = [turn(s, slope) for s in (poly([(2.5, 5.5), (13.25, 5.5), (12.25, 10.5), (3.5, 10.5)], [1, 1, 2, 2]), disc(5.5, 3, 1.5), disc(10, 2.875, 1.5))]
     add('roller-coaster', 'square', pen(*spin([(1.5, 12.5), (14.5, 12.5)], slope)), *shell(1, car[0]), *steady(1, *car[1:]), pivots=[(8, 8)]*2)
     # One horse on its pole. Poles with balls for riders were a temple, seats at a post a pair of scales.
     horse = ease(join(round_((4.5, 10, 1.75), (9.75, 10, 1.75)), round_((9.5, 9.25, 1.75), (11.25, 6.25, 1)), round_((11.5, 6.5, 1), (13.25, 8, .75))), .5)

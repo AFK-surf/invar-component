@@ -1170,6 +1170,10 @@ def test_icon_ends():
     # Two things that do not touch are three quarters apart, whatever draws them.
     slit=lambda y: quality.stand(drawn(ic.pen((2,4),(14,4)),ic.pen((2,y),(14,y))))
     assert slit(6) and not slit(6.25) and not slit(5)
+    # A mark in a frame too, whose line takes a pen and a half of the way to it; a drawing with a stem and a dot is not passed over.
+    frame=ic.shell(0,ic.box(1,1,15,15))
+    for mark in (lambda y: [ic.pen((6,y),(10,y),part=1)], lambda y: [("I",1,1.75,[(8,7),(8,y)]*3),("O",1,0,[(8,4),(.75,0)]*2)]):
+        assert quality.stand(drawn(*frame,*mark(12.25))) and not quality.stand(drawn(*frame,*mark(12)))
     # Ink ends in a circle, and a sharp corner takes a larger one by itself.
     wedge=lambda r: quality.tips(drawn(*ic.plates(0,ic.poly([(2,7),(14,8),(2,9)],r))))
     assert not wedge(.25) and "ends in a point" in quality.tips(drawn(("P",0,0,_closed([(2,7),(14,8),(2,9)]))))[0]
