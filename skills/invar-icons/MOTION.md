@@ -35,10 +35,12 @@ Look at the real thing, or a film of it, and answer three questions. Never start
 | hangs | `Rock(Hook(ms),..)`, `Hinge(Hook(ms),..)` for a part: one pivot, on the hook; long things swing slowly. With a clapper `Ring`: the clapper is part 1 and swings later, and the parts after it are what it sends out. A balance `Weigh`: its beam is part 1 |
 | is swung or worked by hand | `Rock(Swung,..)`, `Hinge(Scribbles,..)`, `Carry(Rubs,..)`: the pivot is where the hand holds it. A glass with something in it `Slosh`: what stays level is the last part |
 | is lifted and falls, or is driven into something | `Go(Weight,..)`, `Hinge(Weight,..)`, `Hinge(Blow(..),..)`: fastest where it hits |
-| sits on an axle | `Spin` by an angle at which it lands on itself, `Hinge(Axle,..)`, `Rotor`, `Globe`, and `Facets` for what is cut: the outline stands, its edges come round |
+| sits on an axle | `Spin` by an angle at which it lands on itself, `Hinge(Axle,..)`, `Rotor`, `Globe`, and `Facets` for what is cut: the outline stands, its edges come round. What is round about an upright axle, a cup or a vase: `Swivel`, with its right handle as part 1, its left one as part 2 and what is on its face, in the solid alone if need be, as part 3 |
 | looks out of an open box | `Peek`: part 1 ducks behind the rim and pops up. It is drawn as far as it is seen, with a level lower edge, and its pivot is on that edge. The parts after it are loose: each is thrown up, turned once and caught, with its pivot in its own middle and white round it for the turn |
 | opens and shuts | `Open(drive, from, to, lean)` out of the plane, with the angle it is drawn at and the angle it goes to; `Hinge(Hand,..)` in the plane; `Stretch` for what grows out of an edge. What a leaf bares is drawn too, as a part in `hidden`, from the leaf's free edge towards its hinge |
-| is turned over | `Open(Over, 0, 180, lean)`: the page is a hidden part a little narrower than what it lies on |
+| is turned over | `Open(Over, 0, 180, lean)`: the page is a hidden part, drawn along the axis of the wall it lies on. That hides it at both ends, so it is never seen to come or go |
+| runs in a gap of what it stands in | `Knobs`: the two ends of the rail are parts 0 and 1, each with its pivot on its outer end, and the knob is part 2 |
+| burns | `Flicker(0.1)` for all of them: every closed line is a flame of its own, and how fast and how far it licks follows from its height |
 | looks for something in a window | `Aim`: the window is part 0, what reads is the last part, or stays unseen |
 | flows | `Flow` with a law: an open line runs along its own way, a drop goes whole. The pivot is where it comes from, on the line of the body. A gleam or a ray that is only seen for a moment is a `hidden` part and `Gleams` |
 | sends | `Wave`, all parts about the source |

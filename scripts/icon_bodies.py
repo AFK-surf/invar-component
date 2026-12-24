@@ -188,6 +188,30 @@ def dot(x, y, r=1, part=1):
     return [('K', part, 0, [(x, y), (r, 0)])]
 
 
+def eye_line(x, y, half=7):
+    """An eye by its outside, `half` to either side of x, y. A lid is three circles that touch: a small one over the iris, a long one down each
+    side, and a round corner where the lids meet. Of one circle to a lid it was a flat almond."""
+    high, brow, flank, corner = (max(.75, _of_eye(v, half)) for v in (5, 6, 9, 1.25))
+    top, tip = (0, brow-high), (half-corner, 0)
+    # The long circle holds the other two, so its middle lies below them and to the left.
+    (u, v), _ = circle_circle_intersect(top, flank-brow, tip, flank-corner, 1)
+    lid = [(*top, brow), (u, v, flank), (*tip, corner), (u, -v, flank)]
+    return belt(*[(x+way*a, y+way*b, r) for way in (1, -1) for a, b, r in lid])
+
+
+def open_eye(x=8, y=8, half=7, pupil=0):
+    """An open eye as lines and as its solid, `pupil` the part its pupil is. That of the set is 14 x 10 with a pupil of 2, so lid and white are
+    each as wide as the pen; a smaller one has the same measures by its size, to the quarter. The solid keeps the white: with a hole for a
+    pupil it was a leaf. The third is a point in the white of the lines: that is the eye's body, though the solid has most of it white (`turned`)."""
+    line, r = eye_line(x, y, half), _of_eye(2, half)
+    full = plates(0, cut(solid(line), disc(x, y, _of_eye(3.5, half)))), plates(pupil, disc(x, y, r))
+    return [('V', 0, 0, line), *dot(x, y, r, pupil)], [part for parts in full for part in parts], (x-half*.6, y)
+
+
+def _of_eye(v, half):
+    return round(4*v*half/7)/4
+
+
 def query(x, y, r=2, part=1):
     """A question mark as a mark, 5.5 wide and as high as the chevrons of `user-switch`: `y` is the middle of its hook. The hook ends on
     the axis of the dot, without the turn into a stem. Under the cut corner of a page it takes the hook of `help-circle`, of 1.75. The least

@@ -210,9 +210,12 @@ def faces(add):
 
 def play(add):
     cup = box(4, 1, 12, 10, [.5, .5, 4, 4])
-    ears = [bend([(8+s*3.5, 2.75), (8+s*6.25, 2.75), (8+s*6.25, 7), (8+s*3, 7)], [0, .5, 2.25, 0]) for s in (-1, 1)]
+    # Its ears and its star are parts of their own: they go round the cup when it is turned.
+    ears = [bend([(8+s*3.5, 2.75), (8+s*6.25, 2.75), (8+s*6.25, 7), (8+s*3, 7)], [0, .5, 2.25, 0], i) for i, s in ((1, 1), (2, -1))]
     foot = [('L', 0, 0, [(8, 9.5), (8, 14)]), ('L', 0, 0, FOOT)]
-    add('trophy', 'square', *shell(0, cup), *ears, *foot, pivots=[(8, 14)], solid=(*plates(0, cut(cup, star(8, 5.25, 2.75, corner=.5))), *ears, *foot))
+    front, mark = cut(cup, star(8, 5.25, 2.75, corner=.5))
+    add('trophy', 'square', *shell(0, cup), *ears, *foot, pivots=[(8, 14), (8, 5), (8, 5), (8, 5.25)],
+        solid=(*plates(0, [front]), *plates(3, [mark]), *ears, *foot))
     tails = [poly([(8+s*5.75, 1), (8+s*2.25, 1), (8+s*.5, 4), (8+s*3.75, 5.25)], .25) for s in (-1, 1)]
     coin = disc(8, 10.25, 4.75)
     tails = [ease(cut(t, grow(coin))) for t in tails]

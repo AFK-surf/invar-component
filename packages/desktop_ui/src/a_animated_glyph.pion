@@ -74,9 +74,10 @@ fn animated_glyph_moved(shapes : Array[paint::Shape],pose : desktop_tokens::Icon
           pts=glyph_cut_lid(pts,pose,half)
         }else if own && (track.gesture is Grow(_) || track.gesture is Sound) && piece.1 && glyph_cut_bar(pts) {
           glyph_cut_grown(track,pts,pivot.1,pose.tall)
-        }else if track.gesture is Stretch(_,_,_) {
-          animated_glyph_longer(pts,0,pivot.0,pose.wide)
-          animated_glyph_longer(pts,1,pivot.1,pose.tall)
+        }else if track.gesture is Stretch(_,_,_) || track.gesture is Knobs(_) {
+          animated_glyph_stretched(pts,track,pose,s)
+        }else if pose.flow>0.0 && track.gesture is Flicker(far) {
+          pts=animated_glyph_licked(pts,piece.1,track.duration*pose.flow,far,size)
         }else if own && track.gesture is Wring {
           pts=animated_glyph_wrung(pts,piece.1,pivot.1,pose.turn,size)
         }else if own {
@@ -97,6 +98,10 @@ fn animated_glyph_moved(shapes : Array[paint::Shape],pose : desktop_tokens::Icon
             continue
           }
           Rim(y) => {pts=glyph_cut_above(pts,y*s)}
+          Beside(x) => {
+            for left in glyph_cut_beside(pts,pivot.0,x*s) {paths.push((left,false))}
+            continue
+          }
           Clear => ()
         }
         paths.push((pts,if own && track.gesture is Blink && sh.stroke==0L {true}else{piece.1}))
@@ -107,11 +112,8 @@ fn animated_glyph_moved(shapes : Array[paint::Shape],pose : desktop_tokens::Icon
   animated_glyph_carried(out,body,size)
 }
 
-///| Points of a band that is wrung about the level line at `axis`. What is nearer than that line is seen larger.
-///| A straight stretch of it is bent too, so it is taken in short steps.
-fn animated_glyph_wrung(line : Array[Double],closed : Bool,axis : Double,turn : Double,size : Double) -> Array[Double] {
-  let (lo,hi)=glyph_cut_reach(line,0)
-  if hi<=lo {return line}
+///| A line in short steps, for what bends the straight stretches of it too.
+fn animated_glyph_stepped(line : Array[Double],closed : Bool,size : Double) -> Array[Double] {
   let pts : Array[Double]=[]
   let n=line.length()/2
   for i in 0..<n {
@@ -124,6 +126,30 @@ fn animated_glyph_wrung(line : Array[Double],closed : Bool,axis : Double,turn : 
       pts.push(line[2*i+1]+dy*t)
     }
   }
+  pts
+}
+
+///| Points of one flame as it is after so many milliseconds. Each loop is a flame with a foot and a tip of its own, a flame within
+///| another one too (`icon_licked`).
+fn animated_glyph_licked(line : Array[Double],closed : Bool,ms : Double,far : Double,size : Double) -> Array[Double] {
+  let (left,right)=glyph_cut_reach(line,0)
+  let (top,foot)=glyph_cut_reach(line,1)
+  let tall=foot-top
+  if tall<=0.0 {return line}
+  let pts=animated_glyph_stepped(line,closed,size)
+  for i in 0..<(pts.length()/2) {
+    let (x,y)=desktop_tokens::icon_licked(ms,(foot-pts[2*i+1])/tall,(pts[2*i]-(left+right)*0.5)/size,tall/size,far)
+    pts[2*i]=pts[2*i]+x*size
+    pts[2*i+1]=pts[2*i+1]+y*size
+  }
+  pts
+}
+
+///| Points of a band that is wrung about the level line at `axis`. What is nearer than that line is seen larger.
+fn animated_glyph_wrung(line : Array[Double],closed : Bool,axis : Double,turn : Double,size : Double) -> Array[Double] {
+  let (lo,hi)=glyph_cut_reach(line,0)
+  if hi<=lo {return line}
+  let pts=animated_glyph_stepped(line,closed,size)
   for i in 0..<(pts.length()/2) {
     let off=pts[2*i+1]-axis
     let (beside,near)=desktop_tokens::icon_wrung((pts[2*i]-lo)/(hi-lo),turn)
@@ -217,16 +243,51 @@ fn animated_glyph_carried(shapes : Array[paint::Shape],body : desktop_tokens::Ic
   out
 }
 
-///| What gets longer moves its far end away from where it is held. Its corners stay as round as they are.
-fn animated_glyph_longer(pts : Array[Double],axis : Int,held : Double,share : Double) -> Unit {
-  if share==1.0 {return}
+///| One run of a part that gets longer or wider. All that belongs to it goes equally far, its lines and what lies between them.
+fn animated_glyph_stretched(pts : Array[Double],track : desktop_tokens::IconTrack,pose : desktop_tokens::IconPose,s : Double) -> Unit {
+  let far=track.reach*s
+  animated_glyph_longer(pts,0,track.pivot.0*s,far*(pose.wide-1.0))
+  animated_glyph_longer(pts,1,track.pivot.1*s,far*(pose.tall-1.0))
+}
+
+///| What gets longer moves its far end by `more` away from where it is held. It gives where it is straight, on the longest
+///| stretch without a point, so its corners stay as round as they are, wherever they begin.
+fn animated_glyph_longer(pts : Array[Double],axis : Int,held : Double,more : Double) -> Unit {
+  if more==0.0 {return}
   let (lo,hi)=glyph_cut_reach(pts,axis)
   let mid=(lo+hi)*0.5
-  let far=if mid>held {hi}else{lo}
+  let far=mid>held
+  let mid=animated_glyph_straight(pts,axis,mid)
   for i in 0..<(pts.length()/2) {
     let k=2*i+axis
-    if (pts[k]>mid)==(far>mid) {pts[k]=pts[k]+(far-held)*(share-1.0)}
+    if (pts[k]>mid)==far {pts[k]=pts[k]+(if far {more}else{-more})}
   }
+}
+
+///| The middle of the longest stretch along an axis that has no point in it: the one that holds `mid`, or one that is longer by
+///| more than rounding.
+fn animated_glyph_straight(pts : Array[Double],axis : Int,mid : Double) -> Double {
+  let at : Array[Double]=[]
+  for i in 0..<(pts.length()/2) {
+    at.push(pts[2*i+axis])
+    let mut k=i
+    while k>0 && at[k-1]>at[k] {
+      let one=at[k]
+      at[k]=at[k-1]
+      at[k-1]=one
+      k=k-1
+    }
+  }
+  let mut best=mid
+  let mut most=0.0
+  for i in 1..<at.length() {
+    if at[i-1]<=mid && mid<=at[i] && at[i]-at[i-1]>most {most=at[i]-at[i-1]}
+  }
+  most=most*1.05
+  for i in 1..<at.length() {
+    if at[i]-at[i-1]>most {most=at[i]-at[i-1];best=(at[i-1]+at[i])*0.5}
+  }
+  best
 }
 
 ///| Where a stroke is written from.
