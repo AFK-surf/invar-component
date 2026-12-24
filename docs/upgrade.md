@@ -592,3 +592,5 @@ A change to a public name adds its row here, in the pull request that makes it.
 | `invar_icons::invar_new()` | gone, with the days in the list of the set: an icon is found in its category (`invar_group_of`) and by its words (`invar_words`) |
 | `desktop_tokens::skeleton_row_h`, `skeleton_cell_gap`; `skeleton_card_pad`, `skeleton_card_gap` | `TableDensity::row_h` and `table_cell_side`; `card_pad` and `card_gap`: a placeholder stands in the rows of a `Table` and the room of a `Card` |
 | `SkeletonCircle()` `40` across, and the face of a `SkeletonCard` | `32`, an avatar of size `M`; `d=` what it stands for where that is another size |
+| `desktop_tokens::filter_menu_foot_pad` | none: the head and the foot of a `FilterMenu` stand as far in as its rows' marks, `filter_menu_inset` and `filter_menu_row_pad` |
+| a `Breadcrumb` pulled back by `crumb_pad_x` to the line of what is over it | the `Breadcrumb` alone: it starts and ends with its words on the edges of what holds it |

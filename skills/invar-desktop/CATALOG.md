@@ -154,7 +154,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles) · [Selection and sliders]
 | **`Segmented`**<br>`segmented.pion` | `labels`, `selected`, `on_select` | `size`, `glyphs`, `label`, `fill`, `disabled`, `dots`, `dividers`, `names`, `shape` | 2–5 short choices or view modes with a gliding knob; `size` unsaid is the suite's (`SegmentedSize::FromSuite`). | Navigation between pages (`Tabs`, `TabNav`). |
 | **`NavigationMenu`**<br>`navigation_menu.pion` | `items` | `label` | A site-style top navigation whose one panel glides between triggers. | An app's main navigation (`Sidebar`). |
 | **`Breadcrumb`**<br>`breadcrumb.pion` | `crumbs`, `on_crumb` | `mark`, `glyphs`, `most`, `label`, `more`, `wraps` | The way down to the current page; folds its middle into a menu, and in a bar is cut before the buttons beside it. | Sibling views (`Tabs`). |
-| **`Pagination`**<br>`pagination.pion` | `pages`, `current`, `on_page` | `label`, `previous`, `next`, `disabled` | Page numbers of a long result, fewer of them where the room is narrow. | A `DataTable` (paging built in with `page_size`). |
+| **`Pagination`**<br>`pagination.pion` | `pages`, `current`, `on_page` | `label`, `previous`, `next`, `disabled`, `flush` | Page numbers of a long result, fewer of them where the room is narrow. At the end of a card's row, `flush=ControlFlush::End`: its last chevron on the card's edge. | A `DataTable` (paging built in with `page_size`). |
 | **`TabNav`**<br>`tab_nav.pion` | `tabs`, `active`, `on_select` | `label`, `size`, `high_contrast`, `disabled` | A link bar between pages, in three sizes; scrolls across where its tabs do not fit. | Views kept inside one page (`Tabs`). |
 
 ## Layout and surfaces
