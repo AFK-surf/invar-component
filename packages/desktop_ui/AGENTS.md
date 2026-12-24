@@ -188,7 +188,7 @@ under a regular sheet blurred, no bend, drawn once and at rest after) is a subtr
   for a control as wide as its words, `reshape_for` for a card of several parts; never `motion::moves_for`, which asks
   no feel (`WAY_BYPASS`). It tells its own change, so what the app turns goes as what a press turns does.
 - Words that turn into others in one place go by `words_turn` / `words_turning`, a figure by its digits rolling
-  (`figure_roll`), rows that come and go by `field_rows`: never one drawn over another, never there or gone in one frame.
+  (`figure_roll`), rows that come and go by `rows_way_each`: never one drawn over another, never there or gone in one frame.
 
 ## Interaction (desktop)
 
