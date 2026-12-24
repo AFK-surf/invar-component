@@ -147,7 +147,9 @@ gate() {
     base="$(python3 -B scripts/ci_reach.py)"
     set -- "$@" --affected-from "${base:-$tmpdir/missing}"
     reach=read
-    if [ "${GITHUB_EVENT_NAME:-}" = push ] && [ "${GITHUB_REF:-}" = refs/heads/main ] && [ "$scope" = all ]; then
+    # REACH_FOR_MAIN: ci.yml says it of a pull request of this repository to main, whose snapshot main may take.
+    if [ "$scope" = all ] && { [ "${REACH_FOR_MAIN:-}" = true ] ||
+        { [ "${GITHUB_EVENT_NAME:-}" = push ] && [ "${GITHUB_REF:-}" = refs/heads/main ]; }; }; then
       reach=write
       set -- "$@" --write-reach "$RUNNER_TEMP/pion-reach-next.json"
     fi

@@ -4,7 +4,9 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
+import tempfile
 
 
 def digest(path):
@@ -63,5 +65,47 @@ def publish(root, result):
         print(f"reach={sha}", file=out)
 
 
+def gh(*args):
+    return subprocess.run(["gh", *args], check=True, capture_output=True, text=True, timeout=8).stdout
+
+
+def tested(root, repo, name, ask=gh):
+    """Take the snapshot of a pull request of this repository whose green run tested this very tree with this Pion.
+
+    None of it is trusted halfway: whatever is missing or unlike what it should be leaves main to run the tests.
+    """
+    try:
+        found = json.loads(ask("api", f"repos/{repo}/actions/artifacts?name={name}&per_page=10"))["artifacts"]
+        for artifact in found:
+            origin = artifact["workflow_run"]
+            # A fork's run keeps its artifacts here too.
+            if (artifact["name"] != name or artifact["expired"]
+                    or origin["head_repository_id"] != origin["repository_id"]):
+                continue
+            run = json.loads(ask("api", f"repos/{repo}/actions/runs/{origin['id']}"))
+            if (run["event"], run["status"], run["conclusion"], run["path"]) != (
+                    "pull_request", "completed", "success", ".github/workflows/ci.yml"):
+                continue
+            with tempfile.TemporaryDirectory(dir=root) as into:
+                ask("run", "download", str(origin["id"]), "--repo", repo, "--name", name, "--dir", into)
+                sha = digest(Path(into) / "pion-reach.json")
+                if not sha:
+                    continue
+                (Path(into) / "pion-reach.json").replace(root / "pion-reach.json")
+            print(f"[gates] this tree passed every test in run {origin['id']}: its snapshot is taken")
+            return sha
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        print(f"[gates] could not ask for a tested tree: {type(error).__name__}")
+        return None
+    print("[gates] no pull request tested this tree: running the tests")
+    return None
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--tested"]:
+        taken = tested(Path(os.environ["RUNNER_TEMP"]), os.environ["GITHUB_REPOSITORY"], os.environ["TESTED_NAME"])
+        if taken:
+            with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+                print(f"reach={taken}", file=out)
+        sys.exit()
     print(baseline(Path(os.environ["RUNNER_TEMP"]), os.environ["REACH_PREFIX"], os.environ.get("REACH_KEY", "")))

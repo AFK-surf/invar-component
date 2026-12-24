@@ -90,8 +90,11 @@ path data; they reach local builds only via `INVAR_DESKTOP_ICONS=central bash sc
 One Linux job (`Linux x86_64`, `ci.yml`) runs every static gate and the affected workspace tests. Pull requests
 first narrow the scope by changed paths. Pion compares the tests in scope with a verified snapshot saved only on
 `main`. A missing or invalid snapshot, a new pin or a new toolchain runs every test in scope. The log reports
-selected and skipped counts separately. On a cache miss `main` saves compiled objects before running tests, and
-publishes a new snapshot only after a clean run. Local gates still run every test in scope.
+selected and skipped counts separately. `main` runs every static gate and saves compiled objects before the tests. A
+clean pull request run with the whole workspace in scope keeps its snapshot, for a day, under its tree and Pion. When
+`main` gets that very tree from a pull request of this repository, it takes the snapshot and does not run the same tests
+again (`scripts/ci_reach.py --tested`). Any other tree, a fork, a run that is not green or an error there: `main` runs
+the tests, and publishes a new snapshot only after a clean run. Local gates still run every test in scope.
 One macOS job (`macOS arm64`, `macos.yml`)
 runs full `--native-only`: the native checks and the Playground's own tests (its app links the system's windows, so Linux
 skips them and says so). It compares the Playground tests against a verified `reach-snap-v1` snapshot saved on `main`
