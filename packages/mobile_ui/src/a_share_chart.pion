@@ -201,58 +201,67 @@ fn share_chart_center_style(value : String, has_subtitle : Bool, inner_r : Doubl
   mobile_tokens::TextStyle::Caption1
 }
 
-///| Interpolate slice emphasis (`0` unselected dim, `1` normal/selected) and radial lift (`0 … 1`) between `prev` and
-///| `curr` selections at progress `t`.
-fn a_share_chart_mix(key : String, prev : Option[String], curr : Option[String], t : Double) -> (Double, Double) {
-  let a0 = match prev {
-    None => 1.0
-    Some(p) => if p == key { 1.0 } else { mobile_tokens::share_chart_dim_alpha }
-  }
-  let a1 = match curr {
-    None => 1.0
-    Some(c) => if c == key { 1.0 } else { mobile_tokens::share_chart_dim_alpha }
-  }
-  let l0 = match prev {
-    Some(p) => if p == key { 1.0 } else { 0.0 }
-    None => 0.0
-  }
-  let l1 = match curr {
-    Some(c) => if c == key { 1.0 } else { 0.0 }
-    None => 0.0
-  }
-  (a0 + (a1 - a0) * t, l0 + (l1 - l0) * t)
+///| Whether the share `key` is the one chosen (`selected`): lifted out of the ring, its row on a pill.
+fn a_share_chart_chosen(selected : Option[String], key : String) -> Bool {
+  selected == Some(key)
 }
 
-///| Build a selection-transition `NodeWay` that springs `0 → 1` on `m_choose` whenever `selected` changes (instant
-///| under Reduce Motion, zero idle frames at rest).
-fn a_share_chart_sel_way(v : view::View, selected : () -> Option[String], reach : Double) -> (signals::Ref[Option[String]], motion::NodeWay) {
-  let init = signals::untracked(selected)
-  let prev : signals::Ref[Option[String]] = signals::ref_new(init)
-  let last : signals::Ref[Option[String]] = signals::ref_new(init)
-  let way = motion::NodeWay::new(1.0)
-  v.reacts(selected, fn(now : Option[String]) -> Unit {
-    if now != last.v {
-      prev.v = last.v
-      last.v = now
-      if signals::untracked(ui::reduced_motion) {
-        way.put(1.0)
-      } else {
-        way.put(0.0)
-        mobile_tokens::go_way(way, v, 1.0, mobile_tokens::m_choose, reach~, tint=1.0 - mobile_tokens::share_chart_dim_alpha)
+///| Whether the share `key` is dimmed, in the chart and in its row: another is chosen (`selected`).
+fn a_share_chart_dimmed(selected : Option[String], key : String) -> Bool {
+  match selected {
+    Some(s) => s != key
+    None => false
+  }
+}
+
+///| How opaque a share is drawn `k` of the way (`0 … 1`) to dimmed.
+fn a_share_chart_alpha(k : Double) -> Double {
+  1.0 - k * (1.0 - mobile_tokens::share_chart_dim_alpha)
+}
+
+///| One way a share, from `0` to `1`, that follows `on` (asked of the one chosen and the share's key), as `way_on` does of
+///| one thing: each goes on the choice's spring from where it is drawn, so a share chosen while the last choice is still
+///| on its way turns every part from where it is seen. A share that comes with the data stands where `on` has it. `reach`
+///| and `tint` as `go_way` takes them. Gives how far a share is, followed as the node it is given is drawn.
+fn a_share_chart_ways(
+  v : view::View,
+  keys : () -> Array[String],
+  selected : () -> Option[String],
+  on : (Option[String], String) -> Bool,
+  reach~ : Double = 0.0,
+  tint~ : Double = 0.0,
+) -> (String, view::View) -> Double {
+  let ways : Map[String, motion::NodeWay] = Map::new()
+  v.reacts(fn() { (keys(), selected()) }, fn(now : (Array[String], Option[String])) -> Unit {
+    for k in ways.keys() {
+      if !now.0.contains(k) {
+        ways.remove(k) |> ignore
       }
     }
-  }, at_start=false)
-  (prev, way)
+    for k in now.0 {
+      let to = if on(now.1, k) { 1.0 } else { 0.0 }
+      match ways.get(k) {
+        Some(way) => if way.target() != to { mobile_tokens::go_way(way, v, to, mobile_tokens::m_choose_now(), reach~, tint~) }
+        None => ways.set(k, motion::NodeWay::new(to))
+      }
+    }
+  }, at_start=true)
+  fn(key : String, drawn : view::View) -> Double {
+    match ways.get(key) {
+      Some(way) => way.shown(drawn)
+      None => if on(selected(), key) { 1.0 } else { 0.0 }
+    }
+  }
 }
 
-///| Render the ring graphic + centered text inside `ring_box` (shared between interactive and non-interactive modes).
+///| Render the ring graphic inside `ring_box`, then what `middle` makes over it (shared between interactive and
+///| non-interactive modes).
 #render_thread
 fn a_share_chart_ring_inner(
   ring_box : view::View,
   slices : () -> Array[ShareChartSlice],
   selected : () -> Option[String],
-  center_value : () -> String,
-  center_label : () -> String,
+  middle : (view::View) -> Unit,
 ) -> Unit {
   let d = mobile_tokens::share_chart_ring_d
   let stroke_w = mobile_tokens::share_chart_ring_w
@@ -261,9 +270,16 @@ fn a_share_chart_ring_inner(
   let c = box_d / 2.0
   let r1 = d / 2.0
   let r0 = r1 - stroke_w
-  let safe_w = (r0 - mobile_tokens::share_chart_ring_inset) * 2.0 * 0.86
   let _ = ring_box.fixed(box_d, box_d).shrink(view::Live::Is(0.0)).center()
-  let (prev, way) = a_share_chart_sel_way(ring_box, selected, lift)
+  let keys = fn() {
+    let out : Array[String] = []
+    for s in slices() {
+      out.push(s.key)
+    }
+    out
+  }
+  let dimmed = a_share_chart_ways(ring_box, keys, selected, a_share_chart_dimmed, tint=1.0 - mobile_tokens::share_chart_dim_alpha)
+  let lifted = a_share_chart_ways(ring_box, keys, selected, a_share_chart_chosen, reach=lift)
   let frame = headless_core::PolarFrame::new(c, c)
   let _ = ring_box.box(fn(canvas : view::View) -> Unit {
     let _ = canvas
@@ -280,17 +296,15 @@ fn a_share_chart_ring_inner(
         out.push(paint::shape_of([track], fill=th.track))
         return out
       }
-      let curr = selected()
-      let t = way.shown(canvas)
       let multi = sl.length() > 1
       let corner = if multi { mobile_tokens::share_chart_ring_corner } else { 0.0 }
       for s in sl {
-        let (alpha, lift_k) = a_share_chart_mix(s.key, prev.v, curr, t)
+        let alpha = a_share_chart_alpha(dimmed(s.key, canvas))
         let half_p = s.pad / 2.0
         let a0 = s.start + half_p
         let a1 = s.end - half_p
         if a1 > a0 {
-          let dr = lift * lift_k
+          let dr = lift * lifted(s.key, canvas)
           let piece = headless_core::ring_piece(frame, r0 + dr * 0.35, r1 + dr, a0, a1, corner~, tol~)
           let base = mobile_tokens::share_chart_color(th, s.index)
           let col = if alpha < 0.999 { mobile_tokens::with_alpha(base, alpha) } else { base }
@@ -300,30 +314,14 @@ fn a_share_chart_ring_inner(
       out
     }))
   })
-  // Center metric + subtitle, in the ring's middle as one: strictly clamped inside the inner hole, what is cut short of
-  // either still in the middle; points(false) so taps hit the ring
-  let _ = ring_box.box(fn(mid : view::View) -> Unit {
-    let _ = mid
-    .max_width(view::Live::Is(Some(safe_w)))
-    .lines_up(view::Live::Is(Some(view::Along::Middle)))
-    .points(view::Live::Is(false))
-    mid.pick(fn() {
-      let v = center_value()
-      let has_sub = center_label() != ""
-      share_chart_center_style(v, has_sub, r0, mobile_tokens::type_scale())
-    }, fn(slot : view::View, st : mobile_tokens::TextStyle) -> Unit {
-      let _ = Label(slot, text=center_value, style=st, weight=mobile_tokens::w_semibold, ink=.Primary, tabular=true, lines=Lines::One, centered=true)
-    }, at_once=true, contents=true)
-    mid.show(fn() { center_label() != "" }, fn(sub : view::View) -> Unit {
-      let _ = Label(sub, text=center_label, style=.Caption1, ink=.Secondary, tabular=true, lines=Lines::One, centered=true)
-    }, at_once=true, contents=true)
-  })
+  middle(ring_box)
 }
 
 ///| Donut ring atom: draws slices from the memoized `slices` via `headless_core::PolarFrame` + `ring_piece`.
 ///| Always exposed as non-focusable `Role::Text` (all keyboard/a11y navigation goes through the legend `Role::Button`
 ///| rows). Direct pointer taps hit-test via `headless_core::hit_polar_slice_in` using a fresh pointer-down point
-///| (`pressable_point`): a press with no place chooses nothing.
+///| (`pressable_point`): a press with no place chooses nothing. What it says in its hole is `middle`'s to make, in the box
+///| it is given, which centres it (words that turn as another share is chosen are a molecule's to make).
 #render_thread
 fn a_share_chart_ring(
   parent : view::View,
@@ -331,8 +329,7 @@ fn a_share_chart_ring(
   selected~ : () -> Option[String],
   interactive~ : () -> Bool,
   on_toggle~ : (String) -> Unit,
-  center_value~ : () -> String,
-  center_label~ : () -> String,
+  middle~ : (view::View) -> Unit,
   chart_label~ : () -> String,
 ) -> view::View {
   let d = mobile_tokens::share_chart_ring_d
@@ -376,7 +373,7 @@ fn a_share_chart_ring(
         None => ()
       }
     })
-    a_share_chart_ring_inner(ring_box, slices, selected, center_value, center_label)
+    a_share_chart_ring_inner(ring_box, slices, selected, middle)
   })
 }
 
@@ -396,7 +393,7 @@ fn a_share_chart_bar_inner(
   let hit_h = hit_of(bar_box)
   let bar_y = (hit_h - bar_h) / 2.0
   let _ = bar_box.fills_across(view::Live::Is(true)).height(view::Live::Is(Some(hit_h))).shrink(view::Live::Is(0.0))
-  let (prev, way) = a_share_chart_sel_way(bar_box, selected, 0.0)
+  let dimmed = a_share_chart_ways(bar_box, keys, selected, a_share_chart_dimmed, tint=1.0 - mobile_tokens::share_chart_dim_alpha)
   let _ = bar_box.by_room(fn(slot : view::View, room : view::Room) -> Unit {
     let _ = slot.fill().points(view::Live::Is(false))
     let segs_memo = slot.memo_by(fn() { share_chart_bar_segments(fractions(), keys(), room.width()) }, fn(a : Array[ShareChartSegment], b : Array[ShareChartSegment]) -> Bool {
@@ -422,13 +419,11 @@ fn a_share_chart_bar_inner(
           return out
         }
         let idxs = indices()
-        let curr = selected()
-        let t = way.shown(canvas)
         let multi = segs.length() > 1
         let r = if multi { mobile_tokens::share_chart_bar_inner_r } else { mobile_tokens::share_chart_bar_r }
         for seg in segs {
           let color_idx = if seg.index >= 0 && seg.index < idxs.length() { idxs[seg.index] } else { seg.index }
-          let (alpha, _) = a_share_chart_mix(seg.key, prev.v, curr, t)
+          let alpha = a_share_chart_alpha(dimmed(seg.key, canvas))
           let base = mobile_tokens::share_chart_color(th, color_idx)
           let col = if alpha < 0.999 { mobile_tokens::with_alpha(base, alpha) } else { base }
           let eff_r = if seg.w / 2.0 < r { seg.w / 2.0 } else { r }
@@ -482,9 +477,10 @@ fn a_share_chart_bar(
   })
 }
 
-///| Legend color swatch atom: rounded square for donut, circular dot for segmented bar, dimming when unselected.
+///| Legend color swatch atom: rounded square for donut, circular dot for segmented bar; `dimmed` how far (`0 … 1`) it is
+///| dimmed, as its part of the chart is while another is selected.
 #render_thread
-fn a_share_chart_swatch(parent : view::View, color_index~ : () -> Int, dimmed~ : () -> Bool, round~ : () -> Bool) -> view::View {
+fn a_share_chart_swatch(parent : view::View, color_index~ : () -> Int, dimmed~ : () -> Double, round~ : () -> Bool) -> view::View {
   let d = mobile_tokens::share_chart_swatch_d
   parent.box(fn(s : view::View) -> Unit {
     let _ = s
@@ -495,7 +491,8 @@ fn a_share_chart_swatch(parent : view::View, color_index~ : () -> Int, dimmed~ :
     .ground(view::Live::By(fn() {
       let th = mobile_tokens::theme(s)
       let base = mobile_tokens::share_chart_color(th, color_index())
-      if dimmed() { mobile_tokens::with_alpha(base, mobile_tokens::share_chart_dim_alpha) } else { base }
+      let alpha = a_share_chart_alpha(dimmed())
+      if alpha < 0.999 { mobile_tokens::with_alpha(base, alpha) } else { base }
     }))
   })
 }
