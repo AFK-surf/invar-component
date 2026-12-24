@@ -200,6 +200,12 @@ What stands in the world acts as it does there: by what holds it, by who moves i
 | free, whole | `Carry`, `Hop`, `Toss`, `Turn`, `Swell`, `Dip`, `Talk` | goes the way it points; in the air nothing pushes it, so it rises and falls in a parabola and keeps its spin |
 | in an open box, or loose above it | `Peek` | the box stands; who is in it ducks and pops up behind the rim, which hides what is lower, and never shows more than is drawn; what is loose is thrown up one after the other, keeps its spin in the air, and lands as it lay after one turn round its own middle |
 | on a hook, a foot or a grip | `Rock`, `Ring`, `Weigh`, `Slosh` | one hinge, that of the drawing; the far end goes 2.3 units at most, so a long arm swings through fewer degrees; what is poured in stays level, and what hangs from a beam stays plumb |
+| by one end, or along one edge, and it gives | `Sway`, `Flutter` | what is held stays where it is, and all of it stays as long as it is; the further from there the more it is turned and the later. A leaf turns over to its side as the wind takes it. Through a cloth a wave runs from its mast to its loose edge, and what lies across it keeps its way |
+| on wheels | `Ride` | a wheel turns by what has rolled under it, so a small one turns faster; a line across it is there only while it turns; the wheels stay on the road, and what is on them hangs back as it sets off and leans forward as it is braked |
+| in two hands | `Keys` | a thumb presses one key and holds it a moment, the other thumb the other key twice; the whole tips under each, by how far the key is from its middle, and comes back a little too far |
+| under a finger | `Press` with an `IconLaw` | nothing comes out before the head is down; it leaves its mouth by its law, and what is thrown out goes apart in a cone; the vessel stands |
+| on its two ends, loose | `Rattle` | rocks from one end to the other, and neither sinks into what it lies on, which stands |
+| in the light, polished | `Shine` | is turned a little and back, and the light runs over its faces as far as it is turned: a narrow band and a broad one, off the upright, cut off at the edge of each face |
 | a part on a rail | `Go`, `Pair`, `Knobs`, `Catch` | keeps its rail and stops at its end; where a rail breaks round its knob (`Knobs`: a slider, a caret in a field) each end of it gets as much longer as the knob goes away from it, so the white round the knob stays as wide |
 | a part on a hinge | `Hinge`, `Open`, `Snip`, `Fold` | in the plane, or out of it; what comes nearer is seen larger. A leaf that is drawn open is turned on from there, not from shut (`Open` takes both angles), and what it hides is drawn in the picture as a hidden part and seen as far as the leaf has bared it |
 | an edge that is fixed | `Stretch`, `Grow`, `Write`, `Draw`, `Mark` | the edge it stands on is there all the time, and a pen goes with the end of its line |
@@ -238,6 +244,11 @@ The rhythm was measured frame by frame, at 60 frames a second, on the icon anima
 | `icon_quarter_turn` | 67 to 433, cubic (.69, 0, .68, 1) | a plus or a cross |
 | `icon_lift`, `icon_write` | 0 to 133, 133 to 350, cubic (.4, 0, .3, 1) | strokes written anew; rows keep 45 % of their length, a single stroke 30 % |
 | `icon_next_wisp` | 66 apart | rain, steam, confetti |
+| `Sway`, `Flutter` | the loose end 60 after the one that is held; that of a cloth 200, in swings of 150 | leaves, flowers, tails, ribbons; flags |
+| `Ride` | gathers speed to 250, is braked from 417, stands at 833 | whatever has wheels |
+| `Keys` | in by 67, held to 117, out by 233; the next one 217 later | what is played with two thumbs |
+| `Press` | `Button`; what it lets out leaves 50 after the finger | sprays, pumps, a bell on a desk |
+| `Shine` | turned by 367, held to 433, back at 800 | glasses |
 | `icon_flame` | licks of 300 for one as tall as its icon, less by the fourth root of its height, for 750; its tip 0.45 of a lick after its foot | whatever burns |
 
 Parts answer 33 to 100 ms apart, never the whole drawing at once. What was pushed once swings at most three times, each smaller than the last; what is driven or worked by hand keeps its stroke until it stops. Only what has a body goes past its place; strokes and changes of state stop dead. The first and the last frame are the drawing at rest, the pen has its width in every frame, and an act that has begun is played to its end. A thicker pen leaves less white between the parts, so a part that goes a way goes that much less far (`IconTrack::spared`). Nothing that stood clear of its neighbour touches it on the way, except what is meant to: a stamp, a hammer, a letter in its tray.

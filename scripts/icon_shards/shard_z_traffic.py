@@ -3,7 +3,7 @@
 from icon_bodies import TYRE, bang
 from icon_cut import apart, bar, box, common, cut, disc, ease, grow, join, pen, plates, poly, rails, round_, shell, shift, trim, turn
 from icon_geom import chain, circle_arc, fillet_chain, line, polar, spin
-from icon_parts import bead, bend, curve, lean, leaned, moored, ring_, steady, wisp
+from icon_parts import bead, bend, curve, lean, leaned, moored, ring_, spokes, steady, wisp
 
 # The front of `car` in two lines: the body, whose upper edge is the lower one of the window and turns down into the far shoulder, and the
 # roof. Whole up here, it is known for a car whatever stands before its lower corner. Cut through roof and body, it was a heap of open ends.
@@ -24,6 +24,7 @@ def car_with(add, name, mark, end, room, pivots=((8, 8), (12, 11.5))):
 # needles of white.
 SPOTS = (4.25, 11.75), (11.75, 11.75)
 TYRES = [disc(*p, TYRE) for p in SPOTS]
+WHEELS = [(*p, TYRE) for p in SPOTS]
 
 
 def on_tyres(body):
@@ -31,11 +32,12 @@ def on_tyres(body):
     return *apart(ease(cut(body, box(0, 9.5, 16, 16, 0), *[grow(t) for t in TYRES]), .25)), *TYRES
 
 
-def side_view(add, name, body, *lid, plate=None, mouth=(), pivots=((8, 8),)):
+def side_view(add, name, body, *lid, plate=None, mouth=()):
     """`mouth` is where the wall stands open, and `plate` the body of the solid where that is another one, and has what the lines say cut out of it."""
     walls = [run for wall in moored(body, *TYRES) for run in (trim(wall, mouth) if mouth else [wall])]
     lines = () if plate else lid
-    add(name, 'square', *rails(0, walls), *[ring_(*p, TYRE) for p in SPOTS], *lid, pivots=pivots, solid=(*plates(0, *on_tyres(plate or body)), *lines))
+    add(name, 'square', *rails(0, walls), *[ring_(*p, TYRE) for p in SPOTS], *lid, *spokes(*WHEELS), hidden=(1, 2), pivots=[(8, 8), *SPOTS],
+        solid=(*plates(0, *on_tyres(plate or body)), *lines, *spokes(*WHEELS, full=True)))
 
 
 def cars(add):
@@ -72,8 +74,8 @@ def cars(add):
     tyre, glass = disc(6.5, 11.75, TYRE), box(4, 5, 9.5, 7.5, .75)
     home_ = trim(fillet_chain([(1.75, 3.25), (11.75, 3.25), (11.75, 11.75), (1.75, 11.75)], [3, 1.25, .25, 1.25], True), grow(tyre, -.5))
     full = poly([(1, 2.5), (12.5, 2.5), (12.5, 11), (15, 11), (15, 12.5), (1, 12.5)], [3.75, 2, .25, .75, .75, 1.5])
-    add('caravan', 'square', *[('U', 0, 0, run) for run in home_], *steady(0, glass), pen((11.75, 11.75), (14.25, 11.75)), ring_(6.5, 11.75, TYRE), pivots=[(8, 8)],
-        solid=plates(0, *apart(ease(cut(full, grow(tyre), glass), .25)), tyre))
+    add('caravan', 'square', *[('U', 0, 0, run) for run in home_], *steady(0, glass), pen((11.75, 11.75), (14.25, 11.75)), ring_(6.5, 11.75, TYRE), *spokes((6.5, 11.75, TYRE)), hidden=(1,), pivots=[(8, 8), (6.5, 11.75)],
+        solid=(*plates(0, *apart(ease(cut(full, grow(tyre), glass), .25)), tyre), *spokes((6.5, 11.75, TYRE), full=True)))
     # The key of the house with a box for its head. One button and the wave it sends: two buttons in a head are a face.
     fob, button = box(4.5, 2.5, 11.5, 11, 2.5), disc(8, 6.5, 1)
     blade = leaned(0, (8, 10), (8, 16.5)), leaned(0, (8, 14), (10.75, 14))
@@ -122,7 +124,9 @@ def ways(add):
     tyres = [disc(*p, 2.5) for p in spots]
     frame = bend([(1.75, 8.5), (2.25, 6.75), (6.75, 6.75), (7.75, 12.25), (10.5, 12.25)], [0, 1, 1, 1, 0])
     column = bend([(9, 1.75), (10.6, 1.75), polar(*spots[1], 1.75, -100)], [0, .75, 0])
-    add('moped', 'square', frame, column, *[ring_(*p, 2.5, 1) for p in spots], pivots=[(8, 8), spots[0]], solid=(frame, column, *plates(1, *tyres)))
+    axles = [(*p, 2.5) for p in spots]
+    add('moped', 'square', frame, column, *[ring_(*a) for a in axles], *spokes(*axles), hidden=(1, 2), pivots=[(8, 8), *spots],
+        solid=(frame, column, *plates(0, *tyres), *spokes(*axles, full=True)))
     arch = curve(0, line((1.75, 14.25), (1.75, 8)), circle_arc(8, 8, 6.25, 180, 360), line((14.25, 8), (14.25, 14.25)))
     # The train stands on the ground the arch stands on. On a rail of its own it was smaller, and its lamps were gone at 12 px.
     # Its cab is a wall of the pen, as thick as the arch at every stroke, and only the panel under it is a mass. That begins higher than the corners

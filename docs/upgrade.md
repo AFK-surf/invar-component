@@ -583,3 +583,5 @@ A change to a public name adds its row here, in the pull request that makes it.
 | `mobile_ui::glyph_clear(name, size, weight)` | the same, and `style`, the library that draws it (`mobile_tokens::icon_style(v)`) |
 | `desktop_tokens::icon_flame`, the walk of a flame that swelled | `icon_licked(ms, high, beside, tall, far)`: where a point of a flame is, by how high it is in it |
 | a `match` over `desktop_tokens::IconGesture` or `IconEdge` with no arm for the rest | new are `IconGesture::Swivel(face)`, what is round about an upright axle and goes half round it, and `IconEdge::Beside(reach)`, behind the body it goes round |
+| a `match` over `desktop_tokens::IconGesture` with no arm for the rest | new are `Sway(drive, most, twist)` and `Flutter(most)`, what is held by one end or edge and bends; `Ride(way)`, what rolls on wheels; `Keys(degrees)`, what is played with two thumbs; `Press(law, far, x, y, degrees)`, a head under a finger and what it lets out; `Rattle(degrees)`; `Shine(degrees)` |
+| `desktop_tokens::IconBody::{ … }` written out | it has a `lean` and a `turn` too: `icon_body_of(lean=, turn=)` |

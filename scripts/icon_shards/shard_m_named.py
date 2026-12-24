@@ -6,7 +6,7 @@ from math import acos, atan2, degrees, pi, sqrt
 from icon_cut import (AIR, PEN, apart, arc, bar, box, common, cut, disc, ease, grow, join, mirror, oval, pen, plates, poly, rails,
                       ribbon, round_, shell, solid, turn)
 from icon_geom import chain, circle_arc, circle_circle_intersect, fillet_chain, line, polar, spin
-from icon_parts import behind, bend, cloud, curve, drop, engraved, half_down, lean, leaned, moored, ring_, steady, wall, yielding
+from icon_parts import behind, bend, cloud, curve, drop, engraved, half_down, lean, leaned, moored, ring_, spokes, steady, wall, yielding
 from icon_quality import BAR
 
 
@@ -80,9 +80,10 @@ def gear(add):
     add('shredder', 'square', *shell(0, works), sheet, *strips, pivots=[(8, 8), *[(x, 8.75) for x in ways]],
         solid=(*plates(0, works), sheet, *strips))
     tank = box(5.5, 5.5, 13.5, 15, [3.25, 3.25, 1.25, 1.25])
-    hose, lever = (bend([(9.5, 6.25), (9.5, 3.5)], []), bend([(9.5, 3.5), (2.75, 3.5), (2.75, 9)], [0, 2.5, 0])), bend([(9.5, 3.5), (13.5, 2)], [], 1)
+    hose, lever = (bend([(9.5, 6.25), (9.5, 3.5)], []), bend([(9.5, 3.5), (2.75, 3.5), (2.75, 9)], [0, 2.5, 0])), bend([(9.5, 3.5), (13.5, 2)], [], 2)
     horn = poly([(1.75, 8), (3.75, 8), (4.5, 12), (1, 12)], .75)
-    add('extinguisher', 'upright', wall(0, tank), *hose, *steady(0, horn), lever, pivots=[(8, 15), (9.5, 3.5)], solid=(*plates(0, tank), *hose, *plates(0, horn), lever), soft=True)
+    foam = plates(1, *[disc(x, y, .75) for x, y in ((1.25, 14.5), (3, 14.75), (4.75, 14.25))])
+    add('extinguisher', 'upright', wall(0, tank), *hose, *steady(0, horn), *foam, lever, hidden=(1,), pivots=[(8, 15), (2.75, 10.75), (9.5, 3.5)], solid=(*plates(0, tank), *hose, *plates(0, horn), *foam, lever), soft=True)
     # The panels lie on the body, line on line, and are as large as it is: small and on a rod they were a dumb-bell. One wave, of its middle.
     bus = turn(box(5.5, 4.25, 10.5, 11.75, 1), 45)
     wings = [bend(spin([(8+s*x, 8+y) for x, y in ((1.75, -1.5), (7.25, -1.5), (7.25, 1.5), (1.75, 1.5))], 45), [0, .5, .5, 0]) for s in (-1, 1)]
@@ -128,11 +129,13 @@ def wear(add):
 
 
 def rides(add):
-    wheels = [ring_(8+s*3.75, 10.75, 3.25) for s in (-1, 1)]
+    axles = [(8+s*3.75, 10.75, 3.25) for s in (-1, 1)]
+    wheels, turns = [ring_(*a) for a in axles], spokes(*axles)
     # The frame ends in the rings: run on to the hubs it filled the wheels. The saddle parts it from a scooter.
     frame = (bend([polar(4.25, 10.75, 2.5, -58), (6.5, 6.25), (10.25, 6.25)], [0, .5, 0]), bend([polar(11.75, 10.75, 2.5, -108), (9.75, 2.25), (12, 2.25)], [0, .25, 0]),
              bend([(6.5, 6.25), (5.75, 3.75)], [0, 0]), bend([(4.5, 3.75), (7, 3.75)], [0, 0]))
-    add('bike', 'tray', *wheels, *frame, solid=(*[('E', 0, 0, [(8+s*3.75, 10.75), (3.25, 3.25), (0, 2*pi)]) for s in (-1, 1)], *frame))
+    add('bike', 'tray', *wheels, *frame, *turns, hidden=(1, 2), pivots=[(8, 8), *[a[:2] for a in axles]],
+        solid=(*[('E', 0, 0, [(x, y), (r, r), (0, 2*pi)]) for x, y, r in axles], *frame, *turns))
 
 
 def around(add):

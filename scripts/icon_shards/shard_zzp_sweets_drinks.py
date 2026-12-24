@@ -90,8 +90,8 @@ def baked(add):
     # Its shoulders and its outer runs lie in the wall of the flan: flush with the edge they were a bump on it. In the solid the line leaves
     # nearly level, or the flan has two horns.
     caramel = belt(*drips((11, 5.25, 1), (8, 4.5, 1.75), .25, (10, 4, 2)))
-    add('pudding', 'square', *shell(0, flan), ('P', 0, 0, caramel), plate,
-        solid=(*shell(0, flan), ('Q', 0, 0, belt(*drips((11.25, 4.75, 1.75), (8, 4.75, 1.75), .75, (14.5, 5.5, 0)), closed=False)), plate))
+    add('pudding', 'square', *shell(1, flan), ('P', 1, 0, caramel), plate, pivots=[(8, 8), (8, 13)],
+        solid=(*shell(1, flan), ('Q', 1, 0, belt(*drips((11.25, 4.75, 1.75), (8, 4.75, 1.75), .75, (14.5, 5.5, 0)), closed=False)), plate))
 
 
 def sweets(add):
@@ -180,9 +180,10 @@ def cups(add):
     # Tall, and a little narrower at the brim: with straight sides and its bubbles on one plumb line it was a traffic light. The bubbles stay
     # over each other while the glass goes, and beside a heavy pen they stand in the middle, or they touch its walls.
     flute, stem = poly([(5, 1), (11, 1), (11.75, 11.5), (4.25, 11.5)], [.5, .5, 3.25, 3.25]), (pen((8, 11), (8, 14.25)), pen((5.25, 14.25), (10.75, 14.25)))
-    bubbles = (7.75, 7.75), (8.25, 4.5)
-    add('champagne', 'upright', *shell(0, flute), *stem, *[('O', 1, 0, [(x, y), (.75, 0), (8, y), (.75, 0)]) for x, y in bubbles], pivots=[(8, 11.5), (8, 7)],
-        solid=(*plates(0, flute), *stem, *[q for b in bubbles for q in hole(disc(*b, .75), 1)]))
+    # Each comes from where the one below it was.
+    bubbles = (8.25, 4.5), (7.75, 7.75)
+    add('champagne', 'upright', *shell(0, flute), *stem, *[('O', i, 0, [(x, y), (.75, 0), (8, y), (.75, 0)]) for i, (x, y) in enumerate(bubbles, 1)], pivots=[(8, 11.5), bubbles[1], (8, 10)],
+        solid=(*plates(0, flute), *stem, *[q for i, b in enumerate(bubbles, 1) for q in hole(disc(*b, .75), i)]))
 
     # Its neck is a dark sleeve and its label a dark band. An outlined neck with a line below is the bottle.
     neck, body = [box(6.5, 1, 9.5, y, [.5, .5, .25, .25]) for y in (6.5, 7)], box(4.25, 5.25, 11.75, 15, [3.25, 3.25, 1.5, 1.5])

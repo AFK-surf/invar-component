@@ -913,12 +913,12 @@ def owned(drawing):
     return out
 
 
-def carries(drawing):
-    """Whether the filled icon has marks of one part on a plate of another, so that they are cuts in it and all is one piece."""
+def carries(drawing, marks="GQPKDOIC"):
+    """Whether the filled icon has marks (of these kinds) of one part on a plate of another, so that they are cuts in it and all is one piece."""
     rows = drawing["solid"] or drawing["parts"]
     plates = [(part,trace(op,pts)) for op,part,_,pts in rows if op in "BACVMPKHDF"]
     return any(part and any(part != other and any(_within(p,rim) for p in trace(op,pts)) for other,rim in plates)
-               for op,part,_,pts in rows if op in "GQPKDOIC")
+               for op,part,_,pts in rows if op in marks)
 
 
 def loose(drawing):
