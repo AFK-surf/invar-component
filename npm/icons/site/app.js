@@ -190,7 +190,7 @@ function dock() {
   selects.manner.value = mannerOf(look) ?? "";
   for (const axis of Object.keys(axes)) selects[axis].value = look[axis];
   $("d-icon").innerHTML = see.draw(page.of.name, 24, look);
-  $("d-icon").ariaLabel = page.of.name;
+  $("d-name").textContent = page.of.name;
 }
 // (the four stand folded behind the style)
 const unfold = (to) => $("d-more").setAttribute("aria-expanded", $("dock").classList.toggle("open", to));
@@ -204,21 +204,13 @@ $("dock").addEventListener("keydown", (e) => {
 });
 $("d-copy").addEventListener("click", (e) => page.copy(see.draw(page.of.name, 24, page.of.look).replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"'), e.currentTarget));
 
-// (the bar is there only where there is something to choose)
-const here = new Set();
-const aside = new IntersectionObserver((all) => {
-  for (const e of all) here[e.isIntersecting ? "add" : "delete"](e.target.id);
-  $("dock").inert = !here.size;
-}, { rootMargin: "-50% 0px -50%" });
-for (const id of ["sheet"]) aside.observe($(id));
-
 /* Every `<b data-i="name" data-s="size">` is an icon of the set. It wears the page's look... */
-for (const box of document.querySelectorAll(".top, #dock, main > section, footer"))
+for (const box of document.querySelectorAll(".top, main > section, footer"))
   page.wear(box, () => {
     for (const b of box.querySelectorAll("[data-i]")) b.innerHTML = see.draw(b.dataset.i, +(b.dataset.s ?? 16), page.of.look);
   });
-/* ...and moves as a pointer comes over it, or over the button, link or card (`data-moves`) it stands in; a finger taps. */
-const host = (e) => e.target.closest?.("a, button, label, summary, [data-moves]") ?? e.target.closest?.("[data-i]");
+/* ...and moves as a pointer comes over it, or over the button or link it stands in; a finger taps. */
+const host = (e) => e.target.closest?.("a, button, label, summary") ?? e.target.closest?.("[data-i]");
 const stir = (el) => {
   if (calm.matches) return;
   for (const b of el.matches("[data-i]") ? [el] : el.querySelectorAll("[data-i]")) page.play(b, b.dataset.i, +(b.dataset.s ?? 16));

@@ -50,7 +50,10 @@ const total = icons.length;
 const acting = catalog.iconNames.filter((name) => motion(name, 16, plain));
 // (those quick to work out, for the parts that play many at once: what turns in many small steps is not)
 const quick = acting.filter((name) => !/^(status-|loader|radar|progress)/.test(name) && motion(name, 48, plain).length < 6000);
-const facts = { total, moves: acting.length, moving: quick };
+const facts = {
+  total, moves: acting.length, moving: quick,
+  covers: catalog.iconCovers, sizes: set.groups.map((_, g) => catalog.iconGroupOf.filter((own) => own === g).length),
+};
 
 const face = (family, src, weight) => `@font-face{font-family:"${family}";font-weight:${weight};font-display:swap;src:url(${src})}`;
 const small = async (css) => (await transform(css, { loader: "css", minify: true, charset: "utf8" })).code.trim();
