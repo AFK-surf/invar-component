@@ -229,40 +229,57 @@ fn date_sheet_own(d : headless_core::CalDate, ym : (Int, Int)) -> Bool {
   d.year == ym.0 && d.month == ym.1
 }
 
-///| The month a grid shows and its six weeks of dates, read once for all its places (followed): a turn of the month is
-///| told to every place at once, as a theme is (a broadcast, `signals::broadcast_computed`), each place then telling
-///| only what of its own day changed. Let go with `v`.
-fn date_sheet_shown(v : view::View, g : headless::CalendarGrid) -> () -> ((Int, Int), Array[Array[headless_core::CalDate]]) {
-  let c = signals::detached(fn() { signals::broadcast_computed(fn(_) { (g.month(), g.weeks()) }) })
+///| The days of the month `ym` among `dates` (a grid's: six weeks of them), by week, each with its column.
+fn date_sheet_weeks(dates : Array[headless_core::CalDate], ym : (Int, Int)) -> Array[Array[(Int, headless_core::CalDate)]] {
+  let weeks : Array[Array[(Int, headless_core::CalDate)]] = []
+  for i, d in dates {
+    let c = i % mobile_tokens::date_week_days
+    if c == 0 {
+      weeks.push([])
+    }
+    if date_sheet_own(d, ym) {
+      weeks[weeks.length() - 1].push((c, d))
+    }
+  }
+  weeks
+}
+
+///| `date_sheet_weeks` of the month `g` shows, read once for all of them (followed): a turn of the month is told to every
+///| week at once, as a theme is (a broadcast, `signals::broadcast_computed`), each week then telling only what of its own
+///| days changed. Let go with `v`.
+fn date_sheet_shown(v : view::View, g : headless::CalendarGrid, core : headless_core::CalendarCore) -> () -> Array[Array[(Int, headless_core::CalDate)]] {
+  let c = signals::detached(fn() {
+    signals::broadcast_computed(fn(_) {
+      let ym = g.month()
+      date_sheet_weeks(core.grid_dates(ym.0, ym.1), ym)
+    })
+  })
   let _ = v.owns(fn() { c.dispose() })
   fn() { c.get() }
 }
 
-///| The date of week `w`, column `c` of what `shown` gives: the grid always shows six weeks.
-fn date_sheet_at(shown : () -> ((Int, Int), Array[Array[headless_core::CalDate]]), w : Int, c : Int) -> headless_core::CalDate {
-  let ws = shown().1
-  ws[w][c]
+///| A week's `days` (followed) in `row`, a node each, which `make` fills, told its column and its date; nothing where the
+///| week runs into the month before or after. A node is its weekday's, kept as the months turn and given the new date. A
+///| week with no day of the month is not read out.
+fn date_sheet_week(row : view::View, days : () -> Array[(Int, headless_core::CalDate)], make : (view::View, Int, () -> headless_core::CalDate) -> Unit) -> Unit {
+  let _ = row.hides(view::Live::By(fn() { days().is_empty() }))
+  row.each(days, fn(d : (Int, headless_core::CalDate)) -> Int { d.0 }, fn(node : view::View, d : signals::Signal[(Int, headless_core::CalDate)]) -> Unit {
+    make(node, signals::untracked(fn() { d.get().0 }), fn() { d.get().1 })
+  }, at_once=true)
 }
 
-///| The place of week `w`, column `c` in `cell`, kept as the months turn (its day node given the new date: the core's
-///| `Grid::day` follows its `date`): a day of the month shown, made by `make`, where its date is one; empty (no target,
-///| nothing read out) where it is a day of the month before or after.
-fn date_sheet_slot(cell : view::View, shown : () -> ((Int, Int), Array[Array[headless_core::CalDate]]), w : Int, c : Int, make : (view::View, () -> headless_core::CalDate) -> Unit) -> Unit {
-  // (each place reads the month's weeks once, as its own memo: what it holds reads that)
-  let date = cell.memo(fn() { date_sheet_at(shown, w, c) })
-  let own = cell.memo(fn() { date_sheet_own(date(), shown().0) })
-  cell.show(own, fn(slot : view::View) { make(slot, date) }, at_once=true)
-}
-
-///| Week `w` of what `shown` gives, in `row`: read out only where a day of the month shown is in it.
-fn date_sheet_week_told(row : view::View, shown : () -> ((Int, Int), Array[Array[headless_core::CalDate]]), w : Int) -> Unit {
-  let bare = row.memo(fn() {
-    let (ym, weeks) = shown()
-    let week = weeks[w]
-    // (all seven of another month: neither end of the week is the month's)
-    !date_sheet_own(week[0], ym) && !date_sheet_own(week[week.length() - 1], ym)
+///| `date_sheet_week` across: a finger's reach tall whatever it holds, each day a seventh of it wide, under its weekday.
+fn date_sheet_week_across(row : view::View, days : () -> Array[(Int, headless_core::CalDate)], make : (view::View, () -> headless_core::CalDate) -> Unit) -> Unit {
+  let _ = row.row(view::Live::Is(true)).height(view::Live::By(fn() { Some(hit_of(row)) }))
+  // (a month's first week stands at the row's end, any other at its start)
+  let _ = row.lies_along(view::Live::By(fn() {
+    let d = days()
+    if !d.is_empty() && d[0].0 > 0 { view::Lies::End } else { view::Lies::Start }
+  }))
+  date_sheet_week(row, days, fn(node, _, date) {
+    let _ = node.width_share(view::Live::Is(1.0 / mobile_tokens::date_week_days.to_double()))
+    make(node, date)
   })
-  let _ = row.hides(view::Live::By(bare))
 }
 
 ///| Bounded rubber-band damping past a min/max month edge (using `mobile_tokens::rubber_band`).
@@ -325,36 +342,28 @@ fn date_sheet_lead_day(core : headless_core::CalendarCore, ym : (Int, Int)) -> h
 }
 
 ///| Lazily mounted 6-week preview grid for the adjacent month (`dir = -1` previous, `+1` next) during a horizontal
-///| swipe gesture; unmounted immediately once the gesture settles back to the 42-cell steady state.
+///| swipe gesture; unmounted immediately once the gesture settles.
 fn date_sheet_adj_grid(adj : view::View, core : headless_core::CalendarCore, dir : Int) -> Unit {
-  let (ay, am) = signals::untracked(fn() { core.shown_month(dir) })
-  let dates = signals::untracked(fn() { core.grid_dates(ay, am) })
-  for w in 0..<6 {
+  let weeks = signals::untracked(fn() {
+    let ym = core.shown_month(dir)
+    date_sheet_weeks(core.grid_dates(ym.0, ym.1), ym)
+  })
+  for days in weeks {
     let _ = adj.box(fn(row : view::View) -> Unit {
-      let _ = row.row(view::Live::Is(true))
-      for c in 0..<mobile_tokens::date_week_days {
-        let idx = w * mobile_tokens::date_week_days + c
-        let _ = row.box(fn(cell : view::View) -> Unit {
-          let _ = cell.grow(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0))).height(view::Live::By(fn() { Some(hit_of(cell)) }))
-          if idx < dates.length() {
-            let d = dates[idx]
-            if d.year == ay && d.month == am {
-              let _ = DayMark(cell, number=fn() { d.day.to_string() }, state=fn() { date_sheet_adj_state(core, d) }, by=cell, key=fn() { d.to_epoch_days() })
-            }
-          }
-        })
-      }
+      date_sheet_week_across(row, fn() { days }, fn(node, date) {
+        let _ = DayMark(node, number=fn() { date().day.to_string() }, state=fn() { date_sheet_adj_state(core, date()) }, by=node, key=fn() { date().to_epoch_days() })
+      })
     })
   }
 }
 
 ///| The month as a grid: the weekdays' heads, then six weeks of days a finger's reach tall, as wide as the card gives
-///| them (never under a finger's reach: `date_grid_fits`); a day outside the month an empty place. The 42 places are
-///| kept as the months turn: a turn gives their days new dates, it makes and lets go only the places a month's first
-///| and last days move into or out of. Horizontal swipe lazily mounts the adjacent month side-by-side on the compositor
+///| them (never under a finger's reach: `date_grid_fits`); nothing stands for a day outside the month. The days are kept as
+///| the months turn: a turn gives them new dates, it makes and lets go only the ones a month's first and last days move
+///| into or out of. Horizontal swipe lazily mounts the adjacent month side-by-side on the compositor
 ///| (`moved_by_way_on_pixels`, zero layout while dragging) and unmounts it on settle.
 fn date_sheet_grid(gv : view::View, g : headless::CalendarGrid, core : headless_core::CalendarCore, words : () -> DateWords) -> Unit {
-  let shown = date_sheet_shown(gv, g)
+  let shown = date_sheet_shown(gv, g, core)
   let _ = gv.box(fn(head : view::View) -> Unit {
     let _ = head
     .row(view::Live::Is(true))
@@ -532,19 +541,12 @@ fn date_sheet_grid(gv : view::View, g : headless::CalendarGrid, core : headless_
       })
       for w in 0..<6 {
         let _ = g.week(cur_pane, fn(row : view::View) {
-          date_sheet_week_told(row, shown, w)
-          let _ = row.row(view::Live::Is(true))
-          for c in 0..<mobile_tokens::date_week_days {
-            let _ = row.box(fn(cell : view::View) -> Unit {
-              let _ = cell.grow(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0))).height(view::Live::By(fn() { Some(hit_of(cell)) }))
-              date_sheet_slot(cell, shown, w, c, fn(slot, date) {
-                let _ = g.day(slot, date, fn(dv : view::View, day : headless::CalendarDay) {
-                  let _ = dv.grow(view::Live::Is(1.0)).row(view::Live::Is(true))
-                  let _ = DayMark(dv, number=fn() { day.date().day.to_string() }, state=fn() { date_sheet_state(day) }, by=dv, key=fn() { day.date().to_epoch_days() })
-                }, in_node=true)
-              })
-            })
-          }
+          date_sheet_week_across(row, row.memo(fn() { shown()[w] }), fn(node, date) {
+            let _ = g.day(node, date, fn(dv : view::View, day : headless::CalendarDay) {
+              let _ = dv.row(view::Live::Is(true))
+              let _ = DayMark(dv, number=fn() { day.date().day.to_string() }, state=fn() { date_sheet_state(day) }, by=dv, key=fn() { day.date().to_epoch_days() })
+            }, in_node=true)
+          })
         })
       }
     })
@@ -564,22 +566,24 @@ fn date_sheet_grid(gv : view::View, g : headless::CalendarGrid, core : headless_
 }
 
 ///| The month as a list, one day a row a finger's reach tall: its mark (the range's band running down through the
-///| rows), its weekday's name (grey where it cannot be picked), then which end of the range it is. Its places are the
+///| rows), its weekday's name (grey where it cannot be picked), then which end of the range it is. Its days are the
 ///| grid's, kept the same way as the months turn.
 ///|
 ///| It opens on the day that matters (`date_sheet_lead_day`), on its first frame, and so does each month turned to; a day
 ///| chosen from it moves nothing. `is_open`: whether its sheet is up (followed).
 fn date_sheet_list(gv : view::View, g : headless::CalendarGrid, core : headless_core::CalendarCore, words : () -> DateWords, is_open : () -> Bool) -> Unit {
-  let shown = date_sheet_shown(gv, g)
-  let places : Array[view::View] = []
+  let shown = date_sheet_shown(gv, g, core)
+  // (each day's node by its week and weekday: the last made there, the one that stands)
+  let nodes : Array[Option[view::View]] = Array::make(6 * mobile_tokens::date_week_days, None)
   gv.reacts(fn() { (is_open(), core.view_month()) }, fn(now : (Bool, (Int, Int))) -> Unit {
     if now.0 {
       base_opens_on(gv, fn() {
-        let ym = signals::untracked(fn() { shown().0 })
-        let day = signals::untracked(fn() { date_sheet_lead_day(core, ym) })
-        for i, place in places {
-          if signals::untracked(fn() { date_sheet_at(shown, i / mobile_tokens::date_week_days, i % mobile_tokens::date_week_days) }) == day {
-            return Some(place)
+        let (weeks, day) = signals::untracked(fn() { (shown(), date_sheet_lead_day(core, g.month())) })
+        for w, days in weeks {
+          for d in days {
+            if d.1 == day {
+              return nodes[w * mobile_tokens::date_week_days + d.0]
+            }
           }
         }
         None
@@ -588,40 +592,35 @@ fn date_sheet_list(gv : view::View, g : headless::CalendarGrid, core : headless_
   }, at_start=true)
   for w in 0..<6 {
     let _ = g.week(gv, fn(col : view::View) {
-      date_sheet_week_told(col, shown, w)
-      for c in 0..<mobile_tokens::date_week_days {
-        let _ = col.box(fn(cell : view::View) -> Unit {
-          places.push(cell)
-          date_sheet_slot(cell, shown, w, c, fn(slot, date) {
-            let _ = g.day(slot, date, fn(dv : view::View, day : headless::CalendarDay) {
-              let _ = dv
-              .row(view::Live::Is(true))
-              .height(view::Live::By(fn() { Some(hit_of(dv)) }))
-              .lines_up(view::Live::Is(Some(view::Along::Middle)))
-              .padding(view::Live::By(fn() { (mobile_tokens::sp_8, 0.0, edge_line_x(dv, mobile_tokens::sheet_x), 0.0) }))
-              .gap(view::Live::Is(mobile_tokens::date_list_gap))
-              let _ = DayMark(dv, number=fn() { day.date().day.to_string() }, state=fn() { date_sheet_state(day) }, by=dv, axis=DayAxis::Down, key=fn() { day.date().to_epoch_days() })
-              let _ = dv.box(fn(t : view::View) -> Unit {
-                let _ = gives_way(t)
-                // (a day that cannot be picked: its weekday as grey as its number)
-                let _ = Label(t, text=fn() { words().weekday_long[day.date().weekday()] }, style=mobile_tokens::TextStyle::Callout, ink_by=fn() {
-                  ink_of(mobile_tokens::theme(t), if day.disabled() { Ink::Tertiary } else { Ink::Primary })
-                }, shrinks=true)
-              })
-              let _ = Label(dv, text=fn() {
-                let s = date_sheet_state(day)
-                if s.start && !s.end {
-                  words().start_mark
-                } else if s.end && !s.start {
-                  words().end_mark
-                } else {
-                  ""
-                }
-              }, style=mobile_tokens::TextStyle::Footnote, ink=Ink::Secondary)
-            }, in_node=true)
+      date_sheet_week(col, col.memo(fn() { shown()[w] }), fn(node, c, date) {
+        nodes[w * mobile_tokens::date_week_days + c] = Some(node)
+        let _ = g.day(node, date, fn(dv : view::View, day : headless::CalendarDay) {
+          let _ = dv
+          .row(view::Live::Is(true))
+          .height(view::Live::By(fn() { Some(hit_of(dv)) }))
+          .lines_up(view::Live::Is(Some(view::Along::Middle)))
+          .padding(view::Live::By(fn() { (mobile_tokens::sp_8, 0.0, edge_line_x(dv, mobile_tokens::sheet_x), 0.0) }))
+          .gap(view::Live::Is(mobile_tokens::date_list_gap))
+          let _ = DayMark(dv, number=fn() { day.date().day.to_string() }, state=fn() { date_sheet_state(day) }, by=dv, axis=DayAxis::Down, key=fn() { day.date().to_epoch_days() })
+          let _ = dv.box(fn(t : view::View) -> Unit {
+            let _ = gives_way(t)
+            // (a day that cannot be picked: its weekday as grey as its number)
+            let _ = Label(t, text=fn() { words().weekday_long[day.date().weekday()] }, style=mobile_tokens::TextStyle::Callout, ink_by=fn() {
+              ink_of(mobile_tokens::theme(t), if day.disabled() { Ink::Tertiary } else { Ink::Primary })
+            }, shrinks=true)
           })
-        })
-      }
+          let _ = Label(dv, text=fn() {
+            let s = date_sheet_state(day)
+            if s.start && !s.end {
+              words().start_mark
+            } else if s.end && !s.start {
+              words().end_mark
+            } else {
+              ""
+            }
+          }, style=mobile_tokens::TextStyle::Footnote, ink=Ink::Secondary)
+        }, in_node=true)
+      })
     })
   }
 }
