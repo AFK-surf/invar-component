@@ -48,7 +48,7 @@ pub fn AgentChat(page : view::View, field~ : ui::Field, turns~ : () -> Array[Tur
     mobile_ui::NavBar(screen, title=fn() { "Garden" }, scrolled=fn() { scroll.drawn_now() })
     mobile_ui::EasingEdge(screen, top=false, height=0.0, reach=tail, scroll=fn() { Some(scroll) })
     mobile_ui::ScreenLayer(screen, children=fn(over) {
-      mobile_tokens::safe_area_ctx.provide_by(over, fn() { Some((0.0, tail(screen))) })
+      mobile_tokens::provide_foot_cover(over, fn() { tail(screen) })
       mobile_ui::FAB(over, icon=invar_icons::arrow_down(), label=fn() { "To the newest" }, kind=.Floating, hidden=fn() { scroll.follows_now() }, on_press=fn() { place.to_end(glide=true) })
     })
     let writes = mobile_ui::AgentComposer(screen, field~, inline_send=true, on_foot=true, running=fn() { collections::arr_find_first(turns(), fn(t) { t.stage == Coming }) is Some(_) }, on_stop~, on_send=fn() {
