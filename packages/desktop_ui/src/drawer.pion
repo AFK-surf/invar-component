@@ -96,7 +96,8 @@ fn DrawerHost::let_go(self : DrawerHost) -> Unit {
 ///| The drawer of `host`, put in `parent` and drawn at the foot of the whole window (`dialog_layer`): headed `title`
 ///| (and `description` where given), the × said `close_label`, holding what `children` puts in it, `actions` at the
 ///| window's foot, over its scrim toned as `scrim` says (unsaid: as the suite says, `SuitePreset::scrim_tone`; Linear's
-///| cool light grey `ScrimTone::Soft`). The node it leaves in `parent`, taking no room.
+///| cool light grey `ScrimTone::Soft`). `closes`: asked as one puts it away with no answer, `false` keeping it up, drawn
+///| away or not (`DialogHost::show`). The node it leaves in `parent`, taking no room.
 #render_thread
 pub fn Drawer(
   parent : view::View,
@@ -106,10 +107,11 @@ pub fn Drawer(
   actions~ : Array[DialogAction] = [],
   close_label~ : () -> String = fn() { words_here(parent).common.close },
   scrim? : desktop_tokens::ScrimTone,
+  closes~ : () -> Bool = fn() { true },
   children~ : (view::View) -> Unit,
 ) -> view::View {
   dialog_host_layer(parent, host.owner, host.open, host.asked, fn() { host.going.v is Some(_) }, fn() { host.let_go() }, fn() { host.steer.v = None }, fn(s, release, current, _layer) {
-    drawer_up(s, host, release, current, title, description, actions, close_label, children, scrim)
+    drawer_up(s, host, release, current, title, description, actions, close_label, children, scrim, closes)
   })
 }
 
@@ -144,6 +146,7 @@ fn drawer_up(
   close_label : () -> String,
   children : (view::View) -> Unit,
   scrim : Option[desktop_tokens::ScrimTone],
+  closes : () -> Bool,
 ) -> Unit {
   let faded = signals::untracked(ui::reduced_motion)
   let room_size = base_overlay_size(s)
@@ -175,7 +178,6 @@ fn drawer_up(
     Some(ways) => ways
     None => (motion::NodeWay::new(1.0e5), motion::NodeWay::new(1.0e5), motion::NodeWay::new(0.0))
   }
-  let closing = signals::signal(false)
   let held : signals::Ref[Bool] = ui::ref_new(false)
   let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
   let pending_off = fn() {
@@ -212,8 +214,27 @@ fn drawer_up(
     let past = p - signals::untracked(rest_at)
     if past > 0.0 { past } else { 0.0 }
   }
+  // (how fast it was thrown down, where a hand draws it away)
+  let thrown : signals::Ref[Option[Double]] = ui::ref_new(None)
+  let out = fn() -> Double {
+    let speed = thrown.v
+    host.going.v = Some((pos, foot_pos, seen))
+    if faded {
+      desktop_tokens::go_way(seen, s, 0.0, desktop_tokens::m_fade_out)
+    } else {
+      let gone = signals::untracked(gone_at)
+      desktop_tokens::go_way(pos, s, gone, desktop_tokens::m_present_close, reach=1.0, tint=0.0, velocity?=speed, marks_turn=true)
+      // (the pointer's speed theirs only where it had taken them along: at the window's foot they set out from rest)
+      let foot_speed = if foot_pos.value_at(s.cause_at()) > 0.0 { speed } else { None }
+      desktop_tokens::go_way(foot_pos, s, foot_at(gone), desktop_tokens::m_present_close, reach=1.0, tint=0.0, velocity?=foot_speed, marks_turn=true)
+    }
+    pending_off()
+    if faded { seen.end() } else { pos.end() }
+  }
+  let busy = dialog_busy(actions)
+  let life = ModalLife::new(s, current, release, out~, busy~, closes~)
   let to_rest = fn(full : Bool, speed : Option[Double]) {
-    if !current() || signals::untracked(fn() { closing.get() }) {
+    if !life.up() {
       return
     }
     host.full.set(full)
@@ -252,41 +273,18 @@ fn drawer_up(
       }))
     }
   }
-  let close = fn(speed : Option[Double]) {
-    if !current() || signals::untracked(fn() { closing.get() }) {
-      return
-    }
-    closing.set(true)
-    host.going.v = Some((pos, foot_pos, seen))
-    if faded {
-      desktop_tokens::go_way(seen, s, 0.0, desktop_tokens::m_fade_out)
-    } else {
-      let gone = signals::untracked(gone_at)
-      desktop_tokens::go_way(pos, s, gone, desktop_tokens::m_present_close, reach=1.0, tint=0.0, velocity?=speed, marks_turn=true)
-      // (the pointer's speed theirs only where it had taken them along: at the window's foot they set out from rest)
-      let foot_speed = if foot_pos.value_at(s.cause_at()) > 0.0 { speed } else { None }
-      desktop_tokens::go_way(foot_pos, s, foot_at(gone), desktop_tokens::m_present_close, reach=1.0, tint=0.0, velocity?=foot_speed, marks_turn=true)
-    }
-    pending_off()
-    let end = if faded { seen.end() } else { pos.end() }
-    pending.v = Some(s.at_moment(end, fn() {
-      pending.v = None
-      release()
-    }))
-  }
   host.steer.v = Some(fn(to : Option[Bool]) {
     match to {
       Some(full) => to_rest(full, None)
-      None => close(None)
+      None => life.close()
     }
   })
-  // (put away by the hand: not while an answer is at work, back at its rest then)
-  let busy = dialog_busy(actions)
+  // (kept up, it is back at its rest)
   let away = fn(speed : Option[Double]) {
-    if signals::untracked(busy) {
+    thrown.v = speed
+    if !life.dismiss() {
+      thrown.v = None
       to_rest(signals::untracked(fn() { host.full.get() }), speed)
-    } else {
-      close(speed)
     }
   }
   let _ = s.owns(pending_off)
@@ -312,13 +310,6 @@ fn drawer_up(
   }
   start()
   s.reacts(fn() { (room_size().1, rest_at()) }, at_start=false, fn(_now : (Double, Double)) { start() })
-  let answer = fn(run : () -> Unit) {
-    if !current() || signals::untracked(fn() { closing.get() }) {
-      return
-    }
-    close(None)
-    run()
-  }
   // (the pointer on its head: taken from where it is drawn, following 1:1, let go to a rest or away at its speed)
   let from_y : signals::Ref[Double] = ui::ref_new(0.0)
   let from_pos : signals::Ref[Double] = ui::ref_new(0.0)
@@ -329,7 +320,7 @@ fn drawer_up(
     foot_pos.put(foot_at(p) + foot_over.v)
   }
   let pull = fn(d : view::Drag) -> Unit {
-    if signals::untracked(fn() { closing.get() }) {
+    if life.leaving.untracked() {
       return
     }
     match d.kind {
@@ -363,7 +354,7 @@ fn drawer_up(
   }
   let _ = base_overlay_modal(
     s.over(view::Live::Is(true)),
-    fn() { !closing.get() },
+    fn() { life.active() },
     on_dismiss=fn() { away(None) },
     first_takes=dialog_takes_first(s, [fn() { drawer_grabber_said(s, host) }, close_label], actions, under~),
   )
@@ -395,7 +386,7 @@ fn drawer_up(
       .grow(view::Live::Is(1.0))
       .clips(view::Live::Is(true))
       .width(view::Live::By(fn() { Some(wide()) }))
-      .says(view::Live::By(fn() { Some(view::said(view::Role::Dialog, label=title())) }))
+      .says(view::Live::By(fn() { Some(view::said(view::Role::Dialog, label=title(), description=sheet_about(description))) }))
       if faded {
         let _ = panel.group_alpha(view::Live::By(fn() {
           let a = seen.shown(panel)
@@ -446,7 +437,7 @@ fn drawer_up(
             // two come to never steps back and forth between them)
             (0.0, desktop_tokens::on_pixels(foot, foot_pos.value_at(t)) - desktop_tokens::on_pixels(foot, if p < 0.0 { 0.0 } else { p }))
           })
-          let _ = dialog_foot(foot, dialog_inside(foot, wide, desktop_tokens::drawer_pad), actions, answer, keeps_foot=false, above=false)
+          let _ = dialog_foot(foot, dialog_inside(foot, wide, desktop_tokens::drawer_pad), actions, fn(run) { life.answer(run) }, keeps_foot=false, above=false)
         })
       }
     })
@@ -502,21 +493,6 @@ fn drawer_head(
         })
       },
     )
-    let _ = head.box(fn(row : view::View) -> Unit {
-      let _ = row
-      .row(view::Live::Is(true))
-      .fills_across(view::Live::Is(true))
-      .lines_up(view::Live::Is(Some(view::Along::Start)))
-      .gap(view::Live::By(fn() { desktop_tokens::theme(row).gap(desktop_tokens::dialog_close_gap) }))
-      let _ = row.box(fn(words : view::View) -> Unit {
-        let _ = gives_way(words).gap(view::Live::By(fn() { desktop_tokens::theme(words).gap(desktop_tokens::sheet_title_gap) }))
-        let _ = Label(words, text=title, style=desktop_tokens::TextStyle::Headline, weight=desktop_tokens::w_semibold, lines=Lines::One)
-        match description {
-          Some(d) => { let _ = stands_while_said(Label(words, text=d, style=desktop_tokens::TextStyle::Body, ink=Ink::Secondary, lines=Lines::Wrap), d) }
-          None => ()
-        }
-      })
-      let _ = dialog_edge_close(row, close_label, close, busy~)
-    })
+    sheet_head(head, title, description, close_label, close, busy)
   })
 }

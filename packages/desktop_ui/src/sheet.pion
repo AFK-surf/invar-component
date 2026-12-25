@@ -1,11 +1,11 @@
 ///| The desktop's sheet: a panel that slides in from one side of the window (`SheetSide`: the right by default, the left,
 ///| the top or the foot) over a scrim, standing `sheet_inset` off the window's edges, its corners the sheet's
 ///| (`r_sheet`, square under `Lyra`), solid with a hairline and the overlay's shadow, or the suite's liquid glass where
-///| its material says so. From the left or the right it is as tall as the window allows and `sheet_side_w` wide at most
-///| (always `sheet_least_room_w` of the window beside it); from the top or the foot as wide as the window allows and as
-///| tall as what it holds, `sheet_edge_most_share` of the window at most. Its head is its title (one line, cut) with a
-///| description under it where given and the × at its end; what it holds under that, giving way first; its answers at
-///| its end under all of it.
+///| its material says so. From the left or the right it is as tall as the window allows and as wide at most as its `size`
+///| says (`DialogSize::side_w`; always `sheet_least_room_w` of the window beside it); from the top or the foot as wide as
+///| the window allows and as tall as what it holds, `sheet_edge_most_share` of the window at most. Its head is its title
+///| (one line, cut) with a description under it where given and the × at its end; what it holds under that, giving way
+///| first; its answers at its end under all of it.
 ///|
 ///| It slides in on `m_present` by its own size (and the inset) from past its edge as the scrim fades in, and back out
 ///| on the quicker `m_present_close`: moved on the compositor alone, nothing laid out on a frame of its motion; turned
@@ -77,7 +77,9 @@ fn SheetHost::let_go(self : SheetHost) -> Unit {
 
 ///| The sheet of `host`, put in `parent` and drawn over the whole window (`dialog_layer`), in from `side`: headed
 ///| `title` (and `description` where given), the × said `close_label`, holding what `children` puts in it, `actions`
-///| at its end, over its scrim toned as `scrim` says (unsaid: as the suite says, `SuitePreset::scrim_tone`). The node it
+///| at its end, over its scrim toned as `scrim` says (unsaid: as the suite says, `SuitePreset::scrim_tone`).
+///| `size`: how wide it is at most from the window's side (from its top or foot it is as wide as the window). `closes`:
+///| asked as one puts it away with no answer, `false` keeping it up with what was typed (`DialogHost::show`). The node it
 ///| leaves in `parent`, taking no room.
 #render_thread
 pub fn Sheet(
@@ -89,10 +91,12 @@ pub fn Sheet(
   actions~ : Array[DialogAction] = [],
   close_label~ : () -> String = fn() { words_here(parent).common.close },
   scrim? : desktop_tokens::ScrimTone,
+  closes~ : () -> Bool = fn() { true },
+  size~ : desktop_tokens::DialogSize = desktop_tokens::DialogSize::Standard,
   children~ : (view::View) -> Unit,
 ) -> view::View {
   dialog_host_layer(parent, host.owner, host.open, host.asked, fn() { host.going.v is Some(_) }, fn() { host.let_go() }, fn() { host.closing.v = None }, fn(s, release, current, _layer) {
-    sheet_up(s, host, release, current, side, title, description, actions, close_label, children, scrim)
+    sheet_up(s, host, release, current, side, title, description, actions, close_label, children, scrim, closes, size.side_w())
   })
 }
 
@@ -131,6 +135,8 @@ fn sheet_up(
   close_label : () -> String,
   children : (view::View) -> Unit,
   scrim : Option[desktop_tokens::ScrimTone],
+  closes : () -> Bool,
+  most_w : Double,
 ) -> Unit {
   let faded = signals::untracked(ui::reduced_motion)
   let carried = host.going.v
@@ -144,7 +150,7 @@ fn sheet_up(
   // (a unit of it moves the sheet as far as the room is across it: what its way lands by)
   let reach = fn() {
     match side {
-      End | Start => desktop_tokens::sheet_side_w + inset
+      End | Start => most_w + inset
       Top | Bottom => room_size().1 * desktop_tokens::sheet_edge_most_share + inset
     }
   }
@@ -153,38 +159,15 @@ fn sheet_up(
     desktop_tokens::go_way(shown, s, to, spec, reach=signals::untracked(reach), marks_turn=true, reduced_fade_ms=desktop_tokens::fade_out_ms)
   }
   go(1.0)
-  let closing = signals::signal(false)
-  let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
-  let close = fn() {
-    if !current() || signals::untracked(fn() { closing.get() }) {
-      return
-    }
-    closing.set(true)
+  let busy = dialog_busy(actions)
+  let life = ModalLife::new(s, current, release, out=fn() {
     host.going.v = Some(shown)
     go(0.0)
-    pending.v = Some(s.at_moment(shown.end(), fn() {
-      pending.v = None
-      release()
-    }))
-  }
-  host.closing.v = Some(close)
-  let _ = s.owns(fn() {
-    match pending.v {
-      Some(stop) => stop()
-      None => ()
-    }
-  })
-  let answer = fn(run : () -> Unit) {
-    if !current() || signals::untracked(fn() { closing.get() }) {
-      return
-    }
-    close()
-    run()
-  }
-  // (put away by the hand: not while an answer is at work)
-  let busy = dialog_busy(actions)
-  let cancel = fn() { if !signals::untracked(busy) { close() } }
-  let _ = base_overlay_modal(s.over(view::Live::Is(true)), fn() { !closing.get() }, on_dismiss=cancel, first_takes=dialog_takes_first(s, [close_label], actions))
+    shown.end()
+  }, busy~, closes~)
+  host.closing.v = Some(fn() { life.close() })
+  let cancel = fn() { let _ = life.dismiss() }
+  let _ = base_overlay_modal(s.over(view::Live::Is(true)), fn() { life.active() }, on_dismiss=cancel, first_takes=dialog_takes_first(s, [close_label], actions))
   dialog_scrim(s, fn(t) { shown.value_at(t) }, fn(t) { shown.goes_at(t) }, Some(overlay_beside(s, cancel)), scrim?=scrim)
   let _ = s.box(fn(panel : view::View) -> Unit {
     let _ = surface(panel, SurfaceKind::Sheet, lift=SurfaceLift::Overlay, liquid=LiquidLook::sheet(overlay=true))
@@ -193,7 +176,7 @@ fn sheet_up(
     .over(view::Live::Is(true))
     .over_logical(view::Live::Is(sheet_edges(side, inset)))
     .clips(view::Live::Is(true))
-    .says(view::Live::By(fn() { Some(view::said(view::Role::Dialog, label=title())) }))
+    .says(view::Live::By(fn() { Some(view::said(view::Role::Dialog, label=title(), description=sheet_about(description))) }))
     .gap(view::Live::By(fn() { desktop_tokens::theme(panel).gap(desktop_tokens::sheet_block_gap) }))
     .padding(view::Live::By(fn() {
       let p = desktop_tokens::theme(panel).gap(desktop_tokens::sheet_pad)
@@ -204,7 +187,7 @@ fn sheet_up(
       match side {
         End | Start => {
           let most = w - desktop_tokens::sheet_least_room_w - inset
-          if most < desktop_tokens::sheet_side_w { most } else { desktop_tokens::sheet_side_w }
+          if most < most_w { most } else { most_w }
         }
         Top | Bottom => w - 2.0 * inset
       }
@@ -241,12 +224,17 @@ fn sheet_up(
       }
       let _ = body_scrolls(gives_way(body), room=bleed, build=children)
     })
-    let _ = dialog_foot(panel, dialog_inside(panel, wide, desktop_tokens::sheet_pad), actions, answer, keeps_foot=false, above=false)
+    let _ = dialog_foot(panel, dialog_inside(panel, wide, desktop_tokens::sheet_pad), actions, fn(run) { life.answer(run) }, keeps_foot=false, above=false)
   })
 }
 
-///| A sheet's head in `panel`: its title (one line, cut) and its description under it where given, at its start; the ×
-///| at its end.
+///| What a sheet or a drawer is described by to a screen reader: its `description`, where given.
+fn sheet_about(description : Option[() -> String]) -> String {
+  (description.unwrap_or(fn() { "" }))()
+}
+
+///| A sheet's head in `panel` (a drawer's too, under its grabber): its title (one line, cut) and its description under it
+///| where given, at its start; the × at its end.
 fn sheet_head(panel : view::View, title : () -> String, description : Option[() -> String], close_label : () -> String, close : () -> Unit, busy : () -> Bool) -> Unit {
   let _ = panel.box(fn(head : view::View) -> Unit {
     let _ = head

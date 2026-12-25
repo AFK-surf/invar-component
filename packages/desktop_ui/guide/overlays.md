@@ -4,7 +4,7 @@
 |---|---|---|
 | a control's keys, or more than its name (a glyph's comes by itself) | `Tooltip` | the pointer leaves, a press, Escape |
 | more about a name or a link | `HoverCard` | the pointer leaves, a press outside, Escape |
-| a few controls beside a button | `Popover` | a press outside, Escape |
+| a few controls beside a button | `Popover` | a press outside, Escape, Tab out of it |
 | acts on a thing | `MenuButton`, `ContextMenu` | a choice, a press outside, Escape |
 | a short task | `Dialog` | an answer, its ×, Escape; a press outside, until something was typed into it |
 | a yes before something is lost for good | `AlertDialog` | an answer, Escape (it is a "Cancel"); no press outside |
@@ -17,6 +17,7 @@
 
 **What the library does by itself.** The keys go into what opened, stay there, and go back to where they were; Escape closes the innermost first; what is too tall scrolls; it keeps clear of the
 window's edges. So no `focus()`, no `ScrollArea`, no box of your own that floats, no number that says what lies over what.
+Where Escape would throw away what took a while to write, `closes` keeps it up and asks first (`DialogHost::show` says how).
 
 **Undo, or ask?** Never both. What can be taken back is done at once and offers Undo: a thing deleted, a person taken out of the team (`Store::remove`, `Store::let_go`). What cannot (a mail that goes out, what ends for other people) is asked first, and the
 question says what goes and what stays; then it is done and not offered back. What ends everything asks for its name, written out: `ask_end`.

@@ -708,3 +708,6 @@ A change to a public name adds its row here, in the pull request that makes it.
 | Desktop: `Select`, `NativeSelect`, `Combobox`, `DatePicker`, `DateRangePicker` opened as the mouse was let go, a date by a press alone | as a menu does, and a date by ↓ and ↑ too. What may be none is taken away again: `Combobox(clear=true)`, and `on_clear=` of a date, a span or a time |
 | `desktop_ui::picker_trigger_face(b, …)` | the library's own now; a control that opens a card of yours is a `Popover` with a `Button` in it |
 | Desktop: a menu's button, a popover's, a title of a `NavigationMenu` said to a screen reader nothing of what it opens | that it opens a menu or a card, and whether that is up: an app that added it with `says_over` takes it out |
+| `desktop_tokens::{popover_r, hover_card_r}` | `desktop_tokens::float_r`, which both were: a floating card has one corner |
+| Desktop: in a column, a `Popover`, a `HoverCard` or a `Tooltip` round a control narrower than the column stood at the column's middle, and a tip came with the pointer anywhere beside its control | they stand at the control, and the tip comes with the pointer on it |
+| Desktop: Tab past the last control of a `Popover` went round to the window's first, the card still up | it goes on to what comes after the control that opened it, and the card closes: a test that tabs through one ends there |

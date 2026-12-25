@@ -117,6 +117,7 @@ pub struct DialogHost {
   actions : signals::Ref[Array[DialogAction]]
   close_label : signals::Ref[Option[() -> String]]
   size : signals::Ref[desktop_tokens::DialogSize]
+  closes : signals::Ref[() -> Bool]
   closing : signals::Ref[Option[() -> Unit]]
   // (how many times it was asked: asked on its way out, it is made anew)
   asked : signals::Signal[Int]
@@ -136,6 +137,7 @@ pub fn DialogHost::new() -> DialogHost {
     actions: ui::ref_new([]),
     close_label: ui::ref_new(None),
     size: ui::ref_new(desktop_tokens::DialogSize::Standard),
+    closes: ui::ref_new(fn() { true }),
     closing: ui::ref_new(None),
     asked: signals::signal(0),
     going: ui::ref_new(None),
@@ -145,6 +147,11 @@ pub fn DialogHost::new() -> DialogHost {
 ///| Ask `actions` under `title` and `message` (where given), `detail` (label and value rows) in a review card under
 ///| them where given, and what `body` puts under all of that where given; the × at its top end said `close_label`; as
 ///| wide at most as `size` says.
+///|
+///| `closes` is asked as one puts it away with no answer (`Escape`, its ×, a press beside it): `false` keeps it up. Words
+///| typed into it are kept so: hold their `ui::Field`s outside `body`, and where they differ from what they were say `false`
+///| and ask, in an `AlertDialog` whose "Discard" calls `close`. An answer (its `Cancel` too) and `close` ask nothing.
+///|
 ///| Asked while one is up, that one stays as it is; asked while one is on its way out, it takes that one's place,
 ///| turning back from where that one is drawn.
 pub fn DialogHost::show(
@@ -156,6 +163,7 @@ pub fn DialogHost::show(
   close_label? : () -> String,
   body? : (view::View) -> Unit,
   size~ : desktop_tokens::DialogSize = desktop_tokens::DialogSize::Standard,
+  closes~ : () -> Bool = fn() { true },
 ) -> Unit {
   if self.open.untracked() && self.going.v is None {
     return
@@ -167,6 +175,7 @@ pub fn DialogHost::show(
   self.actions.v = actions
   self.close_label.v = close_label
   self.size.v = size
+  self.closes.v = closes
   view::transition(fn() {
     self.open.set(true)
     self.asked.set(self.asked.untracked() + 1)
@@ -205,6 +214,7 @@ fn DialogHost::let_go(self : DialogHost) -> Unit {
   self.going.v = None
   self.body.v = None
   self.actions.v = []
+  self.closes.v = fn() { true }
   self.open.set(false)
 }
 
@@ -245,9 +255,6 @@ fn dialog_up(s : view::View, host : DialogHost, release : () -> Unit, current : 
     current,
     view::Role::Dialog,
     said,
-    true,
-    fn() { () },
-    None,
     fn() { most_w },
     fn(card, answer, cancel, _focus) {
       dialog_card(
@@ -270,7 +277,9 @@ fn dialog_up(s : view::View, host : DialogHost, release : () -> Unit, current : 
         None => ()
       }
     },
+    about=fn() { (host.message.get())() },
     busy=dialog_busy(actions),
+    closes=host.closes.v,
     takes=dialog_takes_first(s, [close_label], actions),
     scrim?=scrim,
   )
@@ -369,19 +378,20 @@ fn dialog_host_held(s : view::View, current : () -> Bool, let_go : () -> Unit) -
   release
 }
 
-///| The floating card coming in in `s` over a scrim, modal from then till it starts out, said as `role` `said`;
+///| The floating card coming in in `s` over a scrim, modal from then till it starts out (`ModalLife`), said as `role`
+///| `said`, described by `about` (followed);
 ///| `card(card, answer, cancel, focus)` builds what it holds in the card's node, `answer(run)` sending it out and
-///| running `run`, `cancel` sending it out and running `cancel_run`; where it puts a node in `focus`, the keyboard's
+///| running `run`, `cancel` dismissing it; where it puts a node in `focus`, the keyboard's
 ///| focus goes there as it opens (else to the first control in it that says what `takes` holds, the first of all unsaid:
-///| `dialog_takes_first`). `Escape` cancels it, and a press on the scrim where
-///| `scrim_cancels` (else the scrim takes the press and does nothing); `escape`, where given, is what `Escape` does
-///| instead (a tray's step back). `most_w` (followed): how wide its card is at most; its width changed at rest (a tray
+///| `dialog_takes_first`). `Escape` dismisses it, and a press on the scrim where `beside` (else the scrim takes the press
+///| and does nothing); `back`, where given, is what `Escape` does first (a tray's step back: whether there was one).
+///| Dismissed, it stays while `busy` (followed: an answer is at work) or where `closes` says no; `left` is run as it goes
+///| with no answer. `most_w` (followed): how wide its card is at most; its width changed at rest (a tray
 ///| opening out into its wide step), it is laid out at the new width at once and drawn going there from the width it
 ///| had, about its middle, on the compositor (`CardMorph::told_wide`). Its height and width go on so while it is still
 ///| coming in (a step pushed on a quick press as it opens): its coming in moves and fades it alone, never sizes it.
 ///| `going` carries the way of one on its way out to the one asked then; `closed` is told once it is out of sight. Its
-///| scrim toned as `scrim` says (unsaid: as the suite says). While `busy` (followed: an answer is at work) none of these
-///| cancels it. Gives what does, whatever it is at.
+///| scrim toned as `scrim` says (unsaid: as the suite says). Gives what closes it, whatever it is at.
 fn dialog_present(
   s : view::View,
   going : signals::Ref[Option[motion::NodeWay]],
@@ -389,13 +399,15 @@ fn dialog_present(
   current : () -> Bool,
   role : view::Role,
   said : () -> String,
-  scrim_cancels : Bool,
-  cancel_run : () -> Unit,
-  escape : Option[() -> Unit],
   most_w : () -> Double,
   card : (view::View, (() -> Unit) -> Unit, () -> Unit, signals::Ref[Option[view::View]]) -> Unit,
+  about~ : () -> String = fn() { "" },
   grows~ : Bool = true,
+  beside~ : Bool = true,
+  back~ : () -> Bool = fn() { false },
   busy~ : () -> Bool = fn() { false },
+  closes~ : () -> Bool = fn() { true },
+  left~ : () -> Unit = fn() { () },
   takes? : (view::Said) -> Bool,
   scrim? : desktop_tokens::ScrimTone,
 ) -> () -> Unit {
@@ -413,8 +425,11 @@ fn dialog_present(
     let reach = if grows { desktop_tokens::dialog_grow_reach } else { desktop_tokens::dialog_rise }
     desktop_tokens::go_way(shown, s, to, spec, reach~, marks_turn=true, reduced_fade_ms=desktop_tokens::fade_out_ms)
   }
-  // (on its way out from the moment it starts: what is under it takes presses and keys from then)
-  let closing = signals::signal(false)
+  let life = ModalLife::new(s, current, closed, out=fn() {
+    going.v = Some(shown)
+    go(0.0)
+    shown.end()
+  }, busy~, closes~, left~)
   // (its card drawn from the frame after the one that makes and lays it out; at once where it carries one drawn.
   // For a fresh open, `shown` starts from `0.0` in lockstep with `drawn.set(true)` right after the layout frame so
   // the scrim and card emerge together from alpha `0` with zero first-frame pop)
@@ -427,7 +442,7 @@ fn dialog_present(
       ui::remove_before_frame(hook.v)
       hook.v = 0
       ui::after_frame(fn() {
-        if !signals::untracked(fn() { closing.get() }) {
+        if !life.leaving.untracked() {
           let t = s.logic_at()
           let spec = if faded { desktop_tokens::m_fade_out } else { desktop_tokens::m_dialog }
           let reach = if grows { desktop_tokens::dialog_grow_reach } else { desktop_tokens::dialog_rise }
@@ -438,42 +453,17 @@ fn dialog_present(
     })
   }
   let _ = s.owns(fn() { if hook.v != 0 { ui::remove_before_frame(hook.v) } })
-  let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
-  let down = fn() {
-    closing.set(true)
-    going.v = Some(shown)
-    go(0.0)
-    pending.v = Some(s.at_moment(shown.end(), fn() {
-      pending.v = None
-      closed()
-    }))
-  }
-  let _ = s.owns(fn() {
-    match pending.v {
-      Some(stop) => stop()
-      None => ()
-    }
-  })
-  let answer = fn(run : () -> Unit) {
-    if !current() || signals::untracked(fn() { closing.get() }) {
-      return
-    }
-    down()
-    run()
-  }
-  let put_away = fn() { answer(cancel_run) }
-  let cancel = fn() { if !signals::untracked(busy) { put_away() } }
+  let cancel = fn() { let _ = life.dismiss() }
   let room_size = base_overlay_size(s)
-  let active = fn() { !closing.get() }
-  let _ = base_overlay_modal(s.over(view::Live::Is(true)), active, on_dismiss=match escape {
-    Some(f) => fn() { if current() && !signals::untracked(busy) { f() } }
-    None => cancel
+  let active = fn() { life.active() }
+  let _ = base_overlay_modal(s.over(view::Live::Is(true)), active, on_dismiss=fn() {
+    if signals::untracked(busy) || !back() { cancel() }
   }, focuses=false)
   dialog_scrim(
     s,
     fn(t) { if signals::untracked(fn() { drawn.get() }) { shown.value_at(t) } else { 0.0 } },
     fn(t) { !signals::untracked(fn() { drawn.get() }) || shown.goes_at(t) },
-    if scrim_cancels { Some(overlay_beside(s, cancel)) } else { None },
+    if beside { Some(overlay_beside(s, cancel)) } else { None },
     scrim?=scrim,
   )
   // (its height changed at rest (what it holds changed): drawn from the height it had to the new, nothing in it
@@ -534,7 +524,7 @@ fn dialog_present(
       // (no taller than the window leaves it: what it holds between its head and its answers gives way first, so its
       // answers are never cut)
       .max_height(view::Live::By(fn() { Some(desktop_tokens::dialog_card_most_h(room_size().1)) }))
-      .says(view::Live::By(fn() { Some(view::said(role, label=said())) }))
+      .says(view::Live::By(fn() { Some(view::said(role, label=said(), description=about())) }))
       .group_alpha(view::Live::By(fn() {
         if !drawn.get() {
           0.0
@@ -570,7 +560,7 @@ fn dialog_present(
         morph.follow()
       })
       card_morph_ctx.provide_is(c, Some(morph))
-      card(c, answer, cancel, focus)
+      card(c, fn(run) { life.answer(run) }, cancel, focus)
     })
   })
   // (the keyboard's focus into it as it opens: where the card says, else its first control `takes` lets have it; back
@@ -579,7 +569,7 @@ fn dialog_present(
     Some(v) => s.focus_opens(v, active~)
     None => s.focus_opens_first(takes?=takes, active~)
   }
-  put_away
+  fn() { life.close() }
 }
 
 ///| The scrim under a modal surface in `s`: the theme's dimming over all of it, as opaque at a moment `t` as
