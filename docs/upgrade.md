@@ -690,3 +690,4 @@ A change to a public name adds its row here, in the pull request that makes it.
 | A phone page on its side, with no status bar over it, began at the window's very top | it begins `platform_top_least` under it (`safe_top`), as in a browser; a tablet's window and a test that says no size of a phone's on its side are as before |
 | Phone: `WindowedList(empty=…)` taller than the room under the head (a small phone's keyboard up, larger words) lay over the head | it begins under the head and scrolls with it |
 | Phone: `TextField(style=.InRow, label=…)` in a narrow well cut its label shorter once something was typed | the label stands as it is; the clear button takes its room of what is typed, which has 92 at least beside a long label (88 on Android) |
+| Desktop: the title of a `Dialog`, an `AlertDialog`, a `ShareDialog` was cut at the end of its line | it goes on under it, on as many lines as it takes |
