@@ -709,3 +709,5 @@ A change to a public name adds its row here, in the pull request that makes it.
 | Desktop: another page, order or search of a `DataTable` left its rows scrolled where they were | from the first row |
 | `desktop_ui::TableWords` written out whole | with `rows` (how many rows there are, in words) and `no_rows` too |
 | Desktop: a right click on a `DataTable`'s row did nothing where it has `actions` | opens them as a menu; a `ContextMenu` of yours round the table still opens in its place |
+| Desktop: a press on a `KanbanBoard`'s card did nothing | `on_open=`: told its key by a press let go where it was, and by Return |
+| Desktop: a `Table`'s cell of a long line made the table as wide as that line, and it was panned | the line is cut, or wrapped (`Lines::Wrap`), in its own column; a table a fifth short of its columns at the most has each a little narrower rather than one out of sight. `desktop_audit::page_faults` names a control that stands past the side of its table |

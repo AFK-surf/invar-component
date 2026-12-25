@@ -179,7 +179,7 @@ your own.
 | **`PickList`** | Any number of things in rows of your own, one picked: mail, orders, an inventory. | A few (`Item`s in a `Section`); compared by columns (`DataTable`). |
 | **`PeopleList`** | Very many people in rows, one chosen. | A few (`Item`). |
 | **`ReorderList`** `RerankList` | A list put in order by hand; the same with its places numbered. | Columns (`KanbanBoard`). |
-| **`KanbanBoard`** | Cards moved from one state to the next. | One list (`ReorderList`); things opened by a press: its cards are only moved. |
+| **`KanbanBoard`** | Cards moved from one state to the next, opened by a press (`on_open`). | One list (`ReorderList`). |
 | **`ProjectCard`** | A project: its picture, its people, how far it is. | Any other card (`Card`). |
 | **`Banner`** | A notice over the whole app. | A notice within a page (`Alert`). |
 | **`Callout`** | A remark in a text. | What went wrong (`Alert`). |
