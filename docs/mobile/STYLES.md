@@ -579,13 +579,13 @@ pub fn MyTasksToday(parent : view::View) -> view::View {
 Reference, as measured: a page of `#000000` in dark under cards of a near-black grey a step over it; a bar across
 the foot with four named places, the chosen one in the brand's blue; the balance and the page's title bold; sheets
 that land without give. Choices: canvas tone `OledBlack`; tab bar `Docked` with names; display weight `Bold`; feel
-`Snappy`; every other the library's own. That is `oled_banking().with_tab_bar(.Docked, labels=true)`, and it is made `dark: true`: the
+`Snappy`; every other the library's own. That is `oled_banking().with_tab_bar(.Docked)`, and it is made `dark: true`: the
 app's root provides it as it is.
 
 ```pion
 ///| The card app's look: a true black page under its cards, the system's tab bar with its tabs' names, bold figures.
 pub fn my_card_look() -> mobile_tokens::MobilePreset {
-  mobile_tokens::MobilePreset::oled_banking().with_tab_bar(.Docked, labels=true)
+  mobile_tokens::MobilePreset::oled_banking().with_tab_bar(.Docked)
 }
 
 ///| The home place: the balance, a goal on a card washed in the accent, the day's ledger, one commit.
@@ -651,12 +651,12 @@ white cards, each card and field with a clean line round it; the amount in the h
 Lc 22 on white, so it cannot be an accent as words: the fill is `Vivid` and the brand's ink is its `on` (Lc 76).
 Choices: brand `#9FE870`, fill `Vivid` with `on` `#163300`; canvas tone `Tinted`; edge `Subtle`; display weight
 `Black`; tab bar `Docked` with names. That is
-`vivid_money(seed, on=…).with_tab_bar(.Docked, labels=true)`.
+`vivid_money(seed, on=…).with_tab_bar(.Docked)`.
 
 ```pion
 ///| The transfer app's look: the brand's lime as its commit's own ground, the brand's deep green on it.
 pub fn my_send_look() -> mobile_tokens::MobilePreset {
-  mobile_tokens::MobilePreset::vivid_money(0x9FE870FFL, on=0x163300FFL).with_tab_bar(.Docked, labels=true)
+  mobile_tokens::MobilePreset::vivid_money(0x9FE870FFL, on=0x163300FFL).with_tab_bar(.Docked)
 }
 
 ///| Sending money: the amount, what arrives on a card, the transfer's terms in a grey group, a note, one commit.
@@ -1059,7 +1059,7 @@ What goes with the pictures, every time a look was asked for. Short, and nothing
 with what it was turned to and why, then what the floor held.
 
 ```text
-Look: mobile_tokens::MobilePreset::vivid_money(0x9FE870FFL, on=0x163300FFL).with_tab_bar(.Docked, labels=true)
+Look: mobile_tokens::MobilePreset::vivid_money(0x9FE870FFL, on=0x163300FFL).with_tab_bar(.Docked)
 Brief: "match our app: the lime button, grey page, white bordered cards, heavy numbers"
 
 Canvas and neutrals   Whisper         pure greys, as measured (no hue in the reference's greys)
