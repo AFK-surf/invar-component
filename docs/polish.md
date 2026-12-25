@@ -21,9 +21,10 @@ PG_AT="#/desktop/question-card" PG_DO="tap =Both;wait 600" PG_FILM=1 $PIONC run 
 
 What it takes is in [the Playground's README](../packages/playground/README.md). What stands under a stage comes into a
 picture of `PG_SIZE=1280x1700`. The steps of `PG_DO` are those of Invar's `ui::Tester::drive`: `tap`, `tapxy X Y` for what bears
-no words, `type`, `key`, `drag`, `resize W H`, `wait`, and what else that function takes. Invar's sources lie in
-`~/.cache/pion/git/checkouts/<the pin of pion.toml>/`. What no page comes to is a scene in `packages/desktop_shots` or
-`mobile_shots`: `DESKTOP_SHOTS_ONLY=<suite> $PIONC run packages/desktop_shots` draws one suite of its `main.pion` into `shots_out/`.
+no words, `type`, `key`, `drag`, `resize W H`, `wait`, and what else that function takes. Invar's sources lie under
+`~/.cache/pion/git/`, in a folder named by the pin of `pion.toml`. What no page comes to is a scene in `packages/desktop_shots`
+or `mobile_shots`: `DESKTOP_SHOTS_ONLY=<suite> $PIONC run packages/desktop_shots` draws one suite of its `main.pion` into
+`shots_out/`.
 
 Draw the before first, or in a worktree of the commit you start from (`git worktree add ../before HEAD`). Same size, same
 data, or it is no comparison. A picture is named by its address alone, so each tree and each size has a `PG_SHOTS` of its own.

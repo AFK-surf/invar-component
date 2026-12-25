@@ -56,8 +56,9 @@ purpose: [`docs/polish.md`](docs/polish.md).
   and always before a pull request that raises the Invar pin is pushed: the kept drawings are Invar's, so a fault in
   them comes in with a pin alone.
 - One component per file, its tests beside it in `<file>_test.pion`, in the same commit as the component.
-- A visible change comes with same-size, same-data before and after pictures from Invar's offscreen renderer
-  (`packages/desktop_shots` or `packages/mobile_shots`), never a browser or simulator screenshot.
+- A visible change comes with same-size, same-data before and after pictures from Invar's offscreen renderer (a page of the
+  site by `packages/playground_window`, a scene by `packages/desktop_shots` or `packages/mobile_shots`), never a browser or
+  simulator screenshot.
 
 ## Before a pin change or release
 
