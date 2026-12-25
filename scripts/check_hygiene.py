@@ -131,6 +131,27 @@ def batch_cat_blobs(specs):
     return blobs
 
 
+def fetch_missing_blobs(revision, paths):
+    """Bring what a clone without blobs lacks of `paths` over `revision` in one go: git would ask for each on its own."""
+    raw = git("log", "--full-history", "-m", "--raw", "--no-renames", "--no-abbrev", "--format=", revision, "--", *paths)
+    names = sorted({line.split()[3] for line in raw.splitlines() if line.startswith(b":")} - {b"0" * 40})
+    known = subprocess.run(
+        ["git", "cat-file", "--batch-check"],
+        input=b"".join(n + b"\n" for n in names),
+        env={**os.environ, "GIT_NO_LAZY_FETCH": "1"},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    ).stdout
+    missing = b"".join(line.split()[0] + b"\n" for line in known.splitlines() if line.endswith(b" missing"))
+    if missing:
+        # (what does not come this way is asked for as it is read, as ever)
+        subprocess.run(
+            ["git", "-c", "fetch.negotiationAlgorithm=noop", "fetch", "origin", "--quiet", "--no-tags",
+             "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none", "--stdin"],
+            input=missing,
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--commits", metavar="BASE")
@@ -195,6 +216,8 @@ def main():
     all_pack_paths = list(dict.fromkeys((*DESKTOP_ICON_PACK_FILES, *DESKTOP_EXTRA_ICON_PACK_FILES, MOBILE_ICON_PACK)))
     revs = [""] + commits
     specs = [f"{where}:{p}" for where in revs for p in all_pack_paths]
+    if commits:
+        fetch_missing_blobs(revision, all_pack_paths)
     blobs = batch_cat_blobs(specs)
 
     for where in revs:
