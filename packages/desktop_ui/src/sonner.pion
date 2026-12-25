@@ -1,9 +1,9 @@
 ///| A stack of toasts in a corner of a desktop's window (`Sonner`): what a
 ///| `SonnerHost` says, each a `toast_card`, the newest in front. Gathered, those behind it peek `sonner_peek` past it each
 ///| towards the window's middle, `sonner_step_scale` smaller and their words faded out, `sonner_visible` showing at
-///| most; the pointer over any of them spreads them out `sonner_gap` apart (`expand` keeps them so) and holds every
-///| toast's time (`headless::toaster`: each goes by itself after its `ms`, by its action, its ×, or drawn away to the
-///| end).
+///| most; the pointer over any of them, or the keys in one, spreads them out `sonner_gap` apart (`expand` keeps them so)
+///| and holds every toast's time (`headless::toaster`: each goes by itself after its `ms`, by its action, its ×, Escape
+///| with the keys in it, or drawn away to the end).
 ///|
 ///| Motion. Each toast's place along its stack is one number on one critically damped spring (`m_sonner`): it comes in
 ///| from past the stack's edge, is moved back as one is said after it, spreads and gathers, closes up after one gone, and
@@ -17,6 +17,7 @@ import "desktop_tokens"
 import "headless"
 import "motion"
 import "signals"
+import "ui"
 import "view"
 
 ///| The corner (or the middle of the edge) a stack stands in.
@@ -156,6 +157,12 @@ fn sonner_key(t : SonnerToast) -> String {
   t.turn.to_string()
 }
 
+///| What the newest toast said is known by, `""` with none.
+fn SonnerHost::newest(self : SonnerHost) -> String {
+  let all = self.toasts.untracked()
+  if all.is_empty() { "" } else { sonner_key(all[all.length() - 1]) }
+}
+
 ///| Where the toast known by `id` (`sonner_key`) stands in `all` counted from the newest (`0`, the front); `-1` where it is
 ///| not there.
 fn sonner_index(all : Array[SonnerToast], id : String) -> Int {
@@ -228,8 +235,9 @@ fn sonner_unit(x : Double) -> Double {
 
 ///| The toasts `host` says, stacked at `position` of the window, wherever this is put: over all else in it, whatever is
 ///| modal too, whose hand, keys and reader still reach them. `sonner_inset` in from the window's sides and its edge,
-///| `toast_w` wide at most; `expand` (followed) keeps them spread whether the pointer is over them or not. Read out as a
-///| region called `label`. One a window.
+///| `toast_w` wide at most; `expand` (followed) keeps them spread whether the pointer is over them or not. While there are
+///| any, `F6` takes the keys to the newest and back; as the one that has them goes they go on to the next, and after the
+///| last back. Read out as a region called `label`. One a window.
 #render_thread
 pub fn Sonner(
   parent : view::View,
@@ -246,7 +254,7 @@ pub fn Sonner(
   })
 }
 
-///| The stack in `layer`, over all else of its window.
+///| The stack in `layer`, over all else of its window (`Sonner`).
 fn sonner_layer(layer : view::View, host : SonnerHost, position : SonnerPosition, expand : () -> Bool, label : () -> String) -> Unit {
   let foot = sonner_on_foot(position)
   // (screen down for a unit towards the window's middle: up from the foot, down from the top)
@@ -255,12 +263,47 @@ fn sonner_layer(layer : view::View, host : SonnerHost, position : SonnerPosition
   let heights : signals::Signal[Array[(String, Double)]] = signals::signal([])
   // (what holds every toast and, while they are spread, the room they stand in: the pointer over any of it spreads them)
   let stack : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  // (the keys. `at`: they are at the toasts, seen, which spreads them. `there`: `F6` brought them; as it turns off they
+  // go back to what had them as it turned on. `held`: the toast that has or had them. `brought`: the toast they are given
+  // to, till they are in it)
+  let at = signals::signal(false)
+  let there = signals::signal(false)
+  let held = signals::ref_new("")
+  let brought = signals::signal("")
   let spread = fn() {
-    expand() || match stack.v {
+    expand() || at.get() || match stack.v {
       Some(s) => s.pointed_in()
       None => false
     }
   }
+  let _ = layer.focus_returns(active=fn() { there.get() }).on_key_first(fn(k : view::Key) -> Bool {
+    if k.code != ui::key_code_f6 || k.mods != 0 || host.newest() == "" {
+      return false
+    }
+    let comes = !layer.has_focus_within()
+    there.set(comes)
+    brought.set(if comes { host.newest() } else { "" })
+    true
+  })
+  layer.reacts(fn() { focus_seen_in(layer) }, at_start=false, fn(seen : Bool) -> Unit {
+    if seen {
+      at.set(true)
+      return
+    }
+    // (gone from there, or on their way to the next as the one that had them went; asked once all that this change does
+    // is done, for what a toast's own action opened has them by then)
+    let _ = layer.after_layout(fn() { ui::after_frame(fn() {
+      if focus_nowhere(layer) && sonner_index(host.toasts.untracked(), held.v) < 0 && host.newest() != "" {
+        brought.set(host.newest())
+        return
+      }
+      at.set(focus_seen_in(layer))
+      if !layer.has_focus_within() {
+        there.set(false)
+        brought.set("")
+      }
+    }) })
+  })
   let wide = fn() -> Double {
     let (w, _) = room()
     let most = w - 2.0 * desktop_tokens::sonner_inset
@@ -361,6 +404,21 @@ fn sonner_layer(layer : view::View, host : SonnerHost, position : SonnerPosition
           }
         }
         heights.set(hs)
+      })
+      let mine = fn() { brought.get() == id }
+      let _ = b.focus_opens_first(active=mine, return_focus=false).focusable(view::Live::By(mine), keys=0, tab=false)
+      b.reacts(fn() { b.focus_within() && !b.focused() }, at_start=false, fn(came : Bool) -> Unit {
+        if came {
+          held.v = id
+          brought.set("")
+        }
+      })
+      let _ = b.on_focused_key_first(fn(k : view::Key) -> Bool {
+        let closes = k.code == ui::key_escape && k.mods == 0
+        if closes {
+          item.close()
+        }
+        closes
       })
       let gap = fn() { desktop_tokens::theme(b).gap(desktop_tokens::sonner_gap) }
       let go_place = fn(to : Double, velocity : Option[Double]) {

@@ -10,7 +10,7 @@
 | a yes before something is lost for good | `AlertDialog` | an answer, Escape (it is a "Cancel"); no press outside |
 | a longer task at the side, or at the foot | `Sheet`, `Drawer` | the same as a `Dialog`; a `Drawer` is pulled down, too |
 | every act and place, by typing | `CommandDialog` | a choice, a press outside, Escape |
-| what was done | `Sonner` | its time, its × |
+| what was done | `Sonner` | its time, its ×, Escape with the keys in it (`F6` takes them there and back) |
 
 **Where it stands.** `Dialog` and `Sonner` once in the app, last in `app_over`, their hosts in the store: any page opens them, and says there what is asked (`ask_kit`,
 `ask_end`, `Store::tell` in the starter). An app that asks for a yes has an `AlertDialog` beside them. A menu, a popover, a tip stand round their button. A `Sheet` stands in the page it belongs to.
