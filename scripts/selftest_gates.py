@@ -952,7 +952,7 @@ def check_ci_tested():
     # `gh` past its time asks nothing more
     try:
         ci_reach.asker(-1.0)("--version")
-    except (subprocess.TimeoutExpired, FileNotFoundError):
+    except subprocess.TimeoutExpired:
         pass
     else:
         raise AssertionError("asked past its time")
