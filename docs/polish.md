@@ -131,8 +131,9 @@ Each was seen; none is only suspected. The first list is worth the most: one men
 
 - **A finger is told in the window's points.** Held at another scale (a phone drawn small on a page), what reads how far a
   finger went takes it for its own points: a swipe row, a slide action, an index bar, a swipe deck, swiped tabs, a mood
-  pad. The charts and the voice message work it out for themselves. The root is Invar's `view::Drag`, which could tell it
-  in the points of the node it is on; what works it out here goes then.
+  pad; on the Desktop a clip timeline (at half size its ruler pressed at 23 s goes to 10.9), a list put in another order, and
+  by reading a board, a switch and a side drawer. The charts, the voice message and `SlideMark` work it out for themselves.
+  The root is Invar's `view::Drag`, which could tell it in the points of the node it is on; what works it out here goes then.
 - **Rows that stay jump, on the Desktop.** `rows_way_each` (`m_rows_way.pion`) gives a way to what comes and goes alone. In
   another order, or with as many others in their place, the rows that stay are at their new places in one frame; in another
   order and another number they pass through one another (a `PromptHistory` sorted otherwise). The phone's goes from place
@@ -175,6 +176,7 @@ Each was seen; none is only suspected. The first list is worth the most: one men
 - The chevrons that turn (`disclosure_group.pion`, `branch_list.pion`, `stacked_menu.pion`) end 5 pt short of the marks of the
   rows beside them. One helper in `a_accessory.pion`, for all three.
 - One ink of code reads `Lc` 57.9 in the dark, under the 60 of words.
+- The button back to the newest (`fab.pion`) goes down behind the composer, and shows again under it for some 60 ms.
 - `MessageBubble` has no failed, no retry, no run of several from one person, and does not say whose words they are to a screen
   reader.
 - In `packages/mobile_pages` a draft of six lines grows over the last message, and the Activity page loads in another shape than
