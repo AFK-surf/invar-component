@@ -5,22 +5,24 @@ Keep the starter's frame, and put your pages into it, each written like the one 
 | In the starter | What it is |
 |---|---|
 | `AppFrame` | two to five tabs, each with pages of its own, kept as they were left |
-| `OutPage` | a tab's first page (`FirstPage`): a title that folds into the bar, a search, one long list |
-| `LoanPage` | one thing, pushed over its list (`PushedPage`): its one main act, its facts, the other acts in a menu |
+| `OutPage` | a tab's first page that is one long list (`ListPage`), with a search |
+| `LoanPage` | one thing, pushed over its list: its one main act, its facts, the other acts in a menu |
 | `SettingsPage`, `MePage` | settings, and whoever the app belongs to |
 | `LoanSheet` | a task that ends: `guide forms` |
 
-- **One more tab**: a `TabItem` and a line in `match at` in `AppFrame`, a `NavController` and a `Scroll` in the store. A tab is a place; what adds something is a + in the bar.
-- **One more page**: `app.go("word")` pushes it, `AppFrame` makes the page of that word.
-- **The first tab** shows what one opens the app for, what is urgent first. No greeting, no tiles that lead to other tabs.
+- **One more tab**: a `TabItem` and a line in `match at` in `AppFrame`, a `NavController` and a `Scroll` in the store. A tab is a place, its name one short word; what adds something is a + in the bar.
+- **One more page**: `app.open("word")` from a tab's first page, `app.go("word")` from any other; `AppFrame` makes the page of that word.
+- **The first tab** shows what one opens the app for: what is urgent first, and its act right there. No greeting, no tiles that lead to other tabs. The code below has one.
 
 ## What stands on a page
 
-- **One scroller.** `ScrollColumn`, or `WindowedList` for many rows; never one in another.
+- **A page is a `NavPage`**: it scrolls, folds its title into its bar, and keeps its first and its last row clear of every bar. Only one long list is a `ListPage`. Never one scroller in
+  another, and never a number for how tall a bar is.
 - **The sides.** Rows, groups, headings and strips keep off the edge by themselves. One thing alone (words, a button, a field, a chart) stands in a `PageInset`, or it touches the edge;
   `side=.WellInset` makes it as wide as the grey groups.
-- **The bars.** What scrolls goes under them; `page_top` and `page_foot` keep the first and the last row clear. Never write how tall a bar is.
-- **Things of one kind** stand on the page itself as rows; settings, facts and fields in a `WellGroup`. Between two parts a `Gap`: no line, no box round a box.
+- **Things of one kind** stand on the page itself, as rows; settings, facts and fields in a `WellGroup`, and its `SectionHeader` is `style=.Inset`. Between two parts a `Gap`: no line, no
+  box round a box.
+- **In a wide window**, a tablet's or a browser's, `AppFrame` shows a page beside the list it was opened from. Write for a phone, and look at yours there once: `resize 1024 768`.
 
 **Back** works by itself, by the edge and by Android's: what lies on top goes first, then the pushed page, then the tab. What else it should close says `v.takes_back(…)`.
 
@@ -38,56 +40,30 @@ Keep the starter's frame, and put your pages into it, each written like the one 
 ```pion
 import "mobile_ui"
 import "nav"
-import "view"
-
-///| A first page, and a page pushed for each walk. `nav` lives in the store.
-pub fn WalksApp(root : view::View, nav : nav::NavController[String], walks : Array[(String, String)], begin : (String) -> Unit) -> Unit {
-  mobile_ui::NavStack(root, nav~, root=fn(page) {
-    mobile_ui::NavPage(page, title=fn() { "Walks" }, mode=.Large, children=fn(column) {
-      for walk in walks {
-        mobile_ui::Row(column, title=fn() { walk.0 }, subtitle=fn() { walk.1 }, trailing=.Push, on_press=fn() { nav.push(walk.0, walk.0) })
-      }
-    })
-  }, page=fn(page, name) {
-    mobile_ui::NavPage(page, title=fn() { name }, mode=.Large, on_back=fn() { let _ = nav.pop() }, foot=fn(foot) {
-      foot.box(fn(b) { mobile_ui::Button(b.fill(), label=fn() { "Begin" }, fill=true, on_press=fn() { begin(name) }) })
-    }, children=fn(column) {
-      mobile_ui::PageInset(column, children=fn(words) { mobile_ui::Body(words, text=fn() { "Along the river, and back over the hill." }) })
-    })
-  })
-}
-```
-
-## A bar over the tabs
-
-What plays, an order under way: `OverTabs` between the `EasingEdge` and the `TabBar`, `over_tabs_clear` first of all on `pages`, and `tall.get()` more in the edge's `reach`. `tall` lives in the store.
-
-```pion
-import "mobile_tokens"
-import "mobile_ui"
 import "signals"
 import "view"
 
-pub fn OverTabs(foot : view::View, tall : signals::Signal[Double], shown~ : () -> Bool, title~ : () -> String, detail~ : () -> String, on_open~ : () -> Unit, end~ : (view::View) -> Unit) -> Unit {
-  foot.reacts(shown, fn(is_shown) { if !is_shown { tall.set(0.0) } })
-  foot.show(shown, fn(layer) {
-    layer.over(true).points(false).justify(.End)
-    mobile_ui::PageInset(layer, side=.Chrome, below=mobile_tokens::sp_8, children=fn(place) {
-      // (as tall as its words make it: the pages are told)
-      place.reacts(fn() { place.laid_size_told() }, fn(size) { if size is Some((_, h)) { tall.set(h) } })
-      mobile_ui::Surface(place, kind=.Floating, lift=.Float, clips=true, children=fn(bar) {
-        mobile_ui::Row(bar.points(true), title~, subtitle=detail, density=.Well, trailing=.Custom(end), on_press=on_open)
-      })
+///| A choir's app: a first page, and the page of each song pushed over it. `nav` lives in the store, and so does whether one comes.
+pub fn ChoirApp(root : view::View, nav : nav::NavController[String], comes : signals::Signal[Bool], songs : Array[(String, String)]) -> Unit {
+  mobile_ui::NavStack(root, nav~, root=fn(page) { TonightPage(page, nav, comes, songs) }, page=fn(page, song) {
+    mobile_ui::NavPage(page, title=fn() { song }, mode=.Large, on_back=fn() { let _ = nav.pop() }, children=fn(column) {
+      mobile_ui::PageInset(column, children=fn(words) { mobile_ui::Body(words, text=fn() { "Watch the breath before the second verse." }) })
     })
-    mobile_ui::Spacer(layer, h=fn() { mobile_ui::shell_page_tail(layer) - mobile_tokens::shell_fade })
   })
 }
 
-///| The last rows of `pages` then come clear of it.
-pub fn over_tabs_clear(screen : view::View, pages : view::View, tall : signals::Signal[Double]) -> Unit {
-  mobile_tokens::safe_area_ctx.provide_by(pages, fn() {
-    if tall.get() == 0.0 { return None }
-    Some((mobile_tokens::safe_top(screen), mobile_tokens::safe_bottom(screen) + tall.get() + mobile_tokens::sp_24))
+///| What one opened the app for comes first, with its one act; then the things that have a page of their own.
+fn TonightPage(page : view::View, nav : nav::NavController[String], comes : signals::Signal[Bool], songs : Array[(String, String)]) -> Unit {
+  mobile_ui::NavPage(page, title=fn() { "Tonight" }, mode=.Large, children=fn(column) {
+    mobile_ui::WellGroup(column, label=fn() { "Rehearsal" }, children=fn(group) {
+      mobile_ui::Row(group, title=fn() { "Rehearsal at 19:30" }, subtitle=fn() { "St. John's, the small hall" }, density=.Well)
+      mobile_ui::ToggleRow(group, title=fn() { "I'm coming" }, on=fn() { comes.get() }, on_change=fn(on) { comes.set(on) })
+    })
+    mobile_ui::Gap(column, step=.X2l)
+    mobile_ui::SectionHeader(column, title=fn() { "What we sing" })
+    for song in songs {
+      mobile_ui::Row(column, title=fn() { song.0 }, subtitle=fn() { song.1 }, trailing=.Push, on_press=fn() { nav.push(song.0, song.0) })
+    }
   })
 }
 ```

@@ -1,244 +1,250 @@
-# Every component of `mobile_ui`, by what it is for
+# Which component for which need
 
-`python3 ui.py look NAME …` prints how each is called, `look --for "words"` searches this page. A component is called
-`mobile_ui::Name(v, …)`: `v` is the box it goes in.
+`look NAME …` prints how each is called, `look --for "words"` searches all of this page. First what nearly every app is made of, then the rest by
+its subject. Is nothing here for it? `guide theme` makes a part of your own. (There is no map and no video player.)
 
-## Content
+| You have | Take |
+|---|---|
+| a row | it opens a page: `NavRow`; a menu: `MenuRow`; it is on or off: `ToggleRow`; it only tells: `ValueRow`; a thing with a face, or a line under its name: `Row` |
+| things that belong together | settings, facts, fields: their rows in a `WellGroup`, a `SectionHeader` over it; things of one kind: `Row`s on the page itself |
+| one of several | two to four short words: `Segmented`; up to seven or so: `MenuRow`; more: `SelectField` with its `SelectSheet`. Any number of them: `Chip`s, `CheckRow`s |
+| on or off | it holds at once: `ToggleRow`; it is done, and ticked off: `LeadingCheckRow` |
+| a number | typed: `TextField` with the number keys; one more or one less: `Stepper`; felt more than read: `Slider` |
+| other views | a place in the app: `TabBar`; one step deeper: a page on the `NavStack`; another face of the same thing: `Segmented` |
+| something to ask | a task: `Sheet`; "are you sure?", where there is no Undo: `ConfirmationDialog`; one word, or what has to be answered: `Alert` |
+| several acts | behind "…", or a touch and hold: `ContextMenu`; behind a word: `PullDownButton`; on a row: `SwipeRow`, and once more on the thing's own page |
+| something to say | it is done: `ToastOverlay`; it stands till it is dealt with: `Banner`; it is about one field or one line: `InlineNotice` |
+| nothing to show | none yet, none found, it did not come: `EmptyState`; on its way: `SkeletonGroup`, in a small place `Spinner` |
+| a figure | alone: `Metric`; two to four side by side: `StatStrip`; within a range: `Gauge`; work under way: `ProgressBar` |
+| a word in a colour | the state of a thing: `Tag`; a count or a dot on something: `Badge`; what one presses: `Chip` |
 
-| Component | For | Not for |
-|---|---|---|
-| **`ActivityItem`** | One line of a feed or history: a glyph or small avatar, what happened, when. | Progress through known steps (`Timeline`). |
-| **`AgendaDay`** with `AgendaRow`, `AgendaDetailHead` | A schedule grouped by day: each row a cover, a status tag, a title, time and place, who. | Picking a date (`DateSheet`). |
-| **`Avatar`** | A person or a thing by its face: `Initials`, `Glyph`, `Image` or `Face` (a small creature drawn by number), S 24 / M 40 / L 64, an optional corner badge. | A photograph (`Thumbnail`); a bare icon (`Glyph`). |
-| **`AvatarStack`** | Who is in something: up to three faces overlapping, `+N`, one summary line; one target opening the full list. | The full list itself (`PeopleList` on a pushed page). |
-| **`BranchList`** | A parent and the items branching off it (a task and its subtasks), tied by one quiet line; can fold. | More than one level deep (push a page); a flat list (`ListRow`). |
-| **`ChangeSummary`** | Confirming edits before they are saved: each field its old value quiet over its new one. | Plain details (`SummarySection`). |
-| **`CoverGrid`** | Covers or photographs n to a row, scrolling with the page. | A strip scrolling across (`MediaStrip`); a grid with a scroll of its own (never). |
-| **`EmptyState`** with `InlineEmpty` | Nothing here yet: a glyph disc, a title, one line, one secondary action, centred on the canvas. `InlineEmpty` inside a well. | Loading (`Skeleton*`); an error to answer (`Alert`); decoration. |
-| **`FeaturePromo`** with `PromoStage` | What's new: a hero stage, a title, two to four points, a commit and a quieter second, on a page or in a sheet. | Step by step instructions (`Walkthrough`). |
-| **`GuideStep`** | One numbered step of a guide, optionally over a stage showing real components. | A state of progress (`Timeline`). |
-| **`LinkPreview`** | A link in a conversation as the page it opens: its `og:image`, title and host in a message's bubble. | An attached file (`AttachmentCard`); a page's own card. |
-| **`SubChat`** | A side conversation live in the one it was opened from: a call, another person asked, a browser. | A phone's run (`RunCard`); the conversation itself. |
-| **`LineItem`** | An order or cart line: thumbnail, title, variant, a quantity stepper, a tabular total, unavailable state. | A ledger (`TransactionRow`). |
-| **`MarkdownEditor`** with `MarkdownEditorLayer`, `MarkdownEditorScreen` | A document written block by block with Markdown shortcuts, mentions, drag to move. In paragraphs and quotes, ordinary line endings join the words. A wrap between Chinese or Japanese characters adds no space. | A short text (`TextArea`); a message (`Composer`). |
-| **`MarkdownToolbar`** | The document editor's floating toolbar over the keyboard. | A screen's actions (`Toolbar`). |
-| **`MarkdownView`** | Read headings, lists, quotes, links and code blocks with a copy button. Bold, italic and strikethrough marks touch the words they enclose. Spaces keep the stars in `2 * 3 * 4` visible. | Editing (`MarkdownEditor`); one plain paragraph (`Body`). |
-| **`MediaStrip`** | Photographs scrolling across, each at its own aspect, the next one cut by the edge. | Paged cards (`SnapCarousel`); a grid (`CoverGrid`). |
-| **`MessageBubble`** with `MessageActions` | A conversation: `Mine` in a grey bubble at the end, `Theirs` as plain paragraphs; `on_long_press` hands the bubble to a menu. | Formatted replies (`MarkdownView`); audio (`VoiceBubble`); a notice (`Banner`). |
-| **`Metric`** | One number with its name and how it changed (`Up` / `Down` / `Even`, or `NoCompare`), said whole to a screen reader. | Several numbers choosing a chart (`MetricSelector`); a row of summary figures (`StatStrip`). |
-| **`MonthBars`** | A count for each month, one chosen, scrolling across; no data is a dashed ring, zero a flat mark. | A continuous series (`TrendLine`). |
-| **`PhotoStack`** | An album's cover: the first photo in front, covers behind telling the count, its author on the corner. | One picture (`Thumbnail`). |
-| **`PromoScreen`** | A small phone screen inside a `PromoStage`, holding real components. The stage grows at large type to keep them in reach. | A real screen. |
-| **`ShareChart`** | Parts of a whole as a donut or a segmented bar with one legend; tap a slice or a legend row to select. | A value over time (`TrendLine`); more than a handful of parts (`ShareRows`). |
-| **`ShareRows`** with `ShareRow` | Where a whole came from: a row each with its bar and per cent, adding up to 100. | A ranking with no whole; a chart to explore (`ShareChart`). |
-| **`StoryStrip`** | Stories across: ringed covers in four states (unread, seen, active, uploading), a leading create entry. | People only (`AvatarStack`). |
-| **`SummarySection`** | A key / value detail list in a grey group, each value copyable, an emphasised total. | Before and after (`ChangeSummary`); settings (the row presets). |
-| **`Thumbnail`** with `Ringed` | A photograph cut to a fixed box (aspect-fill), grey while loading or missing; `rimmed` a hairline round it, `lifted` the float shadow under it (a preview standing on a card). | A person (`Avatar`); a full view (`ImageViewer`). |
-| **`Timeline`** | Progress of something under way down a rail: `Complete` / `Active` / `Upcoming` / `Failed`. | A history of events (`ActivityItem`); instructions (`GuideStep`). |
-| **`TransactionRow`** with `TransactionGroup`, `TxPrivacyToggle` | A ledger row: who, what, a tabular amount (income positive), pending and cancelled states, amounts maskable. | A cart or order line (`LineItem`). |
-| **`TrendLine`** | How one number went over a period: one accent line, an optional compared period, three quiet rules; hold to scrub. | Categories (`MonthBars`, `ShareChart`). Never a filled area, a gradient or a card round it. |
-| **`ValueMark`** | A grey value and the mark after it in a row's end slot. | Rows that already do it (`NavRow(value=)`, `MenuRow`). |
-| **`VoiceBubble`** | A voice message or short recording: play / pause morphing, a waveform to tap or drag, a rate capsule. | Music or video playback. |
-| **`Walkthrough`** | A page of guide steps with one commit on its foot. | A what's-new page (`FeaturePromo`). |
-
-## Layout and organization
+## Pages, and the way between them
 
 | Component | For | Not for |
 |---|---|---|
-| **`DisclosureGroup`** | A few settings that belong with their screen, opened and closed in place. | Hierarchy: going deeper is a push. |
-| **`ListRow`** with `GroupHeader`, `GroupRule` | A flat row on the canvas: title, optional second line, a leading glyph or slot, a trailing slot. 48 / 64 tall. | A row in a grey group (`WellRow`); a settings row with a known end (`NavRow`, `ToggleRow`, `MenuRow`, …). |
-| **`NavRow`** with `PushRow`, `MenuRow`, `LinkRow`, `ValueRow`, `ToggleRow`, `SettingRow`, `CheckRow`, `RadioRow`, `DestructiveRow` | A settings row whose end mark says what a press does: `›` pushes, `⌃⌄` a menu, `↗` leaves, a tick chooses, red destroys. | An end mark that does not match the press (a `›` that opens a sheet). |
-| **`PeopleList`** | Everyone an `AvatarStack` stands for, a row each, on a pushed page. | In a sheet. |
-| **`PullToRefresh`** | A list's refresh by pulling it down past its top. | Content that refreshes by itself; a page that is not a list. |
-| **`ReorderList`** | Rows put in order by their grip or a long press, in a grey group; two may share a title. | Sorting by a rule (a menu). |
-| **`SectionHeader`** with `SectionFooter` | A group's name: `Plain` on the canvas, `Inset` over a well; an optional `+`, link or counter. | A page's title (`NavBar`). |
-| **`Separator`** | The one line between two things: `Rule` on the canvas, `Cut` in a well, `Hair` upright in a chip. | A full-width bar; a line before the first or after the last row. |
-| **`SnapCarousel`** with `ValueCarousel` | Cards across that snap, the neighbour peeking (no edge fade for a peek of 24pt or less), bounded dots under them. | A photo strip (`MediaStrip`); a pager of tabs' pages (`SwipeTabs`). |
-| **`SwipeDeck`** | Cards decided one at a time, thrown left or right; put buttons beside it that call the host. | Browsing without deciding (`SnapCarousel`). |
-| **`SplitView`** | A sidebar and a detail side by side from 700pt wide, one stack below that. | A phone-only screen (`NavStack`). |
-| **`Surface`** | A new component's ground: fill, corners, shadow and rim from one table, its role corners drawn in the look (`Theme::corner`). | Pages (they call your card component); a card to decorate content; a raw colour, a border or a gradient of your own (there is no such argument). |
-| **`WellGroup`** with `WellRow` | A grey inset group of rows, on a page or in a sheet; lays itself `group_x` in. | A card round arbitrary content; a group inside a group (no boxes in boxes). |
-| **`WindowedList`** | A long list (hundreds to thousands): a screenful of nodes whatever its length, rows reused by key. | Inside another vertical scroll; a short list (`ScrollColumn`). |
+| **`NavPage`** | A whole page: its title and buttons in a bar, what scrolls under it, what stands on its foot; Back, where it was pushed. | A page that is one long list (`WindowedList`: the starter's `ListPage`). |
+| **`NavStack`** | Pages pushed over one another, taken back by the edge and by Android's Back; in a wide window in two panes, where asked to. | A task that ends (`Sheet`). |
+| **`TabBar`** `TabPage` | The app's two to five places, and what each shows: the starter's `AppFrame` joins them. | Acts (a bar's buttons); faces of one thing (`Segmented`). |
+| **`WindowedList`** | One long list, of ten rows or ten thousand; a chat, which keeps to its end. | A few rows on a page (a loop); a place within another scroller. |
+| **`NavBar`** | The bar alone, over a page you put together yourself. | Acts on what the page shows (`Toolbar`). |
+| **`ScrollColumn`** | What scrolls, on such a page. | `NavPage`, which has it; a long list (`WindowedList`). |
+| **`WellGroup`** | Rows that belong together on one grey ground: settings, facts, fields. | Things of one kind (`Row`s on the page); a group within a group. |
+| **`SectionHeader`** `SectionFooter` | The name over a group, a + or "See all" at its end; what is to be known under it. | A page's title (`NavPage`). |
+| **`PageInset`** | One thing alone, kept off the page's sides: words, a button, a field. | Rows, groups and strips: they keep off by themselves. |
+| **`Gap`** | The room between two parts of a page. | Rows of one group. |
 
-## Menus and actions
+## Rows
 
 | Component | For | Not for |
 |---|---|---|
-| **`ActionStrip`** | A few labelled quick actions as tiles (two to four at best, any number stands), the first in ink, the rest grey, an optional More. | One commit (`Button`); glyph-only tools (`Toolbar`). |
-| **`Button`** | A capsule action (a rounded key where the look says `MobileButtonShape::Rounded`; on a hard lip it goes down into where the look is `Tactile3D`; its words 700 in a heavier `DisplayWeight`). | Two solid commits on a screen; navigation (a row); a glyph alone (`IconButton`); an outlined button (there is no such emphasis); an accent solid on a card in the accent's ground. |
-| **`ContextMenu`** with `ContextMenuTrigger` | The screen's anchored menu layer: a menu of up to about seven items growing out of the view it is shown from. | A long or searchable list (`SelectSheet`); a question (`ConfirmationDialog`). |
-| **`EditMenu`** | Copy, paste and the like in a capsule over what a finger holds. | A general menu (`ContextMenu`). |
-| **`FAB`** | A screen's one main action as a disc over its foot; can extend with words or open a speed dial. | A shell that already has an action circle; more than one on a screen. |
-| **`IconButton`** with `IconGroup` | A round glyph button: `Regular` 44 in a bar or head, `Compact` 32 in what floats; `IconGroup` joins several in one capsule. Always has a `label`. | An action that needs words (`Button`); the main action (`FAB`). |
-| **`PopUpButton`** with `PullDownButton` | A capsule that chooses one of a few options and shows the choice (`PullDownButton`: a few actions). | Many options (`SelectField`); two or three always in sight (`Segmented`). |
-| **`ShareSheet`** | Sharing something: people, quick tiles, then the rest of the actions. | A list of unrelated actions. |
-| **`SlideAction`** | A weighty commit confirmed by sliding (pay, send, start). | An everyday commit (`Button`); asking before destroying (`ConfirmationDialog`). |
-| **`StackedMenu`** | A menu whose branches open in place as cards over their row. | A flat menu (`ContextMenu`). |
-| **`SwipeRow`** | Actions revealed by swiping a row; one row open at a time. A `SwipeAccent` action is drawn in the accent's fill. | The only way to an action; an action that runs by the swipe alone. |
+| **`Row`** | A thing: its face or glyph, its name, a line under it, a value at its end; pressed, it opens. | A setting (the rows below). |
+| **`NavRow`** | Ends in ›: it opens a page. | What opens a sheet or a menu. |
+| **`MenuRow`** | Ends in ⌃⌄: a menu of a few choices, the chosen one shown. | Two to four short words (`Segmented`); many (`SelectField`). |
+| **`ToggleRow`** | A switch: a setting that is on or off and holds at once. | What has to be saved; one of two names (`Segmented`). |
+| **`ValueRow`** | A name and its value, to read. | What can be changed (`MenuRow`, `NavRow`). |
+| **`SettingRow`** | A row round another control: a `Stepper`. | A switch (`ToggleRow`). |
+| **`CheckRow`** `RadioRow` | Any number of a list, ticked; one of a list that stands open. | What gets done (`LeadingCheckRow`). |
+| **`LeadingCheckRow`** | A task: its ring ticks it off, its words open it. Several picked at once. | A setting (`ToggleRow`). |
+| **`LinkRow`** | Ends in ↗: it leaves the app, for help or a web page. | A page of the app (`NavRow`). |
+| **`DestructiveRow`** | Red, and the last: sign out, delete. | Doing it without a word: ask, or offer Undo. |
+| **`SwipeRow`** | One or two acts behind a swipe, such as Delete, round any row. | The only way to an act. |
 
-## Navigation and search
-
-| Component | For | Not for |
-|---|---|---|
-| **`FilterBar`** | A search field over a row of toggling filter chips with Clear all. | Search alone (`SearchField`); filters alone (`ChipRow`). |
-| **`IndexBar`** | A long alphabetical list's section letters at its trailing edge. | A short list. |
-| **`NavBar`** with `EasingEdge` | The top bar: back at the start, the title (`Inline`, or `Large` folding as the page scrolls), up to two buttons or one group at the end. | Actions on what the screen shows (`Toolbar`); a coloured bar or a rule under it. |
-| **`PageDots`** | Which page of a few is showing; looks only. | A control to press. |
-| **`ScopeBar`** | A search's scopes under its field, coming in as the field takes the keyboard. | A general switch (`Segmented`). |
-| **`SearchField`** | A grey search field: clear while it holds words, Cancel sliding in on focus; `floating` for a capsule over content. | A field for anything but searching (`TextField`). |
-| **`SwipeTabs`** | Tabs inside a screen over pages swiped across one to one. | Top-level places (`TabBar`). |
-| **`TabBar`** with `MobileShell` | Two to five top-level places; use it through `MobileShell`. | Actions; switching views inside one place (`Segmented`, `SwipeTabs`); a bar of your own drawing. |
-| **`Toolbar`** | Actions on what a screen shows: helpers in floating capsules (3 a side, the surplus under More), one main disc, the rest under More. | Navigation. |
-
-## Presentation
+## Acts
 
 | Component | For | Not for |
 |---|---|---|
-| **`Alert`** | One question that must be answered, optionally with a text field; no actions given, one OK; the scrim takes no press. | What can be waved off (`ConfirmationDialog`); routine notices. |
-| **`ConfirmationDialog`** | Confirming what the person just asked for, above all what destroys; ×, the scrim and Back cancel. | Information with nothing to decide (`ToastOverlay`, `Banner`). |
-| **`DockWindow`** | Something that keeps running while the person goes on (a draft, a player, a task): a whole window or only its head docked on the foot. | A one-off task (`Sheet`). |
-| **`ImageViewer`** | A photograph whole over the screen: pinch, double tap, pan, pull down to close, growing out of its thumbnail. | A picture in a list (`Thumbnail`); a strip to browse (`MediaStrip`). |
-| **`MoodSheet`** | The mood pad in a fitted sheet. | The pad in a page (`MoodPad`). |
-| **`MorphTray`** with `TrayPane`, `FloatingCardHead` | A short flow of steps in one floating card that changes shape and can open out to a whole page. | One step (`ConfirmationDialog`, `Sheet`). |
-| **`Popover`** | A little content in a card beside the control that opened it, an arrow pointing at it. | A list of actions (`ContextMenu`); a task (`Sheet`). |
-| **`QuestionCard`** | An agent's questions on a conversation's foot, never modal: numbered answers or one's own. | A blocking question (`Alert`). |
-| **`Sheet`** with `SheetHead`, `SheetGroups` | A self-contained task over the screen: `Medium` / `Large` detents, a grabber, a balanced head (× … title … ✓), an optional fixed foot. | Going deeper (push); a yes / no (`ConfirmationDialog`); a few choices (`ContextMenu`). |
-| **`ToastOverlay`** | Telling what just happened, briefly, at the top; one optional action; gone by itself. | A question; an error the person must fix (`Alert`, `InlineNotice`). |
-| **`Tooltip`** | A few words about a control under a mouse's pointer (desktop and web hosts). | The only way to learn or reach anything: a finger never hovers. |
+| **`Button`** | An act in words; the page's main one goes from side to side. | A glyph alone (`IconButton`); the way to a page (`NavRow`). |
+| **`IconButton`** `IconGroup` | An act known by its glyph: +, …; two or three joined to one. | An act that has to be named (`Button`). |
+| **`ContextMenu`** | The menu, up to seven acts or choices, out of whatever was pressed. It stands once, over the app. | A question (`ConfirmationDialog`); a long list (`SelectSheet`). |
+| **`ContextMenuTrigger`** | Touched and held, what is in it opens that menu: a row, a picture. | The only way to an act. |
+| **`PullDownButton`** `PopUpButton` | A button in words that opens a few acts; one that shows which of a few holds, such as a way to sort. | A setting (`MenuRow`). |
 
-## Selection and input
+## What one types, chooses, picks
 
 | Component | For | Not for |
 |---|---|---|
-| **`AgentComposer`** | An agent's composer: attachments across its top, references, a mode capsule, send that turns into stop. | Person-to-person chat (`Composer`, `RichComposer`). |
-| **`AmountField`** | A large number typed with the system's decimal keyboard, its unit in a capsule opening a menu. | A hero amount over a keypad (`AmountDisplay` + `NumberPad`). |
-| **`AmountPair`** | Two amounts converting into each other with a swap, a rate and Max. | One amount (`AmountField`). |
-| **`AttachedThumbs`** | Photographs attached, over a composer's words, each with a remove badge. | Documents (`AttachmentStrip`). |
-| **`AttachmentCard`** with `AttachmentStrip` | What an agent was given (a document, a folder, a picture) as a small card; a press takes it away. | Photographs in a chat composer (`AttachedThumbs`). |
-| **`Checkbox`** | A multiple choice's circle in a list being edited. | On / off (`Toggle`); confirming a decision (`ConfirmationDialog`). |
-| **`Chip`** with `ChipRow`, `ChipWrap`, `MetaChip` | Filters and facets: a row of capsules scrolling across, chosen ones floating white. | Exclusive views (`Segmented`); actions (`Button`). |
-| **`ChoiceTiles`** | Two to four looks side by side (an appearance), the chosen one ringed. | Plain text options (`RadioRow`, `Segmented`). |
-| **`ColorPicker`** with `ColorWell` | A colour chosen from a grid or sliders in the floating card; `ColorWell` is its trigger. A ring too close to its ground uses the secondary ink while the disc keeps its colour. | A few fixed colours (swatches in `OptionFormCard`). |
-| **`Composer`** | A floating multi-line message input with attachments and send or voice; its `+` can turn into a menu. | An agent (`AgentComposer`); the full messaging kit (`RichComposer`). |
-| **`ComposerAttachFlow`** | What a composer's `+` opens: one card from the `+` into a menu, the camera or the photographs. | Outside a `ComposerCard` / `RichComposer`. |
-| **`ComposerCard`** | The base of the messaging kit: a card whose `+` floats beside it and whose head holds an add-on. | A plain message input (`Composer`). |
-| **`ComposerDrawer`** | One card in the keyboard's place under a composer, a pane at a time. | A general sheet (`Sheet`). |
-| **`ComposerPluginPopover`** | Plugins over a composer, by an `@` or the `+` menu. | A general menu (`ContextMenu`). |
-| **`DateSheet`** | A day or a span picked in a large sheet: quick periods, a month grid, one commit. | A time of day (`TimeSheet`); a start and end with times (`TimeSpanGroup`). |
-| **`DateWheelDrawer`** | Day, hour and minute wheels setting when a message is sent, in the drawer. | Picking a date elsewhere (`DateSheet`, `TimeSheet`). |
-| **`FieldGroup`** | A field's name over it and its help under it; refused, its error in the help's place. | A group of rows (`WellGroup`). |
-| **`InlineCameraCard`** | A camera in the attach flow's card: shutter, flash, flip. | A camera screen of its own. |
-| **`InlinePhotoGrid`** | Photographs to choose from in the attach flow's card, numbered as chosen. | A gallery (`CoverGrid`). |
-| **`InspectorCard`** | A format inspector on the morphing tray: styles, alignment, pushed steps. | General settings (rows). |
-| **`KeyboardAccessory`** | A floating card riding the keyboard: its field over a row of capsules that put their words at the caret. | A toolbar of tools (`Toolbar`). |
-| **`MediaPickerField`** | Pictures or files added, uploading, failed and retried, removed, reordered; opens the host's picker. | Showing photographs (`CoverGrid`, `MediaStrip`). |
-| **`MetricSelector`** | A row of metrics choosing what the one line under it shows. | One metric (`Metric`). |
-| **`MoodPad`** | A continuous two-way value chosen on a pad of dots. | One dimension (`Slider`). |
-| **`NumberPad`** | A keypad of its own for an amount or a code, under an `AmountDisplay`. | Ordinary numbers (the system's decimal keyboard: `AmountField`). |
-| **`OptionFormCard`** | Adding one option to a list in the floating card: a name and a colour. | A longer form (`Sheet`). |
-| **`OTPField`** | A one-time code, a figure a cell; paste spreads; an error rings red and shakes. | A password. |
-| **`PasswordField`** | A password, hidden or shown by its eye, with an optional strength meter. | Any other text. |
-| **`PollDraftCard`** | A poll being written in a composer's head. | Showing a poll's results. |
-| **`RangeBar`** | A chart's period in one line (`1H 1D 1W 1M 1Y`). | Views of content (`Segmented`). |
-| **`RangeSlider`** | A range between two thumbs on one track. | One value (`Slider`). |
-| **`RatingIndicator`** | A rating in stars, shown or set by a tap or a scrub. | A measured value (`Gauge`). |
-| **`ReactionPicker`** | Choosing a reaction from the floating card: search, most used, all. | Text input. |
-| **`RichComposer`** | The whole messaging composer joined up: attach flow, plugins, send later, poll, sketch, the drawer and the keyboard taking turns. | A plain input (`Composer`); an agent (`AgentComposer`). |
-| **`Segmented`** | A small set of views or options of one thing, all in sight, the pill sliding between them (or wrapping onto multiple lines with `wraps=true`). | Filters that combine (`Chip`); top-level places (`TabBar`). |
-| **`SelectField`** with `SelectSheet` | One value from many: a field that opens a sheet of radio rows, searchable. | A few options (`MenuRow`, `PopUpButton`). Never a dropdown. |
-| **`SendLaterPill`** | A message to be sent later, shown in a composer's head. | A date chip elsewhere (`MetaChip`). |
-| **`SketchDrawer`** with `SketchPad` | A sketch drawn in the drawer: brush, palette, pad, clear, send. | A drawing canvas screen. |
-| **`Slider`** | A value along a range, set by feel; tap puts, drag is 1:1. | An exact number (`Stepper`, `AmountField`). |
-| **`Stepper`** | A small number nudged up and down; a held half repeats. | A wide range (`Slider`); typing a value (`TextField`). |
-| **`TextField`** with `TextArea` | Text typed in: `Filled` (a well-grey box, no border) or `InRow` (a row of a grey group). | A border at rest; search (`SearchField`); a code (`OTPField`); a secret (`PasswordField`). |
-| **`TimeSheet`** | A time of day on wheels in a fitted sheet. | A date (`DateSheet`). |
-| **`TimeSpanGroup`** with `TimeSpanSheets` | A start and an end, date and time, in a grey group; the end never before the start. | One date (`DateSheet`). |
-| **`Toggle`** | A switch: something on or off, taking effect at once. | A choice among several (`Segmented`, `RadioRow`); something that needs Save. |
-| **`TokenField`** | Names typed into a field, each becoming a chip. | Choosing from a fixed set (`Chip`). |
+| **`TextField`** | One line: a name, an email address, a price, each with its keyboard. | Search (`SearchField`); a secret (`PasswordField`). |
+| **`TextArea`** | Several lines; it grows as one types. | A message (`Composer`). |
+| **`SearchField`** | The search of a page or a list. | Any other text (`TextField`). |
+| **`Segmented`** | One of two to four short words, all in sight: a view, a span of time. | Filters that add up (`Chip`); the app's places (`TabBar`). |
+| **`Chip`** `ChipRow` | A filter, on or off; a row of them that scrolls across. | A state that is only shown (`Tag`); an act (`Button`). |
+| **`SelectField`** `SelectSheet` | One of many, such as a country: the field that shows it, and the list it opens, which can be searched. In place of a dropdown. | A few (`MenuRow`). |
+| **`DateSheet`** `TimeSheet` | A day, or a first and a last day, from a calendar; a time of day. | From when to when, with the hours (`TimeSpanGroup`). |
+| **`Stepper`** | One more, one less: a quantity, guests. It shows no number; its row says it. | A wide range (`TextField`). |
+| **`Slider`** | A value where the place says more than the figure: loudness, size. | An exact number (`TextField`). |
+| **`Toggle`** | The switch by itself. | A setting (`ToggleRow` has it). |
+| **`PasswordField`** `OTPField` | A password, shown on demand; a code that was sent, to sign in. | Any other text (`TextField`). |
+| **`FieldGroup`** | A field that stands alone, its name over it, help or what is wrong under it. | Fields in a group (`WellGroup`). |
 
-## Status
+## What opens over a page
 
 | Component | For | Not for |
 |---|---|---|
-| **`Badge`** | A dot, a count or a word on a corner or inline. | A state label (`Tag`). |
-| **`Banner`** | A notice in the page: a tone glyph, a title, a line, an optional action and a close. | A full-width coloured strip; what just happened (`ToastOverlay`). |
-| **`Gauge`** | A value within a range, as a ring open at its foot or a bar; said as a meter. | Progress (`ProgressBar`); something to set (`Slider`). |
-| **`InlineNotice`** | One sentence beside what it is about: a field's error, a hint. | A notice for the whole page (`Banner`). |
-| **`ProgressBar`** | How far something has got, along a line. | A value in a range that is not progress (`Gauge`). |
-| **`ProgressRing`** | Progress in a small square place: an upload's corner. | A measured value (`Gauge`). |
-| **`SkeletonCard`** with `SkeletonLine`, `SkeletonCircle`, `SkeletonRect`, `SkeletonGroup` | Placeholders shaped as the content will be while it loads, breathing in opacity. | Unknown-length work with no shape (`Spinner`). Never a shimmer. |
-| **`Spinner`** | Work of unknown length; held still with Reduce Motion. | Known progress (`ProgressBar`, `ProgressRing`); content loading into a known shape (`Skeleton*`). |
-| **`StatusIcon`** with `StatusRing`, `SelectionIndicator` | A work item's state as a ring that fills; `StatusRing` the plain ring for dense lists. | Progress of a task running now (`ProgressRing`). |
-| **`StatusPill`** | A work item's state as a capsule: its icon and its word. | Any other label (`Tag`). |
-| **`Tag`** | A short label on a quiet wash: neutral, accent, positive, warning, danger or a hue; an optional glyph or dot. | Something to press (`Chip`); a count (`Badge`). |
+| **`Sheet`** `SheetHead` `SheetGroups` | A task that ends, over the page from the bottom: something added, changed, picked. Its head has × and "Add"; its groups are a form's. | One step deeper (a page on the `NavStack`); two answers (`ConfirmationDialog`). |
+| **`ConfirmationDialog`** | "Are you sure?", before what cannot be brought back. | What can: do it, and offer Undo (`ToastOverlay`). |
+| **`Alert`** | What has to be answered before one goes on; one word asked for, such as a new name. | News (`ToastOverlay`, `Banner`). |
+| **`ToastOverlay`** | A notification for a moment: it is done, with Undo. It stands once, over all. | A question (`Alert`); what is wrong in a form. |
 
-## Screen layout
+## What shows
 
 | Component | For | Not for |
 |---|---|---|
-| **`Screen`** | The canvas, as big as its holder. |  |
-| **`NavPage`** | A whole page under its bar, joined for you: its one scroll, a large title that goes under the bar with it, the last row clear of what stands on the foot, Back where `on_back` is said. |  |
-| **`NavStack`** | Pushed pages over a `nav::NavController[String]`; edge swipe back on iOS, Back on Android. |  |
-| **`ScrollColumn`** | A screen's single vertical scroll, kept clear of bars by `top` / `foot`. |  |
-| **`ScreenLayer`** | A layer over the whole screen between its bars (each tab's bar, a greeting over an empty chat). |  |
-| **`PageInset`** | Lays what it holds in from the sides. `InsetSide`: `TextColumn` 20, `Chrome` 16, `WellInset` (`group_x`), `SheetSide`, `Flush`. |  |
-| **`Padded`** | Padding by steps of the spacing ladder where no role fits. |  |
-| **`Gap`** with `Spacer` | A gap of one ladder step; a gap that follows something else (a bar's room). |  |
-| **`FootBar`** | What stands on the screen's foot over what scrolls: a round button beside the one commit. |  |
+| **`EmptyState`** | A place with nothing in it: why, and the act that begins it or tries again. | What is on its way (`SkeletonGroup`); a small place (`InlineEmpty`). |
+| **`SkeletonGroup`** `SkeletonLine` `SkeletonCircle` `SkeletonRect` `SkeletonCard` | What is loading, drawn as grey shapes where it will stand. | Something small (`Spinner`); a known share (`ProgressBar`). |
+| **`Spinner`** | Something small that takes a moment. A `Button` has its own. | A whole page (`SkeletonGroup`). |
+| **`ProgressBar`** `ProgressRing` | How much of the work is done; the same in a small place. | A time nobody knows (`Spinner`). |
+| **`Banner`** | A notice in the page, till it is dealt with: offline, unpaid. | What was just done (`ToastOverlay`). |
+| **`InlineNotice`** | One sentence beside what it is about: an error, a hint. | The whole page (`Banner`). |
+| **`Tag`** | The state of a thing in a word, on a quiet colour: "Late". | A count (`Badge`); what is pressed (`Chip`). |
+| **`Badge`** | A count of what is new, or a dot, on something else. | A word by itself (`Tag`). |
+| **`Avatar`** `AvatarStack` | A person: their picture or their letters; who is in something. | Any picture (`Thumbnail`). |
+| **`Thumbnail`** | A picture, cut to its box. | One opened whole (`ImageViewer`). |
 
-## Text and glyphs
-
-| Component | For | Not for |
-|---|---|---|
-| **`Label`** | `Lines`: `One`, `Clip`, `Max(n)`, `Wrap`. |  |
-| **`Title`** | `level` 0 LargeTitle, 1 Title1, 2 Title2, 3 Title3; one line unless said. |  |
-| **`Body`** with `Caption`, `Footnote` | Wrap unless said; `Body(compact=true)` is Callout. |  |
-| **`Glyph`** | `filled` swaps to the filled twin on the same node; `optical=true` inside a disc, square or capsule. |  |
-
-## Parts of the above, and what they are made of
+## More ways round, more parts of a page
 
 | Component | For | Not for |
 |---|---|---|
-| **`Accessory`** | A row's end mark of `kind` (see the table), in `ink` when given. |  |
-| **`AmountDisplay`** | The amount `text` (followed) with `prefix` before it, `placeholder` while it is empty, `refused` (followed) counting the keys that changed nothing. |  |
-| **`BackdropBlur`** | The room behind everything over `parent`. |  |
-| **`BranchLead`** | The line's first piece (see `branch_lead`). |  |
-| **`BranchRail`** | An item's piece of the line (see `branch_rail`). |  |
-| **`CodeBox`** | Monospace code or expression preview box: `text` wrapped up to `max_lines` (`0` = unlimited) in `Footnote` monospace, showing `placeholder` in tertiary ink while empty. |  |
-| **`ColorBlock`** | A block of `color` `w` by `h`, its corners `radius` (a picker's colour shown, a reaction's tile): the person's colour keeping the swatch's hairline of the track grey. |  |
-| **`ColorNone`** | No colour: a disc `d` across of the knob's white with the swatch's hairline, a slash of the danger red across it from its foot's start to its top's end (iOS's "none"). |  |
-| **`ColorSwatch`** | A swatch of `color`: a disc `d` across in the middle, a ring `ring` wide round it `gap` out (the whole `d + 2·(gap + ring)` square), the ring as opaque as `ring_shown` says (`0 … 1`), the disc drawn `disc_scale` of its size about its middle (a scale and an opacity: drawn by the compositor, nothing laid out). |  |
-| **`ColorTrack`** | A track `color_track_h` tall across all of its room, a capsule: on the pill grey, the gradients from each of `stops` to the next side by side (said as they change; how many is fixed as it is built). |  |
-| **`DayMark`** | A day's mark filling its target `by` (whose press it shows): the band through it along `axis`, its disc, its `number` (tabular body figures) in the ink `state` gives it. |  |
-| **`EdgeGlow`** | The glow over all of `parent`, while `shown` (followed) holds. |  |
-| **`FigureLabel`** | A figure of `value` as `format` writes it, in `style` (its `weight` or `weight_by`, `ink` or `ink_by`). |  |
-| **`FrameSegments`** | The segments over `parent`: `count` (followed) of them, `at` the lit one's place (from `0`). |  |
-| **`Grabber`** | A sheet's grabber. |  |
-| **`LeadingCheckRow`** | A row with an independent leading checkbox (`44pt/48dp` target, toggleable when `on_toggle` is given or read-only when `None`) beside a `gives_way` body button (`on_press`, optional `on_hold`, optional `push` chevron `›`, optional `value` and custom `trailing` tag). |  |
-| **`Mark`** | A filled mark (`mark`). |  |
-| **`OutgoingFlightOverlay`** | Top-level overlay rendering active outgoing bubble flights above the conversation and composer without clipping or intercepting pointer events. |  |
-| **`PairingCode`** | A centred device-pairing / security-code verification card: - `label`: top secondary label (e.g. |  |
-| **`Pressable`** | A target (`pressable`) holding what `children` puts in it. |  |
-| **`PriorityIcon`** | A work item's priority, `16pt` square (see the module's note). |  |
-| **`QrCode`** | A QR code atom rendering `matrix` (reactive `(n, cells)` where `cells` is `n × n` row-major booleans, `true` = dark module) inside a `size_pt × size_pt` square with `qr_code_quiet` inset and `radius` corners (moved by the look's `Theme::corner`). |  |
-| **`Rail`** | A rail segment (see `rail`). |  |
-| **`RemoveBadge`** | The × that takes an attachment off what holds it, standing on its picture (a composer's thumbnail, a media picker's tile): one look for every one, a `remove_badge_d` disc of `on_media_fill` holding a white `remove_badge_glyph` ×, laid out as the disc alone (its caller stands it `remove_badge_in` in from the picture's top end corner), its reach a finger's round it. |  |
-| **`Row`** | A row: `title` (in `ink`) over an optional grey `subtitle`, `leading` before them, `trailing` after them, standing as `density` says. |  |
-| **`RunCard`** | The card over `parent`: `source` (followed) the last frame the agent saw, `line` what it says of the run, `on_open` what pressing it does. |  |
-| **`RunScreen`** | The card over `parent`. |  |
-| **`RunStage`** | The run over `parent`. |  |
-| **`RunStageHost`** | The host over `parent`, holding what `children` builds. |  |
-| **`Scrim`** | A scrim (`scrim`) over all of `parent`. |  |
-| **`SectionTransition`** | Crossfade between sections at their natural heights. The top stays anchored while the clip follows the height change. |  |
-| **`SpanLabel`** | One line (or `lines`) of words in pieces of several styles standing on one baseline, as one node (`View::words_runs`): a balance's whole part and its cents, a figure and its unit. |  |
-| **`SplitAmount`** | A figure set in two sizes on one baseline (`SpanLabel`): its whole part (`major`, followed) in `major_style` and `ink`, its fraction or its unit (`minor`, followed: `.45`) in `minor_style` and `minor_ink`, every figure one width unless `tabular` says not: a balance's `£4,820` and `.45`. |  |
-| **`StatStrip`** | Equal-width tabular stat strip for 2–4 `(label, value, ink)` items inside a card or on the canvas. |  |
-| **`StopDisc`** | The stop on `parent`, pressing it `on_press`. |  |
-| **`StoryRing`** | Concentric state ring around a story's front cover (`story_card_w × story_card_h`), holding `children` at the constant `story_ring_inset` so changing `kind` repaints without relayout. |  |
-| **`TabPage`** | The page of tab `at` over the whole of `parent`, called `label` (its tab's), `selected` (followed) the tab chosen. |  |
-| **`TapMark`** | The mark over `parent`'s room. |  |
-| **`TimelineStep`** | A step of a timeline: `title` (followed, wraps) in `state`, `time` (followed, empty for none) under it, standing where `place` says (followed: whether a rail shows over and under it, and its colours); `speech` says it (the state's name left out where `says_state` says the title carries it). |  |
-| **`ViewerPhoto`** | A viewer's photograph of `source` (followed; `""` none: the grey alone), `size()` large (followed), asked for at `most` pixels, named `label` (followed). |  |
-| **`Waterfall`** | Shared-timeline waterfall chart: optional top `summary` `(title, total_value, tone)`, followed by keyed `phases` (`PhaseSpan`). |  |
-| **`WellJoin`** | Centred `20pt` `Caption1` capsule connecting two adjacent well cards (e.g. `"AND"` or `"且"`). |  |
-| **`Wheel`** | A wheel of `count` items (`item` writes each, `spoken` says it where that is longer: "8 o'clock"), named `label`, on `value` (followed, `0 … count - 1`), each row come onto its middle told to `on_change`. |  |
+| **`MobileShell`** | Tabs with their bars and scrollers in one, for short pages; what is pushed covers the tabs. | A tab that is one long list or keeps pages of its own (the starter's `AppFrame`). |
+| **`SwipeTabs`** | Faces of one thing, swiped across. | The app's places (`TabBar`); the same rows, fewer of them (`Segmented`). |
+| **`SplitView`** | A list of places and the one chosen beside it, in a wide window; on a phone one after the other. | An app for phones alone (`NavStack`). |
+| **`Screen`** `ScreenLayer` `FootBar` `EasingEdge` | A screen you put together yourself: its ground, a layer over all of it, what stands on its foot, how what scrolls fades out under a bar. | A page (`NavPage` has them). |
+| **`PullToRefresh`** | Pulled down, a list asks again. | A page that is no list. |
+| **`DisclosureGroup`** | A few settings that fold on their page, as an accordion does. | One step deeper (`NavRow`). |
+| **`SectionTransition`** | A part of a page that turns into another, what follows moving with it. | Other views (`Segmented` over them). |
+| **`SnapCarousel`** `ValueCarousel` `PageDots` | Cards across, one at a time; such cards with sums that can be hidden; dots that say which. | Pictures (`MediaStrip`); what is compared (rows). |
+| **`InlineEmpty`** | "Nothing yet", inside a group or a card. | A whole page (`EmptyState`). |
+| **`SystemChrome`** `BarActions` | A device whose system draws an app's bars itself: the tabs and a page's acts are handed to it; those acts where the app draws them. | An app for phones alone. |
+
+## More lists
+
+| Component | For | Not for |
+|---|---|---|
+| **`ListRow`** `WellRow` | A row with something of your own at its ends, on the page; in a group. | What a `Row` can hold. |
+| **`GroupHeader`** `GroupRule` | A list on the page in parts: a part's name with a +, a line between two. | Groups (`SectionHeader`, `WellGroup`). |
+| **`ReorderList`** | A list one puts in order by hand. | Sorting by a rule (`MenuRow`). |
+| **`IndexBar`** | The letters at the side of a long list of names. | A short list (`SearchField`). |
+| **`PeopleList`** | Very many people in rows. | A few (`Row`). |
+| **`ActivityItem`** | What happened, and when: a history, a feed. | Steps still to come (`Timeline`). |
+| **`Timeline`** `TimelineStep` | How far something is: an order, a repair; one of its steps. | What happened (`ActivityItem`). |
+| **`AgendaDay`** `AgendaRow` `AgendaDetailHead` | A day's plans in a calendar, one of them, the head of its page. | Choosing a day (`DateSheet`). |
+| **`TransactionRow`** `TransactionGroup` `TxPrivacyToggle` | Money in and out, day by day; the button that hides the sums. | Things in a basket (`LineItem`). |
+| **`LineItem`** | A thing in a basket: its picture, how many, what it costs. | Money that moved (`TransactionRow`). |
+| **`BranchList`** | A thing and what hangs on it, one step deep. | Deeper (`NavRow`). |
+| **`SwipeDeck`** | Cards one decides on, thrown to the left or the right; with buttons beside it. | Looking through them (`SnapCarousel`). |
+| **`StatusIcon`** `StatusRing` `StatusPill` `PriorityIcon` | Where a piece of work stands: a glyph, a plain ring, with its word; how much it matters. | Any other state (`Tag`). |
+
+## More acts
+
+| Component | For | Not for |
+|---|---|---|
+| **`FAB`** | A page's one main act, round, over its foot; it can open into a few. | A page that has its + in the bar. |
+| **`Toolbar`** | Acts on what a page shows, at its foot: a picture, a document. | The way to other pages (`TabBar`). |
+| **`ActionStrip`** | Two to four acts as tiles with their words: invite, share, edit. | One main act (`Button`). |
+| **`ShareSheet`** | Your own list of people and places to send something to. | The phone's own (`ui::share`). |
+| **`SlideAction`** | What weighs much and is slid, not pressed: pay, send. | Any other act (`Button`). |
+| **`EditMenu`** | Copy, paste and their like over what a finger holds. | Other acts (`ContextMenu`). |
+| **`StackedMenu`** | A menu whose parts open as cards over their row. | One step (`ContextMenu`). |
+| **`Tooltip`** | What a control does, under a pointer: for a browser and a computer. | What one has to know: a finger never hovers. |
+| **`Pressable`** | Anything of your own that is pressed as one: a card, a picture. | A `Button`, a row. |
+
+## More that is typed, chosen, picked
+
+| Component | For | Not for |
+|---|---|---|
+| **`MediaPickerField`** | Photos and files to upload: how far each has come, tried again, taken away. | Showing photos (`MediaStrip`). |
+| **`TimeSpanGroup`** `TimeSpanSheets` | From when to when, days and hours; the sheets it opens. | A day (`DateSheet`). |
+| **`AmountField`** `AmountPair` | A sum of money or a measure, typed large, with its unit; one turned into another. | A number among other fields (`TextField`). |
+| **`AmountDisplay`** `NumberPad` | A sum shown large, over keys of its own. | The phone's own keys (`AmountField`). |
+| **`RangeSlider`** | A least and a most: a price from, to. | One value (`Slider`). |
+| **`RatingIndicator`** | Stars, given or shown. | A measured value (`Gauge`). |
+| **`ChoiceTiles`** | Two to four looks to choose from, each drawn: light, dark. | Words (`Segmented`, `RadioRow`). |
+| **`Checkbox`** | A tick by itself: "I agree". | On or off (`ToggleRow`); a row (`LeadingCheckRow`); "are you sure?" (`ConfirmationDialog`). |
+| **`TokenField`** | Several words of one's own, each a chip: tags, receivers. | Choosing from a list (`Chip`). |
+| **`ChipWrap`** `MetaChip` | Chips that break onto the next line; a small one for a fact or a suggestion. | A filter (`ChipRow`). |
+| **`FilterBar`** `ScopeBar` | A search with its filters and "Clear all"; where a search looks, while one searches. | A search alone (`SearchField`). |
+| **`ColorPicker`** `ColorWell` | A colour of any kind; the well shows it and opens the picker. | One of a few looks (`ChoiceTiles`). |
+| **`MoodPad`** `MoodSheet` | A place on a plane of two axes: a mood; the same in a sheet. | One axis (`Slider`). |
+| **`KeyboardAccessory`** | A field over the keyboard, with words to put in by a press: a formula. | A message (`Composer`). |
+| **`OptionFormCard`** `InspectorCard` | One more choice for a list, its name and its colour; how a text or a cell looks. | A form (`Sheet`). |
+
+## More that opens
+
+| Component | For | Not for |
+|---|---|---|
+| **`ImageViewer`** | A picture opened whole, and drawn nearer. | One in a page (`Thumbnail`). |
+| **`Popover`** | A few words or controls beside what they are for. | Acts (`ContextMenu`); a task (`Sheet`). |
+| **`MorphTray`** `TrayPane` `FloatingCardHead` | A few steps in one card that changes its shape; a step; its head. | One step (`Sheet`). |
+| **`DockWindow`** | What goes on while one does something else: a draft, a call, a player. | A task that ends (`Sheet`). |
+
+## Pictures, sound, codes
+
+| Component | For | Not for |
+|---|---|---|
+| **`MediaStrip`** `CoverGrid` `PhotoStack` | Pictures across; pictures in columns; an album as a pile. | One (`Thumbnail`). |
+| **`StoryStrip`** | People's stories in rings, across the top. | Who is in something (`AvatarStack`). |
+| **`VoiceBubble`** | A spoken message, played and gone through. | Music. |
+| **`QrCode`** `PairingCode` `CodeBox` | A code to be scanned; one to compare on two devices; a line of code to copy. | A code one types (`OTPField`). |
+
+## Figures and charts
+
+| Component | For | Not for |
+|---|---|---|
+| **`Metric`** `StatStrip` | One figure and how it changed; two to four side by side. | A figure in a row (`ValueRow`). |
+| **`TrendLine`** `RangeBar` | A line chart: how something goes over time, and against the time before; the span it shows, "1W 1M 1Y". | A count for each month (`MonthBars`). |
+| **`MetricSelector`** | Several figures, the chosen one's line under them. | One (`Metric`). |
+| **`MonthBars`** | A bar for each month, one of them chosen. | Something without a break (`TrendLine`). |
+| **`ShareChart`** `ShareRows` `ShareRow` | The parts of a whole as a ring or a bar; as rows; one such row. | A value over time (`TrendLine`). |
+| **`Gauge`** | A value between a least and a most. | Work under way (`ProgressBar`). |
+| **`Waterfall`** | What took how long, one after another. | Steps (`Timeline`). |
+| **`SummarySection`** `ChangeSummary` | A thing's facts to check and copy, with a total; fields before and after a change. | Settings (`WellGroup`). |
+
+## For someone new
+
+| Component | For | Not for |
+|---|---|---|
+| **`Walkthrough`** `GuideStep` | How something is done, in numbered steps: an onboarding. | An empty page (`EmptyState`). |
+| **`FeaturePromo`** `PromoStage` `PromoScreen` | What is new, or a welcome, in a picture and a few points; the picture's stage; a small phone in it. | Steps (`Walkthrough`). |
+
+## Words and documents
+
+| Component | For | Not for |
+|---|---|---|
+| **`Title`** `Body` `Caption` `Footnote` `Label` | Words of your own where no part brings them: a heading, a text, what is said under it, the smallest, one line in any style. | A page's or a group's title. |
+| **`SpanLabel`** `SplitAmount` `FigureLabel` | A line in several styles; a sum with small cents; a figure that rolls on to its next value. | Plain words (`Label`). |
+| **`Glyph`** | A picture of the set (`look --icon`). | One that is pressed (`IconButton`). |
+| **`MarkdownView`** | A text that comes as Markdown, shown: an agent's answer, a note. | Writing one (`MarkdownEditor`). |
+| **`MarkdownEditor`** `MarkdownEditorScreen` `MarkdownEditorLayer` `MarkdownToolbar` | A document one writes; the whole screen of it; its menus; its bar over the keyboard. | A plain text (`TextArea`). |
+
+## A conversation, and an agent in it
+
+| Component | For | Not for |
+|---|---|---|
+| **`MessageBubble`** `MessageActions` | A chat: what one said, in a bubble; the other's plain words; what one does with an answer: copy, again. | An answer in Markdown (`MarkdownView`: `guide chat`). |
+| **`AgentComposer`** | The box one writes in to an agent; its button stops the answer. | People (`Composer`). |
+| **`Composer`** `RichComposer` | The box one writes in to people; the same with photos, a poll, a sketch, a later hour. | A field of a form (`TextArea`). |
+| **`QuestionCard`** | The agent asks back: a few answers, or one's own. | What stops everything (`Alert`). |
+| **`AttachmentCard`** `AttachmentStrip` `AttachedThumbs` | A file given to an agent; several; photos in a message. | Pictures in a page (`MediaStrip`). |
+| **`LinkPreview`** | The page a link leads to, in a message. | A link in a page (`LinkRow`). |
+| **`SubChat`** | Another conversation going on within this one: a call, someone else asked. | A page (`Row`). |
+| **`RunCard`** `RunStage` `RunStageHost` | An agent working on a phone: the card in the conversation, the whole of it opened, what it opens in. | A plain step (`ActivityItem`). |
+| **`ReactionPicker`** | Small faces given to a message. | Stars (`RatingIndicator`). |
+
+## Parts of the above
+
+What the parts above are made of, for one of your own (`guide theme`); an app seldom needs them.
+
+| Component | For |
+|---|---|
+| **`PushRow`** | `NavRow` by its earlier name |
+| **`Surface`** `Padded` `Spacer` | a ground with the look's colour and corners; room round something; room as tall as something else |
+| **`Separator`** `WellJoin` | a line between two things; "and", "or" between two groups |
+| **`Accessory`** `ValueMark` `SelectionIndicator` | what a row ends in: ›, ⌃⌄, ↗; the same after a value; a tick or a ring |
+| **`Wheel`** `DayMark` `Grabber` `Scrim` | a wheel of a time or a number; a day of a calendar; a sheet's handle, and the shade behind it |
+| **`ColorSwatch`** `ColorBlock` `ColorNone` `ColorTrack` | a colour as a disc, a block; no colour; a picker's track |
+| **`BranchLead`** `BranchRail` `Rail` | the lines of a `BranchList` and of a `Timeline` |
+| **`Mark`** `Ringed` `RemoveBadge` | a toast's sign; a face cut out of what is behind it; the × on a picture |
+| **`StoryRing`** `ViewerPhoto` | the ring of a story; the picture in an `ImageViewer` |
+| **`ComposerCard`** `ComposerDrawer` `ComposerAttachFlow` `ComposerPluginPopover` | a `RichComposer`'s card, what takes the keyboard's place, what its + and its @ open |
+| **`InlineCameraCard`** `InlinePhotoGrid` `SketchDrawer` `SketchPad` | its camera, its photos, its sketch |
+| **`PollDraftCard`** `SendLaterPill` `DateWheelDrawer` `OutgoingFlightOverlay` | its poll, its later hour, and where that is set; how a message flies from the box to its place |
+| **`RunScreen`** `BackdropBlur` `EdgeGlow` `FrameSegments` `TapMark` `StopDisc` | what a `RunStage` is made of |

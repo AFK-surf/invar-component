@@ -13,7 +13,7 @@
 Take `form_loan.pion` as it is, and write your own fields.
 
 - **Its fields are made once, in the store** (`LoanForm::new`), so nothing typed is lost when a call comes or the sheet is swept away. With something unsaved it asks; with nothing it goes.
-- **What must be said comes first.** What may be left out stands below, and says so by what it shows: "No date", "€0". No stars.
+- **What must be said comes first.** What may be left out stands below, and says so by what it shows: "No date", "0". No stars.
 - A new one opens with the keyboard up, and Return goes on to the next field.
 - **Nothing is wrong before one has sent it.** Then each field says what to do ("Say who has it.", never "Invalid"), the caret goes to the first, and what was typed stays:
   `LoanForm::save`. The button is never off: a button that is off does not say what is missing.

@@ -8,9 +8,10 @@
 | what happened, by time | `ActivityItem`; money in and out `TransactionRow`; a day's plans `AgendaDay` |
 | pictures one looks for by eye | `CoverGrid`; a few in passing `MediaStrip` |
 | an order one gives by hand | `ReorderList` |
+| messages, read from the newest | `guide chat` |
 
-**The row** says which thing it is (its name, a picture where one helps), one line more, and one value at its end. The rest stands on the thing's own page. A press opens it; what is asked for
-first, what is late, stands first, and the word over a group says why it is one.
+**The row** says which thing it is (its name, a picture where one helps), one line more, and one value at its end; never a string of facts with dots between them. The rest stands on the
+thing's own page. A press opens it; what is asked for first, what is late, stands first, and the word over a group says why it is one.
 
 ## What the starter's list does
 
@@ -22,6 +23,7 @@ Take `OutPage` as it is and write your own row and groups.
 - **Pulled down it asks again** (`Store::ask_for_loans`): what is there stays while it does, and also when it fails; then a toast says so.
 - **A swipe is a short cut** (`out_row`): the thing's own page has the same as a button, for a swipe is not to be seen. Two acts at the most, the red one last.
 - What is taken away is gone at once, and the toast brings it back: `Store::remove`.
+- **In a wide window** the row whose page stands beside the list shows it: `current=` in `LoanRow`, asked of `is_beside`.
 
 ## Many rows
 
@@ -66,4 +68,4 @@ pub fn TickList(v : view::View, items : signals::Signal[Array[Item]], scroll~ : 
 }
 ```
 
-Several at once (delete, move): the same rows after "Select" in the bar, which then says "Done"; the acts stand in the page's foot, off while nothing is picked.
+Several at once (delete, move): the same rows after "Select" in the bar, which then says "Done"; the acts stand in a `Toolbar` at the page's foot, off while nothing is picked.

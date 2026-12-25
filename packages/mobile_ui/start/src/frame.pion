@@ -1,8 +1,7 @@
-///| The frame round every page: the tabs, a stack of pages under each, and the two kinds of page there are.
+///| The frame round every page: the tabs, and a stack of pages under each.
 
 import "mobile_tokens"
 import "mobile_ui"
-import "signals"
 import "view"
 
 ///| The tabs. Each keeps its own pages just as they were left: which one was open, how far it was scrolled.
@@ -20,6 +19,8 @@ pub fn AppFrame(root : view::View, app : Store) -> Unit {
       mobile_ui::TabItem::new("Settings", icon="settings"),
     ]
   }
+  // The keyboard up, the window is only what stands over it: the tab bar leaves that to the page.
+  let typing = fn() -> Bool { root.keyboard_inset() > 0.0 }
   mobile_ui::Screen(root, children=fn(screen) {
     // Android's Back on another tab goes to the first, once that tab's own pages have gone back.
     screen.show(fn() { now() != 0 && mobile_tokens::platform(screen) == .Android }, fn(back) {
@@ -27,21 +28,28 @@ pub fn AppFrame(root : view::View, app : Store) -> Unit {
     }, at_once=true)
     screen.box(fn(pages) {
       pages.over(true)
+      // (told here that the tab bar stands on its foot, every page keeps its last row clear of it by itself)
+      mobile_tokens::safe_area_ctx.provide_by(pages, fn() { Some((mobile_tokens::safe_top(screen), if typing() { 0.0 } else { mobile_ui::shell_page_tail(screen) })) })
       pages.switch_kept(now, fn(v, at) {
         v.fill()
         mobile_ui::TabPage(v, at~, selected=now, label=fn() { tabs()[at].label }, children=fn(panel) {
-          mobile_ui::NavStack(panel, nav=app.stacks[at], root=fn(page) {
+          // (a page is pushed over the first one; where there is room for both, as on a tablet, it stands beside it)
+          mobile_ui::NavStack(panel, nav=app.stacks[at], panes=fn() { mobile_ui::stack_panes_here(panel) }, root=fn(page) {
             match at {
               0 => OutPage(page, app)
               1 => ReturnedPage(page, app)
               _ => SettingsPage(page, app)
             }
-          }, page=fn(page, route) { if route == "me" { MePage(page, app) } else { LoanPage(page, app, route.to_int().unwrap_or(0)) } })
+          }, page=fn(page, route) {
+            if route == "me" { MePage(page, app) } else { LoanPage(page, app, route.to_int().unwrap_or(0)) }
+          }, rest=fn(beside) {
+            beside.center()
+            mobile_ui::Footnote(beside, text=fn() { "What you choose opens here." })
+          })
         })
       }, keeps=true)
     })
-    // The keyboard up, the window is only what stands over it: the tab bar leaves that to the page.
-    screen.show(fn() { screen.keyboard_inset() == 0.0 }, fn(foot) {
+    screen.show(fn() { !typing() }, fn(foot) {
       foot.over(true).points(false)
       // (what scrolls fades out under the bar, which lies over every page)
       mobile_ui::EasingEdge(foot, top=false, height=0.0, fade=mobile_tokens::shell_fade, reach=mobile_ui::shell_page_tail)
@@ -52,49 +60,23 @@ pub fn AppFrame(root : view::View, app : Store) -> Unit {
   })
 }
 
-///| Tab `at`'s first page: its title large, folding into the bar as `body` scrolls, which is the one scroller of the page
-///| and is given its place. `tools`: at the bar's end. `refreshes`: pulled down, it asks for the loans once more.
-pub fn FirstPage(
-  v : view::View,
-  app : Store,
-  at : Int,
-  title~ : () -> String,
-  tools~ : (view::View) -> Unit = fn(_v) { () },
-  refreshes~ : Bool = false,
-  body~ : (view::View, view::Scroll) -> Unit,
-) -> Unit {
+///| Whether the page of `route` stands open beside the first one, which `v` is on: the row that opens it then shows it.
+pub fn is_beside(v : view::View, app : Store, route : String) -> Bool {
+  let pages = app.stacks[app.tab.get()].entries()
+  mobile_ui::stack_paned(v) && pages.length() > 1 && pages[1].route == route
+}
+
+///| Tab `at`'s first page where it is one long list, which `list` makes on the scroll it is given, clear of the bar by `page_top`.
+///| The title folds into the bar as the list scrolls; pulled down, it asks for the loans once more. `tools`: at the bar's end.
+pub fn ListPage(v : view::View, app : Store, at : Int, title~ : () -> String, tools~ : (view::View) -> Unit = fn(_v) { () }, list~ : (view::View, view::Scroll) -> Unit) -> Unit {
   let scroll = app.scrolls[at]
   mobile_ui::screen(v)
-  body(v, scroll)
-  if refreshes {
-    mobile_ui::PullToRefresh(v, scroll~, refreshing=fn() { app.load.get() == Refreshing }, on_refresh=fn() { app.ask_for_loans() }, top=page_top)
-  }
+  list(v, scroll)
+  mobile_ui::PullToRefresh(v, scroll~, refreshing=fn() { app.load.get() == Refreshing }, on_refresh=fn() { app.ask_for_loans() }, top=page_top)
   mobile_ui::NavBar(v, title~, mode=.Large, scrolled=fn() { scroll.drawn_now() }, scroll=fn() { Some(scroll) }, trailing=tools)
 }
 
-///| The room a first page keeps clear over its first row: the bar's.
+///| How far down such a page its first row stands.
 pub fn page_top(v : view::View) -> Double {
   mobile_ui::nav_bar_room(v, mode=.Large)
-}
-
-///| The room a page keeps clear under its last row: the tab bar's, while there is one.
-pub fn page_foot(v : view::View) -> Double {
-  if v.keyboard_inset() > 0.0 { mobile_tokens::shell_fade } else { mobile_ui::shell_page_tail(v) }
-}
-
-///| A pushed page: Back at the bar's start, `title` large under it, folding into the bar as the page scrolls. `large=false`:
-///| in the bar from the start, for a page whose own head says more than its name.
-pub fn PushedPage(v : view::View, app : Store, title~ : () -> String, large~ : Bool = true, tools~ : (view::View) -> Unit = fn(_v) { () }, children~ : (view::View) -> Unit) -> Unit {
-  let scroll = view::Scroll::list()
-  let mode = if large { mobile_ui::TitleMode::Large } else { mobile_ui::TitleMode::Inline }
-  // (where the page starts: the bar says so, as a long title takes a second line)
-  let room = signals::signal(signals::untracked(fn() { mobile_ui::nav_bar_room(v, mode~, leads=true) }))
-  mobile_ui::screen(v)
-  mobile_ui::ScrollColumn(v, scroll~, top=fn(_c) { room.get() }, foot=page_foot, children=fn(page) {
-    if large { mobile_ui::nav_fold_room(page, v, fn() { room.get() }) }
-    children(page)
-  })
-  mobile_ui::NavBar(v, title~, mode~, room~, scrolled=fn() { scroll.drawn_now() }, scroll=fn() { Some(scroll) }, trailing=tools, leading=fn(start) {
-    mobile_ui::IconButton(start, icon="chevron-left", label=fn() { "Back" }, on_press=fn() { app.go_back() })
-  })
 }
