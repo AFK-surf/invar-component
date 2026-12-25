@@ -22,33 +22,8 @@ import "signals"
 import "ui"
 import "view"
 
-///| The options of `options` that a search for `query` finds by their label, value or group (`search_for`), in order; all
-///| of them for none typed.
-pub fn combobox_filter(options : Array[SelectOption], query : String) -> Array[Int] {
-  let finds = search_for(query)
-  let out : Array[Int] = []
-  for i, o in options {
-    if finds("\{o.label} \{o.value} \{o.group}") {
-      out.push(i)
-    }
-  }
-  out
-}
-
-///| What the trigger says of `chosen` among `options`: the label of the one, the first's and how many more of several
-///| (`"Apple +2"`), none of none.
-pub fn combobox_said(options : Array[SelectOption], chosen : Array[String]) -> Option[String] {
-  if chosen.length() == 0 {
-    return None
-  }
-  match select_label_of(options, Some(chosen[0])) {
-    Some(first) => if chosen.length() == 1 { Some(first) } else { Some("\{first} +\{chosen.length() - 1}") }
-    None => None
-  }
-}
-
 ///| `chosen` with `v` turned in or out.
-pub fn combobox_toggle(chosen : Array[String], v : String) -> Array[String] {
+fn combobox_toggle(chosen : Array[String], v : String) -> Array[String] {
   let out : Array[String] = []
   let mut had = false
   for c in chosen {
@@ -99,7 +74,11 @@ fn combobox_search(card : view::View, field : ui::Field, placeholder : () -> Str
 ///| A searchable select called `label` of `options` (followed), `value` the values chosen (followed; one at most unless
 ///| `multiple`), `on_change` handed what is chosen after a choice; `placeholder` shown where none is, `search` the search
 ///| field's, `empty` where nothing matches; `icon` a glyph before the trigger's words; `disabled` (followed). `open`,
-///| where given, says whether its card is open; `query`, where given, holds the words typed.
+///| where given, says whether its card is open; `query`, where given, holds the words typed. An option is found by what it says
+///| and its `keywords`. `filters=false`: found elsewhere (your server) for the words in `query`: every one of `options` shows as it
+///| stands, and `empty` may say that they are looked for. What is chosen is called as it was last seen in `options`, one never seen
+///| there by its value. `lead` puts what stands before an option's words for its value (a person's face), in its row and in the
+///| trigger.
 #render_thread
 pub fn Combobox(
   parent : view::View,
@@ -115,46 +94,37 @@ pub fn Combobox(
   disabled~ : () -> Bool = fn() { false },
   open? : signals::Signal[Bool],
   query? : ui::Field,
+  filters~ : Bool = true,
+  lead? : (view::View, String) -> Unit,
 ) -> view::View {
   let label = field_name_of(parent, label)
   let disabled = pressable_off(parent, disabled)
   let open = open.unwrap_or(signals::signal(false))
   let field = query.unwrap_or(ui::Field::new())
-  let active : signals::Signal[Int] = signals::signal(-1)
-  let sc = view::Scroll::list()
-  let shown_text = fn() { combobox_said(options(), value()).unwrap_or(placeholder()) }
-  let none = fn() { combobox_said(options(), value()) is None }
   parent.box(fn(root : view::View) -> Unit {
     let _ = natural_w(root, least=desktop_tokens::picker_min_w)
     let typed = root.memo(fn() { field.text() })
-    let look = fn() { SelectListLook::classic(desktop_tokens::theme(root)) }
-    let ids = select_ids(root, options)
-    let rows = root.memo(fn() {
-      let os = options()
-      select_rows(os, shown=combobox_filter(os, typed()), ids=ids(), look=look())
-    })
+    // (what stands over the list: the search line and its rule)
+    let head_h = fn() { desktop_tokens::theme(root).row_h(desktop_tokens::combobox_search_h) + desktop_tokens::rule_w + 2.0 * desktop_tokens::dropdown_pad }
+    let window = base_overlay_size(root.tree.root(), held=root)
+    let room = fn() { window().1 - 2.0 * (desktop_tokens::dropdown_edge + desktop_tokens::dropdown_pad) - head_h() }
+    let c = if filters { choices(root, options, shown=fn(os) { choices_found(os, typed()) }, room~) } else { choices(root, options, room~) }
     // (every option's row, none typed away: what its card's width goes by)
-    let all_rows = root.memo(fn() {
-      let os = options()
-      select_rows(os, shown=combobox_filter(os, ""), ids=ids(), look=look())
-    })
-    // (the rows `active` is a place among)
-    let was = signals::ref_new(signals::untracked(rows))
-    // (where the keys start: the first chosen where nothing is typed, else the first option that stays; scrolled to)
+    let all_rows = root.memo(fn() { select_rows(options(), look=(c.look)()) })
+    let called = select_called(root, options, value)
+    let none = fn() { called().length() == 0 }
+    let first = fn() { if none() { placeholder() } else { called()[0].1 } }
+    let more = fn() { if called().length() > 1 { "+\{called().length() - 1}" } else { "" } }
+    // (where the keys start: the first chosen where nothing is typed, else the first option that stays)
     let start = fn() {
-      let os = signals::untracked(options)
-      let rs = signals::untracked(rows)
       let chosen = signals::untracked(value)
-      let at = if signals::untracked(typed) == "" && chosen.length() > 0 { select_row_of(os, rs, chosen[0]) } else { -1 }
-      let at = if at < 0 { select_edge(os, rs) } else { at }
-      was.v = rs
-      active.set(at)
-      sc.put(if at >= 0 { select_scroll_for(rs[at], 0.0, select_view_h(rs, look=signals::untracked(look)), select_rows_h(rs)) } else { 0.0 })
+      if signals::untracked(typed) == "" && chosen.length() > 0 { c.start(value=chosen[0]) } else { c.start() }
     }
-    root.reacts(typed, fn(_q : String) -> Unit { start() }, at_start=false)
-    // (its options changed under it with the same words typed: the keys kept on the option they were on,
-    // else on one it holds)
-    root.reacts(rows, fn(rs : Array[SelectRow]) -> Unit { select_active_follows(signals::untracked(options), rs, was, active) }, at_start=false)
+    // (found elsewhere, those of the last words show till those of these come, and Return chooses none that these do not
+    // find; `came`: the words they came for)
+    let came = signals::ref_new("")
+    root.reacts(c.rows, fn(_rs : Array[SelectRow]) -> Unit { came.v = signals::untracked(typed) }, at_start=false)
+    root.reacts(typed, fn(now : String) -> Unit { if filters || now == "" || came.v == now { start() } else { c.seek(now) } }, at_start=false)
     let close = fn() { open.set(false) }
     // (turned off while its card is open: closed at once, so it takes no press and no key from then)
     root.reacts(disabled, fn(off : Bool) -> Unit { if off && open.untracked() { close() } }, at_start=false)
@@ -178,13 +148,13 @@ pub fn Combobox(
     let trigger = Pressable(
       root,
       label=label,
-      value=shown_text,
+      value=fn() { if more() == "" { first() } else { "\{first()} \{more()}" } },
       on_press=fn() { if open.untracked() { close() } else { show() } },
       feel=PressFeel::None,
       disabled~,
       children=fn(b : view::View) -> Unit {
         let _ = b.fills_across(view::Live::Is(true)).group_alpha(view::Live::By(pressable_off_alpha(b, disabled)))
-        picker_trigger_face(b, text=shown_text, empty=none, icon?=icon, chevron=invar_icons::chevrons_up_down(), open=fn() { open.get() }, disabled~)
+        picker_trigger_face(b, text=first, empty=none, icon?=icon, chevron=invar_icons::chevrons_up_down(), open=fn() { open.get() }, disabled~, more~, value=fn() { if none() { None } else { Some(called()[0].0) } }, lead?=lead)
       },
     )
     pressable_opens(trigger, view::SaidPopup::Dialog, fn() { open.get() })
@@ -200,36 +170,17 @@ pub fn Combobox(
     })
     // (read again as it is chosen: nothing chosen once it is off)
     let pick = fn(i : Int) {
-      let rs = signals::untracked(rows)
-      if !signals::untracked(disabled) && i >= 0 && i < rs.length() {
-        match rs[i].kind {
-          SelectOpt(o) => {
-            let opt = signals::untracked(options)[o]
-            if !opt.disabled {
-              if multiple {
-                active.set(i)
-                on_change(combobox_toggle(signals::untracked(value), opt.value))
-              } else {
-                close()
-                on_change([opt.value])
-              }
-            }
-          }
-          _ => ()
+      if !signals::untracked(disabled) && c.at(i) is Some(o) {
+        if multiple {
+          c.active.set(i)
+          on_change(combobox_toggle(signals::untracked(value), o.value))
+        } else {
+          close()
+          on_change([o.value])
         }
       }
     }
-    let go = fn(to : Int) {
-      let rs = signals::untracked(rows)
-      if to >= 0 && to < rs.length() {
-        active.set(to)
-        let at = signals::untracked(fn() { sc.drawn_now() })
-        let want = select_scroll_for(rs[to], at, select_view_h(rs, look=signals::untracked(look)), select_rows_h(rs))
-        if (want - at).abs() > 0.25 {
-          sc.put(want)
-        }
-      }
-    }
+    let lead_w = signals::signal(0.0)
     let _ = dropdown(
       trigger,
       open=fn() { open.get() },
@@ -239,39 +190,21 @@ pub fn Combobox(
       fit_anchor=true,
       sides=0.0,
       // (as wide as its widest option, those the words typed hide too: it keeps its width as they are typed)
-      holds=fn() { select_list_w(root, all_rows(), look(), 0.0, desktop_tokens::dropdown_max_w) },
+      holds=fn() { select_list_w(root, all_rows(), (c.look)(), lead_w.get(), desktop_tokens::dropdown_max_w) },
       resizes=true,
       takes=fn(s : view::Said) { s.role == view::Role::Combobox },
       on_key=fn(k : view::Key) -> Bool {
-        let os = signals::untracked(options)
-        let rs = signals::untracked(rows)
-        let cur = active.untracked()
-        let page = desktop_tokens::dropdown_rows_shown - 1
-        if k.mods != 0 {
-          false
-        } else if k.code == ui::key_code_down {
-          go(select_step(os, rs, cur, 1))
-          true
-        } else if k.code == ui::key_code_up {
-          go(select_step(os, rs, cur, -1))
-          true
-        } else if k.code == ui::key_code_page_down {
-          go(select_step(os, rs, cur, page))
-          true
-        } else if k.code == ui::key_code_page_up {
-          go(select_step(os, rs, cur, -page))
-          true
-        } else if k.code == ui::key_code_enter {
-          pick(cur)
+        if k.mods == 0 && k.code == ui::key_code_enter {
+          pick(c.active.untracked())
           true
         } else {
-          false
+          c.walks(k)
         }
       },
       body=fn(card : view::View) -> Unit {
         combobox_search(card, field, search)
         let descendant : signals::Signal[Option[view::NodeId]] = signals::signal(None)
-        let list = select_list(card, rows~, active~, chosen=value, choose=pick, sc~, look~, descendant~)
+        let list = c.list(card, chosen=value, choose=pick, lead?=lead, lead_w~, descendant~)
         let _ = list.says(view::Live::By(fn() { Some(view::said(view::Role::Listbox, label=label())) }))
         // The search field owns the keys. It controls the list beside it, not the whole card.
         let _ = card.lends_combobox_scope(view::ComboboxScope::{
@@ -280,14 +213,19 @@ pub fn Combobox(
           controls: fn() { Some(list.id()) },
           active_descendant: fn() { if open.get() && field.focused() { descendant.get() } else { None } },
         })
-        let _ = card.box(fn(e : view::View) -> Unit {
-          let _ = e
-          .row(view::Live::Is(true))
-          .height(row_h(e, desktop_tokens::dropdown_row_h))
-          .padding(view::Live::Is((desktop_tokens::dropdown_pad + desktop_tokens::dropdown_row_pad, 0.0, desktop_tokens::dropdown_pad + desktop_tokens::dropdown_row_pad, 0.0)))
-          .lines_up(view::Live::Is(Some(view::Along::Middle)))
-          .laid_nowhere(view::Live::By(fn() { rows().length() > 0 }))
-          let _ = Label(e, text=empty, ink=Ink::Secondary, lines=Lines::One)
+        // (there from the start, so what it comes to say is told)
+        let _ = card.box(fn(said : view::View) -> Unit {
+          let nothing = fn() { (c.rows)().length() == 0 }
+          let _ = said.says(view::Live::By(fn() { Some(view::said(view::Role::Status, label=if nothing() { empty() } else { "" })) }))
+          let _ = said.box(fn(e : view::View) -> Unit {
+            let _ = e
+            .row(view::Live::Is(true))
+            .height(row_h(e, desktop_tokens::dropdown_row_h))
+            .padding(view::Live::Is((desktop_tokens::dropdown_pad + desktop_tokens::dropdown_row_pad, 0.0, desktop_tokens::dropdown_pad + desktop_tokens::dropdown_row_pad, 0.0)))
+            .lines_up(view::Live::Is(Some(view::Along::Middle)))
+            .laid_nowhere(view::Live::By(fn() { !nothing() }))
+            let _ = Label(e, text=empty, ink=Ink::Secondary, lines=Lines::One)
+          })
         })
       },
     )
