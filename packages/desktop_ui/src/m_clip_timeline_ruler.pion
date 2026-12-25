@@ -1,0 +1,210 @@
+///| The ruler of a clip timeline and its playhead: marks and times along what is in sight, the playhead's tag among them and
+///| its line through every track. Pressed or dragged anywhere, the ruler takes the playhead there, a frame at a time; its
+///| line is taken hold of over the tracks too. It goes as the film plays by its place alone: nothing laid out, its time
+///| drawn again once a second.
+
+import "desktop_tokens"
+import "headless"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| `v` over its holder, `x` in and `y` down, `w` by `h`.
+fn clip_timeline_put(v : view::View, x~ : () -> Double, y~ : Double, w~ : () -> Double, h~ : Double) -> view::View {
+  v
+  .over_logical(view::Live::By(fn() { (Some(y), None, None, Some(x())) }))
+  .width(view::Live::By(fn() { Some(w()) }))
+  .height(view::Live::Is(Some(h)))
+}
+
+///| The ruler, over the top of `content`. The slider a keyboard and a screen reader take the playhead by.
+#render_thread
+fn clip_timeline_ruler_row(content : view::View, b : ClipBoard, wide : () -> Double) -> view::View {
+  let made : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let part = fn() -> Double {
+    let long = b.long()
+    if long > 0.0 { clip_timeline_within((b.at)() / long, 0.0, 1.0) } else { 0.0 }
+  }
+  let go = fn(to : Double) {
+    let t = b.on_frame(to)
+    if t != signals::untracked(b.at) {
+      (b.on_seek)(t)
+    }
+    b.show(t, t)
+  }
+  let s = headless::slider(
+    content,
+    fn() { words_here(content).timeline.playhead },
+    part,
+    min=0.0,
+    max=1.0,
+    step=0.0,
+    fn(to) { go(to * signals::untracked(fn() { b.long() })) },
+    fn(v, _state) {
+      made.v = Some(v)
+      let _ = clip_timeline_put(v, x=fn() { 0.0 }, y=0.0, w=wide, h=desktop_tokens::clip_timeline_ruler_h).cursor(view::Live::Is(Some(view::Cursor::Arrow)))
+      let _ = v.box(fn(marks : view::View) -> Unit {
+        let _ = clip_timeline_put(marks, x=fn() { b.lead() }, y=0.0, w=fn() { b.long() * b.scale.get() }, h=desktop_tokens::clip_timeline_ruler_h).points(view::Live::Is(false))
+        let step = marks.memo(fn() { desktop_tokens::clip_timeline_marks_at(b.scale.get()) })
+        clip_timeline_ruler(marks, marks=step, scale=fn() { b.scale.get() }, seen=fn() { (b.seen)() }, long=fn() { b.long() })
+        // (the times in sight, each known by its own time)
+        let named = marks.memo(fn() -> Array[Int] {
+          let every = step().1
+          let (from, to) = (b.seen)()
+          let scale = b.scale.get()
+          let out : Array[Int] = []
+          guard scale > 0.0 else { return out }
+          let last = ((b.long() + desktop_tokens::clip_timeline_hair) / every).floor().min((to / scale / every).ceil()).to_int()
+          let mut i = (from / scale / every).floor().max(0.0).to_int()
+          while i <= last {
+            out.push((i.to_double() * every).round().to_int())
+            i = i + 1
+          }
+          out
+        })
+        // (one the playhead's tag reaches onto is put away: half a time beside it reads as neither)
+        let under = marks.memo(fn() -> Int {
+          let every = step().1
+          let scale = b.scale.get()
+          let long = b.long()
+          let x = clip_timeline_within((b.at)(), 0.0, long) * scale
+          let half = desktop_tokens::clip_timeline_tag_w(long) / 2.0
+          let t = ((x + half - desktop_tokens::clip_timeline_time_in) / scale / every).floor() * every
+          let ends = t * scale + desktop_tokens::clip_timeline_time_in + half * 2.0 - desktop_tokens::clip_timeline_tag_pad
+          if scale > 0.0 && t >= 0.0 && ends > x - half { t.round().to_int() } else { -1 }
+        })
+        marks.each(fn() { named() }, fn(t : Int) -> Int { t }, at_once=true, fn(slot : view::View, t : signals::Signal[Int]) -> Unit {
+          let s = t.untracked().to_double()
+          let _ = clip_timeline_put(slot, x=fn() { desktop_tokens::on_pixels(slot, s * b.scale.get()) + desktop_tokens::clip_timeline_time_in }, y=desktop_tokens::clip_timeline_time_y, w=fn() { desktop_tokens::clip_timeline_time_w }, h=desktop_tokens::clip_timeline_mark_h).hides(view::Live::Is(true))
+          .alpha(view::Live::By(fn() { if under() == t.untracked() { 0.0 } else { 1.0 } }))
+          let _ = Label(slot, text=fn() { desktop_tokens::clip_timeline_clock(s) }, style=desktop_tokens::TextStyle::Micro10, role=desktop_tokens::TextRole::RulerTick, ink=Ink::Tertiary, tabular=true, lines=Lines::NoCut)
+        })
+      })
+      // (a frame an arrow, a second with Shift, asked before the slider's own share of its length)
+      let _ = v.box(fn(keys : view::View) -> Unit {
+        let _ = keys.over(view::Live::Is(true)).points(view::Live::Is(false)).on_key_first(fn(k : view::Key) -> Bool {
+          if !v.focused() || signals::untracked(b.off) {
+            return false
+          }
+          let at = signals::untracked(b.at)
+          match clip_timeline_key(k, b.fps) {
+            Some(by) => go(at + by)
+            None => return false
+          }
+          true
+        })
+      })
+    },
+    disabled=b.off,
+    value_text=fn(_p) {
+      let long = b.long()
+      (words_here(content).media.time_of)(desktop_tokens::clip_timeline_clock((b.at)().min(long)), desktop_tokens::clip_timeline_clock(long))
+    },
+    drag=fn(d) { clip_timeline_scrub(b, d) },
+  )
+  // (a screen reader's step a second, as an arrow's with Shift)
+  s.on_step(fn(by) { if !signals::untracked(b.off) { go(signals::untracked(b.at) + by.to_double() * desktop_tokens::clip_timeline_key_far) } })
+}
+
+///| How far along the film the key `k` goes (s): a frame an arrow, a second with Shift, a page; `None` another key.
+fn clip_timeline_key(k : view::Key, fps : Double) -> Option[Double] {
+  let way = if k.code == ui::key_code_right || k.code == ui::key_code_up {
+    1.0
+  } else if k.code == ui::key_code_left || k.code == ui::key_code_down {
+    -1.0
+  } else {
+    0.0
+  }
+  if way != 0.0 && k.mods == 0 {
+    Some(way / fps)
+  } else if way != 0.0 && k.mods == ui::mod_shift_key {
+    Some(way * desktop_tokens::clip_timeline_key_far)
+  } else if k.mods == 0 && k.code == ui::key_code_page_up {
+    Some(desktop_tokens::clip_timeline_page)
+  } else if k.mods == 0 && k.code == ui::key_code_page_down {
+    Some(-desktop_tokens::clip_timeline_page)
+  } else {
+    None
+  }
+}
+
+///| The playhead taken by the hand: from where it is held on its tag or its line, else brought under the hand.
+fn clip_timeline_scrub(b : ClipBoard, d : view::Drag) -> Unit {
+  b.takes_drag(d, fn() { ClipHold::Head }, fn(at) {
+    let long = signals::untracked(fn() { b.long() })
+    let past = at - clip_timeline_within(signals::untracked(b.at), 0.0, long)
+    if past.abs() * b.scale.untracked() <= desktop_tokens::clip_timeline_tag_w(long) / 2.0 { past } else { 0.0 }
+  }, fn() {
+    (b.on_scrub)(true)
+    b.carry()
+  })
+}
+
+///| `v` drawn along the film with the playhead.
+fn clip_timeline_at_head(v : view::View, b : ClipBoard) -> Unit {
+  let _ = desktop_tokens::moved_by_way(
+    v,
+    b.head,
+    fn(_w : Double, _h : Double, t : Double) -> (Double, Double) { (desktop_tokens::on_pixels(v, b.head.value_at(t) * b.scale.untracked()), 0.0) },
+    until=fn() {
+      let _ = b.scale.get()
+      None
+    },
+  )
+}
+
+///| The playhead's line taken hold of over the tracks: over the clips, and under the ends of the one chosen, so a cut made
+///| where it stands is there to be dragged.
+#render_thread
+fn clip_timeline_grip(content : view::View, b : ClipBoard) -> Unit {
+  let hit = desktop_tokens::clip_timeline_line_hit
+  let under = desktop_tokens::clip_timeline_ruler_h
+  let _ = content.box(fn(grip : view::View) -> Unit {
+    let _ = clip_timeline_put(grip, x=fn() { b.lead() - hit / 2.0 }, y=under, w=fn() { hit }, h=desktop_tokens::clip_timeline_line_h - under)
+    .cursor(view::Live::By(fn() { Some(if (b.off)() { view::Cursor::Arrow } else { view::Cursor::Grab }) }))
+    .on_drag(whole=true, captures=true, fn(d : view::Drag) -> Unit { clip_timeline_scrub(b, d) })
+    clip_timeline_at_head(grip, b)
+  })
+}
+
+///| The playhead over `content`: its line through the tracks and its time over it, ringed while `by`, the ruler, shows the
+///| keyboard's focus.
+#render_thread
+fn clip_timeline_playhead(content : view::View, b : ClipBoard, by : view::View) -> Unit {
+  let lead = desktop_tokens::clip_timeline_lead
+  let way = b.head
+  let _ = content.box(fn(head : view::View) -> Unit {
+    let w = head.memo(fn() { desktop_tokens::clip_timeline_tag_w(b.long()) })
+    let _ = clip_timeline_put(head, x=fn() { b.lead() - w() / 2.0 }, y=0.0, w~, h=desktop_tokens::clip_timeline_line_h).points(view::Live::Is(false))
+    clip_timeline_at_head(head, b)
+    // (there as it is told: what plays tells it as often as it is drawn)
+    head.reacts(fn() { clip_timeline_within((b.at)(), 0.0, b.long()) }, fn(to : Double) -> Unit {
+      let was = way.target()
+      if to != was {
+        way.put(to)
+        // (gone out of sight on its own, what is seen goes on with it; scrolled away from, it is left to go)
+        if b.hold.untracked() == ClipHold::None {
+          let scale = b.scale.untracked()
+          let at = signals::untracked(fn() { b.scroll.drawn_now() })
+          let sight = fn(x : Double) -> Bool { x * scale + lead >= at && x * scale + lead <= at + b.room.untracked() }
+          if sight(was) && !sight(to) {
+            b.scroll.put(to * scale)
+          }
+        }
+      }
+    })
+    let line_w = desktop_tokens::clip_timeline_line_w
+    let _ = head.box(fn(line : view::View) -> Unit {
+      let _ = clip_timeline_put(line, x=fn() { (w() - line_w) / 2.0 }, y=desktop_tokens::clip_timeline_line_y, w=fn() { line_w }, h=desktop_tokens::clip_timeline_line_h - desktop_tokens::clip_timeline_line_y).points(view::Live::Is(false))
+      clip_timeline_head_ground(line, round=false)
+    })
+    let _ = head.box(fn(tag : view::View) -> Unit {
+      let _ = clip_timeline_put(tag, x=fn() { 0.0 }, y=0.0, w~, h=desktop_tokens::clip_timeline_tag_h).points(view::Live::Is(false)).center()
+      clip_timeline_head_ground(tag, round=true)
+      let _ = focus_ring_on(tag, by~)
+      let said = tag.memo(fn() { desktop_tokens::clip_timeline_clock((b.at)().min(b.long())) })
+      let _ = steady_line(tag, said, fn() { w() - desktop_tokens::clip_timeline_tag_pad }, style=desktop_tokens::TextStyle::Caption, weight=desktop_tokens::w_medium, ink=Ink::OnMedia, centered=true)
+    })
+  })
+}

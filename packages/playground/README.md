@@ -9,7 +9,7 @@ Live: <https://afk-surf.github.io/invar-ui/>
 
 ## Pins
 
-- `AFK-surf/invar` `cee0694f5c07dcc9fe1a11b04f370e70ecb4d29d`, in every `invar.git` line of `pion.toml`.
+- `AFK-surf/invar` `89224651a8bfea68290f4b9fc840ebb40ca779f9`, in every `invar.git` line of `pion.toml`.
 - `invar_icons`, `mobile_tokens`, `mobile_icon_pack`, `mobile_ui`, `mobile_audit` and `desktop_*` are local path
   dependencies within this repository.
 - Pion `PION_SHA` in `pion-env.sh`: the compiler the pinned Invar revision's CI builds with.
@@ -37,6 +37,14 @@ bash packages/playground/tool.sh check | checkw | test [filter] | fmt | fmtcheck
 bash packages/playground/verify.sh [out_dir]   # macOS arm64: every gate below, the site left in <out_dir>/site
 ```
 
+The native window, its pictures and its measurements are `packages/playground_window`, an entry with nothing of its own to show:
+
+```sh
+pionc run packages/playground_window                                        # the window
+PG_SHOTS=<dir> PG_ONLY=icons_light pionc run packages/playground_window      # its pictures (src/shots.pion), or those so named
+PG_BENCH=1 pionc run packages/playground_window                             # what it costs (src/bench.pion)
+```
+
 `verify.sh` runs the format check, native and `wasm32` checks, every test of the playground's own (CI's macOS job runs
 these too, on `main` and on a pull request that changes the playground), `storage_test.cjs`, `test_deploy.cjs`,
 `test_deploy_webgpu.py`, the WebGPU build (`web.sh`), a release by `deploy.py`, then real Chrome on WebGPU against it:
@@ -47,7 +55,8 @@ first paint against the GPU's first frame, at most 1 of 255 apart). Node and Chr
 ## Publishing
 
 `<out_dir>/site` is the whole of the `gh-pages` branch (`.nojekyll` included): content-hashed assets with their
-`.gz` / `.gzb` / `.br` twins and the boot `index.html`. Its storage keys (`invar-ui-playground-*`,
+`.gz` / `.gzb` / `.br` twins and the boot `index.html`, with the page of the icons (`npm run site` in `npm/icons`) in
+`icons/`, served at <https://afk-surf.github.io/invar-ui/icons/>. Its storage keys (`invar-ui-playground-*`,
 `invar-ui-pg-*`) are this site's own, apart from other playgrounds served from the same origin.
 If neither settings key exists, the playground copies settings from the previous site once, leaving its keys untouched.
 

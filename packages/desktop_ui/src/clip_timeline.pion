@@ -1,0 +1,344 @@
+///| A clip timeline (`ClipTimeline`): the clips of a film one after another, cut, put in order and gone through by hand.
+
+import "desktop_tokens"
+import "headless"
+import "motion"
+import "signals"
+import "ui"
+import "view"
+
+///| The clips `clips` of a film along a ruler, `at` seconds in, their pictures over their sound. The clips are the app's: the
+///| timeline tells what a hand or a key asks for and shows what the app has made of it; what it does not take goes back.
+///|
+///| The ruler, and the playhead's line through the tracks, take the playhead along (`on_seek`, as it goes; `on_scrub`: held
+///| by a hand, let go of). A clip pressed is `on_choose`n; the one `chosen` (`""` none) has an end at each side to cut it by,
+///| on whole frames (`fps`), never under one nor past what it was taken from: `on_trimming` tells the picture there as it is
+///| dragged and `None` as it ends, `on_trim(id, from, to)` once what it was cut to (seconds of what it was taken from). A
+///| clip dragged along goes to another place, the others making way: `on_move(id, place)`, counted with it there, once.
+///|
+///| `zoom` (`0 … 1`, a `Slider`'s as it is) has all of it in sight at `0` and a second widest at `1`; a pinch, the wheel with
+///| `⌘` or `Ctrl`, and `+` `-` ask for another (`on_zoom`), what is under the pointer, else the playhead, staying where it is.
+///|
+///| `picture(id, moment)` is a thumbnail's source (`Photo`'s; `""`: not there yet, a quiet grey), asked for at a few even
+///| moments; `on_seen` tells which are in sight or near it, as they change. `wave(id)` is how loud all a clip was taken from
+///| is, numbers `0 … 1` evenly along it; clips may share one array, and once it is written over in place every clip that
+///| takes it is to be told, or one keeps its old sound. Only what is in sight is made, however long the film.
+///|
+///| The keys: on the ruler an arrow a frame, with `Shift` a second, Page Up and Page Down ten, Home and End; on the clips
+///| `←` `→` from one to the next, Enter or Space to choose, with `Alt` `←` `→` carry it a place; on an end as on the ruler.
+///| Time runs left to right whichever way the page reads.
+#render_thread
+pub fn ClipTimeline(
+  parent : view::View,
+  clips~ : () -> Array[TimelineClip],
+  at~ : () -> Double,
+  on_seek~ : (Double) -> Unit,
+  chosen~ : () -> String,
+  on_choose~ : (String) -> Unit,
+  on_trim~ : (String, Double, Double) -> Unit,
+  on_move~ : (String, Int) -> Unit,
+  zoom~ : () -> Double,
+  on_zoom~ : (Double) -> Unit,
+  picture~ : (String, Double) -> String,
+  wave? : (String) -> Array[Double],
+  on_seen? : (Array[TimelineFrame]) -> Unit,
+  on_scrub? : (Bool) -> Unit,
+  on_trimming? : (Option[TimelineFrame]) -> Unit,
+  fps~ : Double = 30.0,
+  label? : () -> String,
+  disabled~ : () -> Bool = fn() { false },
+) -> view::View {
+  parent.box(fn(root : view::View) -> Unit {
+    let _ = reads_ltr(root)
+    .row(view::Live::Is(true))
+    .fills_across(view::Live::Is(true))
+    .height(view::Live::Is(Some(desktop_tokens::clip_timeline_h)))
+    .shrink(view::Live::Is(0.0))
+    .group_alpha(view::Live::By(fn() { if disabled() { desktop_tokens::press_off_alpha } else { 1.0 } }))
+    said_group(root, said_or(label, fn() { words_here(root).timeline.timeline }))
+    let told = follow_once(fn() { clip_timeline_told_apart(clips()) })
+    let starts = follow_once(fn() { clip_timeline_starts(told()) })
+    let b = ClipBoard::{
+      root,
+      clips: told,
+      starts,
+      at,
+      fps: if fps > 0.0 { fps } else { 30.0 },
+      off: disabled,
+      whole: fn() { !(zoom() > 0.0) },
+      scroll: view::Scroll::across(),
+      port: signals::ref_new(None),
+      room: signals::signal(0.0),
+      scale: signals::signal(0.0),
+      before: signals::signal(0.0),
+      after: signals::signal(0.0),
+      making: None,
+      film_from: motion::NodeWay::new(0.0),
+      film_to: motion::NodeWay::new(signals::untracked(starts)[signals::untracked(told).length()]),
+      head: motion::NodeWay::new(signals::untracked(at)),
+      seen: fn() { (0.0, 0.0) },
+      hold: signals::signal(ClipHold::None),
+      pulled: signals::signal(0.0),
+      landing: 0,
+      hand: 0.0,
+      grab: 0.0,
+      cut: (0.0, 0.0),
+      edging: 0.0,
+      near: (0.0, 0.0),
+      ways: Map::new(),
+      known: signals::untracked(told),
+      on_seek,
+      on_trim,
+      on_move,
+      on_scrub: on_scrub.unwrap_or(fn(_on) { () }),
+      on_trimming: on_trimming.unwrap_or(fn(_frame) { () }),
+    }
+    // (every mark, clip and thumbnail stands by it, and is told it at once)
+    b.scale.set_broadcast(true)
+    // (what is in sight is what every clip and thumbnail made is made by: told to them as one broadcast, a share of the
+    // room scrolled at a time)
+    let within = root.memo(fn() { clip_timeline_seen(b) })
+    let seen = signals::computed(fn(_was : Option[(Double, Double)]) -> (Double, Double) { within() })
+    seen.set_broadcast(true)
+    let _ = root.owns(fn() { seen.dispose() })
+    b.seen = fn() { seen.get() }
+    let look = ClipLook::{
+      picture,
+      wave: wave.unwrap_or(fn(_id) { [] }),
+      sounds: ClipSounds::{ had: [] },
+      chosen,
+      on_choose,
+      rove: headless::RovingFocus::new(axis=headless::GroupAxis::Horizontal),
+      focused: signals::signal(""),
+      frames: Map::new(),
+      framed: signals::signal(0),
+    }
+    clip_timeline_names(root)
+    let zoomed = clip_timeline_zooms(b, zoom, on_zoom)
+    let _ = root.box(fn(port : view::View) -> Unit {
+      b.port.v = Some(port)
+      let _ = gives_way(port)
+      port.reacts(fn() { port.laid_size_told() }, fn(size : Option[(Double, Double)]) -> Unit {
+        if size is Some((w, _)) && w != b.room.untracked() { b.room.set(w) }
+      })
+      let _ = port.scrolls(b.scroll, bar=scroll_bar_of(port), fn(content : view::View) -> Unit {
+        let wide = fn() { (desktop_tokens::clip_timeline_lead + b.long() * b.scale.get() + desktop_tokens::clip_timeline_tail).max(b.room.get()) + b.before.get() + b.after.get() }
+        let _ = content.width(view::Live::By(fn() { Some(wide()) })).height(view::Live::Is(Some(desktop_tokens::clip_timeline_h))).shrink(view::Live::Is(0.0))
+        // (zoomed by hand: laid out anew at another width of a second, all in that frame)
+        let _ = content.lays_anew(view::Live::By(fn() { b.scale.get() }))
+        let ruler = clip_timeline_ruler_row(content, b, wide)
+        clip_timeline_tracks(content, b, look)
+        clip_timeline_playhead(content, b, ruler)
+      })
+      port.reacts(fn() { b.scroll.reach() }, at_start=false, fn(_most : Double) -> Unit { b.room_made() })
+    })
+    // (what the hand holds goes on under it as what is seen moves)
+    root.reacts(fn() { if b.hold.get() == ClipHold::None { 0.0 } else { b.scroll.drawn_now() } }, at_start=false, fn(_x : Double) -> Unit { b.carry() })
+    root.reacts(told, at_start=false, fn(now : Array[TimelineClip]) -> Unit {
+      match b.hold.untracked() {
+        End(_, _) | Whole(_) => if !clip_timeline_same(now, b.known) { b.call_off() }
+        _ => ()
+      }
+      b.follow()
+    })
+    root.reacts(disabled, at_start=false, fn(off : Bool) -> Unit { if off { b.call_off() } })
+    match on_seen {
+      Some(tell) => {
+        let last : signals::Ref[Array[TimelineFrame]] = signals::ref_new([])
+        root.reacts(fn() { look.framed.get() }, fn(_n : Int) -> Unit {
+          let now : Array[TimelineFrame] = []
+          for c in signals::untracked(told) {
+            for f in look.frames.get(c.id).unwrap_or([]) {
+              now.push(f)
+            }
+          }
+          if now != last.v {
+            last.v = now
+            tell(now)
+          }
+        })
+      }
+      None => ()
+    }
+    zoomed()
+  })
+}
+
+///| From where to where along the film (points from its beginning) things are made: what is in sight and a share of the
+///| room on either side, told anew each time it is scrolled that share.
+fn clip_timeline_seen(b : ClipBoard) -> (Double, Double) {
+  let room = b.room.get()
+  let share = room * desktop_tokens::clip_timeline_chunk
+  guard share > 0.0 else { return (0.0, 0.0) }
+  let at = b.scroll.drawn_now()
+  let lead = b.lead()
+  (((at / share).floor() - 1.0) * share - lead, (((at + room) / share).ceil() + 1.0) * share - lead)
+}
+
+///| The tracks' names, at the timeline's start.
+#render_thread
+fn clip_timeline_names(root : view::View) -> Unit {
+  let _ = root.box(fn(heads : view::View) -> Unit {
+    let w = desktop_tokens::clip_timeline_heads - desktop_tokens::clip_timeline_lead
+    let _ = heads.width(view::Live::Is(Some(w))).shrink(view::Live::Is(0.0))
+    let words = fn() { words_here(heads).timeline }
+    for one in [
+      ("film", fn() { words().picture }, desktop_tokens::clip_timeline_picture_y, desktop_tokens::clip_timeline_picture_h),
+      ("waveform", fn() { words().sound }, desktop_tokens::clip_timeline_sound_y, desktop_tokens::clip_timeline_sound_h),
+    ] {
+      let _ = heads.box(fn(name : view::View) -> Unit {
+        let _ = clip_timeline_put(name, x=fn() { desktop_tokens::clip_timeline_name_in }, y=one.2, w=fn() { desktop_tokens::clip_timeline_heads - desktop_tokens::clip_timeline_name_in }, h=one.3)
+        .row(view::Live::Is(true))
+        .lines_up(view::Live::Is(Some(view::Along::Middle)))
+        .gap(view::Live::Is(desktop_tokens::clip_timeline_name_gap))
+        let _ = Glyph(name, name=one.0, size=desktop_tokens::g_16, ink=Ink::Secondary)
+        let _ = Label(name, text=one.1, style=desktop_tokens::TextStyle::Footnote, ink=Ink::Secondary, lines=Lines::NoCut)
+      })
+    }
+  })
+}
+
+///| How wide a second of `b` is, by `zoom` and the room there is; what asks for another zoom (`on_zoom`): a pinch, a wheel
+///| with its key, `+` and `-`. What to run once the timeline is made.
+fn clip_timeline_zooms(b : ClipBoard, zoom : () -> Double, on_zoom : (Double) -> Unit) -> () -> Unit {
+  // (the moment that stays where it is, and how far across the room that is)
+  let anchor : signals::Ref[Option[(Double, Double)]] = signals::ref_new(None)
+  // (the one the last zoom was about: the next at the same point goes on about the same moment, not what a scroll on
+  // whole pixels makes of it)
+  let about : signals::Ref[Option[(Double, Double)]] = signals::ref_new(None)
+  let ends = fn() -> (Double, Double) {
+    let long = b.long()
+    let room = b.room.get() - desktop_tokens::clip_timeline_lead - desktop_tokens::clip_timeline_tail
+    if long > 0.0 && room > 0.0 {
+      let fit = room / long
+      (fit, desktop_tokens::clip_timeline_close.max(fit * desktop_tokens::clip_timeline_close_least))
+    } else {
+      (0.0, desktop_tokens::clip_timeline_close)
+    }
+  }
+  let held = fn(z : Double) { clip_timeline_within(z, 0.0, 1.0) }
+  // (the zoom, the fit and the clips the present scale was worked out for)
+  let was = signals::ref_new((0.0, 0.0))
+  let of : signals::Ref[Array[TimelineClip]] = signals::ref_new([])
+  let any_left = fn(now : Array[TimelineClip]) -> Bool {
+    let had : Map[String, Bool] = Map::new()
+    for c in of.v {
+      had.set(c.id, true)
+    }
+    for c in now {
+      if had.contains(c.id) {
+        return true
+      }
+    }
+    false
+  }
+  let fits = fn() {
+    b.root.reacts(fn() { (held(zoom()), ends(), b.room.get()) }, fn(now : (Double, (Double, Double), Double)) -> Unit {
+      let (z, both, room) = now
+      let (fit, close) = both
+      let clips = signals::untracked(b.clips)
+      let scale = b.scale.untracked()
+      guard fit > 0.0 else {
+        // (emptied: what comes next is another film)
+        if clips.length() == 0 { of.v = clips }
+        return
+      }
+      let next = if scale <= 0.0 || !any_left(clips) {
+        // (another film: as its zoom says)
+        desktop_tokens::clip_timeline_scale(z, 0.0, fit, fit, close)
+      } else if z != was.v.0 {
+        desktop_tokens::clip_timeline_scale(z, was.v.0, scale, fit, close)
+      } else if z == 0.0 && (room != was.v.1 || scale > fit) {
+        fit
+      } else {
+        // (made longer or shorter: a second as wide as it was)
+        scale
+      }
+      was.v = (z, room)
+      of.v = clips
+      let at = anchor.v
+      anchor.v = None
+      if next == scale {
+        return
+      }
+      let x = b.scrolled()
+      let lead = signals::untracked(fn() { b.lead() })
+      let head = clip_timeline_within(signals::untracked(b.at), 0.0, signals::untracked(fn() { b.long() }))
+      let far = lead + signals::untracked(fn() { b.long() }) * next + desktop_tokens::clip_timeline_tail - room
+      let goes = fn(to : Double) { b.scroll.put(clip_timeline_within(to, 0.0, far.max(0.0))) }
+      if scale <= 0.0 {
+        // (opened where it plays)
+        b.scale.set(next)
+        if head * next + lead > room { goes(head * next + lead - room / 2.0) }
+        return
+      }
+      let (t, across) = match at {
+        Some(p) => p
+        None => {
+          let across = head * scale + lead - x
+          if across >= 0.0 && across <= room { (head, across) } else { ((x + room / 2.0 - lead) / scale, room / 2.0) }
+        }
+      }
+      b.scale.set(next)
+      goes(t * next + lead - across)
+    })
+  }
+  // (asked for: a second `times` as wide, the moment under `wx` across the window, if any, staying there)
+  let ask = fn(times : Double, wx : Option[Double]) -> Bool {
+    let (fit, close) = signals::untracked(ends)
+    let scale = b.scale.untracked()
+    guard !signals::untracked(b.off) && fit > 0.0 && scale > 0.0 && times > 0.0 else { return false }
+    let z = held(signals::untracked(zoom))
+    let to = held(desktop_tokens::clip_timeline_zoom(scale * times, z, scale, fit, close))
+    guard to != z else { return false }
+    anchor.v = match (wx, b.port.v) {
+      (Some(wx), Some(port)) => {
+        let across = wx - port.rect().0
+        let t = b.along(wx)
+        match about.v {
+          Some(p) => if p.1 == across && ((p.0 - t) * scale).abs() < 1.0 { Some(p) } else { Some((t, across)) }
+          None => Some((t, across))
+        }
+      }
+      _ => None
+    }
+    about.v = anchor.v
+    on_zoom(to)
+    true
+  }
+  let last = signals::ref_new(1.0)
+  let _ = b.root
+  .on_pinch(fn(p : view::Pinch) -> Bool {
+    match p.phase {
+      view::PinchIs::Began => {
+        last.v = 1.0
+        !signals::untracked(b.off)
+      }
+      view::PinchIs::Changed => {
+        let _ = ask(p.scale / last.v, Some(p.wx))
+        last.v = p.scale
+        true
+      }
+      _ => true
+    }
+  })
+  .on_wheel_moves(fn(w : view::Wheel) -> Bool {
+    if (w.mods & (ui::wheel_mod_ctrl | ui::wheel_mod_cmd)) == 0 || w.dy == 0.0 {
+      return false
+    }
+    let most = desktop_tokens::clip_timeline_zoom_key
+    let _ = ask(clip_timeline_within((-w.dy * desktop_tokens::clip_timeline_zoom_wheel).exp(), 1.0 / most, most), Some(w.wx))
+    true
+  })
+  .on_focused_key(fn(k : view::Key) -> Bool {
+    let closer = k.code == ui::key_of_char('+') || k.code == ui::key_of_char('=')
+    let wider = k.code == ui::key_of_char('-')
+    if (k.mods != 0 && k.mods != ui::mod_shift_key) || !(closer || wider) {
+      return false
+    }
+    let by = desktop_tokens::clip_timeline_zoom_key
+    let _ = ask(if closer { by } else { 1.0 / by }, None)
+    true
+  })
+  fits
+}

@@ -1,3 +1,4 @@
+import "hostapi"
 import "mobile_audit"
 import "mobile_tokens"
 import "signals"
@@ -626,8 +627,8 @@ fn tooltip_test_visible(t : ui::Tester, tip : String) -> view::Drawn {
   d
 }
 
-test "tooltip: a partially clipped RTL trigger in an interior pane keeps the whole glide inside at either scale" {
-  for scale in [1.0, 0.75] {
+test "tooltip: a partially clipped RTL trigger in an interior pane keeps the whole glide inside at each scale" {
+  for scale in [1.0, 0.75, 0.5] {
     let tip = "Back to all issues"
     let next = "More issue actions"
     let t = tooltip_test_pane(signals::signal(320.0), 420.0, [tooltip_test_at("Back", tip, -6.0, 100.0), tooltip_test_at("More", next, 280.0, 100.0)], rtl=true, scale~)
@@ -663,16 +664,18 @@ test "tooltip: the pane chooses the side even when the window could flip a one o
 }
 
 test "tooltip: a preview's own safe area starts at its drawn origin" {
-  let t = tooltip_test_pane(signals::signal(393.0), 600.0, [tooltip_test_at("Top", "All issues", 16.0, 59.0), tooltip_test_at("Foot", "All changes", 16.0, 522.0, side=TooltipSide::Below)], safe=true)
-  let _ = t.frame(ms=16.0)
-  tooltip_test_hover(t, "Top")
-  mobile_audit::walk_on(t, 40)
-  debug_assert(tooltip_test_visible(t, "All issues").y >= 120.0 + 59.0 + 44.0, "below the status bar and button")
-  tooltip_test_hover(t, "Foot")
-  mobile_audit::walk_on(t, 40)
-  let d = tooltip_test_visible(t, "All changes")
-  debug_assert(d.y + d.h <= 120.0 + 522.0, "above the button and home indicator")
-  t.dispose()
+  for scale in [1.0, 0.5] {
+    let t = tooltip_test_pane(signals::signal(393.0), 600.0, [tooltip_test_at("Top", "All issues", 16.0, 59.0), tooltip_test_at("Foot", "All changes", 16.0, 522.0, side=TooltipSide::Below)], safe=true, scale~)
+    let _ = t.frame(ms=16.0)
+    t.move_to(300.0 + 38.0 * scale, 120.0 + 81.0 * scale)
+    mobile_audit::walk_on(t, 40)
+    debug_assert(tooltip_test_visible(t, "All issues").y >= 120.0 + (59.0 + 44.0) * scale, "below the status bar and button")
+    t.move_to(300.0 + 38.0 * scale, 120.0 + 544.0 * scale)
+    mobile_audit::walk_on(t, 40)
+    let d = tooltip_test_visible(t, "All changes")
+    debug_assert(d.y + d.h <= 120.0 + 522.0 * scale, "above the button and home indicator")
+    t.dispose()
+  }
 }
 
 test "tooltip: a stationary trigger gets a new width and side as the open pane narrows at 1.3x" {
@@ -712,4 +715,203 @@ test "tooltip: a translated pane and a trigger moved while fading use their curr
   let last = tooltip_test_visible(t, tip)
   debug_assert(tooltip_test_near(last.x + last.w, 813.0 - mobile_tokens::tooltip_edge), "right edge on reopening")
   t.dispose()
+}
+
+test "tooltip: clearing the safe insets in an unclipped cell leaves room above its button" {
+  let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, pointing=ui::Pointing::Mouse, fn(root : view::View) {
+    let _ = root.box(fn(cell) {
+      let _ = cell.fixed(44.0, 60.0).over(view::Live::Is(true), edges=(Some(150.0), Some(300.0), None, None))
+      mobile_tokens::provide_safe_area(cell, 0.0, 0.0)
+      tooltip_test_undo(cell)
+    })
+  })
+  let _ = t.frame(ms=16.0)
+  tooltip_test_hover(t, "Undo")
+  mobile_audit::walk_on(t, 40)
+  let d = tooltip_test_visible(t, "Undo the last edit")
+  debug_assert(d.y + d.h <= 300.0, "the tip can stand above the cell")
+  t.dispose()
+}
+
+test "tooltip: an open tip follows its control through 120pt of scrolling without layout" {
+  let scroll = view::Scroll::new()
+  let tip = "Review changes"
+  let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, pointing=ui::Pointing::Mouse, fn(root : view::View) {
+    let _ = ScrollColumn(root, scroll~, top=fn(_v) { 300.0 }, foot=fn(_v) { 900.0 }, children=fn(col) {
+      // A tall trigger keeps the pointer inside for the whole scroll.
+      let _ = Tooltip(col, text=fn() { tip }, children=fn(c) {
+        let _ = c.fixed(393.0, 240.0)
+      })
+    })
+  })
+  let _ = t.frame(ms=16.0)
+  t.move_to(190.0, 360.0)
+  mobile_audit::walk_on(t, 40)
+  let first = tooltip_test_visible(t, tip)
+  for i = 1; i <= 24; i = i + 1 {
+    let past = i.to_double() * 5.0
+    scroll.put(past)
+    let _ = t.frame(ms=16.0)
+    let perf = t.frame_perf()
+    debug_assert(perf.laid == 0 && perf.tree_laid == 0, "scroll \{past}: laid \{perf.laid}/\{perf.tree_laid}")
+    let d = tooltip_test_visible(t, tip)
+    debug_assert(tooltip_test_near(d.y, first.y - past) && d.y >= 0.0 && d.y + d.h <= 300.0 - past, "tip at \{d.y} after \{past}")
+  }
+  t.dispose()
+}
+
+test "tooltip: host system bars still flip tips when an unclipped subcontainer clears safe_area to zero" {
+  let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, pointing=ui::Pointing::Mouse, fn(root : view::View) {
+    let _ = root.box(fn(sub) {
+      let _ = sub.fill()
+      mobile_tokens::provide_safe_area(sub, 0.0, 0.0)
+      let _ = sub.box(fn(top_slot) {
+        let _ = top_slot.over(view::Live::Is(true), edges=(Some(150.0), Some(68.0), None, None))
+        let _ = Tooltip(top_slot, text=fn() { "Top tip" }, side=TooltipSide::Above, children=fn(c) {
+          let _ = IconButton(c, icon="info", label=fn() { "Top" }, on_press=fn() { () })
+        })
+      })
+      let _ = sub.box(fn(foot_slot) {
+        let _ = foot_slot.over(view::Live::Is(true), edges=(Some(150.0), Some(750.0), None, None))
+        let _ = Tooltip(foot_slot, text=fn() { "Foot tip" }, side=TooltipSide::Below, children=fn(c) {
+          let _ = IconButton(c, icon="info", label=fn() { "Foot" }, on_press=fn() { () })
+        })
+      })
+    })
+  })
+  let _ = t.frame(ms=16.0)
+  tooltip_test_hover(t, "Top")
+  mobile_audit::walk_on(t, 40)
+  let before = tooltip_test_visible(t, "Top tip")
+  debug_assert(before.y + before.h <= 68.0 + 0.1, "without bars the top tip stands above: \{before.y + before.h}")
+  // The bars arrive under an open tip: nothing of the page moves, only the room it may take.
+  t.post(hostapi::system_channel, "{\"bars\":{\"top\":59,\"bottom\":34,\"left\":0,\"right\":0}}")
+  mobile_audit::walk_on(t, 10)
+  let top_d = tooltip_test_visible(t, "Top tip")
+  debug_assert(top_d.y >= 118.0 - 0.1, "open top tip flips below its button: \{top_d.y}")
+  mobile_audit::assert_idle_quiet(t, label="tooltip arriving bars")
+  tooltip_test_hover(t, "Foot")
+  mobile_audit::walk_on(t, 40)
+  let foot_d = tooltip_test_visible(t, "Foot tip")
+  debug_assert(foot_d.y + foot_d.h <= 744.0 + 0.1, "foot tip flips above button: \{foot_d.y + foot_d.h}")
+  t.dispose()
+}
+
+test "tooltip: system_frame side bars keep glide and rest frames inside left and right clear bounds" {
+  let right_tip = "Right action tooltip words"
+  let left_tip = "Left action tooltip words"
+  for via_channel in [true, false] {
+    let t = ui::Tester::tree(w=466.0, h=852.0, platform=1, pointing=ui::Pointing::Mouse, fn(root : view::View) {
+      if !via_channel {
+        mobile_tokens::provide_safe_sides(root, 70.0, 84.0)
+      }
+      let _ = system_frame(root, children=fn(held) {
+        let _ = held.box(fn(left_slot) {
+          let _ = left_slot.over(view::Live::Is(true), edges=(Some(4.0), Some(300.0), None, None))
+          let _ = Tooltip(left_slot, text=fn() { left_tip }, children=fn(c) {
+            let _ = IconButton(c, icon="info", label=fn() { "Left" }, on_press=fn() { () })
+          })
+        })
+        let _ = held.box(fn(right_slot) {
+          let _ = right_slot.over(view::Live::Is(true), edges=(None, Some(300.0), Some(4.0), None))
+          let _ = Tooltip(right_slot, text=fn() { right_tip }, children=fn(c) {
+            let _ = IconButton(c, icon="info", label=fn() { "Right" }, on_press=fn() { () })
+          })
+        })
+      })
+    })
+    if via_channel {
+      t.post(hostapi::system_channel, "{\"bars\":{\"top\":0,\"bottom\":20,\"left\":70,\"right\":84}}")
+    }
+    let _ = t.frame(ms=16.0)
+    tooltip_test_hover(t, "Right")
+    mobile_audit::walk_on(t, 40)
+    let r_rest = tooltip_test_visible(t, right_tip)
+    debug_assert(r_rest.x >= 78.0 - 0.5 && r_rest.x + r_rest.w <= 374.0 + 0.5, "via=\{via_channel} right rest: \{r_rest.x}..\{r_rest.x + r_rest.w}")
+    tooltip_test_hover(t, "Left")
+    for i = 0; i < 24; i = i + 1 {
+      let words = tooltip_test_words_now(t, left_tip)
+      debug_assert(words.x >= 70.0 - 0.01 && words.x + words.w <= 382.0 + 0.01, "via=\{via_channel} glide frame \{i}: \{words.x}..\{words.x + words.w}")
+      let _ = t.frame(ms=16.0)
+    }
+    mobile_audit::walk_on(t, 40)
+    let l_rest = tooltip_test_visible(t, left_tip)
+    debug_assert(l_rest.x >= 78.0 - 0.5 && l_rest.x + l_rest.w <= 374.0 + 0.5, "via=\{via_channel} left rest: \{l_rest.x}..\{l_rest.x + l_rest.w}")
+    if via_channel {
+      t.post(hostapi::system_channel, "{\"bars\":{\"top\":0,\"bottom\":20,\"left\":84,\"right\":84}}")
+      mobile_audit::walk_on(t, 10)
+      let shifted = tooltip_test_visible(t, left_tip)
+      debug_assert(shifted.x >= 92.0 - 0.5, "dynamic bar update shifted tip: \{shifted.x}")
+      mobile_audit::assert_idle_quiet(t, label="tooltip dynamic bars")
+    }
+    t.dispose()
+  }
+}
+
+test "tooltip: one-sided zero safe_area keeps the positive side scaled and falls back on the zero side" {
+  for scale in [1.0, 0.5] {
+    // Top-only (59, 0): top edge scales from cell origin, bottom falls back to window edge.
+    let t_top = ui::Tester::tree(w=1040.0, h=852.0, platform=1, pointing=ui::Pointing::Mouse, fn(root : view::View) {
+      let _ = root.box(fn(cell) {
+        let _ = cell
+        .over(view::Live::Is(true), edges=(Some(300.0), Some(120.0), None, None))
+        .fixed(393.0, 600.0)
+        .scale(view::Live::Is(scale), about=view::Pivot::At(0.0, 0.0))
+        mobile_tokens::provide_safe_area(cell, 59.0, 0.0)
+        let _ = cell.box(fn(s1) {
+          let _ = s1.over(view::Live::Is(true), edges=(Some(16.0), Some(59.0), None, None))
+          let _ = Tooltip(s1, text=fn() { "Top only" }, side=TooltipSide::Above, children=fn(c) {
+            let _ = IconButton(c, icon="info", label=fn() { "Top" }, on_press=fn() { () })
+          })
+        })
+        let _ = cell.box(fn(s2) {
+          let _ = s2.over(view::Live::Is(true), edges=(Some(16.0), Some(556.0), None, None))
+          let _ = Tooltip(s2, text=fn() { "Zero foot" }, side=TooltipSide::Below, children=fn(c) {
+            let _ = IconButton(c, icon="info", label=fn() { "Foot" }, on_press=fn() { () })
+          })
+        })
+      })
+    })
+    let _ = t_top.frame(ms=16.0)
+    t_top.move_to(300.0 + 38.0 * scale, 120.0 + 81.0 * scale)
+    mobile_audit::walk_on(t_top, 40)
+    debug_assert(tooltip_test_visible(t_top, "Top only").y >= 120.0 + (59.0 + 44.0) * scale - 0.1, "scale \{scale}: top-only flips below")
+    t_top.move_to(300.0 + 38.0 * scale, 120.0 + 578.0 * scale)
+    mobile_audit::walk_on(t_top, 40)
+    debug_assert(tooltip_test_visible(t_top, "Zero foot").y >= 120.0 + 600.0 * scale - 0.1, "scale \{scale}: zero bottom stays below cell")
+    t_top.dispose()
+
+    // Bottom-only (0, 34): bottom edge scales from cell foot, top falls back to window edge.
+    let t_foot = ui::Tester::tree(w=1040.0, h=852.0, platform=1, pointing=ui::Pointing::Mouse, fn(root : view::View) {
+      let _ = root.box(fn(cell) {
+        let _ = cell
+        .over(view::Live::Is(true), edges=(Some(300.0), Some(120.0), None, None))
+        .fixed(393.0, 600.0)
+        .scale(view::Live::Is(scale), about=view::Pivot::At(0.0, 0.0))
+        mobile_tokens::provide_safe_area(cell, 0.0, 34.0)
+        let _ = cell.box(fn(s1) {
+          let _ = s1.over(view::Live::Is(true), edges=(Some(16.0), Some(0.0), None, None))
+          let _ = Tooltip(s1, text=fn() { "Zero top" }, side=TooltipSide::Above, children=fn(c) {
+            let _ = IconButton(c, icon="info", label=fn() { "Top" }, on_press=fn() { () })
+          })
+        })
+        let _ = cell.box(fn(s2) {
+          let _ = s2.over(view::Live::Is(true), edges=(Some(16.0), Some(522.0), None, None))
+          let _ = Tooltip(s2, text=fn() { "Foot only" }, side=TooltipSide::Below, children=fn(c) {
+            let _ = IconButton(c, icon="info", label=fn() { "Foot" }, on_press=fn() { () })
+          })
+        })
+      })
+    })
+    let _ = t_foot.frame(ms=16.0)
+    t_foot.move_to(300.0 + 38.0 * scale, 120.0 + 22.0 * scale)
+    mobile_audit::walk_on(t_foot, 40)
+    let zt = tooltip_test_visible(t_foot, "Zero top")
+    debug_assert(zt.y + zt.h <= 120.0 + 0.1, "scale \{scale}: zero top stays above cell")
+    t_foot.move_to(300.0 + 38.0 * scale, 120.0 + 544.0 * scale)
+    mobile_audit::walk_on(t_foot, 40)
+    let fo = tooltip_test_visible(t_foot, "Foot only")
+    debug_assert(fo.y + fo.h <= 120.0 + 522.0 * scale + 0.1, "scale \{scale}: bottom-only flips above")
+    t_foot.dispose()
+  }
 }

@@ -435,7 +435,8 @@ def test_playground_strict_gate():
     gates_code = "\n".join(line.split("#", 1)[0] for line in gates_raw.splitlines())
     assert "packages/playground/registry.py" in gates_code, "gates.sh missing registry.py check"
     assert "--partial" not in gates_code, "gates.sh must never pass --partial to registry.py"
-    assert "gate check --json packages/playground" in gates_code, "gates.sh missing native playground check"
+    assert "gate check --json packages/playground\n" in gates_code, "gates.sh missing native playground check"
+    assert "gate check --json packages/playground_window\n" in gates_code, "gates.sh missing the playground window's check"
     assert "gate check --target wasm32 --json packages/playground" in gates_code, "gates.sh missing wasm32 playground check"
     assert "gate test --json packages/playground" not in gates_code, "gates.sh must not run single-package playground test without --deps"
 
@@ -800,14 +801,14 @@ def test_gates_arguments():
             "check --json packages/mobile_films",
         }
         if os.path.isdir(os.path.join(check_layers.ROOT, "packages", "playground")):
-            native.add("check --json packages/playground")
+            native |= {"check --json packages/playground", "check --json packages/playground_window"}
             native |= own
         assert set(calls) == native, f"--native-only --scope mobile ran {calls}"
 
         if os.path.isdir(os.path.join(check_layers.ROOT, "packages", "playground")):
             r_pg, calls_pg = run("--native-only", "--scope", "playground")
             assert r_pg.returncode == 0, f"--native-only --scope playground: rc={r_pg.returncode} {r_pg.stdout}{r_pg.stderr}"
-            assert set(calls_pg) == {"check --json packages/playground"} | own, f"--native-only --scope playground ran {calls_pg}"
+            assert set(calls_pg) == {"check --json packages/playground", "check --json packages/playground_window"} | own, f"--native-only --scope playground ran {calls_pg}"
 
         for args in (["--bogus"], ["--native-only", "--list"], ["--commits"], ["--native-only", "--commits", "HEAD"]):
             r, calls = run(*args)
@@ -981,6 +982,19 @@ def test_hygiene_icon_pack_gate():
             expect(Path(td), 1, "--commits", "HEAD~1")
 
 
+def test_central_pack_stands_in():
+    # `deps_mobile_icons.sh` may put the pack of `gen_icon_pack.py` over `pack.pion`: what the rest of the package calls of
+    # that file, the other pack has to have too, or the app's own builds do not compile.
+    source = Path(SCRIPT_DIR).parent / "packages/mobile_icon_pack/src"
+    declared = re.compile(r"^(?:pub )?fn (\w+)", re.M)
+    ours = set(declared.findall((source / "pack.pion").read_text()))
+    central = set(re.findall(r"(?:pub )?fn (\w+)\(", (Path(SCRIPT_DIR) / "gen_icon_pack.py").read_text()))
+    rest = "\n".join(p.read_text() for p in sorted(source.glob("*.pion")) if p.name != "pack.pion")
+    code = re.sub(r"//.*|\"(?:[^\"\\]|\\.)*\"", "", rest)
+    missing = sorted(f for f in ours - central if re.search(rf"\b{f}\(", code))
+    assert "pack_shapes" in ours & central and not missing, f"the Central pack has no {missing}"
+
+
 def test_optical_governance_gate():
     # (1) Local `fn optical_dx` outside text.pion -> RED
     with tempfile.TemporaryDirectory() as td:
@@ -1095,6 +1109,7 @@ def main():
         ("gates.sh --native-only runs the native checks and the playground's own tests alone; unknown or misplaced arguments exit 2", test_gates_arguments),
         ("curves and presses: polyline arc / default or literal tol / Pen / fixed-step loop / optical ink / visual pressed / hover alone / held-gated press RED; arc_line / curve_tol / rect / press_shown / reacts / a_curve GREEN", test_smooth_arcs_and_press_gate),
         ("icon pack: open stub before HEAD GREEN; central / Iconists anywhere, open at HEAD, in a change or staged RED", test_hygiene_icon_pack_gate),
+        ("icon pack: the package calls nothing of `pack.pion` that the Central pack lacks", test_central_pack_stands_in),
         ("optical governance: local optical_dx / literal Glyph dx / dark_disc without optical=true RED; optical=true GREEN", test_optical_governance_gate),
         ("corners in the look: a role corner set static / round ends as R(h / 2) RED; r_sheet, capsule, theme corner, role R GREEN", test_radius_static_gate),
     ]

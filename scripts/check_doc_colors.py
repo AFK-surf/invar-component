@@ -126,6 +126,7 @@ def work_out(pion, exprs):
             f.write('[package]\nname = "doc_colors"\nversion = "0.1.0"\nlicense = "MIT"\n\n[dependencies]\n')
             for p in ("desktop_tokens", "mobile_tokens"):
                 f.write(f'{p} = {{ path = "{os.path.join(ROOT, "packages", p)}" }}\n')
+            f.write('\n[native]\nallow_deps = ["halt", "hostapi"]\n')
         with open(os.path.join(tmp, "src", "main.pion"), "w", encoding="utf-8") as f:
             f.write("\n".join(body) + "\n")
         out = os.path.join(tmp, "doc_colors")
