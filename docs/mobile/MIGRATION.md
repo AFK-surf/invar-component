@@ -123,8 +123,8 @@ No compatibility mode keeps 0.1's motion or look: what 0.2 draws differently, it
   white tick; the menu and the popover have a card's corners (24); a toast is a capsule; a `RangeBar`'s capsule slides
   between periods.
 - **Faces beside two lines.** A `Leading::Avatar` beside a second line is 40 (M) on both lines' middle in a grey group
-  too (it was 24 there); a `ListRow` whose `leading` is a face says so with `lead_centred=true` (its column is
-  then a face's wide).
+  too (it was 24 there), and stays in that place where the words take more lines; a `ListRow` whose `leading` is a face
+  says so with `lead_centred=true` (its column is then a face's wide).
 - **One inset, never two.** A row in a `DisclosureGroup` stands on the group's own 16 (`row_side_ctx`), its title on
   the head's line and its end on the chevron's; a `CoverGrid` inside a `PageInset` stands in once, by itself.
 - **Overlays brisker, and gone quicker than they come.** A sheet rises on `m_present` 0.25 and goes on
