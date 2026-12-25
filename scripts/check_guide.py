@@ -8,8 +8,10 @@
   GUIDE_TOPIC    a topic that is named and not there, there and not named, or in one half and not in the other
   GUIDE_COMMAND  a command that `ui.py` does not take as it is written
   GUIDE_LINK     a link that leads nowhere, or in the guide to what does not come with it
-  GUIDE_NAME     a name that `look` tells of and that is not there; a public component whose call it does not print
-  GUIDE_ASK      a need in a person's words (`scripts/guide_asks.txt`) for which `look --for` does not name the component that is meant
+  GUIDE_NAME     a name that `look` tells of and that is not there; what others call something (`tool/words.txt`), of which it says nothing to
+                 who writes for one of the halves; a public component whose call it does not print
+  GUIDE_ASK      a need in a person's words (`scripts/guide_asks.txt`) for which `look --for` does not name the component that is meant,
+                 or says that there is none where there is one
   GUIDE_BLOCK    code that does not compile with what its half has, or a test on a page or beside it that fails
   GUIDE_NEW      an app as `ui.py new` makes it, or what `ui.py see` puts beside it, does not compile or has a fault
   GUIDE_RED      a planted fault (`scripts/guide_red`) that `ui.py see` does not name, or one it names that is not there
@@ -103,9 +105,17 @@ def link_faults(root):
 def name_faults(root):
     look = tool().look
     for other, here in look.ELSEWHERE.items():
-        for n in re.findall(r"\b[a-z_]+::\w+|\bv\.\w+(?=\()|(?<![\w.:])[A-Z]\w+", here):
+        parts, _, way = here.partition("|")  # (components, and what is no component's name)
+        for n in re.findall(r"\b[a-z_]+::\w+|\bv\.\w+", here) + re.findall(r"(?<![\w.:])[A-Z]\w+", parts) + re.findall(r"`([A-Z]\w+)`", way):
             if not any(look.library(of).find(n.replace("v.", "View.")) for of in ("invar", *HALVES)):
                 yield "GUIDE_NAME", Path(look.__file__), f"for {other} it names {n}, which is not there"
+        for half in HALVES:
+            there, way = look.told(here, half)
+            if not there and not way:
+                yield "GUIDE_NAME", Path(look.__file__), f"for {other} it says nothing to who writes for the {half}: after a `|`, how it is done there"
+            for t in re.findall(r"`guide (\w+)", way * (not there)):
+                if t not in {topic for *_, topic in look.chapters(half)}:
+                    yield "GUIDE_NAME", Path(look.__file__), f"for {other} it sends to `guide {t}`, which the {half}'s guide has not"
     for half, pkg in HALVES.items():
         for name, ((of, m), *_) in look.library(half).at.items():
             if of == pkg and m[1] == "fn" and re.fullmatch(r"[A-Z]\w*", name) and f"{pkg}::{name}(" not in look.show(name, half):
@@ -120,8 +130,9 @@ def ask_faults(root):
         elif line and line[0] != "#":
             asked, _, meant = line.partition(" = ")
             said = tool().look.fits(asked, half)
-            first = [x.split("  Not for:")[0] for x in said[:3]]
-            if not (said and said[0].startswith("There is no") if meant == "none" else set(meant.split()) & set(re.findall(r"\w+", " ".join(first)))):
+            first, none = [x.split("  Not for:")[0] for x in said[:3]], bool(said) and said[0].startswith("There is no")
+            kind, *more = meant.split()
+            if not (none and all(w in said[0] for w in more) if kind == "none" else not none and {kind, *more} & set(re.findall(r"\w+", " ".join(first)))):
                 yield "GUIDE_ASK", path, f"{half}: `look --for {asked}` should say {meant}, and says first: " + " / ".join(x[:60] for x in first)
 
 
@@ -186,7 +197,8 @@ def planted(path):
 
 
 def red_faults(path, said):
-    """The file begins with a `//!` for each fault: what `see` has to say of it, and it has to say no more than that."""
+    """The file begins with a `//!` for each fault: what `see` has to say of it, and it has to say no more than that.
+    So what is right and only looks like a fault stands in those files too: a rule that would call it one is found here."""
     wanted, count = re.findall(r"^//! (.*)$", path.read_text("utf-8"), re.M), re.search(r"see: (?:it does not compile.*\()?(\d+)", said)
     if not count or int(count[1]) != len(wanted) or any(w not in said for w in wanted):
         yield "GUIDE_RED", path, f"these faults are planted: {wanted}, and `see` says: {said[:3000]}"

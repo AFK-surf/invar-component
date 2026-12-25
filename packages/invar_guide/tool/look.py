@@ -7,50 +7,13 @@ from base import *
 INVAR = ("view", "ui", "signals", "nav", "collections", "headless", "headless_core", "hostapi")  # (what an app calls of Invar itself)
 DIRS = {**{p: os.path.join(os.path.dirname(DIRS["ui"]), p) for p in INVAR}, **DIRS}  # (also what its pion.toml does not name yet)
 DIRS["collections"] = DIRS.get("ordered_collections", DIRS["collections"])  # (what that one has, it hands on as its own)
-# What others call it, and what it is here. (The gate looks up what stands on the right; a name that the app's half has not is left out.)
-ELSEWHERE = {
-    "map": "collections::arr_map(items, f)", "filter": "collections::arr_filter(items, f)", "find": "collections::arr_find_first(items, f), an option",
-    "any, some": "collections::arr_any(items, f)", "all, every": "collections::arr_all(items, f)", "append": "items.push(one), items.extend(more)",
-    "sort_by, sorted": "collections::arr_sort_by_key(copy, fn(it) { it.name }), in place", "to_lower, to_lowercase": "headless_core::ascii_lower(text)",
-    "substring": "text.slice(from, to).to_string(), in bytes", "parse_int": "text.to_int(), an option", "unwrap": "it.unwrap_or(another), or match",
-    "Field::get, Field::value": "field.text(), what is typed in it, followed", "println, print": 'ui::log("...")', "localStorage, sessionStorage, cookie": "kept, keep, keep_on: `guide web`", "Router, useRouter, Route": "address_kept: `guide web`", "now, Date": "the day it is: `guide state`, its last part",
-    "useState": "signals::signal(first)", "useEffect": "v.reacts(fn() { it.get() }, fn(now) { ... })", "flex": "v.fill()",
-    "on_click, on_tap": "on_press", "align": "v.align_items(.Middle)", "justify_content": "v.justify(.Between)", "spacing": "v.gap(8.0)", "View::padding": "v.pad(16.0), v.pad_xy(24.0, 16.0)",
-    "opacity": "v.alpha(0.5)", "color": "v.ink(colour)", "absolute": "v.over_xy(x, y)", "HStack": "v.row(true)", "VStack": "a box is a column",
-    "Box": "v.box(fn(v) { ... })", "ForEach": "v.each(items, key, row)", "Text": "Body, Title, Caption", "NavigationStack": "NavStack", "TabView": "TabBar",
-    "List": "ListRow, WellGroup, Item", "Group": "Section, WellGroup", "Divider": "Separator", "TextInput": "Input, TextField", "TextEditor": "Textarea, TextArea",
-    # (what a person calls it: these `look --for` reads too. The first is the one meant)
-    "modal, popup": "Dialog, Sheet, Popover, Alert", "bottom sheet, action sheet, side panel, slide over": "Sheet, Drawer, ConfirmationDialog",
-    "confirm, are you sure, delete": "AlertDialog, ConfirmationDialog", "toast, snackbar, flash message, saved message": "Sonner, ToastOverlay",
-    "loader, loading": "Skeleton, SkeletonCard, Spinner", "dropdown, picker, country": "Select, SelectField, DropdownMenu, PopUpButton", "date picker": "DatePicker, DateSheet",
-    "time picker, time of day": "TimePicker, TimeSheet", "fold, accordion, collapse": "DisclosureGroup, Accordion, Collapsible", "email address, url": "Input, TextField",
-    "overflow menu, three dots, kebab": "MenuButton, ContextMenu", "autocomplete, typeahead, multiselect, choose several, tag people": "Combobox, SelectField",
-    "tag input, chip input": "TokenField", "text area, multiline": "Textarea, TextArea", "radio": "RadioGroup, RadioRow", "toggle, on off": "Switch, Toggle",
-    "one time code, verification code, otp, pin code": "InputOTP, OTPField", "quantity, plus minus, counter": "Stepper", "upload, attach": "MediaPickerField, Dropzone",
-    "profile picture, change photo": "ImageWell, Avatar, MediaPickerField", "money, currency, price": "AmountField", "price range": "RangeSlider",
-    "log in, login, sign in, sign up": "Form, TextField, PasswordField", "checkout, multi step": "WizardStepper", "pricing plan": "RadioCards",
-    "error message, validation": "Field, FieldGroup, InlineNotice, Alert, Banner", "warning": "Alert, Banner", "notification bell, unread count": "Badge",
-    "status label, status pill": "Tag, StatusPill", "onboarding, tour, welcome, get started, first step": "SetupGuide, Walkthrough, FeaturePromo", "avatar stack, facepile": "AvatarGroup, AvatarStack",
-    "long list, thousands of rows, many rows, infinite scroll, virtual list": "WindowedList, DataTable", "swipe to delete": "SwipeRow",
-    "donut": "PieChart, ShareChart", "sparkline, line chart": "TrendLine, LineChart", "bar chart": "BarChart, MonthBars", "message box": "ChatComposer, Composer, AgentComposer",
-    "delivery, order status": "Timeline", "pages of results, page numbers": "Pagination", "hint": "Tooltip", "kpi, dashboard number": "StatCard, MetricCard, Metric, StatStrip", "gallery": "CoverGrid, ImageViewer", "full screen photo, lightbox, zoom": "ImageViewer", "slideshow": "Carousel, SnapCarousel",
-    "account menu, user menu, sign out": "ProfileMenu, MenuButton, DestructiveRow", "hamburger": "SideDrawer, Sidebar", "floating button": "FAB",
-    "bottom navigation": "TabBar", "back button": "Breadcrumb, NavBar", "hotkey, keyboard shortcut": "Shortcut", "rich text, wysiwyg": "MarkdownEditor",
-    "activity, timeline, what happened, audit log, event log": "ActivityItem, Timeline", "event, agenda, schedule, week view": "AgendaDay", "qr": "QrCode",
-    "signature, draw, sketch": "SketchPad, SketchDrawer",
-}
-# What a half has nothing for, in a person's words, and what one makes it of. (Told where no part of that half that `ELSEWHERE` names fits as well.)
-NONE = {
-    "activity, timeline, what happened, audit log, event log": "A `Section` for each day, an `Item` for each thing that happened, the newest first",
-    "event, agenda, schedule, week view": "`Calendar` has days alone. A `Section` for each day with an `Item` for each event reads best; a month is a `v.grid(…)` seven wide",
-    "map, location": "A picture of the place in a box (`guide pictures`), and a press on it that opens a map: `ui::open_url`",
-    "qr, barcode": "Its picture, made elsewhere, in a box (`guide pictures`)", "signature, draw, sketch": "A box that follows the pointer: `v.on_drag`",
-    "phone number": "One line of text, and a check that says how to write it: `guide forms`", "street address, postal address": "A field for each of its lines: `guide forms`",
-    "scatter, heatmap, heat map, candlestick, gantt, funnel": "A chart of your own: `guide theme`, \"A part of your own\"",
-    "spreadsheet, editable table": "A table with a field in each cell; hundreds of rows of them are too many",
-    "browser, back button of the browser, browser address, deep link, share a link, stay after reload, permalink, browser history": "The address keeps where one is: `guide web`", "remember, keep a draft, keep a setting": "`keep` and `kept`: `guide web`",
-    "pdf, web page, embed": "A link that opens it: `ui::open_url`",
-}
+# What others call it = what it is here: `words.txt` says how its lines are read.
+ELSEWHERE = dict(x.split(" = ", 1) for x in read(os.path.join(GUIDE, "tool", "words.txt")).split("\n") if x and x[0] != "#")
+# Words that say nothing; and words that say nothing by themselves, so that "a simple map view" names a map (but an "app bar" is no other bar).
+LITTLE = """a an and any anything are as at be but can do does for from give have here how if in into is it its let me my need of one or our own
+ put should so some someone something that the their them then there they this to us want was way what when where which who will with you your""".split()
+IDLE = """use using show display add insert create make build render implement new simple basic custom nice component widget control element view
+ user app application screen React Radix Themes shadcn MUI Material SwiftUI UIKit AppKit Flutter NS android iOS macOS windows"""
 AT_HAND = ("View", "Field", "Signal", "ReadSignal", "Ref", "Live", "Scroll", "Tree", "ViewRef", "NodeId", "Key")  # (told of only where asked for by name)
 DECL = re.compile(r"^pub(?:\([a-z]+\))? (fn|enum|struct|let) ([A-Za-z_][\w:]*)", re.M)
 LONG = 120  # (an enum whose values take more is told on a line of its own)
@@ -211,37 +174,102 @@ def rows(pkg):
 
 @lru_cache
 def chapters(half):
-    """The headings of the guide: each with its topic, and with the words under it."""
+    """The headings of the guide: each with the words under it, and its topic."""
     folders = (os.path.join(GUIDE, "guide"), os.path.join(DIRS[PACKAGES[half] + "_ui"], "guide"))
     pages = [(f[:-3], read(os.path.join(d, f))) for d in folders if os.path.isdir(d) for f in sorted(os.listdir(d)) if f.endswith(".md")]
-    return [(head, words[:400], topic) for topic, s in pages if topic != "components" for head, words in re.findall(r"^## (.*)\n+((?:(?!## ).*\n?)*)", s, re.M)]
+    return [(head, words[:600], topic) for topic, s in pages if topic != "components" for head, words in re.findall(r"^##? (.*)\n+((?:(?!## ).*\n?)*)", s, re.M)]
+
+
+def tokens(s):
+    return [w.lower() for w in re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z0-9]+", s)]
+
+
+@lru_cache(None)
+def stem(w):
+    """A word without its ending, so that "tagging", "tagged" and "tags" are a "tag". Never a part of a word: a countdown is no country."""
+    w = w.replace("our", "or")
+    if len(w) > 3 and not w.endswith(("ss", "us", "is", "news")):
+        w = re.sub("(?<=[sxzh])es$|s$", "", w)
+    if m := re.match("(.*[aeiouy].*[^e])(?:ing|ed)$", w):
+        w = m[1] + "e" * bool(re.fullmatch("[^aeiou][aeiouy][^aeiouwxy]", m[1]))  # (saved: save; edited: edit)
+    w = re.sub("(ie|y)$", "i", w)
+    return re.sub(r"([^aeiou])\1$", r"\1", w[:-1] if w[-1] == "e" and len(w) > 4 else w)
 
 
 def stems(s):
-    """What the words of `s` begin with, but for those that say nothing: so "Files" is found by "file"."""
-    return {re.sub("(ing|ed|es|s|e)$", "", w.lower())[:5] for w in re.findall(r"[A-Z]?[a-z0-9]+", s)} - set("a an and for from i is it my of or that the with".split())
+    return set(map(stem, tokens(s)))
 
 
-def best(asked, said, more=lambda row: 0):
+@lru_cache(None)
+def known():
+    """Every word that the lists of components, or `ELSEWHERE`, are written with."""
+    return frozenset(stems(" ".join([*ELSEWHERE, *(c for h in halves() for row in rows(PACKAGES[h] + "_ui") for c in row[:2])])))
+
+
+def sense(s):
+    """Its words but for the little ones. "drop down" is a dropdown and a "datepicker" a date picker, where the other is how it is written here."""
+    out, words = [], [w for w in tokens(s) if len(w) > 1]  # (as one writes it, a word may be cut in two)
+    while words:
+        w = words.pop(0)
+        cut = next((k for k in range(3, len(w) - 2) if {stem(w[:k]), stem(w[k:])} <= known()), 0) if stem(w) not in known() else 0
+        joined = words and stem(w + words[0]) in known()
+        out += [w + words.pop(0)] if joined else [w[:cut], w[cut:]] if cut else [w]
+    return {stem(w) for w in out if w not in LITTLE} or set(map(stem, out))
+
+
+def telling(words):
+    """Of what `sense` gives those that say something by themselves, where there are any."""
+    return words - stems(IDLE) or words
+
+
+def best(asked, said, read=stems):
     """The rows of `said` that fit `asked`, best first: a word that few have counts for more, and one in the first cell twice."""
-    held = [(stems(r[0]), stems(r[1]), r) for r in said]
-    rare = {w: 1 / max(1, sum(w in a | b for a, b, _ in held)) for w in stems(asked)}
-    score = lambda x: sum(rare[w] * (2 * (w in x[0]) + (w in x[1])) for w in rare) + more(x[2])
+    held = [(read(r[0]), read(r[1]), r) for r in said]
+    rare = rarity(read(asked), [a | b for a, b, _ in held])
+    score = lambda x: sum(rare[w] * (2 * (w in x[0]) + (w in x[1])) for w in rare)
     return [x[2] for x in sorted(held, key=score, reverse=True) if score(x)]
 
 
+def rarity(words, texts):
+    return {w: 1 / max(1, sum(w in t for t in texts)) for w in words}
+
+
 def fits(asked, half):
-    """What `look --for` says: what this half has nothing for, then its components that fit `asked`, by what the guide says of them and by what others call them."""
-    words, there = stems(asked), library(half).at
-    called = lambda names: [(here, len(w) / len(words)) for said, here in names.items() for w in map(stems, said.split(", ")) if w and w <= words]
-    meant = {}  # (each component by how much of what was asked is a name of it; of several under one name the first is meant)
-    for here, share in called(ELSEWHERE):
-        for at, n in enumerate(n for n in here.split(", ") if n in there):
-            meant[n] = max(meant.get(n, 0), 3 * share - at / 4)
-    lines = [f"There is no component for that. {here}." for here, share in sorted(called(NONE), key=lambda x: -x[1])[:1] if 3 * share > max(meant.values(), default=0)]
-    got = best(asked, rows(PACKAGES[half] + "_ui"), lambda r: max(meant.get(n, 0) for n in re.findall(r"\w+", r[0])))
-    lines += [f"{n}: {good}" + f"  Not for: {bad}" * bool(bad) for n, good, bad in got[:8]]
-    return lines + [f"`guide {topic}`: {head}" for head, _, topic in best(asked, chapters(half))[:3]]
+    """What `look --for` says: the components that fit `asked`, by their names, by what others call them, and last by what the guide says of them.
+    That there is none, only where what was asked is, as a whole, the name of what this half has nothing for."""
+    every = sense(asked)
+    words = telling(every)
+    if not words:
+        return []
+    said = [(re.findall(r"\b[A-Z]\w+", r[0]), sense(r[0] + " " + r[1]), r) for r in rows(PACKAGES[half] + "_ui")]
+    rare = rarity(words, [text for _, text, _ in said])
+    # (the thing that is meant is said last, "a collapsible sidebar", but for what is said of it: "a link in a text". It counts most)
+    for w in sense(" ".join(tokens(re.split(r"\b(?:in|of|on|to|for|with|at|from|by)\b", asked)[0])[-1:])) & words:
+        rare[w] = 1.5 * max(rare.values())
+    part = lambda s: sum(rare[w] for w in s & words) / sum(rare.values())  # (how much of what was asked `s` names)
+    held = lambda s: part(s) if s <= every else 0
+    written = ["".join(w.split()).lower() for w in (asked, " ".join(w for w in asked.split() if not sense(w) <= stems(IDLE)))]
+    # (a name out of code is met whole or not at all; one that is a plain word too, as `map`, gives way to what people mean by it)
+    others_say = lambda n: held(sense(n)) if n[0] != "`" else (0.95 + 0.05 * (n != n.lower())) * (n[1:-1].lower() in written)
+    alike = lambda s: held(s) - 0.03 if s <= words else part(s) * len(s & words) / len(s) / 3
+    named, ways = {n: alike(telling(sense(n))) for names, _, _ in said for n in names}, []
+    for others, here in ELSEWHERE.items():
+        parts, way = told(here, half)
+        much, name = max((others_say(n), n.strip("`")) for n in others.split(", "))
+        for at, n in enumerate(parts):
+            named[n] = max(named.get(n, 0), much - at / 12)
+        ways += [(much, name, way)] * (much > 0 and not parts)
+    found = []
+    for names, text, (n, good, *bad) in said:
+        much = max([0, *(named.get(n, 0) for n in names)]) + part(text) / 5
+        found.append((much, f"{n}: {good}" + f"  Not for: {bad[0]}" * bool(bad and bad[0])))
+    ways.sort(key=lambda x: -x[0])
+    whole, near = bool(ways) and ways[0][0] > 0.94 and max(named.values()) < 0.9, max(found + ways)[0] < 0.4
+    found = sorted(found, key=lambda x: -x[0])[:8] + [(much, f"{name}: {way}.") for much, name, way in ways[whole:]]
+    lines = [f"There is no component for that: {ways[0][2]}."] if whole else ["Nothing here is called just that. The nearest, by what is said of them:"] * near
+    lines += [line for much, line in sorted(found, key=lambda x: -x[0]) if much > max(max(found)[0] / 3, 0.3 * whole)]
+    told_of = [(head, topic) for head, text, topic in best(asked, chapters(half), lambda s: telling(sense(s))) if part(sense(f"{topic} {head} {text}")) > 0.6]
+    return (lines if len(lines) > near else []) + [f"`guide {topic}`: {head}" for head, topic in told_of[:3]]
 
 
 @lru_cache
@@ -300,21 +328,34 @@ def show(name, half=None, told=None, brief=False):
     return "\n".join(out)
 
 
+def told(here, half):
+    """The right side of a line of `ELSEWHERE`: the components of it that `half` has, and the way it is done without one."""
+    parts, _, way = here.partition("|")
+    return [n for n in re.findall(r"\w+", parts) if n in library(half).at], way.strip()
+
+
+def called(name, half, of=""):
+    """What it is here that others call `name`: a name out of code as it is written, else words that say the same."""
+    there = [(w, here) for words, here in ELSEWHERE.items() for w in words.split(", ")]
+    here = next((here for n in (f"`{of}::{name}`", f"`{name}`") for w, here in there if w.lower() == n.lower()), "")
+    here = here or next((here for w, here in there if w[0] != "`" and sense(w) == sense(name)), "")
+    parts, way = told(here, half)
+    return [] if name in parts else parts or [way] * bool(way)
+
+
 def instead(name, of="", half=None):
     """For a name that is not there: what it is here, where others call it so; else the names near it (of the type `of`)."""
     *_, over, name = "", *name.replace(".", "::").split("::")
-    of = of or over * over[:1].isupper()
-    called = {w.lower(): here for words, here in ELSEWHERE.items() for w in words.split(", ")}
-    said = called.get(f"{of}::{name}".lower()) or called.get(name.lower(), "") * (of != "Option" or name == "unwrap")
-    here = ", ".join(x for x in said.split(", ") if not re.fullmatch(r"[A-Z]\w+", x) or x in library(half).at)
+    of, half = of or over * over[:1].isupper(), half or halves()[0]
+    here = called(name, half, of) if of != "Option" or name == "unwrap" else []
     # (what an array does elsewhere by a method, `collections` does by a function: `arr_fold`, `opt_map`)
     by = ("", "collections") if of in ("Array", "Option") else (of, over if over in DIRS else "")
     near = library(half).near(name, *by) or library("invar").near(name, *by)
-    return "here it is: " + here if here else f"near it{by[1] and ' in ' + by[1]}: " + ", ".join(near) if near else ""
+    return "here it is: " + ", ".join(here) if here else f"near it{by[1] and ' in ' + by[1]}: " + ", ".join(near) if near else ""
 
 
 def look(a):
-    hs, told = halves(a.half), set()
+    hs, seen = halves(a.half), set()
     if a.icon:
         s = read(os.path.join(DIRS["invar_icons"], "src", "list.pion"))
         names, words = (re.findall(r'"((?:[^"\\]|\\.)*)"', s.split("pub fn " + f)[1].split("\n}")[0]) for f in ("invar_names", "invar_words"))
@@ -325,6 +366,9 @@ def look(a):
         print("\n".join(out) or "nothing by those words: `guide components` has them all")
     else:
         globals().update(ROOM=4 if len(a.names) < 3 else 1)
-        out = [show(n, a.half, told) or f"{n}: there is none; " + (instead(n, "", a.half) or "`guide components` has them all") for n in a.names]
+        out = [show(n, a.half, seen) or f"{n}: there is none; " + (instead(n, "", a.half) or "`guide components` has them all") for n in a.names]
+        # (a name may be there and be something else than what one knows by it: `today` is a day of the calendar's)
+        also = [f"`{n}`" in ", ".join(ELSEWHERE).split(", ") and called(n, hs[0]) for n in a.names]
+        out = [f"{n}: what others call so is here: {', '.join(y)}\n" * (bool(y) and ": there is none; " not in x) + x for n, x, y in zip(a.names, out, also)]
         text = "\n\n".join(out) or "look: name some, as in `look Button Dialog`. `guide components` says which there are, and what for"
         print(text if len(text) <= MOST else text[: text.rfind("\n", 0, MOST - 80)] + "\n(cut here: ask for fewer names at a time)")
