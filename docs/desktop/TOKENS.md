@@ -914,7 +914,8 @@ pub fn PresetWindow(root : view::View, code~ : String) -> view::View {
   in light or dark. With none above it a subtree is drawn in the system's light or dark.
 - While the person has the system ask for more contrast (`ui::more_contrast()`) every look is made at `Contrast::High`,
   whatever its preset says. `provide_suite` with no look above it is the window's, and has the system's own bars drawn
-  light or dark as it is.
+  light or dark as it is. There `⌘` (elsewhere `Ctrl`) with `+`, `-` and `0` makes all of the window larger, smaller and
+  as it was (`window_zooms`), where nothing in it took the key; `zoom_keys=false` leaves these keys alone.
 - `provide_look(v, f)` gives `v`'s subtree its holder's preset as `f` turns it (`inverted()`, `with_contrast(…)`,
   `with_brand(seed)`, `with_edge(…)`, `branded()`, `with_canvas_tone(…)`): the preset is changed, never a colour, so
   the dark twin, the contrast and every press come with it; a dialog or a menu opened inside takes it on. Call it

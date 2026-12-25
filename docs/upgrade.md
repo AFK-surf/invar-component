@@ -712,3 +712,4 @@ A change to a public name adds its row here, in the pull request that makes it.
 | Desktop: a `Card` or a `StatCard` straight in a `Pressable` showed nothing of the pointer, the press or being off | it shows them itself, and the focus ring takes its corners: a wash or an alpha of the app's own on it goes |
 | Desktop: more contrast asked of the system changed nothing | every look is at `Contrast::High` while it is asked for; an app that turned `contrast` by `ui::more_contrast()` drops that |
 | Desktop: an app told the system's bars its look (`hostapi::set_dark`) | `provide_suite` at the window's root does |
+| Desktop: a window had no keys to make it larger | `provide_suite` at the window's root takes `⌘` / `Ctrl` with `+`, `-`, `0` where nothing else did; an app with a `ui::set_window_key_left_handler` of its own says `zoom_keys=false` |

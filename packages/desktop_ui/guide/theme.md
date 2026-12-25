@@ -28,6 +28,7 @@ pub fn app_look() -> desktop_tokens::SuitePreset {
 | flat; no lines; strong lines | `finish: .Flat`; `edge:` `.None`, `.Line`, `.Bold` |
 | calm, playful, no motion | `feel:` `.Restrained`, `.Lively`, `.Instant` |
 | easier to read | `contrast: .High`. Who asks the system for more contrast has it already |
+| larger, all of it | nothing: ⌘ + makes the window larger, ⌘ 0 as it was |
 | a side bar in the brand's colour | not the look: `Sidebar(look=.Branded)` |
 | a dark side bar | a look of its own round the `Sidebar`, below. `Sidebar(look=.Inverted)` is the other way round from the page: light at night |
 | a button in a colour of its own | not the look: `style=desktop_tokens::ButtonStyle::new(.Danger, .Outline)` on it |
