@@ -1082,6 +1082,11 @@ fn picked(label~ : () -> String) -> Int {
 }
 
 ///|
+fn Tagged(_parent : Int, label~ : () -> String) -> Int {
+  label().length()
+}
+
+///|
 fn card(subtitle? : () -> String) -> Int {
   subtitle.unwrap_or(fn() { "" })().length()
 }
@@ -1106,6 +1111,8 @@ UPGRADE_LINES = [
      """let f = Row::{ name: fn() { "q" }, n: button(5, label=fn() { "in" }) }"""),
     ("""let g = Lead::Unit("kg")""", """let g = Lead::Unit(fn() { "kg" })"""),
     ("""let h = button(6, cancel_label="no", label=fn() { "y" })""", """let h = button(6, label=fn() { "y" })"""),
+    # In a tag, no comma goes with it
+    ("""let _ = <Tagged in={1} cancel_label=>{ "no" } label=>{ "y" } />""", """let _ = <Tagged in={1} label=>{ "y" } />"""),
     # A `match` wrong in every arm, whole; an argument that may be left out
     ("""let i = picked(label=match a { 0 => { "a" }; 1 => if on { "b" } else { "c" }; _ => name })""",
      """let i = picked(label=fn() { match a { 0 => { "a" }; 1 => if on { "b" } else { "c" }; _ => name } })"""),
@@ -1169,8 +1176,8 @@ def test_upgrade_puts_right():
         assert count > 0 and old.read_text(encoding="utf-8") == before, count
         # An argument nobody named to take out stays, and is said to be left
         _, left = upgrade.upgrade(old.parent.parent)
-        assert [e["message"].split("`")[1] for e in left] == ["cancel_label"] * 2, left
-        assert old.read_text(encoding="utf-8").count("cancel_label") == 2, old.read_text(encoding="utf-8")
+        assert [e["message"].split("`")[1] for e in left] == ["cancel_label"] * 3, left
+        assert old.read_text(encoding="utf-8").count("cancel_label") == 3, old.read_text(encoding="utf-8")
         # All of it put right: it builds, and is what a hand would write
         _, left = upgrade.upgrade(old.parent.parent, ["cancel_label"])
         assert left == [] and old.read_text(encoding="utf-8") == done, (left, old.read_text(encoding="utf-8"))

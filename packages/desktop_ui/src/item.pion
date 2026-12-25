@@ -47,22 +47,12 @@ pub fn ItemAction::new(glyph : String, label : () -> String, on_press : () -> Un
   ItemAction::{ glyph, label, on_press }
 }
 
-///| How far in from its sides the row `v` stands what it holds (tracked): on the side line of what holds it where that
-///| has one (`row_side_ctx`: a well's), else `item_side`. In what stands all it holds in from its own sides already
-///| (`0`: a popover, a disclosure group) it keeps `item_side`, the room its wash has round its words.
-fn item_side_of(v : view::View) -> Double {
-  match row_side_ctx.untracked(v) {
-    Some(line) if line > 0.0 => line
-    _ => desktop_tokens::theme(v).gap(desktop_tokens::item_side)
-  }
-}
-
-///| Where the words of the row `v` start after `lead` (`big`: its avatar a size up; `marked`: one that may be marked).
-///| Of a lead the caller draws only the row's own side is known.
-fn item_column(v : view::View, lead : ItemLead, big : Bool, marked : Bool) -> Double {
-  let after = fn(w : Double, gap : Double) -> Double { item_side_of(v) + w + desktop_tokens::theme(v).gap(gap) }
+///| Where the words of the row `v` start after `lead`, which stands `side` in (`big`: its avatar a size up; `marked`: one that
+///| may be marked). Of a lead the caller draws only the row's own side is known.
+fn item_column(v : view::View, side : Double, lead : ItemLead, big : Bool, marked : Bool) -> Double {
+  let after = fn(w : Double, gap : Double) -> Double { side + w + desktop_tokens::theme(v).gap(gap) }
   match lead {
-    LeadNone | LeadCustom(_) => item_side_of(v)
+    LeadNone | LeadCustom(_) => side
     LeadGlyph(_) => after(desktop_tokens::item_glyph, desktop_tokens::item_gap)
     LeadTile(_) => after(desktop_tokens::item_tile, desktop_tokens::item_tile_gap)
     LeadAvatar(_) => after((if big { AvatarSize::M } else { AvatarSize::S }).d(), if marked { desktop_tokens::item_mark_gap } else { desktop_tokens::item_gap })
@@ -237,12 +227,22 @@ pub fn Item(
   one_line~ : Bool = false,
   value? : () -> String,
 ) -> view::View {
-  // (with room round it, in a page's section; else close under the row before it, as a list's rows are)
-  let place = row_place_ctx.untracked(parent)
-  let roomy = place == RowPlace::Roomy
-  let room = row_room(parent)
-  // (glanced at in a list, its words close by their lead and its second line quiet; read on a page and in a table)
-  let read = roomy || place == RowPlace::Cell
+  let disabled = pressable_off(parent, disabled)
+  // (as the well or the card that holds it sets its rows; in a table's cell no row of its own; else close, as a list's are)
+  let set = row_set_of(parent)
+  let cell = row_place_ctx.untracked(parent) is Cell
+  let roomy = set is Some(s) && s.roomy
+  // (in from its sides, over and under what it holds, and the least it is tall)
+  let room = fn(v : view::View) -> (Double, Double, Double) {
+    let th = desktop_tokens::theme(v)
+    match set {
+      Some(s) => (s.side, th.gap(s.drop), (s.least)(v))
+      None if cell => (0.0, 0.0, 0.0)
+      None => (th.gap(desktop_tokens::item_side), th.gap(desktop_tokens::item_drop), row_now(v, desktop_tokens::item_h))
+    }
+  }
+  // (glanced at in a list, its words close by their lead; read on a page and in a table)
+  let read = roomy || cell
   let apart = if read { desktop_tokens::item_tile_gap } else { desktop_tokens::item_gap }
   let opens = opens.unwrap_or(roomy && on_press is Some(_))
   // (what its caller puts at its end, else what the row is set to, in words)
@@ -266,20 +266,12 @@ pub fn Item(
       None => false
     }
   }
-  // (counted among the rows of its well, its words' column said, so the cut under it starts under them; under a lead the
-  // caller draws, whose room is not known, from the well's side)
-  let parted = fn(v : view::View) -> Unit {
-    if place == RowPlace::Cell {
-      // (a cell's: no row of its own, as wide as the cell leaves it)
-      let _ = gives_way(v)
-      return
-    }
-    if roomy {
-      separated_over(v, tone=SeparatorTone::Rule, inset=SeparatorInset::Leading(desktop_tokens::section_card_side), end=desktop_tokens::section_card_side)
-    } else {
-      text_column_ctx.provide_by(v, fn() { item_column(v, lead, two(), lead_mark is Some(_)) })
-      separated_over(v, tone=SeparatorTone::Cut, inset=if lead is LeadCustom(_) { SeparatorInset::Full } else { SeparatorInset::Text })
-    }
+  // (under it its line, from its words on; under a lead the caller draws, whose room is not known, from the row's side. A
+  // cell's is as wide as the cell leaves it)
+  let ended = fn(v : view::View) -> Unit {
+    if cell { let _ = gives_way(v) }
+    text_column_ctx.provide_by(v, fn() { item_column(v, room(v).0, lead, two(), lead_mark is Some(_)) })
+    if set is Some(s) { row_line(v, s, from?=if lead is LeadCustom(_) { None } else { Some(SeparatorInset::Text) }) }
   }
   let body = fn(face : view::View, target : view::View) -> Unit {
     // (pointed at, pressed or chosen, on that very frame; never pointed at or pressed while disabled, what takes no
@@ -300,6 +292,8 @@ pub fn Item(
     }
     let reveal = fn() { if kept() { 1.0 } else { lift() } }
     let _ = face.box(fn(ground : view::View) -> Unit {
+      let _ = pressable_goes_off(ground, disabled)
+      row_place_end(ground)
       let fill = selection_fill(ground, selected~, instant=true, by?=if answers { Some(target) } else { None })
       // (what an avatar stands on and its mark is ringed in: what the row shows round it, its fill as it is drawn)
       provide_fill_under(ground, fn() {
@@ -310,15 +304,11 @@ pub fn Item(
       let _ = ground
       .fills_across(view::Live::Is(true))
       .lies_along(view::Live::Is(view::Lies::Middle))
-      .min_height(view::Live::By(fn() { Some(match room { Some(r) => (r.least)(); None => row_now(ground, desktop_tokens::item_h) }) }))
+      .min_height(view::Live::By(fn() { Some(room(ground).2) }))
       .padding(view::Live::By(fn() {
-        let (side, drop) = match room {
-          Some(r) => (r.side, (r.drop)())
-          None => (item_side_of(ground), desktop_tokens::theme(ground).gap(desktop_tokens::item_drop))
-        }
+        let (side, drop, _) = room(ground)
         (side, drop, side, drop)
       }))
-      .group_alpha(view::Live::By(fn() { if disabled() { desktop_tokens::press_off_alpha } else { 1.0 } }))
       let _ = ground.box(fn(whole : view::View) -> Unit {
         let _ = whole
         .row(view::Live::Is(true))
@@ -338,8 +328,6 @@ pub fn Item(
           let _ = row.box(fn(words : view::View) -> Unit {
             // (a line that comes and goes brings the room over it along: none left under a title that stands alone)
             let _ = gives_way(words).gap(view::Live::Is(desktop_tokens::item_line_gap))
-            // (a two-line row's title medium, as Linear's inbox sets it, and any row's with room round it; one line's
-            // regular)
             let status_end = match status {
               Some(g) =>
               Some(fn(line : view::View) -> Unit {
@@ -351,9 +339,9 @@ pub fn Item(
               })
               None => None
             }
-            let weight_by = fn() { if roomy || two() { desktop_tokens::item_title_weight } else { desktop_tokens::row_title_style.weight() } }
+            let weight_by = fn() { row_title_weight(roomy, two()) }
             item_line(words, fn(w : view::View) { let _ = Label(w, text=title, style=desktop_tokens::row_title_style, weight_by~, lines~) }, status_end)
-            let ink = if read { Ink::Secondary } else { Ink::Tertiary }
+            let ink = row_sub_ink(read)
             match (subtitle, meta) {
               (Some(f), None) => { let _ = stands_while_said(Label(words, text=f, style=desktop_tokens::row_sub_style, ink~, lines~), f) }
               (Some(f), Some(m)) =>
@@ -366,7 +354,7 @@ pub fn Item(
             }
           })
         }
-        let ended = fn(end : view::View) -> Unit {
+        let at_end = fn(end : view::View) -> Unit {
           match trailing {
             Some(f) => f(end)
             None => ()
@@ -377,11 +365,11 @@ pub fn Item(
         if trailing is None && !opens && actions.length() == 0 {
           // (nothing at its end: its lead and its words stand in the row itself)
           led(whole)
-        } else if roomy {
-          control_row(whole, words=fn(row : view::View) -> Unit {
+        } else if set is Some(s) && s.roomy {
+          control_row(whole, s, words=fn(row : view::View) -> Unit {
             let _ = row.row(view::Live::Is(true)).gap(view::Live::By(fn() { desktop_tokens::theme(row).gap(apart) }))
             led(row)
-          }, end=ended)
+          }, end=at_end)
         } else {
           // (what ends the row stands in the middle of its height, however many lines its words take: a switch taller
           // than the title's line never pushes that line down)
@@ -392,7 +380,7 @@ pub fn Item(
             .gap(view::Live::By(fn() { desktop_tokens::theme(row).gap(apart) }))
             led(row)
           })
-          ended(whole)
+          at_end(whole)
         }
       })
     })
@@ -404,7 +392,7 @@ pub fn Item(
         let _ = b.fills_across(view::Live::Is(true))
         body(b, b)
       })
-      parted(v)
+      ended(v)
       v
     }
     None =>
@@ -417,12 +405,8 @@ pub fn Item(
         .focusable(view::Live::By(fn() { !disabled() }), keeps=true)
         .says(view::Live::By(fn() { Some(view::said(view::Role::Group, label=title(), value=match value { Some(f) => f(); None => "" }, description=match more { Some(f) => f(); None => "" }, disabled=disabled())) }))
       }
-      // (off, whatever ends the row is not pressed and is given no focus)
-      if trailing is Some(_) {
-        let _ = b.presses(view::Live::By(fn() { !disabled() }), keeps=true)
-      }
-      parted(b)
       body(b, b)
+      ended(b)
     })
   }
 }

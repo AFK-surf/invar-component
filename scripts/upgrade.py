@@ -243,6 +243,10 @@ def taken_out(src, pos, called, name):
                 return [(a, after.end(), "")]
             before = re.compile(r"\s*,?\s*$").search(src.text[:a])
             return [(before.start(), b, "")]
+        # (a tag's, told of where it stands: no comma, out with the blank before it)
+        tag = at == pos and re.compile(rf"{name}\s*=>?\s*(?=\{{)").match(src.text, at)
+        if tag:
+            return [(len(src.text[:at].rstrip()), src.close[tag.end()] + 1, "")]
     return []
 
 

@@ -34,8 +34,9 @@ Reuses `scripts/check_layers.py`'s comment/string stripper and its layer names (
      overlay's file (`OVERLAY_FOCUS`); the window's keymap is the app's: no component calls `View::keymap`, which
      replaces the whole of it (`WINDOW_KEYMAP`); what the pointer chooses is `on_pointer_moved`, never a reaction to
      `pointed()`, true too for what is scrolled under a pointer that stays still (`POINTER_STILL`); what takes a value and
-     leaves its name to the `Field` round it (`label?`) is that field's control, so it is named, described, off and pressed
-     with it as every other is (`FIELD_CONTROL`: it reaches `field_control`).
+     leaves its name to the `Field` round it (`label?`) is tried in one with every other: named, described, wrong and
+     pressed with it (`FIELD_CONTROL`), and what may be off (`disabled~`) by its own say and by that of the form round it
+     (`OFF_CONTROL`): each is in the list of the test that tries them all.
   8. Optical & multi-line alignment said once (`OPTICAL_LOCAL_FN`, `OPTICAL_LITERAL_DX`, `OPTICAL_DISC_MISSING`: a
      directional or asymmetric glyph alone in a disc or a square says its `optical=` decision, `OPTICAL_AUTO_STACKED`:
      an `Optical::Auto` glyph is never nudged by hand on top, `MULTILINE_MIDDLE_ALIGN`).
@@ -746,38 +747,51 @@ def check_window_keymap(root):
     return faults
 
 
-FN_START_RE = re.compile(r"^(pub )?fn ([A-Za-z_][\w:]*)\s*(\()", re.M)
-CALLED_RE = re.compile(r"\b([A-Za-z_]\w*)\s*\(")
-MAY_BE_NAMED_RE = re.compile(r"\(\s*\w+\s*:\s*view::View\b.*\blabel\?\s*:", re.S)
+COMPONENT_RE = re.compile(r"^pub fn ([A-Z]\w*)\s*(\()", re.M)
+IN_A_VIEW_RE = re.compile(r"\(\s*\w+\s*:\s*view::View\b")
+MAY_BE_NAMED_RE = re.compile(r"\blabel\?\s*:")
 TAKES_VALUE_RE = re.compile(r"\b(?:on_change|on_select|field)~\s*:")
+MAY_BE_OFF_RE = re.compile(r"\bdisabled~\s*:")
+# What says `disabled` and is no control of its own, by name.
+OFF_NO_CONTROL = {
+    "ContextMenu",  # a right click on what the app put there: `context_menu_test.pion`
+    "Field",  # what holds controls: every one of them is tried in a field and in a form that are off
+    "FieldFrame",  # a box, no press of its own
+    "FieldLabel",  # words
+    "Form",
+    "ImageWell",  # what it does it asks the system for: `image_well_test.pion`
+    "Tooltip",  # whether its tip shows
+}
 
 
-def check_field_control(root):
-    """What takes a value and may be given no label is named by the `Field` round it: it reaches `field_control`."""
-    calls, controls = {}, []
+def _tried(root, name, listed):
+    """The components called in the test file `name` in the functions `listed` finds: its list of what it tries."""
+    path = os.path.join(root, UI_SRC, name)
+    text = cl.read_stripped(path) if os.path.exists(path) else ""
+    return {c for f in re.finditer(rf"^fn {listed}\b.*?^}}", text, re.M | re.S) for c in re.findall(r"\b([A-Z]\w*)\(", f.group(0))}
+
+
+def check_control_tried(root):
+    """A control that may be named by the `Field` round it, or be off, is in the list of the test that holds every one to it."""
+    named, off = _tried(root, "field_test.pion", "field_test_controls"), _tried(root, "turned_off_test.pion", r"turned_off_\w+")
+    faults = []
     for _name, rel, path in cl.sources(UI_SRC, root=root):
         stripped = cl.read_stripped(path)
-        starts = list(FN_START_RE.finditer(stripped))
-        for m, after in zip(starts, starts[1:] + [None]):
-            name = m.group(2)
-            calls[name] = set(CALLED_RE.findall(stripped, m.end(), after.start() if after else len(stripped)))
-            if m.group(1):
-                said = _balanced_call(stripped, m.start(3))
-                if MAY_BE_NAMED_RE.match(said) and TAKES_VALUE_RE.search(said):
-                    controls.append((name, rel, _line_at(stripped, m.start())))
-    faults = []
-    for name, rel, line in controls:
-        seen, left = {name}, [name]
-        while left:
-            for called in calls.get(left.pop(), ()):
-                if called not in seen:
-                    seen.add(called)
-                    left.append(called)
-        if "field_control" not in seen:
-            faults.append(
-                f"[FIELD_CONTROL] {rel}:{line}: `{name}` may be given no `label` and tells no `Field` of itself; name it by "
-                f"`field_name_of` and make it the field's by `field_control`, on the node that says what it is"
-            )
+        for m in COMPONENT_RE.finditer(stripped):
+            name, said = m.group(1), _balanced_call(stripped, m.start(2))
+            if not IN_A_VIEW_RE.match(said):
+                continue
+            at = f"{rel}:{_line_at(stripped, m.start())}: `{name}`"
+            if MAY_BE_NAMED_RE.search(said) and TAKES_VALUE_RE.search(said) and name not in named:
+                faults.append(
+                    f"[FIELD_CONTROL] {at} may be given no `label` and is tried in no `Field`; put it in `field_test_controls` "
+                    f"(`field_test.pion`), which asks that the field names it (`field_name_of`) and has it (`field_control`)"
+                )
+            if MAY_BE_OFF_RE.search(said) and name not in off and name not in OFF_NO_CONTROL:
+                faults.append(
+                    f"[OFF_CONTROL] {at} may be off and is never tried so; put it in a list of `turned_off_test.pion`, which asks that "
+                    f"it goes by `pressable_off(parent, disabled)`: off by its own say and by that of what holds it"
+                )
     return faults
 
 
@@ -1246,7 +1260,7 @@ CHECKS = (
     check_way_bypass,
     check_overlay_focus,
     check_window_keymap,
-    check_field_control,
+    check_control_tried,
     check_pointer_still,
     check_one_direction,
     check_logical_sides,

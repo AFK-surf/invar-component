@@ -6,8 +6,9 @@
 ///| digits, a cell said `End` standing its words at its end (a column of amounts). A row that holds more (two lines, a
 ///| control) is as tall as that asks, with room over and under it: in a card or a well what every row there keeps, on a
 ///| page as much as at its sides (the head's row and a row of one line too), elsewhere `8pt`. One hairline
-///| (`SeparatorTone::Hair`, Linear's full-bleed `1pt` line) over every row but the table's first (the head's line is the
-///| one over the body's first row), none after the last: two lines never meet.
+///| (`SeparatorTone::Hair`, Linear's full-bleed `1pt` line) between each two rows, under the head's, over the foot's, none
+///| under the body's last (`a_row.pion`): two lines never meet. Among a card's or a well's rows it is one of them, its words
+///| and its lines where theirs are.
 ///| A body row washes softly as the pointer is over it (`a_table_row`), on the compositor alone (`laid == 0`), and draws
 ///| a quiet neutral step where it is said chosen. A body row given `on_press` is pressed whole: a click anywhere on it,
 ///| or Enter or Space with the keyboard's focus on it, tells it, as a chosen row is picked in a list. Such rows are one
@@ -50,18 +51,21 @@ let table_ctx : ui_context::Context[Option[headless::Table]] = ui_context::Conte
 ///| What moves the keys between the pressed rows of the table a row is made in.
 let table_rove_ctx : ui_context::Context[Option[headless::RovingFocus]] = ui_context::Context::new(fn() { None })
 
-///| How a table stands, as its parts read it: how dense, where it draws its rules, and what is over and under what its
-///| cells hold (followed).
+///| How a table stands, as its parts read it: how dense, where it draws its rules and how far in from its rows' sides, what is
+///| over and under what its cells hold (as the suite's density lays it), and whether its body gives way with less room than
+///| its rows ask.
 struct TableLook {
   density : desktop_tokens::TableDensity
   rules : desktop_tokens::TableRules
-  drop : () -> Double
+  rule_in : Double
+  drop : Double
+  gives : Bool
 }
 
 ///| The look of the table a part is made in.
 let table_look_ctx : ui_context::Context[TableLook] = ui_context::Context::new(fn() {
   let density = desktop_tokens::TableDensity::Standard
-  TableLook::{ density, rules: desktop_tokens::TableRules::Full, drop: fn() { density.drop() } }
+  TableLook::{ density, rules: desktop_tokens::TableRules::Full, rule_in: 0.0, drop: density.drop(), gives: false }
 })
 
 ///| How the body rows of the table a part is made in draw their wash and chosen fill.
@@ -128,7 +132,7 @@ fn table_row_h_of(section : TableSection, density : desktop_tokens::TableDensity
 fn table_line_h(v : view::View, section : TableSection) -> Double {
   let look = table_look_ctx.untracked(v)
   let (style, _, _) = table_words_of(section, look.density)
-  row_now(v, table_row_h_of(section, look.density)).max(desktop_tokens::style_line_of(v, style) + 2.0 * (look.drop)())
+  row_now(v, table_row_h_of(section, look.density)).max(desktop_tokens::style_line_of(v, style) + 2.0 * desktop_tokens::theme(v).gap(look.drop))
 }
 
 ///| A table called `label` (what a screen reader says of it; none: read by what it holds), holding what `children`
@@ -146,18 +150,20 @@ pub fn Table(
   row_style~ : desktop_tokens::TableRowStyle = desktop_tokens::TableRowStyle::Flush,
   children~ : (view::View) -> Unit,
 ) -> view::View {
-  table_made(parent, label, density, rules, row_style, false, children)
+  table_made(parent, label, density, rules, row_style, children)
 }
 
-///| `Table`; `gives`: its body gives way as it has less room than its rows ask (`DataTable`'s, scrolled in it).
+///| `Table`; `gives`: its body gives way as it has less room than its rows ask (`DataTable`'s, scrolled in it); `rule_in`: how
+///| far in from its rows' sides its rules stand (one hung out past what holds it).
 fn table_made(
   parent : view::View,
   label : () -> String,
   density : desktop_tokens::TableDensity,
   rules : desktop_tokens::TableRules,
   row_style : desktop_tokens::TableRowStyle,
-  gives : Bool,
   children : (view::View) -> Unit,
+  gives~ : Bool = false,
+  rule_in~ : Double = 0.0,
 ) -> view::View {
   // (the suite's density and how its head is written, read as the table is made)
   let th = signals::untracked(fn() { desktop_tokens::theme(parent) })
@@ -166,12 +172,11 @@ fn table_made(
   let head_case = if said == desktop_tokens::TableDensity::FromSuite { th.metrics.table.head_case } else { desktop_tokens::TableHeadCase::Normal }
   // (over and under what its cells hold: the room of where it stands, in a card or a well what every row there keeps, on a
   // page as much as at its sides; a compact one keeps its own wherever it stands)
-  let own = fn(x : Double) -> () -> Double { fn() { desktop_tokens::theme(parent).gap(x) } }
-  let drop = match row_room(parent) {
-    _ if density == desktop_tokens::TableDensity::Compact => own(density.drop())
-    Some(room) => room.drop
-    None if row_place_ctx.untracked(parent) == RowPlace::Column => own(desktop_tokens::table_cell_side)
-    None => own(density.drop())
+  let drop = match row_place_ctx.untracked(parent) {
+    _ if density == desktop_tokens::TableDensity::Compact => density.drop()
+    Rows(set) => set.drop
+    Column => desktop_tokens::table_cell_side
+    _ => density.drop()
   }
   let made = fn(v : view::View, t : headless::Table) -> Unit {
     let _ = v.min_width(view::Live::Is(Some(0.0)))
@@ -180,24 +185,34 @@ fn table_made(
     }
     table_ctx.provide_is(v, Some(t))
     table_rove_ctx.provide_is(v, Some(headless::RovingFocus::new(axis=headless::GroupAxis::Vertical, roving=true, wraps=false)))
-    table_look_ctx.provide_is(v, TableLook::{ density, rules, drop })
+    table_look_ctx.provide_is(v, TableLook::{ density, rules, rule_in, drop, gives })
     if row_style != desktop_tokens::TableRowStyle::Flush {
       table_row_style_ctx.provide_is(v, row_style)
     }
     if head_case != desktop_tokens::TableHeadCase::Normal {
       table_head_case_ctx.provide_is(v, head_case)
     }
-    SeparatedGroup::start(v)
     children(v)
   }
-  parent.box(fn(clip : view::View) -> Unit {
-    let _ = pan_across(clip, fn(content : view::View) -> Unit {
-      let _ = headless::table(content, made, label=label)
-    }, fades=true, gives~)
-    if gives {
-      let _ = gives_way_down(clip)
-    }
-  })
+  let panned = fn(at : view::View) -> view::View {
+    at.box(fn(clip : view::View) -> Unit {
+      let _ = pan_across(clip, fn(content : view::View) -> Unit {
+        let _ = headless::table(content, made, label=label)
+      }, fades=true, gives~)
+      if gives {
+        let _ = gives_way_down(clip)
+      }
+    })
+  }
+  match row_set_of(parent) {
+    // (one of the rows there, its line under all of it: where that stands still as its columns are panned across)
+    Some(set) =>
+    parent.box(fn(v : view::View) -> Unit {
+      let _ = panned(v)
+      row_line(v, set)
+    })
+    None => panned(parent)
+  }
 }
 
 ///| `v`, as tall as it asks where there is the room, giving way where there is less (what it holds scrolls). `v`.
@@ -209,12 +224,23 @@ fn gives_way_down(v : view::View) -> view::View {
 fn table_section(parent : view::View, section : TableSection, children : (view::View) -> Unit) -> view::View {
   parent.box(fn(s : view::View) -> Unit {
     table_section_ctx.provide_is(s, section)
-    // (a track list's one line: over its body, in from both sides as far as the cells' words)
-    if table_look_ctx.untracked(s).rules == desktop_tokens::TableRules::HeadInset && section == TableSection::TableSectionBody {
-      let x = signals::untracked(fn() { desktop_tokens::theme(s).gap(desktop_tokens::table_cell_side) })
-      separator_over(s, inset=SeparatorInset::Leading(x), end=x, tone=SeparatorTone::Hair)
+    let look = table_look_ctx.untracked(s)
+    match look.rules {
+      _ if section != TableSection::TableSectionBody => children(s)
+      Full => {
+        if look.gives { let _ = gives_way_down(s) }
+        row_holds(s, children)
+      }
+      // (a track list's one line: over its body, in from both sides as far as the cells' words)
+      HeadInset => {
+        let (x, tone) = match row_set_of(s) {
+          Some(set) => (set.side, set.tone)
+          None => (signals::untracked(fn() { desktop_tokens::theme(s).gap(desktop_tokens::table_cell_side) }), SeparatorTone::Hair)
+        }
+        separator_over(s, inset=SeparatorInset::Leading(x), end=x, tone~)
+        children(s)
+      }
     }
-    children(s)
   })
 }
 
@@ -253,7 +279,7 @@ pub fn TableRow(
   let section = table_section_ctx.untracked(parent)
   let body = fn(r : view::View) -> Unit {
     if section == TableSection::TableSectionBody {
-      let _ = table_row_ground(r, selected~, settled=fn() { one_of && selected() }, style=table_row_style_ctx.untracked(r))
+      let _ = table_row_ground(r, selected~, settled=fn() { one_of && selected() }, style=table_row_style_ctx.untracked(r), line=table_line_room(r))
       match on_press {
         // (pressed whole: its wash is the row's own, the press shown on it as the pointer's is)
         Some(f) => {
@@ -271,9 +297,10 @@ pub fn TableRow(
       }
     }
   }
+  // (its press first: a target says the least it is itself, and the row's own height holds over that)
   let look = fn(r : view::View, row : headless::TableRow) -> Unit {
-    let _ = table_row_frame(r, section)
     body(r)
+    let _ = table_row_frame(r, section)
     table_row_ctx.provide_is(r, Some(row))
     children(r)
   }
@@ -282,39 +309,44 @@ pub fn TableRow(
     // (a row made outside any table: laid out as one, read out as its words)
     None =>
     parent.box(fn(r : view::View) -> Unit {
-      let _ = table_row_frame(r, section)
       body(r)
+      let _ = table_row_frame(r, section)
       children(r)
     })
   }
 }
 
-///| `r` laid out as a row of `section`: across, as tall as its section's rows, its cells on their middle, a rule over
-///| its top unless it is the table's first row (`counted`: as its group counts it; else a rule over it whatever it is,
-///| a row of a window onto a body under its head, given one row's place after another as it is scrolled). `rule_in`: how
-///| far in from the row's sides its rule stands. In a card or a well of rows (`row_side_ctx`) its first and last words and
-///| its rule stand where those rows' do.
-fn table_row_frame(r : view::View, section : TableSection, counted~ : Bool = true, rule_in~ : Double = 0.0) -> view::View {
+///| The room a body row's line has at the foot of `r`, a row of a table that rules its rows; none where it does not.
+fn table_line_room(r : view::View) -> Double {
+  if table_look_ctx.untracked(r).rules == desktop_tokens::TableRules::Full { desktop_tokens::rule_w } else { 0.0 }
+}
+
+///| `r` laid out as a row of `section`: across, as tall as its section's rows, its cells on their middle, its rule under it
+///| (a foot's over it). In a card or a well its first and last words and its rule stand where the rows there have theirs.
+fn table_row_frame(r : view::View, section : TableSection) -> view::View {
   let look = table_look_ctx.untracked(r)
-  let side = row_side_ctx.untracked(r).unwrap_or(0.0)
-  let (tone, rule_in) = if side > 0.0 { (SeparatorTone::Rule, side) } else { (SeparatorTone::Hair, rule_in) }
-  if side > 0.0 {
-    let _ = r.padding(view::Live::By(fn() {
-      let more = side - desktop_tokens::theme(r).gap(desktop_tokens::table_cell_side)
-      if more > 0.0 { (more, 0.0, more, 0.0) } else { (0.0, 0.0, 0.0, 0.0) }
-    }))
-  }
   let _ = r
   .row(view::Live::Is(true))
-  .min_height(row_h(r, table_row_h_of(section, look.density)))
   .lines_up(view::Live::Is(Some(view::Along::Middle)))
   .shrink(view::Live::Is(0.0))
   // (a track list's rows stand apart by their room alone: its one line is its body's, `table_section`)
-  if look.rules == desktop_tokens::TableRules::Full {
-    if counted {
-      separated_over(r, tone~, inset=SeparatorInset::Leading(rule_in), end=rule_in)
-    } else {
-      separator_over(r, inset=SeparatorInset::Leading(rule_in), end=rule_in, tone~)
+  let line = table_line_room(r)
+  let over = section == TableSection::TableSectionFoot
+  let least = table_row_h_of(section, look.density)
+  match row_set_of(r) {
+    // (among rows its words stand on theirs, and its line has a point of its own)
+    Some(set) => {
+      let _ = r
+      .min_height(view::Live::By(fn() { Some(row_now(r, least) + line) }))
+      .padding(view::Live::By(fn() {
+        let more = (set.side - desktop_tokens::theme(r).gap(desktop_tokens::table_cell_side)).max(0.0)
+        if over { (more, line, more, 0.0) } else { (more, 0.0, more, line) }
+      }))
+      if line > 0.0 { row_line_in(r, set, over~) }
+    }
+    None => {
+      let _ = r.min_height(row_h(r, least))
+      if line > 0.0 { separator_over(r, inset=SeparatorInset::Leading(look.rule_in), end=look.rule_in, tone=SeparatorTone::Hair, foot=!over) }
     }
   }
   r
@@ -337,7 +369,7 @@ fn table_cell_frame(c : view::View, align : TableAlign, width : Option[Double], 
   ))
   .gap(view::Live::By(fn() { desktop_tokens::theme(c).gap(desktop_tokens::table_cell_gap) }))
   .padding(view::Live::By(fn() {
-    let (x, y) = (desktop_tokens::theme(c).gap(desktop_tokens::table_cell_side), (look.drop)())
+    let (x, y) = (desktop_tokens::theme(c).gap(desktop_tokens::table_cell_side), desktop_tokens::theme(c).gap(look.drop))
     (x, y, x, y)
   }))
   match width {

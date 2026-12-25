@@ -160,9 +160,10 @@ WORDS_TABLE_SAMPLES = {"Aa"}
 WORDS_TABLE_GROUP_RE = re.compile(r"^(?:pub )?fn (\w+)::(?:en|zh)\(", re.M)
 # (what these make is read by nobody: a row's key, what a maker of an app is told it got wrong)
 WORDS_TABLE_UNSAID_FN_RE = re.compile(r"(?:pub )?fn (?:\w+::)?\w+_(?:key|fault)\(")
-# (read by nobody, cut out of its line, what else the line says still looked at: a place in the code, a key, an assertion)
+# (read by nobody, cut out of its line, what else the line says still looked at: a place in the code, a key, an assertion,
+# what a maker of an app is told it got wrong)
 WORDS_TABLE_NOT_SAID_RE = re.compile(
-    r'\bloc\s*=\s*"[^"]*"|\b(?:debug_assert|abort)\(.*|\bfollow_eq\(.*?-> String \{.*?\}, fn\('
+    r'\bloc\s*=\s*"[^"]*"|\b(?:debug_assert|abort|view::fault)\(.*|\bfollow_eq\(.*?-> String \{.*?\}, fn\('
     r'|\bkey\s*[=:]\s*(?:if\b[^"]*"[^"]*"\s*\}\s*else\s*\{\s*)?"[^"]*"'
 )
 

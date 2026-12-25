@@ -22,9 +22,13 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
 
 - Dependencies only point down: tokens import no `desktop_ui`; atoms read tokens; nothing imports Invar's `lg` or `glass`.
 - A control that a `Field` may name (`label?`) is called by `field_name_of`, makes itself that field's by `field_control` on
-  the node that says what it is (`FIELD_CONTROL`), is wrong and off through `field_invalid_here` / `field_disabled_here`,
-  and says its own width once, by `natural_w` on what it returns. What lays rows says so (`row_place_ctx`), and what opens
-  over the page begins afresh (`field_state_ends`): no component asks which other one holds it.
+  the node that says what it is (`FIELD_CONTROL`), and says its own width once, by `natural_w` on what it returns. What
+  draws an edge of its own reads `field_invalid_here`. What lays rows says so (`row_holds`), and neither a field nor a row is
+  told to what opens over the page: no component asks which other one holds it.
+- Whether a control is off is asked once, first of all: `let disabled = pressable_off(parent, disabled)`, its own say or that
+  of what holds it. All it does, says and draws goes by that value; it fades itself once, by `pressable_off_alpha`. What
+  holds controls and is off says it to them: `pressable_goes_off` where it is off as one picture (a field, a row, a month's
+  days), `pressable_tells_off` where each control in it is (a form).
 - Invar icons follow the craft standard and motion vocabulary in `docs/invar-icons-spec.md`: shapes cut from true circles
   on one ladder of radii, tangent joints, a real silhouette, full and shared corners, flowing lines, few marks, no crumbs.
   A new icon moves only as the thing it shows moves in life (`icon_gesture`, on the beats of `icon_beat`); otherwise it

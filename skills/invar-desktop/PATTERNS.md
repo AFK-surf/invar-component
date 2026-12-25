@@ -215,10 +215,11 @@ pub struct Profile {
 #render_thread
 pub fn ProfilePage(parent : view::View, me~ : Profile, notices~ : desktop_ui::SonnerHost, on_mail~ : () -> Unit, on_delete~ : () -> Unit) -> view::View {
   let name = ui::Field::new(text=me.name.untracked())
-  // (what is typed is kept as its field is left, or with Return)
+  // (what is typed is kept as its field is left, or with Return; emptied, the name is back)
   let keep = fn() {
     let now = name.text().trim()
     if now != "" { me.name.set(now) }
+    name.set(me.name.untracked())
   }
   let set_picture = fn(now : Option[desktop_ui::ImagePicked]) {
     let was = me.picture.untracked()
@@ -252,7 +253,7 @@ pub fn ProfilePage(parent : view::View, me~ : Profile, notices~ : desktop_ui::So
     })
     let _ = desktop_ui::Section(page, title=fn() { "Danger zone" }, children=fn(card) {
       let _ = desktop_ui::Field(card, label=fn() { "Delete account" }, description=fn() { "Deletes everything only you can see" }, children=fn(end) {
-        let _ = desktop_ui::Button(end, label=fn() { "Delete account…" }, kind=desktop_ui::ButtonKind::Destructive, on_press=on_delete)
+        let _ = desktop_ui::Button(end, label=fn() { "Delete…" }, kind=desktop_ui::ButtonKind::Destructive, on_press=on_delete)
       })
     })
   })
@@ -275,7 +276,7 @@ What makes this right:
 ### A form that is sent
 
 ```pion
-///| An invitation: says what is wrong where it is wrong, once it was tried.
+///| An invitation: says what is wrong where it is wrong, once it was sent with it.
 
 import "desktop_tokens"
 import "desktop_ui"
@@ -298,25 +299,19 @@ pub fn MemberForm(parent : view::View, on_send~ : (String, String, String) -> Un
   let name = ui::Field::new()
   let mail = ui::Field::new()
   let role = signals::signal("editor")
-  let tried = signals::signal(false)
-  let name_error = fn() -> Option[String] { if tried.get() && name.text().trim() == "" { Some("Enter a name.") } else { None } }
-  let mail_error = fn() -> Option[String] {
-    if tried.get() && !mail.text().contains("@") { Some("Enter an address like lin@example.com.") } else { None }
-  }
-  let send = fn() {
-    tried.set(true)
-    if name_error() is None && mail_error() is None {
-      on_send(name.text().trim(), mail.text().trim(), role.get())
-    }
-  }
-  desktop_ui::Form(parent, label=fn() { "Invite a member" }, on_submit=send, footer=fn(foot) {
+  desktop_ui::Form(parent, label=fn() { "Invite a member" }, on_submit=fn() {
+    on_send(name.text().trim(), mail.text().trim(), role.get())
+  }, footer=fn(foot) {
     let _ = desktop_ui::Button(foot, label=fn() { "Cancel" }, on_press=on_cancel, kind=desktop_ui::ButtonKind::Outline)
-    let _ = desktop_ui::Button(foot, label=fn() { "Send invitation" }, on_press=send)
+    // (with no `on_press` a button sends the form it stands in)
+    let _ = desktop_ui::Button(foot, label=fn() { "Send invitation" })
   }, children=fn(body) {
-    let _ = desktop_ui::Field(body, label=fn() { "Name" }, required=true, error=name_error, children=fn(slot) {
+    let _ = desktop_ui::Field(body, label=fn() { "Name" }, required=true, children=fn(slot) {
       let _ = desktop_ui::Input(slot, field=name)
     })
-    let _ = desktop_ui::Field(body, label=fn() { "Email" }, required=true, description=fn() { "The invitation goes here." }, error=mail_error, children=fn(slot) {
+    let _ = desktop_ui::Field(body, label=fn() { "Email" }, required=true, description=fn() { "The invitation goes here." }, check=fn() {
+      if mail.text().contains("@") { None } else { Some("Enter an address like lin@example.com.") }
+    }, children=fn(slot) {
       let _ = desktop_ui::Input(slot, field=mail, placeholder=fn() { "lin@example.com" })
     })
     let _ = desktop_ui::Field(body, label=fn() { "Role" }, children=fn(slot) {
@@ -331,12 +326,21 @@ What makes this right:
 - Every control stands in a `Field`, and nothing is told twice: the control is named, described, drawn wrong and off as
   its field says (`label`, `description`, `error`, `disabled`, `required`). A control on its own is told with its own
   `label=`, `invalid=` and `disabled=`.
-- Errors show after the first try to send (`tried`), not while a person types their first letter. An error says what to
-  do ("Enter an address like …"). It takes the description's line, so nothing round it moves.
-- `Form` counts the fields still wrong at its foot, shows the `⌘Return` shortcut and calls `on_submit` on it (and on
-  Return in a one-line field), wrong fields or not: checking is yours.
-- The foot's buttons: the commit last, as the main call to action (`Ink`); Cancel before it (`Outline`).
-- While it is being sent: `disabled=` on the `Form` turns off all it holds, once.
+- The form checks itself as it is sent: a `required` field with nothing in it and a `check` that says something each say so
+  under their control, the first has the keys, the foot counts them, and `on_submit` is not told. Nothing is wrong while a
+  person types their first letter. There is no "tried" to keep, no guard in `on_submit`, no button turned off till all is
+  filled in.
+- An error says what to do ("Enter an address like …"). It takes the description's line; under a field with none it adds one.
+- `error=` is for what only the app can tell (a server's answer): drawn as long as it says something, it stops nothing.
+- One way to send: the foot's button with no `on_press`, Return wherever nothing else has a use for it, `⌘Return` anywhere in
+  the form. The commit comes last, as the main call to action (`Ink`); Cancel before it (`Outline`).
+- In a `Dialog`, a `Sheet` or a `Drawer` there is no `Form` to send: put the `Field`s in it, and its `Primary` answer sends
+  them the same way.
+- While it is being sent: `loading=` on that button, and `disabled=` on the `Form`, which turns off all it holds, once. Cancel,
+  at the foot, stays.
+- Two fields side by side: a `row` with a gap round them. A text field takes the room there is, a `Select` is as wide as its
+  words, `.width(…)` said on a `Field` stands. Two that are to go one under the other in a narrow window stand in a `grid` of
+  two columns with a least width.
 - `FormLayout::Horizontal` puts the labels in a column at the start, for a long form that is a page of its own; `Vertical`
   (the default) puts each over its control.
 - Sizes: `FieldSize::M` (32pt) by default; `S` (28pt) in a toolbar or a popover; `L` (36pt) for a sign-in's lead field.
@@ -363,8 +367,6 @@ pub fn ProjectActions(parent : view::View, on_delete~ : () -> Unit) -> view::Vie
   let filters = desktop_ui::SheetHost::new()
   let called = signals::signal("Launch plan")
   let name = ui::Field::new()
-  let tried = signals::signal(false)
-  let nameless = fn() { name.text() == "" }
   let view_open = signals::signal(false)
   let owner : signals::Signal[Option[String]] = signals::signal(None)
   let done = signals::signal(true)
@@ -374,19 +376,13 @@ pub fn ProjectActions(parent : view::View, on_delete~ : () -> Unit) -> view::Vie
       desktop_ui::MenuEntry::header("Project"),
       desktop_ui::MenuEntry::item("Rename…", icon="pencil", mods=[desktop_tokens::KeyMod::Command], key="R", on_press=fn() {
         name.set(called.get())
-        tried.set(false)
         rename.show(title=fn() { "Rename project" }, message=fn() { "Links to it keep working." }, actions=[
           desktop_ui::DialogAction::new(fn() { "Cancel" }, on_press=fn() { () }),
-          // (an answer that may be refused: `closes` is asked once `on_press` is done, and the dialog stays while it says no)
-          desktop_ui::DialogAction::new(fn() { "Rename" }, kind=desktop_ui::DialogActionKind::Primary, closes=fn() { !nameless() }, on_press=fn() {
-            tried.set(true)
-            if !nameless() {
-              called.set(name.text())
-            }
-          }),
+          // (the main answer sends the fields it holds: with no name given it is not run, and the dialog says so and stays)
+          desktop_ui::DialogAction::new(fn() { "Rename" }, kind=desktop_ui::DialogActionKind::Primary, on_press=fn() { called.set(name.text().trim()) }),
         ], body=fn(v) {
-          let _ = desktop_ui::Field(v, label=fn() { "Name" }, error=fn() { if tried.get() && nameless() { Some("Give it a name") } else { None } }, children=fn(f) {
-            let _ = desktop_ui::Input(f, field=name, label=fn() { "Name" })
+          let _ = desktop_ui::Field(v, label=fn() { "Name" }, required=true, children=fn(f) {
+            let _ = desktop_ui::Input(f, field=name)
           })
         })
       }),
