@@ -25,7 +25,7 @@ def _line_at(text, i):
 WORDS_FOLLOW_NOT_WORDS = {
     "desktop": {
         # (what a thing is known by; where a piece of code stands)
-        "id", "key", "flight_id", "FilterMenu.open", "loc",
+        "id", "key", "flight_id", "FilterMenu.open", "Sidebar.turned", "loc",
         # (a glyph's name)
         "control_capsule.lead", "control_capsule.trail", "capsule_at.lead", "capsule_at.trail", "glyph_clear.name", "glyph_ends.name",
         "glyph_leads.name", "glyph_trails.name", "glyph_sides.name", "glyph_shapes_on.name", "glyph_letter_shapes.name", "AnimatedGlyph.name",

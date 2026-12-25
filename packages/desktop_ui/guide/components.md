@@ -29,7 +29,7 @@ your own.
 | **`Field`** | A control with its label, a line that describes it, and what is wrong with it: a row in a `Section`, one over another in a `Form`. | A row that ends in words (`Item`). |
 | **`WellRow`** | A row for what no other row is for: a chart, a text, a picture. | A thing with a name (`Item`). |
 | **`Card`** `CardHeader` `CardFooter` | One thing among others like it, side by side, with a head and a foot. | Rows (`Section`); a figure (`StatCard`). |
-| **`Sidebar`** | The app's places in groups, what is new in each; it folds to its icons. | Faces of one page (`Tabs`); things within things (`TreeView`). |
+| **`Sidebar`** | The app's places in groups, what is new in each and what may be done to it; it folds to its icons. | Faces of one page (`Tabs`); things within things (`TreeView`). |
 | **`SplitView`** | A list and the one chosen beside it, a hand between them. | More than two parts (`ResizablePanelGroup`). |
 | **`Tabs`** | The faces of one thing, under its title. | Places of the app (`Sidebar`); fewer of the same rows (`Segmented`). |
 
