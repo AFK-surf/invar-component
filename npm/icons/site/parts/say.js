@@ -1,14 +1,14 @@
 // A sentence typed in words and set in icons: each word the set knows, by name or by meaning, gives way to its drawing.
-import { esc, opens, plain } from "../views.js";
+import { esc, meanings, opens, plain } from "../views.js";
 
-// The same things in the same order in both languages, so one row of icons stands for both.
+// (in every language the same things in the same order, so one row of icons stands for all: the others' are in words/)
 const ready = [
-  ["Pack the camera, catch the train, send a photo home", "带上相机，赶上火车，寄张照片回家"],
-  ["Coffee at sunrise, a window and a book, a sofa and a cat", "咖啡配日出，窗边有书，沙发上有猫"],
-  ["A bone for the dog, water for the plant, a key for the door", "骨头给小狗，清水给植物，钥匙给大门"],
-  ["Rain again: take the umbrella and boots, come home to soup", "又下雨了：带伞，穿靴子，回家喝汤"],
-  ["One bug, one wrench, one long night, and the rocket is ready", "一只虫子，一把扳手，一个夜晚，火箭就绪"],
-  ["A tent, a guitar, a campfire, and all the stars", "一顶帐篷，一把吉他，一堆篝火，满天星星"],
+  "Pack the camera, catch the train, send a photo home",
+  "Coffee at sunrise, a window and a book, a sofa and a cat",
+  "A bone for the dog, water for the plant, a key for the door",
+  "Rain again: take the umbrella and boots, come home to soup",
+  "One bug, one wrench, one long night, and the rocket is ready",
+  "A tent, a guitar, a campfire, and all the stars",
 ];
 
 /* What a word means */
@@ -27,23 +27,26 @@ const first = Object.fromEntries(
   children:baby tired:sleepy happy:smile sad:frown build:hammer paint:paintbrush draw:pencil light:light-bulb wait:hourglass stop:stop start:play open:door-open shopping:shopping-bag lights:light-bulb sweet:candy wine:wine burn:flame glass:water-glass juice:drink`
     .trim().split(/\s+/).map((pair) => pair.split(":")),
 );
-// The search words are English. These are the Chinese ones, icon after icon; "-" keeps a word a word.
-const chinese = `camera 相机 照相机 拍照|image 照片 相片 图片|train 火车 列车|high-speed-train 高铁 动车|subway 地铁|send 寄 发送 寄出|home 家 回家 房子 家里|coffee 咖啡|sunrise 日出 早晨 早上 清晨 早安|sunset 日落 夕阳 傍晚 黄昏|house-window 窗 窗户 窗边 窗外|book 书 一本书|book-open 看书 读书 阅读|sofa 沙发|cat 猫 猫咪 小猫|dog 狗 小狗 狗狗|bone 骨头|droplet 水 清水 水滴|water-glass 喝水|potted-plant 植物 盆栽|key 钥匙|door 门 大门|door-open 出门 开门|lock 锁 锁门 上锁|cloud-rain 下雨 雨 雨天|umbrella 伞 雨伞 带伞|boot 靴子 雨靴|soup 汤 热汤 喝汤|bug 虫子 虫 故障|wrench 扳手 修好 修理 维修|moon 月亮 夜晚 晚上 夜里 晚安|rocket 火箭|rocket-launch 发射|tent 帐篷 露营|guitar 吉他|campfire 篝火|star 星星 星 星光 五角星 收藏|sparkles 闪亮|cloud-sun 天气|sun 太阳 晴天 阳光 夏天|cloud 云 云朵 白云|cloudy 阴天 多云|wind 风 刮风 大风|cloud-snow 下雪|snowflake 雪 雪花 冬天 冷 寒冷|snowman 雪人|rainbow 彩虹|cloud-lightning 打雷 闪电|flame 火 火焰 热 炎热|thermometer 温度 体温|heart 心 爱 喜欢 爱心|heart-broken 心碎 失恋|smile 开心 高兴 快乐 微笑 笑|laugh 大笑|cry 哭 眼泪|angry 生气 愤怒|frown 难过 伤心|sleepy 困 累|cool 酷|bed 床 睡觉 上床 睡|alarm-clock 闹钟 早起 起床|clock 时间 时钟 钟|watch 手表|hourglass 等待 沙漏 等|calendar 日历 星期 周末 日期 日程 会议|plane 飞机 航班 飞|luggage 行李 旅行 旅游 出差|passport 护照|map 地图|map-pin 地点 地址 位置|compass 指南针 方向|car 汽车 车 开车|taxi 出租车 打车|bus 公交 公交车 巴士|bike 自行车 骑车 单车|motorbike 摩托车|ship 船 轮船|sailboat 帆船|anchor 锚|mountain 山 爬山 高山|waves 海 大海 海浪 河|beach-umbrella 海边 沙滩 海滩|island 岛 海岛|tree 树 大树 树林 森林|sprout 发芽 小草 草|leaf 叶子 树叶 秋天|flower 花 花朵 开花 春天 鲜花|rose 玫瑰|sunflower 向日葵|cherry-blossom 樱花|bouquet 花束|cactus 仙人掌|bird 鸟 小鸟|fish 鱼|rabbit 兔子|bear 熊|panda 熊猫|horse 马|cow 牛|sheep 羊|pig 猪|chick 小鸡|duck 鸭子|penguin 企鹅|monkey 猴子|lion 狮子|elephant 大象|dragon 龙|snake 蛇|frog 青蛙|butterfly 蝴蝶|bee 蜜蜂|whale 鲸鱼|dolphin 海豚|teacup 茶 喝茶 热茶|teapot 茶壶|bubble-tea 奶茶|milk 牛奶|beer 啤酒|wine 红酒 酒 葡萄酒|cocktail 鸡尾酒|utensils 吃饭 晚饭 午饭 晚餐 午餐 美食|fried-egg 早餐 早饭 煎蛋|egg 鸡蛋|rice-bowl 米饭|noodles 面条 拉面 面|dumpling 饺子|steamer-basket 包子|sushi 寿司|bread 面包|cake 蛋糕 生日|cookie 饼干|ice-cream 冰淇淋 雪糕|candy 糖 糖果|chocolate 巧克力|burger 汉堡|pizza 披萨 比萨|fries 薯条|apple 苹果 水果|banana 香蕉|orange 橙子 橘子|strawberry 草莓|grapes 葡萄|watermelon 西瓜|lemon 柠檬|carrot 胡萝卜|chef-hat 做饭 厨师 下厨|pot 锅|knife 刀|spoon 勺子|music 音乐 歌 听歌 歌曲|headphones 耳机|stage-mic 唱歌 麦克风|piano 钢琴 弹琴|violin 小提琴|drum 鼓|film 电影|tv 电视|radio 收音机|gamepad 游戏 打游戏|party 派对 聚会 庆祝|balloon 气球|gift 礼物 送礼|fireworks 烟花|trophy 奖杯 赢 冠军 胜利|medal 奖牌|soccer 足球 球|basketball 篮球|tennis 网球|dumbbell 健身 锻炼|footprints 走路 散步 跑步 脚印|phone 电话 打电话|smartphone 手机|laptop 笔记本电脑|desktop-computer 电脑|keyboard 键盘|mouse 鼠标|printer 打印机|mail 邮件 信 写信 来信 一封信|message-circle 消息 信息|chat 聊天 说话 对话|bell 提醒 通知 铃铛|pen 笔 写字 写|pencil 铅笔|paintbrush 画画 画笔|scissors 剪刀|paperclip 回形针|file 文件|folder 文件夹|trash 垃圾桶 删除 垃圾|search 搜索 找 寻找|settings 设置|user 人 用户 我|users 朋友 大家 人们 同事|family 家人 家庭|baby 宝宝 孩子 婴儿|hand 手|hand-wave 你好 再见 挥手|handshake 握手 合作|thumbs-up 赞 点赞|eye 眼睛|ear 耳朵|brain 大脑 想 思考|briefcase 工作 上班|buildings 城市 公司|school 学校 上学|graduation-cap 毕业 学习|backpack 书包 背包|hospital 医院|stethoscope 医生|pill 药 吃药|bandage 受伤 创可贴|store 商店 店 超市|shopping-cart 购物车 购物 买|shopping-bag 逛街 购物袋|banknote 钱 现金 钞票|coins 硬币|credit-card 信用卡 银行卡|wallet 钱包|red-envelope 红包|ticket 票 车票 门票|crown 皇冠 国王|gem 宝石 钻石|diamond-ring 戒指 结婚|light-bulb 灯 灯泡 主意 点子 灵感 开灯|lamp 台灯|candle 蜡烛|battery 电池|plug 插头 充电|fridge 冰箱|washing-machine 洗衣机 洗衣服|shower 洗澡 淋浴|toothbrush 牙刷 刷牙|chair 椅子|broom 扫地 打扫|hammer 锤子|toolbox 工具箱 工具|shirt 衣服 衬衫 上衣|dress 裙子|sneaker 鞋 鞋子 运动鞋|sock 袜子|cap 帽子|glasses 眼镜|sunglasses 墨镜|castle 城堡|church 教堂|bridge 桥|lighthouse 灯塔|earth-asia 地球 世界|planet 星球 行星|telescope 望远镜|ufo 飞碟|bot 机器人|ghost 鬼 幽灵|magnet 磁铁|puzzle 拼图|dice 骰子|chess 下棋 象棋|kite 风筝|swimsuit 泳衣|cloud-fog 雾 起雾|volcano 火山|newspaper 报纸 新闻|code 代码 写代码|check-circle 完成|alert-triangle 小心 注意 危险|- 国家 专家 作家 画家 人家 花钱 花费 花时间 马上 部门 专门 热门 热爱 热闹 手续 选手 对手 歌手 新手 中心 关心 放心 担心 用心 决心 信心 耐心 点心 相信 风格 风景 上海 海报 包括 书法 路由器 星巴克 人工 人生 本人 别人 有人 我们 自我 说明 云南 东山 上山 水平 薪水 雨水 等于 找到 想法 写作 票房 可爱 爱人 亲爱 恋爱 爱好 面前 面对 里面 外面 上面 下面 对面 见面 累计 酒店 茶叶 火爆 门口 冷静 困难 笑话 车站`;
-
-/** The icon each Chinese word stands for. */
-export const own = new Map(chinese.split("|").flatMap((row) => {
-  const [name, ...words] = row.split(" ");
-  return words.map((word) => [word, name]);
-}));
-
-const latin = /[A-Za-z]{2,}(?:['’][A-Za-z]+)?/y;
+const latin = /\p{Script=Latin}{2,}(?:['’]\p{Script=Latin}+)?/uy;
 const pair = /[A-Za-z]{2,}(?:[ -][A-Za-z]{2,}){1,2}/y;
 const close = /^[,.;:!?…)\]"”’'，。、；：！？）】》」]+/;
 // (an icon with one of these on it is a second thought: the plain one comes first)
 const marks = new Set("off x plus minus check alert lock unlock search settings sparkle clock star heart user up down return question dot badge".split(" "));
 
-/** What the set knows: `names(word)`, the best first, and `cut(text)`, the sentence as words that stay and words that turn. */
+// The small words that go with what follows them.
+const small = /(?<!\S)(?:(?:an?|the|my|your|our|and|or|to|of|el|la|los|las|un|una|y|le|les|une|et|de|der|die|das|den|dem|ein|eine|einen|und) |(?:de )?(?:l|d)['’])$/i;
+
+/** What the set knows: `names(word)`, the best first, and `cut(text)`, the sentence as words that stay and words that turn.
+ *  `learn(dict, lang)` gives it the words of another language. */
 function reader({ icons }) {
+  let own = new Map();
+  let longest = 0;
+  let phrases = [];
+  // Whether its words stand apart as English ones do: then what is no word of it is none ("die" is no dice), unless the
+  // whole sentence is none. Korean words begin where the one before ends, and Chinese and Japanese ones anywhere.
+  let apart = false;
+  let begins = false;
+  let foreign = false;
   const all = new Set(icons.map(([name]) => name));
   const index = new Map();
   const note = (word, name, score) => {
@@ -57,7 +60,6 @@ function reader({ icons }) {
     if (parts.length > 1) parts.forEach((part, i) => note(part, name, 66 - less + (i === parts.length - 1 ? 4 : 0)));
     words.split(" ").forEach((word, i) => note(word, name, 72 - less - 5 * i));
   }
-  const longest = Math.max(...[...own.keys()].map((word) => word.length));
 
   /** A word and what it may be a form of: "boots", "berries", "dropped", "making". */
   const forms = (word) => {
@@ -77,8 +79,10 @@ function reader({ icons }) {
     let found = memo.get(text);
     if (found) return found;
     found = [];
-    const word = text.toLowerCase().replace(/['’]s$/, "").replaceAll(" ", "-");
-    let best = own.get(text);
+    const low = text.toLowerCase();
+    const word = low.replace(/['’]s$/, "").replaceAll(" ", "-");
+    let best = own.get(low) ?? (apart && low.length > 4 ? [/s$/, /n$/, /e$/, /es$/, /en$/].map((end) => own.get(low.replace(end, ""))).find(Boolean) : undefined);
+    if (apart && !foreign && !best) best = "-";
     let hits = [];
     if (best && best !== "-") {
       hits = [...ranked(best), ...ranked(best.split("-").at(-1))];
@@ -98,6 +102,16 @@ function reader({ icons }) {
 
   /** The words of `text`; the one that begins at `held` is still being typed, and stays letters. */
   function cut(text, held = -1) {
+    const out = turned(text, held);
+    if (!apart || out.some((one) => one.names)) return out;
+    foreign = true;
+    memo.clear();
+    const again = turned(text, held);
+    foreign = false;
+    memo.clear();
+    return again;
+  }
+  function turned(text, held) {
     const out = [];
     let i = 0;
     const word = (s) => {
@@ -112,17 +126,23 @@ function reader({ icons }) {
       const after = text.slice(i + s.length).match(close)?.[0] ?? "";
       // (no line ends on "the": it goes with what it is said of)
       const last = out.at(-1);
-      const before = (last && !last.names && last.text.match(/(?<!\S)(?:an?|the|my|your|our|and|or|to|of) $/i)?.[0]) || "";
+      const before = (last && !last.names && last.text.match(small)?.[0]) || "";
       if (before && !(last.text = last.text.slice(0, -before.length))) out.pop();
       out.push({ text: s, at: i, names: found, before, after });
       i += s.length + after.length;
     };
     while (i < text.length) {
+      const low = text.slice(i, i + 40).toLowerCase();
+      const phrase = i !== held && phrases.find((p) => low.startsWith(p) && !/^\p{L}/u.test(low.slice(p.length)));
+      if (phrase) {
+        turn(text.slice(i, i + phrase.length));
+        continue;
+      }
       latin.lastIndex = pair.lastIndex = i;
       const one = latin.exec(text)?.[0];
       if (one) {
         // Names of two and three words before those of one: "ice cream" is no ice.
-        const more = i === held ? undefined : pair.exec(text)?.[0].split(/(?=[ -])/);
+        const more = i === held || (apart && !foreign) ? undefined : pair.exec(text)?.[0].split(/(?=[ -])/);
         let whole;
         for (let n = more?.length ?? 0; n > 1 && !whole; n--) {
           const s = more.slice(0, n).join("");
@@ -132,13 +152,21 @@ function reader({ icons }) {
         continue;
       }
       let known;
-      for (let n = Math.min(longest, text.length - i); n && !known; n--) if (own.has(text.slice(i, i + n))) known = text.slice(i, i + n);
+      if (!begins || !/[가-힣]/.test(text[i - 1] ?? "")) for (let n = Math.min(longest, text.length - i); n && !known; n--) if (own.has(text.slice(i, i + n))) known = text.slice(i, i + n);
       if (known) turn(known);
       else word(text[i]);
     }
     return out;
   }
-  return { cut, names, english: [...index.keys()].filter((word) => /^[a-z]{2,}$/.test(word) && !quiet.has(word)).length, chinese: [...own.values()].filter((name) => name !== "-").length };
+  const learn = (dict, lang) => {
+    own = meanings(dict);
+    apart = /^(es|fr|de)/.test(lang) && own.size > 0;
+    begins = lang === "ko";
+    longest = Math.max(0, ...[...own.keys()].map((word) => word.length));
+    phrases = apart ? [...own.keys()].filter((word) => /[ -]/.test(word)).sort((a, b) => b.length - a.length) : [];
+    memo.clear();
+  };
+  return { cut, names, learn };
 }
 
 /* How it is set */
@@ -173,14 +201,14 @@ const piece = (one, name, svg, shown) =>
     ? `<span class="turned">${esc(one.before)}<button type="button" tabindex="${shown ? 0 : -1}" style="${sides(svg)}">${mark(name, svg)}<small>${esc(one.text)}</small></button>${esc(one.after)}</span>`
     : `<span>${esc(one.text)}</span>`;
 export const html = (see) => {
-  const now = reader(see.set).cut(ready[0][0]);
+  const now = reader(see.set).cut(ready[0]);
   const at = now.find((one) => one.names);
   return `
-  ${opens(["Say it in icons", "用图标说句话"], ["Type a sentence and its words turn into icons. Press an icon to try a related one.", "输入一句话，词会变成图标。点一下图标，换一个相关的。"])}
+  ${opens("Say it in icons", "Type a sentence and its words turn into icons. Press an icon to try a related one.")}
   <p class="sentence">${now.map((one) => piece(one, one.names?.[0], one.names && see.draw(one.names[0], 24), one === at)).join("")}</p>
   <div class="ask">
-    <label class="ui-field large"><b data-i="pencil"></b><input type="text" maxlength="140" autocomplete="off" autocapitalize="sentences" spellcheck="false" enterkeyhint="done" value="${ready[0][0]}" placeholder="Type a sentence" data-zh-placeholder="输入一句话" aria-label="Your sentence" data-zh-label="你的句子"><button type="button" class="ui-clear" aria-label="Clear" data-zh-label="清空">${see.draw("close", 12, { ...plain, stroke: 2 })}</button></label>
-    <button type="button" class="ui-btn large square" id="another" aria-label="Another sentence" data-zh-label="换一句"><b data-i="shuffle"></b></button>
+    <label class="ui-field large"><b data-i="pencil"></b><input type="text" maxlength="140" autocomplete="off" autocapitalize="sentences" spellcheck="false" enterkeyhint="done" value="${ready[0]}" placeholder="Type a sentence" data-t-hold aria-label="Your sentence" data-t-label><button type="button" class="ui-clear" aria-label="Clear" data-t-label>${see.draw("close", 12, { ...plain, stroke: 2 })}</button></label>
+    <button type="button" class="ui-btn large square" id="another" aria-label="Another sentence" data-t-label><b data-i="shuffle"></b></button>
   </div>`;
 };
 
@@ -190,7 +218,7 @@ export function start(page, el) {
   const $ = (at) => el.querySelector(at);
   const [field, line] = [$("input"), $(".sentence")];
   const taken = new Map(); // the icon somebody chose for a word, for as long as the page is open
-  let now = read.cut(ready[0][0]); // what stands in `line`, a child for each
+  let now = read.cut(ready[0]); // what stands in `line`, a child for each
   let at = now.find((one) => one.names);
   let sample = 0; // which ready sentence stands, -1 for one of the visitor's own
   let turn = 0;
@@ -227,7 +255,7 @@ export function start(page, el) {
     if (kids[old.length - tail]) kids[old.length - tail].insertAdjacentHTML("beforebegin", html);
     else line.insertAdjacentHTML("beforeend", html);
     now = next;
-    line.classList.toggle("long", text.length > (/[\u4e00-\u9fff]/.test(text) ? 36 : 72));
+    line.classList.toggle("long", text.length > (/[\u3040-\u9fff가-힣]/.test(text) ? 36 : 72));
     line.dataset.hint = text.trim() ? "" : field.placeholder;
     const turned = fresh.filter((one) => one.names);
     look(turned.at(-1) ?? now.find((one) => one.names && one.text === at?.text) ?? now.find((one) => one.names));
@@ -256,20 +284,21 @@ export function start(page, el) {
     take(i);
     clearTimeout(wait);
     at = undefined;
-    field.value = ready[i][page.zh()];
+    field.value = lines[i];
     set(field.value);
     look(now.find((one) => one.names));
   };
 
   field.addEventListener("input", (e) => {
     // (the letters that spell out a Chinese word are no words)
-    if (e.isComposing && (page.zh() || /[\u3400-\u9fff]/.test(field.value))) return;
+    if (e.isComposing && (/^(zh|ja|ko)/.test(page.lang()) || /[\u3040-\u9fff가-힣]/.test(field.value))) return;
     take(-1);
     turn++;
     clearTimeout(wait);
     const text = field.value;
+    learn().then((more) => more && set(field.value));
     // A word at the caret may go on: it turns at the next space or a moment later, not "car" on the way to "carrot".
-    const start = field.selectionStart === text.length ? text.search(/[A-Za-z'’]+$/) : -1;
+    const start = field.selectionStart === text.length ? text.search(/[\p{Script=Latin}'’]+$/u) : -1;
     const show = (held) => {
       const fresh = set(text, held);
       if (fresh.length) aloud(fresh);
@@ -292,7 +321,7 @@ export function start(page, el) {
   });
   let last = 0;
   $("#another").addEventListener("click", () => {
-    say((last = (last + 1) % ready.length));
+    say((last = (last + 1) % lines.length));
     aloud();
   });
 
@@ -316,20 +345,29 @@ export function start(page, el) {
       field.setSelectionRange(end, end);
     }
   });
-  page.onLang(() => {
-    if (field.value.trim()) return sample < 0 ? look(at) : say(sample);
-    line.dataset.hint = field.placeholder;
+  /** Reads the language of the page; and Chinese wherever it is typed. */
+  let lines = ready;
+  let known = "en";
+  async function learn() {
+    const lang = page.lang();
+    const to = /[\u4e00-\u9fff]/.test(field.value) && !/^(zh|ja)/.test(lang) ? "zh-CN" : lang;
+    lines = (await page.bring(lang))?.ready ?? ready;
+    if (known === to) return false;
+    known = to;
+    read.learn((await page.bring(to))?.dict, to);
+    return known === to;
+  }
+  page.onLang(async () => {
+    await learn();
+    if (!field.value.trim()) return void (line.dataset.hint = field.placeholder);
+    if (sample < 0) set(field.value);
+    else say(sample);
+    // (what the ready sentences are drawn with, drawn while there is time: a press has only to set them)
+    for (const text of lines) page.later(() => read.cut(text).forEach((one) => one.names && draw(nameOf(one))));
   });
   // (somebody may have written there before the set was here)
-  if (!ready[0].includes(field.value)) set(field.value), (sample = -1);
-  else if (page.zh()) say(0);
-
-  // (what the ready sentences are drawn with, drawn while there is time: a press has only to set them)
-  for (const both of ready)
-    page.later(() => {
-      const of = read.cut(both[page.zh()]).filter((one) => one.names);
-      for (const name of of.map(nameOf)) draw(name);
-    });
+  if (field.value !== ready[0]) sample = -1;
+  learn().then(() => (sample < 0 ? set(field.value) : page.lang() !== "en" && say(0)));
 
   // Read out once by itself, as it is first seen whole.
   const seen = new IntersectionObserver(([{ isIntersecting }]) => {

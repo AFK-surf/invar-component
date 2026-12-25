@@ -7,8 +7,8 @@ import { build, transform } from "esbuild";
 import { motionOf, railsOf } from "./motion.js";
 import { parts as sections } from "./parts/index.js";
 import { reel } from "./parts/film.js";
-import { segmentedHtml, selectHtml } from "./ui.js";
-import { axes, manners, plain, valuesOf, views, words } from "./views.js";
+import { selectHtml } from "./ui.js";
+import { axes, install, manners, plain, solid, valuesOf, views, words } from "./views.js";
 
 const here = new URL("./", import.meta.url);
 const packages = new URL("../../../packages/", here);
@@ -23,7 +23,8 @@ const set = { groups: catalog.iconGroups, icons: catalog.iconNames.map((name, i)
 // The drawings go once, as the engine has them: the still ones are cut out of them, and the motion is told them whole.
 const source = read("invar_icons/src/data.pion", packages).toString();
 // (numbered otherwise since the engine was built, an icon would turn into another as it moves)
-if (createHash("sha256").update(source.split("fn invar_index()")[0]).digest("hex") !== read("motion.numbers").toString().trim())
+const numbers = createHash("sha256").update(source.split("fn invar_index()")[0]).digest("hex");
+if (numbers !== read("motion.numbers").toString().trim())
   throw new Error("the icons are numbered anew: build the engine again with npm/icons/site/motion.py (see README.md)");
 const written = (name) =>
   source.match(new RegExp(`fn ${name}\\(\\) -> String \\{ "((?:[^"\\\\]|\\\\.)*)" \\}`))[1].replace(/\\u\{([0-9a-f]+)\}|\\(.)/g, (_, code, c) => (code ? String.fromCharCode(parseInt(code, 16)) : c));
@@ -47,6 +48,7 @@ const packed = {
   filled: icons.map((icon) => (icon.filled ? [recordOf(icon.filled), +icon.filled.solid] : 0)),
   index,
   blob,
+  numbers,
 };
 const acts = read("motion.wasm.gz");
 const motion = await motionOf(gunzipSync(acts), index, blob);
@@ -82,33 +84,59 @@ const licences = ["desktop_tokens/fonts/OFL-Inter.txt", `${faces}OFL-geistmono.t
 
 const parts = {
   style,
-  lang: (await transform(read("lang.js").toString(), { minify: true, charset: "utf8" })).code,
 };
 let page = read("index.html")
   .toString()
-  .replace(/\{(total|moves)\}/g, (_, fact) => facts[fact].toLocaleString("en-US"))
   .replace("<!--licences-->", () => `<script type="text/plain" id="licences">\nInvar Icons: ${read("../LICENSE")}\nThe typefaces of this page:\n${licences}</script>`);
 for (const [name, text] of Object.entries(parts)) page = page.replace(`/*${name}*/`, () => text);
 const byName = new Map(icons.map((icon, i) => [icon.name, { ...icon, group: catalog.iconGroupOf[i], words: catalog.iconWords[i] }]));
 const see = views((name) => byName.get(name), set);
+// The page in other languages: each is a file, with everything the page says in English and what it is there.
+const tongues = {};
+for (const to of ["zh-CN", "zh-TW", "ja", "ko", "es", "fr", "de"]) tongues[to] = await import(new URL(`words/${to}.js`, here));
+const filled = (text, to) => text.replace(/\{(total|moves|groups|install)\}/g, (_, fact) => (fact === "install" ? install : (fact === "groups" ? set.groups.length : facts[fact]).toLocaleString(to)));
 const select = (id, label, options, value) => `<div class="${id}">${selectHtml({ id: `d-${id}`, label, options, value })}</div>`;
 const start = {
   ...Object.fromEntries(Object.entries(sections).map(([id, part]) => [id, part.html(see, facts)])),
-  lang: segmentedHtml([["en", ["EN", "EN"]], ["zh", ["中文", "中文"]]], "en", { id: "lang", label: ["Language", "语言"] }),
+  lang: selectHtml({ id: "lang", label: "Language", value: "en", size: "small", options: [["en", "English", undefined, "en"], ...Object.entries(tongues).map(([to, { name }]) => [to, name, undefined, to])] }),
   dock:
-    select("manner", ["Style", "风格"], [...manners.map(([id, ...both]) => [id, both]), ["", ["Custom", "混搭"]]], "plain"),
+    select("manner", "Style", [...manners.map(([id, ...both]) => [id, both]), ["", "Custom"]], "plain"),
   four: `<div class="d-four" id="d-four">${["corner", "stroke", "fill", "stance"].map((id) => select(id, axes[id], valuesOf(id).map((v) => [v, words[id][v]]), plain[id])).join("")}</div>`,
 };
 for (const [id, html] of Object.entries(start)) {
   if (!page.includes(`<!--${id}-->`)) throw new Error(`index.html has no place for ${id}`);
   page = page.replace(`<!--${id}-->`, () => html);
 }
-page = page.replace(/<b([^>]*) data-i="([^"]+)"(?: data-s="(\d+)")?([^>]*)><\/b>/g, (tag, before, name, size, after) => tag.replace("></b>", `>${see.draw(name, +(size ?? 16))}</b>`));
+page = page.replace(/<b([^>]*) data-i="([^"]+)"(?: data-s="(\d+)")?([^>]*)><\/b>/g, (tag, before, name, size, after) => tag.replace("></b>", () => `>${see.draw(name, +(size ?? 16), after.includes("data-f") ? solid : plain)}</b>`));
+page = filled(page, "en");
+
+// Every word the page says is there in every language, and none that it does not say.
+const marked = [...page.matchAll(/<\w+[^>]* data-t(?=[ >])[^>]*>([^<]*)</g)].map(([, text]) => text);
+const labels = [...page.matchAll(/<[^>]* data-t-label[^>]*>/g)].map(([tag]) => tag.match(/aria-label="([^"]*)"/)[1]);
+const holds = [...page.matchAll(/<[^>]* data-t-hold[^>]*>/g)].map(([tag]) => tag.match(/placeholder="([^"]*)"/)[1]);
+const spoken = ["app.js", ...Object.keys(sections).map((id) => `parts/${id}.js`)].flatMap((file) => [...read(file).toString().matchAll(/page\.t\("([^"]+)"/g), ...read(file).toString().matchAll(/\? page\.t\("[^"]+"\) : page\.t\("([^"]+)"/g)].map(([, text]) => text));
+const says = new Set([...marked, ...labels, ...holds, ...spoken].filter((text) => /[a-z]/i.test(text)));
+const uiOf = Object.fromEntries(Object.entries(tongues).map(([to, { ui }]) => [to, Object.fromEntries(Object.entries(ui).map(([en, there]) => [filled(en, "en"), filled(there, to)]))]));
+for (const [to, ui] of Object.entries(uiOf)) {
+  const [lost, idle] = [[...says].filter((en) => !(en in ui)), Object.keys(ui).filter((en) => !says.has(en))];
+  if (lost.length || idle.length) throw new Error(`words/${to}.js: not there: ${JSON.stringify(lost)}; not said by the page: ${JSON.stringify(idle)}`);
+}
+const spokenFiles = Object.fromEntries(Object.entries(tongues).map(([to, { ready, dict }]) => [`${to}.js`, `(self.sent??={})["${to}"]=${JSON.stringify({ ui: uiOf[to], ready, dict })}`]));
+// (what the first screen says comes with it, in each language)
+const early = page.slice(page.indexOf("<body>"), page.indexOf("/*lang*/"));
+const soon = [...says].filter((en) => early.includes(`>${en}<`) || early.includes(`"${en}"`));
+
 // (what the page is made of before the set is there: every icon in its words and controls, and the acts of the film)
 const few = [...new Set([...page.matchAll(/data-i="([^"]+)"/g)].map(([, name]) => name).concat("camera", "check", "chevron-down", "chevron-up", reel))].map((name) => {
   const { rail, solid, filled, group, words } = byName.get(name);
   return [name, { name, rail, solid, filled, group, words }];
 });
+// (as scripts, which load from anywhere, a folder on disk included)
+const sent = (name, bytes) => `(self.sent??={}).${name}="${base64(bytes)}"`;
+const setFile = sent("set", gzipSync(JSON.stringify(packed), { level: 9 }));
+const actsFile = `${sent("acts", acts)};self.sent.numbers="${numbers}"`;
+// (each file is asked for by what is in it, so that none is kept from the version before)
+const version = (text) => `?v=${createHash("sha256").update(text).digest("hex").slice(0, 10)}`;
 const script = await build({
   entryPoints: [new URL("app.js", here).pathname],
   bundle: true,
@@ -117,17 +145,27 @@ const script = await build({
   charset: "utf8",
   minify: true,
   write: false,
-  define: { FEW: JSON.stringify(few) },
+  define: { FEW: JSON.stringify(few), ACTS: JSON.stringify(version(actsFile)) },
 });
 
-// (as scripts, which load from anywhere, a folder on disk included)
-const sent = (name, bytes) => `(self.sent??={}).${name}="${base64(bytes)}"`;
+const lang = await transform(read("lang.js").toString(), {
+  minify: true,
+  charset: "utf8",
+  define: {
+    FIRST: JSON.stringify(Object.fromEntries(Object.entries(uiOf).map(([to, ui]) => [to, Object.fromEntries(soon.map((en) => [en, ui[en]]))]))),
+    FILES: JSON.stringify(Object.fromEntries(Object.keys(tongues).map((to) => [to, `${to}.js${version(spokenFiles[`${to}.js`])}`]))),
+  },
+});
+page = page.replace("/*lang*/", () => lang.code);
+const app = `(async()=>{${script.outputFiles[0].text}})()`;
+for (const [name, text] of [["app.js", app], ["set.js", setFile], ["rest.css", rest]]) page = page.replace(`="${name}"`, () => `="${name}${version(text)}"`);
 const files = {
   "index.html": page,
   "rest.css": rest,
-  "app.js": `(async()=>{${script.outputFiles[0].text}})()`,
-  "set.js": sent("set", gzipSync(JSON.stringify(packed), { level: 9 })),
-  "acts.js": sent("acts", acts),
+  "app.js": app,
+  "set.js": setFile,
+  "acts.js": actsFile,
+  ...spokenFiles,
   "inter.woff2": read("InterVariable.woff2"),
   "mono.woff2": read(faces + "geistmono.woff2", packages),
 };
