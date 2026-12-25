@@ -23,6 +23,8 @@ A new place in the app: a line in `shell_places`, one in `shell_page`, a file fo
 **What stands on it is a `Section`,** and all in one is a row by itself: a `Field` round a control, an `Item` for a thing with a name, a table, a `WellRow` for the rest
 (a chart, a text). Rows bring their room and their lines: no padding, no `Separator`, no `Card` round them, no grey ground.
 
+**What is there to be read can be copied:** `desktop_ui::words_read(column)`, said once of a page of facts or text. Notices, `DataList` and `MarkdownView` say it themselves.
+
 **An overview answers "what do I do now?"** Three or four figures one would act on, then the things that wait, each a press away from being done, then at most a chart whose shape says what
 a number cannot. No greeting, no doors to places that stand in the sidebar.
 
