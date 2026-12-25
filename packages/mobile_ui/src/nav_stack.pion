@@ -35,14 +35,31 @@ struct NavStackFocus {
   typed : Bool
 }
 
-///| A page of the stack as we draw it: its route and the number its view is kept under.
+///| A page of the stack as we draw it: its route (by the number `NavStackRoutes` has it under) and the number its view is kept under.
 #derive(Eq)
 struct NavStackPage {
   serial : Int
   key : String
-  route : String
+  route : Int
   is_root : Bool
   mut saved : Option[NavStackFocus]
+}
+
+///| The routes a stack's pages were made of, each once, and known by where it stands here: all the stack asks of one is whether
+///| it is another, so all below goes by a number, whatever the app names its pages with.
+struct NavStackRoutes[R] {
+  all : Array[R]
+}
+
+///|
+fn NavStackRoutes::number[R : Eq](self : NavStackRoutes[R], route : R) -> Int {
+  for i, had in self.all {
+    if had == route {
+      return i
+    }
+  }
+  self.all.push(route)
+  self.all.length() - 1
 }
 
 ///| What a page is doing: in sight on top, under the one on top while that one moves, or out of sight.
@@ -163,7 +180,7 @@ fn NavStackState::pages_drawn(self : NavStackState, first? : Bool, rests~ : Bool
   let paned = (self.paned)()
   let out : Array[NavStackRow] = []
   if rests && paned && self.pages.length() > 0 {
-    let page = NavStackPage::{ serial: nav_stack_rest_serial, key: "", route: "", is_root: false, saved: None }
+    let page = NavStackPage::{ serial: nav_stack_rest_serial, key: "", route: -1, is_root: false, saved: None }
     out.push(self.row(page, self.pages[0].serial))
   }
   let add = fn(p : NavStackPage) {
@@ -343,7 +360,8 @@ pub fn stack_panes_here(v : view::View) -> Option[(Double, Double)] {
   mobile_tokens::panes_of(v.window_w() - l - r, fold)
 }
 
-///| A stack over `nav`, a stack of routes: `root` builds the first page, `page` each pushed one from its route.
+///| A stack over `nav`, a stack of routes: `root` builds the first page, `page` each pushed one from its route: a word, or a
+///| value of the app's own that says which page and of what (`enum Route { Loan(Int); Me }`, `#derive(Eq)`), and no page is forgotten in the `match`.
 ///|
 ///| `panes` (followed): how wide its left and right panes are while it stands in two (`stack_panes_here`), the rule between
 ///| them apart; `None` while it is one page over another. In two the first page has the left one, and in a `SystemChrome` the
@@ -352,11 +370,11 @@ pub fn stack_panes_here(v : view::View) -> Option[(Double, Double)] {
 ///|
 ///| In a tab of a `MobileShell`, or round one in a `SystemChrome`, a press on the tab on screen goes back to its first page.
 #render_thread
-pub fn NavStack(
+pub fn NavStack[R : Eq](
   parent : view::View,
-  nav~ : nav::NavController[String],
+  nav~ : nav::NavController[R],
   root~ : (view::View) -> Unit,
-  page~ : (view::View, String) -> Unit,
+  page~ : (view::View, R) -> Unit,
   panes? : () -> Option[(Double, Double)],
   rest? : (view::View) -> Unit,
 ) -> view::View {
@@ -410,10 +428,11 @@ pub fn NavStack(
         goes
       })
     })
-    let entries = fn() -> Array[(String, String)] {
-      let out : Array[(String, String)] = []
+    let routes : NavStackRoutes[R] = NavStackRoutes::{ all: [] }
+    let entries = fn() -> Array[(String, Int)] {
+      let out : Array[(String, Int)] = []
       for e in nav.entries() {
-        out.push((e.key, e.route))
+        out.push((e.key, routes.number(e.route)))
       }
       out
     }
@@ -433,7 +452,7 @@ pub fn NavStack(
               None => ()
             }
           } else {
-            page(v, p.route)
+            page(v, routes.all[p.route])
           }
         }
         nav_stack_page(pv, st, row, apart, make)
@@ -472,7 +491,7 @@ pub fn NavStack(
     }
     // (while a page moves on its own, a finger put anywhere catches it where it is drawn)
     if mobile_tokens::edge_swipe_back(b) {
-      let hold = nav_stack_hold(stage, st, nav)
+      let hold = nav_stack_hold(stage, st, fn() { nav.pop() }, fn(p) { nav.push(p.key, routes.all[p.route]) })
       let _ = stage.claims(
         fn(dx : Double, dy : Double) -> Bool {
           st.edge is Some((_, id)) && st.top() is Some(p) && p.serial == id && st.leaving is None && !st.moving && nav::claims_horizontal_swipe(dx, dy)
@@ -680,8 +699,8 @@ fn nav_stack_page(pv : view::View, st : NavStackState, row : signals::Signal[Nav
 ///| `st` following its stack's routes (`entries`): a route pushed slides in, the top one popped slides out, anything
 ///| else (and everything with motion reduced: its way there at once) done at once. A route pushed again while the page it was still
 ///| goes out takes that page back, from where it is drawn.
-fn nav_stack_follow(b : view::View, st : NavStackState, entries : () -> Array[(String, String)]) -> Unit {
-  b.reacts(entries, at_start=false, fn(es : Array[(String, String)]) {
+fn nav_stack_follow(b : view::View, st : NavStackState, entries : () -> Array[(String, Int)]) -> Unit {
+  b.reacts(entries, at_start=false, fn(es : Array[(String, Int)]) {
     let old = st.pages
     let mut k = 0
     while k < old.length() && k < es.length() && old[k].key == es[k].0 && old[k].route == es[k].1 {
@@ -958,7 +977,7 @@ fn nav_stack_rest(st : NavStackState) -> Unit {
 ///| one going out taken back); then the page follows the finger, and let go it goes (popped, `nav_stack_commits`) or
 ///| comes back, at the finger's speed. A page caught and let go where it was caught goes on where it was
 ///| going, as fast (`Caught`); one whose finger the system takes back (`Off`) comes back to its place.
-fn nav_stack_hold(b : view::View, st : NavStackState, nav : nav::NavController[String]) -> (view::Drag) -> Unit {
+fn nav_stack_hold(b : view::View, st : NavStackState, pop : () -> Bool, push : (NavStackPage) -> Unit) -> (view::Drag) -> Unit {
   let grab_x = ui::ref_new(0.0)
   let grab_at = ui::ref_new(0.0)
   let last_x = ui::ref_new(0.0)
@@ -1012,7 +1031,7 @@ fn nav_stack_hold(b : view::View, st : NavStackState, nav : nav::NavController[S
         held_at.v = place(d)
         st.at.put(held_at.v)
         match st.leaving {
-          Some(p) => nav.push(p.key, p.route)
+          Some(p) => push(p)
           None => ()
         }
         st.bump()
@@ -1040,7 +1059,7 @@ fn nav_stack_hold(b : view::View, st : NavStackState, nav : nav::NavController[S
         // (going: moving on its own from now, set at rest by the pop's own way out (on this one): let go at the edge
         // its way ends at once, and set at rest before the pop the page would be put back in its place, to show again
         // there and go out once more)
-        if goes && nav.pop() {
+        if goes && pop() {
           st.moving = true
         } else {
           nav_stack_moves(b, st, st.at.end())
