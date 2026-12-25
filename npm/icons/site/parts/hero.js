@@ -1,4 +1,4 @@
-// The first thing seen: one icon, larger than a hand, with the line it is drawn on left white in its ink.
+// The first thing seen: one icon, larger than a hand, that comes out of the line it is drawn on.
 import { plain, said } from "../views.js";
 
 const SIZE = 480;
@@ -25,7 +25,7 @@ export const html = (see) => `
 export function start(page, el) {
   const { see, calm } = page;
   const pen = el.querySelector("#pen");
-  const [body, line] = pen.children;
+  const [body] = pen.children;
   let shown = first;
   let run = 0;
 
@@ -37,7 +37,7 @@ export function start(page, el) {
     body.innerHTML = ink(see, shown);
   };
 
-  /** Its own motion, at this size: the ink moves as the engine has it (worked out at build: that of the first with the page, the others with `turns`), and the line with it. */
+  /** Its own motion, at this size: the ink moves as the engine has it (worked out at build: that of the first with the page, the others with `turns`). */
   function act() {
     if (pen.until > performance.now()) return pen.until - performance.now();
     const mine = ++run;
@@ -45,7 +45,7 @@ export function start(page, el) {
     if (!svg || mine !== run) return 0;
     const ms = parseFloat(svg.match(/dur="([\d.]+)ms"/)?.[1]) || 800;
     const moves = svg.replace(/^<svg[^>]*>|<\/svg>$/g, "");
-    body.innerHTML = `<g transform="scale(${SIZE / 48})"><g stroke-width="${svg.match(/stroke-width="([^"]+)"/)[1]}">${moves}</g><g class="within">${moves}</g></g>`;
+    body.innerHTML = `<g transform="scale(${SIZE / 48})"><g stroke-width="${svg.match(/stroke-width="([^"]+)"/)[1]}">${moves}</g></g>`;
     pen.classList.remove("new");
     pen.setCurrentTime(0);
     pen.classList.add("acting");
@@ -79,7 +79,6 @@ export function start(page, el) {
     if (ready[to]) shown = to;
     pen.ariaLabel = shown;
     put();
-    line.setAttribute("d", see.line(shown, SIZE));
     go();
   }
   function go(rest = BEFORE) {
