@@ -41,7 +41,7 @@ fn tab_badge() -> mobile_ui::Badge { mobile_ui::Badge::Count("3") }
 // 0.2
 fn tab_badge() -> mobile_ui::BadgeKind { mobile_ui::BadgeKind::Count("3") }
 
-mobile_ui::TabItem::new("Inbox", icon="inbox", badge=fn() { mobile_ui::BadgeKind::Dot })
+mobile_ui::TabItem::new("Inbox", icon=invar_icons::inbox(), badge=fn() { mobile_ui::BadgeKind::Dot })
 ```
 
 The variants keep their names, so code that only writes them unqualified (`mobile_ui::Dot`) builds as it is; where

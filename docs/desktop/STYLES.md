@@ -431,6 +431,7 @@ Rename the pieces, keep the structure.
 
 import "desktop_tokens"
 import "desktop_ui"
+import "invar_icons"
 import "signals"
 import "view"
 
@@ -438,9 +439,9 @@ import "view"
 fn style_frame_groups() -> Array[desktop_ui::SidebarGroup] {
   [
     desktop_ui::SidebarGroup::new("", items=[
-      desktop_ui::SidebarItem::new("home", "Home", icon="home"),
-      desktop_ui::SidebarItem::new("inbox", "Inbox", icon="inbox", badge="3"),
-      desktop_ui::SidebarItem::new("files", "Files", icon="folder"),
+      desktop_ui::SidebarItem::new("home", "Home", icon=invar_icons::home()),
+      desktop_ui::SidebarItem::new("inbox", "Inbox", icon=invar_icons::inbox(), badge="3"),
+      desktop_ui::SidebarItem::new("files", "Files", icon=invar_icons::folder()),
     ]),
   ]
 }
@@ -654,6 +655,7 @@ Code `end1npk5.0f766e` (an `e` code, the seed after it).
 
 import "desktop_tokens"
 import "desktop_ui"
+import "invar_icons"
 import "signals"
 import "view"
 
@@ -679,7 +681,7 @@ pub fn BrandHome(root : view::View, preset~ : signals::Signal[desktop_tokens::Su
     let _ = desktop_ui::Tabs(p, labels=fn() { ["Overview", "Activity"] }, selected=fn() { tab.get() }, on_select=fn(i) { tab.set(i) }, look=desktop_ui::TabsLook::Pill, tone=desktop_tokens::Tone::Accent)
     let _ = StyledRow(p, children=fn(row) {
       // (the call to action: `Ink` is its role; the preset draws it in the brand; round ends whatever the style)
-      let _ = desktop_ui::Button(row, label=fn() { "New project" }, on_press=fn() { () }, icon="plus", shape=desktop_tokens::ControlShape::Capsule)
+      let _ = desktop_ui::Button(row, label=fn() { "New project" }, on_press=fn() { () }, icon=invar_icons::plus(), shape=desktop_tokens::ControlShape::Capsule)
       let _ = desktop_ui::Button(
         row,
         label=fn() { "Invite" },
@@ -795,6 +797,7 @@ Code `eogyav1n.f2545b` (`SuitePreset::consumer_soft()` on a warm base).
 
 import "desktop_tokens"
 import "desktop_ui"
+import "invar_icons"
 import "signals"
 import "view"
 
@@ -816,7 +819,7 @@ pub fn SoftHome(root : view::View, preset~ : signals::Signal[desktop_tokens::Sui
         let _ = c.lines_up(view::Live::Is(Some(view::Along::Start)))
         let _ = desktop_ui::Title(c, text=fn() { "Your week in music" }, level=2)
         let _ = desktop_ui::Body(c, text=fn() { "Forty-one songs you played twice." }, ink=desktop_ui::Ink::Secondary)
-        let _ = desktop_ui::Button(c, label=fn() { "Play it back" }, on_press=fn() { () }, icon="play")
+        let _ = desktop_ui::Button(c, label=fn() { "Play it back" }, on_press=fn() { () }, icon=invar_icons::play())
       })
     })
     // (a promotion: the raised card washed with the brand)
@@ -988,6 +991,7 @@ Code `f1qugx1gpkv.1ed760-000000`.
 
 import "desktop_tokens"
 import "desktop_ui"
+import "invar_icons"
 import "signals"
 import "view"
 
@@ -1037,7 +1041,7 @@ pub fn PlayerHome(root : view::View, preset~ : signals::Signal[desktop_tokens::S
     })
     let _ = StyledRow(p, children=fn(row) {
       // (the call to action: `Ink` is its role; the preset draws it on the brand's green, the brand's black on it)
-      let _ = desktop_ui::Button(row, label=fn() { "Play" }, on_press=fn() { () }, icon="play")
+      let _ = desktop_ui::Button(row, label=fn() { "Play" }, on_press=fn() { () }, icon=invar_icons::play())
       let _ = desktop_ui::Button(row, label=fn() { "Follow" }, on_press=fn() { () }, kind=desktop_ui::ButtonKind::Outline)
     })
     // (the progress line: played in the brand's own green under a compact knob)
@@ -1077,6 +1081,7 @@ segmented controls come with `.with_metrics(MetricsProfile::DesignTool)` (§2.5)
 
 import "desktop_tokens"
 import "desktop_ui"
+import "invar_icons"
 import "signals"
 import "ui"
 import "view"
@@ -1100,9 +1105,9 @@ pub fn tool_preset(dark : Bool) -> desktop_tokens::SuitePreset {
 ///| What a layer's menu holds.
 fn tool_layer_entries() -> Array[desktop_ui::MenuEntry] {
   [
-    desktop_ui::MenuEntry::item("Rename", on_press=fn() { () }, icon="pencil"),
-    desktop_ui::MenuEntry::item("Duplicate", on_press=fn() { () }, icon="copy", mods=[desktop_tokens::KeyMod::Command], key="D"),
-    desktop_ui::MenuEntry::item("Delete", on_press=fn() { () }, icon="trash", destructive=true),
+    desktop_ui::MenuEntry::item("Rename", on_press=fn() { () }, icon=invar_icons::pencil()),
+    desktop_ui::MenuEntry::item("Duplicate", on_press=fn() { () }, icon=invar_icons::copy(), mods=[desktop_tokens::KeyMod::Command], key="D"),
+    desktop_ui::MenuEntry::item("Delete", on_press=fn() { () }, icon=invar_icons::trash(), destructive=true),
   ]
 }
 
@@ -1132,7 +1137,7 @@ pub fn ToolInspector(root : view::View, preset~ : signals::Signal[desktop_tokens
         // (a menu of this look: dark over the grey desk as over the dark canvas, its lit row on the accent's fill)
         let _ = desktop_ui::DropdownMenu(head, label=fn() { "Layer actions" }, entries=fn() { tool_layer_entries() }, feel=desktop_ui::PressFeel::RowWash, along=view::Along::End, trigger=fn(t) {
           let _ = t.fixed(desktop_tokens::mark_28, desktop_tokens::mark_28).center()
-          let _ = desktop_ui::Glyph(t, name="more-horizontal", ink=desktop_ui::Ink::Secondary)
+          let _ = desktop_ui::Glyph(t, name=invar_icons::more_horizontal(), ink=desktop_ui::Ink::Secondary)
         })
       })
       // (filled fields: the well's grey with no edge at rest; with the keys in one, the accent's frame inside its box)
@@ -1278,6 +1283,7 @@ Code `f1s7h39i9kd.9fe870-163300`.
 
 import "desktop_tokens"
 import "desktop_ui"
+import "invar_icons"
 import "signals"
 import "view"
 
@@ -1310,7 +1316,7 @@ pub fn PayHome(root : view::View, preset~ : signals::Signal[desktop_tokens::Suit
     })
     let _ = StyledRow(p, children=fn(row) {
       // (the call to action: the lime as it is, the brand's deep green on it)
-      let _ = desktop_ui::Button(row, label=fn() { "Send" }, on_press=fn() { () }, icon="send")
+      let _ = desktop_ui::Button(row, label=fn() { "Send" }, on_press=fn() { () }, icon=invar_icons::send())
       let _ = desktop_ui::Button(row, label=fn() { "Add money" }, on_press=fn() { () }, style=desktop_tokens::ButtonStyle::new(desktop_tokens::Tone::Accent, desktop_tokens::Emphasis::Tinted))
       let _ = desktop_ui::Button(row, label=fn() { "Request" }, on_press=fn() { () }, kind=desktop_ui::ButtonKind::Outline)
     })
@@ -1349,6 +1355,7 @@ unseen screen mounts inside that one shell instead of inventing a flat form page
 
 import "desktop_tokens"
 import "desktop_ui"
+import "invar_icons"
 import "signals"
 import "view"
 
@@ -1363,9 +1370,9 @@ pub fn PlayerAppShell(
 ) -> view::View {
   let groups = [
     desktop_ui::SidebarGroup::new("", items=[
-      desktop_ui::SidebarItem::new("home", "Home", icon="home"),
-      desktop_ui::SidebarItem::new("library", "Your Library", icon="layers"),
-      desktop_ui::SidebarItem::new("settings", "Audio Settings", icon="settings"),
+      desktop_ui::SidebarItem::new("home", "Home", icon=invar_icons::home()),
+      desktop_ui::SidebarItem::new("library", "Your Library", icon=invar_icons::layers()),
+      desktop_ui::SidebarItem::new("settings", "Audio Settings", icon=invar_icons::settings()),
     ]),
   ]
   let at = signals::signal(64.0)
@@ -1411,7 +1418,7 @@ pub fn PlayerAppShell(
         let _ = track.grow(view::Live::Is(1.0))
         let _ = desktop_ui::Slider(track, value=fn() { at.get() }, on_change=fn(v) { at.set(v) }, min=0.0, max=158.0, label=fn() { "Now playing" }, look=desktop_tokens::SliderLook::Scrubber)
       })
-      let _ = desktop_ui::Button(bar, label=fn() { "Play" }, on_press=fn() { () }, icon="play", size=desktop_ui::ButtonSize::S)
+      let _ = desktop_ui::Button(bar, label=fn() { "Play" }, on_press=fn() { () }, icon=invar_icons::play(), size=desktop_ui::ButtonSize::S)
     })
   })
 }

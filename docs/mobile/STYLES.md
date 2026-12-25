@@ -367,7 +367,7 @@ pub fn MyBankHome(parent : view::View) -> view::View {
             let _ = mobile_ui::Footnote(c, text=fn() { "Total balance" }, ink=mobile_ui::Ink::Secondary)
             let _ = mobile_ui::Title(c, text=fn() { "$12,480.55" }, level=0, tabular=true)
             let _ = mobile_ui::Gap(c, step=mobile_tokens::Spacing::Lg)
-            let _ = mobile_ui::Button(c, label=fn() { "Add money" }, icon="plus", size=mobile_ui::ButtonSize::S, fill=true, on_press=fn() { () })
+            let _ = mobile_ui::Button(c, label=fn() { "Add money" }, icon=invar_icons::plus(), size=mobile_ui::ButtonSize::S, fill=true, on_press=fn() { () })
           })
         })
         let _ = mobile_ui::Gap(d, step=mobile_tokens::Spacing::Lg)
@@ -377,8 +377,8 @@ pub fn MyBankHome(parent : view::View) -> view::View {
         })
       })
       let _ = mobile_ui::TransactionGroup(col, title=fn() { "Today" }, children=fn(g : view::View) -> Unit {
-        let _ = mobile_ui::TransactionRow(g, title=fn() { "Corner Bakery" }, subtitle=fn() { "Card" }, amount=fn() { "-$8.40" }, lead=mobile_ui::TxLead::glyph("credit-card"))
-        let _ = mobile_ui::TransactionRow(g, title=fn() { "Salary" }, subtitle=fn() { "Transfer" }, amount=fn() { "+$3,200.00" }, lead=mobile_ui::TxLead::glyph("arrow-down"), kind=fn() { mobile_ui::TxKind::TxIncome })
+        let _ = mobile_ui::TransactionRow(g, title=fn() { "Corner Bakery" }, subtitle=fn() { "Card" }, amount=fn() { "-$8.40" }, lead=mobile_ui::TxLead::glyph(invar_icons::credit_card()))
+        let _ = mobile_ui::TransactionRow(g, title=fn() { "Salary" }, subtitle=fn() { "Transfer" }, amount=fn() { "+$3,200.00" }, lead=mobile_ui::TxLead::glyph(invar_icons::arrow_down()), kind=fn() { mobile_ui::TxKind::TxIncome })
       })
       let _ = mobile_ui::PageInset(col, children=fn(d : view::View) -> Unit {
         let _ = mobile_ui::Button(d, label=fn() { "Freeze card" }, kind=mobile_ui::ButtonKind::Secondary, style=mobile_tokens::ButtonStyle::new(.Danger, .Quiet), on_press=fn() { () })
@@ -501,7 +501,7 @@ pub fn MyReaderArticle(parent : view::View) -> view::View {
           let _ = MyToneCard(listen, children=fn(c : view::View) -> Unit {
             let _ = mobile_ui::Label(c, text=fn() { "Listen to this story" }, style=mobile_tokens::TextStyle::Headline)
             let _ = mobile_ui::Gap(c, step=mobile_tokens::Spacing::Lg)
-            let _ = mobile_ui::Button(c, label=fn() { "Play" }, icon="play", size=mobile_ui::ButtonSize::S, on_press=fn() { () })
+            let _ = mobile_ui::Button(c, label=fn() { "Play" }, icon=invar_icons::play(), size=mobile_ui::ButtonSize::S, on_press=fn() { () })
           })
         })
       })
@@ -606,8 +606,8 @@ fn my_card_home(col : view::View) -> Unit {
   })
   let _ = mobile_ui::Gap(col, step=mobile_tokens::Spacing::Xl)
   let _ = mobile_ui::TransactionGroup(col, title=fn() { "Today" }, children=fn(g : view::View) -> Unit {
-    let _ = mobile_ui::TransactionRow(g, title=fn() { "Corner Bakery" }, subtitle=fn() { "Card" }, amount=fn() { "-$8.40" }, lead=mobile_ui::TxLead::glyph("credit-card"))
-    let _ = mobile_ui::TransactionRow(g, title=fn() { "Salary" }, subtitle=fn() { "Transfer" }, amount=fn() { "+$3,200.00" }, lead=mobile_ui::TxLead::glyph("arrow-down"), kind=fn() { mobile_ui::TxKind::TxIncome })
+    let _ = mobile_ui::TransactionRow(g, title=fn() { "Corner Bakery" }, subtitle=fn() { "Card" }, amount=fn() { "-$8.40" }, lead=mobile_ui::TxLead::glyph(invar_icons::credit_card()))
+    let _ = mobile_ui::TransactionRow(g, title=fn() { "Salary" }, subtitle=fn() { "Transfer" }, amount=fn() { "+$3,200.00" }, lead=mobile_ui::TxLead::glyph(invar_icons::arrow_down()), kind=fn() { mobile_ui::TxKind::TxIncome })
   })
   let _ = mobile_ui::Gap(col, step=mobile_tokens::Spacing::Xl)
   let _ = mobile_ui::PageInset(col, children=fn(d : view::View) -> Unit {
@@ -622,7 +622,7 @@ pub fn MyCardApp(parent : view::View) -> view::View {
   mobile_ui::Screen(parent, children=fn(root : view::View) -> Unit {
     let tab = signals::signal(0)
     let names = ["Home", "Cards", "Payments", "Profile"]
-    let icons = ["home", "credit-card", "send", "user"]
+    let icons = [invar_icons::home(), invar_icons::credit_card(), invar_icons::send(), invar_icons::user()]
     let tabs : Array[mobile_ui::TabItem] = []
     for i = 0; i < 4; i = i + 1 {
       tabs.push(mobile_ui::TabItem::new(names[i], icon=icons[i]))
@@ -744,7 +744,7 @@ pub fn MyQuiz(parent : view::View) -> view::View {
     let _ = mobile_ui::EasingEdge(root, top=false, height=0.0, reach=my_commit_room, scroll=fn() { Some(sc) })
     my_commit(root, "Check", fn() { () })
     let _ = mobile_ui::NavBar(root, title=fn() { "Lesson 3" }, scrolled=fn() { sc.drawn_now() }, leading=fn(l : view::View) -> Unit {
-      let _ = mobile_ui::IconButton(l, icon="close", label=fn() { "Close" }, on_press=fn() { () })
+      let _ = mobile_ui::IconButton(l, icon=invar_icons::close(), label=fn() { "Close" }, on_press=fn() { () })
     })
   })
 }
