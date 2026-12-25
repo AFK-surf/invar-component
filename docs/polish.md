@@ -195,7 +195,7 @@ Each was seen; none is only suspected. The first list is worth the most: one men
 - What a page says and does not do: Spinner is "in three sizes" and takes any; Button offers five of its seven kinds and three
   of its four sizes; Context Menu says press and hold, and opens by a plain press on a button. Email Draft is filed under
   "Code and diffs".
-- "Related components" are the first four of the group by the alphabet, so nearly every Content page shows the same four.
+- Markdown View's card shows its table no wider than the heading over it, the last column out of sight.
 - A stage sets the whole of what it shows in its middle, so a switch over a specimen moves under the hand that pressed it, half
   as far as the specimen grows: Data List 56 pt, Metric Card 23, Form 22, Inline Diff 20.
 - The phone's top bar cuts a long component's name: it stands in the middle between one button and two.
