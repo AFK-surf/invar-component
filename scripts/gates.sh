@@ -239,7 +239,7 @@ spawn_task() {
   local name="$1"
   shift
   local log="$tmpdir/task_${#P_PIDS[@]}.log"
-  ( "$@" ) > "$log" 2>&1 &
+  ( TIMEFORMAT="[task] $name %R wall %U user %S sys, ended $(( $(date +%s) - ${JOB_START_EPOCH:-0} ))"; b=$(date +%s%N); rc=0; time ( "$@" ) || rc=$?; echo "[task] $name from $(( b / 1000000000 - ${JOB_START_EPOCH:-0} )) to $(( $(date +%s) - ${JOB_START_EPOCH:-0} ))"; exit $rc ) > "$log" 2>&1 &
   P_PIDS+=("$!")
   P_LOGS+=("$log")
   P_NAMES+=("$name")
@@ -488,7 +488,7 @@ fi
 renice -n 5 -p "$$" > /dev/null
 spawn_task "doc_colors" task_doc_colors
 spawn_task "selftest_desktop" python3 scripts/selftest_gates.py --suite desktop
-spawn_task "icon_ir" python3 scripts/check_icon_ir.py --strict ${hygiene[@]+"${hygiene[@]}"}
+[ "${ICONS:-}" = skipped ] || spawn_task "icon_ir" python3 scripts/check_icon_ir.py --strict ${hygiene[@]+"${hygiene[@]}"}
 spawn_task "static_fast" task_static_fast
 spawn_task "selftest_unified" python3 scripts/selftest_gates.py --suite unified
 spawn_task "arch_desktop" python3 scripts/check_arch.py --scope all --part desktop
