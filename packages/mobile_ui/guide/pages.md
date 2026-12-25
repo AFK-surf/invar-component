@@ -4,20 +4,21 @@ Keep the starter's frame, and put your pages into it, each written like the one 
 
 | In the starter | What it is |
 |---|---|
-| `AppFrame` | two to five tabs, each with pages of its own, kept as they were left |
-| `OutPage` | a tab's first page that is one long list (`ListPage`), with a search |
+| `AppFrame` | two to five tabs, each with pages of its own, kept as they were left: `MobileShell`, a `NavStack` in each |
+| `OutPage` | a tab's first page that is one long list, with a search |
 | `LoanPage` | one thing, pushed over its list: its one main act, its facts, the other acts in a menu |
 | `SettingsPage`, `MePage` | settings, and whoever the app belongs to |
 | `LoanSheet` | a task that ends: `guide forms` |
 
-- **One more tab**: a `TabItem` and a line in `match at` in `AppFrame`, a `NavController` and a `Scroll` in the store. A tab is a place, its name one short word; what adds something is a + in the bar.
-- **One more page**: `app.open("word")` from a tab's first page, `app.go("word")` from any other; `AppFrame` makes the page of that word.
+- **One more tab**: a word in `Route` and in `first_pages` (`store.pion`), a `TabItem` in `AppFrame`. A tab is a place, its name one short word; what adds something is a + in the bar.
+- **One more page**: a word in `Route`, with what it is of (`OneLoan(Int)`), and its line in `app_page`; `app.open(…)` goes there from a tab's first page, `app.go(…)` from any other.
 - **The first tab** shows what one opens the app for: what is urgent first, and its act right there. No greeting, no tiles that lead to other tabs. The code below has one.
 
 ## What stands on a page
 
-- **A page is a `NavPage`**: it scrolls, folds its title into its bar, and keeps its first and its last row clear of every bar. Only one long list is a `ListPage`. Never one scroller in
-  another, and never a number for how tall a bar is.
+- **A page is a `NavPage`**: it scrolls, folds its title into its bar, and keeps its first and its last row clear of every bar, the tab bar
+  too. What scrolls by itself (one long `WindowedList`, `SwipeTabs`) stands in one that says `scrolls=false`, and finds its room there. Never one scroller in another, and never a number for how
+  tall a bar is.
 - **The sides.** Rows, groups, headings and strips keep off the edge by themselves. One thing alone (words, a button, a field, a chart) stands in a `PageInset`, or it touches the edge;
   `side=.WellInset` makes it as wide as the grey groups.
 - **Things of one kind** stand on the page itself, as rows; settings, facts and fields in a `WellGroup`, and its `SectionHeader` is `style=.Inset`. Between two parts a `Gap`: no line, no

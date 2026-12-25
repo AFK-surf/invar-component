@@ -24,7 +24,7 @@ its subject. Is nothing here for it? `guide theme` makes a part of your own. (Th
 |---|---|---|
 | **`NavPage`** | A whole page: its title and buttons in a bar, what scrolls under it, what stands on its foot; Back, where it was pushed. One long list or `SwipeTabs` in it: `scrolls=false`. | A part of a page (`Surface`, a loop). |
 | **`NavStack`** | Pages pushed over one another, taken back by the edge and by Android's Back; in a wide window in two panes, where asked to. | A task that ends (`Sheet`). |
-| **`TabBar`** `TabPage` | The app's two to five places, each a glyph (its name under it: `labels=true`), and what each shows: the starter's `AppFrame` joins them. | Acts (a bar's buttons); faces of one thing (`Segmented`). |
+| **`TabBar`** `TabPage` | The app's two to five places, each a glyph (its name under it: `labels=true`), and what each shows: `MobileShell` joins them. | Acts (a bar's buttons); faces of one thing (`Segmented`). |
 | **`WindowedList`** | One long list, of ten rows or ten thousand; a chat, which keeps to its end. | A few rows on a page (a loop); a place within another scroller. |
 | **`NavBar`** | The bar alone, over a page you put together yourself. | Acts on what the page shows (`Toolbar`). |
 | **`ScrollColumn`** | What scrolls, on such a page. | `NavPage`, which has it; a long list (`WindowedList`). |
