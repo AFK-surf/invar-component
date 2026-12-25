@@ -598,3 +598,7 @@ A change to a public name adds its row here, in the pull request that makes it.
 | Desktop `Item(value=)` was read out and not drawn | drawn at the row's end, before its chevron; with a `trailing` of your own, read out alone, as before |
 | Desktop `Table` in a `Section` or a `WellGroup` stood its words 12pt in from the group's side by its own cells, its rules edge to edge | on the line of the group's rows, its rules as theirs |
 | Desktop `InputGroup(start=[InputAddon::Text(…)])`: a gap between `https://` and what is typed | none: one address |
+| Desktop `Table`: a row was exactly as tall as its density says, two lines or a control in a cell running onto its rules | as tall as that at least, and as what it holds asks with 8pt over and under it (4 in `TableDensity::Compact`); in a `Section` or a `WellGroup` with the room every row there keeps |
+| Desktop `Item` in a `TableCell` stood in from the cell's sides again, a line of its own over it | its lead and its words alone, on the cell's lines |
+| Desktop `Item` of two lines in a `Section` or a `WellGroup` kept 6pt over and under its words | 8pt, as a `WellRow` there |
+| `desktop_tokens::data_table_body_h`; a `DataTable` 360pt tall at most, whatever its suite's rows | `data_table_body_rows`: ten rows at most, however tall they are (unless `body_h` says) |

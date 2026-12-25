@@ -35,58 +35,6 @@ import "ui"
 import "ui_context"
 import "view"
 
-///| What a text control in `v` tells as its words are given up: its own `on_submit`, else the form's round it.
-fn field_submit_of(v : view::View, own : Option[(String) -> Unit]) -> Option[(String) -> Unit] {
-  match own {
-    Some(_) => own
-    None =>
-    match field_state_of(v).submit {
-      Some(go) => Some(fn(_w : String) { go() })
-      None => None
-    }
-  }
-}
-
-///| A new form's keeping of its fields.
-fn field_form_new() -> FieldForm {
-  { wrongs: signals::ref_new([]), seen: signals::signal(0), next: signals::ref_new(0), groups: signals::signal(0) }
-}
-
-///| How many of the fields of `f` say they are wrong now (followed: as each says so, and as fields come and go).
-fn field_form_wrong(f : FieldForm) -> Int {
-  let _ = f.seen.get()
-  let mut n = 0
-  for w in f.wrongs.v {
-    if (w.1)() {
-      n = n + 1
-    }
-  }
-  n
-}
-
-///| `v` (a field) told to the form it stands in, while it lives: `wrong` what it says of itself.
-fn field_join_form(v : view::View, wrong : () -> Bool) -> Unit {
-  match field_state_of(v).form {
-    Some(f) => {
-      let me = f.next.v
-      f.next.v = me + 1
-      f.wrongs.v.push((me, wrong))
-      f.seen.set(signals::untracked(fn() { f.seen.get() }) + 1)
-      let _ = v.owns(fn() {
-        let kept : Array[(Int, () -> Bool)] = []
-        for w in f.wrongs.v {
-          if w.0 != me {
-            kept.push(w)
-          }
-        }
-        f.wrongs.v = kept
-        f.seen.set(signals::untracked(fn() { f.seen.get() }) + 1)
-      })
-    }
-    None => ()
-  }
-}
-
 ///| `v`'s gap of `pt` points as the suite's density lays it (`Theme::gap`, followed).
 fn field_gap(v : view::View, pt : Double) -> view::Live[Double] {
   view::Live::By(fn() { desktop_tokens::theme(v).gap(pt) })
@@ -110,7 +58,7 @@ fn field_label(parent : view::View, label : () -> String, required : Bool, held 
     .presses(view::Live::By(fn() { held.controls.get().length() > 0 }), keeps=true)
     .on_press(fn() {
       let all = held.controls.untracked()
-      if all.length() > 0 { (all[0].1)() }
+      if all.length() > 0 { (all[0].on_label)() }
     })
     .as_ground()
     let _ = Label(l, text=label, style~, weight~, lines=Lines::Wrap).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
@@ -240,21 +188,56 @@ fn field_told_line(col : view::View, description : Option[() -> String], errs : 
 
 ///| Words and the control they are for (see the file's head): `label`, marked `required`, `description` under it, `error` in
 ///| its place while something is wrong, off while `disabled` (followed) or its form is; `children` puts the control in it, one
-///| that needs no `label` and is told nothing a second time.
+///| that needs no `label` and is told nothing a second time. `check` (followed): what is wrong with its value, in words that
+///| say what to do about it (`None`: nothing); a form with one that says something is not sent.
 #render_thread
 pub fn Field(
   parent : view::View,
   label~ : () -> String,
   required~ : Bool = false,
   description? : () -> String,
+  check? : () -> Option[String],
   error? : () -> Option[String],
   disabled~ : () -> Bool = fn() { false },
   children~ : (view::View) -> Unit,
 ) -> view::View {
-  let held = FieldHeld::{ controls: signals::signal_ref([]), wrong: signals::signal(None), judges: signals::signal(false) }
+  let held = FieldHeld::{ controls: signals::signal_ref([]), named: signals::signal(false), wrong: signals::signal(None), judges: signals::signal(false) }
   parent.box(fn(v : view::View) -> Unit {
-    // (what is wrong: what its caller says is, else what its control finds itself; `""` is no word, so nothing wrong.
-    // Worked out once, however much of the field shows it)
+    let round = field_state_of(v)
+    let off = fn() { disabled() || (round.disabled)() }
+    // (what its value is refused for as it is sent: what its caller's check says, else that nothing is given where
+    // something is asked for, as its control says it)
+    let refused = fn() -> Option[String] {
+      if off() {
+        return None
+      }
+      match check {
+        Some(f) =>
+        match f() {
+          Some(w) if w != "" => return Some(w)
+          _ => ()
+        }
+        None => ()
+      }
+      if required {
+        for c in held.controls.get() {
+          if (c.empty)() {
+            return Some(words_here(v).form.missing)
+          }
+        }
+      }
+      None
+    }
+    // (said once what holds it was sent with something refused, then as it is; a check where nothing is sent, at once)
+    let judged = fn() -> Option[String] {
+      match round.form {
+        Some(f) if f.sends => if f.tried.get() { refused() } else { None }
+        _ if check is Some(_) => refused()
+        _ => None
+      }
+    }
+    // (what is wrong: what its caller says is, else what its value is refused for, else what its control finds itself;
+    // `""` is no word, so nothing wrong. Worked out once, however much of the field shows it)
     let wrong_now = signals::broadcast_computed(fn(_was : Option[Option[String]]) -> Option[String] {
       let said = match error {
         Some(f) => f()
@@ -262,7 +245,11 @@ pub fn Field(
       }
       match said {
         Some(w) if w != "" => said
-        _ => held.wrong.get()
+        _ =>
+        match judged() {
+          Some(w) => Some(w)
+          None => held.wrong.get()
+        }
       }
     })
     let errs = fn() { wrong_now.get() }
@@ -274,22 +261,23 @@ pub fn Field(
         (None, None) => ""
       }
     }
-    // (a form that is off fades all it holds itself)
-    let round_off = field_state_of(v).disabled
     // (all it says of its control, told to what it holds before any of it is made)
-    let st = field_state_provide(v, FieldState::{ ..field_state_of(v), name: label, told, invalid: wrong, disabled, required: fn() { required }, held: Some(held) })
+    let st = field_state_provide(v, FieldState::{ ..round, name: label, told, invalid: wrong, disabled, required: fn() { required }, held: Some(held) })
     let off = st.disabled
-    // (a control in it is called by its label: read out there, once. It names what else it holds itself)
+    // (a control in it called by its label is read out so, once. It names itself what else it holds: a check box with
+    // words of its own, two fields side by side)
     let _ = v.says(view::Live::By(fn() {
       let l = label()
-      if l == "" || held.controls.get().length() > 0 {
+      if l == "" || held.named.get() {
         None
       } else {
         Some(view::said(view::Role::Group, label=if required { (words_here(v).common.required)(l) } else { l }, disabled?=if off() { Some(true) } else { None }))
       }
     }))
-    field_join_form(v, wrong)
-    let taking = fn(at : view::View) -> view::View { field_goes_off(at, fn() { disabled() && !round_off() }) }
+    field_form_join(v, refused~, wrong~)
+    // (a form that is off fades all it holds itself)
+    let taking = fn(at : view::View) -> view::View { field_goes_off(at, fn() { disabled() && !(round.disabled)() }) }
+    let says = error is Some(_) || check is Some(_) || required && round.form is Some(f) && f.sends
     let place = row_place_ctx.untracked(v)
     if place == RowPlace::Close || place == RowPlace::Roomy {
       // (the line between two rows is the group's: never faded with the one under it)
@@ -297,7 +285,7 @@ pub fn Field(
         let _ = gives_way(taking(line))
         control_row(line, words=fn(words : view::View) -> Unit {
           let _ = field_label(words, label, required, held)
-          field_told_line(words, description, errs, error is Some(_), held, desktop_tokens::item_line_gap)
+          field_told_line(words, description, errs, says, held, desktop_tokens::item_line_gap)
         }, end=children)
       })
       return
@@ -305,7 +293,7 @@ pub fn Field(
     let _ = taking(v).shrink(view::Live::Is(0.0))
     let control = fn(col : view::View) -> Unit {
       children(col)
-      field_told_line(col, description, errs, error is Some(_), held, desktop_tokens::field_message_gap)
+      field_told_line(col, description, errs, says, held, desktop_tokens::field_message_gap)
     }
     match st.layout {
       Vertical => {

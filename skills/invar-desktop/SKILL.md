@@ -201,8 +201,9 @@ Details, every spring and the test recipe: `MOTION.md`.
 - An agent: `MessageScroller` of `Message` and `AiAnswer` over an `AgentComposer`; `ModelPicker`, `QuestionCard`,
   `CodeBlock`, `InlineDiff`, `MarkdownView` beside them.
 - Layout: `Card` (`CardFilled` flat grey, `CardRaised` white with the look's edge; `tone=` for a tinted or a solid
-  one whose words read on it by themselves, or one washed with a tone from its top), `Section`s on
-  a `Page(width=desktop_ui::PageWidth::Settings)` for settings (a `Field` a row: `PATTERNS.md` §2), `SplitView` / `ResizablePanelGroup`, `ScrollArea`, `Accordion`, `Separator` (a gap first, a line second).
+  one whose words read on it by themselves, or one washed with a tone from its top), `Section`s on a
+  `Page(width=desktop_ui::PageWidth::Settings)` for settings (a `Field` a row: `PATTERNS.md` §2), `SplitView` /
+  `ResizablePanelGroup`, `ScrollArea`, `Accordion`, `Separator` (a gap first, a line second).
 
 ## 9 Pitfalls and the anti-slop checklist
 
