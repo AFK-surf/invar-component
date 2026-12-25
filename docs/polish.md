@@ -20,9 +20,9 @@ PG_AT="#/desktop/question-card" PG_DO="tap =Both;wait 600" PG_FILM=1 $PIONC run 
 ```
 
 What it takes is in [the Playground's README](../packages/playground/README.md). German is `?pg=de`; letters at 1.3 are two
-presses, `PG_DO="tap Aa;wait 200;tap Aa;wait 600"`. An id that is not there shows the whole library. What no page comes to is a
-scene in `packages/desktop_shots` or `mobile_shots`: `DESKTOP_SHOTS_ONLY=<suite> $PIONC run packages/desktop_shots` draws one
-suite of its `main.pion` into `shots_out/`.
+presses, `PG_DO="tap Aa;wait 200;tap Aa;wait 600"`; what bears no words is pressed by `tapxy X Y`. What no page comes to is a scene
+in `packages/desktop_shots` or `mobile_shots`: `DESKTOP_SHOTS_ONLY=<suite> $PIONC run packages/desktop_shots` draws one suite of
+its `main.pion` into `shots_out/`.
 
 For before and after, the same commands run in a worktree of `main` (`git worktree add ../before origin/main`; one from before
 `PG_AT` takes this `packages/playground_window/src/main.pion`). Same size, same data, or it is no comparison. A picture is
@@ -30,7 +30,8 @@ named by its address alone, so each tree and each size has a `PG_SHOTS` of its o
 and the code on the Colors page as boxes: nothing to compare there.
 
 Look at the picture itself, not at the code that should have made it. A film is read frame by frame
-(`ffmpeg -i x.mp4 f%03d.png`), above all the first frame after the press and the last three.
+(`ffmpeg -i x.mp4 f%03d.png`), above all the first frame after the press and the last three. A run is held to what a test is:
+where something steps, goes back or lies over words it stops, says what and how far, and leaves no picture.
 
 At rest:
 
@@ -192,10 +193,9 @@ Each was seen; none is only suspected. The first list is worth the most: one men
 - At 390 pt words are cut on Direction Provider, Data Table, Kanban, Change Summary and Prompt Library. At 320, and in windows
   from 1201 to 1270, some lines on the library's cards. In German at letters of 1.3, nearly all of those lines, and in the
   sidebar the longest names, a section's with the count beside it.
-- Words in English on a German, Japanese, Korean or Spanish page: those of many demos with no row in `i18n_words.pion`, and
-  all of the phone library's own. Some twenty phone demos name a control in English in every language, which only a screen
-  reader says. One key with two meanings is told by one word: "Save" beside a download mark is "Merken" in German. A test
-  over the sources, of some fifteen lines, would hold the first two.
+- Words in English on a German, Japanese, Korean or Spanish page: those of many demos with no row in `i18n_words.pion`, all of
+  the phone library's own, and what some twenty phone demos call a control to a screen reader. A short test over the sources
+  would hold them. One key with two meanings is told by one word: "Save" beside a download mark is "Merken" in German.
 - What a page says and does not do: Spinner is "in three sizes" and takes any; Button offers five of its seven kinds and three
   of its four sizes; Context Menu says press and hold, and opens by a plain press on a button. Email Draft is filed under
   "Code and diffs".
