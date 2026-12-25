@@ -165,7 +165,8 @@ const lang = await transform(read("lang.js").toString(), {
 });
 page = page.replace("/*lang*/", () => lang.code);
 const app = `(async()=>{${script.outputFiles[0].text}})()`;
-for (const [name, text] of [["app.js", app], ["rest.css", rest]]) page = page.replace(`="${name}"`, () => `="${name}${version(text)}"`);
+const picture = read("og.png"); // (what a link to the page is shown with: og.mjs)
+for (const [name, text] of [["app.js", app], ["rest.css", rest], ["https://afk-surf.github.io/invar-ui/icons/og.png", picture]]) page = page.replace(`="${name}"`, () => `="${name}${version(text)}"`);
 const files = {
   "index.html": page,
   "rest.css": rest,
@@ -174,6 +175,7 @@ const files = {
   "acts.js": actsFile,
   "gsap.js": gsapFile,
   ...spokenFiles,
+  "og.png": picture,
   "inter.woff2": read("InterVariable.woff2"),
   "mono.woff2": read(faces + "geistmono.woff2", packages),
 };
