@@ -710,3 +710,5 @@ A change to a public name adds its row here, in the pull request that makes it.
 | `desktop_ui::ChartWords.used_of`, `range_low`, `range_high` | gone; `range_at(at, low, high)` says a `RangeBar` whole |
 | Desktop: the actions of an `Item` were read out as their `label` alone | with the row they act on: "Edit, Roadmap". A `label` says only what it does ("Edit"); a test that finds one by it finds both |
 | Desktop: a `Card` or a `StatCard` straight in a `Pressable` showed nothing of the pointer, the press or being off | it shows them itself, and the focus ring takes its corners: a wash or an alpha of the app's own on it goes |
+| Desktop: more contrast asked of the system changed nothing | every look is at `Contrast::High` while it is asked for; an app that turned `contrast` by `ui::more_contrast()` drops that |
+| Desktop: an app told the system's bars its look (`hostapi::set_dark`) | `provide_suite` at the window's root does |

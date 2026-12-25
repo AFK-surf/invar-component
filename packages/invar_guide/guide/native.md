@@ -71,7 +71,7 @@ Say so to the person before you promise a program for a store. Invar's files lie
 - **A server** is asked by Pion itself here, not by Invar: `pionc add fetch --std`, `pionc docs std fetch`. It waits for the answer, so it runs in a worker beside the window, or the
   window stands still: `ui::Worker::pair`, as in Invar's examples/templates/worker_app. Put it behind the `get` of `guide state`, and the pages stay as they are (read).
 - The components follow the system they run on by themselves; `ui::platform()` says which it is (the numbers: `guide test`).
-- An app with its own switch for light and dark calls `hostapi::set_dark(dark)` as it turns, or the system's bars keep the other look (read).
+- A phone app with its own switch for light and dark calls `hostapi::set_dark(dark)` as it turns, or the system's bars keep the other look (read). A desktop's bars follow the look by themselves.
 - To reach under a phone's bars: `InvarEdge` true in `Info.plist`, `dev.invar.edge` true among the manifest's `meta-data`; else the app stands between them (read).
 
 A picture of the running program, on a machine without a screen:
