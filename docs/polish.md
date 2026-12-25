@@ -190,9 +190,9 @@ Each was seen; none is only suspected. The first list is worth the most: one men
 
 - Cards that show a stand-in drawn for them and not the component: Alert, Confirmation Dialog, Context Menu, Date Sheet, Time
   Sheet, Composer Drawer, Dock Window, Mood Sheet, Option Form Card, the dots of Color Picker.
-- At 390 pt words are cut on Direction Provider, Data Table, Kanban, Change Summary and Prompt Library. At 320, and in windows
-  from 1201 to 1270, some lines on the library's cards. In German at letters of 1.3, nearly all of those lines, and in the
-  sidebar the longest names, a section's with the count beside it.
+- At 390 pt words are cut on Direction Provider, Data Table, Kanban Board, Change Summary and Prompt Library. At 320, and in
+  windows from 1201 to 1270, some lines on the phone library's cards (Month Bars, Mood Sheet). In German at letters of 1.3,
+  nearly all of those lines, and in the sidebar the longest names, a section's with the count beside it.
 - Words in English on a German, Japanese, Korean or Spanish page: those of many demos with no row in `i18n_words.pion`, all of
   the phone library's own, and what some twenty phone demos call a control to a screen reader. A short test over the sources
   would hold them. One key with two meanings is told by one word: "Save" beside a download mark is "Merken" in German.
