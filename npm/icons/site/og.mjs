@@ -1,5 +1,5 @@
 // Draws og.png, the picture a link to the page is shown with: `node build.mjs && node og.mjs`, with Playwright at hand. Run it
-// again when the words or the camera change. It says no count of icons, which would soon be another.
+// again when the camera changes. An icon and the name, no more: it is mostly seen as small as a stamp.
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 const { chromium } = createRequire(import.meta.url)("playwright");
@@ -13,13 +13,11 @@ await page.setContent(`<style>
   @font-face { font-family: Inter; font-weight: 100 900; src: url(data:font/woff2;base64,${face}); }
   * { margin: 0; box-sizing: border-box; }
   body { position: relative; width: 1200px; height: 630px; background: #fff; color: #0d0d0d; font-family: Inter; font-optical-sizing: auto; -webkit-font-smoothing: antialiased; }
-  p { position: absolute; left: 80px; }
-  .name { top: 72px; font-size: 32px; line-height: 40px; font-weight: 600; letter-spacing: -.02em; }
-  h1 { position: absolute; left: 80px; bottom: 124px; font-size: 92px; line-height: 100px; font-weight: 600; letter-spacing: -.045em; }
-  .lead { bottom: 72px; font-size: 28px; line-height: 36px; letter-spacing: -.012em; color: #686868; }
-  svg { position: absolute; right: 72px; top: 50%; width: 460px; translate: 0 -50%; overflow: visible; }
-  .line { stroke: #fff; stroke-width: 2.5; }
-</style><p class="name">Invar Icons</p><h1>One set,<br>144 looks</h1><p class="lead">Still and animated, MIT licensed</p>${pen}`);
+  body { display: grid; place-content: center; justify-items: center; gap: 8px; padding-bottom: 8px; }
+  svg { width: 360px; height: auto; overflow: visible; }
+  .line { display: none; }
+  h1 { font-size: 72px; line-height: 80px; font-weight: 600; letter-spacing: -.04em; }
+</style>${pen}<h1>Invar Icons</h1>`);
 await page.evaluate(() => document.fonts.ready);
 await page.screenshot({ path: new URL("og.png", here).pathname });
 await browser.close();
