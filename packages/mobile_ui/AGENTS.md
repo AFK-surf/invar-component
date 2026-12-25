@@ -156,8 +156,8 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
   A control stands beside what is read as one thing (a button, a picture, a slider, a toast), laid over it, never in it: on an
   iPhone nobody comes to it there (`told_faults` too). A target that holds one, or what its caller draws, says `holds=true`.
   A component's own keys are `on_focused_key` (its keys only while the focus is in it); `on_key` is the whole
-  window's (`scripts/check_mobile_arch.py`: `WINDOW_KEY`): an overlay's Escape (`base.pion`) and a showing tip's
-  (`tooltip.pion`), no other. The window's keymap is the app's: `View::keymap`
+  window's (`scripts/check_mobile_arch.py`: `WINDOW_KEY`): an overlay's Escape (`base.pion`), a showing tip's
+  (`tooltip.pion`) and a stack's way back a page (`nav_stack.pion`), no other. The window's keymap is the app's: `View::keymap`
   replaces all of it, so no component calls it (`WINDOW_KEYMAP`). What a pointer chooses is `on_pointer_moved`, never a
   reaction to `pointed()`, true too for what is scrolled under a pointer that stays still (`POINTER_STILL`).
   What opens over a screen says where the focus goes as it opens (`OverlayFocus`:

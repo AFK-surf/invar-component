@@ -19,7 +19,7 @@ is read out as the one thing there is. So no `over`, no shade, no height of your
 nothing said for what one also reads half open.
 
 **Undo, or ask?** What can be brought back is done at once and told with Undo: `Store::remove`. What cannot, or touches other people, is asked first, and the question says what goes:
-`me_leave`. What was typed in a sheet that is swept away is still there, and asked about: `LoanSheet`.
+`me_leave`. What is half typed: `closes=` on the `Sheet` or the `NavPage`, asked as one leaves it by any way; ask your question there and say `false`.
 
 **Words.** The title is the act or the question; the answer repeats its verb, "Delete", never "OK" or "Yes". In a menu, seven at most; what deletes stands last, red, under a rule. A
 toast says what was done in one line and is gone in seconds: what one has to know stays in the page (`Banner`, the field).
