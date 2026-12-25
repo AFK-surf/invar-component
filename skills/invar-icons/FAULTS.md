@@ -13,6 +13,7 @@ always a rule and not the drawing. A new kind of fault takes a row here in the c
 | Crowded or tiny icons in a row | no common size | `stature`, `icon_place` |
 | "Why is this line thinner?" | a second weight of 1 for details, in the renderer and in the line helpers | one pen in `packages/invar_icons/src/draw.pion`, `Line` in `icon_cut`; `weight` refuses the rest |
 | One line stays thick in the light setting and thin in the bold one | it was cut as a plate of a fixed width | `plates` inks a `Line` along its axis with the pen, so all lines grow and thin together. Look at the hairline and heavy sheets of every changed icon |
+| In the solid, a thick rim runs into a thin handle | the rim was cut as heavy as a mass, the line out of it left to the pen | an object that is a line all round (a glass on its handle) is one heavier line all round: plates of one width, `join`ed, the corners between them `ease`d (`search`) |
 | Bumps on the outside of a ring, often only in the bold setting | a line ran on into its frame and its end came through | `held` in `icon_place.py` ends it one unit deep; `pokes` measures at the boldest pen |
 | A round nub inside a ring, a step where a scallop meets the side | a line came from outside, ran through the wall and looked out | `held` ends it half a unit deep, also when the line is a bend; `pokes` reports the rest |
 | A hump on a corner and a needle of white beside a line | the line meets the wall at a flat angle | the drawing: 45 degrees or more, or a tangent; `icon_space.py` lists every corner of white under 36 degrees |
