@@ -184,7 +184,10 @@ fn command_kind_h(v : view::View, kind : Int) -> Double {
 fn command_cmdk(choices : CommandChoices) -> Array[headless::CmdkItem[Int]] {
   let out : Array[headless::CmdkItem[Int]] = Array::with_capacity(choices.items.length())
   for i, it in choices.items {
-    out.push(headless::cmdk_item(choices.ids.ids[i], it.label, keywords=it.keywords, group=it.group, disabled=it.disabled))
+    // (in small letters, as what is typed is: cmdk's own count goes by a to z alone)
+    let keywords : Array[String] = []
+    for w in it.keywords { keywords.push(in_small(w)) }
+    out.push(headless::cmdk_item(choices.ids.ids[i], in_small(it.label), keywords~, group=it.group, disabled=it.disabled))
   }
   out
 }
@@ -305,6 +308,28 @@ struct CommandState {
   descendant : signals::Signal[Option[view::NodeId]]
   scroll : view::Scroll
   wraps : Bool
+  filters : Bool
+  // (the words its choices came for)
+  answered : signals::Ref[String]
+}
+
+///| What the highlight goes to as another search is typed: the first; where the choices are found elsewhere and those of the last
+///| words still show, the first of them that answers these, else none till those found come (`Return` chooses none of an older
+///| search).
+fn CommandState::sought(self : CommandState) -> Option[Int] {
+  let ix = self.index.get()
+  let typed = self.field.text()
+  if self.filters || self.answered.v == typed {
+    return ix.first()
+  }
+  let finds = search_for(typed)
+  let choices = self.choices.get()
+  for k in ix.valid {
+    if choices.get(k) is Some(it) && finds("\{it.label} \{it.keywords.join(" ")}") {
+      return Some(k)
+    }
+  }
+  None
 }
 
 ///| The highlight moved by `↓` (`forward`) or `↑`: a look-up in the index (see `CommandIndex::step`).
@@ -348,7 +373,8 @@ fn CommandState::keep_in_sight(self : CommandState, list : view::View, vh : Doub
 ///| A palette of `items` (followed) in `parent`, `on_select` told the key of what is chosen. `label`: what a screen
 ///| reader calls it; `placeholder`: what its search line says while empty; `empty`: what it says where nothing
 ///| matches. `field` (where given): its search line's words, a caller's to read or set. `rows`: how many rows its list
-///| shows before it scrolls. `wraps`: `↓` past the last comes to the first. `scopes`: a row of them under the search line;
+///| shows before it scrolls. `filters=false`: found elsewhere (your server) for the words in `field`: every one of `items` shows as
+///| it stands, and `empty` may say that they are looked for. `wraps`: `↓` past the last comes to the first. `scopes`: a row of them under the search line;
 ///| `foot`: its keys and how many answer, under the list. The node.
 #render_thread
 pub fn Command(
@@ -360,6 +386,7 @@ pub fn Command(
   empty~ : () -> String = fn() { words_here(parent).menu.no_commands },
   field? : ui::Field,
   rows~ : Int = desktop_tokens::command_rows,
+  filters~ : Bool = true,
   wraps~ : Bool = false,
   scopes? : CommandScopes,
   foot? : CommandFoot,
@@ -368,7 +395,7 @@ pub fn Command(
     Some(f) => f
     None => ui::Field::new()
   }
-  command_palette(parent, items, on_select, label, placeholder, empty, field, fn() { rows }, wraps, fn(_k) { false }, scopes, foot)
+  command_palette(parent, items, on_select, label, placeholder, empty, field, fn() { rows }, filters, wraps, fn(_k) { false }, scopes, foot)
 }
 
 ///| A palette as `Command` says, its list `rows` rows tall (followed: a dialog's shows fewer in a short window),
@@ -382,6 +409,7 @@ fn command_palette(
   empty : () -> String,
   field : ui::Field,
   rows : () -> Int,
+  filters : Bool,
   wraps : Bool,
   key_first : (view::Key) -> Bool,
   scopes : Option[CommandScopes],
@@ -401,7 +429,8 @@ fn command_palette(
         Some(ix) => ix.seq + 1
         None => 0
       }
-      command_index_of(seq, headless::cmdk_filter(scored.get(), typed), typed.trim() != "", fn(kind) { command_kind_h(root, kind) })
+      let typed = in_small(typed.trim())
+      command_index_of(seq, headless::cmdk_filter(scored.get(), if filters { typed } else { "" }), typed != "", fn(kind) { command_kind_h(root, kind) })
     }, loc="command index")
     // (what typing changes reaches each row that shows, and no more: as many for ten thousand choices as for ten,
     // the list windowed; told to them as one broadcast)
@@ -420,13 +449,21 @@ fn command_palette(
       selected: signals::signal(signals::untracked(fn() { index.get().first() })),
       scroll: view::Scroll::list(),
       wraps,
+      filters,
+      answered: signals::ref_new(signals::untracked(fn() { field.text() })),
     }
     // (a change of data keeps the highlight on its own choice or where that stood)
     let before = signals::ref_new(signals::untracked(fn() { index.get() }))
+    let had = signals::ref_new(signals::untracked(fn() { choices.get() }))
     root.reacts(fn() { index.get().seq }, at_start=false, fn(_seq : Int) {
       let ix = signals::untracked(fn() { index.get() })
       let was = before.v
       before.v = ix
+      let now = signals::untracked(fn() { choices.get() })
+      if !physical_equal(now, had.v) {
+        had.v = now
+        st.answered.v = signals::untracked(fn() { field.text() })
+      }
       st.selected.set(ix.keep(was, st.selected.untracked()))
     })
     let search = fn() { (open(), field.text(), match scopes { Some(s) => (s.selected)(); None => 0 }) }
@@ -616,7 +653,7 @@ fn command_list(root : view::View, st : CommandState, rows : () -> Int, empty : 
       // past a screenful of disabled rows. Once the results are laid out, leave the wheel alone.)
       list.reacts(search, fn(now : (Bool, String, Int)) {
         if now.0 {
-          st.selected.set(signals::untracked(fn() { st.index.get().first() }))
+          st.selected.set(signals::untracked(fn() { st.sought() }))
           if st.scroll.at(list.tree) > 0.0 { st.scroll.put(0.0) }
           let _ = list.after_layout(fn() { st.keep_in_sight(list, signals::untracked(vh)) })
         }
@@ -631,6 +668,8 @@ fn command_list(root : view::View, st : CommandState, rows : () -> Int, empty : 
       .center()
       .points(view::Live::Is(false))
       .group_alpha(view::Live::By(fn() { if st.index.get().rows.length() == 0 { 1.0 } else { 0.0 } }))
+      // (there from the start, so what it comes to say is told)
+      .says(view::Live::By(fn() { Some(view::said(view::Role::Status, label=if st.index.get().rows.length() == 0 { empty() } else { "" })) }))
       let _ = Label(none, text=empty, ink=Ink::Secondary, centered=true)
     })
   })
@@ -818,8 +857,8 @@ fn command_choice(r : view::View, st : CommandState, rd : CommandRowReads, on : 
 
 ///| A palette of `items` in a dialog over `parent` (put it over a page's content, last), up while `open` says (`⌘K`
 ///| toggling it from anywhere in its window where `shortcut`), `on_select` told the key of what is chosen as it closes.
-///| `label`, `placeholder`, `empty`, `rows` (at most: fewer where its window is too short), `wraps`, `scopes` and `foot` as
-///| `Command` says. Drawn in a layer of the window's root (`overlay_layer`, let go with what it is put in); the node it leaves in
+///| `label`, `placeholder`, `empty`, `field` (emptied once it has gone), `rows` (at most: fewer where its window is too short), `filters`,
+///| `wraps`, `scopes` and `foot` as `Command` says. Drawn in a layer of the window's root (`overlay_layer`, let go with what it is put in); the node it leaves in
 ///| `parent`, taking no room.
 #render_thread
 pub fn CommandDialog(
@@ -830,13 +869,15 @@ pub fn CommandDialog(
   label~ : () -> String = fn() { words_here(parent).menu.commands },
   placeholder~ : () -> String = fn() { words_here(parent).menu.command_hint },
   empty~ : () -> String = fn() { words_here(parent).menu.no_commands },
+  field? : ui::Field,
   shortcut~ : Bool = true,
   rows~ : Int = desktop_tokens::command_rows,
+  filters~ : Bool = true,
   wraps~ : Bool = false,
   scopes? : CommandScopes,
   foot? : CommandFoot,
 ) -> view::View {
-  let field = ui::Field::new()
+  let field = field.unwrap_or(ui::Field::new())
   let ways = FloatWays::new(at_once=desktop_tokens::command_at_once)
   parent.box(fn(anchor : view::View) -> Unit {
     let _ = anchor.over(view::Live::Is(true)).points(view::Live::Is(false))
@@ -852,7 +893,7 @@ pub fn CommandDialog(
         true
       })
     }
-    overlay_layer(anchor, fn(layer : view::View) { command_dialog_layer(layer, open, items, on_select, label, placeholder, empty, shortcut, rows, wraps, field, ways, scopes, foot) })
+    overlay_layer(anchor, fn(layer : view::View) { command_dialog_layer(layer, open, items, on_select, label, placeholder, empty, shortcut, rows, filters, wraps, field, ways, scopes, foot) })
   })
 }
 
@@ -887,6 +928,7 @@ fn command_dialog_layer(
   empty : () -> String,
   shortcut : Bool,
   rows : Int,
+  filters : Bool,
   wraps : Bool,
   field : ui::Field,
   ways : FloatWays,
@@ -969,7 +1011,7 @@ fn command_dialog_layer(
               let _ = command_palette(slot, items, fn(key : String) {
                 close()
                 on_select(key)
-              }, label, placeholder, empty, field, shown_rows, wraps, close_key, scopes, foot, open=fn() { open.get() })
+              }, label, placeholder, empty, field, shown_rows, filters, wraps, close_key, scopes, foot, open=fn() { open.get() })
             }
           })
         })

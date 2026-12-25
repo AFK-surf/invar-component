@@ -8,6 +8,7 @@ your own.
 | a row | it ends in a control: `Field`; in words, a badge, a button: `Item`; its cells stand under others: `TableRow`; anything else: `WellRow` |
 | things that belong together | rows: `Section`; one thing among others like it, side by side: `Card` |
 | one of several | two to five short words: `Segmented`; two to six, a line said of each: `RadioGroup`; more: `Select`; so many that one searches: `Combobox` |
+| words that are often the same ones | typed, those there are listed under them: `Input` or `TokenField` with `suggestions=` (`select_found`, or what your server found) |
 | on or off | it holds at once: `Switch`; part of a form, or several ticked: `Checkbox`; a button that stays pressed: `Toggle` |
 | a number | typed: `NumberInput`; one more or one less: `Stepper`; felt more than read: `Slider` |
 | other views | a place in the app: `Sidebar`; another face of the same thing: `Tabs`; the same rows, fewer of them: `Segmented` |
@@ -66,7 +67,7 @@ your own.
 | **`Dialog`** | A short task: something added, renamed, asked for. | A long one (`Sheet`); a warning (`AlertDialog`). |
 | **`AlertDialog`** | The question before what cannot be taken back. | What can be: do it, and offer Undo (`Sonner`). |
 | **`Sheet`** | A longer task at the side, the page still in view: details, filters, a form. | Two answers (`Dialog`). |
-| **`CommandDialog`** | Every act and place of the app, found by typing; ⌘K opens it. | The search of a list (`SearchField`). |
+| **`CommandDialog`** | Every act and place of the app, found by typing; ⌘K opens it. What your server finds: `field=` to read what is typed, `filters=false`. | The search of a list (`SearchField`). |
 | **`Tooltip`** | A control's keys, or more than its name, as the pointer rests on it. A glyph alone says its name without one. | What one must know to use it: say it in view. |
 | **`Sonner`** | "It is done", for a moment, with Undo; one in the app, told through its host. | What must be answered (`AlertDialog`); a field that is wrong (`Field`). |
 
@@ -107,7 +108,7 @@ your own.
 
 | Component | For | Not for |
 |---|---|---|
-| **`Combobox`** | One or several of a long list, found by typing; `clear=true` where it may be none. | A short list (`Select`); words of one's own (`TokenField`). |
+| **`Combobox`** | One or several of a long list, found by typing: people, with a `detail` and a `lead`. What your server finds: `query=` to read what is typed, `filters=false`. `clear=true` where it may be none. | A short list (`Select`); words of one's own (`TokenField`). |
 | **`Slider`** | A value where the place says more than the figure: loudness, size. | An exact number (`NumberInput`); two ends (`RangeSlider`). |
 | **`Stepper`** | A small whole number, one more or one less. | A wide range (`NumberInput`). |
 | **`TimePicker`** | A time of day; `on_clear` where it may be none. | How long something takes (`NumberInput` with a unit). |
@@ -117,7 +118,7 @@ your own.
 | **`PasswordField`** | A secret, shown on demand; how strong it is, where a new one is made. | A code that was sent (`InputOTP`). |
 | **`InputOTP`** | A code of a few figures, a cell for each. | A password (`PasswordField`). |
 | **`InputGroup`** | A field with words, a unit or a button within its box: "https://". | A glyph at its start (`Input` has it). |
-| **`TokenField`** | Several words of one's own, each a chip: tags, receivers. | Choosing from a list (`Combobox`). |
+| **`TokenField`** | Several words of one's own, each a chip: tags, receivers. | Only those of a list (`Combobox`). |
 | **`NativeSelect`** | A `Select` for a toolbar or a close row. | A form (`Select`). |
 | **`ChoiceList`** | One of a list that stands open in its page, ticked. | A few (`RadioGroup`); one that opens (`Select`). |
 | **`RadioCards`** `CheckboxCards` | A few choices worth a card each, one or any number: a plan, extras. | A line of words each (`RadioGroup`, `CheckboxGroup`). |
