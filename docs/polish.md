@@ -2,8 +2,7 @@
 
 For whoever takes up how the two libraries and their site look and move, person or agent. The rules are in
 [AGENTS.md](../AGENTS.md) and the two it names ([Desktop](../packages/desktop_ui/AGENTS.md),
-[Mobile](../packages/mobile_ui/AGENTS.md)) and are not said again here. This is the rest: how to see it, how one round goes, how
-a change is judged, the one way each need is answered, how it is checked, what is open, and what stays as it is on purpose.
+[Mobile](../packages/mobile_ui/AGENTS.md)) and are not said again here.
 
 Keep the lists true. What is done goes out of them in the commit that does it; what is found goes in, with where it is and
 how it is seen.
@@ -20,11 +19,15 @@ PG_AT="#/components/*?pg=dark" PG_SIZE=390x844 $PIONC run packages/playground_wi
 PG_AT="#/desktop/question-card" PG_DO="tap =Both;wait 600" PG_FILM=1 $PIONC run packages/playground_window
 ```
 
-What it takes is in [the Playground's README](../packages/playground/README.md). For before and after, the same commands run
-in a worktree of `main` (`git worktree add ../before origin/main`; one from before `PG_AT` takes this
-`packages/playground_window/src/main.pion`). Same size, same data, or it is no comparison.
+What it takes is in [the Playground's README](../packages/playground/README.md). German is `?pg=de`; letters at 1.3 are two
+presses, `PG_DO="tap Aa;wait 200;tap Aa;wait 600"`. An id that is not there shows the whole library. What no page comes to is a
+scene in `packages/desktop_shots` or `mobile_shots`: `DESKTOP_SHOTS_ONLY=<suite> $PIONC run packages/desktop_shots` draws one
+suite of its `main.pion` into `shots_out/`.
 
-On Linux code in Geist Mono on the Colors page comes out as boxes and a video as a black field: nothing to compare there.
+For before and after, the same commands run in a worktree of `main` (`git worktree add ../before origin/main`; one from before
+`PG_AT` takes this `packages/playground_window/src/main.pion`). Same size, same data, or it is no comparison. A picture is
+named by its address alone, so each tree and each size has a `PG_SHOTS` of its own. On Linux a video comes out as a black field
+and the code on the Colors page as boxes: nothing to compare there.
 
 Look at the picture itself, not at the code that should have made it. A film is read frame by frame
 (`ffmpeg -i x.mp4 f%03d.png`), above all the first frame after the press and the last three.
@@ -47,9 +50,9 @@ On the way:
 ## One round
 
 1. **Take one thing**: what you were asked for, else the first of [What is open](#what-is-open) that nobody is on.
-2. **See it**, as a picture or a film of `main`. What cannot be seen, nor put into a failing test, is no fault: its line goes.
-3. **Find its root.** Who else has it? What do they share? Is there a way for it already ([below](#one-need-one-way))? The
-   layer it is said in is where it is mended.
+2. **See it** first, as a picture or a film. What cannot be seen, nor put into a failing test, is no fault: its line goes.
+3. **Find its root.** Who else has it? What do they share? Is there a way for it already ([below](#one-need-one-way), or in
+   AGENTS.md under Code)? The layer it is said in is where it is mended.
 4. **Write the test that is red**, beside the component, in the plainest scene that shows it.
 5. **Mend it there**, and take out what stood in for it elsewhere. If the change adds more ways of doing a thing than it
    removes, think again.
@@ -72,9 +75,8 @@ runs it whole.
    a glance goes; a state is come to by the component's own controls.
 3. **The ground by case.** What draws a surface of its own stands on the quiet grey; what is fills, words or lines, on the
    canvas. One row a component, in `packages/playground/src/stage_ground.pion`, held by its test.
-4. **The root, once.** A fault seen in one component is looked for in what it shares: a token, an atom, the reshape, Invar.
-   It is mended there, and what stood in for it elsewhere goes in the same commit. Two components mended alike by hand are
-   mended in the wrong place.
+4. **The root, once.** A fault seen in one component is looked for in what it shares: a token, an atom, the reshape, Invar. Two
+   components mended alike by hand are mended in the wrong place.
 5. **Every part earns its place.** What no test turns red without is taken out. No new public name where one there will do,
    no mechanism for one caller, no gate for one case.
 6. **The edges come with it**, by the shared way and with a test: nothing, one, a thousand; zero, below zero, no number, nine
@@ -84,20 +86,17 @@ runs it whole.
    which. What the old one wins is taken back or made anew. Agents will do for readers, but they are not people: say which
    they were.
 
-Much of this comes from the [`stageshow`](https://github.com/benjitaylor/skills) guide. One of its rules was tried here and
-taken back: an amount or a ring's figure centred on its digits alone.
+Much of this comes from the [`stageshow`](https://github.com/benjitaylor/skills) guide.
 
 ## One need, one way
 
 | What is wanted | The way | Not |
 |---|---|---|
-| a part opens, closes or is another height, and what stands round it makes room | Desktop `reshape_turns`, `reshape_for`, a line `reshape_line`, what is there but folded `reshape_hides`; Mobile `reshape_go` | a height on a spring of its own, `motion::moves_for`, a `CardMorph` for a card in a page |
-| a control as wide as its words | Desktop `reshape_worded` | a width on a spring |
-| rows come and go | `rows_way_each`, in both | `each` with a fade |
+| a part opens, closes or is another height, and what stands round it makes room | Desktop `reshape_turns`, `reshape_for`, a line `reshape_line`, what is there but folded `reshape_hides`; Mobile `reshape_go` | a height on a spring of its own, `motion::moves_for`, a `CardMorph` for a card in a page (`AgentComposer`, `ComposerCard` and `SectionTransition` on the phone still) |
+| a control as wide as its words | Desktop `reshape_worded`; Mobile `reshape_go` with its glyphs, as in `button.pion` | a width on a spring |
+| rows come and go | `rows_way_each`, in both | `each` alone (`ModelRouter` still) or with a fade |
 | words turn into others in one place | `words_turn`; Desktop a line by itself `words_turning` | two texts faded over one another |
 | a figure changes | its digits roll: `FigureLabel`, `figure_roll` | words that turn |
-| how big a thing is laid out | in a layout `base_sized(v, told)`; followed `laid_size_told()` | the four numbers `on_layout` tells, which are as drawn |
-| a thing with a motion of its own in a card that moves | `motion_owns(v)`; its ground alone, `placed=false` | a second `drawn_off` on the node |
 | whether it stood anywhere before the change | `base_stood(v)` | `was_placed()`, which is true of a page put away |
 | what a chart or a figure ends on | the box's own edge: `control_flush` for a control, nothing for a chart | a margin that takes back a component's padding |
 | what a phone's page keeps at its sides | `page_side(v)` | `page_x` written again |
@@ -113,13 +112,11 @@ taken back: an amount or a ring's figure centred on its digits alone.
 | all gates, on Linux | `bash scripts/gates.sh` | 2 min |
 | the site's own tests, which the gates run on macOS alone | `$PIONC test packages/playground --only-pkg` | 1½ min |
 | every frame drawn whole | `INVAR_LOOKS_EVERY=1 bash scripts/gates.sh` | 4 min |
-| what a frame costs, in a release build | `$PIONC run --release packages/desktop_bench` (`mobile_bench`), here and in a worktree of `main`; the two side by side: `python3 packages/desktop_bench/report.py now.json --compare before.json` | 2 min each |
+| what a frame costs, in a release build | `DESKTOP_BENCH_OUT=now.json $PIONC run --release packages/desktop_bench` (`MOBILE_BENCH_OUT`, `mobile_bench`), here and in a worktree of `main`; the two side by side: `python3 packages/desktop_bench/report.py now.json --compare before.json` | 2 min each |
 
-Four cores; the first build adds to it. Both CI jobs stop at 3 minutes and that is not raised: a test that builds a scene of
-its own for a case another scene could hold is time taken from everyone. What Pion does not say by itself:
+Four cores; the first build adds to it. What Pion does not say by itself:
 
-- `$PIONC fmt --check` ends well on a file that does not parse. Compile too.
-- `is` is a word of the language and no name for an argument.
+- `$PIONC fmt --check` ends well on a file that does not parse (`is`, a word of the language, for an argument's name). Compile too.
 - `View::padding` is left, top, right, bottom; `padding_logical` is top, end, bottom, start.
 - A test says what it saw with `abort(...)`; what it prints is not shown.
 - What the Tester refuses is most often a true fault: words over words, sizes or gaps that go back, a page laid out over and
@@ -265,4 +262,3 @@ a line read right to left is not kept apart; a password's dots stand 1.5 pt unde
   asked for it. `main` takes a pull request as one commit in any case.
 - **Pictures** of what changed to the eye, before and after, go into the pull request, never into the repository.
 - **macOS.** The gates there run the Playground's tests natively. From Linux say that it has not been done.
-- A public name turned or gone has its row at the end of [upgrade.md](upgrade.md), in the same commit.
