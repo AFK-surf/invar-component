@@ -638,7 +638,7 @@ value. A component reads them through its theme, never as a number passed to it.
 | `Dense` | as `Standard` | `row_xs` 24, `sp_4` | `Compact` 24 / 12 | `Compact` 32 / 28 | compact | no |
 
 A toolbar's items' height, padding and gaps, a menu row's height and its card's padding, and the tone a tool that is on
-takes follow a switch of the profile (laid out once, then at rest; a colour alone redrawn, `laid == 0`). Whether a
+takes follow a switch of the profile (laid out once, then at rest; a colour alone redrawn, `tree_laid == 0`). Whether a
 toolbar floats, groups on wells and how its rules stand, and a tree's, a table's and a segmented control's density
 (`TreeDensity::FromSuite`, `TableDensity::FromSuite`, `SegmentedSize::FromSuite`, their defaults) are read as each is
 made. A density said by name stands as said whatever the suite: `TreeDensity::Spacious` (32 / 24), `TableDensity::Spacious`
@@ -921,7 +921,7 @@ pub fn PresetWindow(root : view::View, code~ : String) -> view::View {
   `motion_feel(v)` is read untracked, once as a way sets out.
 - Switching colours, corners, edges, finishes, the brand and its ink, the neutral, the contrast, icons, the material,
   the canvas tone, the corner override, the control shape, the menus, the fields or a wash lays nothing out
-  (`laid == 0`): every edge is drawn inside its box, and `shadow_float_room` is the largest lift of any finish. The
+  (`tree_laid == 0`): every edge is drawn inside its box, and `shadow_float_room` is the largest lift of any finish. The
   motion's feel draws nothing at all. Density, fonts and the display weight lay out once, then the window rests
   (`idle == 0`). `desktop_ui/src/suite_switch_test.pion` holds them all.
 

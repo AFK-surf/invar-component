@@ -24,14 +24,14 @@ Three numbers, held by tests on every component, in every feel:
 | Rule | Token / gate | Meaning |
 |---|---|---|
 | 240 Hz | `frame_budget_ms` = 1000 / 240 = 4.167 ms | every frame of a motion is drawn within it; what steps by the clock steps at least this often |
-| `laid == 0` | `desktop_audit::assert_motion_composited`, `assert_240hz_budget` | on a frame of motion nothing is laid out: only what the compositor draws changes (a place, a scale, an opacity, a colour, a ground's shape) |
+| `tree_laid == 0` | `desktop_audit::assert_motion_composited`, `assert_240hz_budget` | on a frame of motion nothing is laid out: only what the compositor draws changes (a place, a scale, an opacity, a colour, a ground's shape). A test of your own asks `t.frame_perf().tree_laid`; the `laid` beside it counts no node of a window made of views and is always 0 |
 | `idle == 0` | `desktop_audit::assert_idle_quiet` (2000 ms) | at rest nothing is drawn and nothing asks for a frame (the one frame a screen at rest may draw is the system's caret blinking in the text field that has the keys) |
 
 And one about data: work never grows with how much a component holds. Lists are windowed (`DataTable`, `Command`,
 `Select`, `PeopleList`, `MessageScroller` make only the rows in sight), never walked; what stands in a page as tall as all
 its lines (`CodeBlock`, `InlineDiff`) makes those near what shows as the page is scrolled (`invar_long::rows_near`).
 
-The way to keep `laid == 0`: lay out once, at the act, at the final shape; then move only what the compositor draws.
+The way to keep `tree_laid == 0`: lay out once, at the act, at the final shape; then move only what the compositor draws.
 Never animate a `width`, a `height`, a `padding` or a `gap`.
 
 ## 2 Should it move at all
@@ -97,7 +97,7 @@ said over every spring in one place, as a way sets out (`feel_spec`, inside `go_
 
 - The feel is read once, untracked, as each way sets out (`motion_feel(n)`), so switching it draws nothing at all; a
   way already going finishes as it set out.
-- It changes how a way travels and nothing else. `laid == 0`, `idle == 0`, interruption from where it is drawn,
+- It changes how a way travels and nothing else. `tree_laid == 0`, `idle == 0`, interruption from where it is drawn,
   Reduce Motion, the entrance scales of §5 and the no-animation list of §2 are the same in every feel.
 - What makes way for another never passes its end, in any feel, and all of it goes in one feel, the card's that
   changed shape (every reshape): two things side by side on two springs close on each other and part. The give is for

@@ -28,7 +28,7 @@ a law.
    on `0.18`).
 7. **Things travel, they do not teleport.** A selection slides to its new place, a card grows from its control and
    goes back into it, a row closes up over the one that left. Never a cut, never a fade out here and a fade in there.
-8. **Moving costs no layout, resting costs no frame.** A frame of motion lays nothing out (`laid == 0`); a screen at
+8. **Moving costs no layout, resting costs no frame.** A frame of motion lays nothing out (`tree_laid == 0`); a screen at
    rest draws nothing (`idle == 0`); work never grows with how much data a component holds.
 
 Reduce Motion keeps every gesture working and replaces travel with arriving at once or a 120ms fade
@@ -142,7 +142,7 @@ and `put_way_at` (and `way_on`, which goes through `go_way`) pass their spring t
 
 What no feel touches (Layer A): a finger is followed 1:1 and keeps its grab point; a release's speed is handed on
 as it is; every way is still interruptible from where it is drawn; exits stay quicker than entries (both scaled
-alike); Reduce Motion still lands at once or fades; `laid == 0` and `idle == 0` hold, and switching the feel itself
+alike); Reduce Motion still lands at once or fades; `tree_laid == 0` and `idle == 0` hold, and switching the feel itself
 draws no frame (it is read as the next way sets out). There is no `Instant`: a native screen always travels, and a
 person who wants less motion has the system's Reduce Motion. A lively spring's landing is still reckoned to half a
 device pixel (`spring_lands_ms` lands an under-damped spring past its last overshoot), so it asks for no extra
@@ -173,7 +173,7 @@ one keeps its whole tier. Nested pressables never both sink. With Reduce Motion 
 hard lip 4pt deep (`lip_depth`). On the down it does not shrink (`pressable_sink_of`'s `still`): it goes 3pt down
 (`lip_press`) into the lip on the press's own way, the lip as much shallower (`lip_at`), so its foot stays where it
 stood; let go, it comes back up on the same way, from wherever it is drawn. An offset and a shadow, both on the
-compositor: `laid == 0` on every frame, nothing at rest. Its wash and its haptic are the press's own. No page and
+compositor: `tree_laid == 0` on every frame, nothing at rest. Its wash and its haptic are the press's own. No page and
 no component says any of it: the same `Button` sinks in every other look.
 
 **Touch and hold** (`pressable_hold`): the press sinks on the down; after `hold_delay_ms` 150 it deepens on `m_hold`
@@ -266,7 +266,7 @@ one to the other.
 | `ImageViewer` | a thumbnail and its photograph | grows out of the thumbnail and goes back into it on `m_viewer_fly`: place, size and corners |
 | `MessageBubble(arrives=true)` | a sent message | rises 72pt from the composer on `m_message_send` (0.99 / 0.44) |
 
-**Numbers that turn over** (`AmountDisplay`, laid out once per key, `laid == 0` after): a digit is known by its place
+**Numbers that turn over** (`AmountDisplay`, laid out once per key, `tree_laid == 0` after): a digit is known by its place
 in the figure, so it stays itself as separators come and go round it (`999` to `9,990`). A figure put on comes up from
 `amount_pop_rise_em` 0.26 of its size lower and `amount_pop_from` 0.88 its size, on `m_amount_in`, in ink by 45% of
 its way, blurred 4pt only on that figure and clean from 70% of its way on. A figure that changes in its place turns
@@ -361,7 +361,7 @@ test "my slide-in: composited, host-driven, turned back part way, quiet at rest"
 - Can every animation be interrupted at any frame, from where it is drawn?
 - Is every exit quicker than its entry, and is each spring taken from the ladder by what moves?
 - Does anything cut, or fade out here and in there, where it should travel?
-- `laid == 0` on every frame of it, `idle == 0` after, at 120 Hz and 240 Hz?
+- `tree_laid == 0` on every frame of it, `idle == 0` after, at 120 Hz and 240 Hz?
 - Does Reduce Motion remove the travel and keep the gesture?
 - Under a product's feel (`Snappy`, `Lively`): is every way still driven through `way_on` / `go_way` with its
   `reach` said, no component naming a feel, a drag still 1:1, a colour never past its end?

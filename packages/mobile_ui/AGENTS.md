@@ -28,7 +28,7 @@ The rules below are of two kinds; tell them apart before changing anything.
   `SurfaceRadius::Key` and in a tactile look its lip, `pressable_key_lip` / `key_stands`; a switch, a slider's knob, an
   avatar and the floating tab bar with the round button beside it stay round); a finger followed `1:1` and its speed
   handed to the spring; every way interruptible, nothing laid out on a frame of motion or of a look switched
-  (`laid == 0`), zero frames at rest; the four layers; tokens before values. No preset moves any of it, and there is no
+  (`tree_laid == 0`), zero frames at rest; the four layers; tokens before values. No preset moves any of it, and there is no
   free `EdgeStyle` (`MobileEdge::Subtle` and `Crisp` are two fixed lines worked out of the well), no density shift, no `Instant` motion and no general `Card` on mobile.
 - **Layer B, the look (a default, then a product's).** The library's own look (white paper, the blue accent, pure
   greys, soft solid shadows, Inter Variable, the native springs) is `MobilePreset::default()`, and `Theme::from_preset` of it is
@@ -178,14 +178,14 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
 ## Motion rules (hard)
 
 - Frame budget: a 240Hz display's frame, `4.167ms` (`mobile_tokens::frame_budget_ms`). A component's work on a frame
-  of its motion or a gesture fits in it with room to spare; nothing on such a frame lays out (`laid == 0`), nothing
+  of its motion or a gesture fits in it with room to spare; nothing on such a frame lays out (`tree_laid == 0`), nothing
   grows with how much data it holds (windowed, not walked), and nothing is stepped by a clock slower than it. Motion
   tests run at 120Hz and 240Hz where the rate could show.
 
 Every new or reworked component ships these with its first version, its tests in the same commit, never added later:
 
 - Continuity: what slides (a chosen capsule or ring, a disclosure, a value or progress, an overlay coming or going)
-  moves on a spring on the compositor (`laid == 0` on its frames, `idle_2s == 0` at rest), never a cut and never a
+  moves on a spring on the compositor (`tree_laid == 0` on its frames, `idle_2s == 0` at rest), never a cut and never a
   fade out here and in there instead of travelling. Interrupted (closed while opening, opened while closing, tapped
   back and forth, the window or keyboard changing, its anchor gone, unmounted) it goes on from where it is drawn, as
   fast; Reduce Motion fades. Its tests cover each that applies.

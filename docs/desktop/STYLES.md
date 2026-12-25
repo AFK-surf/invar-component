@@ -344,7 +344,7 @@ the window rests.
 | `Instant` | there at once, no fade | at once | at once |
 
 The feel is read once as each way sets out, so switching it draws nothing. It changes how things travel, never whether
-the contract holds: `laid == 0` on a frame of motion, every way taken up from where it is drawn, Reduce Motion
+the contract holds: `tree_laid == 0` on a frame of motion, every way taken up from where it is drawn, Reduce Motion
 arriving at once, and nothing animated for what a key calls up or a pointer sweeps, in every feel.
 
 ## 3 Past the preset: by role, never by value
@@ -1618,7 +1618,7 @@ Every rule of the library belongs to one of two layers. Know which before you fo
 |---|---|---|
 | What | How a desktop screen works, whatever it looks like | What it looks like |
 | May a product change it | Never. No style, brand or deadline buys an exception | Yes: through the preset and role parameters, never by a value |
-| Motion | 240 Hz: `laid == 0` on a frame of motion, `idle == 0` at rest, work that never grows with the data; every way taken up from where it is drawn; Reduce Motion arrives at once or fades; nothing animated for what a key calls up or a pointer sweeps | The motion's feel: `Restrained` (default), `Lively`, `Brisk`, `Instant` |
+| Motion | 240 Hz: `tree_laid == 0` on a frame of motion, `idle == 0` at rest, work that never grows with the data; every way taken up from where it is drawn; Reduce Motion arrives at once or fades; nothing animated for what a key calls up or a pointer sweeps | The motion's feel: `Restrained` (default), `Lively`, `Brisk`, `Instant` |
 | Structure | Four layers pointing down, painting only in atoms, zero bare values, one ladder a measure, glass in one atom; Desktop and Mobile never mixed | |
 | Reading | Words read on what they stand on: measured by APCA (`apca`, its `Lc`): the ink at least 75 on the canvas, the well and the pill, the secondary ink 55, a control's words on its ground 45, the accent on the canvas 55 in light and 45 in dark, words on a solid fill 60 (`ensure_lc`, `control_words_least`, `brand_least`, `accent_fill_on_least`); no prose under 11pt (a chrome role's micro step alone, 9–10pt: `TextRole`); figures that line up are tabular; a light and a dark twin of every colour | Which greys, how warm, how bright the canvas and how its panels stand over it, how much contrast past the floor (`Contrast::High`: secondary words at 75, hints at 60), which accent or brand and whether a brand's own colour fills its buttons, which faces, how heavy the titles |
 | Pointer and keys | Targets at least 24pt; every press through `Pressable` (hover, press, focus ring, name, pointer shape); a focus ring always seen, at least 1.5pt and Lc 30 on its canvas; the keyboard reaches everything; the right overlay for the job, Escape and focus return as the library does them | The ring's colour (it follows the accent) |

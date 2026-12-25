@@ -53,7 +53,7 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
 ## Two layers of rules
 
 - **Layer A, engineering invariants (never negotiable, whatever a look says):** four layers pointing down, painting
-  only in atoms, zero hard-coded values in `desktop_ui`, one ladder per measure, glass in one atom, `laid == 0` on a
+  only in atoms, zero hard-coded values in `desktop_ui`, one ladder per measure, glass in one atom, `tree_laid == 0` on a
   frame of motion and `idle == 0` at rest, every way through `go_way` / `go_way_from` / `put_way_at`, every press
   through `a_pressable.pion`, a focus ring always seen (at least `focus_w_least` wide, `focus_contrast_least` on its
   canvas), words that read on what they stand on (`ensure_lc`), hygiene. The gates hold these (`scripts/gates.sh`).
@@ -167,7 +167,7 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
 - Switching colours, corners, edges, finishes, the brand and its ink, the neutral, the contrast, the material, the
   canvas tone, the corner override, the control shape, the menus, the fields, a second brand colour or a wash (a wash's
   band, `WashExtent`, too), the optical strength (only `Auto` glyphs draw again) or a layered lift (`Elevation`, drawn by
-  `elevate` alone) lays nothing out (`laid == 0`; every edge is drawn inside its box and `shadow_float_room` is the
+  `elevate` alone) lays nothing out (`tree_laid == 0`; every edge is drawn inside its box and `shadow_float_room` is the
   largest lift of any finish, every layer of a layered lift within it); the motion feel draws nothing at all; density,
   the style's spacing, fonts, the display and body weights, the leading and the metrics lay out once, then the window rests (`idle == 0`). Tests
   hold them all (`desktop_ui/src/suite_switch_test.pion`).
@@ -184,7 +184,7 @@ under a regular sheet blurred, no bend, drawn once and at rest after) is a subtr
 
 ## Motion: 240 Hz
 
-- Frame budget `frame_budget_ms` (4.167 ms). On a frame of motion nothing lays out (`laid == 0`); at rest nothing is
+- Frame budget `frame_budget_ms` (4.167 ms). On a frame of motion nothing lays out (`tree_laid == 0`); at rest nothing is
   drawn (`idle == 0`; the one frame a screen at rest may draw is the system's text caret blinking where the keys are in
   a field, `desktop_audit::caret_blink_frames`); work never grows with how much data a component holds (windowed, not
   walked).
