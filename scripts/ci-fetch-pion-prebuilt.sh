@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # On a cache miss, try the official release before spending the job's time on bootstrap.
 set -euo pipefail
-platform="${1:?expected linux-x86_64 or darwin-arm64}"
+platform="${1:?expected linux-arm64, linux-x86_64 or darwin-arm64}"
 out="${2:-$HOME/.cache/pion-toolchain}"
 [[ "$PION_SHA" =~ ^[0-9a-f]{40}$ ]]
 url="https://github.com/AFK-surf/pion/releases/download/ci-toolchains-${PION_SHA:0:1}/pion-$PION_SHA-$platform.tar.gz"
