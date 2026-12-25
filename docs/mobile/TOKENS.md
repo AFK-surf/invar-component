@@ -144,7 +144,7 @@ field is.
 | `brand_lip` | `Option[Int64]` | `None` | optional lip colour under a `Tactile3D` accent key (`0xRRGGBBAA`) |
 | `canvas` | `CanvasTone` | `Standard` | `Standard`, `OledBlack`, `Tinted`, `PureWhite` (bordered white-on-white cards) |
 | `tab_bar` | `TabBarStyle` | `Floating` | `Floating`, `Docked` |
-| `tab_labels` | `Bool` | `true` | each tab's name under its glyph, where they all stand whole |
+| `tab_labels` | `Bool` | `false` | each tab's name under its glyph, where they all stand whole |
 | `docked_tab` | `DockedTabSelection` | `InkTint` | `InkTint`, `FramedBox` (42x36 framed chosen tab on docked bar) |
 | `button_shape` | `MobileButtonShape` | `Capsule` | `Capsule`, `Rounded` |
 | `edge` | `MobileEdge` | `None` | `None`, `Subtle` (1pt hairline), `Crisp` (2pt line) |

@@ -46,7 +46,7 @@ never a colour, a width or a radius of the app's. They are what makes a look one
 |---|---|---|---|---|
 | 7. The accent's solid grounds | `fill : AccentFill`, `brand_on : Option[Int64]` | `Readable` (the accent as it reads on the canvas; in dark a brand's own colour where that is seen there), `Vivid` (the palette's or the brand's own colour as given, however light, its words `brand_on` or worked out) | `Theme::accent_fill` / `on_accent_fill`: the commit, a solid accent control, an accent disc (`IconButton(kind=Accent)`, a sheet's ✓), an accent `FAB`, an accent swipe action, a card in `Solid(.Accent)` | `Theme::accent`: words, glyphs, ticks, badges, tints and links in the accent still read on the canvas (`Lc 55` light, `45` dark); words on the fill read at least `Lc 60` |
 | 8. Canvas tone | `canvas : CanvasTone` | `Standard`, `OledBlack` (dark: a true black page under cards a step over it), `Tinted` (light: a faint grey page under pure white cards), `PureWhite` (light: `#FFFFFF` page with bordered white-on-white cards) | the canvas, the fills over it and their order | the other of light and dark (`OledBlack` draws light as `Standard`, `Tinted`/`PureWhite` dark as `Standard`); ink contrast |
-| 9. Tab bar | `tab_bar : TabBarStyle`, `tab_labels : Bool`, `docked_tab : DockedTabSelection` | `Floating` (the capsule over the foot), `Docked` (the system's bar across the foot, `InkTint` or optional `DockedTabSelection::FramedBox` 42x36 frame); each tab's name under its glyph (where they all stand whole), or glyphs alone | what `MobileShell` draws at its foot and the room a page keeps under its last row | a tab 44pt / 48dp wide at least; two to five places and one action; read once as the shell is made |
+| 9. Tab bar | `tab_bar : TabBarStyle`, `tab_labels : Bool`, `docked_tab : DockedTabSelection` | `Floating` (the capsule over the foot), `Docked` (the system's bar across the foot, `InkTint` or optional `DockedTabSelection::FramedBox` 42x36 frame); glyphs alone, or each tab's name under its glyph (where they all stand whole) | what `MobileShell` draws at its foot and the room a page keeps under its last row | a tab 44pt / 48dp wide at least; two to five places and one action; read once as the shell is made |
 | 10. Button shape | `button_shape : MobileButtonShape` | `Capsule`, `Rounded` (a rounded key: `r_m` from 44 tall, `r_s` under, moved by the roundness) | the corners of every `Button`'s ground | heights and targets; round buttons, chips, segments, the tab bar and toasts stay round |
 | 11. Edge | `edge : MobileEdge` | `None`, `Subtle` (1pt hairline beside lifted shadow), `Crisp` (one 2pt line, the well's grey a step down) | a line round a card, a grey group and a field standing on the page | one inside another (told apart by its fill alone, never a box in a box); controls (no outlined button); its width and its colour |
 | 12. Display weight | `display_weight : DisplayWeight` | `Semibold`, `Bold`, `Black` | the weight of the `Display` figure, `LargeTitle`, `Title1` and a button's words | every other style; every size |
@@ -114,7 +114,7 @@ The first five leave every opt-in at the library's own. The last three are what 
 | `playful_tactile(seed, on~)` | `Vivid`, words `on` (white unless said) | `Standard` | `Floating` | `Rounded` | `Crisp` | `Black` | the tones' keys with the same words, a switch in the fill (`SwitchTint::AccentFill`) |
 
 No preset docks the tab bar: the floating capsule stays in every look. A product whose brief asks for the system's bar
-across the foot adds `with_tab_bar(.Docked)`; one that wants its tabs without their names, `labels=false`.
+across the foot adds `with_tab_bar(.Docked)`; one that wants its tabs' names drawn, `labels=true`.
 
 Turn one with `with_accent`, `with_brand`, `with_neutral`, `with_cta`, `with_roundness`, `with_finish`, `with_feel`,
 `with_faces(heading~, body~)`, `with_material`, `with_dark`, `inverted`, and `with_fill(fill, on?)`,
@@ -175,7 +175,7 @@ these off them, as values:
 | a card's corner | against `r_l` 24 | about 20: `Crisp`. About 28: `Soft`. Else `Native` |
 | a card's and a field's outline | is there a line round it, where it stands on the page? | a line: `Crisp` edge. None: `None` |
 | shadows under cards and floats | none, soft, deep | `Flat`, `Soft`, `Lifted` |
-| the tab bar | a capsule floating over the content, or a bar across the foot? glyphs with no names under them? | `with_tab_bar(.Floating or .Docked)`; no names: `labels=false` |
+| the tab bar | a capsule floating over the content, or a bar across the foot? names under the glyphs? | `with_tab_bar(.Floating or .Docked, labels=…)` |
 | the icons | the width of their line at 16pt, a corner of a square one, lines or solid or lines over a paler body, upright or leaning | the manner nearest to all of it, then what still differs in `IconVariant` |
 | the largest figure and the largest title | their weight against a 600 | 600: `Semibold`. 700: `Bold`. 800 or 900: `Black` |
 | the faces | the system's, a geometric sans close to Inter, or the brand's own | `System`, `Inter`, or `Brand` with the font's bytes |
@@ -232,7 +232,7 @@ Layer A wins, the nearest thing inside it is done, and the note says so in plain
 | the page itself in the brand colour | the canvas is a neutral | `BrandTint` for a breath of the hue in every grey; `Tinted` or `OledBlack` for the page's tone; a hero card in `SurfaceTone::Solid(.Accent)`; a head's glow in `Wash(.Accent)`; a dark section by `provide_look` | "The brand colour is on cards and controls and a breath of it in the greys; the page stays a neutral" |
 | a gradient background | one gradient a surface draws: a tone's wash from its head into its own fill | `Surface(tone=SurfaceTone::Wash(tone))` on a hero card: as faint as its inks still read (`surface_wash`) | that the gradient is a card's wash, top to foot, in a tone |
 | a full-width coloured header, a top rule | floating chrome over a soft edge | `NavBar`; the brand through the accent and a washed or solid hero card | that bars keep the native shape |
-| a labelled tab bar across the foot | nothing: this is `TabBarStyle::Docked` | `with_tab_bar(.Docked)`: its tabs say their names, as the floating capsule's do | that the bar is the system's shape: solid, a rule over it, the chosen tab in the accent |
+| a labelled tab bar across the foot | nothing: this is `TabBarStyle::Docked` | `with_tab_bar(.Docked, labels=true)`; names under a floating capsule's glyphs are `with_tab_bar(.Floating, labels=true)` | that the bar is the system's shape: solid, a rule over it, the chosen tab in the accent |
 | glass everywhere | glass only on chrome floating over what scrolls | `with_material(SurfaceMaterial::LiquidGlass)`; a docked bar stays solid | where glass is and is not |
 | its own red, green or amber for states | `danger`, `positive`, `warning` are the library's in every look | Roles: `Tone::Danger`, `Positive`, `Warning` | that state colours are not part of a preset |
 | every title in the heaviest weight | only the display figure, the two largest titles and a button's words turn | `with_display_weight(.Black)`; other styles keep their weights, so the hierarchy still reads | which styles are heavy |
@@ -579,13 +579,13 @@ pub fn MyTasksToday(parent : view::View) -> view::View {
 Reference, as measured: a page of `#000000` in dark under cards of a near-black grey a step over it; a bar across
 the foot with four named places, the chosen one in the brand's blue; the balance and the page's title bold; sheets
 that land without give. Choices: canvas tone `OledBlack`; tab bar `Docked` with names; display weight `Bold`; feel
-`Snappy`; every other the library's own. That is `oled_banking().with_tab_bar(.Docked)`, and it is made `dark: true`: the
+`Snappy`; every other the library's own. That is `oled_banking().with_tab_bar(.Docked, labels=true)`, and it is made `dark: true`: the
 app's root provides it as it is.
 
 ```pion
 ///| The card app's look: a true black page under its cards, the system's tab bar with its tabs' names, bold figures.
 pub fn my_card_look() -> mobile_tokens::MobilePreset {
-  mobile_tokens::MobilePreset::oled_banking().with_tab_bar(.Docked)
+  mobile_tokens::MobilePreset::oled_banking().with_tab_bar(.Docked, labels=true)
 }
 
 ///| The home place: the balance, a goal on a card washed in the accent, the day's ledger, one commit.
@@ -651,12 +651,12 @@ white cards, each card and field with a clean line round it; the amount in the h
 Lc 22 on white, so it cannot be an accent as words: the fill is `Vivid` and the brand's ink is its `on` (Lc 76).
 Choices: brand `#9FE870`, fill `Vivid` with `on` `#163300`; canvas tone `Tinted`; edge `Subtle`; display weight
 `Black`; tab bar `Docked` with names. That is
-`vivid_money(seed, on=…).with_tab_bar(.Docked)`.
+`vivid_money(seed, on=…).with_tab_bar(.Docked, labels=true)`.
 
 ```pion
 ///| The transfer app's look: the brand's lime as its commit's own ground, the brand's deep green on it.
 pub fn my_send_look() -> mobile_tokens::MobilePreset {
-  mobile_tokens::MobilePreset::vivid_money(0x9FE870FFL, on=0x163300FFL).with_tab_bar(.Docked)
+  mobile_tokens::MobilePreset::vivid_money(0x9FE870FFL, on=0x163300FFL).with_tab_bar(.Docked, labels=true)
 }
 
 ///| Sending money: the amount, what arrives on a card, the transfer's terms in a grey group, a note, one commit.
@@ -1059,7 +1059,7 @@ What goes with the pictures, every time a look was asked for. Short, and nothing
 with what it was turned to and why, then what the floor held.
 
 ```text
-Look: mobile_tokens::MobilePreset::vivid_money(0x9FE870FFL, on=0x163300FFL).with_tab_bar(.Docked)
+Look: mobile_tokens::MobilePreset::vivid_money(0x9FE870FFL, on=0x163300FFL).with_tab_bar(.Docked, labels=true)
 Brief: "match our app: the lime button, grey page, white bordered cards, heavy numbers"
 
 Canvas and neutrals   Whisper         pure greys, as measured (no hue in the reference's greys)

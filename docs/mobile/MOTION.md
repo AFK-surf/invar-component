@@ -242,8 +242,8 @@ A capsule 48pt tall stands 4pt in under the chosen tab. Chosen elsewhere, it lif
 on `m_tabbar_fly` drawn stretched along its way (at most 10% of its width, squashed half that across), and lands with
 a slight overshoot; a glyph it comes over pops 1.07; a flight shows it lifted at least 120ms. A finger on the pill
 drags it 1:1, past the ends on a rubber band over 24pt. A press on the tab on screen pulses it. The chosen tab draws
-its filled glyph, switched on `selected` and never by where the pill is drawn, so nothing lays out. A tab's name
-(`tab_labels`) takes its ink from the pill: the ink as the pill comes under it, `ink2` away.
+its filled glyph, switched on `selected` and never by where the pill is drawn, so nothing lays out. Where a look
+draws its tabs' names (`tab_labels`), a name takes its ink from the pill: the ink as the pill comes under it, `ink2` away.
 
 A docked bar (`TabBarStyle::Docked`) has no pill. The chosen tab's glyph and name turn to the accent and the one
 left to `ink2` on `m_tabbar_fly` (a colour: never past its end), its glyph switches to
