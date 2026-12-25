@@ -1,5 +1,6 @@
 // Builds the page of the set: `npm run site` writes site/dist. index.html is the first screen, whole in itself, and the words
-// of the rest; it asks for rest.css and the faces, app.js, the drawings (set.js), and the engine (acts.js) once something is to move.
+// of the rest; it asks for rest.css and the faces, app.js, the drawings (set.js), the engine (acts.js) once
+// something is to move, and GSAP (gsap.js) near the part that follows the scroll.
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { gunzipSync, gzipSync } from "node:zlib";
@@ -7,6 +8,7 @@ import { build, transform } from "esbuild";
 import { motionOf, railsOf } from "./motion.js";
 import { parts as sections } from "./parts/index.js";
 import { reel } from "./parts/film.js";
+import { turns } from "./parts/hero.js";
 import { selectHtml } from "./ui.js";
 import { axes, install, manners, plain, solid, valuesOf, views, words } from "./views.js";
 
@@ -65,13 +67,16 @@ const face = (family, src, weight) => `@font-face{font-family:"${family}";font-w
 const small = async (css) => (await transform(css, { loader: "css", minify: true, charset: "utf8" })).code.trim();
 const css = (id) => read(`parts/${id}.css`).toString();
 const faces = "playground/assets/faces/";
+// (what the first screen is not made of comes with the rest)
+const sheets = ["style.css", "ui.css"].map((file) => read(file).toString().split("/* ---- not of the first screen ---- */"));
 const style = await small([
   face("Inter First", `data:font/woff2;base64,${base64(read("InterFirst.woff2"))}`, "600"),
-  read("style.css"), read("ui.css"), css("hero"),
+  ...sheets.map(([first]) => first), css("hero"),
 ].join("\n"));
 const rest = await small([
   face("Inter Variable", "inter.woff2", "100 900"),
   face("Geist Mono", "mono.woff2", "100 900"),
+  ...sheets.map(([, after]) => after),
   ...Object.keys(sections).filter((id) => id !== "hero").map(css),
 ].join("\n"));
 
@@ -98,7 +103,8 @@ const filled = (text, to) => text.replace(/\{(total|moves|groups|install)\}/g, (
 const select = (id, label, options, value) => `<div class="${id}">${selectHtml({ id: `d-${id}`, label, options, value })}</div>`;
 const start = {
   ...Object.fromEntries(Object.entries(sections).map(([id, part]) => [id, part.html(see, facts)])),
-  lang: selectHtml({ id: "lang", label: "Language", value: "en", size: "small", options: [["en", "English", undefined, "en"], ...Object.entries(tongues).map(([to, { name }]) => [to, name, undefined, to])] }),
+  // (at the top of the page, and at its foot)
+  ...Object.fromEntries(["lang", "tongue"].map((id) => [id, selectHtml({ id, label: "Language", value: "en", size: "small", options: [["en", "English", undefined, "en"], ...Object.entries(tongues).map(([to, { name }]) => [to, name, undefined, to])] })])),
   dock:
     select("manner", "Style", [...manners.map(([id, ...both]) => [id, both]), ["", "Custom"]], "plain"),
   four: `<div class="d-four" id="d-four">${["corner", "stroke", "fill", "stance"].map((id) => select(id, axes[id], valuesOf(id).map((v) => [v, words[id][v]]), plain[id])).join("")}</div>`,
@@ -137,6 +143,7 @@ const setFile = sent("set", gzipSync(JSON.stringify(packed), { level: 9 }));
 const actsFile = `${sent("acts", acts)};self.sent.numbers="${numbers}"`;
 // (each file is asked for by what is in it, so that none is kept from the version before)
 const version = (text) => `?v=${createHash("sha256").update(text).digest("hex").slice(0, 10)}`;
+const gsapFile = (await build({ entryPoints: [new URL("gsap.js", here).pathname], bundle: true, format: "iife", target: "es2022", charset: "utf8", minify: true, legalComments: "eof", write: false })).outputFiles[0].text;
 const script = await build({
   entryPoints: [new URL("app.js", here).pathname],
   bundle: true,
@@ -145,7 +152,7 @@ const script = await build({
   charset: "utf8",
   minify: true,
   write: false,
-  define: { FEW: JSON.stringify(few), ACTS: JSON.stringify(version(actsFile)) },
+  define: { FEW: JSON.stringify(few), READY: JSON.stringify(Object.fromEntries(turns.map((name) => [name, motion(name, 48, plain)]))), FILES: JSON.stringify({ set: version(setFile), acts: version(actsFile), gsap: version(gsapFile) }) },
 });
 
 const lang = await transform(read("lang.js").toString(), {
@@ -158,14 +165,17 @@ const lang = await transform(read("lang.js").toString(), {
 });
 page = page.replace("/*lang*/", () => lang.code);
 const app = `(async()=>{${script.outputFiles[0].text}})()`;
-for (const [name, text] of [["app.js", app], ["set.js", setFile], ["rest.css", rest]]) page = page.replace(`="${name}"`, () => `="${name}${version(text)}"`);
+const picture = read("og.png"); // (what a link to the page is shown with: og.mjs)
+for (const [name, text] of [["app.js", app], ["rest.css", rest], ["https://afk-surf.github.io/invar-ui/icons/og.png", picture]]) page = page.replace(`="${name}"`, () => `="${name}${version(text)}"`);
 const files = {
   "index.html": page,
   "rest.css": rest,
   "app.js": app,
   "set.js": setFile,
   "acts.js": actsFile,
+  "gsap.js": gsapFile,
   ...spokenFiles,
+  "og.png": picture,
   "inter.woff2": read("InterVariable.woff2"),
   "mono.woff2": read(faces + "geistmono.woff2", packages),
 };

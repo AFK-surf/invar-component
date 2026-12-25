@@ -11,10 +11,10 @@ const brought = (name) =>
   new Promise((done, fail) => {
     const there = () => done(self.sent[name]);
     if (self.sent?.[name]) return there();
-    const file = document.querySelector(`script[src^="${name}.js"]`) ?? document.head.appendChild(Object.assign(document.createElement("script"), { src: `${name}.js${ACTS}` }));
+    const file = document.querySelector(`script[src^="${name}.js"]`) ?? document.head.appendChild(Object.assign(document.createElement("script"), { src: `${name}.js${FILES[name]}` }));
     if (file.failed) return fail();
     file.addEventListener("load", there);
-    file.addEventListener("error", fail);
+    file.addEventListener("error", () => ((file.failed = true), fail()));
   });
 async function bytesOf(name) {
   const text = atob(await brought(name));
@@ -37,11 +37,16 @@ function work(left) {
 
 /* The few icons the first screen and the controls are made of come with this script (`FEW`, by build.mjs); the page works with
    them, and what shows the whole set waits for `whole`. */
-/* global FEW, ACTS, bring, told, speak, wanted */
+/* global FEW, READY, FILES, bring, told, speak, wanted */
 const icons = new Map(FEW);
 const set = { groups: [], icons: [] };
 const see = views((name) => icons.get(name), set);
-const whole = bytesOf("set").then((r) => r.json()).then((packed) => {
+/** Somebody is here: a hand on the page. What the first screen does without waits for it: the drawings and the engine are nine
+ *  tenths of all there is to fetch. */
+const woken = new Promise((up) => {
+  for (const what of ["scroll", "pointermove", "pointerdown", "touchstart", "keydown", "focusin"]) addEventListener(what, up, { once: true, passive: true });
+});
+const whole = woken.then(() => bytesOf("set")).then((r) => r.json()).then((packed) => {
   const rail = railsOf(packed.index, packed.blob);
   packed.names.forEach((name, i) => icons.set(name, { name, rail: rail(packed.at[i]), solid: !!packed.solid[i], filled: packed.filled[i] && { rail: rail(packed.filled[i][0]), solid: !!packed.filled[i][1] }, group: packed.group[i], words: packed.words[i] }));
   set.groups = packed.groups;
@@ -117,11 +122,9 @@ const page = {
   see, calm, later, choice, pick, rove, stop, stepOf,
   /** What is chosen in the sheet: an icon, which other parts show too, and the look the sheet has. The rest of the page stays plain. */
   of: { name: "camera", look: plain },
-  /** Somebody is here: a hand on the page, or a while gone by. What the first screen can do without waits for it. */
-  woken: new Promise((up) => {
-    for (const what of ["scroll", "pointermove", "touchstart", "keydown"]) addEventListener(what, up, { once: true, passive: true });
-    setTimeout(up, 4000);
-  }),
+  woken, brought,
+  /** The acts of the first screen, worked out at build. */
+  ready: READY,
   /** The language that is read, and what it brings: `ready` sentences, and `dict`, the icon each word stands for. */
   lang: () => document.documentElement.lang,
   bring,
@@ -241,9 +244,10 @@ const come = new IntersectionObserver((all) => {
 }, { rootMargin: "900px" });
 for (const id of Object.keys(parts)) come.observe($(id));
 
-const tongue = select($("lang"), {
+const tongues = ["lang", "tongue"].map((id) => select($(id), {
   draw: (name, size) => see.draw(name, size),
   onChange: async (to) => {
+    for (const one of tongues) one.value = to;
     try {
       localStorage.setItem("invar-icons-lang", to);
     } catch {}
@@ -253,7 +257,11 @@ const tongue = select($("lang"), {
     heard();
     later(heard);
   },
-});
-tongue.value = wanted;
+}));
+for (const one of tongues) one.value = wanted;
+// (the foot may lie under the page still as the keys come to it)
+document.querySelector("footer").addEventListener("focusin", (e) => e.target.matches(":focus-visible") && scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" }));
+$("menu").addEventListener("click", (e) => e.target.closest("a") && $("menu").hidePopover());
 dock();
+woken.then(page.motion);
 document.documentElement.dataset.ready = "";

@@ -223,6 +223,10 @@ under a regular sheet blurred, no bend, drawn once and at rest after) is a subtr
 - Hover and press are two steps, both from `a_pressable.pion` (`pressable_wash`, `pressable_lift`, `pressable_lit`), never
   `pointed() || press_shown()` written by hand. What is chosen and cannot be chosen again (a radio, a tab, a list's row)
   shows neither.
+- What stays when the pointer has gone (a row chosen, a toggle on) is firmer than what the pointer is only passing over:
+  `selection_fill_of`, two steps off what it stands on, held to it on every surface of every look
+  (`a_selection_test.pion`). A row the keys are on is not chosen yet (a menu's, a palette's, an open select's): it is lit
+  as a hover is, one row at a time (`menu_lit`).
 - What the pointer chooses (a highlight, a panel, the focus) is `on_pointer_moved`; `pointed()` says only whether a thing
   itself is lit: it turns true too as a list scrolls or narrows a row under a pointer that stays still, which would take
   the choice from the keys (`POINTER_STILL`).

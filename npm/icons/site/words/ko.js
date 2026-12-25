@@ -88,7 +88,7 @@ export const ui = {
   "What if an icon is missing?": "찾는 아이콘이 없으면요?",
   "Open an issue on GitHub and say what it should mean.": "GitHub에 이슈를 열어 어떤 뜻의 아이콘인지 알려 주세요.",
   "Open an issue": "이슈 열기",
-  "On this page": "이 페이지", "Sentence": "아이콘 문장", "Examples": "사용 예", "Styles": "스타일", "Get the icons": "아이콘 받기", "Source": "소스", "MIT licensed": "MIT 라이선스",
+  "Get the icons": "아이콘 받기", "Source": "소스", "MIT licensed": "MIT 라이선스",
   "Copied": "복사했습니다", "Could not copy": "복사하지 못했습니다",
   "The icons could not be loaded. Reload the page, or see them on GitHub.": "아이콘을 불러오지 못했습니다. 새로 고치거나 GitHub에서 확인하세요.",
 };

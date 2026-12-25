@@ -9,7 +9,7 @@ export const ui = {
   "Looks": "樣式",
   "Motion": "動效",
   "One set, 144 looks": "一套圖示，144 種樣式",
-  "{total} icons, {moves} of them animated. Free, under the MIT licence.": "{total} 個圖示，其中 {moves} 個會動。MIT 授權，免費使用。",
+  "{total} icons, {moves} of them animated. Free, under the MIT licence.": "{total} 個圖示，其中 {moves} 個會動。MIT 授權，免費使用。",
   "Browse the icons": "瀏覽圖示",
   "Get the package": "取得圖示套件",
   "{total} icons": "{total} 個圖示",
@@ -88,7 +88,7 @@ export const ui = {
   "What if an icon is missing?": "缺少想要的圖示怎麼辦？",
   "Open an issue on GitHub and say what it should mean.": "到 GitHub 提一個 issue，說明它要表達的意思。",
   "Open an issue": "提交 issue",
-  "On this page": "本頁", "Sentence": "圖示成句", "Examples": "介面範例", "Styles": "風格", "Get the icons": "取得圖示", "Source": "原始碼", "MIT licensed": "MIT 授權",
+  "Get the icons": "取得圖示", "Source": "原始碼", "MIT licensed": "MIT 授權",
   "Copied": "已複製", "Could not copy": "複製失敗",
   "The icons could not be loaded. Reload the page, or see them on GitHub.": "圖示沒有載入出來。請重新整理頁面，或前往 GitHub 查看。",
 };

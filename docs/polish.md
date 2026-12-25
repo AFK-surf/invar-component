@@ -24,6 +24,8 @@ What it takes is in [the Playground's README](../packages/playground/README.md).
 in a worktree of `main` (`git worktree add ../before origin/main`; one from before `PG_AT` takes this
 `packages/playground_window/src/main.pion`). Same size, same data, or it is no comparison.
 
+On Linux code in Geist Mono on the Colors page comes out as boxes and a video as a black field: nothing to compare there.
+
 Look at the picture itself, not at the code that should have made it. A film is read frame by frame
 (`ffmpeg -i x.mp4 f%03d.png`), above all the first frame after the press and the last three.
 
@@ -63,8 +65,9 @@ runs it whole.
 ## How a change is judged
 
 1. **The eye before the rule.** What reads as one thing stands as one. A ring's figure and the words under it are in its
-   middle together: the figure was once centred alone, by the book, and it was plainly wrong. Where a guide and the picture
-   part, the picture holds.
+   middle together: the figure was once centred alone, by the book, and it was plainly wrong. So were the letters of faces
+   that lie over one another, moved to the middle of what is left to see of each: a letter stands in the middle of its disc.
+   Where a guide and the picture part, the picture holds.
 2. **One thing to a page.** A stage shows its component as it is used, once. A second specimen whose purpose is not plain at
    a glance goes; a state is come to by the component's own controls.
 3. **The ground by case.** What draws a surface of its own stands on the quiet grey; what is fills, words or lines, on the
@@ -110,6 +113,7 @@ taken back: an amount or a ring's figure centred on its digits alone.
 | all gates, on Linux | `bash scripts/gates.sh` | 2 min |
 | the site's own tests, which the gates run on macOS alone | `$PIONC test packages/playground --only-pkg` | 1½ min |
 | every frame drawn whole | `INVAR_LOOKS_EVERY=1 bash scripts/gates.sh` | 4 min |
+| what a frame costs, in a release build | `$PIONC run --release packages/desktop_bench` (`mobile_bench`), here and in a worktree of `main`; the two side by side: `python3 packages/desktop_bench/report.py now.json --compare before.json` | 2 min each |
 
 Four cores; the first build adds to it. Both CI jobs stop at 3 minutes and that is not raised: a test that builds a scene of
 its own for a case another scene could hold is time taken from everyone. What Pion does not say by itself:
@@ -129,8 +133,9 @@ Each was seen; none is only suspected. The first list is worth the most: one men
 
 - **A finger is told in the window's points.** Held at another scale (a phone drawn small on a page), what reads how far a
   finger went takes it for its own points: a swipe row, a slide action, an index bar, a swipe deck, swiped tabs, a mood
-  pad. The charts and the voice message work it out for themselves. The root is Invar's `view::Drag`, which could tell it
-  in the points of the node it is on; what works it out here goes then.
+  pad; on the Desktop a clip timeline (at half size its ruler pressed at 23 s goes to 10.9), a list put in another order, and
+  by reading a board, a switch and a side drawer. The charts, the voice message and `SlideMark` work it out for themselves.
+  The root is Invar's `view::Drag`, which could tell it in the points of the node it is on; what works it out here goes then.
 - **Rows that stay jump, on the Desktop.** `rows_way_each` (`m_rows_way.pion`) gives a way to what comes and goes alone. In
   another order, or with as many others in their place, the rows that stay are at their new places in one frame; in another
   order and another number they pass through one another (a `PromptHistory` sorted otherwise). The phone's goes from place
@@ -144,8 +149,6 @@ Each was seen; none is only suspected. The first list is worth the most: one men
   lines whose language turns (each line reads `lang`; `code_block_lines` could carry it), a `CommentThread` of twelve.
 - **A row said in points where words grow.** A `BillingSchedule`'s lanes at letters of 2, "Thought for 3s" in an answer at 1.5.
   The way is `row_grown`.
-- **A change beside a thousand plain rows** costs about twice what it did (a debug build; beside twenty nothing to see), as the
-  reshape asks all that stands round it. Measure a release build with `packages/desktop_bench` before touching it.
 
 ### Desktop
 
@@ -157,17 +160,17 @@ Each was seen; none is only suspected. The first list is worth the most: one men
   frame.
 - A wizard of four named steps runs past its end at 300 pt. A `Pagination` in a card of 240 pt fits in none of its forms.
 - A tooltip's card stays where its point stood when the points change under a pointer that stays.
-- Names over names: a sideways `BarChart` of thirty in 200 pt; a `RangeBar` whose two ends are nine digits; a `StatCard` with a
-  unit in 120 pt.
+- Names over names: a `RangeBar` whose two ends are nine digits; a `StatCard` with a unit in 120 pt.
 - Room not said once: a card's action stands 10 pt from its top and 16 from its side; words in a `WellRow` stand 12 pt in and
   in a `Card` 16; the × of a promo 2 pt under its title's middle.
+- Three rows put in ahead of one that stays, in the frame something over the list opens as well, are seen at up to half
+  their ink under it for four frames: `rows_way_waits` goes by the list's own spring, and the two changes go on the slower.
 - `CommentsPanel` given other threads while its page is put away keeps the height it had. It waits for Invar (below).
 
 ### Mobile
 
 - `AgentComposer` closes in one frame as its words or its last attachment go, and the page over it steps.
 - A `FieldGroup`'s help line comes and goes in one frame where there is no error.
-- A list folded in the very change that gives it other items: those rows change in one frame.
 - Letters at 1.6 and 2: the seven figures in the middle of a `ShareChart` are cut, and at 320 pt its names have no room. At
   320 pt the words of a `ColorPicker` are cut.
 - An `AmountPair` whose figure stands on two lines moves 10 pt in one frame as the two trade; an open menu of units fades where
@@ -175,10 +178,13 @@ Each was seen; none is only suspected. The first list is worth the most: one men
 - The chevrons that turn (`disclosure_group.pion`, `branch_list.pion`, `stacked_menu.pion`) end 5 pt short of the marks of the
   rows beside them. One helper in `a_accessory.pion`, for all three.
 - One ink of code reads `Lc` 57.9 in the dark, under the 60 of words.
+- A `Button` in a column that stretches it, without `fill`, is seen as wide as its words and takes a finger over the whole column
+  (`pressable_extend_by` in `a_pressable.pion`).
+- The button back to the newest (`fab.pion`) goes down behind the composer, and shows again under it for some 60 ms.
 - `MessageBubble` has no failed, no retry, no run of several from one person, and does not say whose words they are to a screen
   reader.
-- In `packages/mobile_pages` a draft of six lines grows over the last message, and the Activity page loads in another shape than
-  what comes.
+- In `packages/mobile_pages` a draft of six lines grows over the last message, the Activity page loads in another shape than
+  what comes, and the list of chats is cut square over the tab bar.
 
 ### The site
 
@@ -186,10 +192,19 @@ Each was seen; none is only suspected. The first list is worth the most: one men
   Sheet, Option Form Card, the dots of Color Picker.
 - At 390 pt words are cut on Direction Provider, Data Table, Kanban, Change Summary and Prompt Library. At 320, and in windows
   from 1201 to 1270, some lines on the library's cards. At letters of 1.3 the German names in the sidebar.
-- Words inside many demos are in English and Chinese alone, and stand in English on a German, Japanese, Korean or Spanish page
-  (`i18n_words.pion`).
-- What a page says and does not do: Spinner is "in three sizes" and takes any; Button offers five of its seven kinds. Email Draft
-  is filed under "Code and diffs".
+- Words in English on a German, Japanese, Korean or Spanish page: those of many demos with no row in `i18n_words.pion`, and
+  all of the phone library's own. Some twenty phone demos name a control in English in every language, which only a screen
+  reader says. One key with two meanings is told by one word: "Save" beside a download mark is "Merken" in German. A test
+  over the sources, of some fifteen lines, would hold the first two.
+- What a page says and does not do: Spinner is "in three sizes" and takes any; Button offers five of its seven kinds; Context
+  Menu says press and hold, and opens by a plain press on a button. Email Draft is filed under "Code and diffs".
+- "Related components" are the first four of the group by the alphabet, so nearly every Content page shows the same four.
+- A stage sets the whole of what it shows in its middle, so a switch over a specimen moves under the hand that pressed it, half
+  as far as the specimen grows: Data List 56 pt, Metric Card 23, Form 22, Inline Diff 20.
+- The phone's top bar cuts a long component's name: it stands in the middle between one button and two.
+- A `DataTable` that scrolls cuts its last row hard at the foot of its card.
+- On Snap Carousel's card the next card is cut square 22 pt short of the stage's side; on its page it runs to it.
+- A mouse does not swipe Swipe Tabs where it is put down on words, nor Snap Carousel at all. How it should is to be settled first.
 - The palette does not find a component by the line on its card. Tried as plain keywords it answers "date" with 92 for 37.
 - From Icons to a component by the palette the controls in the bar step 80 pt.
 - The first press on the phone's Sketch Drawer, and Swap on the Desktop's Amount Pair, are refused by the Tester.
@@ -200,10 +215,10 @@ Each was seen; none is only suspected. The first list is worth the most: one men
   glass, no eye on a 120 Hz screen.
 - People. Every blind reading so far was by agents.
 - Motion in the looks past the default ones, and in high contrast.
-- What it costs in a release build, beside large pages.
 
 ## Left as it is, on purpose
 
+- In a stack of faces each lies over the end of the letter before it: that letter stays in the middle of its own disc.
 - A capsule with a glyph has less room at the glyph's end than at the words' (`capsule_sides`).
 - A cover grid's rows stand further apart than its columns: a caption belongs to its picture.
 - The light that runs over "Slide to unlock" and "Slide to confirm".

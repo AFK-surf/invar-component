@@ -8,7 +8,8 @@
 ///|
 ///| - it and every box holding it that changes draw their ground, and what cuts what they hold, from the shape they stood
 ///|   in to the one they are laid out in: never what they hold, which goes itself;
-///| - everything else those boxes hold goes from where it was drawn to its place, what it holds with it;
+///| - everything else those boxes hold goes from where it was drawn to its place, what it holds with it; what of it is
+///|   further out of sight than the window is tall, before and after, is there at once;
 ///| - what it holds and is said to go (`inside`) does the same, by as far as it goes past what holds it.
 ///|
 ///| A node takes one say of its drawn place and one of its ground: one a motion of its own moves (`motion_owns`) is left
@@ -17,6 +18,9 @@
 ///| drawn, whether or not a frame was laid out between them; for two before one frame, on the slower of their springs,
 ///| whichever was told first, so what stands together goes together (a list's last row and what is under the list, as a
 ///| button's words change with its rows).
+///|
+///| What changes taken off the page as it grows, what was making way for it is at its place at once; taken off as it
+///| shrinks, what closes up after it goes on.
 
 import "mobile_tokens"
 import "motion"
@@ -25,10 +29,12 @@ import "ui"
 import "view"
 
 ///| A node the window's reshapes move: how far off its place it is drawn across and down (`0`, `1`), how far off its
-///| laid out shape its ground is drawn (left, top, width, height: `2` … `5`), each a way to `0`. Bound once.
+///| laid out shape its ground is drawn (left, top, width, height: `2` … `5`), each a way to `0`. Bound once. `sent`: those
+///| that changes of its own moved with it since it was last at rest, by key.
 struct ReshapeNode {
   v : view::View
   ways : Array[motion::NodeWay]
+  sent : Map[String, Bool]
 }
 
 ///| The nodes the window's reshapes move, by window and node.
@@ -42,12 +48,17 @@ fn m_reshape_node(v : view::View) -> ReshapeNode {
     Some(n) => return n
     None => ()
   }
-  let n = ReshapeNode::{ v, ways: [] }
+  let n = ReshapeNode::{ v, ways: [], sent: Map::new() }
   for _i = 0; _i < 6; _i = _i + 1 {
     n.ways.push(motion::NodeWay::new(0.0))
   }
   m_reshape_nodes.set(k, n)
   let _ = v.owns(fn() {
+    // (short of its place where nothing is any more, what makes way for it would be drawn over what stands before it)
+    let (wider, taller) = m_reshape_grown(v)
+    if wider < 0.0 || taller < 0.0 {
+      m_reshape_ends(v)
+    }
     for w in n.ways {
       w.stop()
     }
@@ -150,11 +161,26 @@ struct ReshapeSent {
   spec : motion::Spec
 }
 
-///| What the changes the window is yet to be placed for did, all that come before the same frame: the boxes they went up
-///| through and the nodes they sent, by key.
+///| What the changes the window is yet to be placed for did, all that come before the same frame: the boxes they changed
+///| and the nodes they sent, by key.
 struct ReshapeTurn {
   boxes : Map[String, Bool]
   sent : Map[String, ReshapeSent]
+}
+
+///| How many nodes up from `v` the outermost holding it is that they changed (`0`: none).
+fn ReshapeTurn::reached(self : ReshapeTurn, v : view::View) -> Int {
+  let mut reached = 0
+  let mut n = 0
+  let mut node = v
+  while node.parent() is Some(up) {
+    n = n + 1
+    if self.boxes.contains(base_motion_key(up)) {
+      reached = n
+    }
+    node = up
+  }
+  reached
 }
 
 ///| The turns not over yet, by window.
@@ -212,19 +238,29 @@ fn m_reshape_parts_of(v : view::View, out : Array[view::View]) -> Unit {
 ///| holding it, so nothing is carried twice; its ground from the size it had. Whatever brought the change about, a press or
 ///| the app itself. With motion reduced nothing goes: all is where it is laid out at once.
 pub fn reshape_go(v : view::View, inside : Array[view::View], spec : motion::Spec) -> Unit {
-  guard base_stood(v) && !signals::untracked(ui::reduced_motion) else { return }
+  guard base_stood(v) else { return }
+  if signals::untracked(ui::reduced_motion) {
+    m_reshape_ends(v)
+    return
+  }
   let at = v.cause_at()
+  let rested = m_reshape_grown(v) == (0.0, 0.0)
   let turn = m_reshape_turn(v)
   let path : Array[view::View] = [v]
   let parts : Array[view::View] = []
+  // (at least as far up as the changes before it in this turn went: a box they changed may be as it was placed again, not
+  // as they left it)
+  let mut more = turn.reached(v)
+  turn.boxes.set(base_motion_key(v), true)
   let mut node = v
   while node.parent() is Some(up) {
+    more = more - 1
     for k in up.kids() {
       if k.id() != node.id() {
         m_reshape_parts_of(k, parts)
       }
     }
-    if up.parent() is None || (!m_reshape_boxless(up) && m_reshape_stands(up) && !turn.boxes.contains(base_motion_key(up))) {
+    if up.parent() is None || (more < 0 && !m_reshape_boxless(up) && m_reshape_stands(up)) {
       break
     }
     if !m_reshape_boxless(up) {
@@ -238,12 +274,24 @@ pub fn reshape_go(v : view::View, inside : Array[view::View], spec : motion::Spe
   for i = path.length() - 1; i >= 0; i = i - 1 {
     m_reshape_move(path[i], went, spec, at, turn, holds=true)
   }
+  // (a change costs what is seen of it, however long its page)
+  let (_, _, _, tall) = v.tree.root().placed_window_now()
   for p in parts {
-    m_reshape_move(p, went, spec, at, turn)
+    if m_reshape_near(p.placed_window_now(), tall) || m_reshape_near(p.laid_window_now(), tall) {
+      m_reshape_move(p, went, spec, at, turn)
+    }
   }
   for n in inside {
     if n.alive() {
       m_reshape_move(n, went, spec, at, turn)
+    }
+  }
+  if m_reshape_nodes.get(base_motion_key(v)) is Some(n) {
+    if rested {
+      n.sent.clear()
+    }
+    for k in went.keys() {
+      n.sent.set(k, true)
     }
   }
   for box in path {
@@ -251,6 +299,11 @@ pub fn reshape_go(v : view::View, inside : Array[view::View], spec : motion::Spe
       does(box.laid_window_now().3)
     }
   }
+}
+
+///| Whether a box is no further out of sight than the window is `tall`.
+fn m_reshape_near(b : (Double, Double, Double, Double), tall : Double) -> Bool {
+  b.1 < 2.0 * tall && b.1 + b.3 > -tall
 }
 
 ///| What the nodes told of their height are told by (`reshape_height_told`), by window and node.
@@ -287,6 +340,11 @@ fn m_reshape_now(v : view::View, i : Int) -> (Double, Double) {
   }
 }
 
+///| How much wider and taller than laid out `v` has its ground drawn at its cause's moment.
+fn m_reshape_grown(v : view::View) -> (Double, Double) {
+  (m_reshape_now(v, 4).0, m_reshape_now(v, m_reshape_taller).0)
+}
+
 ///| How far down the changes of this turn sent `v`, undone: taken out before it was laid out for them, it stands where it
 ///| did.
 fn m_reshape_unsent(v : view::View) -> Double {
@@ -315,12 +373,13 @@ fn m_reshape_rests(v : view::View) -> Unit {
   }
 }
 
-///| All that the reshapes have on its way in the window of `v` is where it goes to at once: for a change that is at once
-///| there itself, laid out under ways that set out for what was there before.
+///| What changes of `v` have on its way round it is where it goes to at once: for a change that is at once there itself,
+///| laid out under ways that set out for what was there before.
 fn m_reshape_ends(v : view::View) -> Unit {
-  for k in m_reshape_nodes.keys() {
-    if m_reshape_nodes.get(k) is Some(n) && n.v.tree_id() == v.tree_id() {
-      m_reshape_rests(n.v)
+  guard m_reshape_nodes.get(base_motion_key(v)) is Some(n) && m_reshape_grown(v) != (0.0, 0.0) else { return }
+  for k in n.sent.keys() {
+    if m_reshape_nodes.get(k) is Some(o) {
+      m_reshape_rests(o.v)
     }
   }
 }

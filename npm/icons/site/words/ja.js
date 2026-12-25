@@ -88,7 +88,7 @@ export const ui = {
   "What if an icon is missing?": "欲しいアイコンがないときは？",
   "Open an issue on GitHub and say what it should mean.": "GitHubのIssueで、表したい意味を教えてください。",
   "Open an issue": "Issueを開く",
-  "On this page": "このページ", "Sentence": "アイコンの文", "Examples": "使用例", "Styles": "スタイル", "Get the icons": "アイコンを入手", "Source": "ソース", "MIT licensed": "MITライセンス",
+  "Get the icons": "アイコンを入手", "Source": "ソース", "MIT licensed": "MITライセンス",
   "Copied": "コピーしました", "Could not copy": "コピーできませんでした",
   "The icons could not be loaded. Reload the page, or see them on GitHub.": "アイコンを読み込めませんでした。再読み込みするか、GitHubでご覧ください。",
 };
