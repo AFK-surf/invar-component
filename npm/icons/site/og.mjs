@@ -1,11 +1,10 @@
-// Draws og.png, the picture a link to the page is shown with: `node build.mjs && node og.mjs`, with Playwright at hand. Run it
-// again when the words or the camera change. It says no count of icons, which would soon be another.
+// Draws og.png, the picture a link to the page is shown with: `node og.mjs`, with Playwright at hand. Invar's dot, the name and
+// the licence, no more: it is mostly seen as small as a stamp.
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 const { chromium } = createRequire(import.meta.url)("playwright");
 
 const here = new URL("./", import.meta.url);
-const pen = readFileSync(new URL("dist/index.html", here), "utf8").match(/<svg id="pen"[\s\S]*?<\/svg>/)[0].replace('class="new"', "");
 const face = readFileSync(new URL("InterVariable.woff2", here)).toString("base64");
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1200, height: 630 } });
@@ -13,13 +12,12 @@ await page.setContent(`<style>
   @font-face { font-family: Inter; font-weight: 100 900; src: url(data:font/woff2;base64,${face}); }
   * { margin: 0; box-sizing: border-box; }
   body { position: relative; width: 1200px; height: 630px; background: #fff; color: #0d0d0d; font-family: Inter; font-optical-sizing: auto; -webkit-font-smoothing: antialiased; }
-  p { position: absolute; left: 80px; }
-  .name { top: 72px; font-size: 32px; line-height: 40px; font-weight: 600; letter-spacing: -.02em; }
-  h1 { position: absolute; left: 80px; bottom: 124px; font-size: 92px; line-height: 100px; font-weight: 600; letter-spacing: -.045em; }
-  .lead { bottom: 72px; font-size: 28px; line-height: 36px; letter-spacing: -.012em; color: #686868; }
-  svg { position: absolute; right: 72px; top: 50%; width: 460px; translate: 0 -50%; overflow: visible; }
-  .line { stroke: #fff; stroke-width: 2.5; }
-</style><p class="name">Invar Icons</p><h1>One set,<br>144 looks</h1><p class="lead">Still and animated, MIT licensed</p>${pen}`);
+  body { display: grid; place-content: center; justify-items: center; }
+  h1 { display: flex; align-items: center; gap: 28px; font-size: 112px; line-height: 120px; font-weight: 600; letter-spacing: -.045em; }
+  /* (as tall as a capital, and level with it) */
+  i { width: .727em; height: .727em; border-radius: 50%; background: #0d0d0d; }
+  p { margin-top: 16px; font-size: 36px; line-height: 44px; letter-spacing: -.015em; color: #686868; }
+</style><h1><i></i>Invar icons</h1><p>MIT licensed</p>`);
 await page.evaluate(() => document.fonts.ready);
 await page.screenshot({ path: new URL("og.png", here).pathname });
 await browser.close();
