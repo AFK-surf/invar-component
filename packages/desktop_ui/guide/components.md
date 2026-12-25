@@ -77,7 +77,7 @@ your own.
 | **`EmptyState`** | A place with nothing in it: why, and the act that begins it. | What is on its way (`Skeleton`); what failed (`Alert`). |
 | **`Alert`** | What went wrong or is to be known, in the page until it is dealt with. | What is done (`Sonner`); a remark in a text (`Callout`). |
 | **`Skeleton`** `SkeletonText` `SkeletonCard` `SkeletonTable` `SkeletonCircle` | What comes, drawn as grey shapes of the same size. | Something small (`Spinner`); a known share (`ProgressBar`). |
-| **`Spinner`** | Something small that takes a moment. A `Button` has its own (`loading`). | A whole page (`Skeleton`). |
+| **`Spinner`** | Something small that takes a moment. A `Button`, an `IconButton` and a `SplitButton` have their own (`loading`). | A whole page (`Skeleton`). |
 | **`ProgressBar`** `ProgressRing` | How much of the work is done. | A time nobody knows (`Spinner`). |
 | **`Tag`** | The state of a thing in a word, on a quiet colour: "Late". | A count on a glyph (`Badge`); what is pressed (`Chip`). |
 | **`Badge`** | A count or a dot on something else. | A word by itself (`Tag`). |
