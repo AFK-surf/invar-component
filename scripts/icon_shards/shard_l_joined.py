@@ -102,8 +102,9 @@ def house(add):
     add('toilet', 'square', wall(0, pan), tank, solid=plates(0, pan, box(2, 1, 7.5, 6, [1.5, 1.5, .25, .25])))
     # The flag is up: there is post in it. The solid shows into the box through its open front: a slit along the door is a hair on a loaf.
     hood, door, post = box(1, 4, 15, 11.5, [3.75, 3.5, .75, .75]), box(1, 4, 8.75, 11.5, [3.75, 3.75, .25, .75]), pen((8, 10.75), (8, 14.25))
+    # (it goes down on the line of the lid as a large icon has it: with the light pen that lies further out)
     flag = pen((11.25, 5), (11.25, 1.75), (13.5, 1.75), part=1)
-    add('mailbox', 'square', *shell(0, hood), *shell(0, door), post, flag, pivots=[(8, 13.5), (11.25, 4.75)],
+    add('mailbox', 'square', *shell(0, hood), *shell(0, door), post, flag, pivots=[(8, 13.5), (11.25, 4.5)],
         solid=(*plates(0, cut(hood, box(2.5, 5.5, 7.25, 10, [2.25, 2.25, .25, .25]))), post, flag))
 
 
@@ -418,8 +419,10 @@ def things(add):
     add('scale', 'square', pen((8, 1.75), (8, 14.25)), pen((4.75, 14.25), (11.25, 14.25)), *beam, pivots=[(8, 14), (8, 3.75), (3.75, 3.75), (12.25, 3.75)])
     cone, peg = round_((3.75, 7, 2.5), (12.25, 7, 2.5), (8, 14.25, .75)), pen((8, 1.75), (8, 5))
     # What is painted round its belly, drawn where it is on the rim, which hides it there.
+    # It has the bow of the wall there, and is straight before the eye: upright on the rim it stood out over the round of the shoulder.
+    rim = trim(trim(rail(grow(cone, -PEN/2)[0], True), box(-1, -1, 12.75, 17, 0))[0], box(-1, 8.75, 17, 17, 0))
     paint = lambda kind, place, top: [(kind, i, place, [(14, top), (14, 8.5)]) for i in (1, 2, 3)]
-    add('spinning-top', 'upright', *shell(0, cone), peg, pen((3.25, 9.25), (12.75, 9.25)), *paint('L', 0, 5.5), hidden=(1, 2, 3), pivots=[(8, 8)]*4,
+    add('spinning-top', 'upright', *shell(0, cone), peg, pen((3.25, 9.25), (12.75, 9.25)), *[('Q', i, 0, run) for i in (1, 2, 3) for run in rim], hidden=(1, 2, 3), pivots=[(8, 8)]*4,
         solid=(*plates(0, *apart(ease(cut(cone, bar((0, 9), (16, 9))), .25))), peg, *paint('G', (0, 0), 5)), soft=True)
     # Pipe and bell are one line: it leaves the pipe on its tangent, goes round the rim and comes back.
     y, up = 6.75, 1.5+sqrt(6.25**2-5.75**2)

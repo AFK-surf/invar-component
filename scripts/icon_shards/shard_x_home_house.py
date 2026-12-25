@@ -81,7 +81,7 @@ def home(add):
     leaf, knob = poly([(1.25, 2.65), (9.25, .8), (9.25, 15.2), (1.25, 13.35)], [1.5, .75, .75, 1.5]), disc(6, 8, 1)
     edge = bend([(8.5, 1.75), (2, 3.25), (2, 12.75), (8.5, 14.25)], [0, .75, .75, 0], 2), curve(2, line((8.5, 1.75), (8.5, 14.25)))
     way = bend([(8.5, 1.75), (12.5, 1.75), (12.5, 14.25)], [0, 1, 0]), curve(0, line((8.5, 14.25), (14.25, 14.25)))
-    bare = [curve(1, line((8, y), (2, y))) for y in (1.75, 14.25)]
+    bare = [curve(1, line((8.5, y), (2, y))) for y in (1.75, 14.25)]
     add('door-open', 'square', *way, *bare, *edge, *plates(2, knob), pivots=[(8, 8), (8, 8), (2, 8)], hidden=(1,), solid=(*way, *bare, *plates(2, cut(leaf, knob))))
     # One sill for both. Open, the two leaves stand out to the sides and come towards the eye, as the leaf of the door does, clear of the sill.
     sill, bars = pen((1.75, 14.25), (14.25, 14.25)), (bar((8, 0), (8, 16)), bar((0, 6.25), (16, 6.25)))
