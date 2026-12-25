@@ -35,7 +35,9 @@ whole list: else each change tells them all, and a test stops with FAN_OUT.
 
 ## A table to work in
 
-It sorts, searches, hides columns and picks by itself, thousands of rows too. `fills=true` in a `Page(fills=true)` gives it the room there is; never put it into another scroller.
+It sorts, searches, hides columns and picks by itself, thousands of rows too. `on_open` opens one, by Return and a second press; `actions` stand at a row's end and in its menu; a column's
+`draw` puts a `Tag` or a face in its cells; `empty` says why no row is there; `shows`, a `DataView` in the store, keeps the search and the order. `fills=true` in a `Page(fills=true)` gives it
+the room there is; never put it into another scroller.
 
 ```pion
 #derive(Eq)
@@ -46,7 +48,7 @@ pub struct Book {
   year : Int
 }
 
-///| Every book. What is done with those picked stands at the head, off while none is; what is done with one, on its row.
+///| Every book. What is done with those picked stands at the head, off while none is.
 pub fn BooksPage(page : view::View, books : () -> Array[Book], on_label~ : (Array[String]) -> Unit, on_open~ : (String) -> Unit) -> Unit {
   let picked : signals::Signal[Array[String]] = signals::signal([])
   desktop_ui::Page(page, title=fn() { "Books" }, width=.EdgeToEdge, fills=true, actions=fn(end) {
@@ -59,9 +61,7 @@ pub fn BooksPage(page : view::View, books : () -> Array[Book], on_label~ : (Arra
         // (`compare`: numbers and days are sorted as such, not as words)
         desktop_ui::DataColumn::new("year", "Year", cell=fn(i) { "\{books()[i].year}" }, align=.End, compare=fn(a, b) { books()[a].year - books()[b].year }),
       ]
-    }, selected=fn() { picked.get() }, on_select=fn(ids) { picked.set(ids) }, actions=[
-      desktop_ui::DataTableAction::new(invar_icons::eye(), fn() { "Open" }, on_press=fn(i) { on_open(books()[i].id) }),
-    ])
+    }, selected=fn() { picked.get() }, on_select=fn(ids) { picked.set(ids) }, on_open=fn(i) { on_open(books()[i].id) })
   })
 }
 ```

@@ -1,3 +1,4 @@
+import "collections"
 import "desktop_audit"
 import "desktop_tokens"
 import "invar_icons"
@@ -706,6 +707,7 @@ test "data_table: with a query standing, a cell changed in place keeps or drops 
       columns=fn() { [DataColumn::new("name", "Name", cell=fn(i) { names.get()[i] })] },
       count=fn() { 4 },
       row_id=fn(i) { "p\{i}" },
+      on_select=fn(_s) { () },
     )
   })
   t.click(view::Role::TextField)
@@ -986,12 +988,388 @@ test "data_table: rows gone from under the keys, the last there is is the stop, 
   }
 }
 
-test "data_table: every row gone, the focus on its way to one is let go of; fewer rows, it goes on to the last there is" {
-  let keys = DataTableKeys::{ at: signals::signal(9), follows: signals::ref_new(true) }
-  keys.kept(4)
-  debug_assert(keys.at.get() == 3 && keys.follows.v, "four rows: \{keys.at.get()}")
-  keys.kept(0)
-  debug_assert(keys.at.get() == 0 && !keys.follows.v, "none: \{keys.at.get()}")
+///| A window holding a table of the rows `names`, each known by its name, `log` told what is chosen, opened and deleted.
+fn data_table_test_named(names : signals::Signal[Array[String]], log : signals::Ref[Array[String]], chosen? : signals::Signal[Array[String]], opens~ : Bool = false) -> ui::Tester {
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = DataTable(
+      p,
+      label=fn() { "People" },
+      columns=fn() { [DataColumn::new("name", "Name", cell=fn(i) { "Name " + names.get()[i] })] },
+      count=fn() { names.get().length() },
+      row_id=fn(i) { names.get()[i] },
+      selected=fn() { match chosen { Some(c) => c.get(); None => [] } },
+      on_select?=match chosen { Some(c) => Some(fn(s : Array[String]) { c.set(s); log.v.push("chose " + s.join("+")) }); None => None },
+      on_open?=if opens { Some(fn(i : Int) { log.v.push("open " + names.untracked()[i]) }) } else { None },
+      actions=[DataTableAction::new(invar_icons::trash(), fn() { "Delete" }, on_press=fn(i) { log.v.push("delete " + names.untracked()[i]) })],
+    )
+  })
+  desktop_audit::walk_on(t, 20)
+  t
+}
+
+test "data_table: the keys stay on their row as others come and go over it, the focus in one of its actions back on it; gone, the next takes them, or the last" {
+  let names = signals::signal(["a", "b", "c", "d", "e"])
+  let log : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = data_table_test_named(names, log, chosen=signals::signal([]))
+  let on = fn(said : String, what : String) {
+    desktop_audit::walk_on(t, 8)
+    debug_assert(test_support_focus(t).contains(said), "\{what}: \{test_support_focus(t)}")
+  }
+  let press = fn(code : Int) { t.key(code); desktop_audit::walk_on(t, 8) }
+  data_table_test_to_rows(t)
+  press(ui::key_code_down)
+  press(ui::key_code_down)
+  t.tab()
+  on("Delete, Name c", "its action")
+  names.set(["z", "a", "b", "c", "d", "e"])
+  on("Row \"Name c\"", "one came over it")
+  names.set(["b", "c", "d", "e"])
+  on("Row \"Name c\"", "two went")
+  names.set(["e", "d", "c", "b"])
+  on("Row \"Name c\"", "another order")
+  names.set(["e", "d", "b"])
+  on("Row \"Name b\"", "gone, the one in its place")
+  names.set(["e", "d"])
+  on("Row \"Name d\"", "the last gone, the last there is")
+  press(ui::key_space)
+  assert_eq(log.v, ["chose d"])
+  names.set([])
+  desktop_audit::walk_on(t, 8)
+  names.set(["x", "y"])
+  desktop_audit::walk_on(t, 8)
+  debug_assert(!test_support_focus(t).contains("Row"), "rows that come later take no focus: \{test_support_focus(t)}")
+  t.dispose()
+}
+
+test "data_table: another page, order or search starts at the first row, the stop on it" {
+  let t = data_table_test_scene(200, page_size=50)
+  desktop_audit::walk_on(t, 20)
+  let top = fn(name : String, what : String) {
+    desktop_audit::walk_on(t, 30)
+    let d = test_support_words(t, name)
+    let head = t.all(view::Role::ColumnHeader)[0].rect
+    debug_assert(d.y >= head.1 + head.3 && d.y < head.1 + head.3 + desktop_tokens::table_row_h, "\{what}: \{name} at \{d.y}")
+  }
+  let away = fn() { t.wheel(200.0, 300.0, 700.0); desktop_audit::walk_on(t, 30) }
+  away()
+  t.click(view::Role::Button, label="Next page")
+  top("Customer 0050", "the next page")
+  away()
+  t.click(view::Role::Button, label="Sort by Name")
+  top("Customer 0000", "sorted")
+  away()
+  t.click(view::Role::TextField, label="Filter rows")
+  t.type_text("user1")
+  top("Customer 0001", "searched")
+  data_table_test_to_rows(t)
+  debug_assert(test_support_focus(t).contains("Customer 0001"), "its stop: \{test_support_focus(t)}")
+  t.dispose()
+}
+
+test "data_table: Shift reaches, Command-A takes all and Escape none; Return and a second press open, the choice as it was" {
+  let names = signals::signal(["a", "b", "c", "d", "e"])
+  let log : signals::Ref[Array[String]] = signals::ref_new([])
+  let chosen : signals::Signal[Array[String]] = signals::signal(["e"])
+  let t = data_table_test_named(names, log, chosen~, opens=true)
+  let at = fn(name : String) -> (Double, Double) { let d = test_support_words(t, "Name " + name); (d.x + 4.0, d.y + d.h / 2.0) }
+  let tap = fn(name : String, mods : Int) {
+    let (x, y) = at(name)
+    t.hold_mods(mods)
+    t.tap_once(x, y)
+    t.hold_mods(0)
+    desktop_audit::walk_on(t, 40)
+  }
+  let key = fn(code : Int, mods : Int) { t.key(code, mods~); desktop_audit::walk_on(t, 8) }
+  tap("b", 0)
+  assert_eq(chosen.get(), ["e", "b"])
+  // (from the row pressed last to this one, and back from there: what was chosen before stays)
+  tap("d", ui::mod_shift_key)
+  assert_eq(chosen.get(), ["e", "b", "c", "d"])
+  tap("a", ui::mod_shift_key)
+  assert_eq(chosen.get(), ["e", "a", "b"])
+  // (the keys go on from the row pressed)
+  tap("a", 0)
+  key(ui::key_code_down, 0)
+  debug_assert(test_support_focus(t).contains("Name b"), "from the row pressed: \{test_support_focus(t)}")
+  chosen.set([])
+  key(ui::key_code_down, ui::mod_shift_key)
+  key(ui::key_code_down, ui::mod_shift_key)
+  assert_eq(chosen.get(), ["b", "c", "d"])
+  key(ui::key_code_up, ui::mod_shift_key)
+  assert_eq(chosen.get(), ["b", "c"])
+  // (rows come over them: it still reaches from the row it began at)
+  names.set(["y", "z", "a", "b", "c", "d", "e"])
+  desktop_audit::walk_on(t, 8)
+  key(ui::key_code_down, ui::mod_shift_key)
+  assert_eq(chosen.get(), ["b", "c", "d"])
+  key(ui::key_code_select_all, ui::mod_cmd)
+  assert_eq(chosen.get().length(), 7)
+  key(ui::key_escape, 0)
+  assert_eq(chosen.get(), [])
+  log.v = []
+  key(ui::key_enter, 0)
+  key(ui::key_space, 0)
+  assert_eq(log.v, ["open d", "chose d"])
+  // (a second press at once: opened, and chosen or not as it was)
+  for before in [[], ["b"]] {
+    chosen.set(before)
+    log.v = []
+    let (x, y) = at("b")
+    t.tap(x, y)
+    t.tap(x, y)
+    desktop_audit::walk_on(t, 40)
+    assert_eq(chosen.get(), before)
+    assert_eq(log.v[log.v.length() - 1], "open b")
+  }
+  t.dispose()
+}
+
+test "data_table: in what is turned off, a row takes no press, menu or keys" {
+  let log : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = p.box(fn(f) {
+      // (as a form that is being saved holds it)
+      let _ = pressable_tells_off(f, fn() { true })
+      let _ = DataTable(f, label=fn() { "People" }, columns=fn() { data_table_test_columns() }, count=fn() { 3 }, row_id=data_table_test_name, on_select=fn(s) { log.v.push("chose " + s.join("+")) }, on_open=fn(i) { log.v.push("open \{i}") }, actions=[DataTableAction::new(invar_icons::trash(), fn() { "Delete" }, on_press=fn(i) { log.v.push("delete \{i}") })])
+    })
+  })
+  desktop_audit::walk_on(t, 20)
+  let d = test_support_words(t, "Customer 0001")
+  t.tap(d.x + 4.0, d.y + 4.0)
+  t.tap(d.x + 4.0, d.y + 4.0)
+  t.right_click(d.x + 4.0, d.y + 4.0)
+  desktop_audit::walk_on(t, 20)
+  assert_eq(t.all(view::Role::MenuItem).length(), 0)
+  debug_assert(!test_support_tabs_to(t, "Row \"", 6), "no row is come to by the keys")
+  assert_eq(log.v, [])
+  t.dispose()
+}
+
+test "data_table: with no choosing said, no check box and its foot counts its rows; a press, Space and Return open a row where that is said, else do nothing" {
+  let names = signals::signal(["a", "b", "c"])
+  for opens in [true, false] {
+    let log : signals::Ref[Array[String]] = signals::ref_new([])
+    let t = data_table_test_named(names, log, opens~)
+    assert_eq(t.all(view::Role::Checkbox).length(), 0)
+    let _ = test_support_words(t, "3 rows")
+    let d = test_support_words(t, "Name b")
+    t.tap(d.x + 4.0, d.y + d.h / 2.0)
+    data_table_test_to_rows(t)
+    debug_assert(test_support_focus(t).contains(if opens { "Name b" } else { "Name a" }), test_support_focus(t))
+    t.key(ui::key_space)
+    t.key(ui::key_enter)
+    t.key(ui::key_code_select_all, mods=ui::mod_ctrl)
+    desktop_audit::walk_on(t, 8)
+    assert_eq(log.v, if opens { ["open b", "open b", "open b"] } else { [] })
+    t.tab()
+    debug_assert(test_support_focus(t).contains("Delete, Name "), "its actions: \{test_support_focus(t)}")
+    t.dispose()
+  }
+}
+
+test "data_table: a column draws its own cells: of the row that comes, none of a row gone, cut to its row; `cell` is what is searched and called" {
+  let marks = signals::signal(["Late", "Paid", "Sent", "Late", "Paid", "Sent"])
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = DataTable(
+      p,
+      label=fn() { "Orders" },
+      columns=fn() {
+        [
+          DataColumn::new("no", "Number", cell=fn(i) { "Order \{i}" }),
+          DataColumn::new("state", "State", cell=fn(i) { marks.get()[i] }, draw=fn(c, i) { let _ = Tag(c, text=fn() { "is " + marks.get()[i()] }) }),
+          DataColumn::new("tall", "Tall", cell=fn(_i) { "" }, draw=fn(c, i) { let _ = c.box(fn(b) { let _ = b.width(view::Live::Is(Some(9.0))).height(view::Live::By(fn() { Some(80.0 + marks.get()[i()].length().to_double()) })) }) }),
+        ]
+      },
+      count=fn() { marks.get().length() },
+      row_id=fn(i) { "\{i}" },
+    )
+  })
+  desktop_audit::walk_on(t, 20)
+  let drawn = fn() -> String {
+    let out : Array[String] = []
+    for d in t.drawn() { if d.words.starts_with("is ") { out.push(d.words) } }
+    out.join(", ")
+  }
+  assert_eq(drawn(), "is Late, is Paid, is Sent, is Late, is Paid, is Sent")
+  for r in t.all(view::Role::Row) { debug_assert(r.rect.3 <= desktop_tokens::table_row_h, "\{r.label}: \{r.rect.3} tall") }
+  // (its rows go, all of them, and come again)
+  for left in [["Sent", "Late"], [], ["Paid", "Sent", "Late"]] {
+    marks.set(left)
+    desktop_audit::walk_on(t, 10)
+    assert_eq(drawn(), collections::arr_map(left, fn(m) { "is " + m }).join(", "))
+  }
+  t.click(view::Role::Button, label="Sort by State")
+  desktop_audit::walk_on(t, 20)
+  assert_eq(drawn(), "is Late, is Paid, is Sent")
+  t.click(view::Role::TextField)
+  t.type_text("sent")
+  desktop_audit::walk_on(t, 10)
+  assert_eq(drawn(), "is Sent")
+  t.dispose()
+}
+
+test "data_table: with no rows, what the app says of it stands under the head, as wide as what shows, till one comes; none found or none there is told to a reader" {
+  let count = signals::signal(0)
+  let pressed = signals::ref_new(0)
+  for own in [true, false] {
+    count.set(0)
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let _ = DataTable(p, label=fn() { "Customers" }, columns=fn() { data_table_test_columns() }, count=fn() { count.get() }, row_id=data_table_test_name, empty?=if own { Some(fn(e : view::View) -> Unit { let _ = EmptyState(e, title=fn() { "No customers yet" }, primary=NoticeAction::new(fn() { "Add one" }, fn() { pressed.v = pressed.v + 1 })) }) } else { None })
+    }, w=390.0)
+    let said = fn() -> String { desktop_audit::walk_on(t, 10); collections::arr_map(t.all(view::Role::Status), fn(s) { s.label }).join(", ") }
+    if own {
+      debug_assert(!said().contains("No rows"), said())
+      let d = test_support_words(t, "No customers yet")
+      a_field_test_at(d.x + d.w / 2.0, 195.0, what="in the middle of what shows")
+      t.click(view::Role::Button, label="Add one")
+      assert_eq(pressed.v, 1)
+    } else {
+      assert_eq(said(), "No rows")
+    }
+    count.set(3)
+    assert_eq(said(), "")
+    debug_assert(!test_support_draws(t, "No customers yet"), "still there")
+    t.click(view::Role::TextField)
+    t.type_text("nobody")
+    assert_eq(said(), "No results")
+    debug_assert(!test_support_draws(t, "No customers yet"), "none found is not none there")
+    t.dispose()
+  }
+}
+
+test "data_table: in a room narrower than its columns a row's actions stand at the end of what shows, at every pan, both ways, to be pressed there" {
+  test_support_both_ways(fn(dir, hold) {
+    let told : signals::Ref[Array[String]] = signals::ref_new([])
+    let t = test_support_scene(dir, fn(p) {
+      let _ = p.box(fn(h : view::View) -> Unit {
+        let _ = h.width(view::Live::Is(Some(300.0)))
+        let _ = DataTable(h, label=fn() { "Customers" }, columns=fn() { data_table_test_columns() }, count=fn() { 6 }, row_id=data_table_test_name, actions=[
+          DataTableAction::new(invar_icons::trash(), fn() { "Delete" }, on_press=fn(i) { told.v.push("\{i}") }),
+        ])
+      })
+    })
+    desktop_audit::walk_on(t, 20)
+    let (tx, _, tw, _) = t.all(view::Role::Table)[0].rect
+    let rtl = dir == TextDirection::Rtl
+    let _ = tw
+    let left = if rtl { tx + tw - 300.0 } else { tx }
+    let row = t.get(view::Role::Row, label="Customer 0002").rect
+    let y = row.1 + row.3 / 2.0
+    for k in 0..<3 {
+      t.move_to(left + 150.0, y)
+      desktop_audit::walk_on(t, 20)
+      let (x, _, w, _) = t.get(view::Role::Button, label="Delete, Customer 0002").rect
+      hold(x >= left && x + w <= left + 300.0 && (if rtl { x < left + 40.0 } else { x + w > left + 260.0 }), "pan \{k}: at \{x - left}")
+      t.tap(x + w / 2.0, y)
+      hold(told.v.length() == k + 1 && told.v[k] == "2", "pan \{k}: pressed \{told.v.join(", ")}")
+      let laid = test_support_laid(t, fn() { t.wheel_with(left + 150.0, y, if rtl { -90.0 } else { 90.0 }, 0.0, 0) })
+      hold(test_support_most(laid) == 0, "laid out as it pans: " + test_support_say(laid))
+      desktop_audit::walk_on(t, 100)
+    }
+    // (come to by the keys: there too)
+    data_table_test_to_rows(t)
+    t.tab()
+    desktop_audit::walk_on(t, 40)
+    let (x, _, w, _) = t.get(view::Role::Button, label="Delete, Customer 0000").rect
+    hold(test_support_focus(t).contains("Delete") && x >= left && x + w <= left + 300.0, "by the keys: at \{x - left}")
+    t.dispose()
+  })
+}
+
+test "data_table: a right click on a row, or the menu key, opens its actions, done to that row wherever it went; asked for on another, that one's; an app's own menu first" {
+  let names = signals::signal(["a", "b", "c", "d", "e"])
+  let log : signals::Ref[Array[String]] = signals::ref_new([])
+  let t = data_table_test_named(names, log, chosen=signals::signal([]))
+  let ask = fn(name : String) {
+    let d = test_support_words(t, "Name " + name)
+    t.right_click(d.x + 4.0, d.y + 4.0)
+    desktop_audit::walk_on(t, 40)
+  }
+  let choose = fn() { t.click(view::Role::MenuItem, label="Delete"); desktop_audit::walk_on(t, 40) }
+  ask("b")
+  names.set(["y", "z", "a", "b", "c"])
+  desktop_audit::walk_on(t, 10)
+  choose()
+  assert_eq(log.v, ["delete b"])
+  // (asked for anew on another while it is up)
+  ask("a")
+  ask("c")
+  choose()
+  assert_eq(log.v, ["delete b", "delete c"])
+  // (its row gone under it: nothing left to choose)
+  ask("c")
+  names.set(["a", "b"])
+  desktop_audit::walk_on(t, 40)
+  assert_eq(t.all(view::Role::MenuItem).length(), 0)
+  t.key(ui::key_escape)
+  desktop_audit::walk_on(t, 40)
+  data_table_test_to_rows(t)
+  t.key(ui::key_code_down)
+  desktop_audit::walk_on(t, 8)
+  t.key(ui::key_code_context_menu)
+  desktop_audit::walk_on(t, 40)
+  choose()
+  assert_eq(log.v, ["delete b", "delete c", "delete b"])
+  debug_assert(test_support_focus(t).contains("Name b"), "back on its row: \{test_support_focus(t)}")
+  t.dispose()
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = ContextMenu(p, entries=fn() { [MenuEntry::item("Theirs", on_press=fn() { () })] }, children=fn(area) {
+      let _ = DataTable(area, label=fn() { "People" }, columns=fn() { data_table_test_columns() }, count=fn() { 4 }, row_id=data_table_test_name, actions=[DataTableAction::new(invar_icons::trash(), fn() { "Delete" }, on_press=fn(_i) { () })])
+    })
+  })
+  desktop_audit::walk_on(t, 20)
+  let d = test_support_words(t, "Customer 0001")
+  t.right_click(d.x + 4.0, d.y + 4.0)
+  desktop_audit::walk_on(t, 40)
+  assert_eq(collections::arr_map(t.all(view::Role::MenuItem), fn(m) { m.label }), ["Theirs"])
+  t.dispose()
+}
+
+test "data_table: more columns' toggles than a line holds go on to another, each name whole" {
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = DataTable(p, label=fn() { "Orders" }, columns=fn() {
+      collections::arr_map(["Payment method", "Shipping address", "Customer name", "Last order", "Amount", "Status"], fn(n) { DataColumn::new(n, n, cell=fn(i) { "\{i}" }) })
+    }, count=fn() { 3 }, row_id=fn(i) { "\{i}" })
+  }, w=390.0)
+  t.click(view::Role::Button, label="Columns")
+  desktop_audit::walk_on(t, 60)
+  let faults = desktop_audit::page_faults(t)
+  debug_assert(faults.length() == 0, faults.join("\n"))
+  for c in t.all(view::Role::Checkbox) { debug_assert(c.rect.0 + c.rect.2 <= 390.0 && c.rect.3 < 40.0, "\{c.label}: \{c.rect.2} by \{c.rect.3}") }
+  t.dispose()
+}
+
+test "data_table: what it shows is the app's: made as that says, turned by the table, followed as the app turns it" {
+  let shows = DataView::new(sort=("name", DataSort::Descending), hidden=["email"])
+  shows.query.set("customer")
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = DataTable(p, label=fn() { "Customers" }, columns=fn() { data_table_test_columns() }, count=fn() { 60 }, row_id=data_table_test_name, page_size=25, shows~)
+  })
+  desktop_audit::walk_on(t, 20)
+  let field = fn() -> String { t.all(view::Role::TextField)[0].value }
+  let first = fn(name : String) { let _ = desktop_audit::walk_on(t, 20); assert_eq(data_table_test_names(t)[0], "Customer " + name) }
+  first("0059")
+  assert_eq(field(), "customer")
+  debug_assert(test_support_count(t, fn(d) { d.words == "Email" }) == 0, "a column hidden from the first")
+  t.click(view::Role::Button, label="Next page")
+  first("0034")
+  assert_eq(shows.page.get(), 1)
+  // (its title goes from descending to none)
+  t.click(view::Role::Button, label="Name, sorted descending")
+  first("0000")
+  debug_assert(shows.sort.get() == ("name", DataSort::Unsorted) && shows.page.get() == 0, "told of its order")
+  t.click(view::Role::TextField)
+  t.type_text(" 004")
+  first("0004")
+  assert_eq(shows.query.get(), "customer 004")
+  signals::batch(fn() {
+    shows.query.set("0012")
+    shows.hidden.set([])
+  })
+  first("0012")
+  assert_eq(field(), "0012")
+  let _ = test_support_words(t, "Email")
+  t.dispose()
 }
 
 test "data_table: outdent, its field, check boxes, words, rules and foot stand on its holder's sides, a row's wash out past them within its padding" {
@@ -1001,7 +1379,7 @@ test "data_table: outdent, its field, check boxes, words, rules and foot stand o
     let t = test_support_tester(preset, fn(p) {
       let _ = p.box(fn(h : view::View) -> Unit {
         held.v = Some(h)
-        let _ = DataTable(h, label=fn() { "Customers" }, columns=fn() { data_table_test_columns() }, count=fn() { 60 }, row_id=data_table_test_name, selected=fn() { ["Customer 0001"] }, page_size=25, outdent=true, actions=[
+        let _ = DataTable(h, label=fn() { "Customers" }, columns=fn() { data_table_test_columns() }, count=fn() { 60 }, row_id=data_table_test_name, selected=fn() { ["Customer 0001"] }, on_select=fn(_s) { () }, page_size=25, outdent=true, actions=[
           DataTableAction::new(invar_icons::pencil(), fn() { "Edit" }, on_press=fn(_i) { () }),
         ])
       })
@@ -1165,9 +1543,9 @@ test "data_table: each row's check box, actions and the row itself are called by
       let columns = fn() { [DataColumn::new("name", "Name", cell=of), DataColumn::new("team", "Team", cell=fn(_i) { "Core" })] }
       let actions = [DataTableAction::new(invar_icons::trash(), fn() { "Delete" }, on_press=fn(_i) { () })]
       let _ = if own {
-        DataTable(p, label=fn() { "Team" }, columns~, count=fn() { 3 }, row_id=fn(i) { "r\{i}" }, row_label=fn(i) { if of(i) == "" { "" } else { "\{of(i)} of Core" } }, actions~)
+        DataTable(p, label=fn() { "Team" }, columns~, count=fn() { 3 }, row_id=fn(i) { "r\{i}" }, row_label=fn(i) { if of(i) == "" { "" } else { "\{of(i)} of Core" } }, actions~, on_select=fn(_s) { () })
       } else {
-        DataTable(p, label=fn() { "Team" }, columns~, count=fn() { 3 }, row_id=fn(i) { "r\{i}" }, actions~)
+        DataTable(p, label=fn() { "Team" }, columns~, count=fn() { 3 }, row_id=fn(i) { "r\{i}" }, actions~, on_select=fn(_s) { () })
       }
     })
     desktop_audit::walk_on(t, 10)
@@ -1224,7 +1602,7 @@ test "data_table: `fills`, its rows take the room its holder has left, the foot 
     let _ = p.box(fn(page : view::View) -> Unit {
       let _ = page.fill().padding(view::Live::Is((24.0, 24.0, 24.0, 24.0))).gap(view::Live::Is(16.0))
       let _ = Title(page, text=fn() { "Customers" })
-      let _ = DataTable(page, label=fn() { "Customers" }, columns=fn() { data_table_test_columns() }, count=fn() { count.get() }, row_id=data_table_test_name, page_size=50, fills=true)
+      let _ = DataTable(page, label=fn() { "Customers" }, columns=fn() { data_table_test_columns() }, count=fn() { count.get() }, row_id=data_table_test_name, page_size=50, fills=true, on_select=fn(_s) { () })
     })
   }))
   desktop_audit::walk_on(t, 30)
@@ -1263,7 +1641,7 @@ test "data_table: its body as tall as its rows are in every suite's measures, on
     for card in [false, true] {
       let t = test_support_tester(signals::signal(desktop_tokens::SuitePreset::default().with_metrics(profile)), fn(win) {
         let put = fn(at : view::View) {
-          let _ = DataTable(at, label=fn() { "Customers" }, columns=fn() { data_table_test_columns() }, count=fn() { 4 }, row_id=data_table_test_name)
+          let _ = DataTable(at, label=fn() { "Customers" }, columns=fn() { data_table_test_columns() }, count=fn() { 4 }, row_id=data_table_test_name, on_select=fn(_s) { () })
         }
         let _ = Page(win, children=fn(p) { if card { let _ = Section(p, children=put) } else { put(p) } })
       })

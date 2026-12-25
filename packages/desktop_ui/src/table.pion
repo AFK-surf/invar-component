@@ -15,14 +15,16 @@
 ///| stop of Tab (the chosen one, or the one the keys were last on), ↑ ↓ Home End going between them, each ringed inside
 ///| its own box. Columns line up row to row by what each cell says of its
 ///| width: a width in points, or a share of what is left (`grow`, alike by default), never under `table_share_least`
-///| (grown with the size of words): where the table has not the room for all of its columns they keep it, and the table
-///| is panned across (`pan_across`), its caption alone staying as wide as what shows of it.
+///| (grown with the size of words), whatever its cells hold: a longer line is cut there, or wrapped. A table a little short
+///| of the room for all of its columns has each a little narrower (`table_give_least`); shorter still, they keep it and the
+///| table is panned across (`pan_across`), its caption alone staying as wide as what shows of it.
 ///|
 ///| `density` (`TableDensity`): `Compact` a data grid's or a variables panel's rows (`32pt`, a `28pt` head, Caption
 ///| words). `rules` (`TableRules`): `HeadInset` only the line under its head, in from its sides as far as its cells'
 ///| words (a track list's). `row_style` (`TableRowStyle`): `Inset` its body rows' wash and chosen fill a rounded bar in
 ///| from their sides (a settings page's member list), its columns where a flush table's stand.
 
+import "collections"
 import "desktop_tokens"
 import "headless"
 import "signals"
@@ -64,6 +66,49 @@ struct TableLook {
   rove : Option[headless::RovingFocus]
   ///| How the rows it is among are set, where it is among any.
   among : Option[RowSet]
+  ///| What its columns come to and how they give way (none: they never do).
+  columns : Option[TableColumns]
+}
+
+///| The columns of a table by the cells of its first row, each what it asks across (followed: nothing while it is not laid
+///| out), and the row that is.
+struct TableColumns {
+  cells : signals::Signal[Array[(view::NodeId, () -> Double)]]
+  row : signals::Ref[Option[view::NodeId]]
+  give : signals::Computed[Double]
+}
+
+///| The columns of the table being made in `v`, in the room it is panned in. All of them in sight where they are short of
+///| it by no more than `table_give_least`, each narrower alike; shorter still, each as wide as it asks, and panned to.
+fn table_columns(v : view::View, among : Option[RowSet]) -> TableColumns {
+  let cells : signals::Signal[Array[(view::NodeId, () -> Double)]] = signals::signal_by([], same=fn(_was, _now) { false })
+  let pan = pan_room_ctx.untracked(v)
+  let give = signals::computed(fn(_was : Option[Double]) -> Double {
+    let mut asks = 0.0
+    for c in cells.get() { asks = asks + (c.1)() }
+    let has = match (pan, among) {
+      (Some(pan), Some(set)) => (pan.width)() - 2.0 * (set.side - table_side_now(v))
+      (Some(pan), None) => (pan.width)()
+      _ => return 1.0
+    }
+    if asks > has && has >= asks * desktop_tokens::table_give_least { has / asks } else { 1.0 }
+  })
+  // (every cell's width goes by it)
+  give.set_broadcast(true)
+  let _ = v.owns(fn() { give.dispose() })
+  TableColumns::{ cells, row: signals::ref_new(None), give }
+}
+
+///| `c`, a cell just made that asks `asks` across, told to its table's columns where its row is the first made there.
+fn TableColumns::takes(self : TableColumns, c : view::View, asks : () -> Double) -> Unit {
+  guard c.parent() is Some(row) else { return }
+  if self.row.v is None { self.row.v = Some(row.id()) }
+  guard self.row.v == Some(row.id()) else { return }
+  let id = c.id()
+  let now = self.cells.untracked()
+  now.push((id, asks))
+  self.cells.set(now)
+  let _ = c.owns(fn() { self.cells.set(collections::arr_filter(self.cells.untracked(), fn(x) { x.0 != id })) })
 }
 
 ///| How far in from its sides a cell of the table round `v` holds what it does (tracked): as the suite lays it, no farther
@@ -91,7 +136,7 @@ fn table_drop_now(v : view::View, section : TableSection) -> Double {
 ///| The look of the table a part is made in.
 let table_look_ctx : ui_context::Context[TableLook] = ui_context::Context::new(fn() {
   let density = desktop_tokens::TableDensity::Standard
-  TableLook::{ density, rules: desktop_tokens::TableRules::Full, rule_in: 0.0, room: None, head: density.head_style(), gives: false, row_style: desktop_tokens::TableRowStyle::Flush, head_case: desktop_tokens::TableHeadCase::Normal, rove: None, among: None }
+  TableLook::{ density, rules: desktop_tokens::TableRules::Full, rule_in: 0.0, room: None, head: density.head_style(), gives: false, row_style: desktop_tokens::TableRowStyle::Flush, head_case: desktop_tokens::TableHeadCase::Normal, rove: None, among: None, columns: None }
 })
 
 ///| The capitals a small ASCII letter is written as, by its place from `a`.
@@ -184,7 +229,7 @@ fn table_look_of(parent : view::View, density : desktop_tokens::TableDensity, ru
     Column => Some(desktop_tokens::table_cell_side)
     _ => None
   }
-  TableLook::{ density, rules, rule_in: 0.0, room, head: density.head_style(), gives: false, row_style: desktop_tokens::TableRowStyle::Flush, head_case, rove: None, among: row_set_of(parent) }
+  TableLook::{ density, rules, rule_in: 0.0, room, head: density.head_style(), gives: false, row_style: desktop_tokens::TableRowStyle::Flush, head_case, rove: None, among: row_set_of(parent), columns: None }
 }
 
 ///| `Table`; `gives`: its body gives way as it has less room than its rows ask (`DataTable`'s, scrolled in it); `rule_in`: how
@@ -214,7 +259,7 @@ fn table_made(
     }
     table_ctx.provide_is(v, Some(t))
     let rove = Some(headless::RovingFocus::new(axis=headless::GroupAxis::Vertical, roving=true, wraps=false))
-    table_look_ctx.provide_is(v, TableLook::{ ..stands, rule_in, gives, row_style, rove })
+    table_look_ctx.provide_is(v, TableLook::{ ..stands, rule_in, gives, row_style, rove, columns: Some(table_columns(v, stands.among)) })
     // (a row straight in it is its body's, whatever row of another it stands in)
     table_section_ctx.provide_is(v, TableSection::TableSectionBody)
     children(v)
@@ -376,13 +421,15 @@ fn table_rule_over(v : view::View) -> Unit {
 
 ///| `c` laid out as a cell: `width` points wide where it says one, else `grow` shares of what is left (alike, `1`, by
 ///| default), never narrower than `least`; what it holds `table_cell_side` in from its sides and as far from its row's
-///| lines as its table's rows keep (`TableLook`), standing as `align` says.
+///| lines as its table's rows keep (`TableLook`), standing as `align` says. That width is all it asks of its table, whatever
+///| it holds: a line longer than the column is cut or wrapped in it. `gone` (followed): the column is not laid out.
 fn table_cell_frame(
   c : view::View,
   align : TableAlign,
   width : Option[Double],
   grow : Double,
   least~ : Double = desktop_tokens::table_share_least,
+  gone? : () -> Bool,
 ) -> Unit {
   let section = table_section_ctx.untracked(c)
   let _ = c
@@ -400,15 +447,18 @@ fn table_cell_frame(
     let (x, y) = (table_side_now(c), table_drop_now(c, section))
     (x, y, x, y)
   }))
-  match width {
-    Some(w) => { let _ = c.width(view::Live::By(fn() { Some(desktop_tokens::column_grown(c, w)) })).min_width(view::Live::Is(Some(0.0))).shrink(view::Live::Is(0.0)) }
-    None => {
-      let _ = c
-      .grow(view::Live::Is(grow))
-      .shrink(view::Live::Is(1.0))
-      .basis(view::Live::Is(Some(0.0)))
-      .min_width(view::Live::By(fn() { Some(desktop_tokens::column_grown(c, least)) }))
-    }
+  let columns = table_look_ctx.untracked(c).columns
+  let asks = fn() { desktop_tokens::column_grown(c, width.unwrap_or(least)) }
+  let wide = fn() { Some(match columns { Some(t) => asks() * t.give.get(); None => asks() }) }
+  let _ = c.width(view::Live::By(wide))
+  let _ = match width {
+    Some(_) => c.min_width(view::Live::Is(Some(0.0))).shrink(view::Live::Is(0.0))
+    None => c.grow(view::Live::Is(grow)).shrink(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0))).min_width(view::Live::By(wide))
+  }
+  match gone { Some(f) => { let _ = c.laid_nowhere(view::Live::By(f)) }; None => () }
+  match columns {
+    Some(t) => t.takes(c, fn() { if gone is Some(f) && f() { 0.0 } else { asks() } })
+    None => ()
   }
 }
 
@@ -438,7 +488,7 @@ pub fn TableHead(
   table_head_by(parent, text, align, width, grow, children)
 }
 
-///| `TableHead` of words that change (`text`, followed).
+///| `TableHead` of words that change (`text`, followed); `gone`: its column is not laid out (followed).
 #render_thread
 fn table_head_by(
   parent : view::View,
@@ -447,10 +497,11 @@ fn table_head_by(
   width : Option[Double],
   grow : Double,
   children : Option[(view::View) -> Unit],
+  gone? : () -> Bool,
 ) -> view::View {
   let section = table_section_ctx.untracked(parent)
   let look = fn(c : view::View) -> Unit {
-    table_cell_frame(c, align, width, grow)
+    table_cell_frame(c, align, width, grow, gone?=gone)
     let _ = stands_while_said(table_cell_words(c, section, text), text)
     match children {
       Some(f) => f(c)
