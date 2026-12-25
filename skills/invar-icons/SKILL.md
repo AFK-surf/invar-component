@@ -222,8 +222,9 @@ middles misleads the rule. An object made of lines alone takes the family `squar
 
 6. **Give it a word** in `packages/desktop_tokens/src/icon_gesture.pion` if it moves ([MOTION.md](MOTION.md)). Without one it rests.
 
-The generator says when a drawing has no row or a row no drawing, `check_icon_ir.py` when the search words are too few or a word
-for motion does not fit the parts, and the test "glyph_mirrors" of `desktop_ui` when the third step is missing. A forgotten word
+The generator says when a drawing has no row or a row no drawing, `check_icon_ir.py` when the search words are too few, a word
+for motion does not fit the parts or many new icons stand in a category apart from their families (rows added at the end of the
+list all fall into its last one), and the test "glyph_mirrors" of `desktop_ui` when the third step is missing. A forgotten word
 stops nothing, for half of the set has none: with `--commits origin/main` the check names the new icons that rest.
 
 **A name is for good.** Apps ask for icons by name, so a row is never renamed or taken out, and the gate compares the list
