@@ -17,6 +17,9 @@ It houses two strictly isolated UI paradigms and a shared interactive playground
   `packages/playground_window` is its native entry and nothing else: `main`, the system's window and the offscreen
   renderer. No component, page or other code of what is shown goes there, so the Playground's tests need not link them.
 
+Going on with how it looks and moves, from the first picture to the commit, with what is open and what stays as it is on
+purpose: [`docs/polish.md`](docs/polish.md).
+
 ## Paradigm isolation (zero waivers)
 
 - Desktop and Mobile never import or depend on each other (`scripts/check_cross_paradigm.py`, `[DEP_CROSS_PARADIGM]`).
