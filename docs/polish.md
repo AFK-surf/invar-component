@@ -152,7 +152,6 @@ Each was seen; none is only suspected. The first list is worth the most: one men
 ### Desktop
 
 - `BarChart` draws a value below zero out of its plot, over the names under it. It wants an axis at zero.
-- `AmountDisplay` in a box made narrower is not fitted again, and runs out of it at both sides.
 - `OptionFormCard` knows its choices by their place: two that change at once trade their words.
 - `ModelRouter`'s names step sideways as the widest kind comes or goes, and a new row is there in one frame; grouped inspector
   sections step as one does.
