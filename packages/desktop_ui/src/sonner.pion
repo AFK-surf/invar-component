@@ -52,7 +52,7 @@ pub fn SonnerHost::new(key~ : String = "sonner") -> SonnerHost {
 
 ///| Say a toast: `title` of `kind`, `description` under it, its `action`, staying `ms` (unsaid: `toast_ms`, a loading
 ///| one till it is said otherwise). Its id, to say it anew or dismiss it by; `id` said: the toast of that id says this
-///| now, where it stands in the stack.
+///| now, where it stands in the stack, and stays its time from now.
 pub fn SonnerHost::show(
   self : SonnerHost,
   title : () -> String,
@@ -62,17 +62,14 @@ pub fn SonnerHost::show(
   ms? : Double,
   id~ : String = "",
 ) -> String {
-  let key = if id != "" {
-    id
-  } else {
-    self.next.v = self.next.v + 1
-    "toast-\{self.next.v}"
-  }
+  self.next.v = self.next.v + 1
+  let turn = self.next.v
+  let key = if id != "" { id } else { "toast-\{turn}" }
   let stays = match ms {
     Some(m) => m
     None => if kind == ToastKind::Loading { desktop_tokens::toast_ms_forever } else { desktop_tokens::toast_ms }
   }
-  let spec = ToastSpec::{ id: key, kind, title, description, action, ms: stays }
+  let spec = ToastSpec::{ id: key, kind, title, description, action, ms: stays, turn }
   let out : Array[ToastSpec] = []
   let mut found = false
   for t in self.toasts.untracked() {
@@ -218,12 +215,33 @@ pub fn Sonner(
       None
     }
     let gone = fn(id : String) { host.dismiss(id) }
+    // A toaster counts a toast's time from when it was given first, and one that says it stays otherwise ends that much
+    // later. So one said again says it stays as much longer as its time has been counted already.
+    // (`counted`: a clock that stands while the pointer holds them all, as the toaster's does)
+    let stood = signals::ref_new((0.0, -1.0))
+    let counted = fn() -> Double {
+      let (before, since) = stood.v
+      let now = layer.cause_at()
+      now - before - (if since >= 0.0 { now - since } else { 0.0 })
+    }
+    layer.reacts(fn() { pointed.get() > 0 }, fn(on : Bool) -> Unit {
+      let (before, since) = stood.v
+      let now = layer.cause_at()
+      stood.v = if on { (before, now) } else { (before + (if since >= 0.0 { now - since } else { 0.0 }), -1.0) }
+    }, at_start=false)
+    let given : Map[String, (Int, Double, Double)] = Map::new() // (its saying, when it was given first, how much of it had been counted by then)
+    let stays = fn(t : ToastSpec) -> Double {
+      let (turn, first, had) = given.get(t.id).unwrap_or((t.turn, counted(), 0.0))
+      let had = if turn == t.turn { had } else { counted() - first }
+      given.set(t.id, (t.turn, first, had))
+      t.ms + had
+    }
     let _ = headless::toaster(
       layer,
       fn() { host.toasts.get() },
       fn(t : ToastSpec) -> String { t.id },
       fn(t : ToastSpec) -> (String, String) { ((t.title)(), (t.description)()) },
-      fn(t : ToastSpec) -> Double { t.ms },
+      stays,
       fn(region : view::View) -> Unit { let _ = region.over(view::Live::Is(true)).points(view::Live::Is(false)) },
       fn(b : view::View, item : headless::ToastItem[ToastSpec]) -> Unit {
         let id = signals::untracked(fn() { item.toast().id })
@@ -284,6 +302,7 @@ pub fn Sonner(
             over.v = false
             pointed.set(pointed.untracked() - 1)
           }
+          given.remove(id)
           let kept : Array[(String, motion::NodeWay)] = []
           for e in places.v {
             if e.0 != id {
