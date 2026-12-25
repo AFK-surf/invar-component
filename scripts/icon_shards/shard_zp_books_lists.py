@@ -1,6 +1,6 @@
 """Archives, disks, boards, books and notes, and lists, filters and searches."""
 from icon_bodies import (
-    CLIPBOARD, CLOUD_BODY, CORNER, arrow, bang, carved, cloud_line, cross, little_heart, loupe, minus, padlock, play_mark, plus, small_cog, tick)
+    CLIPBOARD, CLOUD_BODY, CORNER, arrow, bang, carved, cloud_line, cross, little_heart, little_spanner, loupe, minus, padlock, play_mark, plus, small_cog, tick)
 from icon_cut import SLASH, apart, bar, box, cut, disc, ease, fold, grow, join, mirror, pen, plates, poly, rails, round_, shell, shift, solid, turn
 from icon_geom import arrowhead, circle_arc, fillet_chain
 from icon_parts import bead, bend, curve, engraved, numeral, star, steady, yielding
@@ -66,11 +66,11 @@ COVER, LEAVES = [box(2.25, y, 13.75, 15, [2.25, .75, .75, 2.25]) for y in (1, 10
 LESS, UNDER = [box(1.5, y, 13, 14.5, [2.25, .75, .75, 2.25]) for y in (1, 10)]
 
 
-def volume(add, name, mark):
+def volume(add, name, mark, turn=(8, 6.25)):
     """The book of `dictionary` with a mark on its cover. `mark` is made for its height: a quarter over the middle of the white, where a level line
     is sharp at 12 px, and half a unit more in the solid, where the white is another one. The slit leaves the back as thick as it is before a
     corner mark: any thinner, and it is cut through under a thin pen."""
-    add(name, 'upright', *shell(0, COVER), *shell(0, LEAVES), *carved(mark(6.25)), pivots=[(8, 8), (8, 6.25)],
+    add(name, 'upright', *shell(0, COVER), *shell(0, LEAVES), *carved(mark(6.25)), pivots=[(8, 8), turn],
         solid=(*plates(0, *engraved(COVER, pen((4, 11.5), (15, 11.5)))), *carved(mark(5.75))))
 
 
@@ -83,6 +83,7 @@ def books(add):
     for name, mark in (('plus', plus), ('check', tick), ('x', cross)):
         volume(add, 'book-'+name, lambda y: mark(8, y))
     volume(add, 'book-heart', lambda y: plates(1, little_heart(8, y-.875, 1.5, 6.75)))
+    volume(add, 'book-wrench', lambda y: little_spanner(8, y)[0], little_spanner(8, 6.25)[1])
     # On the cover the glass was a letter and the headphones a horseshoe at 12 px. The glass has the air of that of `image-search`, for it swings.
     hub, hold = 10.75, (14.25, 14.25)
     behind_a_mark(add, 'book-search', loupe(hub, hub, hold=hold), join(disc(hub, hub, 3.5), box(hub, hub, 20, 20)), hold)

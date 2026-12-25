@@ -12,7 +12,7 @@ Shared skeleton of this shard:
 from math import degrees, dist, pi, sqrt
 import icon_cut as C, icon_geom as G
 
-from icon_bodies import ASKS, BRANCH, FAR, NEAR, TRUNK, commit
+from icon_bodies import ASKS, BRANCH, FAR, NEAR, TRUNK, commit, spanner
 from icon_parts import behind, moored, wall
 from icon_quality import HOLDS
 
@@ -130,17 +130,8 @@ def draw(add):
     legs = [('L', 0, 0, p) for q in (6, 10) for p in ([(q, 1.75), (q, 3)], [(q, 14.25), (q, 13)], [(1.75, q), (3, q)], [(14.25, q), (13, q)])]
     frame = lambda a: ('B', 0, 10, [(a, a), (16-a, a), (16-a, 16-a), (a, 16-a)])
     add('cpu', 'square', frame(3), die, *legs, solid=(frame(2.5), die, *legs))
-    # An open-end spanner: a round head, a jaw at 45 degrees and a handle not half as wide, one closed line.
-    def wrench(head=5, grip=2.25, neck=2, tip=1, open=40):
-        """The sides of the jaw point at the middle of the head, so its tips are square ends. Between parallel sides they are
-        hooks, and the white in them a needle."""
-        fork = -((head + neck) ** 2 - (grip + neck) ** 2) ** 0.5
-        wheels = [(0, 0, head), (fork, grip + neck, -neck), ((grip - 9) * sqrt(2), 0, grip), (fork, -grip - neck, -neck),
-                  (0, 0, head), (*G.polar(0, 0, head - tip, -open), tip), (1.5, 0, -1), (*G.polar(0, 0, head - tip, open), tip)]
-        u = 1 / sqrt(2)
-        return C.round_(*[(10 + (x + y) * u, 6 + (y - x) * u, r) for x, y, r in wheels])
     # It turns about its head, which holds the nut.
-    add('wrench', 'square', wall(0, wrench()), pivots=[(11.75, 4.25)], solid=C.plates(0, wrench()))
+    add('wrench', 'square', wall(0, spanner(10, 6)), pivots=[(11.75, 4.25)], solid=C.plates(0, spanner(10, 6)))
     # A piece with a knob on one side and the hole for the next one's knob on the other. Two knobs with a corner between them were a
     # thumb and a finger. A knob is wider than the neck it stands on: half a disc is a wart on a box.
     blank = C.ease(C.cut(C.box(1, 2, 11, 14, 2), C.disc(2.5, 8, 2)), 1)

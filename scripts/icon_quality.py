@@ -284,6 +284,7 @@ MANY = {
     "neural-network": "nodes", "voice-id": "corners and bars", "select-all": "dashes", "select-half": "dashes",
     "gradient": "dots", "film-grain": "grains", "hue": "dashes", "harmonica": "holes", "synthesizer": "keys and knobs", "molecule": "atoms and bonds", "space-rover": "wheels", "puzzle-cube": "fields",
     "circle-dotted": "dots", "check-circle-dashed": "dashes", "x-circle-dashed": "dashes", "vector-anchor-mirrored": "handles", "goat": "horns, ears and beard", "usb": "branches",
+    "halftone": "dots", "math-operations": "signs", "voice-translate": "bars", "voice-switch": "bars",
     **{f"border-{side}": "dots" for side in ("inner", "top", "bottom", "left", "right", "none")},
 }
 
