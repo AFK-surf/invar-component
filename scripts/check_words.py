@@ -67,7 +67,7 @@ ARRAYS_FOLLOW_NOT_DATA = {
         "InputGroup.start", "InputGroup.end",
         # (what moves with it)
         "slid_along.also", "reshape_go.inside", "reshape_go.lines",
-        "FilterMenu.open",
+        "FilterMenu.open", "ClipTimeline.lanes",
     },
     "mobile": {
         # (its design: where a sheet rests, the ready-made days it offers)
