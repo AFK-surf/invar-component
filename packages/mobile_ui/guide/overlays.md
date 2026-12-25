@@ -62,7 +62,7 @@ pub fn MoveSheet(v : view::View, move_to~ : mobile_ui::SheetHost, toast~ : mobil
             let was = place.untracked()
             place.set(to)
             move_to.close()
-            toast.show(.Success, fn() { "Moved to \{to}" }, ms=5000.0, action=(fn() { "Undo" }, fn() { place.set(was) }))
+            toast.show(.Success, fn() { "Moved to \{to}" }, action=(fn() { "Undo" }, fn() { place.set(was) }))
           })
         }
       })

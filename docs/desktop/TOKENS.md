@@ -593,7 +593,7 @@ inside the box.
 | Table | head 32 in Footnote 500 tertiary, rows 36 in Body and a hairline under each past that, cells 12 in; `DataTable` body 10 rows tall, 4 rows overscan |
 | List row (`Item`) | at least 36 tall, 8 in, glyph 16, hover actions 14; people rows 48 |
 | Card, well | corner 12, padding 16, 12 between head, body and foot; well rows 12 in, 8 over and under, at least 40 |
-| Toast | 360 wide, padding 12, corner 8, stays 4000 ms; stack 24 off the corner, 3 showing, 12 peeking, each 0.05 smaller |
+| Toast | 360 wide, padding 12, corner 8, stays 4000 ms, 8000 with an action; stack 24 off the corner, 3 showing, 12 peeking, each 0.05 smaller |
 | Form | label column 160 wide (`Horizontal`), 16 between fields, 32 between groups, 24 above the foot; label Footnote 500, 6 over the control; message 4 under it |
 | Message | bubble corner 12, padding 16 × 8, at most 78% of the row and 560 wide, words Callout; 20 between messages, 4 within a group |
 | Composer | corner 16, padding 8, 1 to 8 lines, buttons 28 |

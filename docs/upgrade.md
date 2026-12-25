@@ -693,3 +693,4 @@ A change to a public name adds its row here, in the pull request that makes it.
 | Desktop: the title of a `Dialog`, an `AlertDialog`, a `ShareDialog` was cut at the end of its line | it goes on under it, on as many lines as it takes |
 | Desktop: a `Form`'s foot said "1 field needs attention" of one field alone, and ⌘↩ whatever it held | the count from two fields on (one says so itself, under it); the keys only while a field in it keeps Return for a new line (`Textarea`) |
 | Desktop: a chart of nothing but noughts was drawn from −1 to 1 | from 0 to 1 |
+| A notice with an action in it ("Undo") stayed no longer than one without: 4 s on a desktop (`SonnerHost::show`), 2.4 s on a phone (`ToastHost::show`) | 8 s (`desktop_tokens::toast_act_ms`) and 5 s (`mobile_tokens::toast_act_ms`); one without as before; `ms=` says another time |
