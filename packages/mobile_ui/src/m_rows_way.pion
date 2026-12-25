@@ -15,8 +15,10 @@
 ///|   are: only the room it leaves over closes. A taller one opens its place like any.
 ///| - Rows that change again on their way go on from where they are drawn and from as much of each as is seen, one put
 ///|   back before it was gone with them; changes told before one frame go as the one they come to.
-///| - Rows put in another order, changed where nobody sees them (a list folded away) or with motion reduced are at once
-///|   where they are laid out.
+///| - Rows put in another order are at once where they are laid out, and what runs down them with them. The foot of what
+///|   holds them and what stands round that go on from where they are drawn: what of the rows is past that foot yet is
+///|   uncovered by it where it lies.
+///| - Rows changed where nobody sees them (a list folded away) or with motion reduced are there at once, and so is their foot.
 
 import "mobile_tokens"
 import "motion"
@@ -39,13 +41,15 @@ struct RowsWayPlace {
 
 ///| A row of such a column, and its place as that opens or closes: none at rest, all of it its own. `ways`: how far down
 ///| from the row's head, as that is drawn, each thing under it that covers it is, the nearest what counts. `stood`: where
-///| it is drawn as the rows change, where its own place does not say so.
+///| it is drawn as the rows change, where its own place does not say so. `lines`: the ways on which what runs down the rows
+///| fades in, at their ends as the row is there at once.
 struct RowsWayRoom {
   key : String
   row : view::View
   place : signals::Signal[Option[RowsWayPlace]]
   ways : Array[motion::NodeWay]
   stood : signals::Ref[Option[RowsWayStood]]
+  lines : Array[motion::NodeWay]
 }
 
 ///| How far down the column a row is drawn as the rows change, and how fast it goes. Of one come in the stead of another,
@@ -217,9 +221,11 @@ fn rows_way_each[T : Eq](
   // (the rows down the column, those on their way out among them, and those made since: the next to come)
   let rows : signals::Ref[Array[RowsWayRoom]] = signals::ref_new([])
   let made : signals::Ref[Array[RowsWayRoom]] = signals::ref_new([])
-  let goes = signals::ref_new(false)
+  // (as they change: whether anybody sees them, and whether they come to another order)
+  let shown = signals::ref_new(false)
+  let crosses = signals::ref_new(false)
   // (before the rows change: their own cause, till it is told whole, so one taken out leaves on its way, and what makes
-  // way does, where only a transition moves things too)
+  // way does, where only a transition moves things too. None for another order: a transition has nothing there at once)
   col.reacts(keys, at_start=false, fn(now : Array[String]) -> Unit {
     if rows.v.length() == 0 {
       rows.v = made.v
@@ -236,13 +242,10 @@ fn rows_way_each[T : Eq](
         }
       }
     }
-    let crosses = base_crosses(told, now) || base_crosses(stood, now)
-    goes.v = m_reshape_goes(col) && signals::untracked(seen) && !crosses
-    if goes.v {
+    crosses.v = base_crosses(told, now) || base_crosses(stood, now)
+    shown.v = signals::untracked(seen)
+    if shown.v && !crosses.v && m_reshape_goes(col) {
       view::transition(fn() { () }, within=col)
-    } else {
-      // (at once, and what was making way for them with them)
-      m_reshape_ends(col)
     }
   })
   // (one taken out is there, long gone from sight, till those under it are home: what runs down the rows is never seen
@@ -254,6 +257,7 @@ fn rows_way_each[T : Eq](
       place: signals::signal_by(None, same=fn(a, b) { a is None && b is None }),
       ways: [],
       stood: signals::ref_new(None),
+      lines: [],
     }
     made.v.push(room)
     let _ = row.owns(fn() {
@@ -266,24 +270,78 @@ fn rows_way_each[T : Eq](
     })
     make(row, x, room)
   })
-  // (once they have: laid out for it)
-  col.reacts(base_once_made(col, keys), at_start=false, fn(now : Array[String]) -> Unit {
-    rows.v = rows_way_down(rows.v, made.v, now, col, goes.v)
-    made.v = []
-    if goes.v {
-      rows_way_go(col, rows.v, spec)
-    } else {
-      m_reshape_rests(col)
+  // (its foot there at once: so are those there by now, whatever `keys` has next)
+  reshape_landed_told(col, fn() {
+    rows.v = rows_way_stay(rows.v)
+    for r in rows.v {
+      m_reshape_rests(r.row)
     }
   })
+  // (as `keys` has them by now: each off to its place where the change `goes`, there at once where it does not or puts them
+  // in another order)
+  let settles = fn(goes : Bool) {
+    let at_once = crosses.v || !goes
+    let (were, new) = if at_once { ([], rows_way_stay(rows.v)) } else { (rows.v, []) }
+    new.extend(made.v)
+    made.v = []
+    rows.v = rows_way_down(were, new, signals::untracked(keys), col)
+    if goes {
+      rows_way_go(col, rows.v, spec, at_once~)
+    }
+    if at_once {
+      // (what runs down them too, once all that fades in for this has set out)
+      signals::after_flush(fn() {
+        for r in rows.v {
+          for w in r.lines {
+            base_there(w)
+          }
+        }
+      })
+    }
+  }
+  // (once they have: laid out for it)
+  col.reacts(base_once_made(col, keys), at_start=false, fn(_now : Array[String]) -> Unit {
+    if shown.v {
+      let goes = m_reshape_goes(col)
+      if !goes {
+        m_reshape_lands(col)
+      }
+      settles(goes)
+    } else {
+      // (what is round what folds them goes on; seen again before a frame is drawn, they go from where they stood)
+      settles(false)
+      let there = fn(v : view::View) {
+        let _ = m_reshape_unsent(v)
+        m_reshape_rests(v)
+      }
+      for r in rows.v {
+        there(r.row)
+      }
+      there(col)
+    }
+  })
+}
+
+///| Those of a column's `rows` that stay, as at rest; those taken out are seen no more.
+fn rows_way_stay(rows : Array[RowsWayRoom]) -> Array[RowsWayRoom] {
+  let stay : Array[RowsWayRoom] = []
+  for r in rows {
+    r.stood.v = None
+    if r.row.alive() && !r.row.leaving_now() {
+      r.place.set(None)
+      stay.push(r)
+    } else {
+      r.unseen()
+    }
+  }
+  stay
 }
 
 ///| The rows of `col` one under another at a change of them to `keys`: those that `were` there, one on its way out where it
 ///| stands among them, and those `made` for it where `keys` has them, under any that go from there. One put back between
 ///| the same two while some of the one of its key is still open takes that one's place, and one that comes between the same
-///| two as another that was all there goes, as tall or taller, that one's. Where the change does not `go`, those of `keys`
-///| alone, as at rest, those taken out seen no more.
-fn rows_way_down(were : Array[RowsWayRoom], made : Array[RowsWayRoom], keys : Array[String], col : view::View, go : Bool) -> Array[RowsWayRoom] {
+///| two as another that was all there goes, as tall or taller, that one's.
+fn rows_way_down(were : Array[RowsWayRoom], made : Array[RowsWayRoom], keys : Array[String], col : view::View) -> Array[RowsWayRoom] {
   let place = rows_way_places(keys)
   let new : Map[String, RowsWayRoom] = Map::new()
   for r in made {
@@ -296,7 +354,7 @@ fn rows_way_down(were : Array[RowsWayRoom], made : Array[RowsWayRoom], keys : Ar
   for one in were {
     // (made since the last frame drawn, it comes with this change, and the one it stood in for is there yet)
     let mut r = one
-    if go && !one.row.was_placed() {
+    if !one.row.was_placed() {
       if one.row.alive() {
         new.set(one.key, one)
       }
@@ -315,19 +373,13 @@ fn rows_way_down(were : Array[RowsWayRoom], made : Array[RowsWayRoom], keys : Ar
       r.place.set(None)
     }
     if r.row.leaving_now() {
-      if go && r.row.was_placed() {
-        there.push(r)
-        open.set(r.key, r.opened(now) > 0.0)
-      } else {
+      if !r.row.was_placed() {
         r.unseen()
+        continue
       }
-    } else if go {
-      there.push(r)
-    } else {
-      r.place.set(None)
-      m_reshape_rests(r.row)
-      new.set(r.key, r)
+      open.set(r.key, r.opened(now) > 0.0)
     }
+    there.push(r)
   }
   // (the place in `keys` of the next one there still, from each of them on)
   let next : Array[Int] = Array::make(there.length() + 1, keys.length())
@@ -427,17 +479,25 @@ fn rows_way_turn(turn : motion::NodeWay, v : view::View, s : RowsWayStep, more :
 }
 
 ///| The `rows` of a column, one under another, off to where a change of them lays them out in `col`, and what stands round
-///| them.
-fn rows_way_go(col : view::View, rows : Array[RowsWayRoom], spec : motion::Spec) -> Unit {
+///| them. `at_once`: the rows are there at once, uncovered by the column's foot as that goes.
+fn rows_way_go(col : view::View, rows : Array[RowsWayRoom], spec : motion::Spec, at_once~ : Bool) -> Unit {
   let now = col.cause_at()
   let boxes : Array[view::View] = []
   for r in rows {
     boxes.push(r.row)
   }
   reshape_go(col, boxes, spec)
+  if at_once {
+    for r in rows {
+      m_reshape_rests(r.row)
+    }
+  }
   // (each down the column as laid out: one that goes where it stands, out of the flow, staying under the nearest over it
   // that is there still)
   let (stood, laid) = (col.placed_window_now(), col.laid_window_now())
+  // (the column's foot)
+  let (taller, speed) = m_reshape_now(col, m_reshape_taller)
+  let ends = RowsWayEdge::{ at: laid.3 + taller, speed, to: laid.3 }
   let steps : Array[RowsWayStep] = []
   let mut foot = 0.0
   let mut n = 0
@@ -448,14 +508,16 @@ fn rows_way_go(col : view::View, rows : Array[RowsWayRoom], spec : motion::Spec)
     let goes = r.row.leaving_now()
     let at = if goes { r.row.placed_window_now() } else { r.row.laid_window_now() }
     let head = at.1 - (if goes { stood.1 } else { laid.1 })
-    let on = goes || !r.was_there() || r.place.untracked() is Some(_)
-    let opened = r.opened(now)
     let (drawn, speed) = if goes || r.stood.v is Some(_) {
       r.stands(stood.1)
     } else {
       let (off, speed) = m_reshape_now(r.row, m_reshape_down)
       (head + off, speed)
     }
+    // (there at once, it is open as far as that foot is down it; a foot that goes up may go past where it turns, over rows
+    // that are clear of it yet)
+    let opened = if !at_once { r.opened(now) } else if ends.at < head + at.3 - 0.01 { rows_way_part((ends.at - head) / at.3) } else { 1.0 }
+    let on = if at_once { opened < 1.0 || ends.speed < 0.0 } else { goes || !r.was_there() || r.place.untracked() is Some(_) }
     // (in one piece as long as that is open from its head down and covered from its foot up. One that goes and is covered
     // whole takes no room: it stays under the foot of whatever is over it, its line there for what covers it to go past
     // that)
@@ -480,8 +542,7 @@ fn rows_way_go(col : view::View, rows : Array[RowsWayRoom], spec : motion::Spec)
   }
   // (then from the foot up, a piece at a time, by what covers it: the heads of those under it, the column's foot under
   // all)
-  let (taller, speed) = m_reshape_now(col, m_reshape_taller)
-  let mut under = [RowsWayEdge::{ at: laid.3 + taller, speed, to: laid.3 }]
+  let mut under = [ends]
   let mut was_under = false
   let mut is_under = false
   let mut i = rows.length() - 1
@@ -490,8 +551,8 @@ fn rows_way_go(col : view::View, rows : Array[RowsWayRoom], spec : motion::Spec)
     while steps[top].with {
       top = top - 1
     }
-    // (covered whole it sets out from where what covers it is, up no slower than what it stands under: what runs down the
-    // rows is never open between the two)
+    // (covered whole it sets out from where what covers it is, up no slower than what it stands under, or, that further
+    // down, from the foot of the one over it: what runs down the rows is never open between the two)
     let s = steps[top]
     let mut head = RowsWayEdge::{ at: s.at, speed: s.speed, to: s.to }
     if s.opened == 0.0 {
@@ -501,6 +562,9 @@ fn rows_way_go(col : view::View, rows : Array[RowsWayRoom], spec : motion::Spec)
       }
       let speed = if over >= 0 && steps[over].opened > 0.0 { steps[over].speed.min(under[0].speed) } else { under[0].speed }
       head = RowsWayEdge::{ at: under[0].at, speed, to: s.to }
+      if top > 0 && steps[top - 1].at + steps[top - 1].h < head.at - 0.01 {
+        head = RowsWayEdge::{ at: steps[top - 1].at + steps[top - 1].h, speed: steps[top - 1].speed, to: s.to }
+      }
     }
     let mut more = 0.0
     for j = i; j >= top; j = j - 1 {
@@ -534,9 +598,10 @@ fn rows_way_go(col : view::View, rows : Array[RowsWayRoom], spec : motion::Spec)
         mobile_tokens::put_way_at(r.ways[k], v, e.at, e.to, spec, now, reach=1.0, tint=0.0, velocity=e.speed, gives=false)
       }
       let was = r.place.untracked()
+      // (come where its place is open already, it fades in)
       let turn = match was {
         Some(p) => p.turn
-        None => motion::NodeWay::new(if s.goes || more == 0.0 { 1.0 } else { 0.0 })
+        None => motion::NodeWay::new(if at_once || s.goes { 1.0 } else { 0.0 })
       }
       rows_way_turn(turn, v, s, more, covers[0], spec, now)
       r.place.set(Some(RowsWayPlace::{ h: s.h, turn, ways: covers.length(), goes: s.goes, n: s.n, last }))

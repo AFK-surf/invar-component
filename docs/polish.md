@@ -183,10 +183,10 @@ Each was seen; none is only suspected. The first list is worth the most: one men
   frame, behind a card still on its way: its `CardMorph` moves the card alone.
 - Letters at 1.6 and 2: the seven figures in the middle of a `ShareChart` are cut, and at 320 pt its names have no room. At
   320 pt the hex figure of a `ColorPicker` runs out of its field.
-- Two lists in one card, both still on their way from a change, and one of them now put in another order: the card's foot is at
-  its end in one frame, and what the other list moves goes on up to 45 pt outside it. `m_reshape_ends` ends the whole way of
-  each it sent, the other list's part with it. What is to go is what the first list itself still had to grow, as far as each
-  took part in that. The same root shows where a page is put away and brought back before a frame is drawn, two lists changed.
+- A list changed on a page put away, that brought back before a frame is drawn and a list under it changed: the first is at its
+  end in one frame, and what stands under it goes there apart from it, over it or with a gap between.
+- An item put into a `BranchList` over one that came last less than 100 ms before: the line over it is still fading in, paler
+  than it is further down.
 - Words changed again within 300 ms, with those just told already seen, are there at once, however long (`m_words_turn.pion`). The
   Desktop's turn again unless they take the room of those coming.
 - An `AmountPair` whose figure stands on two lines moves 10 pt in one frame as the two trade; an open menu of units fades where
