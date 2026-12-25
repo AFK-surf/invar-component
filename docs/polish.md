@@ -110,6 +110,7 @@ taken back: an amount or a ring's figure centred on its digits alone.
 | all gates, on Linux | `bash scripts/gates.sh` | 2 min |
 | the site's own tests, which the gates run on macOS alone | `$PIONC test packages/playground --only-pkg` | 1½ min |
 | every frame drawn whole | `INVAR_LOOKS_EVERY=1 bash scripts/gates.sh` | 4 min |
+| what a frame costs, in a release build | `$PIONC run --release packages/desktop_bench` (`mobile_bench`), here and in a worktree of `main`; the two side by side: `python3 packages/desktop_bench/report.py now.json --compare before.json` | 2 min each |
 
 Four cores; the first build adds to it. Both CI jobs stop at 3 minutes and that is not raised: a test that builds a scene of
 its own for a case another scene could hold is time taken from everyone. What Pion does not say by itself:
@@ -144,8 +145,6 @@ Each was seen; none is only suspected. The first list is worth the most: one men
   lines whose language turns (each line reads `lang`; `code_block_lines` could carry it), a `CommentThread` of twelve.
 - **A row said in points where words grow.** A `BillingSchedule`'s lanes at letters of 2, "Thought for 3s" in an answer at 1.5.
   The way is `row_grown`.
-- **A change beside a thousand plain rows** costs about twice what it did (a debug build; beside twenty nothing to see), as the
-  reshape asks all that stands round it. Measure a release build with `packages/desktop_bench` before touching it.
 
 ### Desktop
 
@@ -200,7 +199,6 @@ Each was seen; none is only suspected. The first list is worth the most: one men
   glass, no eye on a 120 Hz screen.
 - People. Every blind reading so far was by agents.
 - Motion in the looks past the default ones, and in high contrast.
-- What it costs in a release build, beside large pages.
 
 ## Left as it is, on purpose
 
