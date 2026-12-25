@@ -7,7 +7,7 @@ holds every file to that. [RECIPES.md](RECIPES.md) shows how they combine into s
 
 ## Tokens (`mobile_tokens`)
 
-**Type** (`TextStyle`: Inter, the library's own face (`ui_face_ready`, given by `provide_theme`; CJK in the system's), HIG text styles, scaled by Dynamic Type; weights 400 / 500 / 600 / 700; nothing under 12):
+**Type** (`TextStyle`: Inter, the library's own face (`ui_face_ready`, given by `provide_theme` with the large figures'; CJK in the system's), HIG text styles, scaled by Dynamic Type; weights 400 / 500 / 600 / 700; nothing under 12):
 `LargeTitle 30/36 600` · `Title1 24/30 600` large page title (`TitleMode::Large`) · `Title2 21/27 600` ·
 `Title3 19/24 600` empty state, dialog and alert title (the titles a step quieter than Apple's) · `Headline 17/22 600` bar / sheet title, L button ·
 `Body 17/22 400` input, menu item, list row (`row_title_style`), message · `Callout 16/21 400` a card's body · `Subheadline 15/20 400` chip, toast, S button ·
