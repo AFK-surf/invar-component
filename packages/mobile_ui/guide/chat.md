@@ -65,7 +65,6 @@ fn agent_turn(row : view::View, turn : () -> Turn, on_retry : () -> Unit) -> Uni
   mobile_ui::Gap(row, step=.X3l)
   row.show(fn() { turn().mine }, at_once=true, fn(v) { mobile_ui::MessageBubble(v, text=fn() { turn().text }) })
   row.show(fn() { !turn().mine }, at_once=true, fn(v) {
-    v.gap(mobile_tokens::sp_12)
     mobile_ui::PageInset(v, children=fn(words) {
       words.show(fn() { turn().stage == Coming && turn().text == "" }, at_once=true, fn(v) { mobile_ui::Spinner(v, label=fn() { "Thinking" }) })
       mobile_ui::MarkdownView(words, source=fn() { turn().text })
@@ -74,6 +73,7 @@ fn agent_turn(row : view::View, turn : () -> Turn, on_retry : () -> Unit) -> Uni
       mobile_ui::MessageActions(v, actions=fn() { [mobile_ui::MessageAction::{ icon: "copy", label: "Copy", on_press: fn() { ui::clipboard_set(turn().text) } }] })
     })
     v.show(fn() { turn().stage == Failed }, at_once=true, fn(v) {
+      mobile_ui::Gap(v, step=.Lg)
       mobile_ui::PageInset(v, side=.WellInset, children=fn(v) {
         mobile_ui::Banner(v, tone=.Danger, title=fn() { "The answer broke off" }, action=(fn() { "Try again" }, on_retry))
       })
