@@ -120,7 +120,7 @@ reduced the glass stays and nothing lifts. Glass is drawn by one atom (`a_liquid
 ladder (a line centred in a row: `(h - line) / 2`); text column `page_x` 20 from the edge; floating top buttons, composers and a conversation's bubbles `chrome_x` 16 from
 the edge; grey groups `group_x(width)` from the sides of the surface they lie on (16, or 20 from 414 wide: the screen's
 or a sheet card's, never added twice); bottom floats `foot_x` 28 from the sides and `foot_of` = max(safe_bottom - 6, 16)
-from the bottom (over a bar of buttons there, the system's navigation or the app's own handed to it, clear of all of it). Control heights: buttons 50 / 44 / 36 / 28 (`Xs`) and the compact capsule 32 (`MetaChip`: 12 in, a 16 glyph 6 before
+from the bottom (over the system's bar of navigation buttons there, clear of all of it; over the app's own bar handed to the system, 16 over it; a page's last row where nothing stands on its foot goes by `page_foot_of`, the same but for those 16). Control heights: buttons 50 / 44 / 36 / 28 (`Xs`) and the compact capsule 32 (`MetaChip`: 12 in, a 16 glyph 6 before
 Subheadline 500), round buttons in two tiers (`IconButton(tier=)`: `Regular` 44 / glyph 22, `Compact` 32 / glyph 16;
 only a FAB 56, a toolbar's main disc 52, the composer card's `+`, a tab and the remove badge 20 on a picture apart), bar 44, tab capsule 56, chip 36, segment 44 (`Regular`) / 36 (`Compact`),
 row 48 (two lines 64, well 52), menu row 44, search 44, composer 48, switch 51×31. Glyphs on one ladder: 12 · 14 ·

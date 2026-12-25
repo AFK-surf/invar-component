@@ -418,7 +418,8 @@ No 10, 14 or 18.
 | Chrome | 16 | `chrome_x` | the top bar's round buttons, a foot bar, a toolbar |
 | Grey groups | 16, or 20 from 414pt wide | `group_x(width)` | `WellGroup`, a field, a sheet's side line (`sheet_x`) |
 | Foot floats | 28, less on a narrow screen | `foot_x`, `tabbar_fit` | the tab capsule, the action circle (a docked tab bar spans the foot) |
-| Foot height | `max(safe_bottom − 6, 16)` | `foot_of(v)` | every bottom float (Android with a button bar: the whole safe area) |
+| Foot height | `max(safe_bottom − 6, 16)` | `foot_of(v)` | every bottom float (Android with a button bar: the whole safe area; over the app's bar handed to the system: 16 over it) |
+| Page foot | as `foot_of`, without those 16 | `page_foot_of(v)` | a page's last row where nothing stands on its foot |
 | Sheet inset | 8 | `sheet_inset` | a sheet's card from the sides and foot; the least any float keeps |
 | Dialog side | 16 | `dialog_side` | a dialog, an alert, a tray from the sides |
 

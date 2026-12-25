@@ -146,3 +146,12 @@ def draw(add):
     add('package-out-of-stock', 'square', bend([(3.25, 7), (3.25, 14.25), (10.5, 14.25)], [0, 1.25, 0]),
         bend([(4.25, 4.25), (5.5, 1.75), (10.5, 1.75), (12.75, 6.25), (12.75, 12.75)], [0, .5, .5, .5, 0]),
         seam, tape, strike, solid=(*shell(0, parcel), seam, tape, strike))
+
+    # `user` with a ring for its head: the shoulders are the same, whole. The ring is half a unit wider than that disc, so that it is
+    # nearly as heavy and its white stays open at 16 pt. The solid keeps the ring, or it was `user` over again.
+    from icon_bodies import person
+    from icon_parts import ring_
+
+    shoulders = person(8, 2.75, 2.75, 13.25)[1]
+    add('user-hollow', 'upright', ring_(8, 4, 3, part=1), shoulders,
+        solid=(('U', 1, 0, circle_arc(8, 4, 2.25, 0, 360)), shoulders))
