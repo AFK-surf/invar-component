@@ -180,7 +180,7 @@ def extract_snippets() -> list[SnippetEntry]:
 
 def _mobile_file(body: str, uses: list[str]) -> str:
     """What the Playground's `snippet(body, uses=)` (`demos_content.pion`) makes of an entry's own lines."""
-    imports = "".join(f'import "{p}"\n' for p in ["mobile_ui", *uses, "view"])
+    imports = "".join(f'import "{p}"\n' for p in sorted(["mobile_ui", *uses, "view"]))
     return f"{imports}\n///| The demo, on any page.\npub fn demo(parent : view::View) -> Unit {{\n{body}\n}}\n"
 
 
