@@ -1,22 +1,24 @@
+import "collections"
 import "invar_audit"
 import "ui"
 import "view"
 
-///| What is drawn in a target and not told by it, and two targets of one name, a line each. A screen reader takes a
-///| target (a button, a row, a chip, one of a choice) as one thing and reads its name, its value and its description,
-///| never the words drawn in it: a second line goes in the description, a count in the value (`pressable`'s `description`
-///| and `value`). So does a row that takes no press, and what is off. What is no words (an emoji, a `.` on a key) is named,
-///| never told as drawn; `otherwise`: the words a target tells in others, on purpose (`USD`, told as the currency's name).
-///| `alike`: the names that stand twice, on purpose. A radio's group tells which it is, and a row and its box, of two roles,
-///| have one name.
+///| What is drawn in a target and not told by it, two targets of one name, and what nobody on an iPhone comes to
+///| (`told_unreached`), a line each. A screen reader takes a target (a button, a row, a chip, one of a choice) as one
+///| thing and reads its name, its value and its description, never the words drawn in it: a second line goes in the
+///| description, a count in the value (`pressable`'s `description` and `value`). So does a row that takes no press, and what
+///| is off. What is no words (an emoji, a `.` on a key) is named, never told as drawn; `otherwise`: the words a target
+///| tells in others, on purpose (`USD`, told as the currency's name). `alike`: the names that stand twice, on purpose. A
+///| radio's group tells which it is, and a row and its box, of two roles, have one name.
 pub fn told_faults(t : ui::Tester, otherwise~ : Array[String] = [], alike~ : Array[String] = []) -> Array[String] {
   guard ui::view_tree() is Some(tree) else { return [] }
-  let targets : Array[ui::AgentEntry] = []
+  // (each with what it tells of)
+  let targets : Array[(ui::AgentEntry, view::NodeId)] = []
   let out : Array[String] = []
   let names : Map[String, Int] = Map::new()
   for e in t.agent_snapshot() {
     if e.actions.contains("press") || told_whole(e.role) {
-      targets.push(e)
+      targets.push((e, told_of(tree, e.node_id)))
     }
     if e.label != "" && e.role != view::Role::Radio && (e.actions.contains("press") || e.role == view::Role::TextField) && !alike.contains(e.label) {
       let key = "\{e.role.to_string()} \"\{e.label}\""
@@ -32,15 +34,65 @@ pub fn told_faults(t : ui::Tester, otherwise~ : Array[String] = [], alike~ : Arr
       continue
     }
     // (the innermost it stands in: a button in a row says its own)
-    let mut by : Option[ui::AgentEntry] = None
-    for e in targets {
-      if tree.holds(e.node_id, d.id) && (match by { Some(b) => tree.holds(b.node_id, e.node_id); None => true }) {
-        by = Some(e)
+    let mut by : Option[(ui::AgentEntry, view::NodeId)] = None
+    for target in targets {
+      if tree.holds(target.1, d.id) && (match by { Some(b) => tree.holds(b.1, target.1); None => true }) {
+        by = Some(target)
       }
     }
-    guard by is Some(e) else { continue }
+    guard by is Some((e, of)) else { continue }
+    // (words beside what tells it are read by themselves)
+    if of != e.node_id && tree.reads_out(d.id) {
+      continue
+    }
     if !told_has("\{e.label}\n\{e.value}\n\{e.description}", d.words) {
       out.push("\"\{e.label}\" (\{e.role.to_string()}) does not tell \"\{d.words}\"")
+    }
+  }
+  collections::arr_concat(out, told_unreached(tree))
+}
+
+///| What `id` tells of: itself, or the thing pressed that it is laid over whole, which says nothing (`Pressable`'s `holds`).
+fn told_of(tree : view::Tree, id : view::NodeId) -> view::NodeId {
+  guard tree.view_of(id) is Some(v) && v.kids().length() == 0 && v.parent() is Some(up) else { return id }
+  if tree.presses_do(up.id()) && tree.said_of(up.id()) is None && v.rect() == up.rect() { up.id() } else { id }
+}
+
+///| Whether an iPhone's reader goes on into what is told as `role`, to come to what stands in it (Invar's `ios_app.m`:
+///| `a11y_groups`).
+fn told_goes_into(role : view::Role) -> Bool {
+  match role {
+    Group | RadioGroup | TabList | TabPanel | Dialog | AlertDialog | Menu | MenuBar | Listbox | Toolbar | Region | Navigation | Form |
+    ScrollArea | Table | Row | Cell | ColumnHeader | List | ListItem | Alert | Tree | Grid | RowHeader => true
+    _ => false
+  }
+}
+
+///| What nobody on an iPhone comes to, a line each. A reader there goes along a list of stops, not through a tree: what is
+///| one thing to it (a button, a picture, a slider, a toast) is a stop, and no control in it is one; what it goes on into
+///| (a group, a list's item) is none itself. So what takes a press, a key or a step stands beside such a thing, never in it
+///| (`Pressable`'s `holds`), and what holds others is no button. (Words are a stop with what they hold beside it. A press
+///| that takes no key is a finger's alone: a track's.)
+fn told_unreached(tree : view::Tree) -> Array[String] {
+  let all = tree.said_order()
+  let out : Array[String] = []
+  let named = fn(s : view::Said) -> String { "\"\{s.label}\" (\{s.role.to_string()})" }
+  let lost : Map[Int, Bool] = Map::new()
+  for e in all {
+    guard e.allowed && !e.hidden && e.said is Some(s) else { continue }
+    let takes = tree.presses_do(e.id) || tree.steps_do(e.id) || tree.can_focus(e.id)
+    let mut at = e.parent
+    while at >= 0 && all[at].said is Some(by) {
+      let goes_into = told_goes_into(by.role)
+      if takes && !goes_into && by.role != view::Role::Text {
+        out.push("\{named(s)} stands in \{named(by)}: on an iPhone nobody comes to it")
+        break
+      }
+      if at == e.parent && goes_into && !lost.contains(at) && tree.presses_do(all[at].id) && tree.can_focus(all[at].id) {
+        lost.set(at, true)
+        out.push("\{named(by)} is pressed and holds \{named(s)}: on an iPhone nobody comes to it")
+      }
+      at = all[at].parent
     }
   }
   out
@@ -111,44 +163,66 @@ fn told_words(s : String) -> Bool {
   false
 }
 
-///| What a screen reader is told in `t`, a line each: the role, the name, the value and the description, with a `|`
-///| between them, what is not said left empty.
+///| What a screen reader is told in `t`, words that say nothing of their own too (`Text`), a line each: the role, the name,
+///| the value and the description, with a `|` between them, what is not said left empty.
 pub fn told_lines(t : ui::Tester) -> Array[String] {
+  ignore(t)
+  guard ui::view_tree() is Some(tree) else { return [] }
   let out : Array[String] = []
-  for e in t.agent_snapshot() {
-    out.push("\{e.role.to_string()}|\{e.label}|\{e.value}|\{e.description}")
+  for e in told_all(tree) {
+    if e.allowed && !e.hidden && e.said is Some(s) {
+      out.push("\{s.role.to_string()}|\{told_name(tree, e.id, s)}|\{s.value}|\{s.description}")
+    }
   }
   out
 }
 
-///| What is told twice, a line each: what stands in a thing told on its own (a group, a row, a dialog) and says no more than
-///| words that one has already said of itself. A screen reader goes through both, so one thing is told once: by the
-///| thing that holds it, or by itself (a table's row is read as what is in it; a radio's group tells which it is, called as
-///| its page may be: with no name it would be read as every choice in it). What is pressed in a dialog or a menu may be
-///| called as that is: `Delete` asks and answers. A single letter is told by one that says it alone, not by a word it is
-///| in. `alike`: the names told twice on purpose.
+///| All there is to tell of `tree`, the words drawn in what says none of its own as `Text`, each with the place in this
+///| list of what holds it (`parent`).
+fn told_all(tree : view::Tree) -> Array[view::SaidNode] {
+  tree.said_order(set=fn(words, _look) { words })
+}
+
+///| What is told twice, a line each: what stands in a thing told on its own (a group, a row, a dialog), a control or plain
+///| words, and says no more than that one has already said of itself. A screen reader goes through both, so one thing is
+///| told once: by the thing that holds it, or by itself (a table's row is read as what is in it; a radio's group tells which
+///| it is, called as its page may be: with no name it would be read as every choice in it). What is pressed in a dialog or a
+///| menu may be called as that is (`Delete` asks and answers), and its heading names it. A single letter is told by one that
+///| says it alone, not by a word it is in; but a table's cell or header with a name, and a group that tells a value, say all
+///| that is drawn in them (a day's number, a colour's figures). `alike`: the names told twice on purpose.
 pub fn told_twice(t : ui::Tester, alike~ : Array[String] = []) -> Array[String] {
+  ignore(t)
   guard ui::view_tree() is Some(tree) else { return [] }
-  let all = t.agent_snapshot()
+  let all = told_all(tree)
   let out : Array[String] = []
   for e in all {
-    if !told_words(e.label) || e.role == view::Role::RadioGroup || alike.contains(e.label) {
+    guard e.allowed && !e.hidden && e.said is Some(s) else { continue }
+    // (a mark with no name is what it stands at)
+    let named = told_name(tree, e.id, s)
+    let name = if named == "" { s.value } else { named }
+    let words = s.role == view::Role::Text
+    if name == "" || (!words && !told_words(name)) || s.role == view::Role::RadioGroup || alike.contains(name) {
       continue
     }
-    for by in all {
-      let asks = e.actions.contains("press") && (by.role == view::Role::Dialog || by.role == view::Role::AlertDialog || by.role == view::Role::Menu)
-      let says = if told_lone(e.label) {
-        by.label == e.label || by.value == e.label || by.description == e.label
-      } else {
-        told_has("\{by.label}\n\{by.value}\n\{by.description}", e.label)
-      }
-      if by.node_id != e.node_id && by.role != view::Role::Row && !asks && says && tree.holds(by.node_id, e.node_id) {
-        out.push("\"\{e.label}\" (\{e.role.to_string()}) is told in \"\{by.label}\" (\{by.role.to_string()}) too")
+    let mut at = e.parent
+    while at >= 0 && all[at].said is Some(by) {
+      let asks = (tree.presses_do(e.id) || s.role == view::Role::Heading) && (by.role == view::Role::Dialog || by.role == view::Role::AlertDialog || by.role == view::Role::Menu)
+      let called = told_name(tree, all[at].id, by)
+      let whole = words && (match by.role { GridCell | ColumnHeader | RowHeader => by.label != ""; Group => by.value != ""; _ => false })
+      let says = whole || (if told_lone(name) { [called, by.value, by.description].contains(name) } else { told_has("\{called}\n\{by.value}\n\{by.description}", name) })
+      if by.role != view::Role::Row && !asks && says {
+        out.push("\"\{name}\" (\{s.role.to_string()}) is told in \"\{called}\" (\{by.role.to_string()}) too")
         break
       }
+      at = all[at].parent
     }
   }
   out
+}
+
+///| What `id`, told as `s`, is called: the name it says, or where it says none what it holds.
+fn told_name(tree : view::Tree, id : view::NodeId, s : view::Said) -> String {
+  if s.label != "" || !s.role.named_by_held() { s.label } else { tree.words_within(id, fn(_) { "" }) }
 }
 
 ///| The names drawn beside the controls that have them (`invar_audit::duplicate_control_labels`).

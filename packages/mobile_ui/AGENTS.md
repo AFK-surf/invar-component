@@ -153,6 +153,8 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
   (`description`), a count or what is chosen its value (`value`), said to `pressable`, `menu_item` or a row, never joined into the
   name (`mobile_audit::told_faults` fails any left out). Two controls on one screen never have one name. One thing is told
   once (`mobile_audit::told_twice`): what a group says of itself is hidden where it is drawn, or the group says nothing.
+  A control stands beside what is read as one thing (a button, a picture, a slider, a toast), laid over it, never in it: on an
+  iPhone nobody comes to it there (`told_faults` too). A target that holds one, or what its caller draws, says `holds=true`.
   A component's own keys are `on_focused_key` (its keys only while the focus is in it); `on_key` is the whole
   window's (`scripts/check_mobile_arch.py`: `WINDOW_KEY`): an overlay's Escape (`base.pion`) and a showing tip's
   (`tooltip.pion`), no other. The window's keymap is the app's: `View::keymap`
