@@ -176,7 +176,8 @@ your own.
 | **`ScrollArea`** | A part of a page with an edge, scrolled by itself. | A page (`Page`); a long list (`DataTable`). |
 | **`WellGroup`** | Rows on one grey ground, inside a dialog or a card. | Rows of a page (`Section`). |
 | **`TreeView`** | Things within things, opened and closed: folders, layers. | Places of the app (`Sidebar`). |
-| **`PeopleList`** | Very many people in rows, one or several chosen. | A few (`Item`). |
+| **`PickList`** | Any number of things in rows of your own, one picked: mail, orders, an inventory. | A few (`Item`s in a `Section`); compared by columns (`DataTable`). |
+| **`PeopleList`** | Very many people in rows, one chosen. | A few (`Item`). |
 | **`ReorderList`** `RerankList` | A list put in order by hand; the same with its places numbered. | Columns (`KanbanBoard`). |
 | **`KanbanBoard`** | Cards moved from one state to the next. | One list (`ReorderList`); things opened by a press: its cards are only moved. |
 | **`ProjectCard`** | A project: its picture, its people, how far it is. | Any other card (`Card`). |
