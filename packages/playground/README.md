@@ -46,7 +46,8 @@ PG_SHOTS=<dir> PG_AT="#/desktop/card?pg=dark,de" pionc run packages/playground_w
 PG_BENCH=1 pionc run packages/playground_window                             # what it costs (src/bench.pion)
 ```
 
-`PG_AT` takes several addresses, parted by spaces, each with the `?pg=` flags of a link (`dark`, `code`, a language, …);
+`PG_AT` takes several addresses, parted by spaces, each with the `?pg=` flags of a link (`dark`, `code`, a language, `1.3`
+for the size of letters, …);
 `#/desktop/*` and `#/components/*` are every page of a library (under a minute). A picture is taken of each once it is at rest,
 after the steps of `PG_DO`, parted by `;` (`"tap =Manage;wait 300"`), in a window of `PG_SIZE` (`1280x900`; a phone's:
 `390x844`), at two pixels a point. With `PG_FILM=1` it is every frame of those steps, as an `.mp4`. A step that finds nothing
