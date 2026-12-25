@@ -31,7 +31,7 @@ your own.
 | **`Card`** `CardHeader` `CardFooter` | One thing among others like it, side by side, with a head and a foot. | Rows (`Section`); a figure (`StatCard`). |
 | **`Sidebar`** | The app's places in groups, what is new in each; it folds to its icons. | Faces of one page (`Tabs`); things within things (`TreeView`). |
 | **`SplitView`** | A list and the one chosen beside it, a hand between them. | More than two parts (`ResizablePanelGroup`). |
-| **`Tabs`** | The faces of one thing, under its title. | Places of the app (`Sidebar`); fewer of the same rows (`Segmented`). |
+| **`Tabs`** | The faces of one thing, under its title; the documents open, each closed by its × (`on_close`). | Places of the app (`Sidebar`); fewer of the same rows (`Segmented`). |
 
 ## Acts
 
