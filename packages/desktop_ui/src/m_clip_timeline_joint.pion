@@ -1,0 +1,124 @@
+///| The cuts of a clip timeline: between two clips a button for how the later takes over from the earlier (a dissolve, a
+///| wipe), and over them how long that takes. The timeline knows none of the ways there are: its app says what each cut has,
+///| and is told which one is pressed.
+
+import "desktop_tokens"
+import "invar_icons"
+import "signals"
+import "view"
+
+///| The cut before the clip `clip`: its button shows `icon` and is called `name`; what happens there takes `from … to`
+///| (seconds along the film; nothing marked where they are the same).
+#derive(Eq)
+pub struct TimelineJoint {
+  pub clip : String
+  pub icon : invar_icons::Icon
+  pub name : String
+  pub from : Double
+  pub to : Double
+}
+
+///|
+pub fn TimelineJoint::new(clip : String, icon : invar_icons::Icon, name : String, from~ : Double = 0.0, to~ : Double = 0.0) -> TimelineJoint {
+  TimelineJoint::{ clip, icon, name, from, to }
+}
+
+///| The cuts of a timeline: `joints` those that have a button, each by the clip after it, in no order. One pressed is
+///| `on_choose`n, `chosen` the one there is (`""` none).
+pub struct TimelineJoints {
+  joints : () -> Array[TimelineJoint]
+  chosen : () -> String
+  on_choose : (String) -> Unit
+}
+
+///|
+pub fn TimelineJoints::new(joints~ : () -> Array[TimelineJoint], chosen~ : () -> String, on_choose~ : (String) -> Unit) -> TimelineJoints {
+  TimelineJoints::{ joints, chosen, on_choose }
+}
+
+///| A cut as it is drawn: the clip after it and where that begins (s), the clip before it, whether both have room for the button.
+#derive(Eq)
+struct ClipJoint {
+  joint : TimelineJoint
+  clip : TimelineClip
+  before : String
+  start : Double
+  roomy : Bool
+}
+
+///| The cuts made (followed): those in sight or near it, themselves or how long they take, and those the keys may go to: the
+///| first and the last there is a button on, the `chosen`, and those beside the one the keys are on (`focused`). None before
+///| the first clip, nor of a clip there is not.
+fn clip_timeline_cuts(b : ClipBoard, joints : TimelineJoints, focused : () -> String) -> Array[ClipJoint] {
+  let clips = (b.clips)()
+  let starts = (b.starts)()
+  let scale = b.scale.get()
+  let (from, to) = (b.seen)()
+  let out : Array[ClipJoint] = []
+  let said = (joints.joints)()
+  guard scale > 0.0 && said.length() > 0 else { return out }
+  let of : Map[String, TimelineJoint] = Map::new()
+  for j in said {
+    of.set(j.clip, j)
+  }
+  let least = desktop_tokens::clip_timeline_joint_room
+  let (lo, hi) = clip_timeline_range(starts, from / scale, to / scale)
+  let all : Array[ClipJoint] = []
+  let made : Array[Bool] = []
+  // (where those with a button are, in turn)
+  let roomy : Array[Int] = []
+  for i in 1..<clips.length() {
+    if of.get(clips[i].id) is Some(joint) {
+      let room = clips[i - 1].length() * scale >= least && clips[i].length() * scale >= least
+      if room { roomy.push(all.length()) }
+      all.push(ClipJoint::{ joint, clip: clips[i], before: clips[i - 1].id, start: starts[i], roomy: room })
+      made.push((i >= lo && i < hi) || (joint.to > joint.from && joint.to * scale > from && joint.from * scale < to))
+    }
+  }
+  let n = roomy.length()
+  let (on, at) = ((joints.chosen)(), focused())
+  for k, i in roomy {
+    let id = all[i].joint.clip
+    if k == 0 || k == n - 1 || id == on { made[i] = true }
+    if id == at {
+      for beside in (k - 1).max(0)..<(k + 2).min(n) { made[roomy[beside]] = true }
+    }
+  }
+  for i, c in all {
+    if made[i] { out.push(c) }
+  }
+  out
+}
+
+///| `v` seen but while a clip or an end of one is in the hand: a cut is where the hand lets go of them.
+fn clip_timeline_cut_seen(v : view::View, b : ClipBoard) -> () -> Bool {
+  let still = v.memo(fn() { match b.hold.get() { End(_, _) | Whole(_) => false; _ => true } })
+  let _ = v.group_alpha(view::Live::By(fn() { if still() { 1.0 } else { 0.0 } }))
+  still
+}
+
+///| How long each takes, over the pictures of the two clips.
+#render_thread
+fn clip_timeline_spans(content : view::View, b : ClipBoard, cuts : () -> Array[ClipJoint]) -> Unit {
+  let _ = content.box(fn(all : view::View) -> Unit {
+    let _ = clip_timeline_put(all, x=fn() { b.lead() }, y=desktop_tokens::clip_timeline_picture_y, w=fn() { b.long() * b.scale.get() }, h=desktop_tokens::clip_timeline_picture_h).points(view::Live::Is(false))
+    let _ = clip_timeline_cut_seen(all, b)
+    all.each(
+      fn() -> Array[ClipJoint] {
+        let out : Array[ClipJoint] = []
+        for c in cuts() {
+          if c.joint.to > c.joint.from { out.push(c) }
+        }
+        out
+      },
+      fn(c : ClipJoint) -> String { c.joint.clip },
+      at_once=true,
+      fn(span : view::View, cut : signals::Signal[ClipJoint]) -> Unit {
+        let w = b.ways_of(span, cut.untracked().clip)
+        let _ = clip_timeline_put(span, x=fn() { desktop_tokens::on_pixels(span, cut.get().joint.from * b.scale.get()) }, y=0.0, w=fn() { (cut.get().joint.to - cut.get().joint.from) * b.scale.get() }, h=desktop_tokens::clip_timeline_picture_h).points(view::Live::Is(false))
+        clip_timeline_goes(span, b, w, fn() { cut.get().start })
+        clip_timeline_span(span)
+      },
+    )
+  })
+}
