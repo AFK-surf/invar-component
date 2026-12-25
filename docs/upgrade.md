@@ -618,3 +618,5 @@ A change to a public name adds its row here, in the pull request that makes it.
 | a Pion before `b50e8585`, and C calls or raw pointers of the app's own outside `unsafe` | Pion `b50e8585`, `unsafe { … }` round each such call; the rest is in Invar's `docs/upgrade/pion-b50e8585.md` |
 | `desktop_ui::chart_value_at(s, i)`, `0` where the series has no number there | no number (`NaN`), as a figure draws it: ask `v == v` before it is added up |
 | `desktop_ui::chart_point_name_indices(n, most)`, the first and the last always among them | the last always, the rest counted back from it one even step apart; the names under a line's points and in bars too narrow for theirs go by it |
+| `mobile_tokens::branch_turn` | `mobile_tokens::disclosure_turn`: the chevron of a `BranchList` turns as a `DisclosureGroup`'s does |
+| `mobile_tokens::acc_dx`, the `dx` of a `mobile_ui::AccessoryLook` | none: a chevron that turns ends with its ink too, as every mark does. In a `DisclosureGroup`, a `BranchList` and a `StackedMenu` it stands `5` further out than it did, `3` pointing down; a nudge of your own that put it on their line goes |

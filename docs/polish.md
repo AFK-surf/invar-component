@@ -100,6 +100,7 @@ Much of this comes from the [`stageshow`](https://github.com/benjitaylor/skills)
 | a figure changes | its digits roll: `FigureLabel`, `figure_roll` | words that turn |
 | whether it stood anywhere before the change | `base_stood(v)` | `was_placed()`, which is true of a page put away |
 | what a chart or a figure ends on | the box's own edge: `control_flush` for a control, nothing for a chart | a margin that takes back a component's padding |
+| the chevron of a head that opens in place | Desktop `glyph_ends`; Mobile `accessory_turned` | a `Glyph(turn=)` left in its bare square |
 | what a phone's page keeps at its sides | `page_side(v)` | `page_x` written again |
 | a page of the site opened anew | `St::stage_fresh` in `packages/playground/src/state.pion` | its signals set one by one |
 
@@ -174,8 +175,6 @@ Each was seen; none is only suspected. The first list is worth the most: one men
   320 pt the hex figure of a `ColorPicker` runs out of its field.
 - An `AmountPair` whose figure stands on two lines moves 10 pt in one frame as the two trade; an open menu of units fades where
   it stood.
-- The chevrons that turn (`disclosure_group.pion`, `branch_list.pion`, `stacked_menu.pion`) end 5 pt short of the marks of the
-  rows beside them. One helper in `a_accessory.pion`, for all three.
 - In a code block in the dark key words read `Lc` 57.9 and numbers 59.5, under the 60 of words (`md_editor.pion`).
 - A `Button` in a column that stretches it, without `fill`, is seen as wide as its words and takes a finger over the whole column
   (its `hit` in `button.pion`).
