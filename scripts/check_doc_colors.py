@@ -34,6 +34,7 @@ import argparse
 import bisect
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -129,6 +130,8 @@ def work_out(pion, exprs):
             f.write('\n[native]\nallow_deps = ["halt", "hostapi"]\n')
         with open(os.path.join(tmp, "src", "main.pion"), "w", encoding="utf-8") as f:
             f.write("\n".join(body) + "\n")
+        # (the revisions the workspace has pinned: without them each tag is asked of the network)
+        shutil.copy(os.path.join(ROOT, "pion.lock"), tmp)
         out = os.path.join(tmp, "doc_colors")
         built = subprocess.run([os.environ.get("PIONC", "pionc"), "build", ".", "-o", out], cwd=tmp,
                                capture_output=True, text=True)
