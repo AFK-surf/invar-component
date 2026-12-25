@@ -520,7 +520,7 @@ phone is `Android`). Never the look: Android is not drawn as Material.
 | Chip | 36 | Subheadline 500, 16 sides, 8 apart |
 | Segmented | 44 `Regular` (Body 500) / 36 `Compact` (Footnote 500) | `segment_h`, `segment_compact_h` |
 | Row | 48; two lines 64; in a well 52 | `row_h`, `row2_h`, `well_row_h` |
-| Row lead | 20 glyph + 12 on the canvas; 24 glyph at 16 in a well (words 56 in) | `row_lead`, `row_well_lead` |
+| Row lead | 20 glyph + 12 on the canvas (under `row_lead_face_ctx`, a 20 glyph in the middle of a 40 face's column + 12, words 72 in); 24 glyph at 16 in a well (words 56 in) | `row_lead`, `row_well_lead` |
 | Menu | 248 wide (300 at most), rows 44, 8 pad | `menu_w`, `menu_max_w`, `menu_row_h` |
 | Field / search | 44, `r_m`, words 16 in, glyph 20 | `field_h`, `search_h` |
 | Composer | 48 on one line, send disc 32, 8 over the keyboard | `composer_h`, `send_d` |
