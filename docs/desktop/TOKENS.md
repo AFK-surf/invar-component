@@ -590,11 +590,11 @@ inside the box.
 | Menu | card 200–320 wide, corner 10, padding 4; rows 28 tall, words 8 in, lead column 16, glyph 14, shortcut in Footnote at least 24 after the words; group title 24 tall in Caption 500; `menu_gap` 4 off its control, `menu_edge` 8 inside the window; a submenu opens after 120 ms, closes after 150 ms |
 | Dropdown (select, combobox, pickers) | card 180–320 wide, corner 10, padding 4; rows 28; 8 rows shown (`Select`: 10) |
 | Select | `SelectSize::S1` / `S2` / `S3`: 24 / 32 / 40 tall, `Compact` 28; typeahead resets after 500 ms |
-| Popover | 288 wide, padding 16, corner 10, 6 off its control |
+| Popover | 288 wide, padding 16, corner 10, 6 off its control; 8 inside the window at most, scrolling past that, as a hover card |
 | Hover card | 320 wide, padding 16, 8 off; opens after 500 ms, closes after 200 ms |
 | Tooltip | line 24 tall, Footnote 500, 8 side padding, corner 6, at most 240 wide, 6 off; delay 500 ms; `keys` as flat caps after its words |
 | Dialog | at most 448 wide (alert 400, least 280), 32 off the window's sides, padding 20, corner 12; answers 32 tall, 8 apart; grows from 0.96 |
-| Sheet | at most 400 wide from a side, 8 off the window's edges, padding 24; from top or foot at most 60% of the window |
+| Sheet | at most 400 wide from a side (`size=Wide`: 720), 8 off the window's edges, padding 24; from top or foot at most 60% of the window |
 | Drawer | at most 640 wide, rests at 55% or full, 40 left above it, grabber 36 × 4 |
 | Command palette | 560 wide, 18% down the window, corner 16, padding 8; search line 48 (the focus ring round its words cornered 6, `command_input_r`), rows 40 in Body, 8 rows shown, headings 24 (32 after another group) in Footnote 500 |
 | A row too narrow for all it holds | its words at least `row_words_least` 120 (grown with the size of words) beside what ends them, else the end goes under them; a label at most `label_share` 40% beside its value |
