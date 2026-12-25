@@ -88,19 +88,35 @@ test "form: horizontal, each label in a `form_label_w` column at the start, its 
   assert_true(name.focused())
 }
 
-test "form: its foot says how many fields are still wrong, fading in and out in its kept room; ⌘Return sends it from a field" {
+test "form: its foot says how many fields are wrong where several are, one alone saying so itself; fading in and out in its kept room; ⌘Return sends it from a field" {
   let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
-  let err : signals::Signal[Option[String]] = signals::signal(None)
+  let wrong = [signals::signal(false), signals::signal(false)]
   let sent = signals::ref_new(0)
   let name = ui::Field::new()
-  let t = test_support_tester(test_support_preset(), fn(p) { form_test_signup(p, held, name, err, sent) })
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let v = Form(p, label=fn() { "Sign up" }, on_submit=fn() { sent.v = sent.v + 1 }, children=fn(f) {
+      for i in 0..<2 {
+        let _ = Field(f, label=fn() { if i == 0 { "Name" } else { "Email" } }, description=fn() { "Needed." }, error=fn() { if wrong[i].get() { Some("Say one.") } else { None } }, children=fn(c) {
+          let _ = Input(c, field=if i == 0 { name } else { ui::Field::new() })
+        })
+      }
+    })
+    held.v = Some(v.width(view::Live::Is(Some(520.0))))
+  })
   let h = test_support_drawn(t, test_support_node(held)).h
-  let _ = t.get(view::Role::Text, label="⌘ ↩")
-  a_field_test_edited(t, fn() { err.set(Some("Enter an email address.")) }, label="one wrong")
-  let s = test_support_words(t, "1 field needs attention")
-  a_field_test_is(s.ink, desktop_tokens::Theme::light().danger, what="summary")
+  // (one: said under it, and read out, and no more)
+  a_field_test_edited(t, fn() { wrong[0].set(true) }, label="one wrong")
+  debug_assert(t.all(view::Role::Alert).length() == 1 && t.all(view::Role::Status).length() == 0 && t.find("1 field needs attention") is None, "one wrong: \{t.semantics_dump()}")
   a_field_test_at(test_support_drawn(t, test_support_node(held)).h, h, what="height with one wrong")
-  test_support_composited(t, fn() { err.set(None) }, label="none wrong")
+  a_field_test_edited(t, fn() { wrong[1].set(true) }, label="two wrong")
+  let s = test_support_words(t, "2 fields need attention")
+  a_field_test_is(s.ink, desktop_tokens::Theme::light().danger, what="summary")
+  debug_assert(t.all(view::Role::Status, label="2 fields need attention").length() == 1, "read out: \{t.semantics_dump()}")
+  a_field_test_at(test_support_drawn(t, test_support_node(held)).h, h, what="height with two wrong")
+  wrong[0].set(false)
+  desktop_audit::walk_on(t, 40)
+  debug_assert(t.all(view::Role::Status).length() == 0, "one left: \{t.semantics_dump()}")
+  test_support_composited(t, fn() { wrong[1].set(false) }, label="none wrong")
   a_field_test_at(test_support_drawn(t, test_support_node(held)).h, h, what="height with none wrong")
   name.focus()
   let _ = t.frames(10, ms=16.0)
@@ -114,6 +130,31 @@ test "form: its foot says how many fields are still wrong, fading in and out in 
   debug_assert(sent.v == 2, "sent \{sent.v}")
 }
 
+test "form: the keys that send it are said at its foot only while a field in it keeps Return for a new line; in a form of its own there, at that one's" {
+  for own in [false, true] {
+    let more = signals::signal(false)
+    let go : Option[() -> Unit] = if own { Some(fn() { () }) } else { None }
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let _ = Form(p, label=fn() { "Outer" }, on_submit=fn() { () }, footer=fn(foot) { let _ = Button(foot, label=fn() { "Send" }) }, children=fn(o) {
+        let _ = Field(o, label=fn() { "Name" }, children=fn(c) { let _ = Input(c, field=ui::Field::new()) })
+        let _ = Form(o, label=fn() { "Inner" }, on_submit?=go, children=fn(f) {
+          let _ = Field(f, label=fn() { "Phrase" }, children=fn(c) { let _ = PasswordField(c, field=ui::Field::new()) })
+          f.show(fn() { more.get() }, fn(v) { let _ = Field(v, label=fn() { "Note" }, children=fn(c) { let _ = Textarea(c, field=ui::Field::new()) }) }, at_once=true)
+        })
+      })
+    })
+    let keyed = fn() -> Int { desktop_audit::walk_on(t, 20); t.all(view::Role::Text, label="⌘ ↩").length() }
+    assert_eq(keyed(), 0)
+    more.set(true)
+    assert_eq(keyed(), 1)
+    let (caps, send) = (nav_support_rect(t, view::Role::Text, "⌘ ↩"), nav_support_rect(t, view::Role::Button, "Send"))
+    debug_assert((caps.1 > send.1) != own, "own \{own}: the keys at \{caps.1}, the button at \{send.1}")
+    more.set(false)
+    assert_eq(keyed(), 0)
+    t.dispose()
+  }
+}
+
 test "form: its foot says how many are wrong in full where it has the room, by the number alone where it has not, never cut short; read out in full both ways" {
   for case in [(520.0, "2 fields need attention"), (372.0, "2"), (280.0, "2"), (240.0, "2")] {
     let (w, says) = case
@@ -124,9 +165,9 @@ test "form: its foot says how many are wrong in full where it has the room, by t
         let _ = Button(foot, label=fn() { "Cancel" }, kind=ButtonKind::Outline, on_press=fn() { () })
         let _ = Button(foot, label=fn() { "Create issue" }, on_press=fn() { () })
       }, children=fn(f) {
-        for name in ["Title", "Team"] {
+        for name in ["Title", "Notes"] {
           let _ = Field(f, label=fn() { name }, description=fn() { "Needed." }, error=fn() { if wrong.get() { Some("Say one.") } else { None } }, children=fn(c) {
-            let _ = Input(c, field=ui::Field::new())
+            let _ = if name == "Notes" { Textarea(c, field=ui::Field::new()) } else { Input(c, field=ui::Field::new()) }
           })
         }
       })
@@ -255,7 +296,8 @@ test "form: its foot stands `form_foot_gap` under what it holds, with groups or 
       let _ = v.width(view::Live::Is(Some(520.0)))
       without.v = Some(v)
     })
-    let foot_h = if desktop_tokens::kbd_h > desktop_tokens::field_message_style.line() { desktop_tokens::kbd_h } else { desktop_tokens::field_message_style.line() }
+    // (the room kept for what it says of them: no keys there, Return alone sends it)
+    let foot_h = desktop_tokens::field_message_style.line()
     let a = test_support_drawn(t, test_support_node(with_foot)).h
     let b = test_support_drawn(t, test_support_node(without)).h
     a_field_test_at(a - b, desktop_tokens::form_foot_gap + foot_h, what="foot (groups \{groups})")
@@ -687,7 +729,7 @@ test "form: given a height, what grows in it takes what is left and what scrolls
   }
 }
 
-test "form: one in another that sends nothing itself is sent with it, by Return and ⌘Return, and counted at its foot with its own; at a foot of its own, its own alone" {
+test "form: one in another that sends nothing itself is sent with it, by Return and ⌘Return, and counted at its foot with its own; at a foot of its own, its own alone (one: said by itself)" {
   for own in [false, true] {
     for mods in [0, ui::mod_cmd] {
       let (outer, inner) = (signals::ref_new(0), signals::ref_new(0))
@@ -720,7 +762,7 @@ test "form: one in another that sends nothing itself is sent with it, by Return 
     desktop_audit::walk_on(t, 60)
     let said : Array[String] = []
     for n in t.all(view::Role::Status) { said.push(n.label) }
-    assert_eq(said.join(", "), if foot { "1 field needs attention, 2 fields need attention" } else { "2 fields need attention" })
+    assert_eq(said.join(", "), "2 fields need attention")
     t.dispose()
   }
 }
@@ -901,9 +943,9 @@ test "form: a field that comes after it was refused says nothing of itself till 
   t.key(ui::key_enter)
   assert_eq(alerts(), 1)
   n.set(2)
-  debug_assert(alerts() == 1 && t.all(view::Role::Status, label="1 field needs attention").length() == 1, "the one that came: \{t.semantics_dump()}")
+  debug_assert(alerts() == 1 && t.all(view::Role::Status).length() == 0, "the one that came: \{t.semantics_dump()}")
   t.key(ui::key_enter)
-  assert_eq(alerts(), 2)
+  debug_assert(alerts() == 2 && t.all(view::Role::Status, label="2 fields need attention").length() == 1, "both: \{t.semantics_dump()}")
   guests[0].set("Ada")
   guests[1].set("Lin")
   assert_eq(alerts(), 0)
