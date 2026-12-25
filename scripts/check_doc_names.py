@@ -184,6 +184,7 @@ ELSEWHERE = {
     # (Invar's own names)
     "packages/invar_guide/guide/native.md": {"Worker"},
     "packages/mobile_ui/guide/forms.md": {"ime_action_email"},
+    "packages/mobile_ui/guide/theme.md": {"set_turnable"},
     # (the systems' own names)
     "docs/mobile/GESTURES.md": HAPTICS,
     "docs/mobile/TOKENS.md": HAPTICS,
