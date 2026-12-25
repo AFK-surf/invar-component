@@ -329,7 +329,8 @@ What makes this right:
 - The form checks itself as it is sent: a `required` field with nothing in it and a `validate` that says something each say so
   under their control, the first has the keys, the foot counts them, and `on_submit` is not told. Nothing is wrong while a
   person types their first letter. There is no "tried" to keep, no guard in `on_submit`, no button turned off till all is
-  filled in.
+  filled in. A field in a section that is folded opens it (`Collapsible`, `DisclosureGroup`, `Accordion`). What is not made
+  is not asked: a tab that is not chosen, a `show` that is off.
 - An error says what to do ("Enter an address like …"). It takes the description's line; under a field with none it adds one.
 - `error=` is for what only the app can tell (a server's answer): drawn as long as it says something, it stops nothing.
 - One way to send: the foot's button with no `on_press`, Return wherever nothing else has a use for it, `⌘Return` anywhere in

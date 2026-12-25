@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Compile-check every Desktop Playground code snippet with `pionc check`.
+"""Compile-check every Playground code snippet, of both paradigms, with `pionc check`.
 
-Extracts all Desktop `Code` tab snippets from the playground registry files,
-verifies that every snippet declares all package imports it references (from
-`packages/playground/pion.toml`) and calls its advertised `desktop_ui::<symbol>`,
-emits a temporary `.pion` file inside `packages/playground/src/`, runs
+Extracts all `Code` tab snippets from the playground registry files (the
+Desktop's and the Mobile's), verifies that every snippet declares all package
+imports it references (from `packages/playground/pion.toml`), no other, and
+calls its advertised `desktop_ui::<symbol>` or `mobile_ui::<symbol>`, emits a
+temporary `.pion` file inside `packages/playground/src/`, runs
 `pionc check --json packages/playground`, and always removes the temporary file
 before exiting.
 """
@@ -34,7 +35,10 @@ SNIPPET_SOURCES = (
     "desktop_demos_shell.pion",
 )
 
-EXPECTED_MIN_SNIPPETS = 150
+# Where the Mobile entries are (`entry(...)`).
+MOBILE_SOURCES = "demos_*.pion"
+
+EXPECTED_MIN = {"desktop_ui": 150, "mobile_ui": 130}
 TMP_FILENAME = "__snippet_check_tmp.pion"
 
 
@@ -44,6 +48,7 @@ class SnippetEntry:
     entry_id: str
     symbol: str
     snippet: str
+    package: str = "desktop_ui"
 
 
 def _unescape_pion_string(raw: str) -> str:
@@ -173,6 +178,37 @@ def extract_snippets() -> list[SnippetEntry]:
     return entries
 
 
+def _mobile_file(body: str, uses: list[str]) -> str:
+    """What the Playground's `snippet(body, uses=)` (`demos_content.pion`) makes of an entry's own lines."""
+    imports = "".join(f'import "{p}"\n' for p in ["mobile_ui", *uses, "view"])
+    return f"{imports}\n///| The demo, on any page.\npub fn demo(parent : view::View) -> Unit {{\n{body}\n}}\n"
+
+
+def extract_mobile_snippets() -> list[SnippetEntry]:
+    entries: list[SnippetEntry] = []
+    for path in sorted(PLAYGROUND_SRC.glob(MOBILE_SOURCES)):
+        text = path.read_text(encoding="utf-8")
+        for match in re.finditer(r"(?<![\w.])entry\(", text):
+            if text[: match.start()].rstrip().endswith("fn"):
+                continue
+            pos = match.end()
+            args: list[str] = []
+            # (id, name, its Chinese, section, words, their Chinese, symbol; then `snippet("…", uses=[…])`)
+            while len(args) < 8:
+                while pos < len(text) and text[pos] in " \t\n\r,":
+                    pos += 1
+                if len(args) == 7:
+                    if not text.startswith("snippet(", pos):
+                        raise ValueError(f"{path.name}: {args[0]}: its code is no `snippet(\"…\")`")
+                    pos += len("snippet(")
+                val, pos = _parse_string_literal(text, pos)
+                args.append(val)
+            more = re.compile(r'\s*,\s*uses=\[([^\]]*)\]').match(text, pos)
+            uses = re.findall(r'"([^"]+)"', more.group(1)) if more else []
+            entries.append(SnippetEntry(path.name, args[0], args[6], _mobile_file(args[7], uses), "mobile_ui"))
+    return entries
+
+
 def _split_snippet(snippet: str) -> tuple[list[str], list[str]]:
     imports: list[str] = []
     body: list[str] = []
@@ -219,25 +255,28 @@ def _strip_strings_and_comments(code: str) -> str:
 
 def main() -> int:
     start = time.monotonic()
-    entries = extract_snippets()
-    if len(entries) < EXPECTED_MIN_SNIPPETS:
-        print(
-            f"check_snippets: expected at least {EXPECTED_MIN_SNIPPETS} desktop snippets, found {len(entries)}",
-            file=sys.stderr,
-        )
-        return 1
+    entries = extract_snippets() + extract_mobile_snippets()
+    for package, least in EXPECTED_MIN.items():
+        found = sum(e.package == package for e in entries)
+        if found < least:
+            print(
+                f"check_snippets: expected at least {least} snippets of {package}, found {found}",
+                file=sys.stderr,
+            )
+            return 1
 
     known_pkgs = _playground_packages()
     static_errors: list[str] = []
-    seen_ids: dict[str, str] = {}
+    seen_ids: dict[tuple[str, str], str] = {}
     all_imports: list[str] = ['import "view"']
 
     for entry in entries:
-        if entry.entry_id in seen_ids:
+        key = (entry.package, entry.entry_id)
+        if key in seen_ids:
             static_errors.append(
-                f"  [{entry.source}] {entry.entry_id}: duplicate entry id (also in {seen_ids[entry.entry_id]})"
+                f"  [{entry.source}] {entry.entry_id}: duplicate entry id (also in {seen_ids[key]})"
             )
-        seen_ids[entry.entry_id] = entry.source
+        seen_ids[key] = entry.source
 
         if not entry.snippet.strip():
             static_errors.append(f"  [{entry.source}] {entry.entry_id}: empty snippet")
@@ -265,7 +304,13 @@ def main() -> int:
                 f"  [{entry.source}] {entry.entry_id}: missing import(s) {', '.join(repr(p) for p in missing_pkgs)}"
             )
 
-        expected_call = f"desktop_ui::{entry.symbol}("
+        spare_pkgs = sorted(imported_pkgs - used_pkgs)
+        if spare_pkgs:
+            static_errors.append(
+                f"  [{entry.source}] {entry.entry_id}: imports what it does not use: {', '.join(repr(p) for p in spare_pkgs)}"
+            )
+
+        expected_call = f"{entry.package}::{entry.symbol}("
         if expected_call not in body_code:
             static_errors.append(
                 f"  [{entry.source}] {entry.entry_id}: snippet does not call `{expected_call}`"
@@ -289,13 +334,18 @@ def main() -> int:
     for idx, entry in enumerate(entries):
         _, body = _split_snippet(entry.snippet)
         start_line = len(lines_out) + 1
-        lines_out.append("#render_thread")
-        lines_out.append(f"fn _snippet_check_{idx}(parent : view::View) -> Unit {{")
-        lines_out.append("  let _ = {")
-        for line in body:
-            lines_out.append("    " + line if line.strip() else "")
-        lines_out.append("  }")
-        lines_out.append("}")
+        name = f"_snippet_check_{idx}"
+        if any(line.startswith("pub fn demo(") for line in body):
+            # (a file of its own: as it is, its one function called otherwise, that they stand in one file)
+            lines_out.extend(line.replace("pub fn demo(", f"fn {name}(") if line.startswith("pub fn demo(") else line for line in body)
+        else:
+            lines_out.append("#render_thread")
+            lines_out.append(f"fn {name}(parent : view::View) -> Unit {{")
+            lines_out.append("  let _ = {")
+            for line in body:
+                lines_out.append("    " + line if line.strip() else "")
+            lines_out.append("  }")
+            lines_out.append("}")
         end_line = len(lines_out)
         line_ranges.append((start_line, end_line, entry))
         lines_out.append("")
@@ -320,7 +370,7 @@ def main() -> int:
         if result.get("ok") is True and proc.returncode == 0:
             elapsed = time.monotonic() - start
             print(
-                f"check_snippets: {len(entries)}/{len(entries)} desktop snippets compiled cleanly ({elapsed:.2f}s)"
+                f"check_snippets: {len(entries)} snippets compiled cleanly ({elapsed:.2f}s)"
             )
             return 0
 
@@ -337,7 +387,7 @@ def main() -> int:
                 for s_line, e_line, entry in line_ranges:
                     if s_line <= line <= e_line:
                         matched = entry
-                        snippet_line = max(1, line - s_line - 2)
+                        snippet_line = max(1, line - s_line - (2 if entry.package == "desktop_ui" else 1))
                         break
             if matched is not None:
                 failing_ids.add(matched.entry_id)

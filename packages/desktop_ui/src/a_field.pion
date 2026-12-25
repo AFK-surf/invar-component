@@ -63,32 +63,35 @@ fn field_first[T](v : view::View, all : Array[(view::NodeId, T)]) -> Option[((vi
   None
 }
 
-///| One field as what sends it keeps it: what its value is refused for as it is sent (`None`: nothing), and whether it says
-///| something is wrong now.
+///| One field as what sends it keeps it: what its value is refused for as it is sent (`None`: nothing), whether it says
+///| something is wrong now, and which of its controls something is still to be given in (`missing`). `tried`: it was sent
+///| with something refused, so it says what is wrong with its value from then on, until all of it is sent (one that came
+///| since says nothing yet).
 struct FormField {
   refused : () -> Option[String]
   wrong : () -> Bool
+  missing : () -> Array[(view::NodeId, FieldControl)]
+  tried : signals::Signal[Bool]
 }
 
 ///| What is sent together, and refused together: the fields of a `Form`, sent by itself (`send`: its `on_submit`), or of a
 ///| dialog, a sheet or a drawer, sent by its main answer. `sends`: whether anything sends it; a form with no `on_submit` on
-///| a page, a dialog that only closes, count what is wrong in them and no more. `off`: sent by nothing. `tried`: sent with
-///| something refused, so each field says what is wrong with its value from then on, until all of it is sent. `mains`: the
+///| a page, a dialog that only closes, count what is wrong in them and no more. `off`: sent by nothing. `mains`: the
 ///| buttons that send it. Return is a press on the last of them, so there is one way to send, and one place that is off or
-///| waiting. `from`: where the keys were as it was sent.
+///| waiting. `from`: where the keys were as it was sent. `folds`: what of it folds away, and what opens each.
 struct FieldForm {
   fields : signals::Signal[Array[(view::NodeId, FormField)]]
   mains : signals::Signal[Array[(view::NodeId, view::View)]]
-  tried : signals::Signal[Bool]
   from : signals::Ref[Option[view::NodeId]]
+  folds : signals::Signal[Array[(view::NodeId, () -> Unit)]]
   send : Option[() -> Unit]
   sends : Bool
   off : () -> Bool
 }
 
 ///| A control in a field, as the field knows it: what it is called, what a press on the field's label does to it (`None`: the
-///| keys given to it), whether nothing is given in it, for a field that asks for something, and what it finds wrong by
-///| itself, in words (`finds`, where it is one that may). All followed.
+///| keys given to it), whether something is still to be given in it (`empty`: nothing is, and it is not off), for a field
+///| that asks for something, and what it finds wrong by itself, in words (`finds`, where it is one that may). All followed.
 struct FieldControl {
   name : () -> String
   on_label : Option[() -> Unit]
@@ -125,23 +128,35 @@ let field_state_ctx : ui_context::Context[FieldState] = ui_context::Context::new
 
 ///| `v`, a modal surface (a dialog's card, a sheet, a drawer, a tray's step), made what the fields it holds are sent with,
 ///| all together, by its main answer (`dialog_foot`) where it has one (`sends`). Return, or ⌘Return, that nothing in it had
-///| a use for presses that answer, wherever the keys are. Call before `v` holds anything.
+///| a use for presses that answer, with the keys in it or on nothing; what opens over it (a popover) has its own. Call
+///| before `v` holds anything.
 fn field_form_over(v : view::View, sends~ : Bool) -> Unit {
   field_state_ctx.provide_is(v, FieldState::{ ..field_state_none(), form: Some(field_form_new(None, sends~)) })
-  let _ = v.owns(v.on_key_removable(fn(k : view::Key) -> Bool { field_sends(v, k) && field_return(v) }))
+  let _ = v.owns(v.on_key_removable(fn(k : view::Key) -> Bool {
+    field_sends(v, k) && (v.has_focus_within() || v.tree.focused_now().0 is None) && field_return(v)
+  }))
 }
 
-///| Nothing in it yet, not tried: sent by `send` where one is given, by an answer of what holds it where it `sends` all the
+///| Nothing in it yet: sent by `send` where one is given, by an answer of what holds it where it `sends` all the
 ///| same, by neither while `off`.
 fn field_form_new(send : Option[() -> Unit], sends~ : Bool, off~ : () -> Bool = fn() { false }) -> FieldForm {
   FieldForm::{
     fields: signals::signal_ref([]),
     mains: signals::signal_ref([]),
-    tried: signals::signal(false),
     from: signals::ref_new(None),
+    folds: signals::signal_ref([]),
     send,
     sends,
     off,
+  }
+}
+
+///| `v` a part that folds away, `open` opening it: what is sent with it opens it where the first of its fields that is wrong
+///| stands in it.
+fn field_folds(v : view::View, open : () -> Unit) -> Unit {
+  match field_state_ctx.untracked(v).form {
+    Some(f) => field_kept(v, f.folds, open)
+    None => ()
   }
 }
 
@@ -164,7 +179,9 @@ fn field_form_wrong(f : FieldForm) -> Array[(view::NodeId, FormField)] {
 fn field_form_send(v : view::View, f : FieldForm, act : () -> Unit) -> Unit {
   entry_settle(v)
   let refused = signals::untracked(fn() { collections::arr_find_first(f.fields.get(), fn(one) { (one.1.refused)() is Some(_) }) is Some(_) })
-  f.tried.set(refused)
+  for one in f.fields.untracked() {
+    one.1.tried.set(refused)
+  }
   f.from.v = v.tree.focused_now().0
   if !refused { act() }
   field_form_to_wrong(v, f)
@@ -175,26 +192,40 @@ fn field_form_submit(v : view::View, f : FieldForm) -> Unit {
   if f.send is Some(go) { field_form_send(v, f, go) }
 }
 
-///| The keys to the first field of `f`, as Tab goes, that says something is wrong with it, all of it brought into sight;
-///| where they are in it already, or none says so, they stay.
+///| The keys to the first field of `f`, as Tab goes, that says something is wrong with it, all of it brought into sight: to
+///| the first of its controls that something is still to be given in, where it has one. Where they are there already, or
+///| none says so, they stay, and where they went on to something else since it was sent. Where all of those are folded away,
+///| what the first is in opens (`field_folds`), and it has them as it has.
 fn field_form_to_wrong(v : view::View, f : FieldForm) -> Unit {
-  guard field_first(v, signals::untracked(fn() { field_form_wrong(f) })) is Some(((field, _), first)) else { return }
-  match v.tree.focused_now().0 {
-    Some(now) if v.tree.holds(field, now) => ()
-    _ => { let _ = v.tree.focus_to(Some(first), visible=true) }
+  let wrong = signals::untracked(fn() { field_form_wrong(f) })
+  // (whether there is no more to do for it)
+  let go = fn() -> Bool {
+    let now = v.tree.focused_now().0
+    guard now == f.from.v else { return true }
+    guard field_first(v, wrong) is Some(((field, one), first)) else { return wrong.length() == 0 }
+    let (at, first) = match field_first(v, signals::untracked(one.missing)) {
+      Some(((at, _), first)) => (at, first)
+      None => (field, first)
+    }
+    match now {
+      Some(now) if v.tree.holds(at, now) => ()
+      _ => { let _ = v.tree.focus_to(Some(first), visible=true) }
+    }
+    v.tree.show_in_sight(field)
+    true
   }
-  v.tree.show_in_sight(field)
+  if !go() {
+    for fold in f.folds.untracked() {
+      if v.tree.holds(fold.0, wrong[0].0) { (fold.1)() }
+    }
+    ui::after_frame(fn() { let _ = go() })
+  }
 }
 
-///| `v` a button that sends `f`, while it lives; `waiting` (followed) while what it was sent for goes on. That over, the
-///| keys go to what it found wrong, unless they went on meanwhile to something else.
-fn field_form_main(v : view::View, f : FieldForm, waiting : () -> Bool) -> Unit {
-  field_kept(v, f.mains, v)
-  v.reacts(waiting, fn(on : Bool) -> Unit {
-    if !on && v.tree.focused_now().0 == f.from.v {
-      field_form_to_wrong(v, f)
-    }
-  }, at_start=false)
+///| `v` a button that sends `f`; `waiting` (followed) while what it was sent for goes on. That over, the keys go to what it
+///| found wrong.
+fn field_form_waits(v : view::View, f : FieldForm, waiting : () -> Bool) -> Unit {
+  v.reacts(waiting, fn(on : Bool) -> Unit { if !on { field_form_to_wrong(v, f) } }, at_start=false)
 }
 
 ///| Return in `v` that nothing in it had a use for, or ⌘Return: a press on the button that sends what `v` stands in
@@ -249,17 +280,20 @@ fn field_name_of(v : view::View, own : Option[() -> String], otherwise? : () -> 
 ///| `v`, the node a control says itself on, made a control of the field that holds it, called `name` (`field_name_of`). It is
 ///| read with what the field says: asked for, what is wrong with it or what describes it. Called by the field's label, a
 ///| press on that label is a press on it: `on_label`, unless said the keys given to it, or to the first thing in it that
-///| takes them. `empty`: nothing is given in it, which a field that asks for something is refused for; a control that always
-///| has a value never is. `finds`: what it finds wrong itself, said in the field's line. Nothing where no field holds it.
+///| takes them. `empty`: nothing is given in it, which a field that asks for something is refused for; one that is `off` (by
+///| its own say or that of what holds it), or always has a value, never is. `finds`: what it finds wrong itself, said in the
+///| field's line. Nothing where no field holds it.
 fn field_control(
   v : view::View,
   name : () -> String,
+  off~ : () -> Bool,
   on_label? : () -> Unit,
   empty~ : () -> Bool = fn() { false },
   finds? : () -> Option[String],
 ) -> Unit {
   let st = field_state_ctx.untracked(v)
   guard st.held is Some(held) else { return }
+  let off = pressable_off(v, off)
   let _ = v.says_over(fn(s : view::Said) -> view::Said {
     let told = (st.told)()
     view::Said::{
@@ -268,9 +302,14 @@ fn field_control(
       description: if told == "" { s.description } else if s.description == "" { told } else { "\{told} \{s.description}" },
     }
   })
-  field_kept(v, held, FieldControl::{ name, on_label, empty, finds })
-  // (what it holds itself is its own, no control of that field's: a group's check boxes, a picker's hex)
-  field_state_ctx.provide_is(v, FieldState::{ ..st, held: None })
+  field_kept(v, held, FieldControl::{ name, on_label, empty: fn() { !off() && empty() }, finds })
+  field_own(v)
+}
+
+///| What `v` holds is its own, no control of the field round it: a group's check boxes, a picker's hex, a table's filter and
+///| the boxes of its rows. Call before `v` holds anything.
+fn field_own(v : view::View) -> Unit {
+  field_state_ctx.provide_is(v, FieldState::{ ..field_state_ctx.untracked(v), held: None })
 }
 
 ///| Those of the controls `held` by a field that are called by its `label` (followed): one with a name of its own is not (a

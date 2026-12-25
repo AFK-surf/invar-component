@@ -1,4 +1,6 @@
+import "collections"
 import "desktop_audit"
+import "signals"
 import "ui"
 import "view"
 
@@ -10,7 +12,10 @@ test "a_entry: what is typed is given up before a press outside it is done, not 
   }
   let t = test_support_tester(test_support_preset(), fn(p) {
     let _ = p.box(fn(typed : view::View) -> Unit {
-      entry_gives_up(typed, field, fn() { false }, fn() { log.push("given up") })
+      let _ = entry_gives_up(typed, field, fn() { false }, fn() { "" }, fn(words) {
+        log.push("given up \{words}")
+        false
+      })
       let _ = entry_words(typed, field, label_by=fn() { "To" })
       press(typed, "Part of it")
       overlay_layer(typed, fn(layer) { press(layer.box(fn(card : view::View) -> Unit { let _ = card.margin(view::Live::Is((0.0, 400.0, 0.0, 0.0))) }), "Opened from it") })
@@ -24,6 +29,170 @@ test "a_entry: what is typed is given up before a press outside it is done, not 
     t.click(view::Role::Button, label=name)
     desktop_audit::walk_on(t, 10)
   }
-  assert_eq(log.join(", "), "Part of it, Opened from it, given up, Outside it")
+  assert_eq(log.join(", "), "Part of it, Opened from it, given up an, Outside it")
   assert_true(field.focused())
+}
+
+test "a_entry: only what is typed is told, once, and it shows what is kept of it: a number, a time, a hex left as they were, set from outside with the keys in them, typed, turned off as they are typed" {
+  let faults : Array[String] = []
+  let hex = words_default.pickers.hex
+  // (what makes each: its value read and set as words, what it shows first, words typed and what they come to)
+  for case in [("number", "4", "9", "7", "7"), ("time", "08:15", "10:30", "9:5", "09:05"), ("hex", "3B82F6", "FF0000", "00ff00", "00FF00"), ("tag", "", "", "Bo", "")] {
+    let (what, first, other, typed, kept) = case
+    let log : Array[String] = []
+    let off = signals::signal(false)
+    let n = signals::signal(4.0)
+    let at = signals::signal(TimeOfDay::new(8, 15))
+    let ink = signals::signal(0x3B82F6FFL)
+    let tags : signals::Signal[Array[String]] = signals::signal([])
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let _ = Field(p, label=fn() { "It" }, disabled=fn() { off.get() }, children=fn(c) {
+        match what {
+          "number" => { let _ = NumberInput(c, value=fn() { n.get() }, on_change=fn(x) { log.push("told"); n.set(x) }) }
+          "time" => { let _ = TimePicker(c, value=fn() { Some(at.get()) }, on_change=fn(x) { log.push("told"); at.set(x) }) }
+          "hex" => { let _ = ColorPicker(c, color=fn() { ink.get() }, on_change=fn(x) { log.push("told"); ink.set(x) }) }
+          _ => { let _ = TokenField(c, field=ui::Field::new(), placeholder=fn() { "Add" }, tokens=fn() { tags.get() }, on_add=fn(x) { log.push("told"); tags.set([x]) }, on_remove=fn(_x) { () }) }
+        }
+      })
+      let _ = Input(p, field=ui::Field::new(), label=fn() { "Next" })
+    })
+    let name = if what == "hex" { hex } else { "It" }
+    let shows = fn() { t.get(view::Role::TextField, label=name).value }
+    let into = fn() {
+      let r = t.get(view::Role::TextField, label=name).rect
+      t.tap(r.0 + 4.0, r.1 + r.3 / 2.0)
+      t.key(ui::key_code_select_all)
+      desktop_audit::walk_on(t, 40)
+    }
+    let leaves = fn() {
+      let r = t.get(view::Role::TextField, label="Next").rect
+      t.tap(r.0 + 4.0, r.1 + r.3 / 2.0)
+      desktop_audit::walk_on(t, 40)
+    }
+    let holds = fn(when : String, times : Int, want : String) {
+      if log.length() != times || shows() != want { faults.push("\{what}, \{when}: told \{log.length()} times, not \{times}, shows \"\{shows()}\", not \"\{want}\"") }
+      log.clear()
+    }
+    into()
+    leaves()
+    holds("gone through", 0, first)
+    into()
+    signals::batch(fn() {
+      n.set(9.0)
+      at.set(TimeOfDay::new(10, 30))
+      ink.set(0xFF0000FFL)
+    })
+    desktop_audit::walk_on(t, 40)
+    holds("set from outside with the keys in it", 0, other)
+    leaves()
+    holds("then left", 0, other)
+    into()
+    t.type_text(typed)
+    leaves()
+    holds("typed and left", 1, kept)
+    signals::batch(fn() {
+      n.set(9.0)
+      at.set(TimeOfDay::new(10, 30))
+      ink.set(0xFF0000FFL)
+      tags.set([])
+    })
+    desktop_audit::walk_on(t, 40)
+    into()
+    t.type_text(typed)
+    desktop_audit::walk_on(t, 40)
+    off.set(true)
+    desktop_audit::walk_on(t, 40)
+    holds("turned off as it is typed", 1, kept)
+    off.set(false)
+    leaves()
+    holds("on again and left", 0, kept)
+    t.dispose()
+  }
+  debug_assert(faults.length() == 0, faults.join("\n"))
+}
+
+test "a_entry: a number shown rounded or held within its bounds is not told so till it is typed; what the app makes of one is what is shown; a step goes on from what is typed" {
+  for case in [(4.6, 0), (150.0, 0)] {
+    let (value, _) = case
+    let told : Array[Double] = []
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let _ = NumberInput(p, label=fn() { "Width" }, value=fn() { value }, on_change=fn(x) { told.push(x) })
+      let _ = Button(p, label=fn() { "Beside" }, on_press=fn() { () })
+    })
+    t.tab()
+    t.click(view::Role::Button, label="Beside")
+    t.tab()
+    let _ = t.frames(3, ms=16.0)
+    debug_assert(told.length() == 0, "\{value}: told \{told.length()} times by going through it")
+    t.dispose()
+  }
+  // (an app that keeps even numbers alone)
+  let n = signals::signal(4.0)
+  let at = signals::signal(TimeOfDay::new(8, 15))
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = NumberInput(p, label=fn() { "Seats" }, value=fn() { n.get() }, on_change=fn(x) { n.set((x / 2.0).floor() * 2.0) })
+    let _ = TimePicker(p, label=fn() { "At" }, value=fn() { Some(at.get()) }, on_change=fn(x) { at.set(x) })
+  })
+  let seats = fn() { t.get(view::Role::TextField, label="Seats").value }
+  t.tab()
+  t.key(ui::key_code_select_all)
+  t.type_text("7")
+  t.key(ui::key_enter)
+  let _ = t.frames(3, ms=16.0)
+  assert_eq(seats(), "6")
+  t.key(ui::key_code_up)
+  let _ = t.frames(3, ms=16.0)
+  assert_eq(seats(), "6")
+  t.key(ui::key_code_select_all)
+  t.type_text("33")
+  t.key(ui::key_code_up)
+  let _ = t.frames(3, ms=16.0)
+  debug_assert(seats() == "32" && n.untracked() == 32.0, "typed 33, kept 32, stepped: \{seats()}")
+  test_support_tab_to(t, "At")
+  t.key(ui::key_code_select_all)
+  t.type_text("16:45")
+  t.key(ui::key_code_up)
+  let _ = t.frames(3, ms=16.0)
+  assert_eq(t.get(view::Role::TextField, label="At").value, "16:46")
+  t.dispose()
+}
+
+test "a_entry: what is typed is told before whatever else is pressed acts on it: a choice, a tab, a chip, a switch, a card, an app's own press; and by a screen reader's press on a button" {
+  let faults : Array[String] = []
+  for what in ["choice", "tab", "chip", "toggle", "switch", "radio", "card", "own", "reader"] {
+    let at : signals::Signal[Array[Double]] = signals::signal([])
+    let n = signals::signal(100.0)
+    let act = fn() { at.set([n.untracked()]) }
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let _ = NumberInput(p, label=fn() { "Width" }, max=900.0, value=fn() { n.get() }, on_change=fn(x) { n.set(x) })
+      let _ = p.box(fn(c : view::View) -> Unit {
+        let _ = c.width(view::Live::Is(Some(200.0)))
+        let two = fn() { ["px", "em"] }
+        match what {
+          "choice" => { let _ = Segmented(c, label=fn() { "Unit" }, labels=two, selected=fn() { 0 }, on_select=fn(_i) { act() }) }
+          "tab" => { let _ = Tabs(c, labels=two, selected=fn() { 0 }, on_select=fn(_i) { act() }) }
+          "chip" => { let _ = ChoiceChips(c, label=fn() { "Unit" }, labels=two, selected=fn() { 0 }, on_select=fn(_i) { act() }) }
+          "toggle" => { let _ = Toggle(c, label=fn() { "em" }, on=fn() { false }, on_change=fn(_on) { act() }) }
+          "switch" => { let _ = Switch(c, label=fn() { "em" }, on=fn() { false }, on_change=fn(_on) { act() }) }
+          "radio" => { let _ = RadioGroup(c, label=fn() { "Unit" }, value=fn() { "px" }, on_change=fn(_i) { act() }, choices=fn() { [RadioChoice::new("px", "px"), RadioChoice::new("em", "em")] }) }
+          "card" => { let _ = RadioCards(c, label=fn() { "Unit" }, chosen=fn() { 0 }, on_change=fn(_i) { act() }, options=fn() { [ChoiceCard::new("px"), ChoiceCard::new("em")] }) }
+          "own" => { let _ = Body(c.says(view::Live::Is(Some(view::said(view::Role::Button, label="em")))).on_press(act).fixed(80.0, 30.0), text=fn() { "em" }) }
+          _ => { let _ = Button(c, label=fn() { "em" }, on_press=act) }
+        }
+      })
+    })
+    t.tab()
+    t.key(ui::key_code_select_all)
+    t.type_text("250")
+    let _ = t.frames(3, ms=16.0)
+    match what {
+      "switch" => t.click(view::Role::Switch, label="em")
+      "reader" => t.act(view::Role::Button, view::Action::Activate, label="em")
+      _ => { let _ = t.tap_text("em") }
+    }
+    desktop_audit::walk_on(t, 20)
+    if at.untracked() != [250.0] { faults.push("\{what}: acted on \{collections::arr_map(at.untracked(), fn(x : Double) -> String { "\{x}" }).join(", ")}, not on the 250 typed") }
+    t.dispose()
+  }
+  debug_assert(faults.length() == 0, faults.join("\n"))
 }
