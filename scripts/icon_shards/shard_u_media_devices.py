@@ -201,8 +201,8 @@ def signals(add):
     wave = 'Q', 1, 0, circle_arc(*source, 3.5, 230, 310)
     add('hotspot', 'upright', phone, *dot(*source, 1, 0), wave, pivots=[(8, 8), source])
     # The phone gives up its width to the buzz: a shallow one is a wobbly line at 12 px.
-    phone, buzz = ('B', 0, 8, [(4.5, 1), (11.5, 1), (11.5, 15), (4.5, 15)]), [(1.75, 4.5), (2.75, 6.75), (1.75, 9.25), (2.75, 11.5)]
-    add('vibrate', 'square', phone, *[bend(run, .5) for run in (buzz, [(16-x, y) for x, y in buzz])], pivots=[(8, 8)])
+    phone, buzz = ('B', 1, 8, [(4.5, 1), (11.5, 1), (11.5, 15), (4.5, 15)]), [(1.75, 4.5), (2.75, 6.75), (1.75, 9.25), (2.75, 11.5)]
+    add('vibrate', 'square', phone, *[bend(run, .5) for run in (buzz, [(16-x, y) for x, y in buzz])], pivots=[(8, 8)]*2)
     # Lines of the pen: as solid columns they were a priority. Four units apart they all fall alike on the pixels, at 12 px as at 16. Each
     # is given by its left side and stays there at every pen: as a sign of lines the four were drawn apart by a thin one, and one stood on
     # a pixel and the next between two.

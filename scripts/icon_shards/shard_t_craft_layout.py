@@ -61,7 +61,7 @@ def paint(add):
     back, tip = (5.5, 10.5, 2.5), (2, 14, 1)
     flank = [(*circle_circle_intersect(back[:2], 9-back[2], tip[:2], 9-tip[2], k)[0], 9) for k in (1, -1)]
     tuft = round_(back, min(flank), tip, max(flank))
-    add('paintbrush', 'square', *plates(0, handle, cut(tuft, grow(handle))), pivots=[(1.75, 14.5)])
+    add('paintbrush', 'square', *plates(0, handle), *plates(1, cut(tuft, grow(handle))), pivots=[(14, 2), (8.25, 7.75)])
     # The foot of every strip is one circle about the pin, so what lies behind never looks out under the front one.
     # Their lines leave it on a tangent and stay on it as they turn. All are lines of the pen, so they meet axis on axis at every weight.
     pin = 4.5, 11.5

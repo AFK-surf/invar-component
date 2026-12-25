@@ -2,8 +2,9 @@ import "desktop_tokens"
 import "paint"
 
 ///| Where a mark that is cut out of a plate is at this moment, and what share of the pen it has. It does what the same
-///| part of the line drawing does. Only ink can turn pale: a cut that is let go closes.
-fn glyph_cut_placed(track : desktop_tokens::IconTrack,pose : desktop_tokens::IconPose,run : Array[Double],closed : Bool,size : Double,half : Double) -> (Array[Array[Double]],Double) {
+///| part of the line drawing does. Only ink can turn pale: a cut that is let go closes. `round`: the outline of part 0
+///| (`glyph_cut_round`), where something goes round an axle that leans.
+fn glyph_cut_placed(track : desktop_tokens::IconTrack,pose : desktop_tokens::IconPose,run : Array[Double],closed : Bool,size : Double,half : Double,round~ : Array[Double]=[]) -> (Array[Array[Double]],Double) {
   if pose.alpha<=desktop_tokens::icon_cut_shut {
     let (left,right)=glyph_cut_reach(run,0)
     let at=track.pivot.0*size/24.0
@@ -20,7 +21,14 @@ fn glyph_cut_placed(track : desktop_tokens::IconTrack,pose : desktop_tokens::Ico
     let seen=glyph_flow((run,false),2.0*half,desktop_tokens::IconLaw::Gleams,pose.flow,(0.0,0.0),true,0.0,size)
     return if seen.is_empty() {([],0.0)}else{([seen[0].0],seen[0].2)}
   }
+  if track.gesture is Shine(_) && track.gone {return (glyph_shone(run,pose.flow),1.0)}
   let s=size/24.0
+  if closed && pose.flow>0.0 && track.gesture.flows() is Some((law,far)) {
+    let out : Array[Array[Double]]=[]
+    for piece in glyph_flow((run,true),0.0,law,pose.flow,(track.pivot.0*s,track.pivot.1*s),false,far*s,size,once=track.gone) {out.push(piece.0)}
+    return (out,1.0)
+  }
+  if closed && pose.turn>0.0 && track.gesture is Roll(apart) {return (glyph_cut_rolled(run,(track.pivot.0*s,track.pivot.1*s),track.reach*s,pose.turn,apart),1.0)}
   let mut pts=run
   if pose.ink<1.0 {
     let line=paint::shape_of([(run,closed)],stroke=if closed {0L}else{255L},width=2.0*half)
@@ -46,6 +54,12 @@ fn glyph_cut_placed(track : desktop_tokens::IconTrack,pose : desktop_tokens::Ico
     return ([animated_glyph_licked(pts,closed,track.duration*pose.flow,far,size)],1.0)
   }
   if closed && track.gesture is Blink {return ([glyph_cut_lid(pts,pose,half)],1.0)}
+  if pose.flow>0.0 && track.gesture is Launch(_,_) {return ([glyph_cut_blown(pts,closed,track,pose,s)],1.0)}
+  if closed && glyph_cut_thick(track,run,round,half,s) is Some(thick) {
+    let fin=glyph_cut_finned(pts,track,pose,thick,s,half_way=track.part>0 && track.behind() is Past(_))
+    // (two areas of a plate that lie on each other are a hole in it, so a fin before its body ends there too)
+    return (if track.behind() is Past(_) {glyph_cut_past(fin,true,round)}else{[fin]},1.0)
+  }
   let (px,py)=glyph_cut_hinge(track,pts,s)
   if closed && (track.gesture is Grow(_) || track.gesture is Sound) && glyph_cut_bar(pts) {
     pts=pts.copy()
@@ -70,9 +84,262 @@ fn glyph_cut_placed(track : desktop_tokens::IconTrack,pose : desktop_tokens::Ico
     Hoop => return (glyph_cut_seen(out,size,desktop_tokens::icon_ring_reach*s-3.0*half),1.0)
     Rim(y) => return ([glyph_cut_above(out,y*s)],1.0)
     Beside(x) => return (glyph_cut_beside(out,px,x*s),1.0)
-    Clear => ()
+    Past(_) | Clear => ()
   }
   ([out],if closed {1.0}else{pose.alpha*pose.pen})
+}
+
+///| The fire of a jet after so many milliseconds (`icon_blast`). It comes out at the pivot of its part, `lean` from the upright. Fins that are
+///| seen from their edge (`IconPose::turn`) are in its way, so it is seen from below them on (`IconTrack::arm`).
+fn glyph_cut_blown(line : Array[Double],closed : Bool,track : desktop_tokens::IconTrack,pose : desktop_tokens::IconPose,s : Double) -> Array[Double] {
+  let ms=track.duration*pose.flow
+  let (face,edge)=(pose.turn.cos(),pose.turn.sin())
+  let stand=track.arm*s*edge*edge
+  let long=track.reach.abs()
+  if long<=0.0 {return line}
+  let pts=animated_glyph_stepped(line,closed,24.0*s)
+  let (px,py)=(track.pivot.0*s,track.pivot.1*s)
+  let (c,d)=(pose.lean.cos(),pose.lean.sin())
+  for i in 0..<(pts.length()/2) {
+    let (x,y)=(pts[2*i]-px,pts[2*i+1]-py)
+    // Across the axle, and down it.
+    let (across,down)=(x*c+y*d,y*c-x*d)
+    let high=down/(long*s)
+    let (further,aside,wider)=desktop_tokens::icon_blast(ms,if high<0.0 {0.0}else if high>1.0 {1.0}else{high},long)
+    // A flame is on the axle and round about it. A jet beside it goes round with what it comes out of.
+    let u=if closed {across*wider+aside*s}else{across*face}
+    let v=down+further*s+(if closed && high<1.0 {stand*(1.0-(if high>0.0 {high}else{0.0}))}else{0.0})
+    pts[2*i]=px+u*c-v*d
+    pts[2*i+1]=py+u*d+v*c
+  }
+  pts
+}
+
+///| How far a plate of this part reaches to either side of itself across its area, where it is seen from its edge as it goes round an axle
+///| that leans: nothing where it does not. `round`: the outline of part 0. A hole in that is only as wide as it is seen.
+fn glyph_cut_thick(track : desktop_tokens::IconTrack,run : Array[Double],round : Array[Double],half : Double,s : Double) -> Option[Double] {
+  match track.gesture {
+    Launch(_,_) => if track.behind() is Past(_) {Some(half)}else{None}
+    Wield(_,_,hilt) => Some(if track.part>0 {hilt*s}else if glyph_cut_within(run,round,s) {0.0}else{half})
+    _ => None
+  }
+}
+
+///| What is seen of a plate as it goes round its axle, `thick` to either side of its own area: never nothing, even from its edge. It is no
+///| thicker anywhere than it is wide there, so a point stays one, and what is round about the axle looks the same from every side.
+///| `wall`: the area is what a wall so wide runs round, and that stays as wide, so the hollow closes first. `half_way`: it keeps to its own
+///| side of the axle, where the other half of the body is on the other.
+fn glyph_cut_finned(area : Array[Double],track : desktop_tokens::IconTrack,pose : desktop_tokens::IconPose,thick : Double,s : Double,wall~ : Double=0.0,half_way~ : Bool=false) -> Array[Double] {
+  let (px,py)=(track.pivot.0*s,track.pivot.1*s)
+  let (c,d)=(pose.lean.cos(),pose.lean.sin())
+  let (edge,face)=(pose.turn.sin().abs(),pose.turn.cos())
+  let n=area.length()/2
+  let own=if track.reach<0.0 {-1.0}else{1.0}
+  let mut round=0.0
+  for i in 0..<n {
+    let j=(i+1)%n
+    round=round+area[2*i]*area[2*j+1]-area[2*j]*area[2*i+1]
+  }
+  let way=if (round<0.0)==(face<0.0) {1.0}else{-1.0}
+  // Which side of the plate the edge from one point to the next is on, as it is seen now. One that runs straight across is on neither.
+  let side=fn(i : Int){
+    let j=(i+1)%n
+    let (x,y)=(area[2*j]-area[2*i],area[2*j+1]-area[2*i+1])
+    let along=way*(y*c-x*d)
+    if along*along<0.001*(x*x+y*y) {0.0}else if along<0.0 {-1.0}else{1.0}
+  }
+  let out : Array[Double]=[]
+  let mut was=side(n-1)
+  for i in 0..<n {
+    let q=animated_glyph_bent(area[2*i],area[2*i+1],(px,py),pose,24.0*s)
+    let wide=((area[2*i]-px)*c+(area[2*i+1]-py)*d).abs()
+    let at=(q.0-px)*c+(q.1-py)*d
+    let more=edge*(if wide<thick {wide}else{thick})-wall*(1.0-face.abs())
+    let put=fn(to : Double){
+      // On the side of the axle it lies on it bulges as a round thing does, and a hollow closes on the axle.
+      let to=if to==0.0 || wall>0.0 {if at<0.0 {-1.0}else{1.0}}else{to}
+      let now=if to*at<0.0 {at+to*more}else if more>0.0 {to*(at*at+more*more).sqrt()}else if at.abs()+more>0.0 {at+to*more}else{0.0}
+      let now=if half_way && now*own*face<0.0 {0.0}else{now}
+      out.push(q.0+(now-at)*c)
+      out.push(q.1+(now-at)*d)
+    }
+    // Where one side of it goes over into the other, its end is as wide as it is thick.
+    let next=side(i)
+    if was!=0.0 || next==0.0 || wall>0.0 {put(was)}
+    if next!=was && next!=0.0 && wall==0.0 {put(next)}
+    was=next
+  }
+  out
+}
+
+///| The outline round some lines, with nothing hollow in it: its corners, the way the clock goes.
+fn glyph_cut_round(shapes : Array[paint::Shape]) -> Array[Double] {
+  let at : Array[(Double,Double)]=[]
+  for sh in shapes {for run in sh.outlines {for i in 0..<(run.0.length()/2) {at.push((run.0[2*i],run.0[2*i+1]))}}}
+  if at.is_empty() {return []}
+  // From the topmost on, each time to the point that has all others on its right.
+  let mut first=0
+  for i in 1..<at.length() {if at[i].1<at[first].1 || (at[i].1==at[first].1 && at[i].0<at[first].0) {first=i}}
+  let out : Array[Double]=[]
+  let mut here=first
+  for _ in 0..<at.length() {
+    out.push(at[here].0)
+    out.push(at[here].1)
+    let mut next= -1
+    for i in 0..<at.length() {
+      let (x,y)=(at[i].0-at[here].0,at[i].1-at[here].1)
+      if x*x+y*y<1.0e-9 {continue}
+      if next<0 {next=i;continue}
+      let (u,v)=(at[next].0-at[here].0,at[next].1-at[here].1)
+      let side=u*y-v*x
+      if side<0.0 || (side==0.0 && x*x+y*y>u*u+v*v) {next=i}
+    }
+    if next<0 || next==first {break}
+    here=next
+  }
+  out
+}
+
+///| Whether a run is a hole in the thing whose outline `round` is: no point of it is on that.
+fn glyph_cut_within(run : Array[Double],round : Array[Double],s : Double) -> Bool {
+  if round.length()<6 {return false}
+  for i in 0..<(run.length()/2) {
+    for side in 0..<(round.length()/2) {if glyph_cut_out(round,side,run[2*i],run[2*i+1])> -0.25*s {return false}}
+  }
+  true
+}
+
+///| How far a point is outside one side of an outline that bulges everywhere and goes round with the clock.
+fn glyph_cut_out(round : Array[Double],side : Int,x : Double,y : Double) -> Double {
+  let j=(side+1)%(round.length()/2)
+  let (ax,ay)=(round[2*side],round[2*side+1])
+  let (bx,by)=(round[2*j]-ax,round[2*j+1]-ay)
+  (by*(x-ax)-bx*(y-ay))/(bx*bx+by*by).sqrt()
+}
+
+///| An area in two along one side of an outline that goes round with the clock: what is outside of that, and what is within. An area that
+///| comes to the side more than twice falls into pieces there, with nothing between them.
+fn glyph_cut_halved(run : Array[Double],body : Array[Double],side : Int,under~ : Double=0.0) -> (Array[Array[Double]],Array[Array[Double]]) {
+  let n=run.length()/2
+  if n<3 {return ([],[])}
+  let far : Array[Double]=[]
+  for i in 0..<n {far.push(glyph_cut_out(body,side,run[2*i],run[2*i+1])+under)}
+  let mut first= -1
+  for i in 0..<n {if first<0 && (far[i]>0.0)!=(far[(i+1)%n]>0.0) {first=i}}
+  if first<0 {return if far[0]>0.0 {([run],[])}else{([],[run])}}
+  // The stretches between one place where it comes to the side and the next, each with both of them, and where along the side the first is.
+  let k=(side+1)%(body.length()/2)
+  let (bx,by)=(body[2*k]-body[2*side],body[2*k+1]-body[2*side+1])
+  let stretches : Array[Array[Double]]=[]
+  let outside : Array[Bool]=[]
+  let along : Array[Double]=[]
+  for step in 0..=n {
+    let i=(first+step)%n
+    let j=(i+1)%n
+    let last=stretches.length()-1
+    if step>0 {stretches[last].push(run[2*i]);stretches[last].push(run[2*i+1])}
+    if (far[i]>0.0)==(far[j]>0.0) {continue}
+    let t=far[i]/(far[i]-far[j])
+    let (x,y)=(run[2*i]+(run[2*j]-run[2*i])*t,run[2*i+1]+(run[2*j+1]-run[2*i+1])*t)
+    if step>0 {stretches[last].push(x);stretches[last].push(y)}
+    if step==n {break}
+    stretches.push([x,y])
+    outside.push(far[j]>0.0)
+    along.push(x*bx+y*by)
+  }
+  // In their order along the side every two have the area between them.
+  let count=along.length()
+  let order : Array[Int]=[]
+  for i in 0..<count {
+    order.push(i)
+    let mut at=i
+    while at>0 && along[order[at-1]]>along[order[at]] {let v=order[at];order[at]=order[at-1];order[at-1]=v;at=at-1}
+  }
+  let other : Array[Int]=order.copy()
+  for i in 0..<count {other[order[i]]=order[if i%2==0 {i+1}else{i-1}]}
+  let past : Array[Array[Double]]=[]
+  let within : Array[Array[Double]]=[]
+  let gone : Array[Bool]=[]
+  for _ in 0..<count {gone.push(false)}
+  for i in 0..<count {
+    let piece : Array[Double]=[]
+    let mut at=i
+    while !gone[at] && outside[at]==outside[i] {
+      gone[at]=true
+      for v in stretches[at] {piece.push(v)}
+      at=other[(at+1)%count]
+    }
+    if piece.length()>=6 {(if outside[i] {past}else{within}).push(piece)}
+  }
+  (past,within)
+}
+
+///| What of a run is seen past a body that bulges everywhere and goes round with the clock (`glyph_cut_round`). An area comes in pieces
+///| that lie side by side: what is outside one side of the body, then what of the rest is outside the next one. `under`: so far it goes on beneath the
+///| body, where it is drawn by itself, for two areas that only meet let a hair of light through.
+fn glyph_cut_past(run : Array[Double],closed : Bool,body : Array[Double],under~ : Double=0.0) -> Array[Array[Double]] {
+  let m=body.length()/2
+  let n=run.length()/2
+  if m<3 || n<2 {return [run]}
+  let left : Array[Array[Double]]=[]
+  if closed {
+    let mut rest=[run]
+    for side in 0..<m {
+      let inner : Array[Array[Double]]=[]
+      for area in rest {
+        let (past,within)=glyph_cut_halved(area,body,side,under~)
+        for piece in past {left.push(piece)}
+        for piece in within {inner.push(piece)}
+      }
+      rest=inner
+    }
+    return left
+  }
+  let mut piece : Array[Double]=[]
+  for i in 0..<(n-1) {
+    let (ax,ay)=(run[2*i],run[2*i+1])
+    let (bx,by)=(run[2*i+2]-ax,run[2*i+3]-ay)
+    // From where to where this stretch is within the body.
+    let mut into=0.0
+    let mut past=1.0
+    for side in 0..<m {
+      let (a,b)=(glyph_cut_out(body,side,ax,ay),glyph_cut_out(body,side,ax+bx,ay+by))
+      if a>0.0 && b>0.0 {past= -1.0}
+      else if a>0.0 {let t=a/(a-b);if t>into {into=t}}
+      else if b>0.0 {let t=a/(a-b);if t<past {past=t}}
+    }
+    if piece.is_empty() && (into>0.0 || past<=into) {piece.push(ax);piece.push(ay)}
+    if past<=into {
+      piece.push(ax+bx)
+      piece.push(ay+by)
+      continue
+    }
+    if into>0.0 {piece.push(ax+bx*into);piece.push(ay+by*into)}
+    if piece.length()>=4 {left.push(piece)}
+    piece=[]
+    if past<1.0 {for v in [ax+bx*past,ay+by*past,ax+bx,ay+by] {piece.push(v)}}
+  }
+  if piece.length()>=4 {left.push(piece)}
+  left
+}
+
+///| What is seen of an area on a ball that has rolled so far (radians). `apart`: after so many degrees the ball looks as it did, so as far
+///| behind the area comes the next one. What has gone over the rim lies along it, so an area ends there.
+fn glyph_cut_rolled(area : Array[Double],mid : (Double,Double),r : Double,turn : Double,apart : Double) -> Array[Array[Double]] {
+  let out : Array[Array[Double]]=[]
+  for at in [turn,turn-apart*desktop_tokens::icon_quarter/45.0] {
+    if at.abs()>=4.0*desktop_tokens::icon_quarter {continue}
+    let left : Array[Double]=[]
+    let mut seen=false
+    for i in 0..<(area.length()/2) {
+      let (x,y,front)=desktop_tokens::icon_rolled((area[2*i]-mid.0)/r,(area[2*i+1]-mid.1)/r,at)
+      left.push(mid.0+x*r)
+      left.push(mid.1+y*r)
+      seen=seen || front
+    }
+    if seen {out.push(left)}
+  }
+  out
 }
 
 ///| The pieces of a line that lie within `r` of the middle of an icon.
@@ -122,6 +389,41 @@ fn glyph_cut_beside(line : Array[Double],mid : Double,r : Double) -> Array[Array
       else{run=[]}
     }
     if run.length()>=4 {out.push(run)}
+  }
+  out
+}
+
+///| Where light lies on a face, as the thing is turned so far (`icon_shone`): two bands of it, that lean, and end where it does.
+fn glyph_shone(face : Array[Double],turned : Double) -> Array[Array[Double]] {
+  let slope=desktop_tokens::icon_shine_slope
+  let across=fn(pts : Array[Double],i : Int){pts[2*i]+slope*pts[2*i+1]}
+  let mut lo=1.0e9
+  let mut hi= -1.0e9
+  for i in 0..<(face.length()/2) {
+    let at=across(face,i)
+    if at<lo {lo=at}
+    if at>hi {hi=at}
+  }
+  // What of a loop is on one side of a line across it (`way` 1: further on than `at`).
+  let kept=fn(pts : Array[Double],at : Double,way : Double){
+    let out : Array[Double]=[]
+    let n=pts.length()/2
+    for i in 0..<n {
+      let j=(i+1)%n
+      let (a,b)=(way*(across(pts,i)-at),way*(across(pts,j)-at))
+      if a>=0.0 {out.push(pts[2*i]);out.push(pts[2*i+1])}
+      if (a>=0.0)!=(b>=0.0) {
+        let k=a/(a-b)
+        out.push(pts[2*i]+(pts[2*j]-pts[2*i])*k)
+        out.push(pts[2*i+1]+(pts[2*j+1]-pts[2*i+1])*k)
+      }
+    }
+    out
+  }
+  let out : Array[Array[Double]]=[]
+  for band in desktop_tokens::icon_shone(turned) {
+    let seen=kept(kept(face,lo+(hi-lo)*band.0,1.0),lo+(hi-lo)*band.1,-1.0)
+    if seen.length()>=6 {out.push(seen)}
   }
   out
 }

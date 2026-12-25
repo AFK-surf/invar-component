@@ -69,8 +69,8 @@ def draw_of_the_sea(add):
 
     # A long round mantle with a fin on each side: straight slopes were the roof of a house. The arms are those of `jellyfish`.
     fin, hip = (12.75, 6.25, 1), (11.75, 9.75, 1)
-    add('squid', 'square', *shell(0, even((8, 4, 3), fin, between(fin, hip, 1.75), hip)), *[ripple(x, 10, 14.25) for x in (5.25, 8, 10.75)],
-        *[bead(8-s*1.5, 6.25) for s in SIDES], pivots=[(8, 8)])
+    add('squid', 'square', *shell(0, even((8, 4, 3), fin, between(fin, hip, 1.75), hip)), *[ripple(x, 10, 14.25, part=1) for x in (5.25, 8, 10.75)],
+        *[bead(8-s*1.5, 6.25) for s in SIDES], pivots=[(8, 8), (8, 10.5)])
 
     skull = ease(common(almond(6.5, 8, 5.75, 6), box(-1, 0, 5.75, 16, 0)), .5)
     ribs = [('U', 0, 0, circle_arc(x+4, 8, 4, 180-h, 180+h)) for x, h in ((7.5, 46), (10.5, 32))]

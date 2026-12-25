@@ -34,7 +34,7 @@ def home(add):
     ceiling = pen((1.75, 1.75), (14.25, 1.75))
     rays = [('L', i, 0, [polar(8, 3.5, 5.25, a), polar(8, 3.5, 8.75, a)]) for i, a in ((1, 90), (2, 132), (2, 48))]
     add('downlight', 'square', ceiling, bend([(5.75, 2.25), (5.75, 5.5), (10.25, 5.5), (10.25, 2.25)], [0, 1, 1, 0]), *rays,
-        pivots=[(8, 2), (8, 3.5), (8, 3.5)], solid=(ceiling, *plates(0, box(5, 1.25, 11, 6.25, [.25, .25, 1.75, 1.75])), *rays))
+        pivots=[(8, 2), (8, 11), (8, 11)], solid=(ceiling, *plates(0, box(5, 1.25, 11, 6.25, [.25, .25, 1.75, 1.75])), *rays))
     # The spout is a quarter of a ring, as wide at its mouth as at the wall: both its rounds have one middle, and a lip on it is a lump.
     pipe = poly([(1, 4), (14, 4), (14, 11), (9.25, 11), (9.25, 8.75), (1, 8.75)], [1, 6, .25, .25, 1.25, 1])
     grip, leak = [pen((5.5, 1.75), (5.5, 4.75)), pen((2.5, 1.75), (8.5, 1.75))], steady(1, drop(11.75, 13.75, 1.25, 12, .5))
@@ -64,7 +64,7 @@ def home(add):
     # Filled, the cloth hangs clear of the rail: grown together with it, the two leave a hole like a vase.
     cloth = join(common(disc(-.75, 1.75, 8), box(-2, 3.5, 9, 9, 0)), common(disc(-1.25, 14.25, 7.25), box(-3, 8, 9, 15, 0)), box(-1, 5, 2.5, 12, 0))
     cloth = ease(cut(cloth, box(-9, 0, 1, 16, 0)), .5)
-    add('curtains', 'square', rod, *hung, pivots=[(8, 2), (4, 2), (12, 2)], solid=(rod, *plates(1, cloth), *plates(2, mirror(cloth))))
+    add('curtains', 'square', rod, *hung, pivots=[(8, 2), (.875, 2), (15.125, 2)], solid=(rod, *plates(1, cloth), *plates(2, mirror(cloth))))
 
     # The lever turns down at its end, as a hand holds it: straight it is the pin of a slider. What is under it is the slot of a key.
     plate, hub, slot = box(1.5, 1, 9, 15, 3), disc(5.25, 5.5, 1.25), bar((5.25, 9), (5.25, 12.25))

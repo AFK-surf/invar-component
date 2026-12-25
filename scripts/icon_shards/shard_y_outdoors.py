@@ -27,7 +27,7 @@ def parasol(cx, base, r=6.75, hollow=4.5):
 def draw(add):
     # The paddle lies beside the hull. Across it the two were a bowl with a spoon.
     hull, paddle = canoe(2.75, 10, 8.5, 4), (pen((1.75, 12.75), (10, 12.75)), *plates(0, box(9.25, 11, 15, 14.5, 1.75)))
-    add('canoe', 'square', *shell(0, hull), *paddle, pivots=[(8, 9.75)], solid=(*plates(0, hull), *paddle), soft=True)
+    add('canoe', 'square', *paddle, *shell(1, hull), pivots=[(8, 12.75), (8, 6.25)], solid=(*paddle, *plates(1, hull)), soft=True)
 
     # Long, and round in the shoulders: a short box on a stick is a paint roller.
     bat, haft, ball = lean(box(5.5, 4.25, 10.5, 16.25, [2.25, 2.25, 1, 1])), leaned(0, (8, -.5), (8, 5)), bead(12.75, 12.5, 1.5, 1)
@@ -36,7 +36,7 @@ def draw(add):
     # It bends under its load, and the reel says what it is. The hook hangs high: near the reel it closed the drawing to a triangle.
     rod, tip = fillet_chain([(1.75, 14.25), (7.5, 3), (13.5, 1.75)], [7]), (13.5, 1.75)
     add('fishing-rod', 'square', ('U', 0, 0, rod), bead(5.25, 10, 1.5), curve(1, line(tip, (13.5, 8)), circle_arc(11.75, 8, 1.75, 0, 180)),
-        pivots=[(8, 8), tip])
+        pivots=[(1.75, 14.25)] * 2)
 
     # The one who stands on them: alone, a pair of skis is two dashes at 12 px, and a boot on one is an ice skate. The body is a single line.
     add('skis', 'square', bead(10.5, 2.75, 1.75), bend([(13, 7.25), (8, 5.75), (5.5, 8.75), (9.25, 10.25), (8.25, 12.75)], [0, 1, 1, .75, 0]),

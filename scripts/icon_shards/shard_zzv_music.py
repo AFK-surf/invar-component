@@ -59,9 +59,9 @@ def beaten(add):
     add('xylophone', 'square', bars(1, 15, 4), *seams, *mallet, pivots=[(8, 8), (14.25, 1.75)], solid=(bars(1, 5, 3), bars(6, 10, 3), bars(11, 15, 3), *mallet))
     # A band round each head: with plain ones the pair was `scissors`. In the solid it stays inside: a cut from edge to edge runs on into the other head.
     hub, egg, y = (8, 11.75), round_((8, 4, 3.25), (8, 6.75, 2.25)), 5
-    pair = lambda half: [part for a in (-32, 32) for part in (
-        skin(0, turn(egg, a, hub)), ('G', 0, (0, 0), [polar(*polar(*hub, hub[1]-y, a-90), x, a) for x in (-half, half)]), ('L', 0, 0, [polar(*hub, r, a-90) for r in (3, -2.75)]))]
-    add('maracas', 'square', *pair(2.25), pivots=[(8, 14)], solid=pair(1.5))
+    pair = lambda half: [part for i, a in enumerate((-32, 32)) for part in (
+        skin(i, turn(egg, a, hub)), ('G', i, (0, 0), [polar(*polar(*hub, hub[1]-y, a-90), x, a) for x in (-half, half)]), ('L', i, 0, [polar(*hub, r, a-90) for r in (3, -2.75)]))]
+    add('maracas', 'square', *pair(2.25), pivots=[(8, 14)] * 2, solid=pair(1.5))
     # The hoop is one dark band with its jingles in it, and the skin is open. It is tilted, as a hand holds it. With dots in a white wall it was a
     # cheese, and from the front, a ring with beads, a virus or a sign of waiting.
     rim, tall = (8, 5, 6.75, 8.5, 2), 5

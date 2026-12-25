@@ -110,7 +110,7 @@ def play(add):
     # The lower half stays whole, so the tail has something to hang from.
     panes = apart(ease(cut(lean(poly(corners, 0)), lean(bar((8, -3), (8, 4.75))), lean(bar((0, 4.5), (16, 4.5)))), .25))
     tail = ('U', 1, 0, fillet_chain(spin([(8, 9.25), (8, 11.25), (10, 12.75), (6, 15.25), (8, 17.25)], 45), [0, 1, 1, 1, 0]))
-    add('kite', 'diagonal', *shell(0, sail), *plates(0, lean(bar((8, -.5), (8, 9.5)))), tail, pivots=[(10.75, 5.25)] * 2, solid=(*plates(0, *panes), tail))
+    add('kite', 'diagonal', *shell(0, sail), *plates(0, lean(bar((8, -.5), (8, 9.5)))), tail, pivots=[(10.75, 5.25), spin([(8, 9.25)], 45)[0]], solid=(*plates(0, *panes), tail))
     body = ease(join(disc(8, 13, 3.75), disc(8, 8.5, 2.75), box(7.25, 0, 8.75, 7, 0), box(6.5, -.75, 9.5, 1.5, [.5, .5, 0, 0])))
     bout = lean(ease(join(disc(8, 12.75, 4), disc(8, 8.25, 3)), .75))
     add('guitar', 'diagonal', *shell(0, bout), ('L', 0, 0, [along(-7), along(-2)]), *plates(0, lean(box(6.25, -1, 9.75, 1.75, .5)), lean(disc(8, 12.25, 1))),
@@ -119,7 +119,7 @@ def play(add):
     # The gaps between the keys are lines of the pen in the outline and air in the solid.
     marks = lambda w, *at: [join(box(x, 0, x+2.5, 8.75, 0), bar((x+1.25, 8), (x+1.25, 16), w, False)) for x in at]
     add('piano', 'square', *shell(0, keys), *plates(0, *[ease(common(m, grow(keys, -.25))) for m in marks(PEN, 4.5, 9)]), solid=plates(0, *apart(ease(cut(keys, *marks(AIR, 4.25, 9.25))))))
-    add('skateboard', 'strip', bend([(1.75, 5.25), (3.5, 7.25), (12.5, 7.25), (14.25, 5.25)], [0, 1.5, 1.5, 0]), *plates(1, disc(4.75, 10.5, 1.5), disc(11.25, 10.5, 1.5)), pivots=[(8, 8), (8, 10.5)])
+    add('skateboard', 'strip', bend([(1.75, 5.25), (3.5, 7.25), (12.5, 7.25), (14.25, 5.25)], [0, 1.5, 1.5, 0]), *plates(0, disc(4.75, 10.5, 1.5), disc(11.25, 10.5, 1.5)), pivots=[(8, 8)])
     marked(add, 'whistle', 'square', ease(join(disc(5.75, 9.25, 4.75), poly([(5.75, 4.5), (15, 4.5), (15, 8.75), (9.5, 8.75), (8, 9.25)], [0, .5, .5, 0, 0])), .75), disc(5.75, 9.25, 1.75))
     stem = poly([(7.25, 6), (8.75, 6), (10.75, 15), (5.25, 15)], 0)
     leaf_, foot = round_((8, 1.5, .5), (11.25, 8.5, 3), (4.75, 8.5, 3)), poly([(7.25, 10.75), (8.75, 10.75), (10.75, 15), (5.25, 15)], .25)

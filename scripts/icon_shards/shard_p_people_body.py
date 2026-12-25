@@ -92,10 +92,10 @@ def body(add):
     lip, slope = polar(*low, high, 270-fall), tan(radians(fall))
     case = [(8.75, 5.25), (15, 5.25), (15, low[1]-(15-low[0])*slope), low, lip, (8.75, lip[1]-(8.75-lip[0])*slope)], [1, 1, 1.5, 1, 1, .75]
     out = lambda way, side: polar(*polar(*low, high/2+side, 270-fall), way, 180-fall)
-    mist = [bead(*out(*spot)) for spot in ((2.25, 0), (4.5, 2), (4.5, -2))]
-    can = lambda foot: plates(1, box(9.75, 1, 14, foot, [.75, .75, .25, .25]))
+    mist = [bead(*out(*spot), part=1) for spot in ((2.25, 0), (4.5, 2), (4.5, -2))]
+    can = lambda foot: plates(2, box(9.75, 1, 14, foot, [.75, .75, .25, .25]))
     # The can stands in the rim. In the solid it keeps so far off the case that there is still air when it is pressed.
-    add('inhaler', 'square', rim(0, *case), *mist, *can(6.25), pivots=[(8, 8), (11.75, 6)], solid=(*plates(0, poly(*case)), *mist, *can(3.75)))
+    add('inhaler', 'square', rim(0, *case), *mist, *can(6.25), pivots=[(8, 8), out(0, 0), (11.75, 6)], solid=(*plates(0, poly(*case)), *mist, *can(3.75)))
     # The upper lip runs from each corner over one large circle into its peak. The corners touch the circle of the lower lip from inside.
     corner, peak, over = (1.75, 8.25, .75), (5.25, 6.25, 2.75), lambda wheel: (16-wheel[0], *wheel[1:])
     side = *max((circle_circle_intersect(corner[:2], 8.25, peak[:2], 6.25, s)[0] for s in (1, -1)), key=lambda p: p[1]), 9

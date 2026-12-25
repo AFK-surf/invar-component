@@ -4,7 +4,7 @@ from math import atan2, degrees, radians, sin
 from icon_bodies import dot
 from icon_cut import bar, box, cut, disc, ease, join, pen, plates, poly, round_, shell
 from icon_geom import chain, circle_arc, circle_line_tangent, fillet_chain, polar, spin
-from icon_parts import bend, curve, lean, leaned, ring_, steady, steam, wall
+from icon_parts import bend, curve, lean, leaned, ring_, spokes, steady, steam, wall
 
 
 def seam(*points):
@@ -83,7 +83,8 @@ def in_the_hand(add):
     hub, haft, neck = (6, 10), lean(box(6.5, -1, 9.5, 4.25, 1.5)), leaned(0, (8, 3), (8, 5))[3][0]
     axle, arm = dot(*hub, 1.25, 0), pen(hub, neck)
     way = join(disc(*hub, 2.25), bar(polar(*hub, -1, -45), polar(*hub, 9, -45), 3.5, False))
-    add('pizza-cutter', 'square', ring_(*hub, 5), arm, *axle, *plates(0, haft), solid=(*plates(0, ease(cut(disc(*hub, 5), way), .5), haft), *axle, arm))
+    add('pizza-cutter', 'square', ring_(*hub, 5), arm, *axle, *plates(0, haft), *spokes((*hub, 5)), hidden=(1,), pivots=[hub, hub],
+        solid=(*plates(0, ease(cut(disc(*hub, 5), way), .5), haft), *spokes((*hub, 5), full=True), *axle, arm))
 
 
 def draw(add):

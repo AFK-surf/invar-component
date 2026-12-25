@@ -43,6 +43,14 @@ def steady(part, *shapes):
     return [(op, i, HOLDS, run) for op, i, _, run in plates(part, *shapes)]
 
 
+def parted(whole, core):
+    """The core of a solid and what is joined to it on the left and on the right, for parts that move apart. Where they meet each has
+    the same points as the other, or a hair of white is seen between two that lie as they are drawn."""
+    skin = grow(core, .0005)
+    left, right = (cut(whole, skin, box(*side, 0)) for side in ((8, -4, 20, 20), (-4, -4, 8, 20)))
+    return common(whole, skin), left, right
+
+
 def bend(pts, r, part=0):
     """A pen line through points, every bend a circle."""
     return ("U", part, 0, fillet_chain(pts, r))
@@ -58,6 +66,16 @@ def ring_(x, y, r, part=0):
 
 def bead(x, y, r=.75, part=0):
     return 'K', part, 0, [(x, y), (r, 0)]
+
+
+def spokes(*wheels, full=False, part=1):
+    """One line across each wheel (its hub and how far it goes), from the middle of its rim to the other side, a part each with the hub for its pivot. It is there only while the wheel
+    turns (`hidden`): at rest a wheel is a plain ring, and one that turns without it is a ring that stands still. In a wheel that is `full` it is
+    white, and the rim stays whole round it."""
+    end = PEN/2+(.5 if full else 0)
+    # (a cut that stays a mark: so near an edge one that parts the plate would run on past it)
+    kind, place = ('G', (0, 0)) if full else ('L', 0)
+    return [(kind, part+i, place, [polar(x, y, r-end, 51), polar(x, y, r-end, 231)]) for i, (x, y, r) in enumerate(wheels)]
 
 
 def along(d):

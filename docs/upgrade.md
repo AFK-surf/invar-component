@@ -568,7 +568,6 @@ A change to a public name adds its row here, in the pull request that makes it.
 | `icon_bolt`, each pair a time and how much is seen by then | each pair the time from which and the time to which the mark is gone |
 | `icon_go`, `icon_quick`, `icon_shut`, `icon_rattle`, `icon_roll`, `icon_tap`, `icon_no`, `icon_blow`, `icon_thump`, `icon_scan`, `icon_push`, `icon_breath`, `icon_swell`, `icon_gesture_rattle` | `IconDrive::at(ms)` of the one that moves it |
 | `icon_yield(name, back)` | `icon_yield(back)` |
-| `IconBody::turn`, `icon_body_of(turn=)` | none: a part alone is turned out of its plane (`IconPose::turn`) |
 | `invar_icons::invar_rotation(id, part)` | none: a part is drawn at the angle it stands at |
 | `desktop_tokens::icon_busy_hinge` | removed; `status-busy` turns through `ui::cycle_spin(..., in_box=true)` about the icon box center |
 | `desktop_ui::menu_dot`, `desktop_tokens::menu_dot_d` | none: a `MenuRadio` row without `lead` now draws a `check` glyph (matching `MenuCheck` and `MenuRadio` with `lead`) |
@@ -583,6 +582,14 @@ A change to a public name adds its row here, in the pull request that makes it.
 | `mobile_ui::glyph_clear(name, size, weight)` | the same, and `style`, the library that draws it (`mobile_tokens::icon_style(v)`) |
 | `desktop_tokens::icon_flame`, the walk of a flame that swelled | `icon_licked(ms, high, beside, tall, far)`: where a point of a flame is, by how high it is in it |
 | a `match` over `desktop_tokens::IconGesture` or `IconEdge` with no arm for the rest | new are `IconGesture::Swivel(face)`, what is round about an upright axle and goes half round it, and `IconEdge::Beside(reach)`, behind the body it goes round |
+| a `match` over `desktop_tokens::IconGesture` with no arm for the rest | new are `Sway(drive, most, twist)` and `Flutter(most)`, what is held by one end or edge and bends; `Ride(way)`, what rolls on wheels; `Keys(degrees)`, what is played with two thumbs; `Press(law, far, x, y, degrees)`, a head under a finger and what it lets out; `Rattle(degrees)`; `Shine(degrees)`. The `Sway`, `Rattle` and `Press` of old are other gestures, told above |
+| `desktop_tokens::IconBody::{ … }` written out | it has a `lean` and a `turn` too: `icon_body_of(lean=, turn=)` |
+| `desktop_tokens::IconGesture::Press(law, far, x, y, degrees)` | `Press(Button, law, far, x, y, degrees)`: who works the last part is said first, so a pot that a hand tips (`Motor`) is one too |
+| a `match` over `desktop_tokens::IconGesture` with no arm for the rest | new are `Trail(drive, x, y, degrees, ms)`, a thing that goes and has a part that hangs loose, and `Roll(degrees)`, a ball that rolls away |
+| a `match` over `desktop_tokens::IconGesture` with no arm for the rest | new is `Dangle(degrees)`, what is worn on a head and has a weight on its soft tail |
+| `desktop_tokens::IconReed`'s `foot`, `way` and `long` | `strand.foot`, `strand.way` and `strand.long`; how it lies at rest is `IconTrack`'s `strand` |
+| a `match` over `desktop_tokens::IconGesture`, `IconDrive` or `IconEdge` with no arm for the rest | new are `Launch(face, lean)`, what flies on its fire and rolls about its own length, `Wield(drive, lean, hilt)`, what a hand rolls so, the drive `Flick`, a wrist that does it once, and `IconEdge::Past(far)`, round a body that bulges everywhere |
+| `invar_icons::invar_new()` | gone, with the days in the list of the set: an icon is found in its category (`invar_group_of`) and by its words (`invar_words`) |
 | Desktop `Dialog`, `Sheet`, `ShareDialog` and `Drawer` gave the first focus to their close button | the first control of what they hold has it, where that is in sight as they open; else their first answer as given (`Cancel` before `Delete`); with neither, the close button as before. A test that presses `Tab` a counted number of times after opening one counts anew |
 | Desktop `Item` in a `Section` or a `WellGroup` stood 8pt in from the well's side | 12pt in, on the line of the section's title and of a `WellRow`: a drawing of a page with such rows is taken anew |
 | Desktop `Field`: a `label` or an `error` too long for its line was cut | it goes on to the next line, and the page under it moves down |

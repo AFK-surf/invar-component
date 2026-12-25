@@ -1,7 +1,7 @@
 """The small tools of hand, yard and house, and what lies in the drawer beside them."""
-from icon_cut import apart, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, rails, round_, shell, turn
+from icon_cut import apart, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, rail, rails, round_, shell, turn
 from icon_geom import circle_circle_intersect, fillet_chain, polar
-from icon_parts import bend, engraved, lean, leaned, moored, ring_, steady
+from icon_parts import bend, engraved, lean, leaned, moored, ring_, spokes, steady
 
 
 def workshop(add):
@@ -36,14 +36,14 @@ def yard(add):
     tub, tyre = poly([(3.5, 1.5), (15, 1.5), (11.5, floor+.5), (5, floor+.5)], [1, 1, 1, .25]), disc(*hub, r)
     rim = 'U', 0, 0, fillet_chain([(4.5, 2.25), (14, 2.25), (11, floor), (5.75, floor)], [.25]*4, True)
     hold, leg = pen((1.75, floor), (5.75, floor)), pen((5.75, floor), (5.75, 14.25))
-    add('wheelbarrow', 'square', rim, hold, leg, ring_(*hub, r), pivots=[(8, 8)],
-        solid=(*plates(0, ease(cut(tub, grow(tyre)), .25), cut(tyre, disc(*hub, .75))), hold, leg))
+    add('wheelbarrow', 'square', rim, hold, leg, ring_(*hub, r), *spokes((*hub, r)), hidden=(1,), pivots=[(8, 8), hub],
+        solid=(*plates(0, ease(cut(tub, grow(tyre)), .25), tyre), ('Q', 0, 0, rail(disc(*hub, .75)[0], True)), hold, leg, *spokes((*hub, r), full=True)))
 
 
 def house(add):
     # Half a ball of rubber on its lip, under a stick as long as the cup is high. With a short stick it is a dish cover, without the lip a bell.
     cup = ease(join(box(2.5, 11.5, 13.5, 15, 0), common(disc(8, 11.5, 4.25), box(0, 0, 16, 12.5, 0))), .75)
-    add('plunger', 'upright', pen((8, 1.75), (8, 7.75)), *shell(0, cup), pivots=[(8, 8)])
+    add('plunger', 'upright', pen((8, 1.75), (8, 7.25)), *shell(0, cup), pivots=[(8, 15)])
     # From the side: the ramp, the wall behind it that runs on into the handle, and the crumbs on their way up. It lies flat: a steep ramp is a
     # hill. From above a pan on a handle is `shovel` or `brush`.
     ramp = [(11.5, 8), (1.75, 11.5), (1.75, 14.25), (12, 14.25)]

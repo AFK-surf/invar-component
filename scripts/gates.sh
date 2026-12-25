@@ -147,7 +147,10 @@ gate() {
     base="$(python3 -B scripts/ci_reach.py)"
     set -- "$@" --affected-from "${base:-$tmpdir/missing}"
     reach=read
-    if [ "${GITHUB_EVENT_NAME:-}" = push ] && [ "${GITHUB_REF:-}" = refs/heads/main ] && [ "$scope" = all ]; then
+    # REACH_FOR_MAIN: ci.yml says it of a pull request of this repository to main, which looks at what passed in it,
+    # whatever its scope. Main's own snapshot is of the whole workspace.
+    if [ "${REACH_FOR_MAIN:-}" = true ] ||
+        { [ "$scope" = all ] && [ "${GITHUB_EVENT_NAME:-}" = push ] && [ "${GITHUB_REF:-}" = refs/heads/main ]; }; then
       reach=write
       set -- "$@" --write-reach "$RUNNER_TEMP/pion-reach-next.json"
     fi
@@ -294,12 +297,12 @@ case "$scope" in
     ;;
 esac
 
-# The tests' programs and what each test reaches, made and not run. The snapshot is unverified and dies with the
-# temporary directory.
+# The tests' programs and what each test reaches, made and not run. The snapshot is unverified: it dies with the temporary
+# directory, or on CI's `main` says which of the tests passed somewhere as they stand (scripts/ci_reach.py --tested).
 build_tests() {
   local started
   started="$(date +%s)"
-  set -- test -D "INVAR_LOOKS_EVERY=$looks_every" --no-run --write-reach "$tmpdir/dry.json" ${tested[@]+"${tested[@]}"}
+  set -- test -D "INVAR_LOOKS_EVERY=$looks_every" --no-run --write-reach "${RUNNER_TEMP:-$tmpdir}/pion-reach-now.json" ${tested[@]+"${tested[@]}"}
   echo "+ pionc $*"
   local rc=0
   "$compiler" "$@" || rc=$?

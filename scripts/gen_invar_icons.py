@@ -405,7 +405,7 @@ def record(name, g, tones, bed=(), off=None):
     rows=[(look,when,run) for look,when in ((under,2),(g['parts'],bool(g['solid'])),(g['solid'],2)) for run in look]
     looks=[[(k,part,side,clockwise_shell(pts) if k in 'VP' else pts) for k,part,side,pts in look] for look in (g['parts'],g['solid'],under)]
     soft=g['soft'] or living(name)
-    bends=[*(corners(looks[2],soft=soft) if g['body'] else [[]]*len(under)),*corners(*looks[:2],soft=soft)]
+    bends=[*(corners(looks[2],soft=soft) if g['body'] else [[]]*len(under)),*corners(*looks[:2],soft=soft,hidden=g['hidden'])]
     alone={when: lines_alone(runs) for runs,when in ((g['parts'],bool(g['solid'])),(g['solid'],2))}
     inks=[*[icon_tones.BODY]*len(under),*tones,*[icon_tones.PLAIN]*len(g['solid'])]
     drawn=[(*row,bent,ink) for row,bent,ink in zip(rows,bends,inks)]
@@ -514,9 +514,7 @@ def browsing():
         '///| The category of each of `invar_names`, as its place in `invar_groups`.',
         'pub fn invar_group_of() -> Array[Int] {',table([groups.index(row[n].group) for n in names()]),'}',
         '///| What else each of `invar_names` may be looked for by, the words apart by a space.',
-        'pub fn invar_words() -> Array[String] {',table([' '.join(row[n].words) for n in names()]),'}',
-        '///| What the last month that brought new icons brought. Nothing while the set is as it began.',
-        'pub fn invar_new() -> Array[String] {',table(icon_catalog.latest(CATALOG)),'}'])+'\n'
+        'pub fn invar_words() -> Array[String] {',table([' '.join(row[n].words) for n in names()]),'}'])+'\n'
 
 
 FILES = {ROOT/'packages/invar_icons/src'/name: make
@@ -527,4 +525,4 @@ if __name__=='__main__':
         icon_tones.keep(masters())
     for path,make in FILES.items():
         path.write_text(make())
-    print(f"{len(CATALOG)} icons and {len(PAIRS)} solid names, {len(icon_catalog.latest(CATALOG))} of them new")
+    print(f"{len(CATALOG)} icons and {len(PAIRS)} solid names")

@@ -4,7 +4,7 @@ from math import atan2, degrees, sqrt
 from icon_cut import (
     PEN, almond, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, rail, rails, round_, shell, trim, turn)
 from icon_geom import circle_arc, circle_circle_intersect, fillet_chain, line, polar, spin
-from icon_parts import bead, behind, bend, curve, lobed, moored, star, steady
+from icon_parts import bead, behind, bend, curve, lobed, moored, spokes, star, steady
 
 
 def leaf(x, y, way, half=2.5, r=2.75):
@@ -80,12 +80,13 @@ def yard(add):
     # A low deck with the motor on it, small wheels and a long handle. The line of the body goes on over both wheels to their inner side, so that
     # the solid is closed along the axle. With a wide gap round each wheel it was a tractor.
     r, hubs = 1.75, ((4, 12.5), (12.5, 12.5))
+    turning = spokes(*[(*p, r+PEN/2) for p in hubs])
     top = fillet_chain([(3.5, 10.25), (3.5, 8.75), (7.25, 8.75), (7.25, 5.75), (10.75, 5.75), (10.75, 8.75), (13, 8.75), (13, 10.25)],
                        [0, .25, 1, .75, .75, 1, 1.25, 0])
     deck = curve(0, circle_arc(*hubs[0], r, 0, -90), circle_arc(4, 10.25, .5, 90, 180), top,
                  circle_arc(12.5, 10.25, .5, 0, 90), circle_arc(*hubs[1], r, -90, -180))
     add('lawn-mower', 'square', ('F', *deck[1:]), pen((5.75, 12.5), (10.75, 12.5)), *[('U', 0, 0, circle_arc(*p, r, 90, 450)) for p in hubs],
-        pen((4.25, 8.75), (1.75, 1.75)), pivots=[(8, 8)], turned=list(hubs))
+        pen((4.25, 8.75), (1.75, 1.75)), *turning, hidden=(1, 2), pivots=[(8, 8), *hubs], turned=list(hubs))
 
     # Rolled up, each turn 1.5 apart. In two bends it was the `snake`.
     y, turns = 4.5, [line((8.5, 4.5), (6.5, 4.5))]

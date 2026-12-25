@@ -233,11 +233,11 @@ def draw_tickets_and_cards(add):
 
     # ------------------------------------------------------------ Perfume
     # Low and wide, where the soap and the spray bottle stand upright. The cap is a part of its own and slides down over its stem when it is
-    # pressed. The drops rest, as those of `inhaler` do: three that fly out of one small face run into each other.
+    # pressed. The mist leaves it at its face, to the side.
     flask, x = [(4.5, 7), (15, 7), (15, 15), (4.5, 15)], 9.75
-    stem, cap = pen((x, 3), (x, 7.5)), plates(1, box(x-1.75, 1, x+1.75, 4.25, .75))
-    mist = plates(0, *[disc(u, v, 1) for u, v in ((5.5, 3.25), (2, 2), (2.25, 5.25))])
-    add('perfume', 'square', ('B', 0, 9, flask), stem, *mist, *cap, pivots=[(8, 8), (x, 4.25)],
+    stem, cap = pen((x, 3), (x, 7.5)), plates(2, box(x-1.75, 1, x+1.75, 4.25, .75))
+    mist = plates(1, *[disc(u, v, 1) for u, v in ((5.5, 3.25), (2, 2), (2.25, 5.25))])
+    add('perfume', 'square', ('B', 0, 9, flask), stem, *mist, *cap, pivots=[(8, 8), (x-1.75, 2.6), (x, 4.25)],
         solid=(*plates(0, poly(flask, 2.25)), stem, *mist, *cap))
 
 

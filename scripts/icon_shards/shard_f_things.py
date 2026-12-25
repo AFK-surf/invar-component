@@ -8,7 +8,7 @@ from math import acos, asin, degrees, sin
 
 from icon_bodies import calendar, carved, charged, heart_line, tick
 from icon_cut import (AIR, HALO, PEN, almond, apart, arc, bar, box, common, cut, disc, ease, grow, join, Line, pen, plates, poly,
-                      rails, ribbon, ring, round_, shell, shift, solid, trim, turn)
+                      rail, rails, ribbon, ring, round_, shell, shift, solid, trim, turn)
 from icon_geom import belt, chain, circle_arc, circle_circle_intersect, fillet_chain, line, polar, spin, valley
 from icon_parts import CORNER_MARKS, TAU, bead, bend, bowl, dome, engraved, moored, rim, spark, star, steady, wall
 
@@ -224,7 +224,8 @@ def play(add):
         solid=(*plates(0, *tails), *plates(1, cut(coin, badge))))
     pad = round_((5, 6.25, 3.25), (11, 6.25, 3.25), (12.75, 11.25, 2.25), (8, 13.75, -3), (3.25, 11.25, 2.25))
     keys = [ease(join(bar((4, 7), (7.5, 7), 1.25, False), bar((5.75, 5.25), (5.75, 8.75), 1.25, False))), disc(10.75, 7, 1)]
-    add('gamepad', 'tray', *shell(0, pad), *steady(0, keys[0]), *plates(0, keys[1]), solid=plates(0, cut(pad, *keys)))
+    add('gamepad', 'tray', *shell(0, pad), *steady(1, keys[0]), *plates(2, keys[1]), pivots=[(8, 8.75), (5.75, 7), (10.75, 7)],
+        solid=(*plates(0, pad), *[('Q', i, 0, rail(key[0], True)) for i, key in enumerate(keys, 1)]))
     die, pips = box(1.5, 1.5, 14.5, 14.5, 3), [disc(*p, 1) for p in ((5.25, 5.25), (10.75, 5.25), (8, 8), (5.25, 10.75), (10.75, 10.75))]
     add('dice', 'square', *shell(0, die), *plates(1, *pips), solid=(*plates(0, cut(die, *pips)), *plates(1)))
     ball = disc(8, 8, 7)
@@ -293,10 +294,11 @@ def objects(add):
     sand = [poly([(4, 3.5), (12, 3.5), (12, 4.5), (9.25, 8), (12, 11.5), (12, 12.5), (4, 12.5), (4, 11.5), (6.75, 8), (4, 4.5)], [.25, .25, 1, .25, 1, .25, .25, 1, .25, 1])]
     pile = poly([(8, 10.75), (9.75, 14.25), (6.25, 14.25)], .5)
     add('hourglass', 'upright', *shell(0, glass), *caps, *plates(1, pile), pivots=[(8, 8)], solid=(*plates(0, *sand), *caps))
-    lugs = [('L', 0, 0, [(1.75, 4), (4, 1.75)]), ('L', 0, 0, [(14.25, 4), (12, 1.75)])]
+    # The bells are what rings, and the clock under them stands.
+    lugs = [('L', 1, 0, [(1.75, 4), (4, 1.75)]), ('L', 1, 0, [(14.25, 4), (12, 1.75)])]
     dial = disc(8, 8.75, 6.25)
     hands = ribbon(fillet_chain([(8, 5.75), (8, 8.75), (10.5, 10)], [0, 1, 0]), PEN)
-    add('alarm-clock', 'square', *shell(0, dial), *plates(0, hands), *lugs, pivots=[(8, 14.25)], solid=(*plates(0, cut(dial, hands)), *lugs))
+    add('alarm-clock', 'square', *shell(0, dial), *plates(0, hands), *lugs, pivots=[(8, 14.25), (8, 8.75)], solid=(*plates(0, cut(dial, hands)), *lugs))
     bow = ribbon(chain(line((4.75, 3.25), (4.75, 10.75)), circle_arc(8, 10.75, 3.25, 180, 0), line((11.25, 10.75), (11.25, 3.25))), 4.5, False)
     bow = turn(ease(bow), 45)
     joints = [bar((2, 6), (7.25, 6), AIR, False), bar((8.75, 6), (14, 6), AIR, False)]
@@ -366,8 +368,8 @@ def objects(add):
     add('crystal-ball', 'upright', *shell(0, orb), *steady(1, glint), *steady(0, plinth), pivots=[(8, 13), (8, 6.75)], solid=(*plates(0, cut(orb, glint), plinth), *plates(1)))
     # One outline from the handle to the hairs, and one line across it. Filled, the handle needs no white and is slimmer.
     brush = lambda x, r, s: poly([(x, 1), (16-x, 1), (16-x, 5.75), (13.75, 5.75), (13.75, 15), (2.25, 15), (2.25, 5.75), (x, 5.75)], [r, r, s, 1.5, 1, 1, 1.5, s])
-    hair = [bend([(3, 9.5), (13, 9.5)], []), *[bend([(x, 14.25), (x, 12)], []) for x in (6.25, 9.75)]]
-    add('brush', 'upright', wall(0, brush(5.75, 2.25, 1)), *hair, pivots=[(8, 2)], solid=plates(0, *engraved(brush(6.25, 1.75, .75), pen((0, 9.5), (16, 9.5)), *[pen((x, 12), (x, 17)) for x in (6.25, 9.75)])))
+    hair = [bend([(3, 9.5), (13, 9.5)], []), *[bend([(x, 14.25), (x, 12)], [], 1) for x in (6.25, 9.75)]]
+    add('brush', 'upright', wall(0, brush(5.75, 2.25, 1)), *hair, pivots=[(8, 2), (8, 9.5)], solid=plates(0, *engraved(brush(6.25, 1.75, .75), pen((0, 9.5), (16, 9.5)), *[pen((x, 12), (x, 17)) for x in (6.25, 9.75)])))
     # Brim, body and handle meet on their axes.
     pail = poly([(2.5, 7.5), (13.5, 7.5), (12.25, 15), (3.75, 15)], [.25, .25, 1.5, 1.5])
     brim, lift = bend([(2.5, 6), (13.5, 6)], []), ('U', 1, 0, circle_arc(8, 6, 4.25, 180, 360))
@@ -389,8 +391,10 @@ def objects(add):
     add('door', 'upright', *rails(2, [frame(14.25)]), *rails(1, [frame(14.25)]), sill, *plates(2, disc(9.5, 8, 1)), pivots=[(8, 8), (8, 8), (3.75, 14.25)], hidden=(1,),
         solid=(('U', 1, 0, frame(14.25)), *plates(2, leaf), sill))
     gong = ('U', 0, 0, circle_arc(8, 13, 5.25, 180, 360)), bend([(1.75, 13), (14.25, 13)], [])
-    press = bend([(8, 4.75), (8, 7.75)], [], 1), bend([(6.75, 4.75), (9.25, 4.75)], [], 1)
-    add('service-bell', 'tray', *gong, *press, pivots=[(8, 13), (8, 5)], solid=(*plates(0, dome(8, 13, 6)), gong[1], *press))
+    # The knob goes down into its neck, which stands, and the sound leaves the bell on both sides of it.
+    neck, press = bend([(8, 6.5), (8, 7.75)], []), (bend([(8, 4.75), (8, 6.5)], [], 2), bend([(6.75, 4.75), (9.25, 4.75)], [], 2))
+    sound = [pen(polar(8, 13, 8.25, a), polar(8, 13, 10.25, a), part=1) for a in (-128, -52)]
+    add('service-bell', 'tray', *gong, neck, *sound, *press, hidden=(1,), pivots=[(8, 13), (8, 13), (8, 5)], solid=(*plates(0, dome(8, 13, 6)), gong[1], neck, *sound, *press))
 
 
 def devices(add):

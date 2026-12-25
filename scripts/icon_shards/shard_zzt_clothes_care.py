@@ -104,7 +104,7 @@ def care(add):
     rise = 6.25-sqrt(4**2-2.5**2)
     tuft = turn(round_((8, 6.25, 6), (10.5, rise, 2), (9.25, 8, .5), (6.75, 8, .5), (5.5, rise, 2)), 45)
     hold = turn(poly([(6.25, 9.5), (9.75, 9.5), (9, 17.5), (7, 17.5)], [.5, .5, 1, 1]), 45)
-    add('makeup-brush', 'square', *shell(0, tuft), *plates(0, hold), pivots=[spin([(8, 16.5)], 45)[0]], solid=plates(0, tuft, hold))
+    add('makeup-brush', 'square', *shell(1, tuft), *plates(0, hold), pivots=spin([(8, 16.5), (8, 8)], 45), solid=(*plates(1, tuft), *plates(0, hold)))
     # What is in the pot says what it is for: shut, it was a pan. The cream lies low and soft: with a tip it was a pie.
     pot, glass = box(1, 8.5, 15, 15, [.25, .25, 3.25, 3.25]), ('B', 0, (13, 0), [(1, 8.5), (15, 8.5), (15, 15), (1, 15)])
     fold, crown = (4.75, 8, 2.25), (9.75, 5.5, 2.5)

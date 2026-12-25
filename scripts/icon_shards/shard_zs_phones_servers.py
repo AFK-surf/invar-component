@@ -4,7 +4,7 @@ from math import atan2, degrees
 from dataclasses import replace
 from icon_bodies import (CELL, CORNER, LAPTOP, MONITOR, PHONE, POLE, bang, before, carved, cross, lightning, low_bang, open_frame, plus, seat,
                          small_cog, tick)
-from icon_cut import (SLASH, apart, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, rails, round_, shell, solid,
+from icon_cut import (SLASH, apart, bar, box, common, cut, disc, ease, grow, join, mirror, pen, plates, poly, rail, rails, round_, shell, solid,
                       turn)
 from icon_geom import chain, circle_arc, fillet_chain, line, polar, spin
 from icon_parts import bead, behind, bend, curve, dome, drop, steady, wisp, yielding
@@ -214,8 +214,8 @@ def carried(add):
     # is `calculator`.
     way = bar((4.5, 10.75), (8, 10.75), 1.25, False), bar((6.25, 9), (6.25, 12.5), 1.25, False)
     body, keys = box(2, 1, 14, 15, 2.5), (ease(join(*way)), disc(10.5, 10.75, 1))
-    add('handheld-console', 'upright', *shell(0, body), pen((2.5, 7.25), (13.5, 7.25)), *plates(1, *keys), pivots=[(8, 8)]*2,
-        solid=(*plates(0, cut(body, box(4, 3, 12, 7, .5), *keys)), *plates(1)))
+    add('handheld-console', 'upright', *shell(0, body), pen((2.5, 7.25), (13.5, 7.25)), *[row for i, key in enumerate(keys, 1) for row in plates(i, key)],
+        pivots=[(8, 8), (6.25, 10.75), (10.5, 10.75)], solid=(*plates(0, cut(body, box(4, 3, 12, 7, .5))), *[('Q', i, 0, rail(key[0], True)) for i, key in enumerate(keys, 1)]))
     # `gamepad` without its keys, under the box it belongs to. In the outline the box is a frame too: as a mass it was the darkest thing of its
     # row, over a pad that was a hairline under the light pen. It has no room for the slot of the solid.
     pad = round_((5, 10, 2.5), (11, 10, 2.5), (12.5, 13, 2), (8, 14.75, -2), (3.5, 13, 2))

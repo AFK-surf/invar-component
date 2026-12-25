@@ -348,6 +348,24 @@ def test_unified_hygiene_merge_history():
         rc, out = run_hygiene(root, "--commits", main_sha)
         assert rc == 1, f"expected refs/pull/N/merge PR commit with open stub RED:\n{out}"
 
+    # A pull request commit an agent signed -> RED: the squash would name it in a trailer on main
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        git(root, "init", "-q", "-b", "main")
+        git(root, "config", "user.name", "Lin")
+        git(root, "config", "user.email", "lin@example.com")
+        git(root, "config", "commit.gpgsign", "false")
+        write_tree(root, {dpack: lucide, mpack: lucide})
+        git(root, "add", "-A")
+        git(root, "commit", "-q", "-m", "main base")
+        main_sha = git(root, "rev-parse", "HEAD")
+        git(root, "commit", "-q", "--allow-empty", "-m", "by a person")
+        rc, out = run_hygiene(root, "--commits", main_sha)
+        assert rc == 0, f"expected a person's commit GREEN:\n{out}"
+        git(root, "commit", "-q", "--allow-empty", "-m", "by an agent", "--author", "Agent <agent" + "@anthropic.com>")
+        rc, out = run_hygiene(root, "--commits", main_sha)
+        assert rc == 1 and "authored by an agent" in out, f"expected an agent's commit RED:\n{out}"
+
     # Unrelated-history merge where side-branch ever touched "iconists" must be RED even if in legacy-mobile-tip
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
@@ -825,6 +843,121 @@ def test_ci_macos_reuse():
         ci_macos_reuse.self_test()
 
 
+def check_ci_tested():
+    """Main's baseline: what passed as it is now, in its own snapshot or in a green run of this repository's pull request."""
+    import json
+    import subprocess
+
+    def package(env="e", name="demo", **tests):
+        return dict(package=name, stable_id="packages/" + name, env_fp=env, tests=[dict(name=n, fp=fp) for n, fp in tests.items()])
+
+    def snap(*packages, verified=True):
+        return dict(format="reach-snap-v1", hash_mode="h", verified=verified, packages=list(packages))
+
+    now = snap(package(env="", a="1", b="2", c="3"), package(name="other", d="4"), verified=False)
+    ours = snap(package(a="1", b="old"), package(name="gone", x="1"))
+    for snaps, want in (
+        ([ours], [package(a="1")]),
+        # The pull request's own test, one it left behind main's, one no longer there
+        ([ours, snap(package(a="older", b="2", z="9"))], [package(a="1", b="2")]),
+        ([snap(package(a="older", b="2")), ours], [package(b="2", a="1")]),
+        # Two environments are never mixed: the one most of the package passed in
+        ([ours, snap(package(env="f", b="2", c="3"))], [package(env="f", b="2", c="3")]),
+        ([ours, snap(package(env="f", b="old"), package(name="other", d="4"))], [package(a="1"), package(name="other", d="4")]),
+        ([ours, snap(package(a="1"), package(name="other", d="5"))], [package(a="1")]),
+        # A test of the same name and code in another package is another test
+        ([snap(package(name="gone", a="1"))], []),
+        ([], []),
+    ):
+        assert ci_reach.passed_as_now(now, snaps) == snap(*want), (snaps, ci_reach.passed_as_now(now, snaps))
+
+    base, merged, head = "a" * 40, "b" * 40, "c" * 40
+    kept = json.dumps(snap(package(b="2")))
+
+    def ask_main(pull=None, source=None, artifact=None, origin=None, run=None, text=kept, fails="", key=True,
+                 commits=(merged,), dry=json.dumps(now)):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            path = root / "pion-reach.json"
+            path.write_text(json.dumps(ours))
+            (root / "pion-reach-now.json").write_text(dry)
+            mine = f"pin-{base}-{ci_reach.digest(path)}" if key else ""
+
+            def ask(*args):
+                if fails and fails in " ".join(args):
+                    raise subprocess.CalledProcessError(1, "gh")
+                if args[0] == "run":
+                    (Path(args[-1]) / "pion-reach.json").write_text(text)
+                    return ""
+                if args[1] == f"repos/o/r/commits/{merged}/pulls":
+                    said = {"merged_at": "then", "merge_commit_sha": merged, "base": {"ref": "main", "repo": {"id": 1}},
+                            "head": {"sha": head, "repo": {"id": 1, **(source or {})}}, **(pull or {})}
+                    return json.dumps([said])
+                if args[1].startswith(f"repos/o/r/actions/artifacts?name=ran-{head}&"):
+                    of = {"id": 7, "repository_id": 1, "head_repository_id": 1, **(origin or {})}
+                    return json.dumps({"artifacts": [{"name": f"ran-{head}", "expired": False, "workflow_run": of, **(artifact or {})}]})
+                if args[1] == "repos/o/r/actions/runs/7":
+                    return json.dumps({"event": "pull_request", "status": "completed", "conclusion": "success",
+                                       "path": ".github/workflows/ci.yml", **(run or {})})
+                return "[]"
+
+            def since(sha):
+                assert sha == (base if key else ""), sha
+                return list(commits)
+
+            said = ci_reach.tested(root, "o/r", "pin-", mine, "ran-", ask, since)
+            # What it answers names the file it left, and with no answer main's own still does
+            assert not (said or key) or ci_reach.baseline(root, "pin-", said or mine) == path, said
+            return said and json.loads(path.read_text())
+
+    want = snap(package(a="1", b="2"))
+    assert ask_main() == want and ask_main(key=False) == snap(package(b="2"))
+    # One pull request found and the next question unanswered: the first is kept
+    assert ask_main(commits=(merged, "d" * 40), fails="d" * 40) == want
+    for bad in (dict(pull={"merged_at": None}), dict(pull={"merge_commit_sha": base}), dict(source={"id": 2}),
+                dict(pull={"base": {"ref": "other", "repo": {"id": 1}}}), dict(pull={"head": {"sha": head, "repo": None}}),
+                dict(artifact={"name": "other"}), dict(artifact={"expired": True}), dict(artifact={"workflow_run": None}),
+                dict(origin={"head_repository_id": 2}), dict(run={"event": "push"}), dict(run={"conclusion": "failure"}),
+                dict(run={"status": "in_progress", "conclusion": None}), dict(run={"path": ".github/workflows/other.yml"}),
+                dict(text="{"), dict(text=kept.replace("true", "false")), dict(text=kept.replace("env_fp", "env")),
+                dict(fails="pulls"), dict(fails="artifacts"), dict(fails="download"), dict(commits=()), dict(dry="{"),
+                dict(dry=json.dumps(snap(package(a="9")))), dict(key=False, text=json.dumps(snap(package(a="9"))))):
+        assert ask_main(**bad) is None, bad
+
+    # What main got since, a merge one commit of it, the last ten at most
+    with tempfile.TemporaryDirectory() as td:
+        def git(*args):
+            said = ["git", "-c", "user.name=Lin", "-c", "user.email=lin@example.com", "-c", "commit.gpgsign=false", *args]
+            return subprocess.run(said, cwd=td, check=True, capture_output=True, text=True).stdout.strip()
+
+        def commit(words):
+            git("commit", "-q", "--allow-empty", "-m", words)
+            return git("rev-parse", "HEAD")
+
+        git("init", "-q", "-b", "main")
+        first = commit("first")
+        git("checkout", "-q", "-b", "side")
+        commit("of the branch")
+        git("checkout", "-q", "main")
+        git("merge", "-q", "--no-ff", "-m", "merge", "side")
+        merge = git("rev-parse", "HEAD")
+        last = commit("last")
+        assert ci_reach.merged_since(first, td) == [last, merge]
+        assert ci_reach.merged_since("", td) == [last]
+        assert ci_reach.merged_since(last, td) == []
+        for n in range(12):
+            newest = commit(str(n))
+        assert len(ci_reach.merged_since(first, td)) == 10 and ci_reach.merged_since(first, td)[0] == newest
+
+    # `gh` past its time asks nothing more
+    try:
+        ci_reach.asker(-1.0)("--version")
+    except (subprocess.TimeoutExpired, FileNotFoundError):
+        pass
+    else:
+        raise AssertionError("asked past its time")
+
+
 def check_ci_reach():
     """A snapshot must match its key. Zero selected needs real candidates and consistent counts."""
     import json
@@ -854,6 +987,8 @@ def check_ci_reach():
             assert not out.exists()
             ci_reach.publish(root, {})
             assert out.read_text().strip() == "reach=" + ci_reach.digest(path)
+
+    check_ci_tested()
 
     pkg = dict(package="demo", candidates=2, skipped=2, selected=0, fallback_reason=None,
                reasons=dict(changed=0, added=0, fallback=0))
@@ -977,7 +1112,7 @@ esac
         for name in ("pionc", "uname"):
             (root / "bin" / name).chmod(0o755)
 
-    def run_case(scope, event, ref, reach_key, snap_text, selected="0", reruns="0", verified="true"):
+    def run_case(scope, event, ref, reach_key, snap_text, selected="0", reruns="0", verified="true", for_main="false"):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             setup(root)
@@ -1002,6 +1137,7 @@ esac
                 "STUB_SNAP_VERIFIED": verified,
                 "REACH_PREFIX": "pion-reach-macos-v1-test-",
                 "REACH_KEY": reach_key,
+                "REACH_FOR_MAIN": for_main,
                 "RUNNER_TEMP": str(runner_temp),
                 "GITHUB_EVENT_NAME": event,
                 "GITHUB_REF": ref,
@@ -1028,6 +1164,11 @@ esac
     assert rc == 0 and len(asked) == 1, (rc, asked, out)
     assert f"--affected-from {rtemp / 'pion-reach.json'}" in asked[0] and "--write-reach" not in asked[0], asked[0]
     assert "selected=0/277 skipped=277" in out and gh_out == "", (out, gh_out)
+
+    # The same for main to look at: writes the snapshot, whatever the scope.
+    for scope in ("all", "playground"):
+        rc, asked, out, gh_out, _, _ = run_case(scope, "pull_request", "refs/pull/1/merge", good_key, base_snap, for_main="true")
+        assert rc == 0 and "--write-reach" in asked[0] and gh_out.startswith("reach="), (scope, asked, out, gh_out)
 
     # PR read mode with missing key: fail-closed to missing path, runs all candidates.
     rc, asked, out, gh_out, _, rtemp = run_case("playground", "pull_request", "refs/pull/1/merge", "", base_snap, selected="2")

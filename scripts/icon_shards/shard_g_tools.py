@@ -114,8 +114,8 @@ def office(add):
     x, y, r = 11.75, 9, 2.75
     paper, seal = box(1, 1, 15, 11.75, 2.5), disc(x, y, r)
     tails = [pen(polar(x, y, r-.75, 90-s*35), (x+s*1.75, 14.25), part=1) for s in (-1, 1)]
-    add('certificate', 'square', *rails(0, yielding(paper, grow(seal, .25))), *plates(0, bar((3.75, 4.75), (11, 4.75)), bar((3.75, 8), (6.75, 8))), ('C', 1, 0, [(x, y), (r, 0)]), *tails,
-        pivots=[(8, 7), (x, y)], solid=(*plates(0, ease(cut(paper, box(x-r-1, y-r-1, 20, 20, [r+1, 0, 0, 0]), bar((3.75, 3.75), (11, 3.75)), bar((3.75, 7), (6.25, 7))), .5)), *plates(1, seal), *tails))
+    add('certificate', 'square', *rails(0, yielding(paper, grow(seal, .25))), *plates(0, bar((3.75, 4.75), (11, 4.75)), bar((3.75, 8), (6.75, 8))), ('C', 0, 0, [(x, y), (r, 0)]), *tails,
+        pivots=[(8, 7), (x, y+r-.75)], solid=(*plates(0, ease(cut(paper, box(x-r-1, y-r-1, 20, 20, [r+1, 0, 0, 0]), bar((3.75, 3.75), (11, 3.75)), bar((3.75, 7), (6.25, 7))), .5)), *plates(0, seal), *tails))
     vault, dial = box(1, 1, 15, 13.5, 2), disc(8, 7.25, 3)
     pads = [('L', 0, 0, [(x, 13), (x, 14.25)]) for x in (4, 12)]
     add('safe', 'square', *shell(0, vault), *plates(1, ring(8, 7.25, 2.75, PEN)), *pads, pivots=[(8, 8), (8, 7.25)],
@@ -143,7 +143,9 @@ def tools(add):
         solid=plates(0, turn(ease(join(scoop, stem)), 45)))
     steel, hilt = diagonal(poly([(5.75, .5), (8, -1.75), (10.25, .5), (10.25, 10), (5.75, 10)], [.75, .5, .75, .25, .25]),
                            ease(join(bar((4.5, 11.75), (11.5, 11.75), PEN), box(7.25, 11.5, 8.75, 16, 0), disc(8, 15.75, 1.25))))
-    add('sword', 'diagonal', *shell(0, steel), *plates(0, hilt), pivots=[(4, 12)], solid=plates(0, cut(steel, turn(bar((8, 1.5), (8, 7.5)), 45)), hilt))
+    # The blade is flat and the hilt is not, so each is a part: they look different from their edge as it is rolled.
+    add('sword', 'diagonal', *shell(0, steel), *plates(1, hilt), pivots=[(4, 12), polar(8, 8, 3.75, 135)],
+        solid=(*plates(0, cut(steel, turn(bar((8, 1.5), (8, 7.5)), 45))), *plates(1, hilt)))
     iron = poly([(1, 3), (15, 3), (15, 6.5), (11, 7.75), (11, 14), (6, 14), (6, 7.75), (3.5, 7)], [.5, .75, 1, .75, .25, .25, .75, 1.5])
     foot = bar((3.5, 13.25), (13.5, 13.25))
     add('anvil', 'tray', *shell(0, iron), *plates(0, foot), solid=plates(0, ease(join(cut(iron, box(0, 13.25, 16, 15, 0)), foot), .5)))

@@ -977,6 +977,9 @@ def test_icon_corners():
     free, near = corners([("P",0,0,box)])[0], corners([("P",0,0,box),("P",0,0,[tuple(v+12.5 if i == 0 else v-3.5 for i,v in enumerate(p)) for p in plate(3,3,1)])])[0]
     assert [c[:2] for c in free] == [c[:2] for c in near] and len({c[2] for c in near}) == 1
     assert all(c[2] < STEPS for c in free) and near[0][2] > free[0][2]
+    # What comes only while it moves is not there to run into.
+    beside = [("P",0,0,box),("P",1,0,[tuple(v+12.5 if i == 0 else v-3.5 for i,v in enumerate(p)) for p in plate(3,3,1)])]
+    assert corners(beside)[0] == near and corners(beside,hidden=(1,))[0] == free
 
 
 def test_icon_list():
@@ -985,28 +988,25 @@ def test_icon_list():
     import icon_catalog as catalog
     head='[Food] lemon\n'
     icons=lambda text: catalog.read(text).icons
-    rows=icons(head+'# fruit\nlemon  2026-01  citrus sour\nheart*  2026-02\n')
+    rows=icons(head+'# fruit\nlemon  citrus sour\nheart*\n')
     assert catalog.names(rows)==['lemon','heart','heart-filled'] and rows[0].words==('citrus','sour')
-    # The set as it began is not news, and neither is the month before the last.
-    assert catalog.latest(rows)==['heart'] and not catalog.latest(rows[:1])
     for text,why in {
-        'lemon 2026-01':'stands in no category',
-        head+'lemon 2026-01\nlemon 2026-01':'there already',
-        head+'lemon-filled 2026-01':'write `lemon*`',
-        head+'lemon 2026-13':'is not `name',
-        head+'Lemon 2026-01':'is not `name',
-        head+'lemon':'is not `name',
-        head+'lemon 2026-01 lemon':'search word',
-        head+'lemon 2026-01 sour sour':'search word',
-        head+'lemon 2026-01\n'+head:'is there twice',
-        '[Food]\nlemon 2026-01':'is not `[Category] icon`',
-        head+'heart 2026-01':'none of its icons',
+        'lemon':'stands in no category',
+        head+'lemon\nlemon':'there already',
+        head+'lemon-filled':'write `lemon*`',
+        head+'lemon 2026-01':'is not `name',
+        head+'Lemon':'is not `name',
+        head+'lemon lemon':'search word',
+        head+'lemon sour sour':'search word',
+        head+'lemon\n'+head:'is there twice',
+        '[Food]\nlemon':'is not `[Category] icon`',
+        head+'heart':'none of its icons',
     }.items():
         try: catalog.read(text)
         except ValueError as e: assert why in str(e), (text,str(e))
         else: raise AssertionError(text)
     # A renamed icon is a lost one, and so is a solid name that is no longer given.
-    assert catalog.gone(icons(head+'lemon 2026-01\nheart 2026-02'),rows)==['heart-filled']
+    assert catalog.gone(icons(head+'lemon\nheart'),rows)==['heart-filled']
     now=gen.browsing()
     assert not list(check_icon_ir.listed(now)) and not list(check_icon_ir.listed(now,gen.CATALOG))
     assert 'stale list' in ' '.join(check_icon_ir.listed(now+' '))
@@ -1014,7 +1014,7 @@ def test_icon_list():
     for word,room in (('citrus',True),('unquestionably',False)):
         said=' '.join(check_icon_ir.listed(now,catalog=[rows[0]._replace(words=[word]*4)]))
         assert room != (f'{rows[0].name}: its search words take more than two lines' in said), said
-    assert 'lemon-pie: a public name' in ' '.join(check_icon_ir.listed(now,icons('[Food] lemon-pie\nlemon-pie 2026-01')))
+    assert 'lemon-pie: a public name' in ' '.join(check_icon_ir.listed(now,icons('[Food] lemon-pie\nlemon-pie')))
 
 
 def test_icon_craft():
@@ -1235,6 +1235,16 @@ def test_icon_ends():
     disc=lambda x,r: ic.plates(0,ic.disc(x,8,r))
     for other,part,bad in ((disc(10,4),0,True),(disc(6,1),0,False),(disc(13,1),0,False),(ic.plates(1,ic.disc(10,8,4)),1,False)):
         assert bool(quality.clash(drawn(*disc(6,4),*other)))==bad,(other[0][3][0],part)
+    # Two parts of one body that ends where the other begins are one ink: no corner there is a corner of the drawing. Any further in they
+    # lie on each other, and any further off both corners are seen.
+    whole,core=ic.ease(ic.join(ic.disc(8,8,4),ic.box(8,6.5,15,9.5,1)),.5),ic.disc(8,8,4)
+    for grown,bad in ((.0005,""),(-.5,"overlap"),(.5,"ends in a point")):
+        ink=[*ic.plates(0,core),*ic.plates(1,ic.cut(whole,ic.grow(core,grown)))]
+        met=" ".join([*quality.cut("probe",dict(parts=ink)),*quality.air(dict(parts=ink,solid=[])),*quality.tips(dict(parts=ink))])
+        assert (bad in met) if bad else not met,(grown,met)
+    # A thorn that only touches another part is one.
+    thorn=[*ic.plates(0,ic.box(2,10,14,14)),("P",1,0,_closed([(6,3),(10,3),(8,10)]))]
+    assert any("8.00,10.00" in fault for fault in quality.tips(dict(parts=thorn))) and any("8.00,10.00" in fault for fault in quality.cut("probe",dict(parts=thorn)))
     # A line of ink inside a body of the solid is not seen: it is cut out there. One that looks out is seen, and so is one in a hole.
     box,tick=ic.plates(0,ic.box(2,2,14,14)),[(5,8),(7,10),(11,6)]
     for kind,rows,bad in (("L",box,True),("S",box,True),("G",box,False),("L",ic.plates(0,ic.cut(ic.box(2,2,14,14),ic.disc(8,8,4.5))),False)):
@@ -1255,6 +1265,32 @@ def test_icon_ends():
     assert "beside itself" in said("Spin(120.0)",drawn(("B",0,3,teeth)))[0] and not said("Spin(120.0)",drawn(("B",0,3,geo.reaching(teeth,3))))
     assert "its hinge" in said("Spin(180.0)",drawn(*long,pivots=[(8,8.04)]))[0]
     assert said("Pulse(Quick,0.15)",drawn(*body,*mark(3.75))) and not said("Pulse(Quick,0.15)",drawn(*body,*mark(2.5)))
+    # What runs along a line is a line of the pen. Cut out of a plate it stands still, and only an area comes out in two pieces.
+    for word in ("Flow(Climbs,1.25)","Press(Button,Bursts,1.0,0.0,1.5,0.0)"):
+        for kind,run,bad in (("G",[(5,8),(11,8)],True),("Q",[(5,8),(7,6),(9,10),(11,8)],True),("Q",[(5,8),(7,6),(9,10),(5,8)],False),("L",[(5,8),(11,8)],False)):
+            assert any("a line that flows" in fault for fault in said(word,dict(drawn(*body,*mark(1),("L",2,0,[(5,8),(11,8)])),solid=[*body,(kind,2,0,run)])))==bad,(word,kind)
+    # What goes over the rim of a ball is an area, and what trails is a part of its own.
+    for line,bad in (("L",[(6,8),(10,8)]),True),(("Q",[(5,8),(7,6),(9,10),(11,8)]),True),(("Q",[(5,8),(7,6),(9,10),(5,8)]),False),(None,False):
+        mark_=[(line[0],1,0,line[1])] if line else mark(1)
+        assert any("goes over its rim" in fault for fault in said("Roll(360.0)",drawn(*body,*mark_)))==bad,line
+    assert "needs 2 parts" in said("Trail(Swung,0.0,0.0,8.0,67.0)",drawn(*body))[0] and not said("Trail(Swung,0.0,0.0,8.0,67.0)",drawn(*body,*mark(2),pivots=[(8,2),(8,8)]))
+    # What rolls about its length has its pivots on that, and a fin on either side.
+    fins=lambda x: (*ic.plates(1,ic.box(11,9,14,13)),*ic.plates(2,ic.box(x,9,x+3,13)),*ic.plates(3,ic.disc(8,15,1)))
+    hull=ic.shell(0,ic.box(5,2,11,13))
+    for x,pivot,bad in ((2,(8,14),None),(11,(8,14),"on either side"),(2,(9,14),"beside the line")):
+        faults_=said("Launch(0.0,0.0)",drawn(*hull,*fins(x),pivots=[(8,8)]*3+[pivot]))
+        assert bool(faults_)==bool(bad) and all(bad in fault for fault in faults_),(x,pivot,faults_)
+    assert "beside the line" in said("Wield(Flick,45.0,1.5)",drawn(*body,*mark(2),pivots=[(4,12),(8,9)]))[0]
+    assert not said("Wield(Flick,45.0,1.5)",drawn(*body,*mark(2),pivots=[(4,12),(9,7)]))
+    assert "needs 2 parts" in said("Dangle(9.0)",drawn(*body))[0] and not said("Dangle(9.0)",drawn(*body,*mark(2),pivots=[(8,12),(8,8)]))
+    # A wheel is seen to turn by what is on it, and white is not seen on a line, nor black on a disc.
+    wheel,spoke=[*body,("K",0,0,[(8,8),(3,0)])],[(6,8),(10,8)]
+    for kind,bad in (("G",False),("S",True)):
+        assert bool(said("Ride(1.5)",dict(drawn(*wheel,("L",1,0,spoke)),hidden=(1,),solid=[*wheel[-1:],(kind,1,0,spoke)])))==bad,kind
+    assert [op for op,*_ in quality.carved([*wheel[-1:],("G",1,0,spoke)])]==["K","G"]
+    # What bends with marks cut out of it bends as one, so it stands on one foot.
+    white=("G",1,0,[(5,8),(11,8)])
+    assert said("Sway(Gust(150.0),11.0,40.0)",drawn(*body,white,pivots=[(8,14),(8,8)])) and not said("Sway(Gust(150.0),11.0,40.0)",drawn(*body,white,pivots=[(8,14),(8,14)]))
     # A line on an object is carved out of the body, and drawn with the pen where there is none.
     kinds=[op for op,*_ in quality.carved([*body,("G",0,0,[(5,8),(11,8)]),("G",0,0,[(0,1),(0,15)])])]
     assert kinds==["V","G","L"]

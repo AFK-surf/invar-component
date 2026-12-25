@@ -34,9 +34,10 @@ def house(add):
     dryer, blown = ease(join(barrel, grip), .75), [bend([(12.5, y), (14.25, y)], [0, 0], 1) for y in (2.75, 6.75)]
     add('hair-dryer', 'square', *shell(0, dryer), *blown, pivots=[(6, 14), (11.5, 4.75)], solid=(*plates(0, dryer), *blown))
     flask = box(1.5, 6, 10.5, 15, [2.5, 2.5, 1.5, 1.5])
-    pump = [bend([(6, 1.75), (6, 6.5)], [0, 0]), bend([(3.5, 1.75), (13.25, 1.75), (13.25, 4)], [0, 1.25, 0])]
+    # The head is pressed down into the neck, which stands.
+    pump = [bend([(6, 4.75), (6, 6.5)], [0, 0]), bend([(6, 1.75), (6, 5.25)], [0, 0], 2), bend([(3.5, 1.75), (13.25, 1.75), (13.25, 4)], [0, 1.25, 0], 2)]
     bead = steady(1, drop(13.25, 9.25, 1.25, 7))  # it falls from the spout
-    add('soap', 'upright', *shell(0, flask), *pump, *bead, pivots=[(6, 15), (13.25, 5)], solid=(*plates(0, flask), *pump, *bead))
+    add('soap', 'upright', *shell(0, flask), *pump, *bead, pivots=[(6, 15), (13.25, 5), (6, 1.75)], solid=(*plates(0, flask), *pump, *bead))
     # The sheet leaves the round of the roll on its tangent at the top and falls in front of it; its near edge is the side of the roll, run on
     # downwards. All of it is lines about their middle, so none of them looks out from under another.
     face, core = lens_box(4.5, 1, 3.5, 9.5), box(3.75, 4.25, 5.25, 7.25, .75)
@@ -62,9 +63,9 @@ def house(add):
     # The handle runs into the circle on its tangent, and the hood is a quarter of the same circle.
     hub, bend_ = (9.25, 6.5), (3.5, 2.75)
     low = max((circle_line_tangent(hub, 4.75, bend_, s) for s in (1, -1)), key=lambda p: p[1])
-    push, wheels = fillet_chain([(1.75, 2.75), bend_, low], [0, 1, 0]), plates(1, disc(6.25, 13.75, 1.25), disc(12.25, 13.75, 1.25))
+    push, wheels = fillet_chain([(1.75, 2.75), bend_, low], [0, 1, 0]), plates(0, disc(6.25, 13.75, 1.25), disc(12.25, 13.75, 1.25))
     round_side = circle_arc(*hub, 4.75, degrees(atan2(low[1]-6.5, low[0]-9.25)), -90)
-    add('stroller', 'square', ('U', 0, 0, push), ('U', 0, 0, round_side), bend([(9.25, 1.875), hub, (3.75+3.75*(low[0]-3.5)/(low[1]-2.75), 6.5)], [0, .75, 0]), *wheels, pivots=[(8, 14), (9.25, 13.75)],
+    add('stroller', 'square', ('U', 0, 0, push), ('U', 0, 0, round_side), bend([(9.25, 1.875), hub, (3.75+3.75*(low[0]-3.5)/(low[1]-2.75), 6.5)], [0, .75, 0]), *wheels, pivots=[(8, 14)],
         solid=(('U', 0, 0, push), *plates(0, ease(cut(disc(*hub, 5.5), box(0, 0, 8.5, 5.75, 0)), .5)), *wheels))
     # The case is a line about its middle, as the tape is, so the two are one at the foot at every pen.
     reel, tape = box(1, 2.5, 11.5, 13, 3), [(7.75, 12.25), (14.25, 12.25), (14.25, 14.25)]
@@ -80,8 +81,9 @@ def lens_box(x, top, half_width, height):
 def clothes(add):
     trunks = poly([(2.25, 2), (13.75, 2), (15.25, 14), (9.5, 14), (8.5, 9.5), (7.5, 9.5), (6.5, 14), (.75, 14)], [1, 1, 1, 1, .5, .5, 1, 1])
     add('shorts', 'square', wall(0, trunks), curve(0, line((2.75, 5.5), (13.25, 5.5))), solid=plates(0, *apart(ease(cut(trunks, bar((0, 5.25), (16, 5.25)))))))
-    # Light runs over the one glass and then over the other.
-    glints = [('G', i, 0, [(x, 9.25), (x+2.25, 6.75)]) for i, x in ((1, 2.75), (2, 11))]
+    # The two glasses are the faces that light runs over as they are turned. The rim stays dark round it.
+    glass = lambda x: rail(box(x, 5.75, x+4.75, 10.25, [.25, .25, 2, 2])[0], True)
+    glints = [('Q', i, 0, glass(x)) for i, x in ((1, 1.75), (2, 9.5))]
     add('sunglasses', 'strip', *plates(0, poly([(1, 5), (15, 5), (15, 11), (8.75, 11), (8.75, 6.75), (7.25, 6.75), (7.25, 11), (1, 11)], [.75, .75, 2.75, 2.75, .5, .5, 2.75, 2.75])),
         *glints, hidden=(1, 2), pivots=[(8, 8)]*3, dark=True)
 

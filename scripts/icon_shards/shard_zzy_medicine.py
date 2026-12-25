@@ -4,7 +4,7 @@ from math import asin, degrees, sqrt
 from icon_bodies import dot, knuckles, open_eye
 from icon_cut import apart, bar, box, cut, disc, ease, mirror, pen, plates, rail, round_, shift, turn
 from icon_geom import chain, circle_arc, circle_circle_intersect, fillet_chain, line, polar, spin, valley
-from icon_parts import bend, drop, lean, leaned, skin
+from icon_parts import bend, drop, lean, leaned, skin, spokes
 
 
 def aids(add):
@@ -12,7 +12,9 @@ def aids(add):
     # wheel that crossed the seat, there were two small whites over the hub.
     hub, caster = (5.75, 10.25), dot(13.25, 13.5, 1.5, 0)
     chair = bend([(1.75, 1.75), (4, 1.75), (4, 6.65)], [0, 1, 0]), bend([(5.75, 6.25), (11.75, 6.25), (13.25, 13.5)], [0, 1, 0]), skin(0, disc(*hub, 4.75))
-    add('wheelchair', 'square', *chair, *caster, pivots=[(8, 15)], solid=(*chair, ('Q', 0, 0, rail(disc(*hub, 1.25)[0], True)), *caster))
+    wheel = *hub, 4.75
+    add('wheelchair', 'square', *chair, *caster, *spokes(wheel), hidden=(1,), pivots=[(8, 15), hub],
+        solid=(*chair, ('Q', 0, 0, rail(disc(*hub, 1.25)[0], True)), *caster, *spokes(wheel, full=True)))
     # The pad is hollow for the arm: straight across, with the same two struts, this is a syringe.
     half, R = 3.75, 5.5
     pad = circle_arc(8, .25-sqrt(R*R-half*half), R, 90+degrees(asin(half/R)), 90-degrees(asin(half/R)))
