@@ -9,8 +9,8 @@ changes it is a function of the store, not code in a page: a check, an undo and 
 
 ## From a server
 
-In a browser, with this file as it stands (`hostapi` is not in your `pion.toml`? Copy the line of `view`, with that name in it twice). A program outside one is told that it
-cannot, and asks another way: `guide native`.
+In a browser, with this file as it stands (`hostapi` is not in your `pion.toml`? Copy the line of `view`, with that name in it twice). A program outside one cannot,
+and asks another way: `guide native`.
 
 ```pion
 import "hostapi"
@@ -58,8 +58,8 @@ fn Net::over(self : Net, id : Int, answer : Result[String, String]) -> Unit {
 }
 ```
 
-What comes goes into **one** signal that says which face shows: waiting, failed (why, and "Try again"), nothing there, the list. The starter's list draws all four.
-JSON is read piece by piece, and what is not as it should be is refused:
+What comes goes into **one** signal that says which face shows: waiting, failed (why, "Try again"), nothing there, the list. The starter draws all four.
+JSON is read piece by piece; what is not as it should be is refused:
 
 ```pion
 import "hostapi"

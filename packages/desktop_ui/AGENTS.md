@@ -195,10 +195,14 @@ under a regular sheet blurred, no bend, drawn once and at rest after) is a subtr
   `Lively` slower with a give for what moves or sizes on its own, never a colour nor what makes way for another; `Brisk` quicker; `Instant` there at once), read once as
   it sets out.
 - What moves because another comes, goes or is carried past it (a list's rows, the well round them, what follows a word)
-  goes through `make_way` / `make_way_from` (a room on `way_on`: `gives=false`), what is laid out once and drawn on
-  from there through `makes_way_for` (never `motion::moves_for`, which asks no feel: `WAY_BYPASS`), never past its end in
-  any feel, so what
+  goes through `make_way` / `make_way_from` (a room on `way_on`: `gives=false`), never past its end in any feel, so what
   stands together goes together. What goes on its own (the row carried, a mark, a card that floats) goes through `go_way`.
+- What takes another size, and all that stands round it, goes by the reshape (`m_reshape.pion`): laid out once, at the
+  change, and drawn on from there. `reshape_turns` for a part that opens, closes or says something else, `reshape_worded`
+  for a control as wide as its words, `reshape_for` for a card of several parts; never `motion::moves_for`, which asks
+  no feel (`WAY_BYPASS`). It tells its own change, so what the app turns goes as what a press turns does.
+- Words that turn into others in one place go by `words_turn` / `words_turning`, a figure by its digits rolling
+  (`figure_roll`), rows that come and go by `rows_way_each`: never one drawn over another, never there or gone in one frame.
 
 ## Interaction (desktop)
 

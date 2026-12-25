@@ -406,9 +406,9 @@ below hold in every face; the tracking column is Inter's own and is zero in any 
 - Tracking is a share of the size as drawn, so it survives Dynamic Type (`ui::font_scale`) and a subtree's own scale
   (`provide_type_scale(v, fn() { 0.92 })`, never under `t_min`). `tracking_at(size)` gives it for a size off the ladder.
 - Laid out round words, a height or a width said in points grows with them: `style_line_of(v, style)` is how tall a line
-  is drawn now, `row_grown(v, h, lines)` a row holding such lines, `column_grown(v, w)` a column of words. A `ui::field` of
-  your own is told `field_size_of(v, style)` and `field_line_of(v, style)`, not what is drawn: it grows its words itself,
-  and `field_weight_of(v)`.
+  is drawn now (`running_line_of`: one of words that wrap, in the suite's leading), `row_grown(v, h, lines)` a row holding
+  such lines, `column_grown(v, w)` a column of words. A `ui::field` of your own is told `field_size_of(v, style)` and
+  `field_line_of(v, style)`, not what is drawn: it grows its words itself, and `field_weight_of(v)`.
 - A person's own size of words is five closed steps, `WordSize::Smallest` 0.875, `Small` 0.9375, `Standard` 1, `Large`
   1.125, `Largest` 1.25, given once at the window's root (`provide_word_size(v, fn() { size.get() })`). Put the choice in
   your product's own settings page and keep it with the person's settings: no preset and no code says it. Words alone
@@ -602,7 +602,7 @@ inside the box.
 | Tag | never a width: as wide as its parts (`TagPart`), `tag_part_gap` 4 apart, at least as wide as tall; `TagSize::Micro14` 14 tall, Micro 9, 4 in; `Small16` 16, Micro 10, 6 in (default); `Regular20` 20, Caption, 8 in; glyph 12, dot 6; corners `TagRadius` (2, 2.5, 4, pill); `TagFill` `Solid` / `Soft` / `Outline`; words at least `tag_pad_min` 3 from its ends |
 | Avatar | `S` 24, `M` 32, `L` 48; badge dot 8 with a 2pt ring; `AvatarShape::Rounded` a corner of 4 / 8 / 12 (`avatar_rounded_r`), moved by the look's corners |
 | Progress, spinner | bar 4 tall; ring 16 with a 2pt stroke; spinner 16, stroke 1.5, one turn in 800 ms |
-| Skeleton | line 12 tall, corner 4, breathing to 55% over 1600 ms |
+| Skeleton | a bar 12 tall in the middle of its words' own line (Body's 18), corner 4; a face 32 across (`avatar_m`); breathing to 55% over 1600 ms |
 | Scroll bar | thumb 6 wide, 2 in, at least 24 long; holds 900 ms, fades in 200 ms |
 | Split view | sidebar 240 wide, 180 to 400, detail at least 320 |
 | Video | its frame (`video_frame`) on a page at most 556 × 560, 9:16 to 21:9, corner 12, no edge; in a message at most 480 × 384, 3:4 to 21:9, corner 8, a 0.5 edge its picture and its bar stand in from; both at least 288 wide where there is the room, 16:9 till anyone knows, no ground of their own; its bar 12 in from the sides and the foot, 12 lower while out of sight. Over the whole window: at most 1120 wide, 48 clear all round, grown from 0.94 on `Motion::Large`; corner 12, black behind the picture; close button 32 round, 40 in from the top end; scrim 80%, blurred 8. Its small picture (`video_float_size`): at most 384 × 216, at least 288 wide, corner 12, black, a hair round it, `ShadowStep::Lg`; 16 in from the top end till it is carried, at least 8 from the sides and from what is kept clear; comes once its frame is 48 out of sight; its own bar 12 in, 4 round and between its buttons, corner 10 (`video.pion`) |

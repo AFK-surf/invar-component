@@ -296,7 +296,6 @@ test "BarChart: a hover, a new set of values and a new chart colour lay nothing 
   let t = test_support_tester(preset, fn(p) {
     let _ = ChartContainer(p, title=fn() { "Usage" }, description=fn() { "Last five days" }, children=fn(c) {
       let _ = BarChart(c, data=fn() { data.get() }, categories=fn() { ["Mon", "Tue", "Wed", "Thu", "Fri"] }, on_select=fn(h) { picked.v = h.index })
-      let _ = ChartLegend(c, items=fn() { chart_legend_items(signals::untracked(fn() { data.get() })) })
     })
   })
   desktop_audit::walk_on(t, 60)
@@ -375,6 +374,36 @@ test "BarChart: its names follow its categories, the old ones out before the new
     let (a, b) = (chart_test_alpha(t, "Mon"), chart_test_alpha(t, "July"))
     ui::set_reduced_motion(None)
     debug_assert(a == 1.0 && b == 0.0, "at once with motion reduced: \{a} \{b}")
+  }
+}
+
+test "BarChart: a week's names turned into fifty days', and back: the room they stand in is told to them all as one" {
+  let days = signals::signal(7)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = BarChart(
+      p,
+      data=fn() {
+        let out : Array[Double] = []
+        for i in 0..<days.get() {
+          out.push((i % 7).to_double())
+        }
+        [chart_data("in", out, label="Input")]
+      },
+      categories=fn() {
+        let out : Array[String] = []
+        for i in 0..<days.get() {
+          out.push("\{i + 1}")
+        }
+        out
+      },
+    )
+  })
+  desktop_audit::walk_on(t, 60)
+  // (more than sixty told of one write, and the Tester stops)
+  for n in [50, 7] {
+    days.set(n)
+    let _ = test_support_goes(t, 60)
+    let _ = test_support_words(t, "\{n}")
   }
 }
 
@@ -853,7 +882,8 @@ test "LineChart and KpiChart on narrow plots: the names under the points never s
     values.push((i * 7 % 11).to_double())
   }
   let chosen = signals::signal(0)
-  for width in [240.0, 300.0] {
+  for made in [(240.0, 1.0), (300.0, 1.0), (300.0, 1.4)] {
+    let (width, scale) = made
     let t = test_support_tester(preset, fn(p) {
       let _ = p.box(fn(row : view::View) -> Unit {
         let _ = row.row(view::Live::Is(true)).gap(view::Live::Is(desktop_tokens::sp_40)).lines_up(view::Live::Is(Some(view::Along::Start)))
@@ -870,6 +900,7 @@ test "LineChart and KpiChart on narrow plots: the names under the points never s
         })
       })
     })
+    t.set_font_scale(scale)
     desktop_audit::walk_on(t, 60)
     // (the names seen between `from` and `to` across, clear of one another along their line)
     let clear = fn(label : String, names : Array[String], from : Double, to : Double) {
@@ -914,6 +945,7 @@ test "LineChart and KpiChart on narrow plots: the names under the points never s
     clear("30D at \{width}", month, kpi_from, 1280.0)
     chosen.set(0)
     desktop_audit::walk_on(t, 60)
+    t.set_font_scale(1.0)
     t.dispose()
   }
 }
@@ -958,65 +990,108 @@ test "FigureLabel: at its start its first mark stands there though its cell keep
   debug_assert(test_support_idle(t) == 0, "drawn at rest")
 }
 
-test "BarChart: across, names that take more room or less: the bars' start and the names' end go to their place together, nothing laid out past the change; at once with motion reduced" {
-  for rate in [120.0, 240.0] {
-    let week = signals::signal(true)
-    let t = test_support_tester(test_support_preset(), fn(p) {
-      let _ = BarChart(
-        p,
-        data=fn() { [chart_data("in", if week.get() { [4.0, 9.0, 6.0, 12.0] } else { [8.0, 3.0, 11.0] }, label="Input")] },
-        categories=fn() { if week.get() { ["Mon", "Tue", "Wed", "Thu"] } else { ["The whole of July", "August", "September"] } },
-        horizontal=true,
-      )
-    })
-    t.set_frame_period(1000.0 / rate)
-    desktop_audit::walk_on(t, 60)
-    let color = chart_tone_color(desktop_tokens::Theme::light(), chart_series_tone([chart_data("in", [1.0])], 0))
-    // (where the first bar starts, and how far short of it the names seen end)
-    let bar = fn() -> Double { cc_test_bars(t, color)[0].0 }
-    let name = fn() -> Option[Double] {
-      for d in t.drawn() {
-        if (d.words == "Mon" || d.words == "The whole of July") && d.alpha > 0.02 {
-          return Some(bar() - (d.x + d.w))
-        }
-      }
-      None
-    }
-    let short = bar()
-    let apart = name().unwrap_or(-1.0)
-    let run = fn(frames : Int) -> Double {
-      let mut was = bar()
-      let mut most = 0.0
-      for i = 0; i < frames; i = i + 1 {
-        if t.frame_as_host() {
-          debug_assert(i == 0 || t.frame_perf().laid == 0, "laid out at \{i}: \{t.frame_perf().laid}")
-          let now = bar()
-          most = cc_max(most, (now - was).abs())
-          was = now
-          if name() is Some(a) {
-            debug_assert((a - apart).abs() < 0.6, "the names against the bars at \{i}: \{a} for \{apart}")
+test "charts: names before a plot that take more room or less: they, the plot's start and the names under it go to their places together, nothing laid out past the change, turned back on their way too; at once with motion reduced" {
+  // (a bar chart across, its bands named before it and its values under it; a line chart, its values before it and its
+  // points under it)
+  for across in [true, false] {
+    for rate in [120.0, 240.0] {
+      let week = signals::signal(true)
+      let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+      let t = test_support_tester(test_support_preset(), fn(p) {
+        let few = [4.0, 9.0, 6.0, 12.0]
+        held.v = Some(if across {
+          let data = fn() { [chart_data("in", if week.get() { few } else { [8.0, 3.0, 11.0] }, label="Input")] }
+          let names = fn() { if week.get() { ["Mon", "Tue", "Wed", "Thu"] } else { ["The whole of July", "August", "September"] } }
+          BarChart(p, data~, categories=names, horizontal=true)
+        } else {
+          let data = fn() { [chart_data("in", if week.get() { few } else { [8000000.0, 3000000.0, 11000000.0, 9000000.0] }, label="Input")] }
+          LineChart(p, data~, categories=fn() { ["Mon", "Tue", "Wed", "Thu"] })
+        })
+      })
+      t.set_frame_period(1000.0 / rate)
+      desktop_audit::walk_on(t, 60)
+      // (where the plot starts, how far short of it the names seen before it end, how far past it the first under it
+      // starts, and where the last under it ends)
+      let seen = fn() -> (Double, Option[Double], Double, Double) {
+        let (start, _, foot, _) = chart_test_lines(t, test_support_node(held), across~)
+        let mut before : Option[Double] = None
+        let mut first = 1.0e9
+        let mut last = -1.0e9
+        for d in t.drawn() {
+          let d = test_support_set(d)
+          if d.words == "" || d.alpha <= 0.02 {
+            continue
+          }
+          if d.x + d.w < start {
+            before = Some(cc_min(before.unwrap_or(1.0e9), start - (d.x + d.w)))
+          } else if d.y > foot {
+            first = cc_min(first, d.x - start)
+            last = cc_max(last, d.x + d.w)
           }
         }
+        (start, before, first, last)
       }
-      most
+      let (short, apart, first, last) = seen()
+      let run = fn(frames : Int) -> Double {
+        let mut was = seen().0
+        let mut most = 0.0
+        for i = 0; i < frames; i = i + 1 {
+          if t.frame_as_host() {
+            debug_assert(i == 0 || t.frame_perf().laid == 0, "laid out at \{i}: \{t.frame_perf().laid}")
+            let (start, before, under, end) = seen()
+            most = cc_max(most, (start - was).abs())
+            was = start
+            if before is Some(a) {
+              debug_assert((a - apart.unwrap_or(0.0)).abs() < 0.6, "the names before it against its start at \{i}: \{a} for \{apart.unwrap_or(0.0)}")
+            }
+            debug_assert((under - first).abs() < 0.6 && (end - last).abs() < 0.6, "the names under it at \{i}: \{under} for \{first}, \{end} for \{last}")
+          }
+        }
+        most
+      }
+      t.by_hand(fn() { week.set(false) })
+      let a = run(10)
+      t.by_hand(fn() { week.set(true) })
+      let b = run(6)
+      t.by_hand(fn() { week.set(false) })
+      let c = run(300)
+      let long = seen().0
+      debug_assert(long > short + 30.0, "moved for the longer names: \{short} \{long}")
+      debug_assert(a < 1200.0 / rate && b < 1200.0 / rate && c < 1200.0 / rate, "no jump: \{a} \{b} \{c}")
+      debug_assert(test_support_idle(t) == 0, "rests")
+      ui::set_reduced_motion(Some(true))
+      week.set(true)
+      let _ = t.frame_as_host()
+      let (at_once, _, _, _) = seen()
+      ui::set_reduced_motion(None)
+      debug_assert((at_once - short).abs() < 0.01, "at once with motion reduced: \{at_once} \{short}")
+      t.dispose()
     }
-    week.set(false)
-    let a = run(10)
-    week.set(true)
-    let b = run(6)
-    week.set(false)
-    let c = run(300)
-    let long = bar()
-    debug_assert(long > short + 30.0, "moved for the longer names: \{short} \{long}")
-    debug_assert(a < 1200.0 / rate && b < 1200.0 / rate && c < 1200.0 / rate, "no jump: \{a} \{b} \{c}")
-    debug_assert(test_support_idle(t) == 0, "rests")
-    ui::set_reduced_motion(Some(true))
-    week.set(true)
-    let _ = t.frame_as_host()
-    let at_once = bar()
-    ui::set_reduced_motion(None)
-    debug_assert((at_once - short).abs() < 0.01, "at once with motion reduced: \{at_once} \{short}")
   }
+}
+
+test "charts: told new values many times a second, a chart has the names of those it is drawn to, never faded out at each" {
+  let at = signals::signal(0)
+  let data = fn() -> Array[ChartSeries] {
+    let k = (at.get() + 1).to_double()
+    [chart_data("in", [40.0 * k, 90.0 * k, 60.0 * k], label="Input")]
+  }
+  let t = test_support_tester(test_support_preset(), fn(p) { let _ = LineChart(p, data~, categories=fn() { ["Mon", "Tue", "Wed"] }) })
+  desktop_audit::walk_on(t, 60)
+  for i in 1..<16 {
+    at.set(i)
+    let names = signals::untracked(fn() { chart_names_read(chart_names_of_values(chart_spec(ChartKind::Line, series=chart_atom_series(data())), figure_format())) })
+    for f in 0..<6 {
+      let _ = t.frames(1, ms=1000.0 / 60.0)
+      // (the first of the changes, come from rest, turned over its own time)
+      for name in names {
+        debug_assert(i < 4 || chart_test_alpha(t, name) == 1.0, "change \{i}, frame \{f}: \{name} seen \{chart_test_alpha(t, name)}")
+      }
+    }
+  }
+  desktop_audit::walk_on(t, 60)
+  assert_eq(test_support_idle(t), 0)
+  t.dispose()
 }
 
 test "chart_legend_items: a line's mark is a line, a dashed one's dashes, a bar's a disc" {
@@ -1039,6 +1114,38 @@ test "chart_legend_items: a line's mark is a line, a dashed one's dashes, a bar'
   // (the radar's own axes named)
   for name in ["Speed", "Cost", "Quality"] {
     let _ = test_support_words(t, name)
+  }
+}
+
+test "ChartLegend: a mark is its series' colour alone, whatever line a look draws round its pills" {
+  let preset = test_support_preset()
+  let lines = [chart_data("p50", [1.0, 2.0], label="p50"), chart_data("p95", [2.0, 3.0], label="p95", dashed=true)]
+  let bars = [chart_data("web", [3.0, 5.0], label="Web"), chart_data("api", [2.0, 1.0], label="API")]
+  let t = test_support_tester(preset, fn(p) {
+    for series in [lines, bars] {
+      let _ = ChartLegend(p, items=fn() { chart_legend_items(series) })
+    }
+  })
+  let dash = (desktop_tokens::chart_swatch_line - desktop_tokens::chart_swatch_dash_gap) / 2.0
+  // (a line's, a dashed one's two, two discs)
+  let sizes = [
+    (desktop_tokens::chart_swatch_line, desktop_tokens::chart_swatch_line_w),
+    (dash, desktop_tokens::chart_swatch_line_w),
+    (desktop_tokens::chart_swatch_d, desktop_tokens::chart_swatch_d),
+  ]
+  for edge in [desktop_tokens::EdgeStyle::None, desktop_tokens::EdgeStyle::Hairline, desktop_tokens::EdgeStyle::Line, desktop_tokens::EdgeStyle::Bold] {
+    preset.set(preset.get().with_edge(edge))
+    desktop_audit::walk_on(t, 4)
+    let mut seen = 0
+    for d in t.drawn() {
+      for size in sizes {
+        if test_support_near(d.w, size.0) && test_support_near(d.h, size.1) && d.ground != 0L {
+          seen = seen + 1
+          debug_assert(d.edge.0 == 0.0 || (d.edge.1 & 0xFFL) == 0L, "\{edge.name()}: a line \{d.edge.0} wide round a mark \{d.w} by \{d.h}")
+        }
+      }
+    }
+    assert_eq(seen, 5)
   }
 }
 
@@ -1149,7 +1256,299 @@ test "RadarChart: in a plot narrower than it is tall its names stay against its 
   assert_eq(test_support_idle(t), 0)
 }
 
-test "chart_value_names: a node a line named, new words from the first frame, each about its own line however wide it comes to" {
+test "charts: more than one series is named under the plot, from the chart's start, on top of its height; one alone is not, and one said `legend=false` never" {
+  let one = [chart_data("web", [3.0, 5.0, 4.0], label="Web")]
+  let two = [one[0], chart_data("api", [2.0, 1.0, 3.0], label="API")]
+  let days = ["Mon", "Tue", "Wed"]
+  test_support_both_ways(fn(dir, hold) {
+    let data = signals::signal(one)
+    let held : Array[view::View] = []
+    let t = test_support_between(dir, fn(p) {
+      let made = fn(name : String, legend : Bool) -> Unit {
+        held.push(match name {
+          "bar" => BarChart(p, data=fn() { data.get() }, categories=fn() { days }, height=80.0, legend~)
+          "line" => LineChart(p, data=fn() { data.get() }, categories=fn() { days }, height=80.0, legend~)
+          _ => AreaChart(p, data=fn() { data.get() }, categories=fn() { days }, height=80.0, legend~)
+        })
+      }
+      for name in ["bar", "line", "area"] { made(name, true) }
+      made("line", false)
+    })
+    let tall = fn() -> Array[Double] {
+      let out : Array[Double] = []
+      for v in held { out.push(v.laid_size().1) }
+      out
+    }
+    // (the word as each legend draws it)
+    let named = fn(word : String) -> Array[view::Drawn] {
+      let out : Array[view::Drawn] = []
+      for d in t.drawn() { if d.words == word && d.alpha > 0.0 { out.push(d) } }
+      out
+    }
+    let alone = tall()
+    hold(named("Web").length() == 0, "one series alone is named")
+    hold(alone[1] == alone[3], "one series alone has \{alone[1] - alone[3]} kept for a legend")
+    let laid = test_support_laid(t, fn() { data.set(two) })
+    hold(test_support_most(test_support_after(laid)) == 0, "a legend that came lays out after its first frame: \{test_support_say(laid)}")
+    let both = tall()
+    let (web, api) = (named("Web"), named("API"))
+    hold(web.length() == 3 && api.length() == 3, "\{web.length()} and \{api.length()} names for three charts")
+    for i in 0..<3 {
+      let (x, y, wide, high) = held[i].rect()
+      let (w, a) = (web[i], api[i])
+      hold(test_support_near(both[i] - alone[i], desktop_tokens::chart_card_gap + w.h, tol=0.1), "chart \{i} grew \{both[i] - alone[i]} for a legend \{w.h} tall")
+      hold(test_support_near(w.y + w.h, y + high, tol=0.6), "chart \{i}'s legend is not at its foot: \{w.y + w.h} of \{y + high}")
+      // (its first mark on the chart's own start, the second one's name after the first's)
+      let mark = desktop_tokens::chart_swatch_d + desktop_tokens::chart_legend_gap
+      if dir == TextDirection::Rtl {
+        hold(test_support_near(w.x + w.w, x + wide - mark, tol=0.6) && a.x < w.x, "chart \{i}'s first name ends at \{w.x + w.w}, the chart at \{x + wide}")
+      } else {
+        hold(test_support_near(w.x, x + mark, tol=0.6) && a.x > w.x, "chart \{i}'s first name starts at \{w.x}, the chart at \{x}")
+      }
+    }
+    hold(both[3] == alone[3], "one with no legend grew \{both[3] - alone[3]}")
+    data.set(one)
+    desktop_audit::walk_on(t, 60)
+    hold(named("Web").length() == 0 && tall() == alone, "one series again: \{named("Web").length()} names")
+    hold(test_support_idle(t) == 0, "drawn at rest")
+    t.dispose()
+  })
+}
+
+test "charts: one in a column too short for it gives none of its room up: what comes after it stands under its legend" {
+  let two = [chart_data("web", [3.0, 5.0, 4.0], label="Web"), chart_data("api", [2.0, 1.0, 3.0], label="API")]
+  let days = ["Mon", "Tue", "Wed"]
+  let data = fn() -> Array[ChartSeries] { two }
+  let held : Array[view::View] = []
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = p.box(fn(row : view::View) -> Unit {
+      let _ = row.row(view::Live::Is(true)).gap(view::Live::Is(desktop_tokens::sp_24))
+      // (each in a column with all the room it asks for, then in one with far less)
+      for tall in [240.0, 60.0] {
+        for k in 0..<4 {
+          let _ = row.box(fn(c : view::View) -> Unit {
+            let _ = c.fixed(120.0, tall).shrink(view::Live::Is(0.0))
+            held.push(match k {
+              0 => BarChart(c, data~, categories=fn() { days }, height=80.0)
+              1 => LineChart(c, data~, categories=fn() { days }, height=80.0)
+              2 => AreaChart(c, data~, categories=fn() { days }, height=80.0)
+              _ => RadarChart(c, data~, categories=fn() { days }, height=80.0)
+            })
+            held.push(Label(c, text=fn() { "After" }))
+          })
+        }
+      }
+    })
+  }, w=1400.0)
+  for k in 0..<4 {
+    let whole = held[2 * k].laid_size().1
+    let short = held[2 * (k + 4)].laid_size().1
+    debug_assert(whole > 80.0 + desktop_tokens::chart_card_gap && short == whole, "chart \{k}: \{short} tall in a short column, \{whole} in a tall one")
+    debug_assert(held[2 * (k + 4) + 1].rect().1 >= held[2 * (k + 4)].rect().1 + whole, "chart \{k}: what comes after it is over it")
+  }
+}
+
+///| What the reference lines of the chart `v` are drawn as, in the window: where the first of them starts, where the last
+///| ends and where the lowest ends, and the canvas they are drawn on. `across`: they stand up.
+fn chart_test_lines(t : ui::Tester, v : view::View, across~ : Bool = false) -> (Double, Double, Double, view::Drawn) {
+  guard ui::view_tree() is Some(tree) else { abort("no tree") }
+  let thin = desktop_tokens::graph_chart_grid_w
+  for d in t.drawn() {
+    let mut own = false
+    let mut at = tree.view_of(d.id)
+    while at is Some(p) {
+      own = own || p.id() == v.id()
+      at = p.parent()
+    }
+    let mut start = 1.0e9
+    let mut end = -1.0e9
+    let mut foot = -1.0e9
+    for r in d.rects {
+      if own && (if across { r.w == thin && r.h > r.w } else { r.h == thin && r.w > r.h }) {
+        start = if d.x + r.x < start { d.x + r.x } else { start }
+        end = if d.x + r.x + r.w > end { d.x + r.x + r.w } else { end }
+        foot = if d.y + r.y + r.h > foot { d.y + r.y + r.h } else { foot }
+      }
+    }
+    if end > start {
+      return (start, end, foot, d)
+    }
+  }
+  abort("no reference line drawn")
+}
+
+test "charts: a plot's lines end on the chart's own edge, and start and stand there where no names do, the room of its marks past it; either way words run" {
+  let two = [chart_data("web", [3.0, 5.0, 4.0], label="Web"), chart_data("api", [2.0, 1.0, 3.0], label="API")]
+  let days = fn() -> Array[String] { ["Mon", "Tue", "Wed"] }
+  let data = fn() -> Array[ChartSeries] { two }
+  let tall = 80.0
+  let pad = desktop_tokens::graph_chart_pad
+  // (what each is, whether its lines stand up, whether names stand at its start and under it)
+  let kinds = [
+    ("bars", false, true, true),
+    ("lines", false, true, true),
+    ("areas", false, true, true),
+    ("bars across", true, true, true),
+    ("shares", false, false, true),
+    ("bars, no names", false, false, false),
+    ("lines, no names", false, false, false),
+    ("areas, no names", false, false, false),
+    ("bars across, no names", true, false, false),
+  ]
+  test_support_both_ways(fn(dir, hold) {
+    let held : Array[view::View] = []
+    let t = test_support_between(dir, fn(p) {
+      let _ = p.box(fn(row : view::View) -> Unit {
+        let _ = row.row(view::Live::Is(true)).gap(view::Live::Is(desktop_tokens::sp_24))
+        for n in 0..<3 {
+          let _ = row.box(fn(c : view::View) -> Unit {
+            let _ = c.width(view::Live::Is(Some(240.0 + 20.5 * n.to_double()))).shrink(view::Live::Is(0.0)).gap(view::Live::Is(desktop_tokens::sp_24))
+            for k in (n * 3)..<(n * 3 + 3) {
+              held.push(match kinds[k].0 {
+                "bars" => BarChart(c, data~, categories=days, height=tall, legend=false)
+                "lines" => LineChart(c, data~, categories=days, height=tall, legend=false)
+                "areas" => AreaChart(c, data~, categories=days, height=tall, legend=false)
+                "bars across" => BarChart(c, data~, categories=days, horizontal=true, height=tall, legend=false)
+                "shares" => AreaChart(c, data~, categories=days, expand=true, height=tall, legend=false)
+                "bars, no names" => BarChart(c, data~, height=tall, legend=false)
+                "lines, no names" => LineChart(c, data~, axis=false, height=tall, legend=false)
+                "areas, no names" => AreaChart(c, data~, axis=false, height=tall, legend=false)
+                _ => BarChart(c, data~, horizontal=true, height=tall, legend=false)
+              })
+            }
+          })
+        }
+      })
+    })
+    desktop_audit::walk_on(t, 40)
+    for k in 0..<kinds.length() {
+      let (what, across, beside, under) = kinds[k]
+      let (x, y, w, h) = held[k].rect()
+      let (start, end, foot, canvas) = chart_test_lines(t, held[k], across~)
+      hold(test_support_near(end, x + w), "\{what}: its lines end at \{end}, the chart at \{x + w}")
+      hold(canvas.x + canvas.w >= end + pad - desktop_tokens::graph_chart_grid_w, "\{what}: \{canvas.x + canvas.w - end} past them for a mark there")
+      if beside {
+        hold(start > x + pad, "\{what}: its lines start at \{start}, over names at \{x}")
+      } else {
+        hold(test_support_near(start, x) && test_support_near(canvas.x, x - pad), "\{what}: its lines start at \{start}, its canvas at \{canvas.x}, the chart at \{x}")
+      }
+      if under {
+        hold(foot < y + tall, "\{what}: its foot at \{foot}, on names at \{y + tall}")
+      } else {
+        hold(h == tall && test_support_near(foot, y + h), "\{what}: \{h} tall, its foot at \{foot} of \{y + h}")
+      }
+    }
+    t.dispose()
+  })
+}
+
+test "charts: a point at a plot's edge is read from either side of it, told from the chart's own start, its tooltip beside it" {
+  let one = [chart_data("web", [3.0, 5.0, 4.0], label="Web")]
+  test_support_both_ways(fn(dir, hold) {
+    for named in [false, true] {
+      let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+      let picked = signals::ref_new(chart_hover_none())
+      let t = test_support_between(dir, fn(p) {
+        held.v = Some(LineChart(p, data=fn() { one }, categories=fn() { ["Mon", "Tue", "Wed"] }, axis=named, height=120.0, on_select=fn(h) { picked.v = h }))
+      })
+      desktop_audit::walk_on(t, 40)
+      let (start, end, _, canvas) = chart_test_lines(t, test_support_node(held))
+      let past = desktop_tokens::graph_chart_pad * 0.6
+      // (told from where the plot's place starts: over its value names' own room where they stand)
+      let first = if named { start - canvas.x } else { 0.0 }
+      for at in [(start - past, 0, first), (start + past, 0, first), (end - past, 2, first + end - start), (end + past, 2, first + end - start)] {
+        t.tap(at.0, canvas.y + canvas.h / 2.0)
+        hold(picked.v.index == at.1 && test_support_near(picked.v.x, at.2), "names \{named}: at \{at.0 - start} of \{end - start}, point \{picked.v.index} told at \{picked.v.x}, not \{at.2}")
+      }
+      // (the last one's tooltip before it, against its own line)
+      t.move_to(end + past, canvas.y + canvas.h / 2.0)
+      desktop_audit::walk_on(t, 60)
+      let web = test_support_words(t, "Web")
+      hold(web.x < end && web.x > end - desktop_tokens::chart_tip_gap - desktop_tokens::sp_40 * 4.0, "names \{named}: the tooltip's words at \{web.x}, the point at \{end}")
+      t.dispose()
+    }
+  })
+}
+
+test "charts: the keys' ring stands as far out of a plot as any control's does of the control, clear of the names beside it" {
+  let one = [chart_data("web", [3.0, 5.0, 4.0], label="Web")]
+  test_support_both_ways(fn(dir, hold) {
+    for named in [true, false] {
+      let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+      let t = test_support_between(dir, fn(p) {
+        held.v = Some(BarChart(p, data=fn() { one }, categories=fn() { ["Mon", "Tue", "Wed"] }, axis=named, height=120.0))
+      })
+      desktop_audit::walk_on(t, 40)
+      t.tab()
+      t.tab()
+      desktop_audit::walk_on(t, 20)
+      let (start, _, foot, canvas) = chart_test_lines(t, test_support_node(held))
+      let faults = desktop_audit::focus_ring_faults(t).join("; ")
+      hold(faults == "", "names \{named}: \{faults}")
+      // (its outer side, how far out from the plot's lines: its gap is in from the canvas's edge)
+      let (wide, gap, _) = canvas.ring
+      let outer = desktop_tokens::graph_chart_pad - gap
+      hold(wide == desktop_tokens::focus_w && outer == desktop_tokens::focus_ring_room, "names \{named}: the ring \{outer - wide} to \{outer} out")
+      if named {
+        // (the longest of its values' names, against the plot)
+        let name = test_support_words(t, "2")
+        hold(name.x + name.w < start - outer, "the ring at \{start - outer} is on the names, that end at \{name.x + name.w}")
+        let day = test_support_words(t, "Tue")
+        hold(day.y > foot + outer, "the ring at \{foot + outer} is on the names under the plot, at \{day.y}")
+      }
+      t.dispose()
+    }
+  })
+}
+
+test "charts: the keys' ring is whole in what leaves a ring its room and no more, with names round the plot and with none" {
+  let one = [chart_data("web", [3.0, 5.0, 4.0], label="Web")]
+  let room = desktop_tokens::focus_ring_room
+  for held_by in ["a swap", "a scroll area", "a dialog"] {
+    for named in [true, false] {
+      let host = DialogHost::new()
+      let chart = fn(v : view::View) -> Unit {
+        let _ = LineChart(v, data=fn() { one }, categories=fn() { ["Mon", "Tue", "Wed"] }, axis=named, height=120.0, label=fn() { "Visits" })
+      }
+      let t = test_support_tester(test_support_preset(), fn(p) {
+        let _ = p.box(fn(col : view::View) -> Unit {
+          let _ = col.width(view::Live::Is(Some(480.0)))
+          match held_by {
+            "a swap" => {
+              let _ = ContentSwap(col, by=fn() { 0 }, children=fn(v, _k) { chart(v) })
+            }
+            "a scroll area" => {
+              let _ = ScrollArea(col, height=240.0, children=fn(v) {
+                let _ = v.box(fn(b : view::View) -> Unit {
+                  let _ = b.padding(view::Live::Is((room, room, room, room)))
+                  chart(b)
+                })
+              })
+            }
+            _ => {
+              let _ = Dialog(col, host~)
+            }
+          }
+        })
+      })
+      if held_by == "a dialog" {
+        host.show(title=fn() { "Traffic" }, actions=[DialogAction::new(fn() { "Done" }, on_press=fn() { () }, kind=DialogActionKind::Primary)], body=chart)
+      }
+      desktop_audit::walk_on(t, 60)
+      for _i in 0..<6 {
+        if !test_support_focus(t).contains("Visits") {
+          t.tab()
+          desktop_audit::walk_on(t, 20)
+        }
+      }
+      let faults = desktop_audit::focus_ring_faults(t).join("; ")
+      debug_assert(test_support_focus(t).contains("Visits") && faults == "", "\{held_by}, names \{named}: \{test_support_focus(t)}: \{faults}")
+      t.dispose()
+    }
+  }
+}
+
+test "LatencyRange: its scale named a node a line, new names laid out once, each about its own line however wide it comes to" {
   let most = signals::signal(90.0)
   let t = test_support_tester(test_support_preset(), fn(p) {
     let _ = p.box(fn(c : view::View) -> Unit {
@@ -1225,6 +1624,62 @@ test "charts: a series that comes after the chart is made is drawn in the tone i
     desktop_audit::walk_on(t, 80)
     debug_assert(drawn(), "\{kind}: the second one not in its own tone")
     assert_eq(test_support_idle(t), 0)
+  }
+}
+
+test "ChartTooltip: as the pointer leaves it fades out with the day and the figure it told of; with nothing under the pointer it says nothing" {
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = LineChart(p, data=fn() { [chart_data("p50", [26.0, 31.0, 24.0], label="p50")] }, categories=fn() { ["Mon", "Tue", "Wed"] }, height=200.0, format=figure_format(suffix=" ms"))
+  })
+  let says = fn(words : String) { t.all(view::Role::Text, label=words).length() }
+  desktop_audit::walk_on(t, 60)
+  let days = says("Tue")
+  debug_assert(says("0 ms") == 0, "a chart nobody points at says a value of nought")
+  t.move_to(640.0, 100.0)
+  desktop_audit::walk_on(t, 60)
+  debug_assert(says("31 ms") == 1 && says("Tue") == days + 1, "pointed at: \{t.semantics_dump()}")
+  t.leave()
+  let _ = t.frames(2, ms=8.0)
+  let going = chart_test_alpha(t, "p50")
+  debug_assert(going > 0.0 && going < 1.0, "on its way out: \{going}")
+  debug_assert(chart_test_alpha(t, "0") == 0.0 && chart_test_alpha(t, "31") > 0.0, "what it told of changed on its way out")
+  desktop_audit::walk_on(t, 60)
+  debug_assert(says("31 ms") == 0 && says("Tue") == days, "gone, yet said: \{t.semantics_dump()}")
+}
+
+test "ChartTooltip: a series with no number under the pointer has its dash, never a nought; a point gone with its data is told of no more" {
+  for kind in ["line", "area", "bar"] {
+    let few = signals::signal(false)
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let data = fn() -> Array[ChartSeries] {
+        if few.get() { return [chart_data("p50", [26.0], label="p50"), chart_data("p95", [40.0], label="p95")] }
+        [chart_data("p50", [26.0, 0.0 / 0.0, 24.0], label="p50"), chart_data("p95", [40.0, 41.0], label="p95")]
+      }
+      let categories = fn() -> Array[String] { if few.get() { ["Mon"] } else { ["Mon", "Tue", "Wed"] } }
+      let format = figure_format(suffix=" ms")
+      let _ = match kind {
+        "line" => LineChart(p, data~, categories~, height=200.0, legend=false, axis=false, format~)
+        "area" => AreaChart(p, data~, categories~, height=200.0, legend=false, axis=false, format~)
+        _ => BarChart(p, data~, categories~, height=200.0, legend=false, axis=false, format~)
+      }
+    })
+    let told = fn() -> (Bool, Bool, Bool) {
+      let says = fn(words : String) { t.all(view::Role::Text, label=words).length() > 0 }
+      (chart_test_alpha(t, "p50") > 0.0, chart_test_alpha(t, "\u{2013}") > 0.0, says("0 ms"))
+    }
+    desktop_audit::walk_on(t, 60)
+    // (a hole in one, the other shorter than it)
+    for x in [640.0, 1200.0] {
+      t.move_to(x, 100.0)
+      desktop_audit::walk_on(t, 60)
+      debug_assert(told() == (true, true, false), "\{kind} at \{x}: \{t.semantics_dump()}")
+    }
+    few.set(true)
+    desktop_audit::walk_on(t, 300)
+    debug_assert(told() == (false, false, false), "\{kind}, the point gone: \{t.semantics_dump()}")
+    t.move_to(1190.0, 101.0)
+    desktop_audit::walk_on(t, 60)
+    debug_assert(told() == (true, false, false), "\{kind}, pointed at again: \{t.semantics_dump()}")
   }
 }
 

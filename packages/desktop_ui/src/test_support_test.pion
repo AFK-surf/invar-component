@@ -147,6 +147,26 @@ fn test_support_words(t : ui::Tester, text : String) -> view::Drawn {
   abort("no words \"\{text}\" drawn")
 }
 
+///| `d`, where its ground is drawn (`View::ground_drawn` said over how it is laid out).
+fn test_support_grounded(d : view::Drawn) -> view::Drawn {
+  guard ui::view_tree() is Some(tree) else { abort("no tree") }
+  let g = tree.ground_drawn_of(d.id)
+  view::Drawn::{ ..d, x: d.x + g.dx, y: d.y + g.dy, w: d.w + g.dw, h: d.h + g.dh }
+}
+
+///| How far down the window `of` is seen: to its foot, or to that of what cuts it, as it is drawn, where that is higher.
+fn test_support_seen_to(t : ui::Tester, of : view::Drawn) -> Double {
+  guard ui::view_tree() is Some(tree) else { abort("no tree") }
+  let mut foot = of.y + of.h
+  for d in t.drawn() {
+    if d.clips && tree.holds(d.id, of.id) {
+      let cut = test_support_grounded(d)
+      if cut.y + cut.h < foot { foot = cut.y + cut.h }
+    }
+  }
+  foot
+}
+
 ///| How far the ink of the glyph before the words `text` ends from their box, and how far the ink of the one after them
 ///| begins from it: the nearest on either side beside their lines, `1000` where there is none.
 fn test_support_ink_gaps(t : ui::Tester, text : String) -> (Double, Double) {
@@ -344,6 +364,127 @@ fn test_support_composited(t : ui::Tester, during : () -> Unit, label~ : String,
   if idle != 0 {
     abort("\{label}: \{idle} frame(s) drawn at rest")
   }
+}
+
+///| `during` carries what `place` reads (how far down the window something is drawn) by `by` a little at a time: never more
+///| than a third of the way in one frame of a screen drawn 120 times a second, and there in half a second. (A Tester's
+///| window moves only what is told, as an app's does: what a component moves for by itself it has to tell by itself.)
+fn test_support_carried(t : ui::Tester, place : () -> Double, during : () -> Unit, by~ : Double, label~ : String) -> Unit {
+  let from = place()
+  during()
+  let mut at = from
+  let mut most = 0.0
+  for _i in 0..<60 {
+    let _ = t.frames(1, ms=8.0)
+    let now = place()
+    if (now - at).abs() > most { most = (now - at).abs() }
+    at = now
+  }
+  debug_assert(test_support_near(at, from + by, tol=0.5), "\{label}: came to stand \{at - from} further down, for \{by}")
+  debug_assert(most < by.abs() / 3.0, "\{label}: \{most} of its \{by} pt in one frame")
+}
+
+///| `body` over the words "Under it", and how far down the window those are drawn.
+fn test_support_over(body : (view::View) -> Unit) -> (ui::Tester, () -> Double) {
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    body(p)
+    let _ = Label(p, text=fn() { "Under it" })
+  })
+  (t, fn() { test_support_words(t, "Under it").y })
+}
+
+///| A part that `comes` and `goes` over what `under` reads (how far down the window something is drawn), told of by its own
+///| component: what is under it goes all of its way a little at a time (`test_support_carried`), back from where it is
+///| drawn where the part goes again on its way in; nothing is laid out but on the frame that makes the part and the one
+///| that lets go of it, nothing drawn at rest; with motion reduced it is there at once. How much room the part takes.
+fn test_support_makes_room(t : ui::Tester, under : () -> Double, comes : () -> Unit, goes : () -> Unit, label~ : String) -> Double {
+  let stood = under()
+  comes()
+  desktop_audit::walk_on(t, 60)
+  let room = under() - stood
+  goes()
+  desktop_audit::walk_on(t, 60)
+  debug_assert(room > 4.0 && test_support_near(under(), stood), "\{label}: \{room} pt in, \{under() - stood} left of them out")
+  test_support_carried(t, under, comes, by=room, label="\{label} in")
+  test_support_carried(t, under, goes, by=-room, label="\{label} out")
+  motion_budget_after(t, comes, label="\{label} in")
+  motion_budget_after(t, goes, label="\{label} out", let_go=1)
+  comes()
+  let _ = t.frames(5, ms=8.0)
+  let on = under() - stood
+  debug_assert(on > room / 8.0 && on < room * 7.0 / 8.0, "\{label}: \{on} of its \{room} pt five frames on")
+  test_support_carried(t, under, goes, by=-on, label="\{label} turned back")
+  t.set_reduce_motion(true)
+  for to in [(comes, room), (goes, 0.0)] {
+    (to.0)()
+    let _ = t.frames(1, ms=8.0)
+    debug_assert(test_support_near(under(), stood + to.1), "\{label}, motion reduced: \{under() - stood} pt a frame on, for \{to.1}")
+  }
+  t.set_reduce_motion(false)
+  desktop_audit::walk_on(t, 20)
+  room
+}
+
+///| `during` brings a part, or takes it away: what of it `picks` says is seen, on every frame it is seen at all, no further
+///| down than `foot` reads (what stands under that part, as it is drawn), and is less than `most` seen (half, unless said)
+///| while what cuts it is over the lowest quarter of it, where the feet of a line's letters are. One that comes does so a
+///| little at a time to its end, never a quarter more seen than on the frame before (`most` over `1`: it is whole from the
+///| first, uncovered by what goes down off it).
+fn test_support_faint_where_cut(t : ui::Tester, picks : (view::Drawn) -> Bool, foot : () -> Double, during : () -> Unit, label~ : String, most~ : Double = 0.5) -> Unit {
+  let most_seen = fn() {
+    let mut most = 0.0
+    for d in t.drawn() { if picks(d) && test_support_seen(d) > most { most = test_support_seen(d) } }
+    most
+  }
+  let mut was = most_seen()
+  during()
+  let mut seen = 0
+  for i in 0..<30 {
+    let _ = t.frames(1, ms=8.0)
+    let now = most_seen()
+    debug_assert(most > 1.0 || now - was < 0.25, "\{label}: \{was} of it seen, then \{now} on frame \{i}")
+    was = now
+    for d in t.drawn() {
+      let a = test_support_seen(d)
+      if picks(d) && a > 0.02 {
+        seen = seen + 1
+        let to = test_support_seen_to(t, d)
+        debug_assert(to <= foot() + 0.01, "\{label}: seen down to \{to}, what is under it at \{foot()}")
+        debug_assert(a < most || to - d.y > 0.75 * d.h, "\{label}: \{a} of it seen, \{to - d.y} of its \{d.h} pt open")
+      }
+    }
+  }
+  debug_assert(seen > 1, "\{label}: seen on \{seen} frame(s)")
+}
+
+///| `during` brings some rows and takes others in one change (`rows_way_each`): of all that `rows` picks, those there before
+///| and those there after, `many` are there whole on every frame from the next on and no other is seen at all.
+fn test_support_turned_at_once(t : ui::Tester, during : () -> Unit, rows : (view::Drawn) -> Bool, many~ : Int, label~ : String) -> Unit {
+  during()
+  for i in 0..<30 {
+    let _ = t.frames(1, ms=8.0)
+    let mut whole = 0
+    for d in t.drawn() {
+      if rows(d) {
+        let a = test_support_seen(d)
+        debug_assert(a < 0.02 || a > 0.98, "\{label}: one seen \{a} on frame \{i}")
+        if a > 0.98 { whole = whole + 1 }
+      }
+    }
+    debug_assert(whole == many, "\{label}: \{whole} of \{many} there on frame \{i}")
+  }
+  desktop_audit::walk_on(t, 40)
+}
+
+///| Where the hairline over the words `text`, the nearest one, is drawn.
+fn test_support_rule_over(t : ui::Tester, text : String) -> Double {
+  let below = test_support_words(t, text).y
+  let mut at = -1.0
+  for d in t.drawn() {
+    if d.h > 0.0 && d.h <= 1.0 && d.w > desktop_tokens::sp_40 && d.words == "" && d.y < below && d.y > at { at = d.y }
+  }
+  debug_assert(at >= 0.0, "no line over \"\{text}\"")
+  at
 }
 
 ///| `during` opens a card for the first time where it moves no way (motion reduced): made, placed and given the keys on
@@ -675,4 +816,15 @@ fn test_support_looks(made~ : Bool = false) -> Array[(Int, desktop_tokens::IconV
     if own || (made && i % 11 == 0) { out.push((i, it)) }
   }
   out
+}
+
+///| Three looks that lay controls and gaps out unlike one another: as they are, small and drawn together (`Compact`,
+///| `Nova`), large, wide and round (`Comfortable`, `Maia`).
+fn test_support_rooms() -> Array[desktop_tokens::SuitePreset] {
+  let as_is = desktop_tokens::SuitePreset::default()
+  [
+    as_is,
+    { ..as_is, density: desktop_tokens::Density::Compact, style: desktop_tokens::DesktopStyle::Nova },
+    { ..as_is, density: desktop_tokens::Density::Comfortable, style: desktop_tokens::DesktopStyle::Maia },
+  ]
 }

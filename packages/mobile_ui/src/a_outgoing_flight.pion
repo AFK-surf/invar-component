@@ -47,6 +47,9 @@ pub struct OutgoingFlightEntry {
   pub target : signals::Signal[Option[OutgoingFlightTarget]]
   pub target_live : signals::Ref[Option[OutgoingFlightTarget]]
   pub target_rev : signals::Signal[Int]
+  /// What the bubble it lands in is filled with, and its words' ink, in the look it is drawn in (`report_target`).
+  pub ground : signals::Ref[(mobile_tokens::Theme) -> Int64]
+  pub ink : signals::Ref[(mobile_tokens::Theme) -> Int64]
   pub started_at : Double
   pub duration_ms : signals::Ref[Double]
   pub way : motion::NodeWay
@@ -54,6 +57,12 @@ pub struct OutgoingFlightEntry {
   pub landed : signals::Signal[Bool]
   pub slot_h : signals::Ref[Double]
 }
+
+///| What the bubble a flight lands in is filled with where it says nothing of it: the pill grey (`MessageSide::Mine`).
+let outgoing_flight_ground : (mobile_tokens::Theme) -> Int64 = fn(th) { surface_fill_on(th, SurfaceKind::Pill, SurfaceKind::Canvas) }
+
+///| What its words are drawn in where it says nothing of it: the ink, as the composer's own.
+let outgoing_flight_ink : (mobile_tokens::Theme) -> Int64 = fn(th) { th.ink }
 
 ///| Clamp `v` into `[lo, hi]`.
 fn outgoing_flight_clamp(v : Double, lo : Double, hi : Double) -> Double {
@@ -226,6 +235,8 @@ pub fn OutgoingFlightHost::launch(self : OutgoingFlightHost, id : Int, text : St
     target: signals::signal(None),
     target_live: signals::ref_new(None),
     target_rev: signals::signal(0),
+    ground: signals::ref_new(outgoing_flight_ground),
+    ink: signals::ref_new(outgoing_flight_ink),
     started_at: at,
     duration_ms: signals::ref_new(dur),
     way: motion::NodeWay::new(0.0),
@@ -260,12 +271,16 @@ pub fn OutgoingFlightHost::active_count(self : OutgoingFlightHost) -> Int {
   self.active_ids.get().length()
 }
 
-///| Report the resting bubble's window-space frame and optional text origin for message `id`.
+///| Report the resting bubble's window-space frame and optional text origin for message `id`. `ground` and `ink`: what
+///| that bubble is filled with and its words drawn in, in a theme; the flight turns to them on its way, so nothing changes
+///| colour as it lands. Unsaid: the pill grey, and the ink.
 pub fn OutgoingFlightHost::report_target(
   self : OutgoingFlightHost,
   id : Int,
   bubble : view::View,
   words? : view::View,
+  ground? : (mobile_tokens::Theme) -> Int64,
+  ink? : (mobile_tokens::Theme) -> Int64,
 ) -> Unit {
   let (x, y_raw, w, h) = bubble.laid_window_now()
   if w <= 0.0 || h <= 0.0 {
@@ -287,6 +302,8 @@ pub fn OutgoingFlightHost::report_target(
   }
   match self.entry_of(id) {
     Some(e) => {
+      e.ground.v = ground.unwrap_or(outgoing_flight_ground)
+      e.ink.v = ink.unwrap_or(outgoing_flight_ink)
       let next = OutgoingFlightTarget::{ x, y, w, h, text_x, text_y, has_text_origin }
       if e.target.untracked() is None {
         e.slot_h.v = h + self.column_gap.v
@@ -427,7 +444,7 @@ fn outgoing_flight_bubble(
 ) -> Unit {
   let (ox, oy, _, _) = overlay.laid_window_now()
   let th0 = mobile_tokens::theme(slot)
-  let target_ground0 = surface_fill_on(th0, SurfaceKind::Pill, SurfaceKind::Canvas)
+  let target_ground0 = (entry.ground.v)(th0)
   let target_r0 = th0.corner(mobile_tokens::message_bubble_r)
   let start = outgoing_flight_start(entry, target, target_ground0, target_r0)
   let dw = target.w - start.w
@@ -548,17 +565,14 @@ fn outgoing_flight_bubble(
     // Base radius for rest/reduced-motion state, following the look's corner ladder.
     surface_corner_by(fly, mobile_tokens::message_bubble_r)
 
-    // Material transition (0..150ms): composer ground -> Pill bubble ground, composer rim fading out.
-    let _ = fly.ground(view::Live::By(fn() {
-      let th = mobile_tokens::theme(fly)
-      let target_ground = surface_fill_on(th, SurfaceKind::Pill, SurfaceKind::Canvas)
-      if ui::reduced_motion() {
-        target_ground
-      } else {
-        let m = outgoing_flight_clamp(elapsed_shown() / mobile_tokens::msg_flight_material_ms, 0.0, 1.0)
-        mobile_tokens::lerp_color(start.ground, target_ground, m)
-      }
-    }))
+    // Material transition (0..150ms): composer ground -> the landing bubble's own ground, composer rim fading out.
+    let material_shown = fn() -> Double {
+      if ui::reduced_motion() { 1.0 } else { outgoing_flight_clamp(elapsed_shown() / mobile_tokens::msg_flight_material_ms, 0.0, 1.0) }
+    }
+    let ground_shown = fn() -> Int64 {
+      mobile_tokens::lerp_color(start.ground, (entry.ground.v)(mobile_tokens::theme(fly)), material_shown())
+    }
+    let _ = fly.ground(view::Live::By(ground_shown))
 
     let _ = fly.edge(view::Live::By(fn() {
       if ui::reduced_motion() || start.border_w <= 0.0 || start.border == 0L {
@@ -570,7 +584,8 @@ fn outgoing_flight_bubble(
       }
     }))
 
-    // Text laid out once at final bubble width; compositor-only drawn_off slides it from the composer text origin.
+    // Text laid out once at final bubble width; compositor-only drawn_off slides it from the composer text origin. Its
+    // ink turns from the composer's to the bubble's as the ground under it does.
     let _ = fly.box(fn(words : view::View) -> Unit {
       let _ = motion_owns(words).fills_across(view::Live::Is(true)).drawn_off(view::Live::By(fn() {
         if ui::reduced_motion() {
@@ -582,7 +597,10 @@ fn outgoing_flight_bubble(
           (text_dx * (1.0 - w_p), text_dy * (1.0 - h_p))
         }
       }))
-      let _ = Body(words, text=fn() { entry.text })
+      let _ = Label(words, text=fn() { entry.text }, lines=Lines::Wrap, ink_by=fn() {
+        let th = mobile_tokens::theme(words)
+        mobile_tokens::msg_flight_ink(outgoing_flight_ink(th), (entry.ink.v)(th), ground_shown(), material_shown())
+      })
     })
 
     // Launch timeline once and schedule exact landing handoff + cleanup.
@@ -624,6 +642,8 @@ pub fn OutgoingFlightOverlay(parent : view::View, host~ : OutgoingFlightHost) ->
     ) -> Unit {
       let id = signals::untracked(fn() { sig.get() })
       let _ = slot.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0))).points(view::Live::Is(false))
+      // (its page gone before it lands: the flight is over with it, and the message stands where it is the next time)
+      let _ = slot.owns(fn() { host.finish(id) })
       match host.entry_of(id) {
         Some(entry) => {
           slot.show(fn() { entry.target.get() is Some(_) }, at_once=true, fn(holder : view::View) -> Unit {

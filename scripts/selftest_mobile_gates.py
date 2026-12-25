@@ -563,7 +563,7 @@ def test_window_key_gate():
     for name in ("rows.pion", "../../mobile_pages/src/screen.pion"):
         rc, out = arch(name, "pub fn R(r : view::View, on : () -> Bool) -> Unit { let _ = motion::moves_for(r, on) }\n")
         assert rc == 1 and "[WAY_BYPASS]" in out, f"expected what moves in no feel to fail:\n{out}"
-    rc, out = arch("rows.pion", "// motion::moves_for(r, on)\npub fn R(r : view::View, on : () -> Bool) -> Unit { let _ = mobile_tokens::makes_way_for(r, on, mobile_tokens::m_move) }\n")
+    rc, out = arch("rows.pion", "// motion::moves_for(r, on)\npub fn R(r : view::View, on : () -> Bool) -> Unit { r.reacts(on, fn(_now) { reshape_go(r, [], mobile_tokens::m_move) }) }\n")
     assert "[WAY_BYPASS]" not in out, f"expected what makes way in the feel to pass:\n{out}"
 
     modal = "pub fn Panel(r : view::View) -> view::View { r.modal(view::Live::Is(true)) }\n"

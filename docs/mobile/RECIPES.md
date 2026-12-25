@@ -180,7 +180,8 @@ held in `IssuesState.order`.
 
 Messages on the canvas in one `ScrollColumn` that stands clear of the composer, the soft edge over the composer's top
 (24 at rest, growing to 40 as messages go on under it: `past`), the `Composer` on the screen's foot (8 over the
-keyboard while it is up).
+keyboard while it is up). This one is with an assistant; between people say each message's side, `Outgoing` or
+`Incoming`.
 
 ```pion
 #render_thread

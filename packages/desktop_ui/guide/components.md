@@ -205,6 +205,7 @@ its subject. Is nothing here for it? `guide theme` makes a part of your own.
 | **`PhotoLoupe`** | A picture looked at closely where it stands. | Opened whole (`ImageViewer`). |
 | **`Carousel`** | A few things one after another, with arrows. | What is compared (`grid`). |
 | **`VideoPlayer`** `VideoFloatHost` | A film with its controls; the small picture that goes on as one scrolls away. | A picture (`Photo`). |
+| **`ClipTimeline`** | The clips of a film one after another: cut, put in order, gone through by hand. | A film that is only watched (`VideoPlayer`). |
 | **`AudioPlayer`** | A sound with its controls. | A spoken message (`VoiceBubble`). |
 
 ## More charts and figures

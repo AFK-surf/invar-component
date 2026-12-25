@@ -355,10 +355,11 @@ fn amount_field_build(
 }
 
 ///| Two amounts in step by `rate`: `top` in `from` (followed), `bottom` in `to` (followed), `rate` (followed) how many of
-///| `to` one of `from` is. What is typed in either writes the other, half up to its `rules`' places. The swap control
+///| `to` one of `from` is. The one last typed in, by hand or by the host, is kept as it is; the other is written from it,
+///| half up to its `rules`' places, again as the rate changes (empty while there is none, `0`). The swap control
 ///| (`swap_label`) trades the two wells' places (`to` shown first, or `from` again), each keeping its currency and
 ///| amount; `on_swap` is told whether `to` is shown first now. `on_change`: both amounts (written with `.`, in `from`
-///| then `to`) after each change.
+///| then `to`) after each change of either.
 #render_thread
 pub fn AmountPair(
   parent : view::View,
@@ -378,10 +379,40 @@ pub fn AmountPair(
   disabled~ : () -> Bool = fn() { false },
   on_change~ : (String, String) -> Unit = fn(_a, _b) { () },
 ) -> view::View {
-  let places = rules.places
-  let write = fn(field : ui::Field, raw : String) {
-    let w = amount_shown(raw, separator~)
-    field.set(w, caret=w.length())
+  // (the one last typed in, by hand or by the host, is kept; the other is what it comes to at the rate, again as either
+  // changes. `known`: what the two held when last read or written here, so one that says another amount was typed in
+  // since. The same amount written otherwise, as a host writes `10` as `10.00`, is no other: it stays as it is written)
+  let known = signals::ref_new(("", ""))
+  let by_bottom = signals::ref_new(false)
+  let same = fn(a : String, b : String) -> Bool {
+    let says = fn(words : String) { amount_convert(amount_raw(words), rate=1.0, places=rules.places) }
+    says(a) == says(b)
+  }
+  let comes_to = fn(by_bottom : Bool) -> String {
+    let r = rate()
+    if !(r > 0.0) {
+      return ""
+    }
+    let raw = amount_raw(if by_bottom { bottom.text() } else { top.text() })
+    amount_shown(amount_convert(raw, rate=if by_bottom { 1.0 / r } else { r }, places=rules.places), separator~)
+  }
+  let work_out = fn() -> Bool {
+    signals::untracked(fn() {
+      let was = known.v
+      let now = (top.text(), bottom.text())
+      if !same(now.0, was.0) {
+        by_bottom.v = false
+      } else if !same(now.1, was.1) {
+        by_bottom.v = true
+      }
+      let other = if by_bottom.v { top } else { bottom }
+      let shown = comes_to(by_bottom.v)
+      if !same(other.text(), shown) {
+        other.set(shown, caret=shown.length())
+      }
+      known.v = (top.text(), bottom.text())
+      known.v != was
+    })
   }
   // (`to` shown first; the two drawn from where each stood as they trade places, `cross` from `1` to `0`)
   let flipped = signals::signal(false)
@@ -392,6 +423,15 @@ pub fn AmountPair(
   parent.box(fn(col : view::View) -> Unit {
     let _ = pressable_goes_off(col, disabled).fills_across(view::Live::Is(true)).gap(view::Live::Is(desktop_tokens::amount_pair_gap))
     said_group(col, label)
+    // (as it is made, with an amount in both, as one closed and opened again: the one the other comes from; else the first)
+    signals::untracked(fn() {
+      known.v = (top.text(), bottom.text())
+      by_bottom.v = !same(comes_to(false), known.v.1) && (known.v.0 == "" || same(comes_to(true), known.v.0))
+    })
+    let _ = work_out()
+    col.reacts(fn() { (top.text(), bottom.text(), rate()) }, fn(_) {
+      if work_out() { on_change(amount_raw(known.v.0), amount_raw(known.v.1)) }
+    }, at_start=false)
     // (where each is drawn off its place as they trade: the one going down from above, the other from below)
     let off_of = fn(first : Bool) -> () -> Double {
       fn() {
@@ -400,18 +440,9 @@ pub fn AmountPair(
         if down { -p } else { p }
       }
     }
-    let a = amount_field_build(col, top, from, from_title, fn() { rules }, separator, fn() { "0" }, None, disabled, fn(raw) {
-      let other = amount_convert(raw, rate=signals::untracked(rate), places~)
-      write(bottom, other)
-      on_change(raw, other)
-    }, None, Some((cross, off_of(true))))
+    let a = amount_field_build(col, top, from, from_title, fn() { rules }, separator, fn() { "0" }, None, disabled, fn(_raw) { by_bottom.v = false }, None, Some((cross, off_of(true))))
     let _ = a.order(view::Live::By(fn() { if flipped.get() { 2 } else { 0 } }))
-    let b = amount_field_build(col, bottom, to, to_title, fn() { rules }, separator, fn() { "0" }, None, disabled, fn(raw) {
-      let r = signals::untracked(rate)
-      let other = if r > 0.0 { amount_convert(raw, rate=1.0 / r, places~) } else { "" }
-      write(top, other)
-      on_change(other, raw)
-    }, None, Some((cross, off_of(false))))
+    let b = amount_field_build(col, bottom, to, to_title, fn() { rules }, separator, fn() { "0" }, None, disabled, fn(_raw) { by_bottom.v = true }, None, Some((cross, off_of(false))))
     let _ = b.order(view::Live::By(fn() { if flipped.get() { 0 } else { 2 } }))
     // (held last, so drawn over the two wells as they cross it, and pressed again on their way)
     let _ = col.box(fn(mid : view::View) -> Unit {

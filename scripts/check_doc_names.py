@@ -181,6 +181,9 @@ HAPTICS = {
 ELSEWHERE = {
     # (a stand-in for a component's name; the words of whichever component)
     "": {"Name", "XWords"},
+    # (Invar's own names)
+    "packages/invar_guide/guide/native.md": {"Worker"},
+    "packages/mobile_ui/guide/forms.md": {"ime_action_email"},
     # (the systems' own names)
     "docs/mobile/GESTURES.md": HAPTICS,
     "docs/mobile/TOKENS.md": HAPTICS,
