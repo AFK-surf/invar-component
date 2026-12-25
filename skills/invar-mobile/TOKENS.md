@@ -379,7 +379,10 @@ everything in Inter (the library's own face on every host; Chinese and Japanese 
   there is none. `AmountDisplay` sets its figures apart by itself (`amount_tracking_em`).
 - **Lines that wrap**: a title's, a `Headline`'s and centred words' come out as long as one another (`balances`; CSS's
   `text-wrap: balance`), so a large title or an empty state never leaves one word alone on its last line. Running words
-  fill each line in turn. `Label(balance=)` says otherwise.
+  fill each line in turn, but never end on one short word alone: one or two of the line above come down to it (CSS's
+  `text-wrap: pretty`), on no more lines. `Label(balance=, pretty=)` say otherwise; words still being written take
+  `pretty=false`, or a word goes to and fro. `MarkdownView` does all of it by itself, its headings balanced, and leaves
+  what is written into it while it is shown as it came.
 - **A document's rhythm** (`MarkdownView`): 24 over a heading (`md_block_gap` + `md_head_gap`), 8 under it
   (`md_head_below`), running lines `md_line_gap` 2 taller than a row's (Body 17 on 24). Lay out a page of your own the same
   way: about three times as much over a heading as under it, and one thing turned for a level (size, weight or ink), not all three.

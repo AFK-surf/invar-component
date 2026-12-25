@@ -409,8 +409,11 @@ below hold in every face; the tracking column is Inter's own and is zero in any 
   60 on 64, from −0.025 to −0.030 (`display_line(size)`, `display_tracking(size)`; `Label` and `Heading` take them by
   themselves). What gives a paragraph's lines room leaves a headline's apart.
 - Lines that wrap: a heading style's and centred words' come out as long as one another (`balances`; CSS's
-  `text-wrap: balance`), so a title never leaves one word alone on its last line. Running words fill each line in turn.
-  `Label(balance=)` says otherwise. Break a title by hand (`\n`) only where the sense asks for it.
+  `text-wrap: balance`), so a title never leaves one word alone on its last line. Running words fill each line in turn,
+  but never end on one short word alone: one or two of the line above come down to it (CSS's `text-wrap: pretty`), on no more
+  lines. `Label(balance=, pretty=)` say otherwise; words still being written take `pretty=false`, or a word goes to and
+  fro. `MarkdownView` does all of it by itself, its headings balanced, and leaves what is written into it while it is
+  shown as it came. Break a title by hand (`\n`) only where the sense asks for it.
 - A line read well holds 45 to 80 letters, 25 to 40 in Chinese: words in a wide column take `measure_of(v, style)`
   (`measure_read` 40 ems) as their `max_width`, `MarkdownView(measured=true)` for a document. Code, tables and rules
   keep the whole column.
