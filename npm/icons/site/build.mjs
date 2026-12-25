@@ -132,8 +132,9 @@ const spokenFiles = Object.fromEntries(Object.entries(tongues).map(([to, { ready
 const early = page.slice(page.indexOf("<body>"), page.indexOf("/*lang*/"));
 const soon = [...says].filter((en) => early.includes(`>${en}<`) || early.includes(`"${en}"`));
 
-// (what the page is made of before the set is there: every icon in its words and controls, and the acts of the film)
-const few = [...new Set([...page.matchAll(/data-i="([^"]+)"/g)].map(([, name]) => name).concat("camera", "check", "chevron-down", "chevron-up", reel))].map((name) => {
+// (what the page is made of before the set is there: every icon in its words and controls, those of the first screen, which are
+// drawn anew after each act, and the acts of the film)
+const few = [...new Set([...page.matchAll(/data-i="([^"]+)"/g)].map(([, name]) => name).concat(turns, "camera", "check", "chevron-down", "chevron-up", reel))].map((name) => {
   const { rail, solid, filled, group, words } = byName.get(name);
   return [name, { name, rail, solid, filled, group, words }];
 });
