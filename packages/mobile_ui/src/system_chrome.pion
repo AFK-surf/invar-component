@@ -1,0 +1,581 @@
+///| The app's places and a page's actions handed to a system that draws them itself: a device whose own bars stand down a
+///| side of the window or across its top and foot, laid out anew by it as the device is folded, opened or turned. There
+///| the app draws neither: `SystemChrome`, round the whole screen, hands over its places (`TabItem`) and what the page in
+///| front has in its bar (`NavBar(actions=, back=)`), takes back what is pressed, and lays the screen out in what those
+///| bars leave of the window (`system_frame`). On any other device, or while the system shows none, nothing changes: the
+///| tab bar and each page's buttons are the app's own.
+///|
+///| One rule keeps a thing from being shown twice: the system's bars hold the buttons of one page, the one in front, and
+///| that page draws none; any other page draws its own (`bar_seat_while`). This file alone hands anything over
+///| (`scripts/check_mobile_arch.py`: `NAV_BAR_ONE_PLACE`). It is done as what is handed changes, never by the frame: a
+///| screen at rest does nothing for it.
+
+import "hostapi"
+import "icons"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "ui_context"
+import "view"
+
+///| What a press on one of the system's controls does.
+enum SystemChromePress {
+  Place(Int)
+  Back(() -> Unit)
+  Action((view::View) -> Unit)
+}
+
+///| What a page's bar (`bar`, drawn over it) has to hand over, and whether it is the one in front (followed). `serial`: its
+///| own among all that ever were.
+struct SystemChromeSeat {
+  serial : Int
+  bar : view::View
+  front : () -> Bool
+  actions : () -> Array[BarAction]
+  back : Option[() -> Unit]
+  bare : Bool
+}
+
+///| What was handed over last: the bars, whose their page's buttons are (`SystemChromeHost::whose`), and its number: another
+///| each time that is another's, in the id of each of those buttons, so a press said of one is known for those it was handed
+///| with, whatever has the same name now. `None`: nothing, the app draws its own.
+#derive(Eq)
+struct SystemChromeHanded {
+  number : Int
+  whose : (Int, String)
+  bar : hostapi::NavBar
+}
+
+///| The window's own: whether its system lays the app's bars out and carries them now, how round the window's corners are,
+///| what each page would have it carry, what is open over the pages, how many things of the app's stand in the tab bar's place
+///| at the foot (`MobileShell`'s `action`), whose buttons it would carry now, what it was given last, and the last number of
+///| what it was given.
+pub struct SystemChromeHost {
+  able : signals::Signal[Bool]
+  carried : signals::Signal[Bool]
+  corners : signals::Signal[(Double, Double, Double, Double)]
+  seats : Array[SystemChromeSeat]
+  seated : signals::Signal[Int]
+  overs : BaseOverlays
+  stands : signals::Signal[Int]
+  whose : signals::Ref[() -> Option[(Int, String)]]
+  handed : signals::Ref[Option[SystemChromeHanded]]
+  numbers : signals::Ref[Int]
+  places : signals::Ref[() -> Array[TabItem]]
+  place_ids : signals::Ref[() -> Array[String]]
+  on_select : signals::Ref[(Int) -> Unit]
+  anchor : signals::Ref[Option[view::View]]
+}
+
+///|
+pub fn SystemChromeHost::new() -> SystemChromeHost {
+  SystemChromeHost::{
+    able: signals::signal(false),
+    carried: signals::signal(false),
+    corners: signals::signal((0.0, 0.0, 0.0, 0.0)),
+    seats: [],
+    seated: signals::signal(0),
+    overs: BaseOverlays::new(),
+    stands: signals::signal(0),
+    whose: ui::ref_new(fn() { None }),
+    handed: ui::ref_new(None),
+    numbers: ui::ref_new(0),
+    places: ui::ref_new(fn() { [] }),
+    place_ids: ui::ref_new(fn() { [] }),
+    on_select: ui::ref_new(fn(_i) { () }),
+    anchor: ui::ref_new(None),
+  }
+}
+
+///| Whether the system shows the app's places and the front page's actions, the app drawing neither (followed).
+pub fn SystemChromeHost::on(self : SystemChromeHost) -> Bool {
+  self.carried.get()
+}
+
+///| Whether it shows them down a side of the window (followed), not across its top and foot.
+pub fn SystemChromeHost::side(self : SystemChromeHost) -> Bool {
+  let bars = ui::system_bars()
+  self.on() && (bars.left > 0.0 || bars.right > 0.0)
+}
+
+///| What `n` places are called over there: each by its name in `ids`, or by where it is among them where it has none or one
+///| before it has the same. The two are never alike: a name of `"1"` is not the second place.
+fn system_chrome_place_ids(n : Int, ids : Array[String]) -> Array[String] {
+  let named : Map[String, Bool] = Map::new()
+  let out : Array[String] = []
+  for i in 0..<n {
+    let id = if i < ids.length() { ids[i] } else { "" }
+    if id == "" || named.contains(id) {
+      out.push("tab/at/\{i}")
+    } else {
+      named.set(id, true)
+      out.push("tab/id/\{id}")
+    }
+  }
+  out
+}
+
+///| What the front page's way back is called over there, handed as `number`, and its action `id`.
+fn system_chrome_back_id(number : Int) -> String {
+  "lead/\{number}/back"
+}
+
+///|
+fn system_chrome_action_id(number : Int, id : String) -> String {
+  "page/\{number}/\{id}"
+}
+
+///| The page in front: of those that say so, the last that came (followed).
+fn SystemChromeHost::seat(self : SystemChromeHost) -> Option[SystemChromeSeat] {
+  let _ = self.seated.get()
+  for i = self.seats.length() - 1; i >= 0; i = i - 1 {
+    if (self.seats[i].front)() {
+      return Some(self.seats[i])
+    }
+  }
+  None
+}
+
+///| A message of the system's channel (`hostapi::system_channel`), as the app's own handler of it is given it: a press on
+///| one of its controls does what it stands for, once. A place goes to `on_select`, what is open over the screen put away
+///| first; the way back and a page's action are the front page's, a menu it opens standing by the control pressed, and do
+///| what a button of the page's own there would: nothing under a sheet or a menu, nor while the page is still on its way.
+///|
+///| `true`: the message was one of those and was taken; one for what is not there any more (a press on its way as the
+///| page changed) is not. A place and the way back are done by then. A page's action is done on the next frame, once the
+///| screen is laid out, and one pressed since takes its place: taken is not yet done.
+pub fn SystemChromeHost::said(self : SystemChromeHost, payload : String) -> Bool {
+  let mut took = false
+  for said in hostapi::system_said(payload) {
+    if said is hostapi::SystemSaid::NavTapped(id) {
+      // (a turn of its own: what the press before it opened is up by now, though they came together)
+      let taken = signals::isolate_turn(fn() { signals::batch(fn() { signals::untracked(fn() { self.pressed(id, system_chrome_said_at(payload)) }) }) })
+      took = taken || took
+    }
+  }
+  took
+}
+
+///| Where in the window `payload` says the control pressed stands (its left, top, width and height); `None` where it does not
+///| say. Of this message alone: `hostapi::nav_tapped_at` is of the last press that said.
+fn system_chrome_said_at(payload : String) -> Option[(Double, Double, Double, Double)] {
+  guard hostapi::json_parse(payload) is Some(hostapi::JsonValue::JObject(said)) else { return None }
+  guard said.get("at") is Some(hostapi::JsonValue::JArray(at)) && at.length() == 4 else { return None }
+  match (at[0], at[1], at[2], at[3]) {
+    (hostapi::JsonValue::JNumber(x), hostapi::JsonValue::JNumber(y), hostapi::JsonValue::JNumber(w), hostapi::JsonValue::JNumber(h)) if w > 0.0 && h > 0.0 => Some((x, y, w, h))
+    _ => None
+  }
+}
+
+///| Where what a press opens stands when the press does not say where it was: as by a button at the head of the system's bar down
+///| a side of the window, or at the end of the one across its top. `v`: the anchor, laid over all of the window.
+fn system_chrome_pressed_at(v : view::View) -> (Double, Double, Double, Double) {
+  let bars = ui::system_bars()
+  let size = mobile_tokens::bar_h
+  let (_, _, across, _) = base_overlay_room(v.layout_parent().unwrap_or(v))
+  let (x, w) = if bars.right > 0.0 {
+    (across - bars.right, bars.right)
+  } else if bars.left > 0.0 {
+    (0.0, bars.left)
+  } else {
+    (across - mobile_tokens::chrome_x - size, size)
+  }
+  (x, mobile_tokens::top_start(v, mobile_tokens::page_x), w, size)
+}
+
+///| Whether one of its controls is known as `id`.
+fn SystemChromeHanded::has(self : SystemChromeHanded, id : String) -> Bool {
+  for g in self.bar.groups {
+    for item in g.items {
+      if item.id == id {
+        return true
+      }
+    }
+  }
+  false
+}
+
+///| What a press on `id` does, if one does anything now: it was handed over last and is not taken back since, though the
+///| system may not be told yet. A place is the app's own, whatever page is in front; a page's button is so only while the
+///| buttons are still those handed (`whose`), and takes a press as one of its own there would, under nothing modal, in a
+///| page that has come to rest.
+fn SystemChromeHost::does(self : SystemChromeHost, id : String) -> Option[SystemChromePress] {
+  guard self.handed.v is Some(handed) && handed.has(id) && (self.whose.v)() is Some(whose) else { return None }
+  for i, place in system_chrome_place_ids((self.places.v)().length(), (self.place_ids.v)()) {
+    if place == id {
+      return Some(Place(i))
+    }
+  }
+  guard whose == handed.whose && self.seat() is Some(seat) && seat.bar.tree.takes_presses(seat.bar.id()) else { return None }
+  if id == system_chrome_back_id(handed.number) {
+    return match seat.back { Some(back) => Some(Back(back)); None => None }
+  }
+  for action in (seat.actions)() {
+    if system_chrome_action_id(handed.number, action.id) == id && system_chrome_shows(action) {
+      return Some(Action(action.on_press))
+    }
+  }
+  None
+}
+
+///| `id` pressed. An action is done on the next frame, its anchor laid out over the control by then, and is asked for again
+///| there (`does`): whose it was may be gone. A press before that frame takes its place: the last alone is done. `at`: where the
+///| control stands, if that was said.
+fn SystemChromeHost::pressed(self : SystemChromeHost, id : String, at : Option[(Double, Double, Double, Double)]) -> Bool {
+  guard self.anchor.v is Some(anchor) else { return false }
+  guard self.does(id) is Some(press) else { return false }
+  match press {
+    Place(i) => {
+      system_anchor_drop(anchor)
+      self.overs.put_away()
+      (self.on_select.v)(i)
+    }
+    Back(back) => {
+      system_anchor_drop(anchor)
+      back()
+    }
+    Action(_) => {
+      let (x, y, w, h) = at.unwrap_or(system_chrome_pressed_at(anchor))
+      system_anchor_to(anchor, x, y, w, h, then=fn() {
+        if self.does(id) is Some(Action(on_press)) {
+          on_press(anchor)
+        }
+      })
+    }
+  }
+  true
+}
+
+///| Whether the system has a button for `action` (followed): it is shown, and has an icon to be one by.
+fn system_chrome_shows(action : BarAction) -> Bool {
+  (action.shown)() && action.icon != ""
+}
+
+///|
+let system_chrome_ctx : ui_context::Context[Option[SystemChromeHost]] = ui_context::Context::new(fn() { None })
+
+///| The host of the `SystemChrome` round `v`, if there is one (untracked: a screen is in one or not for its life).
+fn system_chrome_of(v : view::View) -> Option[SystemChromeHost] {
+  system_chrome_ctx.untracked(v)
+}
+
+///| Whether the system draws the places and the front page's actions of the screen `v` is in (followed): `false` with no
+///| `SystemChrome` round it.
+pub fn system_chrome_on(v : view::View) -> Bool {
+  match system_chrome_of(v) {
+    Some(host) => host.on()
+    None => false
+  }
+}
+
+///| Whether it draws them down a side of the window (followed).
+pub fn system_chrome_side(v : view::View) -> Bool {
+  match system_chrome_of(v) {
+    Some(host) => host.side()
+    None => false
+  }
+}
+
+///| Whether it draws them across the window's top and foot (followed): what stands on the foot stands over them.
+fn system_chrome_upright(v : view::View) -> Bool {
+  system_chrome_on(v) && !system_chrome_side(v)
+}
+
+///| Whether `v` is on a device whose system lays the app's bars out itself, whatever it shows of them now (followed): its
+///| window's corners differ, and what lies in one follows it.
+fn system_chrome_able(v : view::View) -> Bool {
+  match system_chrome_of(v) {
+    Some(host) => host.able.get()
+    None => false
+  }
+}
+
+///| Something of the app's own standing in the tab bar's place at the foot of the screen `v` is in, for as long as `v` is
+///| there: what a page keeps under its last row, and what stands at its foot, is clear of it (`system_chrome_stands`).
+fn system_chrome_stand(v : view::View) -> Unit {
+  guard system_chrome_of(v) is Some(host) else { return }
+  host.stands.set(host.stands.untracked() + 1)
+  let _ = v.owns(fn() { host.stands.set(host.stands.untracked() - 1) })
+}
+
+///| Whether something of the app's own stands there (followed).
+fn system_chrome_stands(v : view::View) -> Bool {
+  match system_chrome_of(v) {
+    Some(host) => host.stands.get() > 0
+    None => false
+  }
+}
+
+///| The bars of one page whose buttons the page draws itself (`NavBar(leading=, trailing=)`), each with whether it is the
+///| one on screen of the page's several.
+struct BarPage {
+  drawn : Array[(Int, () -> Bool)]
+  told : signals::Signal[Int]
+}
+
+///|
+fn BarPage::new() -> BarPage {
+  BarPage::{ drawn: [], told: signals::signal(0) }
+}
+
+///| Where a page stands to the system's bars. `carried`: they are there for its buttons, so it draws none (one covered by
+///| another too: it shows none as it comes back). `front`: it is the one whose buttons they hold. `page`: its bars that
+///| hand nothing over.
+struct BarSeat {
+  carried : () -> Bool
+  front : () -> Bool
+  page : BarPage
+}
+
+///|
+let bar_seat_ctx : ui_context::Context[BarSeat] = ui_context::Context::new(fn() { BarSeat::{ carried: fn() { true }, front: fn() { true }, page: BarPage::new() } })
+
+///| The system's bars hold the buttons of a page in `v` only while `front` says so (followed, and only while what holds
+///| `v` says so too); else it draws its own, as where there are no such bars. A tab's own bars while it is the one chosen,
+///| a pane beside another never. Call it before `v` holds anything.
+pub fn bar_seat_while(v : view::View, front : () -> Bool) -> Unit {
+  let was = bar_seat_ctx.untracked(v)
+  bar_seat_ctx.provide_is(v, BarSeat::{ carried: fn() { front() && (was.carried)() }, front: fn() { front() && (was.front)() }, page: was.page })
+}
+
+///| As `bar_seat_while`, for a page of a stack: while another is over it (`front` false) it hands nothing over and draws
+///| no buttons either, so none come and go in it as that one slides over it and back. While `own` says so it draws them
+///| itself: a page in a pane beside the one in front.
+fn bar_seat_turn(v : view::View, front : () -> Bool, own~ : () -> Bool) -> Unit {
+  if system_chrome_of(v) is None && nav_stack_place_ctx.untracked(v) is None {
+    return
+  }
+  let was = bar_seat_ctx.untracked(v)
+  bar_seat_ctx.provide_is(v, BarSeat::{ carried: fn() { !own() && (was.carried)() }, front: fn() { front() && (was.front)() }, page: BarPage::new() })
+}
+
+///| Whether the system's bars hold the buttons of the page `v` is in (followed): its bar draws none and has no row for them,
+///| and what the page holds starts and folds by that. Not where the page's bar is given its buttons drawn: they stay there,
+///| row and all. The one place that says so, for the bar, the page's room and its fold alike.
+fn bar_seat_carried(v : view::View) -> Bool {
+  if !system_chrome_on(v) {
+    return false
+  }
+  let seat = bar_seat_ctx.untracked(v)
+  !bar_page_draws(seat.page) && (seat.carried)()
+}
+
+///| Whether a page's bar on screen is given its buttons drawn (followed).
+fn bar_page_draws(page : BarPage) -> Bool {
+  let _ = page.told.get()
+  for bar in page.drawn {
+    if (bar.1)() {
+      return true
+    }
+  }
+  false
+}
+
+///| Whether the bar of the page `v` is in shows no way back though it is told of one (`NavBar(back=)`), nothing in its pane
+///| being under the page (followed): what the page holds starts as under a bar with none. The one place that says so.
+fn bar_seat_alone(v : view::View) -> Bool {
+  nav_stack_first_beside(v) && !bar_page_draws(bar_seat_ctx.untracked(v).page)
+}
+
+///| The bar `v` draws its buttons itself, whatever the system would hold, for as long as `v` is there: its page is laid out
+///| so.
+fn bar_seat_draws(v : view::View) -> Unit {
+  if system_chrome_of(v) is None && nav_stack_place_ctx.untracked(v) is None {
+    return
+  }
+  let seat = bar_seat_ctx.untracked(v)
+  let serial = seat.page.told.untracked() + 1
+  seat.page.drawn.push((serial, seat.carried))
+  seat.page.told.set(serial)
+  let _ = v.owns(fn() {
+    for i, bar in seat.page.drawn {
+      if bar.0 == serial {
+        let _ = seat.page.drawn.remove(i)
+        break
+      }
+    }
+    seat.page.told.set(seat.page.told.untracked() + 1)
+  })
+}
+
+///| What the bar `v` of a page has, kept for the system for as long as `v` is there: handed over while it is in front.
+fn bar_seat_take(v : view::View, actions : () -> Array[BarAction], back : Option[() -> Unit], bare : Bool) -> Unit {
+  guard system_chrome_of(v) is Some(host) else { return }
+  let serial = host.seated.untracked() + 1
+  host.seats.push(SystemChromeSeat::{ serial, bar: v, front: bar_seat_ctx.untracked(v).front, actions, back, bare })
+  host.seated.set(serial)
+  let _ = v.owns(fn() {
+    for i, seat in host.seats {
+      if seat.serial == serial {
+        let _ = host.seats.remove(i)
+        break
+      }
+    }
+    host.seated.set(host.seated.untracked() + 1)
+  })
+}
+
+///| One control of the system's.
+fn system_chrome_item(id : String, title : String, icon : String, dot~ : Bool = false, prominent~ : Bool = false) -> hostapi::NavItem {
+  hostapi::NavItem::{ id, title, icon, dot, prominent, menu: [] }
+}
+
+///| What there is to hand over now (followed), as `v`'s look has it: the front page's buttons (`whose`) in one group, which
+///| may fold into a menu, and the places in one that does not. Their inks are the tab bar's own: a place not chosen, and
+///| the accent.
+fn SystemChromeHost::bar(self : SystemChromeHost, v : view::View, whose : (Int, String), places : () -> Array[TabItem], selected : () -> Int) -> SystemChromeHanded {
+  let th = mobile_tokens::theme(v)
+  let number = match self.handed.v { Some(h) if h.whose == whose => h.number; _ => self.numbers.v + 1 }
+  let seat = self.seat()
+  let of_page : Array[hostapi::NavItem] = []
+  let of_app : Array[hostapi::NavItem] = []
+  if seat is Some(seat) {
+    let drawn = fn(name : String) -> String { nav_icon_here(v, name, pt=mobile_tokens::nav_bar_icon_pt, weight=icons::IconWeight::Semibold) }
+    if seat.back is Some(_) {
+      of_page.push(system_chrome_item(system_chrome_back_id(number), words_here(v).common.back, drawn("chevron-left")))
+    }
+    for action in (seat.actions)() {
+      if system_chrome_shows(action) {
+        of_page.push(
+          system_chrome_item(system_chrome_action_id(number, action.id), (action.label)(), drawn(action.icon), dot=(action.dot)(), prominent=action.prominent),
+        )
+      }
+    }
+  }
+  let chosen = selected()
+  let mut at = ""
+  let items = places()
+  let ids = system_chrome_place_ids(items.length(), (self.place_ids.v)())
+  for i, item in items {
+    let id = ids[i]
+    if i == chosen {
+      at = id
+    }
+    if item.icon != "" {
+      let icon = nav_icon_here(v, item.icon, filled=i == chosen, pt=mobile_tokens::nav_tab_icon_pt)
+      of_app.push(system_chrome_item(id, item.label, icon, dot=(item.badge)() != BadgeKind::NoBadge))
+    }
+  }
+  let group = fn(items : Array[hostapi::NavItem], foldable : Bool) -> hostapi::NavGroup { hostapi::NavGroup::{ items, foot: false, foldable } }
+  SystemChromeHanded::{
+    number,
+    whose,
+    bar: hostapi::NavBar::{
+      floating: [],
+      groups: [group(of_page, true), group(of_app, false)],
+      selected: at,
+      ink: th.ink2,
+      chosen_ink: th.accent,
+      more_icon: nav_icon_here(v, "more-horizontal", pt=mobile_tokens::nav_tab_icon_pt),
+      bare: match seat { Some(s) => s.bare; None => false },
+      title: "",
+    },
+  }
+}
+
+///| What the system tells nobody of as it changes, read again: whether it lays the app's bars out, and the window's corners.
+fn SystemChromeHost::look(self : SystemChromeHost) -> Unit {
+  let able = hostapi::nav_bar_able()
+  if self.able.untracked() != able {
+    self.able.set(able)
+  }
+  let corners = (ui::window_corner_at(0), ui::window_corner_at(1), ui::window_corner_at(2), ui::window_corner_at(3))
+  if self.corners.untracked() != corners {
+    self.corners.set(corners)
+  }
+}
+
+///| The whole screen (`children`: its pages and everything that opens over them) in what the system's bars leave of the
+///| window, on a device whose system draws the app's bars itself, its `places` (followed: the tabs, `selected` the one
+///| chosen) and the front page's actions handed to it; a press on one of them comes back by `host` (`SystemChromeHost::said`,
+///| from the app's handler of the system's channel) to `on_select` or to the page. `place_ids` (followed): what each place is
+///| known by over there, in their order, so one goes on being itself as others come and go before it; one with none, or
+///| `""`, by where it is among them. `shown` (followed) `false`: nothing is
+///| handed over and the screen draws its own bars, laid out as before (a first run, before there is any place to go).
+///| Anywhere else it is a box round the screen and no more. Put it over all of the window, from side to side and from top to
+///| foot, with nothing beside it: where the system's bars stand, and where a button pressed is, are told of the window. One to a
+///| window. Put it in the theme the screen is drawn in: the inks and the
+///| icons handed over are that look's.
+#render_thread
+pub fn SystemChrome(
+  parent : view::View,
+  host~ : SystemChromeHost,
+  places~ : () -> Array[TabItem],
+  place_ids~ : () -> Array[String] = fn() { [] },
+  selected~ : () -> Int,
+  on_select~ : (Int) -> Unit,
+  shown~ : () -> Bool = fn() { true },
+  children~ : (view::View) -> Unit,
+) -> view::View {
+  parent.box(fn(root : view::View) -> Unit {
+    let _ = surface(root.fill(), SurfaceKind::Canvas)
+    let places = follow_once(places)
+    host.places.v = places
+    host.place_ids.v = place_ids
+    host.on_select.v = on_select
+    // (whose the page's buttons are: the bar's that says them, and the place's it says them for, since one bar may stand for
+    // every place; nobody's while there are none to hand)
+    let whose = fn() -> Option[(Int, String)] {
+      if !(host.able.get() && shown()) {
+        return None
+      }
+      let ids = system_chrome_place_ids(places().length(), place_ids())
+      let at = selected()
+      Some((match host.seat() { Some(s) => s.serial; None => 0 }, if at >= 0 && at < ids.length() { ids[at] } else { "" }))
+    }
+    host.whose.v = whose
+    // (from the first frame on as if it will: a tab bar of the app's own is never seen for a frame before the system's)
+    host.look()
+    host.carried.set(host.able.untracked() && signals::untracked(shown))
+    system_chrome_ctx.provide_is(root, Some(host))
+    base_overlays_ctx.provide_is(root, Some(host.overs))
+    bar_seat_ctx.provide_is(root, BarSeat::{ carried: fn() { true }, front: fn() { true }, page: BarPage::new() })
+    mobile_tokens::provide_window_corners(root, fn(k) {
+      let (a, b, c, d) = host.corners.get()
+      match k {
+        0 => a
+        1 => b
+        2 => c
+        _ => d
+      }
+    })
+    mobile_tokens::provide_foot_bar(root, fn() { system_chrome_upright(root) })
+    let _ = system_frame(root, when=fn() { host.able.get() }, children~)
+    host.anchor.v = Some(system_anchor(root))
+    // (looked at as each frame of this window begins, those the window draws anyway: it asks for none)
+    let window = ui::current_window_id()
+    let looks = ui::on_before_frame(fn() {
+      if ui::current_window_id() == window {
+        host.look()
+      }
+    }, owner="system_chrome")
+    let wanted = fn() -> Option[SystemChromeHanded] { match whose() { Some(w) => Some(host.bar(root, w, places, selected)); None => None } }
+    root.reacts(wanted, fn(handed : Option[SystemChromeHanded]) -> Unit {
+      let shows = match handed {
+        Some(h) => hostapi::nav_bar(h.bar)
+        None => false
+      }
+      if !shows {
+        hostapi::nav_bar_none()
+      }
+      host.handed.v = if shows { handed } else { None }
+      if host.handed.v is Some(h) {
+        host.numbers.v = h.number
+      }
+      if host.carried.untracked() != shows {
+        host.carried.set(shows)
+      }
+    })
+    let _ = root.owns(fn() {
+      ui::remove_before_frame(looks)
+      hostapi::nav_bar_none()
+      host.handed.v = None
+      host.whose.v = fn() { None }
+      host.anchor.v = None
+      host.places.v = fn() { [] }
+      host.place_ids.v = fn() { [] }
+      host.on_select.v = fn(_i) { () }
+      host.carried.set(false)
+    })
+  })
+}

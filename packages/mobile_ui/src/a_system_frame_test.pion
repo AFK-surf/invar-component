@@ -1,0 +1,265 @@
+import "hostapi"
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| Where the words `s` are drawn: their node, or a failed test.
+fn a_system_frame_test_words(t : ui::Tester, s : String) -> view::Drawn {
+  for d in t.drawn() {
+    if d.words == s {
+      return d
+    }
+  }
+  abort("not drawn: \{s}")
+}
+
+test "system_frame: a screen is as wide as the system's bars leave it, and laid out again as they change" {
+  let sides : signals::Ref[Option[view::View]] = ui::ref_new(None)
+  let pose = system_chrome_test_pose("outer84")
+  let t = system_chrome_test_on(pose, fn(p) {
+    let _ = system_frame(p, children=fn(v) {
+      sides.v = Some(v)
+      let _ = v.box(fn(row) {
+        let _ = row.row(view::Live::Is(true)).padding(view::Live::Is((20.0, 100.0, 20.0, 0.0)))
+        let _ = gives_way(row.box(fn(_g) { () }))
+        let _ = IconButton(row, icon="search", label=fn() { "Find" }, on_press=fn() { () })
+      })
+    })
+  })
+  guard sides.v is Some(v) else { abort("built") }
+  let find = fn() { t.all(view::Role::Button, label="Find")[0].rect }
+  debug_assert(find().0 + find().2 == 362.0, "20 in from the bars: \{find().0}")
+  signals::untracked(fn() {
+    debug_assert(frame_sides(v) == (0.0, 84.0) && mobile_tokens::safe_right(v) == 0.0 && mobile_tokens::safe_left(v) == 0.0, "made room for once")
+  })
+  // (the device turned about, its bars down its left; then none at all)
+  t.post(hostapi::system_channel, "{\"bars\":{\"top\":0,\"bottom\":20,\"left\":70,\"right\":0}}")
+  let _ = t.frame(ms=16.0)
+  debug_assert(find().0 + find().2 == 446.0 && v.placed_window_now().0 == 70.0, "from the left")
+  t.post(hostapi::system_channel, "{\"bars\":{\"top\":59,\"bottom\":34,\"left\":0,\"right\":0}}")
+  let _ = t.frame(ms=16.0)
+  debug_assert(v.placed_window_now().0 == 0.0 && v.placed_window_now().2 == 466.0, "all of it")
+  let _ = t.frames(2, ms=16.0)
+  mobile_audit::assert_idle_quiet(t, ms=2000.0, most=0, label="framed")
+  t.dispose()
+}
+
+test "system_frame: a scrim alone reaches the window's side; what a bar draws behind its title ends where the system's bars begin" {
+  for name in ["outer84", "outer70", "land"] {
+    let app = SystemChromeTestApp::new()
+    let pose = system_chrome_test_pose(name)
+    let t = system_chrome_test_on(pose, fn(p) { app.view(p) })
+    let mut backdrop = false
+    for d in t.drawn() {
+      backdrop = backdrop || (d.h == 200.0 && d.x == 0.0 && d.w == pose.w - pose.right)
+      debug_assert((d.ground & 0xFFL) == 0L || d.x + d.w <= pose.w - pose.right + 0.01 || d.h >= pose.h, "\{name}: \{d.w}×\{d.h} at \{d.x} under the bars")
+    }
+    debug_assert(backdrop, "\{name}: the backdrop from side to side of what they leave")
+    app.sheet.open()
+    mobile_audit::walk_on(t, 60)
+    let mut scrim = false
+    for d in t.drawn() {
+      scrim = scrim || (d.ground == mobile_tokens::Theme::light().scrim && d.x == 0.0 && d.w == pose.w && d.h == pose.h)
+    }
+    debug_assert(scrim, "\{name}: the scrim over all of the window")
+    let words = a_system_frame_test_words(t, "In the sheet")
+    debug_assert(words.x + words.w <= pose.w - pose.right, "\{name}: the sheet clear of the bars")
+    mobile_audit::assert_system_chrome(t, label=name)
+    t.dispose()
+  }
+}
+
+test "system_frame: with no box round it a scrim is as wide as what holds it" {
+  let t = system_chrome_test_on(system_chrome_test_pose("outer84"), fn(p) {
+    let _ = p.box(fn(held) {
+      let _ = held.height(view::Live::Is(Some(40.0)))
+      let _ = held.box(fn(v) { let _ = scrim_shade(v, ink=fn() { 0x00000033L }, shown_at=fn(_t : Double) { 1.0 }, moving_at=fn(_t : Double) { false }) })
+    })
+  })
+  let mut held = false
+  for d in t.drawn() {
+    held = held || (d.x == 0.0 && d.w == 466.0 && d.h == 40.0)
+  }
+  debug_assert(held, "as wide as what holds it")
+  t.dispose()
+}
+
+///| A ground for a bar's backdrop, taller than the bar.
+fn a_system_frame_test_ground(ink : Int64) -> (view::View) -> Unit {
+  fn(bg : view::View) { let _ = bg.height(view::Live::Is(Some(200.0))).ground(view::Live::Is(ink)) }
+}
+
+///| Whether the last frame of `t` shows `ink` at `(x, y)`.
+fn a_system_frame_test_shows(t : ui::Tester, x : Double, ink : Int64, y~ : Double = 150.0) -> Bool {
+  let (r, g, b) = a_scrim_test_seen(t, x, y)
+  let near = fn(of : Double, at : Int) -> Bool { (of - ((ink >> at) & 0xFFL).to_double() / 255.0).abs() < 0.01 }
+  near(r, 24) && near(g, 16) && near(b, 8)
+}
+
+test "system_frame: a bar's backdrop keeps to its page, whichever side the system's bars are down, and to its pane beside another" {
+  let (left, right) = (0xD03020FFL, 0x2040D0FFL)
+  for mode in [TitleMode::Inline, TitleMode::Large] {
+    let t = system_chrome_test_on(system_chrome_test_pose("outer84"), fn(p) {
+      let _ = SystemChrome(p, host=SystemChromeHost::new(), places=fn() { [TabItem::new("Home", icon="home")] }, selected=fn() { 0 }, on_select=fn(_i) { () }, children=fn(page) {
+        let _ = NavBar(page, title=fn() { "Page" }, mode~, actions=fn() { [] }, backdrop=a_system_frame_test_ground(left))
+      })
+    })
+    let holds = fn(from : Double, to : Double) {
+      for x in [from + 0.5, (from + to) / 2.0, to - 0.5] {
+        debug_assert(a_system_frame_test_shows(t, x, left), "\{from} to \{to}: none of it at \{x}")
+      }
+      for x in [from - 0.5, from - 40.0, to + 0.5, to + 40.0] {
+        debug_assert(x < 0.0 || x > 466.0 || !a_system_frame_test_shows(t, x, left), "\{from} to \{to}: some of it at \{x}")
+      }
+    }
+    holds(0.0, 382.0)
+    // (the device turned about, its bars down its left)
+    t.post(hostapi::system_channel, "{\"bars\":{\"top\":0,\"bottom\":20,\"left\":84,\"right\":0}}")
+    let _ = t.frames(2, ms=16.0)
+    holds(84.0, 466.0)
+    mobile_audit::assert_idle_quiet(t, ms=2000.0, most=0, label="turned about")
+    t.dispose()
+  }
+  let t = system_chrome_test_on(system_chrome_test_pose("land"), fn(p) {
+    let _ = SystemChrome(p, host=SystemChromeHost::new(), places=fn() { [TabItem::new("Home", icon="home")] }, selected=fn() { 0 }, on_select=fn(_i) { () }, children=fn(app) {
+      let _ = SplitView(
+        app,
+        selected=fn() { Some("one") },
+        on_select=fn(_id) { () },
+        sidebar=fn(v, _show, _wide) { let _ = NavBar(v, title=fn() { "List" }, leading=navbar_test_back, backdrop=a_system_frame_test_ground(left)) },
+        detail=fn(v, _id, _back) { let _ = NavBar(v, title=fn() { "Detail" }, trailing=navbar_test_more, backdrop=a_system_frame_test_ground(right)) },
+        empty=fn(_v) { () },
+      )
+    })
+  })
+  for x in [1.0, 319.0] {
+    debug_assert(a_system_frame_test_shows(t, x, left), "the list's at \{x}")
+  }
+  for x in [322.0, 404.0, 866.0] {
+    debug_assert(a_system_frame_test_shows(t, x, right), "the detail's at \{x}")
+  }
+  for x in [868.0, 950.0] {
+    debug_assert(!a_system_frame_test_shows(t, x, right), "the detail's under the bars at \{x}")
+  }
+  t.dispose()
+}
+
+///| An anchor in a view that stands off the window's corner.
+fn a_system_frame_test_anchor() -> (ui::Tester, view::View) {
+  let anchor : signals::Ref[Option[view::View]] = ui::ref_new(None)
+  let t = system_chrome_test_on(system_chrome_test_pose("outer84"), fn(p) {
+    let _ = p.box(fn(held) {
+      let _ = held.fill().margin(view::Live::Is((30.0, 12.0, 0.0, 0.0)))
+      anchor.v = Some(system_anchor(held))
+    })
+  })
+  match anchor.v {
+    Some(a) => (t, a)
+    None => panic("built")
+  }
+}
+
+test "system_anchor: stands where it is put before what waits for it is done, on the next frame, once; draws nothing and is read out by nothing" {
+  let (t, a) = a_system_frame_test_anchor()
+  let (drawn, said) = (t.drawn().length(), t.semantics().length())
+  let seen : Array[(Double, Double, Double, Double)] = []
+  let ask = fn(y : Double) { system_anchor_to(a, 396.0, y, 56.0, 48.0, then=fn() { seen.push(a.placed_window_now()) }) }
+  // (moved there; there already; asked for thrice, the last alone)
+  for step, ys in [[120.0], [120.0], [200.0, 230.0, 260.0], [300.0, 260.0], [260.0, 260.0]] {
+    for y in ys {
+      ask(y)
+    }
+    debug_assert(seen.length() == step, "\{step}: before a frame")
+    mobile_audit::walk_on(t, 10)
+    debug_assert(seen.length() == step + 1 && seen[step] == (396.0, ys[ys.length() - 1], 56.0, 48.0), "\{step}: once, standing there: \{seen.length()}")
+  }
+  debug_assert(t.drawn().length() == drawn && t.semantics().length() == said, "nothing drawn or said")
+  mobile_audit::assert_idle_quiet(t, ms=2000.0, most=0, label="anchor")
+  t.dispose()
+}
+
+test "system_anchor: what holds it moved after it is put there and before the frame, it stands where it was put all the same" {
+  let off = signals::signal(0.0)
+  let anchor : signals::Ref[Option[view::View]] = ui::ref_new(None)
+  let t = system_chrome_test_on(system_chrome_test_pose("outer84"), fn(p) {
+    let _ = p.box(fn(held) {
+      let _ = held.fill().margin(view::Live::By(fn() { (off.get(), off.get(), 0.0, 0.0) }))
+      anchor.v = Some(system_anchor(held))
+    })
+  })
+  guard anchor.v is Some(a) else { abort("built") }
+  let seen : Array[(Double, Double, Double, Double)] = []
+  for i, by in [24.0, 24.0, 7.5, 0.0] {
+    system_anchor_to(a, 396.0, 120.0, 56.0, 48.0, then=fn() { seen.push(a.placed_window_now()) })
+    off.set(by)
+    let _ = t.frame(ms=16.0)
+    debug_assert(seen.length() == i + 1 && seen[i] == (396.0, 120.0, 56.0, 48.0), "\{by}: \{seen.length()} done")
+    // (let go of between the two)
+    system_anchor_to(a, 396.0, 200.0, 56.0, 48.0, then=fn() { seen.push((0.0, 0.0, 0.0, 0.0)) })
+    off.set(by + 3.0)
+    system_anchor_drop(a)
+    let _ = t.frames(2, ms=16.0)
+    debug_assert(seen.length() == i + 1, "\{by}: let go of")
+  }
+  mobile_audit::assert_idle_quiet(t, ms=2000.0, most=0, label="anchor moved")
+  t.dispose()
+}
+
+test "system_anchor: taken back before the frame and asked for again over the same box, only the one asked for since is done, standing there" {
+  let anchor : signals::Ref[Option[view::View]] = ui::ref_new(None)
+  let t = system_chrome_test_on(system_chrome_test_pose("outer84"), fn(p) { anchor.v = Some(system_anchor(p)) })
+  guard anchor.v is Some(a) else { abort("no anchor") }
+  let seen : Array[Double] = []
+  system_anchor_to(a, 396.0, 120.0, 56.0, 48.0, then=fn() { seen.push(0.0) })
+  system_anchor_drop(a)
+  system_anchor_to(a, 396.0, 120.0, 56.0, 48.0, then=fn() { seen.push(a.placed_window_now().1) })
+  let _ = t.frames(3, ms=16.0)
+  debug_assert(seen == [120.0], "y when callback fired \{seen[0]}")
+  t.dispose()
+}
+
+test "system_anchor: however it is asked for, taken back and laid out in between, the last asked for is done, over its own box" {
+  let (t, a) = a_system_frame_test_anchor()
+  let boxes = [60.0, 120.0, 120.3, 240.0]
+  let mut r = 7
+  let any = fn(n : Int) -> Int {
+    r = (r * 1103 + 12345) % 65536
+    r / 7 % n
+  }
+  for round in 0..<300 {
+    let done : Array[Int] = []
+    let mut asked = -1
+    let mut y = 0.0
+    let mut told = ""
+    for step in 0..<(1 + any(6)) {
+      match any(5) {
+        0 => {
+          system_anchor_drop(a)
+          asked = -1
+          told = "\{told} back"
+        }
+        1 => {
+          let _ = t.frame(ms=16.0)
+          asked = -1
+          told = "\{told} frame"
+        }
+        _ => {
+          asked = step
+          y = boxes[any(4)]
+          let want = y
+          told = "\{told} \{y}"
+          system_anchor_to(a, 396.0, y, 56.0, 48.0, then=fn() {
+            debug_assert(a.placed_window_now() == (396.0, want, 56.0, 48.0), "\{round}:\{told}: over \{a.placed_window_now().1}, not \{want}")
+            done.push(step)
+          })
+        }
+      }
+    }
+    let was = done.length()
+    mobile_audit::walk_on(t, 10)
+    debug_assert(done.length() == was + (if asked < 0 { 0 } else { 1 }) && (asked < 0 || done[was] == asked), "\{round}:\{told}: the last asked for, once")
+  }
+  t.dispose()
+}

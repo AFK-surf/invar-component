@@ -1,0 +1,566 @@
+import "hostapi"
+import "mobile_audit"
+import "mobile_tokens"
+import "nav"
+import "signals"
+import "ui"
+import "view"
+
+///| An app whose first page is a list with a field over it and whose pushed pages are lists with a field too, in as many
+///| panes as its room holds: what is kept of each page as the panes come and go.
+struct NavStackPanesTestApp {
+  stack : nav::NavController[String]
+  views : Map[String, view::View]
+  fields : Map[String, ui::Field]
+  scrolls : Map[String, view::Scroll]
+  mut built : Int
+  bars : Bool
+  rest : Bool
+  panes : Bool
+  did : Array[String]
+}
+
+///|
+fn NavStackPanesTestApp::new(bars~ : Bool = true, rest~ : Bool = true, panes~ : Bool = true) -> NavStackPanesTestApp {
+  NavStackPanesTestApp::{ stack: nav::NavController::new("home", "Home"), views: Map::new(), fields: Map::new(), scrolls: Map::new(), built: 0, bars, rest, panes, did: [] }
+}
+
+///|
+fn NavStackPanesTestApp::page(self : NavStackPanesTestApp, v : view::View, name : String) -> Unit {
+  self.built = self.built + 1
+  self.views.set(name, v)
+  let field = ui::Field::new()
+  self.fields.set(name, field)
+  let scroll = view::Scroll::list()
+  self.scrolls.set(name, scroll)
+  let _ = ScrollColumn(v, scroll~, top=fn(c) { nav_bar_room(c) }, foot=fn(c) { mobile_tokens::foot_of(c) }, children=fn(col) {
+    let _ = TextField(col, field~, placeholder=fn() { "Find in \{name}" })
+    for i in 0..<40 {
+      let _ = NavRow(col, title=fn() { "\{name} \{i}" }, on_push=fn() { self.did.push("\{name} \{i}") })
+    }
+  })
+  let actions = fn() { [BarAction::new("edit", icon="compose", label=fn() { "Edit \{name}" }, on_press=fn(_v) { self.did.push("edit \{name}") })] }
+  if name == "Home" {
+    let _ = NavBar(v, title=fn() { name }, actions~)
+  } else {
+    let _ = NavBar(v, title=fn() { name }, back=fn() { let _ = self.stack.pop() }, actions~)
+  }
+}
+
+///|
+fn NavStackPanesTestApp::stacks(self : NavStackPanesTestApp, p : view::View) -> Unit {
+  if !self.panes {
+    let _ = NavStack(p, nav=self.stack, root=fn(v) { self.page(v, "Home") }, page=fn(v, route) { self.page(v, route) })
+    return
+  }
+  let _ = NavStack(
+    p,
+    nav=self.stack,
+    root=fn(v) { self.page(v, "Home") },
+    page=fn(v, route) { self.page(v, route) },
+    panes=fn() { stack_panes_here(p) },
+    rest=fn(v) {
+      if self.rest {
+        let _ = Label(v, text=fn() { "Nothing open" }, style=mobile_tokens::TextStyle::Callout)
+      }
+    },
+  )
+}
+
+///|
+fn NavStackPanesTestApp::on(self : NavStackPanesTestApp, name : String, dark~ : Bool = false) -> ui::Tester {
+  system_chrome_test_on(system_chrome_test_pose(name), able=self.bars, dark~, fn(p) {
+    let host = SystemChromeHost::new()
+    ui::on_message(hostapi::system_channel, fn(json, _b) { let _ = host.said(json) })
+    let _ = SystemChrome(p, host~, places=fn() { [TabItem::new("Home", icon="home")] }, selected=fn() { 0 }, on_select=fn(_i) { () }, children=fn(app) { self.stacks(app) })
+  })
+}
+
+///| `t` folded, opened or turned to the pose called `name`: its window's size, its bars and where its fold lies across it,
+///| down it open on its side, across it upright.
+fn nav_stack_panes_test_turn(t : ui::Tester, name : String) -> Unit {
+  let pose = system_chrome_test_pose(name)
+  t.resize(pose.w, pose.h)
+  t.post(hostapi::system_channel, pose.bars())
+  let fold = match name {
+    "land" => "\"open\",\"divisions\":[{\"x\":475,\"y\":0,\"w\":1,\"h\":\{pose.h}}]"
+    "up" => "\"open\",\"divisions\":[{\"x\":0,\"y\":475,\"w\":\{pose.w},\"h\":1}]"
+    _ => "\"closed\",\"divisions\":[]"
+  }
+  t.post(hostapi::system_channel, "{\"fold\":{\"hinge\":\{fold}}}")
+}
+
+///| How many things the last frame of `t` laid out.
+fn nav_stack_panes_test_laid(t : ui::Tester) -> Int {
+  let p = t.frame_perf()
+  if p.tree_laid > p.laid { p.tree_laid } else { p.laid }
+}
+
+///| Whether the last frame of `t` drew `words`.
+fn nav_stack_panes_test_seen(t : ui::Tester, words : String) -> Bool {
+  for d in t.drawn() {
+    if d.words == words && d.alpha > 0.01 {
+      return true
+    }
+  }
+  false
+}
+
+///| Where `v` is drawn across the window, and how wide.
+fn nav_stack_panes_test_across(v : view::View) -> (Double, Double) {
+  let (x, _, w, _) = v.placed_window_now()
+  (x, w)
+}
+
+///| Where the right pane is open on its side, and how wide, with the system's bars down its right and with none.
+fn nav_stack_panes_test_right(bars : Bool) -> (Double, Double) {
+  let pose = system_chrome_test_pose("land")
+  (321.0, pose.w - 321.0 - (if bars { pose.right } else { 0.0 }))
+}
+
+///| A finger down at `from` and `by` to the right, then held still, so that it is let go with no speed of its own.
+fn nav_stack_panes_test_swipe(t : ui::Tester, from : Double, by : Double) -> Unit {
+  t.touch(0, from, 400.0)
+  let n = 12
+  for i in 1..<(n + 1) {
+    let _ = t.frame(ms=16.0)
+    t.touch(1, from + by * i.to_double() / n.to_double(), 400.0)
+  }
+  mobile_audit::walk_on(t, 20)
+  t.touch(2, from + by, 400.0)
+  mobile_audit::walk_on(t, 60)
+}
+
+///| The top page of `app` in sight `w` wide goes, let go past half of that, and does not two points short of it.
+fn nav_stack_panes_test_half(t : ui::Tester, app : NavStackPanesTestApp, w : Double, label : String) -> Unit {
+  let depth = app.stack.depth()
+  guard app.stack.current() is Some(top) && app.views.get(top.route) is Some(v) else { abort("\{label}: no page") }
+  let (x, wide) = nav_stack_panes_test_across(v)
+  debug_assert(wide == w, "\{label}: \{wide} wide")
+  let half = w * mobile_tokens::nav_stack_commit
+  nav_stack_panes_test_swipe(t, x + 6.0, half - 2.0)
+  debug_assert(app.stack.depth() == depth, "\{label}: gone, short of half of \{w}")
+  nav_stack_panes_test_swipe(t, x + 6.0, half + 2.0)
+  debug_assert(app.stack.depth() == depth - 1, "\{label}: still there, past half of \{w}")
+}
+
+test "nav stack: folded, opened, turned and folded again, no page is made again: its scroll, its words and the keys stay as they were" {
+  let app = NavStackPanesTestApp::new()
+  let t = app.on("outer84")
+  app.stack.push("detail", "Detail")
+  mobile_audit::walk_on(t, 60)
+  let _ = t.frames(2, ms=16.0)
+  guard app.scrolls.get("Home") is Some(home) && app.scrolls.get("Detail") is Some(detail) && app.fields.get("Detail") is Some(field) else { abort("built") }
+  field.focus()
+  let _ = t.frame(ms=16.0)
+  t.type_text("draft")
+  let _ = t.frame(ms=16.0)
+  t.wheel(200.0, 400.0, 300.0)
+  mobile_audit::walk_on(t, 60)
+  let kept = fn() -> String {
+    let ids : Array[String] = []
+    for name in ["Home", "Detail"] {
+      guard app.views.get(name) is Some(v) else { abort(name) }
+      ids.push("\{v.alive()} \{v.id().at} \{v.id().gen}")
+    }
+    "\{ids.join(", ")}; built \{app.built}; at \{home.drawn_now()} \{detail.drawn_now()}; \"\{field.text()}\" \{field.focused()}"
+  }
+  let was = kept()
+  debug_assert(detail.drawn_now() > 200.0 && field.text() == "draft" && field.focused(), "scrolled, typed in: \{was}")
+  for pose in ["land", "up", "outer84", "land", "outer84"] {
+    nav_stack_panes_test_turn(t, pose)
+    // (laid out on the frame it turns on, and at most the one after it, which hears of the bars)
+    let mut laid = 0
+    for i in 0..<30 {
+      let _ = t.frame(ms=16.0)
+      if nav_stack_panes_test_laid(t) > 0 && i > 1 {
+        laid = laid + 1
+      }
+    }
+    debug_assert(laid == 0, "\{pose}: \{laid} frames laid out after it turned")
+    debug_assert(kept() == was, "\{pose}: \{kept()}, not \{was}")
+    guard app.views.get("Home") is Some(h) && app.views.get("Detail") is Some(d) else { abort("there") }
+    let (hx, hw) = nav_stack_panes_test_across(h)
+    let (dx, dw) = nav_stack_panes_test_across(d)
+    let want = match pose { "outer84" => (0.0, 382.0, 0.0, 382.0); "land" => (0.0, 475.0, 476.0, 391.0); _ => (0.0, 320.0, 321.0, 348.0) }
+    debug_assert((hx, hw, dx, dw) == want, "\{pose}: \{hx} \{hw}, \{dx} \{dw}")
+    debug_assert(nav_stack_panes_test_seen(t, "Home 1") == (pose != "outer84"), "\{pose}: the first page in sight beside it alone")
+    mobile_audit::assert_idle_quiet(t, ms=2000.0, most=0, label=pose)
+  }
+  t.dispose()
+}
+
+test "nav stack: in two panes the first page is still and pressed, a page comes and goes in the right one alone, cut to it" {
+  for bars in [true, false] {
+    let app = NavStackPanesTestApp::new(bars~)
+    let t = app.on("land")
+    debug_assert(t.find("Nothing open") is Some((x, _)) && x > 321.0, "what stands there with no page")
+    let rooted = nav_stack_test_x(t, "Home 5")
+    let (px, py) = match t.find("Home 3") { Some(at) => at; None => abort("a row") }
+    let step = fn(name : String) {
+      match name {
+        "push" => app.stack.push("detail", "Detail")
+        "over" => app.stack.push("second", "Second")
+        _ => { let _ = app.stack.pop() }
+      }
+    }
+    for name in ["push", "over", "pop", "last"] {
+      // (what comes, or goes)
+      let moved = if name == "push" || name == "last" { "Detail" } else { "Second" }
+      step(name)
+      let mut seen = 0
+      for i in 0..<60 {
+        let _ = t.frame(ms=8.0)
+        debug_assert(i == 0 || nav_stack_panes_test_laid(t) == 0, "\{name} \{i}: laid out")
+        debug_assert(nav_stack_test_x(t, "Home 5") == rooted, "\{name} \{i}: the first page moved")
+        for d in t.drawn() {
+          if d.words.starts_with(moved) && d.alpha > 0.01 {
+            debug_assert(d.x >= 321.0, "\{name} \{i}: \{d.words} at \{d.x}, in the left pane")
+            seen = seen + 1
+          }
+        }
+        // (its canvas, no scrim over it, up to the rule)
+        if i % 6 == 0 {
+          debug_assert(a_system_frame_test_shows(t, 318.0, mobile_tokens::Theme::light().canvas, y=640.0), "\{name} \{i}: shaded")
+        }
+        if i == 5 {
+          t.tap(px, py)
+        }
+      }
+      debug_assert(seen > 0 && app.did == ["Home 3"], "\{name}: the first page takes a press while the other is on its way: \{app.did.join(",")}")
+      app.did.clear()
+      mobile_audit::walk_on(t, 60)
+    }
+    debug_assert(app.stack.depth() == 1 && t.find("Nothing open") is Some(_), "back to none")
+    for name in ["push", "over", "pop", "last"] {
+      let _ = mobile_audit::assert_motion_composited(t, during=fn() { step(name) }, frames=50, exempt=if name == "push" || name == "over" { 1 } else { 0 }, label="\{bars} \{name}")
+      mobile_audit::walk_on(t, 60)
+    }
+    // (another of the first page's gone to while one is there: in its place at once, the one there gone)
+    app.stack.push("detail", "Detail")
+    mobile_audit::walk_on(t, 60)
+    signals::batch(fn() {
+      app.stack.pop_to_root()
+      app.stack.push("other", "Other")
+    })
+    let _ = t.frames(2, ms=8.0)
+    let at = app.views.get("Other")
+    debug_assert(at is Some(v) && nav_stack_panes_test_across(v) == nav_stack_panes_test_right(bars), "in its place")
+    debug_assert(nav_stack_panes_test_seen(t, "Other 1") && !nav_stack_panes_test_seen(t, "Detail 1") && nav_stack_panes_test_seen(t, "Home 1"), "one for the other")
+    mobile_audit::assert_idle_quiet(t, ms=2000.0, most=0, label="panes")
+    t.dispose()
+  }
+}
+
+test "nav stack: in two panes a swipe back starts at the right one's edge alone, goes by its width, and the system's Back takes its top page" {
+  let app = NavStackPanesTestApp::new()
+  let t = app.on("land")
+  app.stack.push("detail", "Detail")
+  app.stack.push("second", "Second")
+  mobile_audit::walk_on(t, 60)
+  nav_stack_panes_test_swipe(t, 6.0, 294.0)
+  debug_assert(app.stack.depth() == 3, "from the window's edge, the left pane's")
+  nav_stack_panes_test_half(t, app, 546.0, "open on its side")
+  t.back()
+  mobile_audit::walk_on(t, 60)
+  debug_assert(app.stack.depth() == 1, "Back")
+  t.back()
+  mobile_audit::walk_on(t, 60)
+  debug_assert(app.stack.depth() == 1 && app.built == 3, "none left to take")
+  t.dispose()
+}
+
+test "nav stack: in two panes the system's bars have the first page's buttons, a page beside it its own, the first there no way back" {
+  for bars in [true, false] {
+    let app = NavStackPanesTestApp::new(bars~)
+    let t = app.on("land")
+    app.stack.push("detail", "Detail")
+    mobile_audit::walk_on(t, 60)
+    let own = fn() -> Array[String] {
+      let out : Array[String] = []
+      for n in system_chrome_test_buttons(t) {
+        if n == "Back" || n.starts_with("Edit") {
+          out.push(n)
+        }
+      }
+      out
+    }
+    let handed = if bars { ["page/edit", "tab/0"] } else { [] }
+    let left = if bars { [] } else { ["Edit Home"] }
+    let with = fn(more : Array[String]) -> Array[String] {
+      let out = left.copy()
+      for m in more {
+        out.push(m)
+      }
+      out
+    }
+    debug_assert(system_chrome_test_ids(t) == handed && own() == with(["Edit Detail"]), "one there: \{system_chrome_test_ids(t).join(" ")}; \{own().join(",")}")
+    app.stack.push("second", "Second")
+    mobile_audit::walk_on(t, 60)
+    debug_assert(system_chrome_test_ids(t) == handed && own() == with(["Back", "Edit Second"]), "two: \{system_chrome_test_ids(t).join(" ")}; \{own().join(",")}")
+    if bars {
+      system_chrome_test_press(t, "page/edit")
+      debug_assert(app.did == ["edit Home"], "the first page's: \{app.did.join(",")}")
+      // (its row clear of the window's top, where the status bar is not over it)
+      let b = t.all(view::Role::Button, label="Edit Second")[0]
+      let top = mobile_tokens::corner_inset(59.0, mobile_tokens::page_x) + mobile_tokens::sp_8
+      debug_assert(b.rect.1 >= mobile_tokens::sp_8 && b.rect.1 <= top + 0.5, "its row at \{b.rect.1}")
+      // (folded, one page over another: the page on top has them, its way back too)
+      nav_stack_panes_test_turn(t, "outer84")
+      mobile_audit::walk_on(t, 60)
+      debug_assert(system_chrome_test_ids(t) == ["lead/back", "page/edit", "tab/0"] && own().length() == 0, "folded: \{system_chrome_test_ids(t).join(" ")}; \{own().join(",")}")
+      nav_stack_panes_test_turn(t, "land")
+      mobile_audit::walk_on(t, 60)
+    }
+    let _ = app.stack.pop()
+    mobile_audit::walk_on(t, 60)
+    debug_assert(own() == with(["Edit Detail"]), "one again: \{own().join(",")}")
+    mobile_audit::assert_mobile_native(t, label="two panes \{bars}")
+    // (a bar casts no shadow past its page, its last button's cut at the pane's side or the system's bars': all else is held)
+    t.assert_audit_with(ui::AuditPolicy::{ ..ui::AuditPolicy::default(), shadow_clip: false })
+    if bars {
+      mobile_audit::assert_system_chrome(t, label="two panes")
+    } else {
+      let mut cast = 0
+      for c in t.drawn_cut() {
+        let (x0, _, x1, _) = c.5
+        if c.0 == 2 && c.1 < 321.0 {
+          cast = cast + 1
+          debug_assert(x0 >= -0.01 && x1 <= 321.01, "a shadow of the first page's cut at \{x0} to \{x1}")
+        }
+      }
+      debug_assert(cast > 0, "none cast")
+    }
+    t.dispose()
+  }
+}
+
+test "nav stack: what a bar draws behind its title keeps to its page, one pane or two: never under the system's bars nor into the other pane, there or on its way" {
+  let (first, pushed) = (0xD03020FFL, 0x2040D0FFL)
+  // (where each page's is seen, folded and open on its side, and where none is)
+  for pose in [("outer84", [1.0, 381.0], [1.0, 381.0], [383.0, 465.0]), ("land", [1.0, 319.0], [322.0, 600.0, 866.0], [868.0, 950.0])] {
+    let (name, first_at, pushed_at, none_at) = pose
+    let stack = nav::NavController::new("home", "Home")
+    let t = system_chrome_test_on(system_chrome_test_pose(name), fn(p) {
+      let _ = SystemChrome(p, host=SystemChromeHost::new(), places=fn() { [TabItem::new("Home", icon="home")] }, selected=fn() { 0 }, on_select=fn(_i) { () }, children=fn(app) {
+        let _ = NavStack(app, nav=stack, panes=fn() { stack_panes_here(app) }, root=fn(v) {
+          let _ = NavBar(v, title=fn() { "Home" }, mode=TitleMode::Large, actions=fn() { [] }, backdrop=a_system_frame_test_ground(first))
+        }, page=fn(v, route) {
+          let _ = NavBar(v, title=fn() { route }, back=fn() { let _ = stack.pop() }, backdrop=a_system_frame_test_ground(pushed))
+        })
+      })
+    })
+    let look = fn(when : String, at : Array[Double], ink : Int64) {
+      for x in at {
+        debug_assert(a_system_frame_test_shows(t, x, ink), "\{name} \{when}: none of it at \{x}")
+      }
+      for x in none_at {
+        debug_assert(!a_system_frame_test_shows(t, x, first) && !a_system_frame_test_shows(t, x, pushed), "\{name} \{when}: under the system's bars at \{x}")
+      }
+    }
+    look("the first page's", first_at, first)
+    debug_assert(name != "land" || !a_system_frame_test_shows(t, 322.0, first), "into the right pane")
+    stack.push("detail", "Detail")
+    for i in 0..<60 {
+      let _ = t.frame(ms=16.0)
+      look("on its way \{i}", if name == "land" { first_at } else { [] }, first)
+    }
+    look("a pushed one's", pushed_at, pushed)
+    t.dispose()
+  }
+}
+
+test "nav stack: the canvas behind a row of buttons a page draws itself is whole as far as the row's foot, wherever the row starts" {
+  for bars in [true, false] {
+    let app = NavStackPanesTestApp::new(bars~)
+    let t = app.on("land")
+    app.stack.push("detail", "Detail")
+    mobile_audit::walk_on(t, 60)
+    let look = fn(when : String) {
+      let (_, y, _, h) = t.all(view::Role::Button, label="Edit Detail")[0].rect
+      debug_assert(!bars || y > 8.0, "\{when}: the row at the window's top")
+      let mut whole = false
+      let mut lines = ""
+      for f in t.drawn_fades() {
+        if f.6 > 0.0 {
+          whole = whole || (f.5 - f.6 - y - h).abs() < 0.51
+          lines = "\{lines} \{f.5 - f.6}"
+        }
+      }
+      debug_assert(whole, "\{bars} \{when}: the row's foot at \{y + h}, whole to\{lines}")
+    }
+    look("at rest")
+    t.wheel(600.0, 200.0, 300.0)
+    mobile_audit::walk_on(t, 60)
+    look("scrolled")
+    t.dispose()
+  }
+}
+
+test "nav stack: a page goes past half of what is in sight of it, whatever the system's bars take of it and whenever they came" {
+  // (one page over another, no panes said)
+  let plain = NavStackPanesTestApp::new(panes=false)
+  let t = plain.on("outer84")
+  plain.stack.push("detail", "Detail")
+  mobile_audit::walk_on(t, 60)
+  nav_stack_panes_test_half(t, plain, 382.0, "one pane")
+  t.dispose()
+  // (no such bars: all of it is in sight)
+  let bare = NavStackPanesTestApp::new(panes=false, bars=false)
+  let t = bare.on("outer84")
+  bare.stack.push("detail", "Detail")
+  mobile_audit::walk_on(t, 60)
+  nav_stack_panes_test_half(t, bare, 466.0, "no bars of the system's")
+  t.dispose()
+  // (two, and the bars alone change, the right pane with them)
+  let app = NavStackPanesTestApp::new()
+  let t = app.on("land")
+  for route in ["one", "two", "three"] {
+    app.stack.push(route, route)
+  }
+  mobile_audit::walk_on(t, 60)
+  nav_stack_panes_test_half(t, app, 546.0, "two panes")
+  let bars = fn(right : Int, foot : Int) {
+    t.post(hostapi::system_channel, "{\"bars\":{\"top\":0,\"bottom\":\{foot},\"left\":0,\"right\":\{right}}}")
+    mobile_audit::walk_on(t, 60)
+  }
+  bars(70, 20)
+  nav_stack_panes_test_half(t, app, 560.0, "a narrower bar")
+  bars(0, 90)
+  nav_stack_panes_test_half(t, app, 630.0, "none down the side")
+  t.dispose()
+}
+
+test "nav stack: a finger on the way as the panes come or go takes no page: one at the edge not moved yet, one holding a page" {
+  // (at the one page's edge, then two panes under it, then one again)
+  for turns in [["land"], ["land", "outer84"]] {
+    let app = NavStackPanesTestApp::new()
+    let t = app.on("outer84")
+    app.stack.push("detail", "Detail")
+    mobile_audit::walk_on(t, 60)
+    t.touch(0, 5.0, 400.0)
+    let _ = t.frame(ms=16.0)
+    for pose in turns {
+      nav_stack_panes_test_turn(t, pose)
+      let _ = t.frames(3, ms=16.0)
+    }
+    t.touch(1, 310.0, 400.0)
+    mobile_audit::walk_on(t, 20)
+    t.touch(2, 350.0, 400.0)
+    mobile_audit::walk_on(t, 60)
+    debug_assert(app.stack.depth() == 2, "\{turns.join(", ")}: the page beside it gone")
+    t.dispose()
+  }
+  // (at the right one's edge, which then moves off it: the fold further along, or none across the window)
+  for moves in [(327.0, 547.0, "land"), (481.0, 321.0, "up")] {
+    let (from, to, wide) = moves
+    let app = NavStackPanesTestApp::new()
+    let t = app.on("land")
+    if to < from {
+      nav_stack_panes_test_turn(t, "land")
+    }
+    app.stack.push("detail", "Detail")
+    mobile_audit::walk_on(t, 60)
+    t.touch(0, from, 400.0)
+    let _ = t.frame(ms=16.0)
+    if to < from {
+      nav_stack_panes_test_turn(t, wide)
+    } else {
+      t.post(hostapi::system_channel, "{\"fold\":{\"hinge\":\"open\",\"divisions\":[{\"x\":546,\"y\":0,\"w\":1,\"h\":669}]}}")
+    }
+    let _ = t.frames(3, ms=16.0)
+    guard app.views.get("Detail") is Some(v) else { abort("no page") }
+    debug_assert(nav_stack_panes_test_across(v).0 == to, "\{from}: its pane at \{nav_stack_panes_test_across(v).0}")
+    let on = if to < from { from + 60.0 } else { 520.0 }
+    t.touch(1, on, 400.0)
+    mobile_audit::walk_on(t, 20)
+    debug_assert(nav_stack_panes_test_across(v).0 == to, "\{from}: taken by it")
+    t.touch(2, on, 400.0)
+    mobile_audit::walk_on(t, 60)
+    debug_assert(app.stack.depth() == 2, "\{from}: gone with it")
+    t.dispose()
+  }
+  // (holding the right one's page far off its place, then one pane: it is in its place, and the next swipe is its own)
+  let app = NavStackPanesTestApp::new()
+  let t = app.on("land")
+  app.stack.push("detail", "Detail")
+  mobile_audit::walk_on(t, 60)
+  t.touch(0, 327.0, 400.0)
+  let _ = t.frame(ms=16.0)
+  t.touch(1, 630.0, 400.0)
+  let _ = t.frame(ms=16.0)
+  debug_assert(nav_stack_test_x(t, "Detail 5") > 600.0, "not held")
+  nav_stack_panes_test_turn(t, "outer84")
+  let _ = t.frames(3, ms=16.0)
+  t.touch(2, 380.0, 400.0)
+  mobile_audit::walk_on(t, 60)
+  guard app.views.get("Detail") is Some(v) else { abort("no page") }
+  debug_assert(app.stack.depth() == 2 && app.built == 2 && nav_stack_panes_test_across(v) == (0.0, 382.0), "depth \{app.stack.depth()}, built \{app.built}")
+  nav_stack_panes_test_half(t, app, 382.0, "after it")
+  t.dispose()
+}
+
+test "nav stack: a stack in a pane of another goes by its own pages: its pushed one has its way back" {
+  for bars in [true, false] {
+    let outer = nav::NavController::new("home", "Home")
+    let inner = nav::NavController::new("list", "List")
+    let t = system_chrome_test_on(system_chrome_test_pose("land"), able=bars, fn(p) {
+      let _ = SystemChrome(p, host=SystemChromeHost::new(), places=fn() { [TabItem::new("Home", icon="home")] }, selected=fn() { 0 }, on_select=fn(_i) { () }, children=fn(app) {
+        let _ = NavStack(app, nav=outer, panes=fn() { stack_panes_here(app) }, root=fn(_v) { () }, page=fn(v, _route) {
+          let _ = NavStack(v, nav=inner, root=fn(d) {
+            debug_assert(signals::untracked(fn() { !stack_paned(d) }), "its own pages stand in one")
+          }, page=fn(d, route) {
+            let _ = NavBar(d, title=fn() { route }, back=fn() { let _ = inner.pop() })
+          })
+        })
+      })
+    })
+    outer.push("detail", "Detail")
+    mobile_audit::walk_on(t, 60)
+    inner.push("sub", "Sub")
+    mobile_audit::walk_on(t, 60)
+    let back = t.all(view::Role::Button, label="Back")
+    debug_assert(back.length() == 1, "\{bars}: \{system_chrome_test_buttons(t).join(",")}")
+    let (x, y, w, h) = back[0].rect
+    t.tap(x + w / 2.0, y + h / 2.0)
+    mobile_audit::walk_on(t, 60)
+    debug_assert(inner.depth() == 1 && outer.depth() == 2, "\{bars}: inner \{inner.depth()}, outer \{outer.depth()}")
+    t.dispose()
+  }
+}
+
+test "nav stack: the first page folded away is typed in on as it is back beside the others, and not as it is gone back to" {
+  let app = NavStackPanesTestApp::new()
+  let t = app.on("land")
+  app.stack.push("detail", "Detail")
+  mobile_audit::walk_on(t, 60)
+  guard app.fields.get("Home") is Some(field) && app.fields.get("Detail") is Some(other) else { abort("no fields") }
+  let turn = fn(name : String) {
+    nav_stack_panes_test_turn(t, name)
+    mobile_audit::walk_on(t, 30)
+  }
+  field.focus()
+  let _ = t.frame(ms=16.0)
+  t.type_text("draft")
+  let _ = t.frame(ms=16.0)
+  turn("outer84")
+  debug_assert(!field.focused(), "typed in out of sight")
+  turn("land")
+  debug_assert(field.focused() && field.text() == "draft", "back beside: \{field.text()}")
+  // (what the keys are on by then keeps them)
+  turn("outer84")
+  other.focus()
+  let _ = t.frame(ms=16.0)
+  turn("land")
+  debug_assert(other.focused() && !field.focused(), "taken from the page beside it")
+  // (gone back to while folded, no keyboard comes, nor when there is room for two again)
+  field.focus()
+  let _ = t.frame(ms=16.0)
+  turn("outer84")
+  let _ = app.stack.pop()
+  mobile_audit::walk_on(t, 60)
+  debug_assert(!field.focused(), "typed in as it is gone back to")
+  turn("land")
+  debug_assert(!field.focused() && app.built == 2, "typed in later")
+  t.dispose()
+}

@@ -41,9 +41,10 @@ WORDS_FOLLOW_NOT_WORDS = {
     "mobile": {
         # (what a thing is known by; where a piece of code stands)
         "id", "loc", "AttachHost::choose.ids", "InlinePhotoGrid.chosen", "NavStack.nav", "MarkdownEditorHost::set_lang.lang",
+        "SystemChromeHost::said.payload",
         "StackedMenuHost::push.label",
         # (a glyph's name)
-        "icon", "trailing_icon", "active_icon", "Button.turned", "Glyph.name", "glyph_shapes_here.name", "Slider.leading",
+        "icon", "trailing_icon", "active_icon", "Button.turned", "Glyph.name", "glyph_shapes_here.name", "nav_icon_here.name", "Slider.leading",
         "Slider.trailing", "TextField.leading", "SelectField.leading",
         # (a place's decimal point: the same in every language)
         "separator", "NumberPad.mark",

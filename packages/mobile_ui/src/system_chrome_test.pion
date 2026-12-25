@@ -1,0 +1,1038 @@
+import "hostapi"
+import "mobile_audit"
+import "mobile_tokens"
+import "nav"
+import "signals"
+import "ui"
+import "view"
+
+///| How a device whose system draws the app's bars is held: its window, the bars the system lays on it, its corners.
+struct SystemChromeTestPose {
+  name : String
+  w : Double
+  h : Double
+  top : Double
+  bottom : Double
+  right : Double
+  corners : FixedArray[Double]
+}
+
+///| Folded with its bars down the right, `84` wide or `70`; open on its side; open upright, its bars at its top and foot.
+fn system_chrome_test_pose(name : String) -> SystemChromeTestPose {
+  match name {
+    "outer84" => SystemChromeTestPose::{ name, w: 466.0, h: 678.0, top: 0.0, bottom: 20.0, right: 84.0, corners: [8.0, 59.0, 59.0, 8.0] }
+    "outer70" => SystemChromeTestPose::{ name, w: 466.0, h: 678.0, top: 0.0, bottom: 20.0, right: 70.0, corners: [8.0, 59.0, 59.0, 8.0] }
+    "land" => SystemChromeTestPose::{ name, w: 951.0, h: 669.0, top: 0.0, bottom: 20.0, right: 84.0, corners: [59.0, 59.0, 59.0, 59.0] }
+    _ => SystemChromeTestPose::{ name: "up", w: 669.0, h: 951.0, top: 59.0, bottom: 90.0, right: 0.0, corners: [59.0, 59.0, 59.0, 59.0] }
+  }
+}
+
+///| What the system's channel says of a pose's bars.
+fn SystemChromeTestPose::bars(self : SystemChromeTestPose) -> String {
+  "{\"bars\":{\"top\":\{self.top},\"bottom\":\{self.bottom},\"left\":0,\"right\":\{self.right}}}"
+}
+
+///| `view` on a device held in `pose` whose system draws the app's bars where `able`, its bars said and laid out.
+fn system_chrome_test_on(pose : SystemChromeTestPose, view : (view::View) -> Unit, able~ : Bool = true, dark~ : Bool = false) -> ui::Tester {
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { dark })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      let _ = p.fill()
+      view(p)
+    })
+  }, w=pose.w, h=pose.h, platform=1, dark~, nav_able=able, window_corners=pose.corners)
+  t.post(hostapi::system_channel, pose.bars())
+  let _ = t.frames(3, ms=16.0)
+  t
+}
+
+///| An app of five places: each a page of rows under a bar with actions of its own; a row of the first pushes a page.
+struct SystemChromeTestApp {
+  host : SystemChromeHost
+  chosen : signals::Signal[Int]
+  shown : signals::Signal[Bool]
+  filters : signals::Signal[Bool]
+  title : signals::Signal[String]
+  stack : nav::NavController[String]
+  menu : MenuHost
+  sheet : SheetHost
+  did : Array[String]
+}
+
+///|
+fn SystemChromeTestApp::new() -> SystemChromeTestApp {
+  SystemChromeTestApp::{
+    host: SystemChromeHost::new(),
+    chosen: signals::signal(0),
+    shown: signals::signal(true),
+    filters: signals::signal(false),
+    title: signals::signal("Overview"),
+    stack: nav::NavController::new("home", "Home"),
+    menu: MenuHost::new(),
+    sheet: SheetHost::new(),
+    did: [],
+  }
+}
+
+///|
+fn SystemChromeTestApp::places(self : SystemChromeTestApp) -> Array[TabItem] {
+  [
+    TabItem::new(self.title.get(), icon="home"),
+    TabItem::new("Library", icon="layers"),
+    TabItem::new("Activity", icon="bell", badge=fn() { if self.filters.get() { BadgeKind::Dot } else { BadgeKind::NoBadge } }),
+    TabItem::new("People", icon="users"),
+    TabItem::new("Account", icon="settings"),
+  ]
+}
+
+///|
+fn SystemChromeTestApp::place_ids(_self : SystemChromeTestApp) -> Array[String] {
+  ["overview", "library", "activity", "people", "account"]
+}
+
+///|
+fn SystemChromeTestApp::actions(self : SystemChromeTestApp) -> Array[BarAction] {
+  [
+    BarAction::new("search", icon="search", label=fn() { "Find" }, on_press=fn(_v) { self.did.push("search") }),
+    BarAction::new("filters", icon="filter", label=fn() { "Filters" }, on_press=fn(_v) { self.did.push("filters") }, dot=fn() { self.filters.get() }),
+    BarAction::new("hidden", icon="trash", label=fn() { "Hidden" }, on_press=fn(_v) { self.did.push("hidden") }, shown=fn() { false }),
+    BarAction::new("more", icon="more-horizontal", label=fn() { "More" }, on_press=fn(v) {
+      self.did.push("more")
+      self.menu.show(v, fn() { [MenuItem::new("Sort by name", on_press=fn() { self.did.push("sort") }, icon="bell"), MenuItem::new("Export", on_press=fn() { () })] })
+    }),
+    BarAction::new("add", icon="plus", label=fn() { "New item" }, on_press=fn(_v) { self.did.push("add") }, prominent=true),
+  ]
+}
+
+///|
+fn SystemChromeTestApp::view(self : SystemChromeTestApp, parent : view::View, mode~ : TitleMode = TitleMode::Large) -> Unit {
+  ui::on_message(hostapi::system_channel, fn(json, _b) { let _ = self.host.said(json) })
+  let _ = SystemChrome(
+    parent,
+    host=self.host,
+    places=fn() { self.places() },
+    place_ids=fn() { self.place_ids() },
+    selected=fn() { self.chosen.get() },
+    on_select=fn(i) {
+      self.did.push("tab \{i}")
+      self.chosen.set(i)
+    },
+    shown=fn() { self.shown.get() },
+    children=fn(root) {
+      let _ = NavStack(root, nav=self.stack, root=fn(base) {
+        let _ = MobileShell(base, tabs=fn() { self.places() }, selected=fn() { self.chosen.get() }, on_select=fn(i) { self.chosen.set(i) }, presence=SheetPresence::new(), page=fn(col, tab) {
+          let _ = Spacer(col, h=fn() { nav_bar_room(col, mode~) - mobile_tokens::safe_top(col) })
+          for i in 0..<30 {
+            let _ = col.box(fn(row) {
+              let _ = row.row(view::Live::Is(true)).height(view::Live::Is(Some(48.0))).padding(view::Live::Is((20.0, 0.0, 20.0, 0.0))).lines_up(view::Live::Is(Some(view::Along::Middle)))
+              let _ = Label(row, text=fn() { "Row \{tab} \{i}" }, style=mobile_tokens::TextStyle::Callout)
+            })
+          }
+        })
+        for tab in 0..<5 {
+          let _ = ScreenLayer(base, shown=fn() { self.chosen.get() == tab }, children=fn(b) {
+            bar_seat_while(b, fn() { self.chosen.get() == tab })
+            if tab == 0 {
+              let _ = NavBar(b, title=fn() { "Overview page" }, mode~, actions=fn() { self.actions() }, backdrop=fn(bg) { let _ = surface(bg.height(view::Live::Is(Some(200.0))), SurfaceKind::Canvas) })
+            } else {
+              let _ = NavBar(b, title=fn() { "Place \{tab}" }, mode~)
+            }
+          })
+        }
+      }, page=fn(v, route) {
+        let _ = ScrollColumn(v, top=fn(c) { nav_bar_room(c) }, foot=fn(c) { mobile_tokens::foot_of(c) }, children=fn(col) {
+          for i in 0..<30 {
+            let _ = col.box(fn(row) {
+              let _ = row.row(view::Live::Is(true)).height(view::Live::Is(Some(48.0))).padding(view::Live::Is((20.0, 0.0, 20.0, 0.0))).lines_up(view::Live::Is(Some(view::Along::Middle)))
+              let _ = Label(row, text=fn() { "Part \{i}" }, style=mobile_tokens::TextStyle::Callout)
+            })
+          }
+        })
+        let _ = NavBar(v, title=fn() { route }, back=fn() { let _ = self.stack.pop() }, bare=route == "camera", actions=fn() {
+          [BarAction::new("edit", icon="compose", label=fn() { "Edit" }, on_press=fn(_v) { self.did.push("edit") })]
+        })
+      })
+      let _ = ContextMenu(root, host=self.menu)
+      let _ = Sheet(root, host=self.sheet, detents=[Detent::Medium], content=fn(b) { let _ = Label(b, text=fn() { "In the sheet" }, style=mobile_tokens::TextStyle::Body) })
+    },
+  )
+}
+
+///|
+fn system_chrome_test_buttons(t : ui::Tester) -> Array[String] {
+  let out : Array[String] = []
+  for n in t.all(view::Role::Button) {
+    if !n.hidden {
+      out.push(n.label)
+    }
+  }
+  out
+}
+
+///| The ids in what the host was handed last as they were handed, in their order.
+fn system_chrome_test_raw(t : ui::Tester) -> Array[String] {
+  let out : Array[String] = []
+  for part in t.nav_said().split("\"id\":\"") {
+    let part = part.to_string()
+    if out.length() > 0 || !part.starts_with("{") {
+      let mut end = 0
+      while part[end] != '"'.to_int() {
+        end = end + 1
+      }
+      out.push(part.slice(0, end).to_string())
+    }
+  }
+  out
+}
+
+///| `raw` less what it says of whose page it is and how a place is known: `page/more`, `lead/back`, `tab/library`, `tab/0`.
+fn system_chrome_test_plain(raw : String) -> String {
+  let parts : Array[String] = []
+  for part in raw.split("/") {
+    parts.push(part.to_string())
+  }
+  if parts.length() < 3 { raw } else { "\{parts[0]}/\{parts[2]}" }
+}
+
+///| The ids in what the host was handed last, plain (`system_chrome_test_plain`), in their order.
+fn system_chrome_test_ids(t : ui::Tester) -> Array[String] {
+  let out : Array[String] = []
+  for raw in system_chrome_test_raw(t) {
+    out.push(system_chrome_test_plain(raw))
+  }
+  out
+}
+
+///| A press on the system's control known as `id` (plain) in what it was handed last, or as `id` itself where it has none,
+///| at `y` down its bar: said, and not yet taken by a frame.
+fn system_chrome_test_said(t : ui::Tester, id : String, y~ : Double = 120.0) -> Unit {
+  let mut raw = id
+  for r in system_chrome_test_raw(t) {
+    if system_chrome_test_plain(r) == id {
+      raw = r
+    }
+  }
+  t.post(hostapi::system_channel, "{\"nav\":\"\{raw}\",\"at\":[396,\{y},56,56]}")
+}
+
+///| That press, and the frames it takes.
+fn system_chrome_test_press(t : ui::Tester, id : String) -> Unit {
+  system_chrome_test_said(t, id)
+  let _ = t.frames(3, ms=16.0)
+}
+
+///| Everything a screen on such a device is held to.
+fn system_chrome_test_holds(t : ui::Tester, label : String) -> Unit {
+  mobile_audit::assert_system_chrome(t, label~)
+  mobile_audit::assert_mobile_native(t, label~)
+  t.assert_ui_craft()
+  mobile_audit::assert_idle_quiet(t, ms=2000.0, most=0, label~)
+}
+
+test "system_chrome: a system that lays no bars out itself is handed none, and the app draws its own" {
+  for name in ["outer84", "up"] {
+    let app = SystemChromeTestApp::new()
+    let t = system_chrome_test_on(system_chrome_test_pose(name), fn(p) { app.view(p) }, able=false)
+    debug_assert(!app.host.on() && !app.host.side(), "\{name}: off")
+    debug_assert(system_chrome_test_ids(t).length() == 0, "\{name}: nothing handed: \{t.nav_said()}")
+    debug_assert(t.all(view::Role::Tab).length() == 5, "\{name}: its own tab bar")
+    debug_assert(system_chrome_test_buttons(t).contains("Find"), "\{name}: its own buttons")
+    t.dispose()
+  }
+}
+
+test "system_chrome: from the first frame the system has the places and the front page's actions, and the app draws neither" {
+  let app = SystemChromeTestApp::new()
+  let pose = system_chrome_test_pose("outer84")
+  let t = ui::Tester::tree(fn(root) { root.box(fn(p) { app.view(p.fill()) }) |> ignore }, w=pose.w, h=pose.h, platform=1, nav_able=true, window_corners=pose.corners)
+  t.frame(ms=16.0) |> ignore
+  debug_assert(app.host.on(), "on")
+  debug_assert(t.all(view::Role::Tab).length() == 0, "no tab bar for a frame")
+  debug_assert(!system_chrome_test_buttons(t).contains("Find"), "no button for a frame")
+  t.dispose()
+}
+
+test "system_chrome: what is handed over: a page's actions by their names, five places, the one chosen, in the tab bar's own inks" {
+  for name in ["outer84", "outer70", "land", "up"] {
+    for dark in [false, true] {
+      let app = SystemChromeTestApp::new()
+      let pose = system_chrome_test_pose(name)
+      let t = system_chrome_test_on(pose, fn(p) { app.view(p) }, dark~)
+      debug_assert(app.host.on() && app.host.side() == (name != "up"), "\{name}: on, down a side or not")
+      debug_assert(
+        system_chrome_test_ids(t) == ["page/search", "page/filters", "page/more", "page/add", "tab/overview", "tab/library", "tab/activity", "tab/people", "tab/account"],
+        "\{name}: \{system_chrome_test_ids(t).join(" ")}",
+      )
+      let th = if dark { mobile_tokens::Theme::dark() } else { mobile_tokens::Theme::light() }
+      let said = t.nav_said()
+      debug_assert(said.contains("\"selected\":\"tab/id/overview\""), "\{name}: chosen")
+      debug_assert(said.contains("\"chosen_ink\":\{(th.accent & 0xFFFFFFFFL).to_string()}") && said.contains("\"ink\":\{(th.ink2 & 0xFFFFFFFFL).to_string()}"), "\{name}: inks")
+      debug_assert(said.contains("\"title\":\"\"") && said.contains("\"bare\":false") && said.contains("\"floating\":[]"), "\{name}: no title, not bare, nothing floating")
+      system_chrome_test_holds(t, "\{name} dark=\{dark}")
+      t.dispose()
+    }
+  }
+}
+
+test "system_chrome: held every way, a page's first line stands whole under its title and the system's bars, a tab's in the shell and a pushed one's, handed over or not" {
+  for name in ["outer84", "outer70", "land", "up"] {
+    for able in [true, false] {
+      let app = SystemChromeTestApp::new()
+      let pose = system_chrome_test_pose(name)
+      let t = system_chrome_test_on(pose, fn(p) { app.view(p) }, able~)
+      let label = "\{name} handed=\{able}"
+      // (a tab: under its large title, and no less than 8 under the row; its own buttons drawn, under the row's soft edge)
+      guard t.find("Row 0 0") is Some((_, y)) && navbar_test_title(t, "Overview page", true) is Some(title) else { abort("\{label}: a title and a line") }
+      let row = pose.top + mobile_tokens::bar_h
+      let under = title.y + title.h + mobile_tokens::navbar_large_below
+      let least = row + mobile_tokens::navbar_large_gap
+      let start = if !able { row + mobile_tokens::navbar_edge_below } else if under > least { under } else { least }
+      debug_assert((y - 24.0 - start).abs() < 1.0, "\{label}: a tab's first line starts at \{y - 24.0}, not \{start}")
+      debug_assert(title.y >= pose.top && title.y + title.h <= y - 24.0, "\{label}: its title over it: \{title.y} \{title.h}")
+      // (a pushed page: its title in the row, in the middle of what the bars leave; of the window, where they are none of
+      // the app's)
+      let wide = if able { pose.w - pose.right } else { pose.w }
+      app.stack.push("detail", "Detail")
+      mobile_audit::walk_on(t, 60)
+      guard t.find("Part 0") is Some((_, y)) && navbar_test_title(t, "Detail", true) is Some(title) else { abort("\{label}: a title and a line, pushed") }
+      let start = row + mobile_tokens::navbar_edge_below
+      debug_assert((y - 24.0 - start).abs() < 1.0, "\{label}: a pushed page's first line starts at \{y - 24.0}, not \{start}")
+      debug_assert((title.y + title.h / 2.0 - (row - 22.0)).abs() < 1.0 && (title.x + title.w / 2.0 - wide / 2.0).abs() < 1.0, "\{label}: its title in the row's middle: \{title.x} \{title.y}")
+      debug_assert(system_chrome_test_buttons(t).contains("Edit") == !able, "\{label}: buttons of its own only where none are handed")
+      t.dispose()
+    }
+  }
+}
+
+test "system_chrome: a press on a place, an action or the way back is done once; one for what is not there does nothing" {
+  let app = SystemChromeTestApp::new()
+  let t = system_chrome_test_on(system_chrome_test_pose("outer84"), fn(p) { app.view(p) })
+  let press = fn(id : String) { system_chrome_test_press(t, id) }
+  press("tab/activity")
+  debug_assert(app.did == ["tab 2"] && app.chosen.untracked() == 2, "a place, once: \{app.did.join(",")}")
+  debug_assert(t.nav_said().contains("\"selected\":\"tab/id/activity\""), "and handed back as the one chosen")
+  debug_assert(system_chrome_test_ids(t).length() == 5, "a page of no action hands none")
+  press("page/search")
+  press("tab/nowhere")
+  press("lead/back")
+  debug_assert(app.did.length() == 1, "nothing for what is not there")
+  press("tab/overview")
+  press("page/search")
+  press("page/hidden")
+  debug_assert(app.did == ["tab 2", "tab 0", "search"], "\{app.did.join(",")}")
+  // (a page pushed: its own actions and the way back; the one under it draws no buttons either)
+  app.stack.push("detail", "Detail")
+  mobile_audit::walk_on(t, 60)
+  debug_assert(system_chrome_test_ids(t)[0] == "lead/back" && system_chrome_test_ids(t)[1] == "page/edit", "the pushed page's: \{system_chrome_test_ids(t).join(" ")}")
+  system_chrome_test_holds(t, "pushed")
+  press("page/edit")
+  press("lead/back")
+  mobile_audit::walk_on(t, 60)
+  debug_assert(app.did.length() == 4 && app.did[3] == "edit" && system_chrome_test_ids(t)[0] == "page/search", "back to the first page's")
+  t.dispose()
+}
+
+test "system_chrome: handed over as it changes and at no other time" {
+  let app = SystemChromeTestApp::new()
+  let t = system_chrome_test_on(system_chrome_test_pose("outer84"), fn(p) { app.view(p) })
+  let was = t.nav_said()
+  let _ = t.frames(20, ms=16.0)
+  debug_assert(t.nav_said() == was, "the same")
+  app.filters.set(true)
+  app.title.set("概览")
+  let _ = t.frames(2, ms=16.0)
+  let now = t.nav_said()
+  debug_assert(now != was && now.contains("概览") && now.split("\"dot\":true").length() == 3, "a name and two dots")
+  mobile_audit::assert_idle_quiet(t, ms=2000.0, most=0, label="handed over")
+  t.dispose()
+}
+
+test "system_chrome: while it is not shown, or the system lays them out no more, the app draws its own at once" {
+  let app = SystemChromeTestApp::new()
+  let pose = system_chrome_test_pose("outer84")
+  let t = system_chrome_test_on(pose, fn(p) { app.view(p) })
+  app.shown.set(false)
+  let _ = t.frame(ms=16.0)
+  debug_assert(!app.host.on() && system_chrome_test_ids(t).length() == 0, "none handed")
+  debug_assert(t.all(view::Role::Tab).length() == 5 && system_chrome_test_buttons(t).contains("Find"), "its own bars")
+  mobile_audit::walk_on(t, 60)
+  app.shown.set(true)
+  let _ = t.frame(ms=16.0)
+  debug_assert(app.host.on() && t.all(view::Role::Tab).length() == 0, "the system's again")
+  mobile_audit::walk_on(t, 60)
+  t.set_nav_able(false)
+  t.post(hostapi::system_channel, "{\"bars\":{\"top\":59,\"bottom\":34,\"left\":0,\"right\":0}}")
+  let _ = t.frame(ms=16.0)
+  debug_assert(!app.host.on() && t.all(view::Role::Tab).length() == 5 && system_chrome_test_buttons(t).contains("Find"), "no more: its own, in that frame")
+  t.dispose()
+}
+
+test "system_chrome: a page's `bare` is said while it is in front alone" {
+  let app = SystemChromeTestApp::new()
+  let t = system_chrome_test_on(system_chrome_test_pose("outer84"), fn(p) { app.view(p) })
+  app.stack.push("camera", "camera")
+  mobile_audit::walk_on(t, 60)
+  debug_assert(t.nav_said().contains("\"bare\":true") && system_chrome_test_ids(t).length() == 7, "bare, its places handed all the same")
+  let _ = app.stack.pop()
+  mobile_audit::walk_on(t, 60)
+  debug_assert(t.nav_said().contains("\"bare\":false"), "and no more")
+  t.dispose()
+}
+
+test "system_chrome: an action's menu opens out of the system's own button, in what the bars leave of the window" {
+  for name in ["outer84", "land", "up"] {
+    let app = SystemChromeTestApp::new()
+    let pose = system_chrome_test_pose(name)
+    let t = system_chrome_test_on(pose, fn(p) { app.view(p) })
+    let (x, y, w, h) = if name == "up" { (600.0, 60.0, 48.0, 48.0) } else { (pose.w - 70.0, 120.0, 56.0, 56.0) }
+    t.post(hostapi::system_channel, "{\"nav\":\"\{system_chrome_test_raw(t)[2]}\",\"at\":[\{x},\{y},\{w},\{h}]}")
+    // (it grows out of the button's corner, its top right one, from its first frame on: known where that stands as it was made)
+    let corners : Array[(Double, Double)] = []
+    for _i in 0..<60 {
+      let _ = t.frame(ms=16.0)
+      for m in t.all(view::Role::Menu) {
+        corners.push((m.rect.0 + m.rect.2, m.rect.1))
+      }
+    }
+    for c in corners {
+      let (x1, y1) = corners[corners.length() - 1]
+      debug_assert((c.0 - x1).abs() < 0.6 && (c.1 - y1).abs() < 0.6, "\{name}: out of one corner: \{c.0} \{c.1}, then \{x1} \{y1}")
+    }
+    debug_assert(app.did == ["more"], "\{name}: pressed")
+    guard app.host.anchor.v is Some(anchor) else { abort("an anchor") }
+    debug_assert(anchor.placed_window_now() == (x, y, w, h), "\{name}: the anchor stands on the button")
+    let (mx, my, mw, mh) = t.all(view::Role::Menu)[0].rect
+    debug_assert(mx >= 8.0 - 0.01 && mx + mw <= pose.w - pose.right - 8.0 + 0.01, "\{name}: inside: \{mx} \{mw}")
+    debug_assert(my >= pose.top && my + mh <= pose.h - pose.bottom && my <= y + h + 20.0, "\{name}: by it: \{my} \{mh}")
+    // (its near edge as close to the bars as a menu stands to a window's edge)
+    if pose.right > 0.0 {
+      debug_assert((mx + mw - (pose.w - pose.right - 8.0)).abs() < 0.6, "\{name}: against the bars: \{mx + mw}")
+    }
+    mobile_audit::assert_system_chrome(t, label="\{name} menu")
+    t.dispose()
+  }
+}
+
+test "system_chrome: a page that is not in front draws its own buttons and hands none over" {
+  let host = SystemChromeHost::new()
+  let front = signals::signal(true)
+  let t = system_chrome_test_on(system_chrome_test_pose("land"), fn(p) {
+    let _ = SystemChrome(p, host~, places=fn() { [TabItem::new("Home", icon="home")] }, selected=fn() { 0 }, on_select=fn(_i) { () }, children=fn(root) {
+      let _ = root.box(fn(pane) {
+        let _ = pane.height(view::Live::Is(Some(200.0)))
+        bar_seat_while(pane, fn() { front.get() })
+        let _ = NavBar(pane, title=fn() { "Pane" }, back=fn() { () }, actions=fn() { [BarAction::new("find", icon="search", label=fn() { "Find" }, on_press=fn(_v) { () })] })
+      })
+    })
+  })
+  debug_assert(system_chrome_test_ids(t) == ["lead/back", "page/find", "tab/0"] && system_chrome_test_buttons(t).length() == 0, "in front")
+  front.set(false)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(system_chrome_test_ids(t) == ["tab/0"] && system_chrome_test_buttons(t) == ["Back", "Find"], "not: \{system_chrome_test_buttons(t).join(",")}")
+  mobile_audit::assert_system_chrome(t, label="a pane beside")
+  mobile_audit::assert_mobile_native(t, label="a pane beside")
+  mobile_audit::assert_idle_quiet(t, ms=2000.0, most=0, label="a pane beside")
+  // (a bar casts no shadow past its page, its last button's cut where the system's bars begin: all else is held)
+  t.assert_audit_with(ui::AuditPolicy::{ ..ui::AuditPolicy::default(), shadow_clip: false })
+  t.dispose()
+}
+
+test "system_chrome: a press on its way as the page changes is done on no page: not the one gone, nor the next with an action of the same name" {
+  let app = SystemChromeTestApp::new()
+  let t = system_chrome_test_on(system_chrome_test_pose("outer84"), fn(p) { app.view(p) })
+  // (its menu waits for the frame that lays out where it opens from; the tab turns before that)
+  system_chrome_test_said(t, "page/more")
+  system_chrome_test_said(t, "tab/activity")
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(app.did == ["tab 2"] && t.all(view::Role::Menu).length() == 0, "the old page's menu opened over the new: \{app.did.join(",")}")
+  // (two pages, each with an `edit` of its own and a way back: a press said of the first as the second comes)
+  app.stack.push("a", "A")
+  mobile_audit::walk_on(t, 60)
+  let was = system_chrome_test_raw(t)
+  app.stack.push("b", "B")
+  mobile_audit::walk_on(t, 60)
+  for id in was {
+    if system_chrome_test_plain(id) == "page/edit" || system_chrome_test_plain(id) == "lead/back" {
+      t.post(hostapi::system_channel, "{\"nav\":\"\{id}\",\"at\":[396,300,56,56]}")
+    }
+  }
+  mobile_audit::walk_on(t, 60)
+  debug_assert(app.did == ["tab 2"] && app.stack.depth() == 3, "the first page's press done on the second: \{app.did.join(",")}, \{app.stack.depth()} deep")
+  t.dispose()
+}
+
+///| One bar for two places, its actions going with the one chosen: a menu of its own and an `edit` for each, called alike.
+fn system_chrome_test_one_bar(did : Array[String], tab : signals::Signal[Int], shown : signals::Signal[Bool], menu : MenuHost, host~ : SystemChromeHost = SystemChromeHost::new()) -> ui::Tester {
+  system_chrome_test_on(system_chrome_test_pose("outer84"), fn(p) {
+    ui::on_message(hostapi::system_channel, fn(json, _b) { let _ = host.said(json) })
+    let places = fn() { [TabItem::new("Today", icon="home"), TabItem::new("Inbox", icon="bell")] }
+    let go = fn(i : Int) {
+      did.push("tab \{i}")
+      tab.set(i)
+    }
+    let _ = SystemChrome(p, host~, places~, place_ids=fn() { ["today", "inbox"] }, selected=fn() { tab.get() }, on_select=go, shown=fn() { shown.get() }, children=fn(root) {
+      let _ = NavBar(root, title=fn() { "Page" }, back=fn() { did.push("back") }, actions=fn() {
+        let of = tab.get()
+        [
+          BarAction::new("edit", icon="compose", label=fn() { "Edit" }, on_press=fn(_v) { did.push("edit \{of}") }),
+          BarAction::new("more", icon="more-horizontal", label=fn() { "More" }, on_press=fn(v) {
+            did.push("more \{of}")
+            menu.show(v, fn() { [MenuItem::new("Of \{of}", on_press=fn() { () })] })
+          }),
+        ]
+      })
+      let _ = ContextMenu(root, host=menu)
+    })
+  })
+}
+
+test "system_chrome: one bar for every place: a press on one place's button is never done for another, however late it comes" {
+  let did : Array[String] = []
+  let tab = signals::signal(0)
+  let t = system_chrome_test_one_bar(did, tab, signals::signal(true), MenuHost::new())
+  let first = system_chrome_test_raw(t)
+  // (pressed, and the place turned before the frame that would open its menu)
+  system_chrome_test_said(t, "page/more")
+  system_chrome_test_said(t, "tab/inbox")
+  mobile_audit::walk_on(t, 60)
+  debug_assert(did == ["tab 1"] && t.all(view::Role::Menu).length() == 0, "the first place's menu over the second: \{did.join(",")}")
+  // (the place turned, and a press on the one before's come only now; in the frame it turns too)
+  let late = fn(ids : Array[String]) {
+    for id in ids {
+      if !id.starts_with("tab/") {
+        t.post(hostapi::system_channel, "{\"nav\":\"\{id}\",\"at\":[396,300,56,56]}")
+      }
+    }
+  }
+  late(first)
+  mobile_audit::walk_on(t, 60)
+  debug_assert(did == ["tab 1"], "the first place's buttons done for the second: \{did.join(",")}")
+  let second = system_chrome_test_raw(t)
+  system_chrome_test_said(t, "tab/today")
+  late(second)
+  mobile_audit::walk_on(t, 60)
+  debug_assert(did == ["tab 1", "tab 0"], "in the frame it turns: \{did.join(",")}")
+  // (its own, once each, as they stand now)
+  system_chrome_test_press(t, "page/edit")
+  system_chrome_test_press(t, "lead/back")
+  debug_assert(did == ["tab 1", "tab 0", "edit 0", "back"], "its own: \{did.join(",")}")
+  // (what a press opened, or was still to open, is put away by the place pressed next in the same frame, the one it is on
+  // already too, whether its menu was to open from where the last one did or from somewhere else)
+  for y in [120.0, 120.0, 240.0] {
+    for place in ["tab/today", "tab/inbox"] {
+      system_chrome_test_said(t, "page/more", y~)
+      system_chrome_test_said(t, place)
+      mobile_audit::walk_on(t, 60)
+      debug_assert(did[did.length() - 1].starts_with("tab") && t.all(view::Role::Menu).length() == 0, "a menu over \{place}: \{did.join(",")}")
+      system_chrome_test_press(t, "tab/today")
+    }
+  }
+  t.dispose()
+}
+
+test "system_chrome: a press still on its way as the bars are taken back is not done; one is, though a name changes meanwhile" {
+  let did : Array[String] = []
+  let shown = signals::signal(true)
+  let host = SystemChromeHost::new()
+  let t = system_chrome_test_one_bar(did, signals::signal(0), shown, MenuHost::new(), host~)
+  let was = system_chrome_test_raw(t)
+  debug_assert(host.said("{\"nav\":\"\{was[2]}\",\"at\":[396,120,56,56]}") && did.length() == 0, "taken, and waiting for where its menu opens from")
+  shown.set(false)
+  mobile_audit::walk_on(t, 60)
+  debug_assert(did.length() == 0 && t.all(view::Role::Menu).length() == 0, "done with the bars taken back: \{did.join(",")}")
+  shown.set(true)
+  mobile_audit::walk_on(t, 60)
+  t.post(hostapi::system_channel, "{\"nav\":\"\{was[0]}\",\"at\":[396,300,56,56]}")
+  mobile_audit::walk_on(t, 60)
+  debug_assert(did.length() == 0, "one of the bars before those: \{did.join(",")}")
+  t.dispose()
+  let app = SystemChromeTestApp::new()
+  let t = system_chrome_test_on(system_chrome_test_pose("outer84"), fn(p) { app.view(p) })
+  let was = system_chrome_test_raw(t)
+  system_chrome_test_said(t, "page/search")
+  app.title.set("Start")
+  mobile_audit::walk_on(t, 60)
+  debug_assert(app.did == ["search"] && system_chrome_test_raw(t) == was, "the same page's: \{app.did.join(",")}")
+  t.dispose()
+}
+
+test "system_chrome: whatever is open over the screen, a place gone to is there to be pressed at once" {
+  let nothing = fn() { () }
+  let words = fn(v : view::View) { let _ = Body(v, text=fn() { "Words" }) }
+  let overs = base_test_overs()
+  // (an action button's dial; a menu more branches deep than a hand would take back one by one; a tray a step on)
+  let dial = FabDial::new()
+  overs.push(BaseTestOver::{ name: "action button", focus: "", make: fn(p) { let _ = FAB(p, icon="plus", label=fn() { "New" }, dial~, actions=fn() { [FabAction::new("compose", "Note", on_press=nothing)] }) }, open: fn(_f) { dial.show() }, close: fn() { dial.close() }, up: fn() { dial.is_open() } })
+  let deep = StackedMenuHost::new()
+  let mut items = [StackedMenuItem::leaf("Leaf", on_press=nothing)]
+  for i in 0..<9 {
+    items = [StackedMenuItem::branch("Branch \{i}", children=items)]
+  }
+  overs.push(BaseTestOver::{ name: "nine cards", focus: "", make: fn(p) { let _ = StackedMenu(p, host=deep) }, open: fn(f) {
+    deep.open(f, fn() { items })
+    for i = 8; i >= 0; i = i - 1 {
+      debug_assert(deep.push("Branch \{i}"), "branch \{i}")
+    }
+  }, close: fn() { deep.close() }, up: fn() { deep.is_open() } })
+  let tray = TrayHost::new()
+  overs.push(BaseTestOver::{ name: "a tray's second step", focus: "", make: fn(p) { let _ = MorphTray(p, host=tray) }, open: fn(_f) {
+    tray.open(TrayStep::new("one", said=fn() { "One" }, build=fn(v, _h) { words(v) }))
+    tray.push(TrayStep::new("two", said=fn() { "Two" }, build=fn(v, _h) { words(v) }))
+  }, close: fn() { tray.close() }, up: fn() { tray.is_open() } })
+  let mut wrong = ""
+  for o in overs {
+    let host = SystemChromeHost::new()
+    let tab = signals::signal(0)
+    let pressed = signals::signal(0)
+    let t = system_chrome_test_on(system_chrome_test_pose("outer84"), fn(p) {
+      ui::on_message(hostapi::system_channel, fn(json, _b) { let _ = host.said(json) })
+      let _ = SystemChrome(p, host~, places=fn() { [TabItem::new("Today", icon="home"), TabItem::new("Inbox", icon="bell")] }, selected=fn() { tab.get() }, on_select=fn(i) { tab.set(i) }, children=fn(root) {
+        for at in 0..<2 {
+          let _ = ScreenLayer(root, shown=fn() { tab.get() == at }, children=fn(page) {
+            let _ = page.padding(view::Live::Is((0.0, 60.0, 0.0, 0.0)))
+            let _ = Button(page, label=fn() { "Press \{at}" }, on_press=fn() { pressed.set(pressed.untracked() + at) })
+          })
+        }
+        (o.make)(root)
+      })
+    })
+    // (out of the system's own button, which stays as the place turns: nothing closes for want of what it opened from)
+    guard host.anchor.v is Some(f) else { panic("its control") }
+    (o.open)(f)
+    mobile_audit::walk_on(t, 60)
+    debug_assert(signals::untracked(o.up), "\{o.name}: open")
+    let modal = f.tree.modal_top() is Some(_)
+    system_chrome_test_said(t, "tab/1")
+    let _ = t.frames(2, ms=16.0)
+    let after = f.tree.modal_top() is Some(_)
+    // (a finger on the new page's own button, once a window docked is out of its way: where it stands, not by its name)
+    mobile_audit::walk_on(t, 60)
+    match t.find("Press 1") {
+      Some((x, y)) => t.tap(x, y)
+      None => wrong = "\{wrong} \{o.name} (no new page)"
+    }
+    let _ = t.frames(2, ms=16.0)
+    if pressed.untracked() != 1 || after {
+      wrong = "\{wrong} \{o.name} (modal \{modal}, then \{after}, pressed \{pressed.untracked()})"
+    }
+    t.dispose()
+  }
+  debug_assert(wrong == "", "kept the new page from a press:\{wrong}")
+}
+
+test "system_chrome: of the presses that come before a frame the last alone is done, from its own button" {
+  let app = SystemChromeTestApp::new()
+  let t = system_chrome_test_on(system_chrome_test_pose("outer84"), fn(p) { app.view(p) })
+  system_chrome_test_said(t, "page/more", y=240.0)
+  system_chrome_test_said(t, "page/search", y=60.0)
+  system_chrome_test_said(t, "page/filters", y=180.0)
+  mobile_audit::walk_on(t, 60)
+  debug_assert(app.did == ["filters"] && t.all(view::Role::Menu).length() == 0, "the last: \{app.did.join(",")}")
+  // (one that does nothing takes no other's place)
+  system_chrome_test_said(t, "page/search")
+  system_chrome_test_said(t, "page/gone")
+  mobile_audit::walk_on(t, 60)
+  debug_assert(app.did == ["filters", "search"], "one for what is not there: \{app.did.join(",")}")
+  t.dispose()
+}
+
+test "system_chrome: a button's press let go by a press on the place in front, the next ones are done as ever" {
+  let app = SystemChromeTestApp::new()
+  let t = system_chrome_test_on(system_chrome_test_pose("outer84"), fn(p) { app.view(p) })
+  system_chrome_test_press(t, "page/search")
+  debug_assert(app.did == ["search"], "warmup")
+  system_chrome_test_said(t, "page/more", y=240.0)
+  system_chrome_test_said(t, "tab/overview")
+  system_chrome_test_said(t, "page/search", y=120.0)
+  mobile_audit::walk_on(t, 60)
+  system_chrome_test_said(t, "page/filters", y=180.0)
+  mobile_audit::walk_on(t, 60)
+  guard app.host.anchor.v is Some(a) && system_anchor_ctx.untracked(a) is Some(ctx) else { abort("no anchor") }
+  let (_, y, _, _) = a.placed_window_now()
+  debug_assert(app.did == ["search", "tab 0", "search", "filters"], "got \{app.did.join(",")} waiting=\{ctx.waits is Some(_)} actualY=\{y} wantedY=\{ctx.at.untracked().1}")
+  t.dispose()
+}
+
+test "system_chrome: whatever was pressed, taken back or put over the page before, a press on a button there is done, out of that button" {
+  let did : Array[(String, Double)] = []
+  let host = SystemChromeHost::new()
+  let shown = signals::signal(true)
+  let tab = signals::signal(0)
+  let sheet = SheetHost::new()
+  let ids = ["one", "two", "three"]
+  let t = system_chrome_test_on(system_chrome_test_pose("outer84"), fn(p) {
+    let _ = SystemChrome(p, host~, places=fn() { [TabItem::new("Today", icon="home"), TabItem::new("Inbox", icon="bell")] }, selected=fn() { tab.get() }, on_select=fn(i) { tab.set(i) }, shown=fn() { shown.get() }, children=fn(root) {
+      let _ = NavBar(root, title=fn() { "Page" }, actions=fn() {
+        let out : Array[BarAction] = []
+        for id in ids {
+          out.push(BarAction::new(id, icon="plus", label=fn() { id }, on_press=fn(v) { did.push((id, v.placed_window_now().1)) }))
+        }
+        out
+      })
+      let _ = Sheet(root, host=sheet, detents=[Detent::Medium], content=fn(b) { let _ = Label(b, text=fn() { "In the sheet" }, style=mobile_tokens::TextStyle::Body) })
+    })
+  })
+  let ys = [60.0, 120.0, 240.0]
+  let mut r = 11
+  let any = fn(n : Int) -> Int {
+    r = (r * 1103 + 12345) % 65536
+    r / 7 % n
+  }
+  // (heard as it comes, between two frames: what is pressed next is what the system was handed since)
+  let press = fn(id : String, y : Double) {
+    for raw in system_chrome_test_raw(t) {
+      if system_chrome_test_plain(raw) == id {
+        let _ = host.said("{\"nav\":\"\{raw}\",\"at\":[396,\{y},56,56]}")
+      }
+    }
+  }
+  for round in 0..<80 {
+    let mut told = ""
+    for _step in 0..<(1 + any(7)) {
+      let what = any(9)
+      told = "\{told} \{what}"
+      match what {
+        0 => press("tab/0", 400.0)
+        1 => press("tab/1", 460.0)
+        2 => shown.set(!shown.untracked())
+        3 => if signals::untracked(fn() { sheet.open.get() }) { sheet.close() } else { sheet.open() }
+        4 => { let _ = t.frame(ms=16.0) }
+        _ => press("page/\{ids[any(3)]}", ys[any(3)])
+      }
+    }
+    // (the page in front again, with whatever still waits waiting: half the time, not a frame between)
+    shown.set(true)
+    if signals::untracked(fn() { sheet.open.get() }) || any(2) == 0 {
+      sheet.close()
+      mobile_audit::walk_on(t, 60)
+    }
+    let (id, y) = (ids[any(3)], ys[any(3)])
+    let was = did.length()
+    press("page/\{id}", y)
+    mobile_audit::walk_on(t, 60)
+    debug_assert(did.length() == was + 1 && did[was] == (id, y), "\{round}:\{told}, then \{id} at \{y}: \{did.length() - was} done")
+  }
+  debug_assert(did.length() > 80, "\{did.length()} done")
+  mobile_audit::assert_idle_quiet(t, ms=2000.0, most=0, label="presses")
+  t.dispose()
+}
+
+test "system_chrome: a dot, a badge and a title that change leave the page's buttons known as they were" {
+  let app = SystemChromeTestApp::new()
+  let t = system_chrome_test_on(system_chrome_test_pose("outer84"), fn(p) { app.view(p) })
+  let ids = system_chrome_test_raw(t)
+  let before = t.nav_said()
+  app.filters.set(true)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(before != t.nav_said() && ids == system_chrome_test_raw(t), "dot ids")
+  app.title.set("Next")
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(t.nav_said().contains("Next") && ids == system_chrome_test_raw(t), "title ids")
+  t.dispose()
+}
+
+test "system_chrome: under a sheet or a menu the page's buttons do nothing; a tab puts what is up away, then turns" {
+  let app = SystemChromeTestApp::new()
+  let t = system_chrome_test_on(system_chrome_test_pose("outer84"), fn(p) { app.view(p) })
+  app.stack.push("detail", "Detail")
+  mobile_audit::walk_on(t, 60)
+  app.sheet.open()
+  mobile_audit::walk_on(t, 60)
+  system_chrome_test_press(t, "lead/back")
+  system_chrome_test_press(t, "page/edit")
+  debug_assert(app.stack.depth() == 2 && app.did.length() == 0, "under a sheet: \{app.stack.depth()} deep, \{app.did.join(",")}")
+  system_chrome_test_press(t, "tab/library")
+  mobile_audit::walk_on(t, 60)
+  debug_assert(app.did == ["tab 1"] && !signals::untracked(fn() { app.sheet.open.get() }), "the sheet put away, the tab turned: \{app.did.join(",")}")
+  system_chrome_test_press(t, "tab/overview")
+  let _ = app.stack.pop()
+  mobile_audit::walk_on(t, 60)
+  app.did.clear()
+  system_chrome_test_press(t, "page/more")
+  mobile_audit::walk_on(t, 60)
+  system_chrome_test_press(t, "page/search")
+  debug_assert(app.did == ["more"], "under a menu: \{app.did.join(",")}")
+  system_chrome_test_press(t, "tab/people")
+  mobile_audit::walk_on(t, 60)
+  debug_assert(app.did == ["more", "tab 3"] && t.all(view::Role::Menu).length() == 0, "the menu put away, the tab turned: \{app.did.join(",")}")
+  t.dispose()
+}
+
+test "system_chrome: a page still on its way takes no press on the system's buttons, as it takes none on its own" {
+  let app = SystemChromeTestApp::new()
+  let t = system_chrome_test_on(system_chrome_test_pose("outer84"), fn(p) { app.view(p) })
+  app.stack.push("detail", "Detail")
+  let _ = t.frames(3, ms=16.0)
+  system_chrome_test_press(t, "lead/back")
+  debug_assert(app.stack.depth() == 2, "taken back while still coming in")
+  mobile_audit::walk_on(t, 60)
+  let _ = app.stack.pop()
+  let _ = t.frames(3, ms=16.0)
+  system_chrome_test_press(t, "page/search")
+  debug_assert(app.did.length() == 0, "pressed while the page over it still goes out: \{app.did.join(",")}")
+  mobile_audit::walk_on(t, 60)
+  system_chrome_test_press(t, "page/search")
+  debug_assert(app.did == ["search"], "there: \{app.did.join(",")}")
+  t.dispose()
+}
+
+test "system_chrome: the system taking the bars up or giving them back is seen on the next frame though nothing else changed" {
+  let app = SystemChromeTestApp::new()
+  let t = system_chrome_test_on(system_chrome_test_pose("outer84"), fn(p) { app.view(p) })
+  t.set_nav_able(false)
+  let _ = t.frame(ms=16.0)
+  debug_assert(!app.host.on() && t.all(view::Role::Tab).length() == 5 && system_chrome_test_buttons(t).contains("Find"), "given back: its own, in that frame")
+  mobile_audit::walk_on(t, 60)
+  t.set_nav_able(true)
+  let _ = t.frame(ms=16.0)
+  debug_assert(app.host.on() && t.all(view::Role::Tab).length() == 0 && system_chrome_test_ids(t).length() == 9, "taken up: \{system_chrome_test_ids(t).join(" ")}")
+  mobile_audit::walk_on(t, 60)
+  mobile_audit::assert_idle_quiet(t, ms=2000.0, most=0, label="asked on no frame of its own")
+  t.dispose()
+}
+
+test "system_chrome: opened on its side with the same bars, a title starts clear of the window's new corner" {
+  let app = SystemChromeTestApp::new()
+  let t = system_chrome_test_on(system_chrome_test_pose("outer84"), fn(p) { app.view(p) })
+  let at = fn() -> Double { match navbar_test_title(t, "Overview page", true) { Some(d) => d.y; None => abort("a title") } }
+  debug_assert((at() - 8.0).abs() < 1.0, "folded: \{at()}")
+  hostapi::host().window_corner_at = Some(fn(_k : Int) { 59.0 })
+  let _ = t.frames(2, ms=16.0)
+  let want = mobile_tokens::corner_inset(59.0, mobile_tokens::page_x) + mobile_tokens::sp_8
+  debug_assert((at() - want).abs() < 1.0, "opened: \{at()}, not \{want}")
+  t.dispose()
+}
+
+test "system_chrome: a page whose bar is given its buttons drawn keeps their row, its room and its fold, in the system's bars" {
+  for leads in [true, false] {
+    let host = SystemChromeHost::new()
+    let room = signals::signal(0.0)
+    let folded : signals::Ref[Double] = ui::ref_new(0.0)
+    let held : signals::Ref[Option[view::View]] = ui::ref_new(None)
+    let t = system_chrome_test_on(system_chrome_test_pose("outer84"), fn(p) {
+      let _ = SystemChrome(p, host~, places=fn() { [TabItem::new("Home", icon="home")] }, selected=fn() { 0 }, on_select=fn(_i) { () }, children=fn(root) {
+        held.v = Some(root)
+        let _ = ScrollColumn(root, top=fn(c) { nav_bar_room(c, mode=TitleMode::Large, leads~) }, foot=fn(c) { mobile_tokens::foot_of(c) }, children=fn(page) {
+          nav_fold_room(page, root, fn() { room.get() })
+          let _ = page.on_layout(fn(_x, _y, _w, h) { folded.v = h })
+          let _ = Label(page, text=fn() { "First line" }, style=mobile_tokens::TextStyle::Callout)
+        })
+        if leads {
+          let _ = NavBar(root, title=fn() { "Library" }, mode=TitleMode::Large, leading=navbar_test_back, room~)
+        } else {
+          let _ = NavBar(root, title=fn() { "Library" }, mode=TitleMode::Large, trailing=navbar_test_more, room~)
+        }
+      })
+    })
+    guard held.v is Some(root) && navbar_test_title(t, "Library", true) is Some(title) else { abort("built") }
+    let line = mobile_tokens::TextStyle::Title1.line()
+    // (its row clear of the window's top; then the row, 8, the title's line and 12 under it, or beside its buttons, the row and its soft edge)
+    let top = signals::untracked(fn() { mobile_tokens::top_start(root, mobile_tokens::page_x) })
+    debug_assert(top >= mobile_tokens::sp_8, "clear of the top: \{top}")
+    let want = top + if leads { mobile_tokens::bar_h + mobile_tokens::navbar_large_gap + line + mobile_tokens::navbar_large_below } else { mobile_tokens::bar_h + mobile_tokens::navbar_edge_below }
+    let said = signals::untracked(fn() { nav_bar_room(root, mode=TitleMode::Large, leads~) })
+    debug_assert((said - want).abs() < 0.5 && (room.untracked() - want).abs() < 0.5, "leads=\{leads}: its room is \{said}, the bar's \{room.untracked()}, not \{want}")
+    guard t.find("First line") is Some((_, y)) else { abort("a line") }
+    debug_assert(y > title.y + title.h, "leads=\{leads}: the first line at \{y} under its title, \{title.y} to \{title.y + title.h}")
+    let fold = 678.0 + want - top - mobile_tokens::bar_h - mobile_tokens::navbar_large_below
+    debug_assert((folded.v - fold).abs() < 0.5, "leads=\{leads}: as tall as its title's way: \{folded.v}, not \{fold}")
+    t.dispose()
+  }
+}
+
+///| The calls that hand the system its bars, as they are made from now on.
+fn system_chrome_test_calls(answer : () -> Int, calls~ : Array[String] = []) -> Array[String] {
+  hostapi::host().nv_bar = fn(said) {
+    calls.push(said)
+    answer()
+  }
+  calls
+}
+
+test "system_chrome: the system is handed its bars once as they change, from the first frame on, never at rest, and turned down the app draws its own" {
+  let app = SystemChromeTestApp::new()
+  // (counted from before there is anything of the app's to hand)
+  let calls : Array[String] = []
+  let t = system_chrome_test_on(system_chrome_test_pose("outer84"), fn(p) {
+    let _ = system_chrome_test_calls(fn() { 1 }, calls~)
+    app.view(p)
+  })
+  let _ = t.frames(20, ms=16.0)
+  debug_assert(calls.length() == 1 && calls[0].contains("tab/id/overview"), "built and come to rest: \{calls.length()} calls")
+  calls.clear()
+  let _ = t.frames(20, ms=16.0)
+  debug_assert(calls.length() == 0, "at rest: \{calls.length()} calls")
+  app.title.set("概览")
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(calls.length() == 1 && calls[0].contains("概览"), "a change, one call: \{calls.length()}")
+  app.stack.push("detail", "Detail")
+  mobile_audit::walk_on(t, 60)
+  debug_assert(calls.length() == 2, "a page pushed, one call: \{calls.length()}")
+  // (it takes them no more, though it still says it would)
+  let turned = system_chrome_test_calls(fn() { 0 })
+  app.title.set("Start")
+  let _ = t.frame(ms=16.0)
+  debug_assert(turned.length() == 2 && turned[1].contains("\"groups\":[]"), "asked, then none: \{turned.length()}")
+  debug_assert(!app.host.on() && system_chrome_test_buttons(t).contains("Edit"), "its own, in that frame")
+  let _ = t.frames(20, ms=16.0)
+  debug_assert(turned.length() == 2, "and not asked again: \{turned.length()}")
+  t.dispose()
+}
+
+test "system_chrome: places known by a name and by their place are never one" {
+  let host = SystemChromeHost::new()
+  let t = system_chrome_test_on(system_chrome_test_pose("outer84"), fn(p) {
+    let _ = SystemChrome(p, host~, places=fn() { [TabItem::new("Home", icon="home"), TabItem::new("Work", icon="layers"), TabItem::new("Rest", icon="bell")] }, place_ids=fn() { ["1", "", "1"] }, selected=fn() { 0 }, on_select=fn(_i) { () }, children=fn(_root) { () })
+  })
+  let ids = system_chrome_test_raw(t)
+  debug_assert(ids == ["tab/id/1", "tab/at/1", "tab/at/2"], "\{ids.join(" ")}")
+  t.dispose()
+}
+
+test "system_chrome: gone, its host keeps nothing of the app's" {
+  let app = SystemChromeTestApp::new()
+  let there = signals::signal(true)
+  let t = system_chrome_test_on(system_chrome_test_pose("outer84"), fn(p) { p.show(fn() { there.get() }, fn(v) { app.view(v.fill()) }, at_once=true) })
+  debug_assert((app.host.places.v)().length() == 5, "there")
+  there.set(false)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert((app.host.places.v)().length() == 0 && app.host.seats.length() == 0, "its places let go")
+  (app.host.on_select.v)(1)
+  debug_assert(app.did.length() == 0, "and what a press on one does")
+  t.dispose()
+}
+
+test "system_chrome: a device with room to keep clear of at its sides and no such bars is laid out as with nothing round it" {
+  let places = fn(framed : Bool) -> Array[(Double, Double, Double, Double)] {
+    let app = SystemChromeTestApp::new()
+    let t = ui::Tester::tree(fn(root) {
+      let _ = root.box(fn(p) {
+        let body = fn(v : view::View) {
+          let _ = MobileShell(v, tabs=fn() { app.places() }, selected=fn() { 0 }, on_select=fn(_i) { () }, presence=SheetPresence::new(), page=fn(col, _tab) {
+            let _ = NavRow(col, title=fn() { "Row" }, on_push=fn() { () })
+          })
+        }
+        let _ = p.fill()
+        if framed {
+          let _ = SystemChrome(p, host=app.host, places=fn() { app.places() }, selected=fn() { 0 }, on_select=fn(_i) { () }, children=body)
+        } else {
+          body(p)
+        }
+      })
+    }, w=844.0, h=390.0, platform=1, nav_able=false)
+    t.post(hostapi::system_channel, "{\"bars\":{\"top\":0,\"bottom\":21,\"left\":47,\"right\":47}}")
+    let _ = t.frames(3, ms=16.0)
+    let out : Array[(Double, Double, Double, Double)] = []
+    for role in [view::Role::Button, view::Role::Tab] {
+      for n in t.all(role) {
+        out.push(n.rect)
+      }
+    }
+    t.dispose()
+    out
+  }
+  let (framed, bare) = (places(true), places(false))
+  debug_assert(framed == bare && framed.length() == 6 && framed[0].2 == 844.0, "a row \{framed[0].2} wide of \{bare[0].2}")
+}
+
+test "system_chrome: on such a device a block laid in twice is found out of line, with a `SystemChrome` round it or none" {
+  for framed in [true, false] {
+    let t = ui::Tester::tree(fn(root) {
+      let _ = root.box(fn(p) {
+        let _ = surface(p.fill(), SurfaceKind::Canvas)
+        let body = fn(v : view::View) {
+          let _ = v.box(fn(b) {
+            let _ = b
+            .over(view::Live::Is(true), edges=(Some(32.0), Some(60.0), Some(32.0), None))
+            .height(view::Live::Is(Some(100.0)))
+            .ground(view::Live::Is(0xF2F2F7FFL))
+          })
+        }
+        if framed {
+          let _ = SystemChrome(p, host=SystemChromeHost::new(), places=fn() { [] }, selected=fn() { 0 }, on_select=fn(_i) { () }, children=body)
+        } else {
+          body(p)
+        }
+      })
+    }, w=844.0, h=390.0, platform=1, nav_able=false)
+    t.post(hostapi::system_channel, "{\"bars\":{\"top\":0,\"bottom\":21,\"left\":47,\"right\":47}}")
+    let _ = t.frames(3, ms=16.0)
+    let faults : Array[String] = []
+    for f in mobile_audit::alignment_faults(t) {
+      if f.starts_with("edges:") {
+        faults.push(f)
+      }
+    }
+    debug_assert(faults.length() == 1 && faults[0].contains("stands 32"), "framed=\{framed}: \{faults.join("; ")}")
+    t.dispose()
+  }
+}
+
+test "system_chrome: a pane beside the one in front, and a sheet over it, may have buttons of the same names" {
+  let host = SystemChromeHost::new()
+  let sheet = SheetHost::new()
+  let t = system_chrome_test_on(system_chrome_test_pose("land"), fn(p) {
+    let bar = fn(v : view::View) {
+      let _ = NavBar(v, title=fn() { "Pane" }, back=fn() { () }, actions=fn() { [BarAction::new("find", icon="search", label=fn() { "Find" }, on_press=fn(_v) { () })] })
+    }
+    let _ = SystemChrome(p, host~, places=fn() { [TabItem::new("Home", icon="home")] }, selected=fn() { 0 }, on_select=fn(_i) { () }, children=fn(root) {
+      let _ = root.box(fn(row) {
+        let _ = row.fill().row(view::Live::Is(true))
+        for front in [true, false] {
+          let _ = row.box(fn(pane) {
+            let _ = gives_way(pane)
+            bar_seat_while(pane, fn() { front })
+            bar(pane)
+          })
+        }
+      })
+      let _ = Sheet(root, host=sheet, detents=[Detent::Medium], content=fn(b) { bar(b.height(view::Live::Is(Some(200.0)))) })
+    })
+  })
+  debug_assert(system_chrome_test_ids(t) == ["lead/back", "page/find", "tab/0"] && system_chrome_test_buttons(t) == ["Back", "Find"], "the one beside draws its own")
+  mobile_audit::assert_system_chrome(t, label="two panes")
+  sheet.open()
+  mobile_audit::walk_on(t, 60)
+  debug_assert(system_chrome_test_buttons(t).contains("Find"), "and the sheet")
+  mobile_audit::assert_system_chrome(t, label="a sheet over them")
+  t.dispose()
+}
+
+test "system_chrome: a tab's name, glyph and badge are all there is to one, said as they are" {
+  let item = TabItem::{ label: "Home", icon: "home", badge: fn() { BadgeKind::NoBadge } }
+  debug_assert(item.label == "Home" && item.icon == "home" && signals::untracked(item.badge) == BadgeKind::NoBadge, "a tab")
+}
+
+test "system_chrome: a press that does not say where its button is is done all the same, what it opens by the system's bar, never by the button pressed before" {
+  for pose in ["outer84", "land", "up"] {
+    let app = SystemChromeTestApp::new()
+    let t = system_chrome_test_on(system_chrome_test_pose(pose), fn(p) { app.view(p) })
+    let bare = fn(at : String) {
+      for raw in system_chrome_test_raw(t) {
+        if system_chrome_test_plain(raw) == "page/search" {
+          debug_assert(app.host.said("{\"nav\":\"\{raw}\"\{at}}"), "taken")
+        }
+      }
+      let _ = t.frames(3, ms=16.0)
+      guard app.host.anchor.v is Some(a) else { abort("an anchor") }
+      a.placed_window_now()
+    }
+    let first = bare("")
+    debug_assert(app.did == ["search"], "\{pose}: done: \{app.did.join(",")}")
+    let of = system_chrome_test_pose(pose)
+    let (x, y, w, h) = first
+    debug_assert(w > 0.0 && h > 0.0 && x >= 0.0 && x + w <= of.w && y >= 8.0 && y + h < of.h / 2.0, "\{pose}: at the head of the window: \{x} \{y} \{w} \{h}")
+    debug_assert(of.right == 0.0 || (x, w) == (of.w - of.right, of.right), "\{pose}: by the bar down its side")
+    debug_assert(bare(",\"at\":[396,317,56,48]") == (396.0, 317.0, 56.0, 48.0), "where it says")
+    // (nor where it says nothing that can be one)
+    for at in ["", ",\"at\":[396,317]", ",\"at\":\"here\"", ",\"at\":[0,0,0,0]"] {
+      debug_assert(bare(at) == first, "\{pose}, \{at}: by the bar again")
+    }
+    // (the system's own record of the last press that said where it was stays as it is, whatever comes since)
+    debug_assert(bare(",\"at\":[396,317,56,48]") == (396.0, 317.0, 56.0, 48.0) && bare("") == first && !app.host.said("{\"nav\":\"no such\"}") && !app.host.said(of.bars()), "none taken")
+    let at = hostapi::nav_tapped_at
+    debug_assert((at[0], at[1], at[2], at[3]) == (396.0, 317.0, 56.0, 48.0), "\{pose}: the last record: \{at[0]} \{at[1]} \{at[2]} \{at[3]}")
+    t.dispose()
+  }
+}

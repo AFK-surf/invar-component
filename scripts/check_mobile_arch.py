@@ -23,8 +23,11 @@ Enforces zero-tolerance rules (no baseline waiver file):
      `WINDOW_KEY_WHITELIST` (`WINDOW_KEY`). The window's keymap is the app's: no component calls `View::keymap`, which
      replaces the whole of it (`WINDOW_KEYMAP`). What a pointer chooses is `on_pointer_moved`, never a reaction to
      `pointed()`, true too for what is scrolled under a pointer that stays still (`POINTER_STILL`).
-  9. Focus: what is modal says where the focus goes as it opens: `base_overlay_modal`, or a `.modal(` of its own with a
-     `base_overlay_focus` in the same file for each (`MODAL_FOCUS`).
+     What the system draws of the app's bars is handed to it in one place, `system_chrome.pion`: no other component and
+     no page calls `hostapi::nav_bar`, `nav_bar_none` or `nav_bar_again` (`NAV_BAR_ONE_PLACE`), else two would hand over
+     different bars and what is shown would be whose came last.
+  9. Modal: one way to be it, `base_overlay_up` (`base_overlay_modal`) in `base.pion`, which asks where the focus goes as
+     it opens and is told how it is put away; no `.modal(` anywhere else (`MODAL_ONE_PLACE`).
   11. Turned off: what is public and can be turned off (`disabled`, or an `x_disabled`, followed or not) has a row in
      `turned_off_test.pion`, which holds each to telling nothing, keeping the keys and being read out off
      (`TURNED_OFF_ROW`), or its reason in `TURNED_OFF_NO_ROW`.
@@ -146,22 +149,27 @@ WINDOW_SIZE_WHITELIST = {
 }
 
 # A component's own keys are `View::on_focused_key`, its keys only while the focus is in it; `View::on_key` hears every
-# key of the window: an overlay's Escape, a docked window's, an open action button's and a showing tip's, no other.
+# key of the window: an overlay's Escape and a showing tip's, no other.
 WINDOW_KEY_RE = re.compile(r"\.on_key(?:_first)?\s*\(")
-WINDOW_KEY_WHITELIST = {"base.pion", "dock_window.pion", "fab.pion", "tooltip.pion"}
+WINDOW_KEY_WHITELIST = {"base.pion", "tooltip.pion"}
 
 # A window has one keymap and `View::keymap` replaces the whole of it: it is the app's to say, in no file of ours.
 WINDOW_KEYMAP_RE = re.compile(r"\.keymap\s*\(")
+
+# The bars a system draws for the app are one thing, handed over whole: `SystemChrome` alone knows what the page in front
+# has and what the app draws no more.
+NAV_BAR_RE = re.compile(r"\bhostapi::nav_bar(?:_none|_again)?\s*\(")
+NAV_BAR_ONE_PLACE = {"system_chrome.pion"}
 
 # `motion::moves_for` asks no feel: what makes way for a cause goes through `makes_way_for`, which does.
 WAY_BYPASS_RE = re.compile(r"\bmotion::moves_for\s*(?:\[[^\]]*\])?\s*\(")
 
 # `pointed()` turns true too as a row is scrolled under a pointer that stays still: nothing is chosen by it.
 POINTER_STILL_RE = re.compile(r"\breacts\s*\(\s*fn\s*\(\s*\)\s*\{[^{}]*\bpointed\s*\(\s*\)")
-# What is modal says where the keyboard's focus goes as it opens: `base_overlay_modal` asks for it; one modal on its own
-# says it by `base_overlay_focus`.
+# What is modal is so by `base_overlay_up`, which asks where the keyboard's focus goes as it opens, and by which a
+# `SystemChrome` puts it away: one modal on its own would keep the place gone to from every press.
 MODAL_RE = re.compile(r"\.modal\s*\(")
-MODAL_FOCUS_RE = re.compile(r"\bbase_overlay_focus\s*\(")
+MODAL_ONE_PLACE = frozenset({"base.pion"})
 
 
 def parse_manifest_deps(toml_path):
@@ -361,17 +369,24 @@ def check_test_isolation(root):
 
 def check_window_usage(root):
     """What reads the whole window, its size or its keys, outside the few files that may."""
-    rules = [
-        (WINDOW_SIZE_RE, WINDOW_SIZE_WHITELIST, "OVERLAY_WINDOW_SIZE", "outside WINDOW_SIZE_WHITELIST (use `base_overlay_room` / `base_overlay_size`)"),
-        (WINDOW_KEY_RE, WINDOW_KEY_WHITELIST, "WINDOW_KEY", "outside WINDOW_KEY_WHITELIST: a component's own keys are `on_focused_key`"),
-        (POINTER_STILL_RE, frozenset(), "POINTER_STILL", "runs as the layout moves a thing under a still pointer: what the pointer chooses is `on_pointer_moved`"),
+    # (a page may read its window; what is modal, how it moves and the app's keys are no more its own than a component's)
+    page_rules = [
+        (MODAL_RE, MODAL_ONE_PLACE, "MODAL_ONE_PLACE", "is modal past `base_overlay_up` (`base_overlay_modal`), which says where the focus goes and how it is put away"),
         (WAY_BYPASS_RE, frozenset(), "WAY_BYPASS", "asks no feel: go through `mobile_tokens::makes_way_for`"),
         (WINDOW_KEYMAP_RE, frozenset(), "WINDOW_KEYMAP", "replaces the app's own keys: `on_focused_key`, or an overlay's `on_key_first` on its own node"),
     ]
+    rules = page_rules + [
+        (WINDOW_SIZE_RE, WINDOW_SIZE_WHITELIST, "OVERLAY_WINDOW_SIZE", "outside WINDOW_SIZE_WHITELIST (use `base_overlay_room` / `base_overlay_size`)"),
+        (WINDOW_KEY_RE, WINDOW_KEY_WHITELIST, "WINDOW_KEY", "outside WINDOW_KEY_WHITELIST: a component's own keys are `on_focused_key`"),
+        (POINTER_STILL_RE, frozenset(), "POINTER_STILL", "runs as the layout moves a thing under a still pointer: what the pointer chooses is `on_pointer_moved`"),
+    ]
+    nav_bar = "hands the system the app's bars past `SystemChrome`: say them as its `places` and a page's `NavBar(actions=, back=)`"
     faults = overlay_release_rows(root, "packages/mobile_ui/src")
-    sources = [(rules, s) for s in cl.sources("packages/mobile_ui/src", root=root)]
-    # (a page may read its window; the app's keys are no more its to replace than a component's, and it moves in the feel)
-    sources += [(rules[-2:], s) for s in cl.sources("packages/mobile_pages/src", root=root)]
+    held_ui = rules + [(NAV_BAR_RE, NAV_BAR_ONE_PLACE, "NAV_BAR_ONE_PLACE", nav_bar)]
+    # (`base.pion` is a component's file: a page of that name is let past nothing)
+    held_pages = [(pattern, frozenset(), code, why) for pattern, _, code, why in page_rules] + [(NAV_BAR_RE, frozenset(), "NAV_BAR_ONE_PLACE", nav_bar)]
+    sources = [(held_ui, s) for s in cl.sources("packages/mobile_ui/src", root=root)]
+    sources += [(held_pages, s) for s in cl.sources("packages/mobile_pages/src", root=root)]
     for held, (name, rel, path) in sources:
         with open(path, encoding="utf-8") as f:
             stripped = cl.strip_pion_source(f.read())
@@ -381,10 +396,6 @@ def check_window_usage(root):
             for m in pattern.finditer(stripped):
                 lineno = stripped[: m.start()].count("\n") + 1
                 faults.append(f"[{code}] {rel}:{lineno}: direct `{m.group(0).strip()}` call {why}")
-        modals = list(MODAL_RE.finditer(stripped))
-        if len(modals) > len(MODAL_FOCUS_RE.findall(stripped)):
-            lineno = stripped[: modals[0].start()].count("\n") + 1
-            faults.append(f"[MODAL_FOCUS] {rel}:{lineno}: `.modal(` says nowhere for the focus to go as it opens (use `base_overlay_modal`, or `base_overlay_focus` beside it)")
     return faults
 
 
