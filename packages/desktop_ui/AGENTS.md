@@ -254,6 +254,10 @@ under a regular sheet blurred, no bend, drawn once and at rest after) is a subtr
   to `focus_returns(...).opened_by(...)`; a wrapper that takes no focus is `keeps`, never `anchor`. A menu of any kind is
   a `MenuCard`'s: `Tab` stays in it, ↑ ↓ Home End and a letter go round it, → and ← a submenu. A new overlay goes in the
   table of `overlay_focus_test.pion`.
+- A modal surface is left through its `ModalLife` alone: an answer or the app's `close` leaves it, a person with no answer
+  dismisses it, which `closes` may refuse. A card beside a control that holds what an app puts in it is a `float_card`; a
+  box round a control says so (`float_holds`), so what floats stands at the control, not at the column the box fills; Tab
+  between such a card and its control is `tab_apart`'s.
 - Every overlay is drawn in the one layer `overlay_layer` makes (`base.pion`; a modal one through `dialog_layer`): over
   the window, looking as what opened it looks. `overlay_look` is the one list of what that is; a new `provide_*` that
   says how a subtree looks goes in it and in `overlay_layer_test.pion`, one that says what box a thing is in does not.
