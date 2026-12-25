@@ -502,6 +502,59 @@ def test_raw_measures_and_ladders():
 
 # --- check_arch: glass, motion, curves, presses, hover, optical ------------------------------------------------------
 
+def test_measure_text_width_gate():
+    def arch(files_extra):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            files = base_fixture()
+            files.update(files_extra)
+            write_tree(root, files)
+            return run_arch(root)
+
+    # (1) bare ui::measure_text_width outside allowlist -> RED
+    rc, out = arch(
+        {
+            "packages/desktop_ui/src/m_bad_measure.pion": (
+                "pub fn btn_w(s : String, px : Double, w : Int) -> Double {\n"
+                "  ui::measure_text_width(s, px, weight=w)\n"
+                "}\n"
+            ),
+        }
+    )
+    assert rc == 1 and "[MEASURE_WIDTH_UNWRAPPED]" in out, f"expected MEASURE_WIDTH_UNWRAPPED:\n{out}"
+
+    # (2) ui::measure_text_width inside allowlisted file without style_bits= -> RED
+    rc, out = arch(
+        {
+            "packages/desktop_ui/src/text.pion": (
+                "pub fn words_w(s : String, px : Double, w : Int) -> Double {\n"
+                "  ui::measure_text_width(s, px, weight=w)\n"
+                "}\n"
+            ),
+        }
+    )
+    assert rc == 1 and "[MEASURE_WIDTH_NO_STYLE]" in out, f"expected MEASURE_WIDTH_NO_STYLE:\n{out}"
+
+    # (3) allowlisted files with style_bits=, plus comment/test elsewhere -> GREEN
+    rc, out = arch(
+        {
+            "packages/desktop_ui/src/text.pion": (
+                "pub fn words_w(s : String, px : Double, w : Int, bits : Int, t : Double) -> Double {\n"
+                "  ui::measure_text_width(s, px, weight=w, style_bits=bits, tracking=t)\n"
+                "}\n"
+            ),
+            "packages/desktop_ui/src/a_steady_words.pion": (
+                "pub fn steady_w(s : String, px : Double, w : Int, bits : Int, t : Double) -> Double {\n"
+                "  ui::measure_text_width(s, px, weight=w, style_bits=bits, tracking=t)\n"
+                "}\n"
+            ),
+            "packages/desktop_ui/src/m_comment.pion": "// ui::measure_text_width(s, px)\n",
+            "packages/desktop_ui/src/m_comment_test.pion": 'test "ok" { let _ = ui::measure_text_width("a", 12.0) }\n',
+        }
+    )
+    assert rc == 0, f"expected clean allowlisted calls:\n{out}"
+
+
 def test_glass_gate():
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
@@ -1517,6 +1570,7 @@ def main():
         ("prod/test isolation", test_isolation),
         ("raw colors/radius/spacing/weight/token ladders", test_raw_measures_and_ladders),
         ("glass single-atom gate", test_glass_gate),
+        ("measure_text_width gate", test_measure_text_width_gate),
         ("motion fade gap & curves", test_motion_and_curves),
         ("press, hover click-through & cursor", test_press_hover_cursor),
         ("optical alignment governance", test_optical_governance),

@@ -1196,6 +1196,41 @@ def check_optical_governance(root):
     return faults
 
 
+DESKTOP_MEASURE_WIDTH_ALLOWED = frozenset(
+    {
+        "text.pion",
+        "a_steady_words.pion",
+        "a_code.pion",
+        "a_canvas_words.pion",
+        "a_figure_ink.pion",
+    }
+)
+DESKTOP_MEASURE_WIDTH_RE = re.compile(r"\bmeasure_text_width\s*\(")
+
+
+def check_measure_text_width(root):
+    faults = []
+    for name, rel, path in cl.sources("packages/desktop_ui/src", root=root):
+        if name.endswith("_test.pion"):
+            continue
+        with open(path, encoding="utf-8") as f:
+            stripped = cl.strip_pion_source(f.read())
+        for m in DESKTOP_MEASURE_WIDTH_RE.finditer(stripped):
+            lineno = stripped[: m.start()].count("\n") + 1
+            if name not in DESKTOP_MEASURE_WIDTH_ALLOWED:
+                faults.append(
+                    f"[MEASURE_WIDTH_UNWRAPPED] {rel}:{lineno}: call `words_width` (or an approved measure helper) "
+                    f"instead of `ui::measure_text_width` directly so `style_face` stays aligned"
+                )
+                continue
+            args = _balanced_call(stripped, m.end() - 1)
+            if "style_bits=" not in args:
+                faults.append(
+                    f"[MEASURE_WIDTH_NO_STYLE] {rel}:{lineno}: `ui::measure_text_width` must pass `style_bits=`"
+                )
+    return faults
+
+
 CHECKS = (
     check_package_deps,
     check_foundation_tokens,
@@ -1219,6 +1254,7 @@ CHECKS = (
     check_field_type,
     check_curves_and_presses,
     check_optical_governance,
+    check_measure_text_width,
 )
 
 

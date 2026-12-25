@@ -866,9 +866,48 @@ def check_turned_off(root):
     return faults
 
 
+MEASURE_TEXT_WIDTH_RE = re.compile(r"\bmeasure_text_width\s*\(")
+
+
+def check_measure_text_width(root):
+    faults = []
+    allowed = "text.pion"
+    for name, rel, path in cl.sources("packages/mobile_ui/src", root=root):
+        if name.endswith("_test.pion"):
+            continue
+        with open(path, encoding="utf-8") as f:
+            stripped = cl.strip_pion_source(f.read())
+        hits = list(MEASURE_TEXT_WIDTH_RE.finditer(stripped))
+        if not hits:
+            continue
+        if name != allowed:
+            for m in hits:
+                lineno = stripped[: m.start()].count("\n") + 1
+                faults.append(
+                    f"[MEASURE_WIDTH_UNWRAPPED] {rel}:{lineno}: call `words_width` from `text.pion` "
+                    f"instead of `ui::measure_text_width` directly so `style_face` and `tracking` stay aligned"
+                )
+            continue
+        if len(hits) > 1:
+            for m in hits[1:]:
+                lineno = stripped[: m.start()].count("\n") + 1
+                faults.append(
+                    f"[MEASURE_WIDTH_UNWRAPPED] {rel}:{lineno}: keep a single `ui::measure_text_width` call in `{allowed}`"
+                )
+        for m in hits:
+            args = _balanced_call(stripped, m.end() - 1)
+            lineno = stripped[: m.start()].count("\n") + 1
+            if "style_bits=" not in args or "tracking=" not in args:
+                faults.append(
+                    f"[MEASURE_WIDTH_NO_STYLE] {rel}:{lineno}: `ui::measure_text_width` must pass `style_bits=` and `tracking=`"
+                )
+    return faults
+
+
 def check_arch(root=cl.ROOT):
     faults = []
     faults.extend(check_turned_off(root))
+    faults.extend(check_measure_text_width(root))
     faults.extend(check_package_deps(root))
     faults.extend(check_foundation_tokens(root))
     faults.extend(check_atom_ui_calls(root))

@@ -48,6 +48,8 @@ WORDS_FOLLOW_NOT_WORDS = {
         "Slider.trailing", "TextField.leading", "SelectField.leading",
         # (a place's decimal point: the same in every language)
         "separator", "NumberPad.mark",
+        # (words measured, not shown: how wide they are)
+        "words_width.text",
         # (a person's own words, put into a document or a conversation: theirs from then on)
         "MarkdownEditorHost::new.markdown", "MarkdownEditorHost::new.title", "MarkdownEditorHost::type_in.words",
         "MarkdownEditorHost::pick_person.handle", "OutgoingFlightHost::launch.text", "OptionFormHost::show.text",
