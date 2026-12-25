@@ -13,21 +13,22 @@ how it is seen.
 . packages/playground/pion-env.sh      # the compiler CI builds with, as $PIONC; Linux and macOS
 export PG_SHOTS=/tmp/after             # where the pictures go
 
-# a page at rest; every page of a library; every frame of a press
+# a page at rest; every page of a library (the phone's, `#/components/`); every frame of a press
 PG_AT="#/desktop/question-card" $PIONC run packages/playground_window
-PG_AT="#/components/*?pg=dark" PG_SIZE=390x844 $PIONC run packages/playground_window
+PG_AT="#/components/*?pg=dark,de,1.3" PG_SIZE=390x844 $PIONC run packages/playground_window
 PG_AT="#/desktop/question-card" PG_DO="tap =Both;wait 600" PG_FILM=1 $PIONC run packages/playground_window
 ```
 
-What it takes is in [the Playground's README](../packages/playground/README.md). German is `?pg=de`; letters at 1.3 are two
-presses, `PG_DO="tap Aa;wait 200;tap Aa;wait 600"`; what bears no words is pressed by `tapxy X Y`. What no page comes to is a scene
-in `packages/desktop_shots` or `mobile_shots`: `DESKTOP_SHOTS_ONLY=<suite> $PIONC run packages/desktop_shots` draws one suite of
-its `main.pion` into `shots_out/`.
+What it takes is in [the Playground's README](../packages/playground/README.md). What stands under a stage comes into a
+picture of `PG_SIZE=1280x1700`. The steps of `PG_DO` are those of Invar's `ui::Tester::drive`: `tap`, `tapxy X Y` for what bears
+no words, `type`, `key`, `drag`, `resize W H`, `wait`, and what else that function takes. Invar's sources lie in
+`~/.cache/pion/git/checkouts/<the pin of pion.toml>/`. What no page comes to is a scene in `packages/desktop_shots` or
+`mobile_shots`: `DESKTOP_SHOTS_ONLY=<suite> $PIONC run packages/desktop_shots` draws one suite of its `main.pion` into `shots_out/`.
 
-For before and after, the same commands run in a worktree of `main` (`git worktree add ../before origin/main`; one from before
-`PG_AT` takes this `packages/playground_window/src/main.pion`). Same size, same data, or it is no comparison. A picture is
-named by its address alone, so each tree and each size has a `PG_SHOTS` of its own. On Linux a video comes out as a black field
-and the code on the Colors page as boxes: nothing to compare there.
+Draw the before first, or in a worktree of the commit you start from (`git worktree add ../before HEAD`). Same size, same
+data, or it is no comparison. A picture is named by its address alone, so each tree and each size has a `PG_SHOTS` of its own.
+The same code draws the same file, so `cmp` says what did not change. On Linux a video comes out as a black field and the code
+on the Colors page as boxes: nothing to compare there.
 
 Look at the picture itself, not at the code that should have made it. A film is read frame by frame
 (`ffmpeg -i x.mp4 f%03d.png`), above all the first frame after the press and the last three. A run is held to what a test is:
@@ -54,12 +55,15 @@ On the way:
 2. **See it** first, as a picture or a film. What cannot be seen, nor put into a failing test, is no fault: its line goes.
 3. **Find its root.** Who else has it? What do they share? Is there a way for it already ([below](#one-need-one-way), or in
    AGENTS.md under Code)? The layer it is said in is where it is mended.
-4. **Write the test that is red**, beside the component, in the plainest scene that shows it.
+4. **Write the test that is red**, beside the component, in the plainest scene that shows it. One that held the fault, and
+   passed, is turned in the same commit.
 5. **Mend it there**, and take out what stood in for it elsewhere. If the change adds more ways of doing a thing than it
-   removes, think again.
+   removes, think again. Before what is drawn by hand gives way to the shared one, compare what each follows: its ink, its icon
+   library, its size.
 6. **See it again**: the page itself, then every page of the library where what changed is shared (a minute), in the dark, at
    390 pt, in German, with letters at 1.3.
-7. **Check it** ([below](#check-it)), and have it read by somebody who did not make it.
+7. **Check it** ([below](#check-it)), and have it read by somebody who did not make it. Alone, read it once more from the top
+   yourself, and say that nobody else has.
 8. **Commit it**: one root a commit, its test and its docs with it, the title saying what is so now.
 
 Several at once work each in a clone of their own, on files the others leave alone; what all share (`m_reshape.pion`,
@@ -77,12 +81,14 @@ runs it whole.
 3. **The ground by case.** What draws a surface of its own stands on the quiet grey; what is fills, words or lines, on the
    canvas. One row a component, in `packages/playground/src/stage_ground.pion`, held by its test.
 4. **The root, once.** A fault seen in one component is looked for in what it shares: a token, an atom, the reshape, Invar. Two
-   components mended alike by hand are mended in the wrong place.
+   components of one library mended alike by hand are mended in the wrong place. The two libraries share no code: what both
+   have is mended in both, in one commit, each with its test.
 5. **Every part earns its place.** What no test turns red without is taken out. No new public name where one there will do,
-   no mechanism for one caller, no gate for one case.
+   no mechanism for one caller, no gate for one case. What is said of each component stands in a table by its id, held by a test.
 6. **The edges come with it**, by the shared way and with a test: nothing, one, a thousand; zero, below zero, no number, nine
-   digits; the longest language and the shortest; 320 pt wide; letters at 1.3 and 2; right to left; dark; Reduce Motion; two
-   changes before a frame; a change while its page is put away; the component held smaller than it is laid out.
+   digits; the longest language and the shortest; 320 pt wide; letters at 1.3 and 2; right to left; dark; on glass and on a
+   card in a tone; Reduce Motion; two changes before a frame; a change while its page is put away; the component held smaller than
+   it is laid out.
 7. **New is not better.** Two pictures alike in size and data, unnamed and shuffled, to readers who do not know which is
    which. What the old one wins is taken back or made anew. Agents will do for readers, but they are not people: say which
    they were.
@@ -98,6 +104,7 @@ Much of this comes from the [`stageshow`](https://github.com/benjitaylor/skills)
 | rows come and go | `rows_way_each`, in both | `each` alone (`ModelRouter` still) or with a fade |
 | words turn into others in one place | `words_turn`; Desktop a line by itself `words_turning` | two texts faded over one another |
 | a figure changes | its digits roll: `FigureLabel`, `figure_roll` | words that turn |
+| a size that fits its room, and moves as something is typed | what fits is read live, and only how far it still is from that goes on a way, as in `amount_display.pion` | a way sent to the size itself, which knows of no other room |
 | whether it stood anywhere before the change | `base_stood(v)` | `was_placed()`, which is true of a page put away |
 | what a chart or a figure ends on | the box's own edge: `control_flush` for a control, nothing for a chart | a margin that takes back a component's padding |
 | the chevron of a head that opens in place | Desktop `glyph_ends`; Mobile `accessory_turned` | a `Glyph(turn=)` left in its bare square |
@@ -111,16 +118,20 @@ Much of this comes from the [`stageshow`](https://github.com/benjitaylor/skills)
 | one component | `$PIONC test -p desktop_ui --filter "<words of its tests>"` | seconds |
 | a library | `$PIONC test -p mobile_ui` | 1 min |
 | a page of the site, or what a page shows | `$PIONC test packages/playground --only-pkg --filter audit72` | 1 min |
-| all gates, on Linux | `bash scripts/gates.sh` | 2 min |
+| all gates, on Linux; one side of them alone | `bash scripts/gates.sh`; with `--scope desktop`, `mobile` or `playground` | 2 min |
 | the site's own tests, which the gates run on macOS alone | `$PIONC test packages/playground --only-pkg` | 1½ min |
 | every frame drawn whole | `INVAR_LOOKS_EVERY=1 bash scripts/gates.sh` | 4 min |
 | what a frame costs, in a release build | `DESKTOP_BENCH_OUT=now.json $PIONC run --release packages/desktop_bench` (`MOBILE_BENCH_OUT`, `mobile_bench`), here and in a worktree of `main`; the two side by side: `python3 packages/desktop_bench/report.py now.json --compare before.json` | 2 min each |
 
-Four cores; the first build adds to it. What Pion does not say by itself:
+All of it in the shell that has read `pion-env.sh`. The times are for four cores with nothing else to do: shared with others,
+several times that, and the first build adds to it. What Pion does not say by itself:
 
+- `pionc test` says nothing till it has ended: `--events <file>` tells as it goes. `--filter` is taken many times.
 - `$PIONC fmt --check` ends well on a file that does not parse (`is`, a word of the language, for an argument's name). Compile too.
 - `View::padding` is left, top, right, bottom; `padding_logical` is top, end, bottom, start.
 - A test says what it saw with `abort(...)`; what it prints is not shown.
+- A test of a component's page looks on its stage, `within=t.get(view::Role::Group, label="Stage")`: a card under it may say the
+  same words.
 - What the Tester refuses is most often a true fault: words over words, sizes or gaps that go back, a page laid out over and
   over in one moment. What it can be told to let by is for a scene, never for a component.
 
@@ -171,6 +182,12 @@ Each was seen; none is only suspected. The first list is worth the most: one men
   frame, behind a card still on its way: its `CardMorph` moves the card alone.
 - Letters at 1.6 and 2: the seven figures in the middle of a `ShareChart` are cut, and at 320 pt its names have no room. At
   320 pt the hex figure of a `ColorPicker` runs out of its field.
+- Two lists in one card, both still on their way from a change, and one of them now put in another order: the card's foot is at
+  its end in one frame, and what the other list moves goes on up to 45 pt outside it. `m_reshape_ends` ends the whole way of
+  each it sent, the other list's part with it. What is to go is what the first list itself still had to grow, as far as each
+  took part in that. The same root shows where a page is put away and brought back before a frame is drawn, two lists changed.
+- Words changed again within 300 ms, with those just told already seen, are there at once, however long (`m_words_turn.pion`). The
+  Desktop's turn again unless they take the room of those coming.
 - An `AmountPair` whose figure stands on two lines moves 10 pt in one frame as the two trade; an open menu of units fades where
   it stood.
 - In a code block in the dark key words read `Lc` 57.9 and numbers 59.5, under the 60 of words (`md_editor.pion`).
@@ -207,6 +224,9 @@ Each was seen; none is only suspected. The first list is worth the most: one men
 
 ### Not looked at yet
 
+- What no test holds. Taken out one at a time, some forty single guards of the Desktop's (`m_reshape.pion`, `m_rows_way.pion`,
+  `a_card_morph.pion`, `chart.pion`, the selection) and five of the phone's (`list_reorder.pion`, `branch_list.pion`) turned no
+  near test red. Each goes, or gets the case that wants it; the whole suite is asked first.
 - Any real device. All of it was drawn by the offscreen renderer on Linux: no macOS, iOS, Android or browser, no hand on a
   glass, no eye on a 120 Hz screen.
 - People. Every blind reading so far was by agents.
@@ -257,8 +277,8 @@ stand 1.5 pt under the middle.
   (`skills/`, the presets, a page of settings) and touches some of the same files: whoever lands second settles that.
   This paragraph goes with the merge.
 - **A commit has a person as its author and no trailer**: `python3 scripts/check_hygiene.py --commits origin/main` refuses the
-  rest. An agent's own commits on a branch are written again before a pull request: on a new branch from `main`,
-  `git merge --squash`, then `git commit --author` with the name and the `users.noreply.github.com` address of the person who
-  asked for it. `main` takes a pull request as one commit in any case.
+  rest, and `gates.sh --commits` with it. An agent's own commits on a branch are written again before a pull request: on a new
+  branch from `main`, `git merge --squash`, then `git commit --author` with the name and the `users.noreply.github.com`
+  address of the person who asked for it. `main` takes a pull request as one commit in any case.
 - **Pictures** of what changed to the eye, before and after, go into the pull request, never into the repository.
 - **macOS.** The gates there run the Playground's tests natively. From Linux say that it has not been done.
