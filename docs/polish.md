@@ -252,7 +252,7 @@ Each was seen; none is only suspected. The first list is worth the most: one men
 
 ## In Invar itself
 
-A fault whose root is in Invar is mended there, never worked round here twice. Eight are mended on the branch
+A fault whose root is in Invar is mended there, never worked round here twice. Seven are mended on the branch
 `claude/charming-mendel-4uw764` of [AFK-surf/invar](https://github.com/AFK-surf/invar), each with its test, not merged yet.
 Once a pin here holds them, this goes in the same commit:
 
@@ -273,13 +273,14 @@ stand 1.5 pt under the middle.
 ## Landing it
 
 - **Open a pull request only when you are asked to.** The work so far lies on the branch `claude/charming-mendel-4uw764` of this
-  repository, with `main` merged into it; go on there until it is merged, and take `main` in often, a conflict settled by
-  hand and the whole suite after it. A second branch, `claude/kind-thompson-ypns14`, is on how agents are taught the library
-  (`skills/`, the presets, a page of settings) and touches some of the same files: whoever lands second settles that.
-  This paragraph goes with the merge.
+  repository, with `main` merged into it, and has its pull request; go on there until it is merged, and take `main` in often, a
+  conflict settled by hand and the whole suite after it. A second branch, `claude/kind-thompson-ypns14`, is on how agents are
+  taught the library (`skills/`, the presets, a page of settings) and touches some of the same files: whoever lands second
+  settles that. This paragraph goes with the merge.
 - **A commit has a person as its author and no trailer**: `python3 scripts/check_hygiene.py --commits origin/main` refuses the
-  rest, and `gates.sh --commits` with it. An agent's own commits on a branch are written again before a pull request: on a new
-  branch from `main`, `git merge --squash`, then `git commit --author` with the name and the `users.noreply.github.com`
-  address of the person who asked for it. `main` takes a pull request as one commit in any case.
+  rest, and `gates.sh --commits` with it, so the Linux check of a pull request runs no test while an agent's commits are in it.
+  They are written again before it lands: on a new branch from `main`, `git merge --squash`, then `git commit --author` with
+  the name and the `users.noreply.github.com` address of the person who asked for it. `main` takes a pull request as one commit
+  in any case.
 - **Pictures** of what changed to the eye, before and after, go into the pull request, never into the repository.
 - **macOS.** The gates there run the Playground's tests natively. From Linux say that it has not been done.
