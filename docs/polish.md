@@ -263,7 +263,7 @@ Once a pin here holds them, this goes in the same commit:
 | `asked` and `lays_anew` in `packages/desktop_ui/src/review_center.pion` | a list in a scrolling page as tall as it was counted |
 | `base_stood` in both libraries | `was_placed()` true of what is laid out nowhere |
 
-Then centred words of two lines can be evened (`balance`), in `Label`, in `Tooltip` and in the home page's lead.
+The home page's lead can be evened (`balance`): this pin evens words in pieces, and cuts no word for it.
 
 Not mended yet, there: a finger told in the window's points (above); `Scroll::spring_to` to an end that still grows; a list whose
 rows are taken away while its page is put away stays too tall (a `CommentsPanel` given other threads there);
