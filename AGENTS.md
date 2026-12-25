@@ -49,8 +49,8 @@ purpose: [`docs/polish.md`](docs/polish.md).
   public name and argument the docs say, or a library or an audit tells whoever uses it, held to the declarations
   (`scripts/check_doc_names.py`; after a signature or an enum changes, `--write` puts it right in the catalogs, and a new
   component takes its row there; a public name gone or turned takes its row at the end of
-  [`docs/upgrade.md`](docs/upgrade.md)), the guide for those who write apps (`scripts/check_guide.py`), no control drawn by
-  hand in the playground (`scripts/check_real_components.py`, whose list `scripts/playground_hand_drawn.txt` only shrinks),
+  [`docs/upgrade.md`](docs/upgrade.md)), the guide for those who write apps (`scripts/check_guide.py`), an app
+  that holds the icons it calls and no others (`scripts/check_icon_treeshake.py`), no control drawn by hand in the playground (`scripts/check_real_components.py`, whose list `scripts/playground_hand_drawn.txt` only shrinks),
   no playground test that waits by drawing every frame (`scripts/check_playground_waits.py`),
   showcase reach (`scripts/check_showcase.py`), hygiene (`scripts/check_hygiene.py`),
   red/green gate selftests (`scripts/selftest_gates.py`), every workspace test, Playground checks/snippets and,
