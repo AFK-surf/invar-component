@@ -12,12 +12,10 @@ const ink = (see, name) => {
   return `<g stroke-width="${drawn.strokeWidth.toFixed(2)}">${see.inked(drawn)}</g>`;
 };
 
-const n = (v) => v.toLocaleString("en-US");
-
-export const html = (see, facts) => `
-  ${said(["One set, 144 looks", "一套图标，144 种样式"], "h1")}
-  ${said([`${n(facts.total)} icons, ${n(facts.moves)} of them animated. Free, under the MIT licence.`, `${n(facts.total)} 个图标，其中 ${n(facts.moves)} 个会动。MIT 许可，免费使用。`], "p", ' class="lead"')}
-  <p class="go"><a class="ui-btn ink large" href="#sheet">${said(["Browse the icons", "浏览图标"])}</a><a class="ui-btn large" href="#use">${said(["Get the package", "获取图标包"])}</a></p>
+export const html = (see) => `
+  ${said("One set, 144 looks", "h1")}
+  ${said("{total} icons, {moves} of them animated. Free, under the MIT licence.", "p", ' class="lead"')}
+  <p class="go"><a class="ui-btn ink large" href="#sheet">${said("Browse the icons")}</a><a class="ui-btn large" href="#use">${said("Get the package")}</a></p>
   <div class="stage">
     <svg id="pen" class="new" viewBox="-20 -20 520 520" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="${first}"><g>${ink(see, first)}</g><path class="line" pathLength="1" d="${see.line(first, SIZE)}"/></svg>
   </div>`;

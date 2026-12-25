@@ -5,7 +5,7 @@ import { opens, plain } from "../views.js";
 const spread = (names, n = 260) => Array.from({ length: n }, (_, i) => names[Math.floor(((i * 0.61803398875) % 1) * names.length)]);
 
 export const html = (see, facts) => `
-  ${opens([`${facts.moves.toLocaleString("en-US")} animated icons`, `${facts.moves.toLocaleString("en-US")} 个动态图标`], ["The motion follows what the icon shows: a bell swings, a teapot pours.", "动作取自图标的含义：铃会摆，壶会倒。"])}
+  ${opens("{moves} animated icons", "The motion follows what the icon shows: a bell swings, a teapot pours.")}
   <div class="hold"><div class="field" data-names="${spread(facts.moving).join(" ")}" aria-hidden="true"></div></div>`;
 
 export function start(page, el) {

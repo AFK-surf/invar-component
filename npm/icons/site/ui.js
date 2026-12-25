@@ -1,13 +1,12 @@
 // Invar UI's desktop controls on the web: their words as HTML (in node or a browser), and what they do. Their look is ui.css.
-import { radios, said } from "./views.js";
+import { said } from "./views.js";
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(v, hi));
-const named = (both) => ` aria-label="${both[0]}"${both[0] === both[1] ? "" : ` data-zh-label="${both[1]}"`}`;
 
-/** A select called `label` of `[value, [en, zh], icon?]`; the option of value "" is shown when it is the one, and never listed.
+/** A select called `label` of `[value, words, icon?, language?]`; the option of value "" is shown when it is the one, and never listed.
  * `size` "small" is 28 tall, not 32; `shown` puts the label over it. */
 export function selectHtml({ id, label, options, value, size = "", shown = false }) {
-  const inner = ([, both, icon]) => (icon ? `<b>${icon}</b>` : "") + said(both);
+  const inner = ([, words, icon, lang]) => (icon ? `<b>${icon}</b>` : "") + (lang ? `<span lang="${lang}">${words}</span>` : said(words));
   const at = options.find(([v]) => v === value) ?? options[0];
   return `<div class="ui-select ${size}" id="${id}" data-v="${at[0]}">${said(label, "em", ` class="ui-label" id="${id}-l"${shown ? "" : " hidden"}`)}<button type="button" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="${id}-l ${id}-v"><span id="${id}-v">${inner(at)}</span><b data-i="chevron-down" data-s="12"></b></button><div class="ui-menu" role="listbox" popover="manual" tabindex="-1" aria-labelledby="${id}-l"><div role="none">${options
     .map((o, i) => `<div role="option" id="${id}-${i}" data-v="${o[0]}" aria-selected="${o === at}"${o[0] === "" ? " hidden" : ""}><i></i>${inner(o)}</div>`)
@@ -33,7 +32,7 @@ export function select(el, { onChange = () => {}, draw }) {
     for (const row of all) row.setAttribute("aria-selected", row.dataset.v === v);
     const row = all.find((row) => row.dataset.v === v);
     // (with what lang.js keeps on an element, so that the copy too can change its language)
-    if (row) button.firstElementChild.replaceChildren(...[...row.children].slice(1).map((part) => Object.assign(part.cloneNode(true), part.invarEn && { invarEn: { ...part.invarEn } })));
+    if (row) button.firstElementChild.replaceChildren(...[...row.children].slice(1).map((part) => Object.assign(part.cloneNode(true), part.en && { en: { ...part.en } })));
   };
   const light = (i) => {
     rows[at]?.classList.remove("lit");
@@ -140,7 +139,7 @@ export function select(el, { onChange = () => {}, draw }) {
     for (let n = 0; n < rows.length; n++) {
       const i = (start + n) % rows.length;
       const span = words(rows[i]);
-      if ([span.textContent, span.invarEn?.["data-zh"]].some((s) => s?.toLowerCase().startsWith(same ? typed[0] : typed))) return i;
+      if ([span.textContent, span.en?.textContent].some((s) => s?.toLowerCase().startsWith(same ? typed[0] : typed))) return i;
     }
     return -1;
   };
@@ -197,102 +196,6 @@ export function select(el, { onChange = () => {}, draw }) {
     },
     set value(v) {
       put(String(v));
-    },
-  };
-}
-
-/** A segmented control of `[value, [en, zh], icon?]`, `at` the one chosen; `size` "small" is 28 tall, not 32. */
-export const segmentedHtml = (items, at, { label, id, size = "" } = {}) => `<div class="ui-seg ${size}" role="radiogroup"${id ? ` id="${id}"` : ""}${label ? named(label) : ""}>${radios(items, at)}</div>`;
-
-/** `el`, a segmented control's HTML, at work. Its knob goes where `aria-checked` says, whoever says it. */
-export function segmented(el, onChange = () => {}) {
-  const all = [...el.querySelectorAll("button")];
-  const on = () => Math.max(0, all.findIndex((b) => b.getAttribute("aria-checked") === "true"));
-  const knob = document.createElement("i");
-  const stand = (x, w) => {
-    knob.style.translate = `${x}px`;
-    knob.style.width = `${w}px`;
-  };
-  const move = (go) => {
-    knob.classList.toggle("go", go);
-    stand(all[on()].offsetLeft, all[on()].offsetWidth);
-  };
-  el.prepend(knob);
-  move(false);
-  new MutationObserver(() => move(true)).observe(el, { subtree: true, attributeFilter: ["aria-checked"] });
-  let sizes = "";
-  const watch = new ResizeObserver(() => {
-    const now = all.map((b) => b.offsetWidth).join();
-    if (now !== sizes) move(false);
-    sizes = now;
-  });
-  for (const b of all) watch.observe(b);
-
-  const put = (v) => {
-    for (const b of all) {
-      b.setAttribute("aria-checked", b.dataset.v === v);
-      b.tabIndex = b.dataset.v === v ? 0 : -1;
-    }
-  };
-  const pick = (i) => {
-    if (all[i].getAttribute("aria-checked") === "true") return;
-    put(all[i].dataset.v);
-    onChange(all[i].dataset.v);
-  };
-  el.addEventListener("keydown", (e) => {
-    const n = all.length;
-    const none = !el.querySelector("[aria-checked=true]");
-    const i = none && /^Arrow(Right|Down)$/.test(e.key) ? 0 : { ArrowRight: on() + 1, ArrowDown: on() + 1, ArrowLeft: on() - 1 + n, ArrowUp: on() - 1 + n, Home: 0, End: n - 1 }[e.key];
-    if (i === undefined || e.ctrlKey || e.metaKey || e.altKey) return;
-    e.preventDefault();
-    pick(i % n);
-    all[i % n].focus();
-  });
-
-  // The knob taken by the pointer goes with it, and let go lands on the segment its speed would carry it to.
-  let held = null;
-  el.addEventListener("pointerdown", (e) => {
-    held = e.button === 0 && all[on()].contains(e.target) ? { id: e.pointerId, from: e.clientX, x: 0, at: e.clientX, when: e.timeStamp, speed: 0, moved: false } : null;
-  });
-  el.addEventListener("pointermove", (e) => {
-    if (held?.id !== e.pointerId) return;
-    if (!held.moved) {
-      if (Math.abs(e.clientX - held.from) < 4) return;
-      held.moved = true;
-      el.setPointerCapture(e.pointerId);
-      knob.classList.remove("go");
-    }
-    held.speed = (e.clientX - held.at) / Math.max(1, e.timeStamp - held.when);
-    [held.at, held.when] = [e.clientX, e.timeStamp];
-    const x = clamp(all[on()].offsetLeft + e.clientX - held.from, all[0].offsetLeft, all.at(-1).offsetLeft);
-    const i = Math.max(0, all.findLastIndex((b) => b.offsetLeft <= x));
-    const [a, b] = [all[i], all[i + 1] ?? all[i]];
-    stand(x, a.offsetWidth + ((b.offsetWidth - a.offsetWidth) * (x - a.offsetLeft)) / (b.offsetLeft - a.offsetLeft || 1));
-    held.x = x;
-  });
-  const drop = (e) => {
-    if (!held?.moved || held.id !== e.pointerId) return;
-    const x = held.x + (e.type === "pointerup" && e.timeStamp - held.when < 60 ? held.speed * 99 : 0);
-    const far = (b) => Math.abs(b.offsetLeft - x);
-    const to = e.type === "pointerup" ? all.reduce((best, b, i) => (far(b) < far(all[best]) ? i : best), 0) : on();
-    move(true);
-    pick(to);
-    setTimeout(() => (held = null)); // (after the click that ends it)
-  };
-  el.addEventListener("pointerup", drop);
-  el.addEventListener("pointercancel", drop);
-  el.addEventListener("click", (e) => {
-    const i = all.findIndex((b) => b.contains(e.target));
-    if (i >= 0 && !held?.moved) pick(i);
-    held = null;
-  });
-
-  return {
-    get value() {
-      return all[on()].dataset.v;
-    },
-    set value(v) {
-      put(v);
     },
   };
 }
