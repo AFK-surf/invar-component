@@ -115,7 +115,9 @@ def package(folder, name, code, deps, dmath):
 
 
 def main():
-    invar = Path(os.environ.get('INVAR_ROOT', Path.home() / f'.cache/pion/git/checkouts/{REV}')) / 'packages'
+    # (Pion keeps the packages it was asked for, or, before that, the whole of it)
+    kept = [Path.home() / f'.cache/pion/git/{way}/{REV}' for way in ('sparse', 'checkouts')]
+    invar = Path(os.environ.get('INVAR_ROOT') or next((p for p in kept if p.is_dir()), kept[0])) / 'packages'
     sources = {n: ROOT / f'packages/{n}/src' for n in OURS} | {n: invar / n / 'src' for n in INVARS}
     dmath = re.search(r'^dmath = (.*)$', (invar / 'paint/pion.toml').read_text(), re.M)[1]
     taken = closure(*read(sources))

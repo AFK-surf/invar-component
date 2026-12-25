@@ -2,10 +2,12 @@
 import { plain, said } from "../views.js";
 
 const SIZE = 480;
-/** What is shown, one after another: all of them move, and fill their place. */
-const turns = ["camera", "bell", "teapot", "rocket", "umbrella"];
+/** What is shown, one after another: all of them move, so far that it is seen, and fill their place. */
+export const turns = ["camera", "bell", "teapot", "scissors", "megaphone", "box-open"];
 const first = turns[0];
-const REST = 1600; // before an act, and after it
+const BEFORE = 500; // an act, once the icon is there
+const AGAIN = 260; // between its two acts
+const AFTER = 900; // the last
 
 const ink = (see, name) => {
   const drawn = see.data(name, SIZE);
@@ -32,14 +34,15 @@ export function start(page, el) {
     body.innerHTML = ink(see, shown);
   };
 
-  /** Its own motion, at this size: the ink moves by the engine, and the line is back when it rests. */
-  async function act() {
+  /** Its own motion, at this size: the ink moves as the engine has it (worked out at build, `page.ready`), and the line with it. */
+  function act() {
     if (pen.until > performance.now()) return pen.until - performance.now();
     const mine = ++run;
-    const svg = (await page.motion())(shown, 48, plain);
+    const svg = page.ready[shown];
     if (!svg || mine !== run) return 0;
     const ms = parseFloat(svg.match(/dur="([\d.]+)ms"/)?.[1]) || 800;
-    body.innerHTML = `<g transform="scale(${SIZE / 48})" stroke-width="${svg.match(/stroke-width="([^"]+)"/)[1]}">${svg.replace(/^<svg[^>]*>|<\/svg>$/g, "")}</g>`;
+    const moves = svg.replace(/^<svg[^>]*>|<\/svg>$/g, "");
+    body.innerHTML = `<g transform="scale(${SIZE / 48})"><g stroke-width="${svg.match(/stroke-width="([^"]+)"/)[1]}">${moves}</g><g class="within">${moves}</g></g>`;
     pen.classList.remove("new");
     pen.setCurrentTime(0);
     pen.classList.add("acting");
@@ -54,35 +57,32 @@ export function start(page, el) {
   pen.addEventListener("pointerenter", (e) => e.pointerType !== "touch" && !calm.matches && act());
   pen.addEventListener("click", act);
 
-  /* By itself: an act, a rest, the next icon, while it is in sight. */
+  /* By itself, while it is in sight: an icon acts twice, and the next one is there at once. */
   let clock;
   let seen = false;
-  let motion = false;
+  let acts = 0;
   const after = (ms, f) => (clearTimeout(clock), (clock = setTimeout(f, ms)));
-  const awake = () => seen && motion && !calm.matches && !document.hidden;
-  const play = async () => after((await act()) + REST, next);
-  async function next() {
-    if (!awake()) return;
+  function play() {
     // (one played by hand meanwhile is seen to its end)
-    if (pen.until > performance.now()) return after(pen.until - performance.now() + REST, next);
-    await pen.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: "ease-in", fill: "forwards" }).finished;
+    const ms = act();
+    after(ms + (++acts < 2 ? AGAIN : AFTER), acts < 2 ? play : next);
+  }
+  function next() {
     run++;
-    pen.until = 0;
+    acts = pen.until = 0;
     pen.classList.remove("acting");
     shown = turns[(turns.indexOf(shown) + 1) % turns.length];
     pen.ariaLabel = shown;
     put();
     line.setAttribute("d", see.line(shown, SIZE));
-    for (const one of pen.getAnimations()) one.cancel();
-    pen.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 240, easing: "ease-out" });
     go();
   }
-  function go(rest = REST) {
+  function go(rest = BEFORE) {
     clearTimeout(clock);
-    if (awake()) after(rest, play);
+    if (seen && !calm.matches && !document.hidden) after(rest, play);
   }
-  new IntersectionObserver(([e]) => ((seen = e.isIntersecting), go()), { threshold: 0.5 }).observe(pen);
+  // (the drawing of the first one is seen to its end)
+  Promise.allSettled(pen.getAnimations({ subtree: true }).map((one) => one.finished)).then(() => new IntersectionObserver(([e]) => ((seen = e.isIntersecting), go()), { threshold: 0.5 }).observe(pen));
   document.addEventListener("visibilitychange", () => go());
   calm.addEventListener("change", () => go());
-  page.woken.then(page.motion).then(() => ((motion = true), go(0)));
 }
