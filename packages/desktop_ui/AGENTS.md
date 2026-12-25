@@ -255,7 +255,8 @@ under a regular sheet blurred, no bend, drawn once and at rest after) is a subtr
   a `MenuCard`'s: `Tab` stays in it, ↑ ↓ Home End and a letter go round it, → and ← a submenu. A new overlay goes in the
   table of `overlay_focus_test.pion`.
 - Every overlay is drawn in the one layer `overlay_layer` makes (`base.pion`; a modal one through `dialog_layer`): over
-  the window, looking as what opened it looks. `overlay_look` is the one list of what that is; a new `provide_*` that
+  the window, looking as what opened it looks, over every layer made before it. The toasts alone are over all of them
+  (`View::over_all`, in `Sonner`), and with them the tip of a control in one. `overlay_look` is the one list of what that is; a new `provide_*` that
   says how a subtree looks goes in it and in `overlay_layer_test.pion`, one that says what box a thing is in does not.
 - An open overlay never goes past its window, however that is made smaller while it is open: its sizes follow
   `base_overlay_size(layer)`, never read once; a card its caller places says how it is placed again (`realign`); more
