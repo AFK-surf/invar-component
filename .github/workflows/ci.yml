@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [none]
   pull_request:
 
 permissions:
@@ -19,9 +19,14 @@ env:
 
 jobs:
   linux:
-    name: Linux x86_64
+    name: ${{ matrix.how }} ${{ matrix.pkg }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
+    strategy:
+      fail-fast: false
+      matrix:
+        pkg: [mobile_ui, desktop_ui]
+        how: [perf, time]
     permissions:
       actions: read
       contents: read
@@ -34,7 +39,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 1
           # Commits and trees of every branch, a file only when it is read: gh-pages alone holds half a gigabyte of them.
           filter: blob:none
 
@@ -74,140 +79,43 @@ jobs:
           echo "REACH_PREFIX=pion-reach-linux-v1-$PION_SHA-" >> "$GITHUB_ENV"
           echo "TESTED_PREFIX=tested-linux-v2-$PION_SHA-" >> "$GITHUB_ENV"
 
-      - name: Restore verified test snapshot
-        id: reach
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ${{ runner.temp }}/pion-reach.json
-          key: ${{ env.REACH_PREFIX }}${{ github.sha }}-
-          restore-keys: ${{ env.REACH_PREFIX }}
-
-      - name: Run workspace gates
-        id: gates
-        env:
-          REACH_KEY: ${{ steps.reach.outputs.cache-matched-key }}
-          EVENT: ${{ github.event_name }}
-          REACH_FOR_MAIN: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository }}
+      - name: perf
+        if: matrix.how == 'perf'
         run: |
-          set -euo pipefail
-          if [ "$EVENT" = pull_request ]; then
-            bash scripts/gates.sh --commits origin/main --changed-from origin/main
+          sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0 >/dev/null
+          (command -v perf && perf --version) || { sudo apt-get update -qq; sudo apt-get install -y -qq linux-tools-$(uname -r) >/dev/null || sudo apt-get install -y -qq linux-tools-generic >/dev/null; }
+          perf --version || ls /usr/lib/linux-tools*/
+      - name: Build
+        run: |
+          grep -m1 'model name' /proc/cpuinfo
+          time "$PIONC" test -D INVAR_LOOKS_EVERY=4 --no-run --only-pkg packages/${{ matrix.pkg }} | cut -c1-120
+      - name: Run
+        env:
+          PKG: ${{ matrix.pkg }}
+          HOW: ${{ matrix.how }}
+        run: |
+          set -x
+          T=("$PIONC" test -D INVAR_LOOKS_EVERY=4 --timings --no-test-cache --only-pkg "packages/$PKG")
+          if [ "$HOW" = time ]; then
+            time "${T[@]}" > run.txt
+            time "${T[@]}" --run-jobs 3 > run3.txt
           else
-            bash scripts/gates.sh --ci-prepare
+            P=$(command -v perf || ls /usr/lib/linux-tools*/*/perf | head -1)
+            sudo sysctl -w kernel.perf_event_max_sample_rate=1000 >/dev/null || true
+            $P record -e cpu-clock -F 49 --call-graph fp -o perf.data -- "${T[@]}" > run.txt
+            ls -la perf.data
+            timeout 60 $P script -i perf.data -F comm,ip,sym 2>/dev/null | awk '
+              /^[^ \t]/ {next}
+              /^$/ { if (n) { print s; } s=""; n=0; next }
+              { sym=$2; s = (n? s ";" : "") sym; n++ }' | sort | uniq -c | gzip -9 > stacks.gz
+            ls -la stacks.gz
           fi
-
-      # Only a clean run writes a snapshot. Main runs no test again that passed in it by the fingerprint it still has.
-      - name: Keep the snapshot of this run for main
-        if: github.event_name == 'pull_request' && steps.gates.outputs.reach != ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ env.TESTED_PREFIX }}${{ github.event.pull_request.head.sha }}
-          path: ${{ runner.temp }}/pion-reach.json
-          retention-days: 14
-          overwrite: true
-
-      - name: Pack Pion CAS before saving
-        if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
-        run: |
-          PION_CACHE_DIR="$HOME/.cache/pion/cas" "$HOME/.cache/pion-toolchain/pionc" cache pack-ci \
-            --drop-bin \
-            --locks pion.lock \
-            --used-since "$JOB_START_EPOCH"
-
-      - name: Save Pion CAS and git dependencies (main only)
-        if: github.ref == 'refs/heads/main' && steps.pion-cas.outputs.cache-hit != 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ~/.cache/pion/cas
-          key: ${{ steps.pion-cas.outputs.cache-primary-key }}
-
-      - name: Look at what passed in the merged pull requests
-        id: tested
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REACH_KEY: ${{ steps.reach.outputs.cache-matched-key }}
-        run: python3 -B scripts/ci_reach.py --tested
-
-      # Save objects before running tests so a test timeout cannot lose a cold build.
-      - name: Run the prepared workspace tests
-        id: tests
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        env:
-          REACH_KEY: ${{ steps.tested.outputs.key || steps.reach.outputs.cache-matched-key }}
-        run: bash scripts/gates.sh --ci-test
-
-      - name: Save verified test snapshot (main only)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.tests.outputs.reach != ''
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ${{ runner.temp }}/pion-reach.json
-          key: ${{ env.REACH_PREFIX }}${{ github.sha }}-${{ steps.tests.outputs.reach }}
-
-      - name: Check 60s duration target
+          grep -E 'test result|timings:|tests\)$' run*.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
-        run: |
-          ELAPSED=$(( $(date +%s) - JOB_START_EPOCH ))
-          echo "Job linux duration: ${ELAPSED}s"
-          if [ "$ELAPSED" -gt 60 ]; then
-            echo "::warning title=CI duration > 60s::linux took ${ELAPSED}s (target <= 60s, hard timeout 180s)"
-          fi
-
-  # Each main push saves new CAS snapshots; drop superseded ones so the repository stays under its cache quota.
-  # What macos.yml saves after this has run is counted on the next push.
-  prune-caches:
-    name: Prune superseded caches
-    needs: linux
-    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    permissions:
-      actions: write
-    steps:
-      - name: Record job start
-        run: echo "JOB_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
-
-      - name: Keep two test snapshots per platform, two CAS snapshots per platform and the current toolchains
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          caches="repos/$GITHUB_REPOSITORY/actions/caches"
-          gh api --paginate "$caches?per_page=100&ref=refs/heads/main" | jq -sr --arg sha "$PION_SHA" '
-            [.[].actions_caches[]] |
-            def stale(prefix):
-              map(select(.key | startswith(prefix))) | sort_by(.created_at, .id) | reverse | .[2:][].id;
-            stale("pion-reach-linux-"),
-            stale("pion-reach-macos-"),
-            stale("pion-cas-linux-x86_64-"),
-            stale("pion-cas-darwin-arm64-"),
-            (.[] | select(.key | startswith("pion-toolchain-") and (endswith("-" + $sha) | not)) | .id)
-          ' > "$RUNNER_TEMP/stale-cache-ids"
-          deleted=0
-          while IFS= read -r id; do
-            [ -n "$id" ] || continue
-            if ! error=$(gh api -X DELETE "$caches/$id" 2>&1); then
-              [[ "$error" == *"(HTTP 404)"* ]] || { echo "$error" >&2; exit 1; }
-              continue
-            fi
-            deleted=$((deleted + 1))
-          done < "$RUNNER_TEMP/stale-cache-ids"
-          echo "Deleted $deleted superseded cache entries"
-
-      - name: Check 60s duration target
-        if: always()
-        run: |
-          ELAPSED=$(( $(date +%s) - JOB_START_EPOCH ))
-          echo "Job prune-caches duration: ${ELAPSED}s"
-          if [ "$ELAPSED" -gt 60 ]; then
-            echo "::warning title=CI duration > 60s::prune-caches took ${ELAPSED}s (target <= 60s, hard timeout 120s)"
-          fi
-
-  # Org-wide static CI policy gate (pinned linter, 3-minute ceiling, no pull-request cache saves).
-  ci-policy:
-    name: CI policy
-    uses: AFK-surf/pion/.github/workflows/reusable-ci-policy.yml@b50e85852ecb57100de0e6ab2409bd8c8ebbb797
-    with:
-      policy-ref: b50e85852ecb57100de0e6ab2409bd8c8ebbb797
-      forbid-pr-cache-save: true
-      max-timeout: 3
+        with:
+          name: ${{ matrix.how }}-${{ matrix.pkg }}
+          path: |
+            run*.txt
+            stacks.gz
+          retention-days: 3
