@@ -6,7 +6,7 @@
 ///| press anywhere, `Escape`, its control disabled or let go: it closes at once.
 ///|
 ///| It stands `tooltip_gap` off its control on `side` (above by default), on its middle, kept `tooltip_edge` inside
-///| the window and clear of the status bar and the home indicator: where that side has not the room (a top bar's
+///| the visible part of its container and clear of the status bar and home indicator. Where that side has no room (a top bar's
 ///| button under the status bar) it stands on the other. A compact card on the floating surface (`tooltip_r`), a line
 ///| of words as tall as the compact capsule, `tooltip_max_w` wide at most (longer words wrap); of glass where its
 ///| subtree is drawn of liquid glass, a menu's veil under its words. It takes no press and no pointer: whatever is
@@ -40,17 +40,67 @@ fn tooltip_root(v : view::View) -> view::View {
   }
 }
 
-///| The side a tip of `trigger` goes, said `side`: there where it has the room for a line of words between the control
-///| and the status bar (above) or the home indicator (below), else the other where it has more.
-fn tooltip_side_for(trigger : view::View, side : TooltipSide) -> TooltipSide {
-  let (_, y, _, h) = signals::untracked(fn() { trigger.placed_window_now() })
-  let (_, ry, _, rh) = base_overlay_room(tooltip_root(trigger))
-  let top = signals::untracked(fn() { mobile_tokens::safe_top(trigger) })
-  let foot = signals::untracked(fn() { mobile_tokens::safe_bottom(trigger) })
-  let line = mobile_tokens::tooltip_style.line() * signals::untracked(mobile_tokens::type_scale)
-  let need = line + 2.0 * mobile_tokens::tooltip_pad_y + mobile_tokens::tooltip_gap + mobile_tokens::tooltip_edge
-  let above = y - (ry + top)
-  let below = ry + rh - foot - (y + h)
+///| The control and the room around it in window coordinates. Only the card's local measures
+///| and the correction passed to beside need converting by scale.
+#derive(Eq)
+struct TooltipRoom {
+  anchor : (Double, Double, Double, Double)
+  scale : Double
+  left : Double
+  top : Double
+  right : Double
+  foot : Double
+}
+
+fn tooltip_anchor(v : view::View) -> (Double, Double, Double, Double) {
+  match v.tree.drawn_bounds(v.id(), drawn=true) {
+    Some(rect) => rect
+    None => v.placed_window_now()
+  }
+}
+
+fn tooltip_room(trigger : view::View) -> TooltipRoom {
+  let tree = trigger.tree
+  let (rx, ry, rw, rh) = base_overlay_room(tooltip_root(trigger))
+  let (cx0, cy0, cx1, cy1) = tree.draw_clip_bounds(trigger.id())
+  let top = mobile_tokens::safe_top(trigger)
+  let foot = mobile_tokens::safe_bottom(trigger)
+  let window = (ry + top, ry + rh - foot)
+  let safe = match mobile_tokens::safe_area_host(trigger) {
+    Some(id) => match tree.drawn_bounds(id, drawn=true) {
+      Some((_, y, _, h)) if h > 0.0 => {
+        let scale = tree.drawn_scale(id)
+        (y + top * scale, y + h - foot * scale)
+      }
+      _ => window
+    }
+    None => window
+  }
+  let scale = tree.drawn_scale(trigger.id())
+  TooltipRoom::{
+    anchor: tooltip_anchor(trigger),
+    scale: if scale > 0.001 { scale } else { 1.0 },
+    left: rx.max(cx0),
+    top: ry.max(cy0).max(safe.0),
+    right: (rx + rw).min(cx1),
+    foot: (ry + rh).min(cy1).min(safe.1),
+  }
+}
+
+///| A split pane can resize without moving the button. Follow its ancestors only while the tip exists.
+fn tooltip_watch(b : view::View, v : view::View, refresh : () -> Unit) -> Unit {
+  let _ = b.owns(v.on_layout(fn(_x, _y, _w, _h) { refresh() }))
+  if v.parent() is Some(p) {
+    tooltip_watch(b, p, refresh)
+  }
+}
+
+///| Prefer the requested side if the entire wrapped card fits there.
+fn tooltip_side_for(room : TooltipRoom, side : TooltipSide, height : Double) -> TooltipSide {
+  let (_, y, _, h) = room.anchor
+  let need = height + mobile_tokens::tooltip_gap + mobile_tokens::tooltip_edge
+  let above = y - room.top
+  let below = room.foot - (y + h)
   match side {
     Above => if above < need && below > above { Below } else { Above }
     Below => if below < need && above > below { Above } else { Below }
@@ -148,15 +198,13 @@ pub fn Tooltip(
     // (told each time its ways set out: a glide put back to where it starts and sent to the same end says no new end
     // by its target alone, so what moves the card asks again by this)
     let set_out = signals::signal(0)
-    let placed = signals::signal(side)
     let reach = (1.0 - mobile_tokens::tooltip_from_scale) * mobile_tokens::tooltip_max_w
     let open = fn() { g.is_open(key) }
     wrap.reacts(open, at_start=false, fn(on : Bool) {
       let reduced = signals::untracked(ui::reduced_motion)
       let at = wrap.cause_at()
       if on {
-        placed.set(tooltip_side_for(wrap, side))
-        let (tx, ty, tw, th) = wrap.placed_window_now()
+        let (tx, ty, tw, th) = tooltip_anchor(wrap)
         let mid = (tx + tw / 2.0, ty + th / 2.0)
         let from = match (g.tips.glided_from(), g.last.at) {
           (Some(_), Some(p)) => Some(p)
@@ -228,18 +276,18 @@ pub fn Tooltip(
           false
         }
       })
-      let _ = headless::tooltip_bubble(slot, words, fn(b : view::View) { tooltip_card(b, wrap, words, placed, grow, seen, glide, glide_from, set_out) })
+      let _ = headless::tooltip_bubble(slot, words, fn(b : view::View) { tooltip_card(b, wrap, words, side, grow, seen, glide, glide_from, set_out) })
     })
   })
 }
 
-///| The card of a tip of `trigger` saying `words`, placed on the side `placed` says, drawn as `grow`, `seen` and `glide`
+///| The card of a tip of `trigger` saying `words`, preferring `side`, drawn as `grow`, `seen` and `glide`
 ///| (`1` at `glide_from` off its place, `0` on it) say, asked again as `set_out` tells.
 fn tooltip_card(
   b : view::View,
   trigger : view::View,
   words : () -> String,
-  placed : signals::Signal[TooltipSide],
+  side : TooltipSide,
   grow : motion::NodeWay,
   seen : motion::NodeWay,
   glide : motion::NodeWay,
@@ -248,24 +296,43 @@ fn tooltip_card(
 ) -> Unit {
   let faded = signals::untracked(ui::reduced_motion)
   let _ = b.over(view::Live::Is(true)).points(view::Live::Is(false))
-  b.reacts(fn() { placed.get() }, fn(s : TooltipSide) {
-    let _ = b.beside(trigger.id(), side=if s == TooltipSide::Above { view::Side::Top } else { view::Side::Bottom }, along=view::Along::Middle, offset=mobile_tokens::tooltip_gap, padding=mobile_tokens::tooltip_edge)
-  })
-  // (whether it went under its control, as it is laid out: what way it comes from toward it)
-  let under : signals::Ref[Bool] = ui::ref_new(signals::untracked(fn() { placed.get() }) == TooltipSide::Below)
-  let stop = b.on_layout(fn(_x : Double, y : Double, _w : Double, h : Double) {
-    let (_, ay, _, ah) = trigger.rect()
-    under.v = y + h / 2.0 > ay + ah / 2.0
-  })
-  let _ = b.owns(stop)
-  // (as wide as its words on a line, at most `tooltip_max_w` and the window less its edges: longer words wrap)
-  let (_, _, room_w, _) = base_overlay_room(tooltip_root(trigger))
-  let most = if room_w - 2.0 * mobile_tokens::tooltip_edge < mobile_tokens::tooltip_max_w { room_w - 2.0 * mobile_tokens::tooltip_edge } else { mobile_tokens::tooltip_max_w }
-  let wide = fn() {
-    let size = mobile_tokens::tooltip_style.size() * mobile_tokens::type_scale()
-    let w = ui::measure_text_width(words(), size, weight=mobile_tokens::tooltip_weight).ceil() + 2.0 * mobile_tokens::tooltip_pad_x
-    Some(if w < most { w } else { most })
+  let room = signals::signal(signals::untracked(fn() { tooltip_room(trigger) }))
+  let refresh = fn() {
+    let now = signals::untracked(fn() { tooltip_room(trigger) })
+    if room.untracked() != now { room.set(now) }
   }
+  tooltip_watch(b, trigger, refresh)
+  b.reacts(fn() { set_out.get() }, at_start=false, fn(_n) { refresh() })
+  let edge = mobile_tokens::tooltip_edge
+  let gap = mobile_tokens::tooltip_gap
+  let wide = fn() {
+    let r = room.get()
+    let most = ((r.right - r.left - 2.0 * edge).max(0.0) / r.scale).min(mobile_tokens::tooltip_max_w)
+    let size = mobile_tokens::scaled_font_size(mobile_tokens::tooltip_style, mobile_tokens::type_scale_here(b)) * mobile_tokens::type_scale()
+    let w = ui::measure_text_width(words(), size, weight=mobile_tokens::tooltip_weight).ceil() + 2.0 * mobile_tokens::tooltip_pad_x
+    Some(w.min(most))
+  }
+  let under = ui::ref_new(false)
+  let glide_by = ui::ref_new((0.0, 0.0))
+  // The measured height includes every wrapped line. It affects placement only, never the width.
+  b.reacts(fn() { (room.get(), wide(), b.laid_size_told(), set_out.get()) }, fn(st) {
+    let (r, width, measured, _) = st
+    let (tx, ty, tw, th) = r.anchor
+    let cw = width.unwrap_or(0.0) * r.scale
+    let ch = measured.unwrap_or((0.0, mobile_tokens::tooltip_min_h)).1 * r.scale
+    under.v = tooltip_side_for(r, side, ch) == TooltipSide::Below
+    let ideal = tx + (tw - cw) / 2.0
+    let lo = r.left + edge
+    let hi = (r.right - edge - cw).max(lo)
+    let x = ideal.max(lo).min(hi)
+    let y = if under.v { ty + th + gap } else { ty - gap - ch }
+    // Clamp the starting point too, so the whole glide stays in this pane.
+    let (dx, dy) = glide_from.v
+    let gx = (x + dx).max(lo).min(hi) - x
+    let gy = (y + dy).max(r.top.min(y)).min((r.foot - ch).max(y)) - y
+    glide_by.v = (gx / r.scale, gy / r.scale)
+    let _ = b.beside(trigger.id(), side=if under.v { view::Side::Bottom } else { view::Side::Top }, along=view::Along::Middle, along_offset=(x - ideal) / r.scale, offset=gap, padding=edge, flip=false, rtl=false)
+  })
   // (placed beside its control, grown about the side it stands off it and faded, as one compositing group)
   let _ = b
   .width(view::Live::By(wide))
@@ -284,7 +351,7 @@ fn tooltip_card(
     let _ = mobile_tokens::moved_by_way(card, grow, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
       let rise = if faded { 0.0 } else { (1.0 - grow.value_at(t)) * mobile_tokens::tooltip_rise }
       let g = glide.value_at(t)
-      (glide_from.v.0 * g, glide_from.v.1 * g + if under.v { -rise } else { rise })
+      (glide_by.v.0 * g, glide_by.v.1 * g + if under.v { -rise } else { rise })
     }, until=fn() {
       let _ = set_out.get()
       None
