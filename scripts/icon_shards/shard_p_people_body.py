@@ -10,6 +10,12 @@ from icon_parts import bead, bend, curve, dome, moored, rim, ring_
 from icon_shards.shard_ze_people_hands import before
 
 
+# Shared side profile for `mind` and `head`. Forehead, nose and jaw, each one round, and no more steps than that: with a chin and a neck
+# of its own the face was a stair. The side of the `F` lies past the box: none of its points is moved as the pen changes, or the forehead
+# gets a dent.
+PROFILE = belt((4, 14.25, 0), (7.25, 7.25, 5.5), (13, 9.25, 1), (12.5, 11.25, -.5), (10.5, 11.75, 1.5), (9.5, 14.25, 0), closed=False)
+
+
 def people(add):
     # The figure of `user-plus`, and each mark where the plus stands.
     figure = person(5.75, 2.25, 1.75, 9.75, base=13.75, legs=1)
@@ -69,11 +75,8 @@ def people(add):
                                        line((x-3.25, 10.25), (x-3.25, 5.75)), closed=True))
     add('eyes', 'square', ball(4.75), ball(11.25), *[('K', 1, 0, [(x, 9.5), (1.25, 0)]) for x in (5.25, 11.75)], pivots=[(8, 8), (8, 9)],
         turned=[(4.75, 4.5), (11.25, 4.5)])
-    # Forehead, nose and jaw, each one round, and no more steps than that: with a chin and a neck of its own the face was a stair. The curl
-    # begins in its middle, as it is drawn, and stands in the middle of the skull. It is one turn: a longer one closes up at 12 px. The side
-    # of the `F` lies past the box: none of its points is moved as the pen changes, or the forehead gets a dent.
-    face = belt((4, 14.25, 0), (7.25, 7.25, 5.5), (13, 9.25, 1), (12.5, 11.25, -.5), (10.5, 11.75, 1.5), (9.5, 14.25, 0), closed=False)
-    add('mind', 'square', ('F', 0, 14, face), ('Q', 1, 0, chain(circle_arc(8.5, 6.75, 1.5, 180, 360), circle_arc(7.25, 6.75, 2.75, 0, 180))),
+    # The curl begins in its middle, as it is drawn, and stands in the middle of the skull. It is one turn: a longer one closes up at 12 px.
+    add('mind', 'square', ('F', 0, 14, PROFILE), ('Q', 1, 0, chain(circle_arc(8.5, 6.75, 1.5, 180, 360), circle_arc(7.25, 6.75, 2.75, 0, 180))),
         pivots=[(8, 8), (7.25, 6.75)])
 
 
