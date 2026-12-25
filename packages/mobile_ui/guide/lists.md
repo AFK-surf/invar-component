@@ -28,8 +28,8 @@ Take `OutPage` as it is and write your own row and groups.
 
 ## Many rows
 
-A loop makes every row. With more than fifty, `see` and a test stop: UNVIRTUALIZED_SCROLL_EACH. `WindowedList` makes those in sight, for ten or ten thousand; it is the page's scroller, so it never
-stands in another. Its row is handed `key()`, which changes as the row is used again: read it where you show it, never keep it. Read the thing by `v.keyed_by`, never by going through the list: else
+A loop makes every row. With more than fifty, `see` and a test stop: UNVIRTUALIZED_SCROLL_EACH. `WindowedList` makes those in sight, for ten or ten thousand; it is the page's scroller (`NavPage(scrolls=false)`),
+so it never stands in another. Its row is handed `key()`, which changes as the row is used again: read it where you show it, never keep it. Read the thing by `v.keyed_by`, never by going through the list: else
 each row is told of every change, and it stops with FAN_OUT.
 
 ## What one ticks off
@@ -47,8 +47,8 @@ pub struct Item {
   is_done : Bool
 }
 
-///| `items` lives in the store; `top` and `foot` are the room its page keeps under its bars.
-pub fn TickList(v : view::View, items : signals::Signal[Array[Item]], scroll~ : view::Scroll, top~ : (view::View) -> Double, foot~ : (view::View) -> Double, on_open~ : (String) -> Unit) -> Unit {
+///| Straight in a `NavPage(scrolls=false)`, whose bars it keeps clear of by itself. `items` lives in the store.
+pub fn TickList(v : view::View, items : signals::Signal[Array[Item]], on_open~ : (String) -> Unit) -> Unit {
   let by_id = v.keyed_by(fn() { items.get() }, fn(it) { it.id })
   // What is still to do first: ticked off, it sinks to the end, and comes back up when that was a slip.
   let keys = v.memo(fn() -> Array[String] {
@@ -59,7 +59,7 @@ pub fn TickList(v : view::View, items : signals::Signal[Array[Item]], scroll~ : 
   let turn = fn(id : String) {
     items.set(collections::arr_map(items.untracked(), fn(it) { if it.id == id { Item::{ ..it, is_done: !it.is_done } } else { it } }))
   }
-  mobile_ui::WindowedList(v, scroll~, top~, foot~, keys~, row=fn(row, key) {
+  mobile_ui::WindowedList(v, keys~, row=fn(row, key) {
     let it = fn() { by_id.get(key()).unwrap_or(Item::{ id: "", name: "", is_done: false }) }
     // (two presses on a row, here alone: the ring ticks it off, its words open it)
     mobile_ui::LeadingCheckRow(row, title=fn() { it().name }, checked=fn() { it().is_done }, on_toggle=fn() { turn(signals::untracked(key)) }, on_press=fn() { on_open(signals::untracked(key)) })

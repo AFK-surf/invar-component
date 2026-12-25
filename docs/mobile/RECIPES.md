@@ -255,17 +255,17 @@ pub fn MyWindow(parent : view::View, chrome~ : mobile_ui::SystemChromeHost) -> v
     }
     let _ = mobile_ui::SystemChrome(root, host=chrome, places=tabs, place_ids=fn() { ["today", "inbox"] }, selected=fn() { tab.get() }, on_select=go, children=fn(app : view::View) -> Unit {
       let _ = mobile_ui::NavStack(app, nav=pages, root=fn(base : view::View) -> Unit {
-        let _ = mobile_ui::MobileShell(base, tabs~, selected=fn() { tab.get() }, on_select=fn(i) { tab.set(i) }, presence=mobile_ui::SheetPresence::new(), page=fn(col : view::View, _tab : Int) -> Unit {
-          let _ = mobile_ui::Spacer(col, h=fn() { mobile_ui::nav_bar_room(col, mode=mobile_ui::TitleMode::Large) - mobile_tokens::safe_top(col) })
-          let _ = mobile_ui::NavRow(col, title=fn() { "Morning run" }, on_push=fn() { pages.push("run", "run") })
-        })
-        // (its own button in the system's bar hands `on_press` where it stands, so the menu opens out of it)
-        let _ = mobile_ui::NavBar(base, title=fn() { "Today" }, mode=mobile_ui::TitleMode::Large, actions=fn() {
-          [
-            mobile_ui::BarAction::new("more", icon=invar_icons::more_horizontal(), label=fn() { "More" }, on_press=fn(from : view::View) {
-              menu.show(from, fn() { [mobile_ui::MenuItem::new("Mark all read", on_press=fn() { unread.set(false) })] })
-            }),
-          ]
+        let _ = mobile_ui::MobileShell(base, tabs~, selected=fn() { tab.get() }, on_select=fn(i) { tab.set(i) }, presence=mobile_ui::SheetPresence::new(), root=fn(page : view::View, i : Int) -> Unit {
+          // (its own button in the system's bar hands `on_press` where it stands, so the menu opens out of it)
+          let _ = mobile_ui::NavPage(page, title=fn() { if i == 0 { "Today" } else { "Inbox" } }, mode=mobile_ui::TitleMode::Large, actions=fn() {
+            [
+              mobile_ui::BarAction::new("more", icon=invar_icons::more_horizontal(), label=fn() { "More" }, on_press=fn(from : view::View) {
+                menu.show(from, fn() { [mobile_ui::MenuItem::new("Mark all read", on_press=fn() { unread.set(false) })] })
+              }),
+            ]
+          }, children=fn(col : view::View) -> Unit {
+            let _ = mobile_ui::NavRow(col, title=fn() { "Morning run" }, on_push=fn() { pages.push("run", "run") })
+          })
         })
       }, page=fn(v : view::View, _route : String) -> Unit {
         let _ = mobile_ui::NavBar(v, title=fn() { "Morning run" }, back=fn() { let _ = pages.pop() })
@@ -284,7 +284,7 @@ What to mind:
   with no `PageGround` ends where the system's bar down a side begins, the canvas under that bar.
 - Where that ground goes: `NavBar(backdrop=)` is over what the page holds and under the title and the buttons, for a ground the
   page scrolls away under; `MobileShell(backdrop=)` is under what a tab's page holds, for one its rows are read on. Neither
-  scrolls. In the shell's column, a `ScrollColumn` or a `ui::scroll_box`, it scrolls with the page and ends where the system's bars
+  scrolls. In a `ScrollColumn` or a `ui::scroll_box`, it scrolls with the page and ends where the system's bars
   begin.
 - A `NavBar` over a `MobileShell(backdrop=)` lays no canvas behind its title: the tab's ground shows there with nothing said, and
   the rows fade out where the canvas would have begun. Over it is after it in the view that holds the shell, or in a
@@ -292,9 +292,7 @@ What to mind:
   so has one on any surface over the shell: a pushed page, a `Screen`, a sheet, a `Surface` of any kind. A page of your own laid
   over the shell says so by standing on one: a plain box coloured by `ground` is not told apart, and its rows would show behind
   the title.
-- `MobileShell` gives a tab's page a column whose padding is its own (the status bar, the foot): leave the bar's room with a
-  `Spacer` as above. `col.padding(...)` would take the shell's away, and the first row would stand under a bar at the top.
-- Pages kept side by side, or tabs with a `NavBar` each: say which is in front with `bar_seat_while(v, front)` before the
+- Pages kept side by side by yourself with a `NavBar` each (a `MobileShell` and a `NavStack` say it of theirs): say which is in front with `bar_seat_while(v, front)` before the
   page is built. What is not in front draws its own buttons.
 - A press on the system's button for the page does what one on the page's own there would: nothing under a sheet or a menu,
   nothing while the page is still coming or going. One on a place puts away what is open over the screen, then goes there.

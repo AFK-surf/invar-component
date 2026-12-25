@@ -41,11 +41,10 @@ pub fn AgentChat(page : view::View, field~ : ui::Field, turns~ : () -> Array[Tur
   // (the end stands clear of the box, be it one line tall or five)
   let box_h = signals::signal(mobile_tokens::composer_h)
   let tail = fn(v : view::View) -> Double { mobile_tokens::foot_of(v) + box_h.get() + mobile_tokens::sp_24 }
-  mobile_ui::Screen(page, children=fn(screen) {
-    mobile_ui::WindowedList(screen, keys=fn() { all.keys() }, scroll~, place~, follows_end=true, short_at_end=true, top=fn(v) { mobile_ui::nav_bar_room(v) }, foot=tail, empty=fn(v) {
+  mobile_ui::NavPage(page, title=fn() { "Garden" }, scrolls=false, children=fn(screen) {
+    mobile_ui::WindowedList(screen, keys=fn() { all.keys() }, scroll~, place~, follows_end=true, short_at_end=true, foot=tail, empty=fn(v) {
       mobile_ui::EmptyState(v, icon=invar_icons::message_circle(), title=fn() { "Ask about your garden" }, message=fn() { "What to sow now." })
     }, row=fn(row, id) { agent_turn(row, fn() { all.get(id()).unwrap_or(Turn::{ id: "", mine: false, text: "", stage: Done }) }, on_retry) })
-    mobile_ui::NavBar(screen, title=fn() { "Garden" }, scrolled=fn() { scroll.drawn_now() })
     mobile_ui::EasingEdge(screen, top=false, height=0.0, reach=tail, scroll=fn() { Some(scroll) })
     mobile_ui::ScreenLayer(screen, children=fn(over) {
       mobile_tokens::provide_foot_cover(over, fn() { tail(screen) })
