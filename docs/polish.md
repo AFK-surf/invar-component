@@ -162,13 +162,14 @@ Each was seen; none is only suspected. The first list is worth the most: one men
   unit in 120 pt.
 - Room not said once: a card's action stands 10 pt from its top and 16 from its side; words in a `WellRow` stand 12 pt in and
   in a `Card` 16; the × of a promo 2 pt under its title's middle.
+- Three rows put in ahead of one that stays, in the frame something over the list opens as well, are seen at up to half
+  their ink under it for four frames: `rows_way_waits` goes by the list's own spring, and the two changes go on the slower.
 - `CommentsPanel` given other threads while its page is put away keeps the height it had. It waits for Invar (below).
 
 ### Mobile
 
 - `AgentComposer` closes in one frame as its words or its last attachment go, and the page over it steps.
 - A `FieldGroup`'s help line comes and goes in one frame where there is no error.
-- A list folded in the very change that gives it other items: those rows change in one frame.
 - Letters at 1.6 and 2: the seven figures in the middle of a `ShareChart` are cut, and at 320 pt its names have no room. At
   320 pt the words of a `ColorPicker` are cut.
 - An `AmountPair` whose figure stands on two lines moves 10 pt in one frame as the two trade; an open menu of units fades where
@@ -179,8 +180,8 @@ Each was seen; none is only suspected. The first list is worth the most: one men
 - The button back to the newest (`fab.pion`) goes down behind the composer, and shows again under it for some 60 ms.
 - `MessageBubble` has no failed, no retry, no run of several from one person, and does not say whose words they are to a screen
   reader.
-- In `packages/mobile_pages` a draft of six lines grows over the last message, and the Activity page loads in another shape than
-  what comes.
+- In `packages/mobile_pages` a draft of six lines grows over the last message, the Activity page loads in another shape than
+  what comes, and the list of chats is cut square over the tab bar.
 
 ### The site
 
@@ -188,10 +189,15 @@ Each was seen; none is only suspected. The first list is worth the most: one men
   Sheet, Option Form Card, the dots of Color Picker.
 - At 390 pt words are cut on Direction Provider, Data Table, Kanban, Change Summary and Prompt Library. At 320, and in windows
   from 1201 to 1270, some lines on the library's cards. At letters of 1.3 the German names in the sidebar.
-- Words inside many demos are in English and Chinese alone, and stand in English on a German, Japanese, Korean or Spanish page
-  (`i18n_words.pion`).
-- What a page says and does not do: Spinner is "in three sizes" and takes any; Button offers five of its seven kinds. Email Draft
-  is filed under "Code and diffs".
+- Words in English on a German, Japanese, Korean or Spanish page: those of many demos with no row in `i18n_words.pion`, and
+  all of the phone library's own. Some twenty phone demos name a control in English in every language, which only a screen
+  reader says. One key with two meanings is told by one word: "Save" beside a download mark is "Merken" in German. A test
+  over the sources, of some fifteen lines, would hold the first two.
+- What a page says and does not do: Spinner is "in three sizes" and takes any; Button offers five of its seven kinds; Context
+  Menu says press and hold, and opens by a plain press on a button. Email Draft is filed under "Code and diffs".
+- "Related components" are the first four of the group by the alphabet, so nearly every Content page shows the same four.
+- On Snap Carousel's card the next card is cut square 22 pt short of the stage's side; on its page it runs to it.
+- A mouse does not swipe Swipe Tabs where it is put down on words, nor Snap Carousel at all. How it should is to be settled first.
 - The palette does not find a component by the line on its card. Tried as plain keywords it answers "date" with 92 for 37.
 - From Icons to a component by the palette the controls in the bar step 80 pt.
 - The first press on the phone's Sketch Drawer, and Swap on the Desktop's Amount Pair, are refused by the Tester.
