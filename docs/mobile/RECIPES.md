@@ -283,9 +283,14 @@ What to mind:
   with no `PageGround` ends where the system's bar down a side begins, the canvas under that bar.
 - Where that ground goes: `NavBar(backdrop=)` is over what the page holds and under the title and the buttons, for a ground the
   page scrolls away under; `MobileShell(backdrop=)` is under what a tab's page holds, for one its rows are read on. Neither
-  scrolls. In the shell's column, or a `ScrollColumn`, it scrolls with the page and ends where the system's bars begin.
-- A `NavBar` lays the canvas behind its title, over a `MobileShell(backdrop=)` too: give the bar's `backdrop` the top of the same
-  ground, on the canvas and as tall as `nav_bar_room`, or the tab's stops at a block of canvas behind the title.
+  scrolls. In the shell's column, a `ScrollColumn` or a `ui::scroll_box`, it scrolls with the page and ends where the system's bars
+  begin.
+- A `NavBar` over a `MobileShell(backdrop=)` lays no canvas behind its title: the tab's ground shows there with nothing said, and
+  the rows fade out where the canvas would have begun. Over it is after it in the view that holds the shell, or in a
+  `ScreenLayer`, a `show` or a kept page (`switch_kept`) there. A bar given a `backdrop` of its own has its canvas under that, and
+  so has one on any surface over the shell: a pushed page, a `Screen`, a sheet, a `Surface` of any kind. A page of your own laid
+  over the shell says so by standing on one: a plain box coloured by `ground` is not told apart, and its rows would show behind
+  the title.
 - `MobileShell` gives a tab's page a column whose padding is its own (the status bar, the foot): leave the bar's room with a
   `Spacer` as above. `col.padding(...)` would take the shell's away, and the first row would stand under a bar at the top.
 - Pages kept side by side, or tabs with a `NavBar` each: say which is in front with `bar_seat_while(v, front)` before the

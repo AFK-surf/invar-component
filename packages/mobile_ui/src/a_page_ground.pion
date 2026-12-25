@@ -129,10 +129,105 @@ fn page_ground_put(v : view::View, draw : (view::View) -> Unit, past~ : () -> (D
   })
 }
 
-///| In `v`, which scrolls, a `PageGround` is a box of what `v` holds and no more: it goes with the rest, and ends with the page.
-///| Call it before `v` holds anything.
-fn page_ground_scrolled(v : view::View) -> Unit {
-  page_grounds_ctx.provide_is(v, None)
+///| Whether something between `v` and `window` scrolls: a page's ground there goes with the rest, and ends with the page.
+fn page_ground_scrolled(v : view::View, window : view::View) -> Bool {
+  for across in [false, true] {
+    match (v.scroll_holding(across~), window.scroll_holding(across~)) {
+      (Some(s), Some(round)) => if s.serial() != round.serial() { return true }
+      (Some(_), None) => return true
+      _ => ()
+    }
+  }
+  false
+}
+
+///| The ground a `MobileShell(backdrop=)` has behind its pages, to what lies over the shell: a bar there keeps no canvas under
+///| its title, or that would hide the ground too. It says instead where the page is to go out of sight (`edges`, the last said
+///| holds), and the shell has the page fade there.
+struct PageBehind {
+  edges : Array[(Int, PageEdge)]
+  told : signals::Signal[Int]
+}
+
+///| Where what scrolls goes out of sight, from its holder's top: none of it is seen down to `line`, all of it from `soft` under that.
+struct PageEdge {
+  line : () -> Double
+  soft : () -> Double
+}
+
+///|
+let page_behind_ctx : ui_context::Context[Option[PageBehind]] = ui_context::Context::new(fn() { None })
+
+///| What `parent` holds over its shell lies over a ground.
+fn page_behind_said(parent : view::View) -> PageBehind {
+  let behind = PageBehind::{ edges: [], told: signals::signal(0) }
+  page_behind_ctx.provide_is(parent, Some(behind))
+  behind
+}
+
+///| `v` has a ground of its own over what is behind it, or none is behind it: what every surface says of itself (`surface`: a
+///| screen, a page of a stack, a sheet, a card). A plain box an app colours itself says nothing: a bar in one is taken to be
+///| over the shell's ground still.
+fn page_behind_none(v : view::View) -> Unit {
+  if page_behind_ctx.untracked(v) is Some(_) {
+    page_behind_ctx.provide_is(v, None)
+  }
+}
+
+///| While `v` is there and not put by (a kept tab's bar, another tab chosen), the page goes out of sight at `edge`.
+fn PageBehind::ends(self : PageBehind, v : view::View, edge : PageEdge) -> Unit {
+  let _ = v.when_active(fn() {
+    let serial = self.told.untracked() + 1
+    self.edges.push((serial, edge))
+    self.told.set(serial)
+    fn() {
+      for i in 0..<self.edges.length() {
+        if self.edges[i].0 == serial {
+          let _ = self.edges.remove(i)
+          break
+        }
+      }
+      self.told.set(self.told.untracked() + 1)
+    }
+  })
+}
+
+///| The edge the page goes out of sight at now, if a bar said one (followed).
+fn PageBehind::goes_out(self : PageBehind) -> Option[PageEdge] {
+  let _ = self.told.get()
+  let n = self.edges.length()
+  if n > 0 { Some(self.edges[n - 1].1) } else { None }
+}
+
+///| Over all of `v`, a box of what scrolls there, faded out at `edge` (followed), whatever ground it is over. Drawn only: laid out,
+///| scrolled and pressed as with none. (What a view fades, it fades at its own edges, `design/INVAR_ISSUES.md` #29: the one
+///| that does is drawn from the line down, and what it holds back up where it was.)
+fn page_goes_out(v : view::View, edge : () -> Option[PageEdge], held : (view::View) -> Unit) -> view::View {
+  let line = fn() {
+    match edge() {
+      Some(e) => {
+        let g = v.pixel_scale()
+        if g > 0.0 { ((e.line)() * g).round() / g } else { (e.line)() }
+      }
+      None => 0.0
+    }
+  }
+  v.box(fn(seen : view::View) -> Unit {
+    let _ = motion_owns(seen)
+    .over(view::Live::Is(true))
+    .points(view::Live::Is(false))
+    .drawn_off(view::Live::By(fn() { (0.0, line()) }), exact=true)
+    .fades(view::Live::By(fn() {
+      match edge() {
+        Some(e) => (0.0, (e.soft)(), 0.0, 0.0)
+        None => (0.0, 0.0, 0.0, 0.0)
+      }
+    }), smooth=mobile_tokens::edge_soft_smooth)
+    let _ = seen.box(fn(all : view::View) -> Unit {
+      let _ = motion_owns(all).over(view::Live::Is(true)).points(view::Live::Is(false)).drawn_off(view::Live::By(fn() { (0.0, -line()) }), exact=true)
+      held(all)
+    })
+  })
 }
 
 ///| A page's own ground over `parent`, from side to side of it, `height` tall from its top (followed; as tall as it, unless
@@ -141,8 +236,8 @@ fn page_ground_scrolled(v : view::View) -> Unit {
 ///| under them to the window's side, coming and going there with its page; `draw` is called once more for that, so it only
 ///| draws. Anywhere else a box and no more.
 ///|
-///| It stands still: in a `NavBar(backdrop=)`, a `MobileShell(backdrop=)`, or behind the page. Put in the column of a
-///| `MobileShell`'s tab or a `ScrollColumn` it scrolls with that, and ends where the system's bars begin.
+///| It stands still: in a `NavBar(backdrop=)`, a `MobileShell(backdrop=)`, or behind the page. Put in what scrolls (the column
+///| of a `MobileShell`'s tab, a `ScrollColumn`, a `ui::scroll_box`) it scrolls with that, and ends where the system's bars begin.
 ///|
 ///| Known limit: while one page of a `NavStack` goes over another, both with a ground of one colour, that colour is up to a
 ///| quarter fainter under the bars half way (the one goes out as the other comes in).
@@ -158,8 +253,8 @@ pub fn PageGround(parent : view::View, height? : () -> Double, draw~ : (view::Vi
       None => ()
     }
     match page_grounds_ctx.untracked(v) {
-      None => page_ground_put(v, draw)
-      Some(grounds) => page_ground_reaches(v, grounds, draw)
+      Some(grounds) if !page_ground_scrolled(v, grounds.window) => page_ground_reaches(v, grounds, draw)
+      _ => page_ground_put(v, draw)
     }
   })
 }
