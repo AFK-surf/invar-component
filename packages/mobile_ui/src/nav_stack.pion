@@ -55,7 +55,8 @@ enum NavStackRole {
 
 ///| The stack as drawn: its pages (the root first), the one popped while it still goes out, how far the top page
 ///| stands off its place to the right (`at`, points), the reference width (`span`, points) coupling under-page parallax
-///| and scrim smoothly across viewport width changes, whether it moves on its own and whether a finger holds it.
+///| and scrim smoothly across viewport width changes, whether it moves on its own and whether a finger holds it. `near`: it
+///| moves on its last `nav_stack_there`: the page that stays is pressed as one at rest.
 ///| `width`: how wide the pushed pages are laid out. `edge`: where a finger went down at the edge a swipe back starts from, and
 ///| on which page, till it is claimed. `paned` (followed): whether the first page stands in a pane of its own; `first_in` what
 ///| holds it, in a stack that may stand in two. `leaves`: whether each page may be left (`leave.pion`), by its number.
@@ -67,6 +68,7 @@ struct NavStackState {
   mut edge : Option[(Double, Int)]
   mut moving : Bool
   mut settle_under : Bool
+  mut near : Bool
   mut motion_gen : Int
   mut width : Double
   mut settle : () -> Unit
@@ -141,7 +143,12 @@ struct NavStackRow {
 ///| What page `page` is drawn as, doing what page `serial` does.
 fn NavStackState::row(self : NavStackState, page : NavStackPage, serial : Int) -> NavStackRow {
   let role = self.role(serial)
-  let active = role == NavStackRole::Top && (!self.moving || self.settle_under) && self.held is None
+  let out = self.near && self.leaving is Some(_)
+  let active = self.held is None && (match role {
+    Top => !out && (!self.moving || self.settle_under || self.near)
+    Under => out
+    Away => false
+  })
   NavStackRow::{ page, role, active, settling: role == NavStackRole::Top && self.settle_under, still: false }
 }
 
@@ -374,6 +381,7 @@ pub fn NavStack(
       edge: None,
       moving: false,
       settle_under: false,
+      near: false,
       motion_gen: 0,
       width: init_w,
       settle: fn() { () },
@@ -488,7 +496,7 @@ pub fn NavStack(
         .over(view::Live::Is(true))
         .presses(view::Live::By(fn() {
           let _ = st.ver.get()
-          (st.moving && !st.settle_under) || st.held is Some(_)
+          (st.moving && !st.settle_under && !st.near) || st.held is Some(_)
         }))
         .on_drag(fn(d) {
           if d.kind == view::DragIs::Down {
@@ -890,11 +898,21 @@ fn nav_stack_moves(b : view::View, st : NavStackState, end : Double) -> Unit {
   st.motion_gen = st.motion_gen + 1
   let gen = st.motion_gen
   st.moving = true
-  if end <= b.cause_at() {
+  st.near = false
+  let now = b.cause_at()
+  if end <= now {
     nav_stack_rest(st)
     return
   }
-  st.settle = b.at_moment(end, fn() {
+  // (the page that stays: under the one going out it goes that share of its way)
+  let off = mobile_tokens::nav_stack_there / (if st.leaving is Some(_) { nav::nav_parallax_ratio } else { 1.0 })
+  let there = b.at_moment(nav_stack_near_at(st.at, now, end, off), fn() {
+    if gen == st.motion_gen {
+      st.near = true
+      st.bump()
+    }
+  })
+  let rests = b.at_moment(end, fn() {
     if gen != st.motion_gen {
       return
     }
@@ -902,6 +920,22 @@ fn nav_stack_moves(b : view::View, st : NavStackState, end : Double) -> Unit {
     nav_stack_rest(st)
     st.bump()
   })
+  st.settle = fn() {
+    there()
+    rests()
+  }
+}
+
+///| When from `from` till its `end` the way `at` comes within `off` of where it goes (to a millisecond).
+fn nav_stack_near_at(at : motion::NodeWay, from : Double, end : Double, off : Double) -> Double {
+  let to = signals::untracked(fn() { at.target() })
+  let mut far = from
+  let mut near = end
+  while near - far > 1.0 {
+    let mid = (far + near) / 2.0
+    if (at.value_at(mid) - to).abs() > off { far = mid } else { near = mid }
+  }
+  near
 }
 
 ///| `st` at rest: its top page in its place, none going out, none under it in sight.
@@ -911,6 +945,7 @@ fn nav_stack_rest(st : NavStackState) -> Unit {
   st.motion_gen = st.motion_gen + 1
   st.moving = false
   st.settle_under = false
+  st.near = false
   st.leaving = None
   st.at.put(0.0)
   if st.width > 0.0 {
@@ -973,6 +1008,7 @@ fn nav_stack_hold(b : view::View, st : NavStackState, nav : nav::NavController[S
         st.edge = None
         st.held = Some(page.serial)
         st.moving = false
+        st.near = false
         held_at.v = place(d)
         st.at.put(held_at.v)
         match st.leaving {
