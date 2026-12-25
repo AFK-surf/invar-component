@@ -66,7 +66,7 @@ its subject. Is nothing here for it? `guide theme` makes a part of your own. (Th
 | **`TextField`** | One line: a name, an email address, a price, each with its keyboard. | Search (`SearchField`); a secret (`PasswordField`). |
 | **`TextArea`** | Several lines; it grows as one types. | A message (`Composer`). |
 | **`SearchField`** | The search of a page or a list. | Any other text (`TextField`). |
-| **`Segmented`** | One of two to four short words, all in sight: a view, a span of time. | Filters that add up (`Chip`); the app's places (`TabBar`). |
+| **`Segmented`** | One of two to four short words, all in sight: a view, a span of time. One is always chosen: the first, where `selected` says none. | Filters that add up (`Chip`); the app's places (`TabBar`); a question not answered yet (`RadioRow`). |
 | **`Chip`** `ChipRow` | A filter, on or off; a row of them that scrolls across. | A state that is only shown (`Tag`); an act (`Button`). |
 | **`SelectField`** `SelectSheet` | One of many, such as a country: the field that shows it, and the list it opens, which can be searched. In place of a dropdown. | A few (`MenuRow`). |
 | **`DateSheet`** `TimeSheet` | A day, or a first and a last day, from a calendar; a time of day. | From when to when, with the hours (`TimeSpanGroup`). |

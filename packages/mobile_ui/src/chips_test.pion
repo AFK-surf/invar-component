@@ -474,43 +474,6 @@ test "segmented: a finger put down on the pill drags it one to one and lets it g
   t.dispose()
 }
 
-test "segmented: none chosen yet, no pill and no word in the ink of one; the first choice's fades in where it stands and none's again fades out, a segment more or less changing nothing" {
-  for fill in [false, true] {
-    let chosen = signals::signal(-1)
-    let labels = signals::signal(["Coming", "Perhaps", "No"])
-    let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root) {
-      chips_test_screen(root, false, false, fn(p) {
-        let _ = Segmented(p, labels=fn() { labels.get() }, selected=fn() { chosen.get() }, on_select=fn(i) { chosen.set(i) }, fill~)
-      })
-    })
-    let _ = t.frames(2, ms=16.0)
-    let th = mobile_tokens::Theme::light()
-    let none = fn(when : String) -> Unit {
-      debug_assert(chips_test_pills(t).is_empty(), "fill=\{fill}, \{when}: \{chips_test_pills(t).length()} pills seen")
-      for w in labels.untracked() { debug_assert(word(t, w).ink == th.ink2, "fill=\{fill}, \{when}: \{w} in the ink of the chosen one") }
-    }
-    none("at first")
-    labels.set(["Coming", "Perhaps", "No", "Ask later"])
-    mobile_audit::walk_on(t, 30)
-    none("a segment more")
-    labels.set(["Coming", "Perhaps"])
-    mobile_audit::walk_on(t, 30)
-    none("two less")
-    let to = t.all(view::Role::Radio, label="Perhaps")[0].rect
-    let stands = fn() -> Double {
-      let seen = chips_test_pills(t)
-      for p in seen { debug_assert((p.0 - to.0).abs() < 0.01 && (p.1 - to.2).abs() < 0.01, "fill=\{fill}: a pill at \{p.0}, \{p.1} wide, for \{to.0}, \{to.2}") }
-      if seen.is_empty() { 0.0 } else { seen[0].2 }
-    }
-    let _ = mobile_audit::assert_host_driven_motion(t, act=fn() { t.click(view::Role::Radio, label="Perhaps") }, probe=stands, ms=400.0, min_travel=0.99, label="the first choice, fill=\{fill}")
-    debug_assert(chosen.untracked() == 1 && stands() == 1.0 && word(t, "Perhaps").ink == th.ink, "fill=\{fill}: chosen")
-    let _ = mobile_audit::assert_host_driven_motion(t, act=fn() { chosen.set(-1) }, probe=stands, ms=400.0, min_travel=0.99, label="none again, fill=\{fill}")
-    none("taken back")
-    mobile_audit::assert_idle_quiet(t, label="segmented, none chosen")
-    t.dispose()
-  }
-}
-
 test "segmented: the chosen segment taken away, the pill goes from where it stood to the last there is; back again, on to it" {
   let chosen = signals::signal(3)
   let all = ["Chats", "Sources", "Files", "Links"]
@@ -1848,5 +1811,77 @@ test "segmented wraps: light and dark, Compact and Regular, wraps at 320px with 
         t.dispose()
       }
     }
+  }
+}
+
+///| All that is seen, each thing with where it is drawn and in what, and all that is read out.
+fn chips_test_seen(t : ui::Tester) -> String {
+  let tree = match ui::view_tree() { Some(tree) => tree; None => abort("no tree") }
+  let out : Array[String] = []
+  for d in t.drawn() {
+    if d.alpha <= 0.0 { continue }
+    let g = tree.ground_drawn_of(d.id)
+    out.push("\{d.words} at \{d.x}, \{d.y}, \{d.w} by \{d.h}, off \{g.dx} \{g.dy} \{g.dw} \{g.dh}, ground \{d.ground}, ink \{d.ink}, alpha \{d.alpha}")
+  }
+  out.push(t.a11y_dump())
+  out.join("\n")
+}
+
+test "one always chosen (a segmented control, tabs swiped between, a tab bar, an app's shell): said to be none it is drawn and read as with the first chosen; a press on that one tells the app, as one on any other" {
+  let labels = fn() { ["Day", "Week", "Month"] }
+  let items = fn() { [TabItem::new("Day", icon="calendar"), TabItem::new("Week", icon="clock"), TabItem::new("Month", icon="star")] }
+  let segmented = fn(fill : Bool, wraps : Bool) { fn(p : view::View, selected : () -> Int, on_select : (Int) -> Unit) -> Unit {
+    let _ = Segmented(p, labels~, selected~, on_select~, fill~, wraps~)
+  } }
+  let bar = fn(style : mobile_tokens::TabBarStyle) { fn(p : view::View, selected : () -> Int, on_select : (Int) -> Unit) -> Unit {
+    for i in 0..<3 { let _ = TabPage(p, at=i, selected~, label=fn() { labels()[i] }, children=fn(v) { let _ = Label(v, text=fn() { "Page \{i}" }) }) }
+    let _ = TabBar(p, items~, selected~, on_select~, style~)
+  } }
+  let page = fn(v : view::View, i : Int) -> Unit { let _ = Label(v, text=fn() { "Page \{i}" }) }
+  let cases : Array[(String, (view::View, () -> Int, (Int) -> Unit) -> Unit)] = [
+    ("Segmented", segmented(false, false)),
+    ("Segmented, filled", segmented(true, false)),
+    ("Segmented, wrapped", segmented(false, true)),
+    ("SwipeTabs", fn(p, selected, on_select) { let _ = SwipeTabs(p, tabs=labels, selected~, on_select~, page~) }),
+    ("TabBar, floating", bar(mobile_tokens::TabBarStyle::Floating)),
+    ("TabBar, docked", bar(mobile_tokens::TabBarStyle::Docked)),
+    ("MobileShell", fn(p, selected, on_select) { let _ = MobileShell(p, tabs=items, selected~, on_select~, page~, presence=SheetPresence::new()) }),
+  ]
+  for case in cases {
+    let (name, make) = case
+    let of = fn(at : Int) -> (ui::Tester, signals::Signal[Int], signals::Ref[String]) {
+      let chosen = signals::signal(at)
+      let told = signals::ref_new("")
+      let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root) {
+        chips_test_screen(root, false, false, fn(p) {
+          make(p, fn() { chosen.get() }, fn(i) {
+            told.v = told.v + " \{i}"
+            chosen.set(i)
+          })
+        })
+      })
+      t.set_a11y(true)
+      mobile_audit::walk_on(t, 60)
+      (t, chosen, told)
+    }
+    let (first, _, _) = of(0)
+    let as_first = chips_test_seen(first)
+    first.dispose()
+    let (t, chosen, told) = of(-1)
+    debug_assert(chips_test_seen(t) == as_first, "\{name}: none said is not as the first chosen:\n\{chips_test_seen(t)}\n\nand the first:\n\{as_first}")
+    // (not told as it is put up; pressed, told once, and not again)
+    let role = if name.contains("Segmented") { view::Role::Radio } else { view::Role::Tab }
+    debug_assert(told.v == "", "\{name}: told\{told.v} as it is put up")
+    t.click(role, label="Day")
+    t.click(role, label="Day")
+    debug_assert(told.v == " 0", "\{name}: a press on the first told\{told.v}")
+    t.click(role, label="Week")
+    mobile_audit::walk_on(t, 60)
+    // (none again: the first again)
+    chosen.set(-1)
+    mobile_audit::walk_on(t, 60)
+    debug_assert(chips_test_seen(t) == as_first, "\{name}: none said again:\n\{chips_test_seen(t)}\n\nand the first:\n\{as_first}")
+    debug_assert(told.v == " 0 1", "\{name}: told\{told.v}")
+    t.dispose()
   }
 }
