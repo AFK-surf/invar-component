@@ -1,0 +1,128 @@
+///| A list of options as the keys walk it: the rows that stay of them, the one the keys are on, how far it is scrolled.
+///| What a `Combobox` searches and what a field suggests (`suggest.pion`) are both one, in `Select`'s compact rows.
+
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| Those of `options` a search for `typed` finds, in order: each word of it stands in what an option says (its label or
+///| its group), letters' case aside in every language. All of them for nothing typed.
+pub fn select_found(options : Array[SelectOption], typed : String) -> Array[SelectOption] {
+  let out : Array[SelectOption] = []
+  for i in choices_found(options, typed) {
+    out.push(options[i])
+  }
+  out
+}
+
+///| Where in `options` those stand that `select_found` finds.
+fn choices_found(options : Array[SelectOption], typed : String) -> Array[Int] {
+  let finds = search_for(typed)
+  let out : Array[Int] = []
+  for i, o in options {
+    if finds("\{o.label} \{o.group}") {
+      out.push(i)
+    }
+  }
+  out
+}
+
+///| See the file's head. `active`: the row the keys are on, `-1` none; `view_h`: how tall what shows of it is.
+struct Choices {
+  options : () -> Array[SelectOption]
+  rows : () -> Array[SelectRow]
+  was : signals::Ref[Array[SelectRow]]
+  active : signals::Signal[Int]
+  view_h : () -> Double
+  look : () -> SelectListLook
+  scroll : view::Scroll
+}
+
+///| The choices of `options` (followed) for as long as `v` lives, those at `shown` alone where it is said (followed), no taller
+///| than `room` (followed). As they come and go the keys stay on the option they were on; that one gone, they go to the
+///| first, or to none where nothing is lit unasked (`unlit`).
+fn choices(v : view::View, options : () -> Array[SelectOption], shown? : (Array[SelectOption]) -> Array[Int], room~ : () -> Double, unlit~ : Bool = false) -> Choices {
+  let look = fn() { SelectListLook::classic(desktop_tokens::theme(v)) }
+  let ids = select_ids(v, options)
+  let rows = v.memo(fn() {
+    let os = options()
+    select_rows(os, shown?=match shown { Some(f) => Some(f(os)); None => None }, ids=ids(), look=look())
+  })
+  let was = signals::ref_new(signals::untracked(rows))
+  let active : signals::Signal[Int] = signals::signal(-1)
+  v.reacts(rows, fn(rs : Array[SelectRow]) -> Unit {
+    let had = active.untracked()
+    let key = if had >= 0 && had < was.v.length() { Some(was.v[had].key) } else { None }
+    select_active_follows(signals::untracked(options), rs, was, active)
+    let at = active.untracked()
+    if unlit && at >= 0 && Some(rs[at].key) != key {
+      active.set(-1)
+    }
+  }, at_start=false)
+  let view_h = fn() { select_view_h(rows(), look=look()).min(room().max(look().row_h)) }
+  Choices::{ options, rows, was, active, view_h, look, scroll: view::Scroll::list() }
+}
+
+///| The keys put on option `value` (the first that can be chosen where it is not there, or none is said), in sight.
+fn Choices::start(self : Choices, value? : String) -> Unit {
+  let os = signals::untracked(self.options)
+  let rs = signals::untracked(self.rows)
+  let at = match value { Some(x) => select_row_of(os, rs, x); None => -1 }
+  self.was.v = rs
+  self.active.set(if at < 0 { select_edge(os, rs) } else { at })
+  self.scroll.put(0.0)
+  self.in_sight(0.0)
+}
+
+///| The row the keys are on brought into sight of a list scrolled to `at`.
+fn Choices::in_sight(self : Choices, at : Double) -> Unit {
+  let rs = signals::untracked(self.rows)
+  let to = self.active.untracked()
+  if to >= 0 && to < rs.length() {
+    let want = select_scroll_for(rs[to], at, signals::untracked(self.view_h), select_rows_h(rs))
+    if (want - at).abs() > 0.25 {
+      self.scroll.put(want)
+    }
+  }
+}
+
+///| Key `k` as a step along the rows (`↓` `↑` `Page Down` `Page Up`): whether it was one.
+fn Choices::walks(self : Choices, k : view::Key) -> Bool {
+  let page = desktop_tokens::dropdown_rows_shown - 1
+  let by = if k.mods != 0 {
+    0
+  } else if k.code == ui::key_code_down {
+    1
+  } else if k.code == ui::key_code_up {
+    -1
+  } else if k.code == ui::key_code_page_down {
+    page
+  } else if k.code == ui::key_code_page_up {
+    -page
+  } else {
+    0
+  }
+  if by == 0 {
+    return false
+  }
+  self.active.set(select_step(signals::untracked(self.options), signals::untracked(self.rows), self.active.untracked(), by))
+  self.in_sight(signals::untracked(fn() { self.scroll.drawn_now() }))
+  true
+}
+
+///| The option of row `i`, where it holds one that can be chosen.
+fn Choices::at(self : Choices, i : Int) -> Option[SelectOption] {
+  let rs = signals::untracked(self.rows)
+  if i >= 0 && i < rs.length() && rs[i].kind is SelectOpt(_) && !rs[i].opt.disabled { Some(rs[i].opt) } else { None }
+}
+
+///| The list itself in `card`: a tick before each option whose value `chosen` holds (`ticks`), `choose` told the row
+///| pressed; `descendant` told which is the keys'.
+fn Choices::list(self : Choices, card : view::View, chosen~ : () -> Array[String], choose~ : (Int) -> Unit, ticks~ : Bool = true, descendant~ : signals::Signal[Option[view::NodeId]]) -> view::View {
+  let picked : signals::Keyed[String] = signals::keyed()
+  select_list_in(card, self.rows, self.active, choose, self.scroll, ticks, self.look, None, None, self.view_h, fn(holder) {
+    holder.reacts(chosen, fn(vs : Array[String]) -> Unit { picked.set(vs) })
+    fn(_key : Int, opt : SelectOption) { picked.has(opt.value) }
+  }, descendant~)
+}

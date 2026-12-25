@@ -8,6 +8,7 @@ your own.
 | a row | it ends in a control: `Field`; in words, a badge, a button: `Item`; its cells stand under others: `TableRow`; anything else: `WellRow` |
 | things that belong together | rows: `Section`; one thing among others like it, side by side: `Card` |
 | one of several | two to five short words: `Segmented`; two to six, a line said of each: `RadioGroup`; more: `Select`; so many that one searches: `Combobox` |
+| words that are often the same ones | typed, those there are listed under them: `Input` or `TokenField` with `suggestions=` (`select_found`, or what your server found) |
 | on or off | it holds at once: `Switch`; part of a form, or several ticked: `Checkbox`; a button that stays pressed: `Toggle` |
 | a number | typed: `NumberInput`; one more or one less: `Stepper`; felt more than read: `Slider` |
 | other views | a place in the app: `Sidebar`; another face of the same thing: `Tabs`; the same rows, fewer of them: `Segmented` |
@@ -117,7 +118,7 @@ your own.
 | **`PasswordField`** | A secret, shown on demand; how strong it is, where a new one is made. | A code that was sent (`InputOTP`). |
 | **`InputOTP`** | A code of a few figures, a cell for each. | A password (`PasswordField`). |
 | **`InputGroup`** | A field with words, a unit or a button within its box: "https://". | A glyph at its start (`Input` has it). |
-| **`TokenField`** | Several words of one's own, each a chip: tags, receivers. | Choosing from a list (`Combobox`). |
+| **`TokenField`** | Several words of one's own, each a chip: tags, receivers. | Only those of a list (`Combobox`). |
 | **`NativeSelect`** | A `Select` for a toolbar or a close row. | A form (`Select`). |
 | **`ChoiceList`** | One of a list that stands open in its page, ticked. | A few (`RadioGroup`); one that opens (`Select`). |
 | **`RadioCards`** `CheckboxCards` | A few choices worth a card each, one or any number: a plan, extras. | A line of words each (`RadioGroup`, `CheckboxGroup`). |
