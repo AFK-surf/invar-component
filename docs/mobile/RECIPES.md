@@ -20,7 +20,8 @@ Three rules every recipe follows:
 - A screen is a `Screen`; what scrolls is one `ScrollColumn` (never two vertical scrolls); bars and floats are laid
   over it after it, overlays (`ContextMenu`, `ConfirmationDialog`, `ToastOverlay`) last, so they are on top and the
   system's Back reaches them first.
-- The column keeps clear of the bars with `top` / `foot` (`nav_bar_room`, `foot_of`), and a bar reads the column's
+- The column keeps clear of the bars with `top` / `foot` (`nav_bar_room`, `page_foot_of`; where something stands on the
+  foot, `foot_of`, its height and a gap), and a bar reads the column's
   scroll (`scrolled`, and `scroll` under a large title): never work out a fold of your own or move the scroll to snap
   it. What scrolls under a bar goes out of sight on its soft edge, which is right only over the plain canvas.
 - A page calls no `view` styling or layout itself (`scripts/check_layers.py`): spacing is `Spacer` / `PageInset`, the
@@ -37,7 +38,7 @@ pub fn MySettings(parent : view::View) -> view::View {
     let sc = view::Scroll::list()
     let haptics = signals::signal(true)
     let top = fn(col : view::View) -> Double { mobile_ui::nav_bar_room(col, mode=mobile_ui::TitleMode::Large) }
-    let foot = fn(col : view::View) -> Double { mobile_tokens::foot_of(col) + mobile_tokens::sp_24 }
+    let foot = fn(col : view::View) -> Double { mobile_tokens::page_foot_of(col) + mobile_tokens::sp_24 }
     let _ = mobile_ui::ScrollColumn(root, scroll=sc, top~, foot~, children=fn(col : view::View) -> Unit {
       let _ = mobile_ui::NavRow(col, title=fn() { "Appearance" }, value=fn() { "Automatic" }, on_push=fn() { () })
       let _ = mobile_ui::GroupRule(col)
@@ -66,7 +67,7 @@ pub fn MyIssues(parent : view::View) -> view::View {
     let stack : nav::NavController[String] = nav::NavController::new("root", "")
     let _ = mobile_ui::NavStack(root, nav=stack, root=fn(home : view::View) -> Unit {
       let _ = mobile_ui::screen(home)
-      let _ = mobile_ui::ScrollColumn(home, top=fn(c : view::View) -> Double { mobile_ui::nav_bar_room(c) }, foot=fn(c : view::View) -> Double { mobile_tokens::foot_of(c) }, children=fn(col : view::View) -> Unit {
+      let _ = mobile_ui::ScrollColumn(home, top=fn(c : view::View) -> Double { mobile_ui::nav_bar_room(c) }, foot=fn(c : view::View) -> Double { mobile_tokens::page_foot_of(c) }, children=fn(col : view::View) -> Unit {
         let _ = mobile_ui::ListRow(col, title=fn() { "Sync streaks across devices" }, subtitle=fn() { "Due Friday" }, on_press=fn() { stack.push("issue-1", "ENG-138") })
       })
       let _ = mobile_ui::NavBar(home, title=fn() { "Issues" })
@@ -75,7 +76,7 @@ pub fn MyIssues(parent : view::View) -> view::View {
       let sc = view::Scroll::list()
       // (where the column starts: told by the bar as its title wraps)
       let room = signals::signal(signals::untracked(fn() { mobile_ui::nav_bar_room(v, mode=mobile_ui::TitleMode::Large, leads=true) }))
-      let _ = mobile_ui::ScrollColumn(v, scroll=sc, top=fn(_c : view::View) -> Double { room.get() }, foot=fn(c : view::View) -> Double { mobile_tokens::foot_of(c) }, children=fn(page : view::View) -> Unit {
+      let _ = mobile_ui::ScrollColumn(v, scroll=sc, top=fn(_c : view::View) -> Double { room.get() }, foot=fn(c : view::View) -> Double { mobile_tokens::page_foot_of(c) }, children=fn(page : view::View) -> Unit {
         // (tall enough for the large title to go all the way under the bar)
         mobile_ui::nav_fold_room(page, v, fn() { room.get() })
         let _ = mobile_ui::PageInset(page, children=fn(d : view::View) -> Unit {
@@ -312,7 +313,7 @@ scrolled to and in focus is still there.
 pub fn MyRuns(app : view::View, runs~ : nav::NavController[String]) -> view::View {
   let names = ["Morning run", "Lakeside loop", "Hill repeats"]
   mobile_ui::NavStack(app, nav=runs, panes=fn() { mobile_ui::stack_panes_here(app) }, root=fn(list : view::View) -> Unit {
-    let _ = mobile_ui::ScrollColumn(list, top=fn(c) { mobile_ui::nav_bar_room(c) }, foot=fn(c) { mobile_tokens::foot_of(c) }, children=fn(col : view::View) -> Unit {
+    let _ = mobile_ui::ScrollColumn(list, top=fn(c) { mobile_ui::nav_bar_room(c) }, foot=fn(c) { mobile_tokens::page_foot_of(c) }, children=fn(col : view::View) -> Unit {
       for name in names {
         // (one page at a time beside the list: the one there gives way to the one pressed)
         let open = fn() -> Unit {
