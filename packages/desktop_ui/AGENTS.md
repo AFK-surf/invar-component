@@ -274,7 +274,7 @@ under a regular sheet blurred, no bend, drawn once and at rest after) is a subtr
   say is not laid out.
 - A control's own keys are `on_focused_key`: `on_key` is the whole window's, whatever has the focus. The window's
   keymap is the app's: `View::keymap` replaces all of it, so no component calls it (`WINDOW_KEYMAP`); what floats takes
-  `Escape` with `on_key_first` on a node of its own, while it shows alone (`tooltip.pion`).
+  `Escape` with `on_key_first` on a node of its own, while it shows alone (`m_tip.pion`).
 - Every slider goes through `m_slide.pion`: it answers on the press, not past a slop, a press on its knob moves nothing,
   the knob is carried by the point it was taken at; the arrows a step (or `slider_key_share`), Page Up / Down a tenth,
   Home and End its ends.
@@ -282,9 +282,9 @@ under a regular sheet blurred, no bend, drawn once and at rest after) is a subtr
   in it. Its name is its title, its second line its `description`, its count or what is chosen in it its `value`, given to
   `Pressable` (or `pressable_says_more` for a menu's row), never joined into the name; a group's or a menu's own words for
   it keep them. `desktop_audit::unheard_words` finds what is shown and not said, over the whole catalog.
-- What is drawn as a glyph alone says its name to the eye too, in the window's one tip (`tip_names`, `tooltip.pion`); only
+- What is drawn as a glyph alone says its name to the eye too, in the window's one tip (`tip_names`, `m_tip.pion`); only
   the marks everybody knows on the very control they are a part of (a chip's ×, a number's − and +, a row's chevron) say
-  none. `tooltip_test.pion` holds every row of `m_words_follow_test.pion` to it.
+  none. `m_tip_test.pion` holds every row of `m_words_follow_test.pion` to it.
 - What every row has again (its check box, its actions) says which row's it is (`TableWords::act_on_row`). What the keys
   pick up says so, and its place as it goes, as its own value (`TableWords::picked_up`).
 - A side is a start or an end (`padding_logical`, `margin_logical`, `over_logical`: top, end, bottom, start), never a left

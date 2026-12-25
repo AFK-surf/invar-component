@@ -48,7 +48,7 @@ never does.
 | `Select`'s option card opening and closing | `select.pion` |
 | The highlight the pointer sweeps and the keys step: a palette's row, a menu's row, a select's option, a list `Item`, a table's row (hover and chosen) | `selection_fill(instant=true)`, `a_menu_mark.pion`, `a_select_face.pion`, `a_table_row.pion` |
 | A check box's tick and a radio's dot ("a state, not a motion") | `a_check_box.pion`, `a_radio_mark.pion` |
-| A tooltip shown while its neighbour's is up (no delay, no way between) | `tooltip.pion` |
+| A tooltip shown while its neighbour's is up (no delay, no way between) | `m_tip.pion` |
 
 | Animated | Tempo |
 |---|---|
