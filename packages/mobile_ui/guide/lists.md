@@ -17,7 +17,8 @@ thing's own page. A press opens it; what is asked for first, what is late, stand
 
 Take `OutPage` as it is and write your own row and groups.
 
-- **`keys`** says what is shown, in which order: the search, the filter and the groups are all in that one place, and only keys come out of it.
+- **`keys`** says what is shown, in which order: the search (`search_for(typed)`: each word of it, wherever it stands), the filter and the groups are all in that one place, and only keys come out
+  of it. `sorted_by_name` sorts names as they are read, 9 before 10.
 - **Five faces**: the list; on its way (`LoansWaiting`: as rows will stand); did not come (`LoansFailed`: with a way to ask again); nothing there yet (says what will stand here, and offers to
   add the first); nothing found (says for what, and the search stays).
 - **Pulled down it asks again** (`Store::ask_for_loans`): what is there stays while it does, and also when it fails; then a toast says so.

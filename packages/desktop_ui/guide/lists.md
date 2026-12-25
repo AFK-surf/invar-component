@@ -16,10 +16,10 @@
 Take `page_list.pion` as it is, and write your own row (`list_row`) and page (`KitPage`).
 
 - **What outlives the page is in the store**: the search, the filter, the one chosen, how far it was scrolled. One comes back to it as it was left.
-- **`Store::shown` alone says what is listed.** Each word typed may stand anywhere: in the name, the number, the person. Sorted by what several share, a day, it goes on by what never
-  changes, the `id`: else rows change places under the pointer.
-- **`Store::chosen` alone says which thing is shown**, 0 where none is: the list, the page and the browser's address (`guide web`) read it. A press, a key, a filter or a search moves it, to the first
-  that is left (`Store::sift`); an act on the thing does not, though it leave the list: its page stays, and says what became of it.
+- **`Store::shown` alone says what is listed.** `search_for(typed)` finds a thing by each word typed, wherever it stands: in the name, the number, the person. `sorted_by_name` sorts names as
+  they are read, 9 before 10. Sorted by what several share, a day, it goes on by what never changes, the `id`: else rows change places under the pointer.
+- **`Store::chosen` alone says which thing is shown**, 0 where none is: the list, the page and the browser's address (`guide web`) read it. A press or a key moves it; a filter or a search only
+  where it hides it, to the first that is left, at the top of the list (`Store::sift`); an act on the thing does not, though it leave the list: its page stays, and says what became of it.
 - **Faces besides the list**: it is on its way, it did not come, nothing is there yet (`Loaded`). A filter that lets nothing through says so in its words, "Nothing is late"; only a search says
   "Nothing found". Both stand under the search, with the way out, "Show everything".
 - **`PickList`** makes the rows in sight only and stops Tab once. Given `on_select`, ↑ ↓ Home and End pick, and the page beside the list goes with them; without it (the list stands alone) they go
