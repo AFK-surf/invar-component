@@ -98,7 +98,8 @@ const filled = (text, to) => text.replace(/\{(total|moves|groups|install)\}/g, (
 const select = (id, label, options, value) => `<div class="${id}">${selectHtml({ id: `d-${id}`, label, options, value })}</div>`;
 const start = {
   ...Object.fromEntries(Object.entries(sections).map(([id, part]) => [id, part.html(see, facts)])),
-  lang: selectHtml({ id: "lang", label: "Language", value: "en", size: "small", options: [["en", "English", undefined, "en"], ...Object.entries(tongues).map(([to, { name }]) => [to, name, undefined, to])] }),
+  // (at the top of the page, and at its foot)
+  ...Object.fromEntries(["lang", "tongue"].map((id) => [id, selectHtml({ id, label: "Language", value: "en", size: "small", options: [["en", "English", undefined, "en"], ...Object.entries(tongues).map(([to, { name }]) => [to, name, undefined, to])] })])),
   dock:
     select("manner", "Style", [...manners.map(([id, ...both]) => [id, both]), ["", "Custom"]], "plain"),
   four: `<div class="d-four" id="d-four">${["corner", "stroke", "fill", "stance"].map((id) => select(id, axes[id], valuesOf(id).map((v) => [v, words[id][v]]), plain[id])).join("")}</div>`,
