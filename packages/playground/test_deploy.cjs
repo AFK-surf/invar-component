@@ -191,7 +191,7 @@ check("the shell's palette is AffectUI's (affect_theme.pion + mobile_tokens them
   assert.ok(html.includes(':root[data-route="icons"] .pg-ni[data-r="mobile"],:root[data-route="icons"] .pg-dk{display:none}'), "Icons lists its parts in place of the kits");
   // (a row the sidebar gains or loses moves every row under it as the first frame comes: the two lists are one)
   const rows = [...html.match(/<nav class="pg-nv">(.*?)<\/nav>/)[1].matchAll(/data-r="(\w+)">([^<]+)(?:<em>(\d+)<\/em>)?</g)];
-  const side = [...src("affect_sidebar.pion").matchAll(/side_row\(nav, st, "[^"]*", fn\(\) \{ st\.tr\("([^"]+)"/g)].map(m => m[1]);
+  const side = [...src("affect_sidebar.pion").matchAll(/side_row\(nav, st, fn\(\) \{ st\.tr\("([^"]+)"/g)].map(m => m[1]);
   assert.deepStrictEqual(rows.map(r => r[2]), side, "the boot page's places are the sidebar's");
   assert.strictEqual(+rows.find(r => r[1] === "icons")[3], fs.readFileSync(path.join(here, "../../scripts/invar_icons.txt"), "utf8").match(/^[a-z0-9].*/gm).length, "as many icons as the list has");
   for (const r of rows) assert.ok(html.includes(`:root[data-route="${r[1]}"] .pg-ni[data-r="${r[1]}"]`), r[2] + "'s row lit on its route");
