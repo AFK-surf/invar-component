@@ -3,7 +3,7 @@ import { plain, said } from "../views.js";
 
 const SIZE = 480;
 /** What is shown, one after another: all of them move, and fill their place. */
-const turns = ["camera", "bell", "teapot", "rocket", "umbrella"];
+export const turns = ["camera", "bell", "teapot", "scissors", "umbrella"];
 const first = turns[0];
 const REST = 1600; // before an act, and after it
 
@@ -32,11 +32,11 @@ export function start(page, el) {
     body.innerHTML = ink(see, shown);
   };
 
-  /** Its own motion, at this size: the ink moves by the engine, and the line is back when it rests. */
-  async function act() {
+  /** Its own motion, at this size: the ink moves as the engine has it (worked out at build, `page.ready`), and the line is back when it rests. */
+  function act() {
     if (pen.until > performance.now()) return pen.until - performance.now();
     const mine = ++run;
-    const svg = (await page.motion())(shown, 48, plain);
+    const svg = page.ready[shown];
     if (!svg || mine !== run) return 0;
     const ms = parseFloat(svg.match(/dur="([\d.]+)ms"/)?.[1]) || 800;
     body.innerHTML = `<g transform="scale(${SIZE / 48})" stroke-width="${svg.match(/stroke-width="([^"]+)"/)[1]}">${svg.replace(/^<svg[^>]*>|<\/svg>$/g, "")}</g>`;
@@ -57,10 +57,9 @@ export function start(page, el) {
   /* By itself: an act, a rest, the next icon, while it is in sight. */
   let clock;
   let seen = false;
-  let motion = false;
   const after = (ms, f) => (clearTimeout(clock), (clock = setTimeout(f, ms)));
-  const awake = () => seen && motion && !calm.matches && !document.hidden;
-  const play = async () => after((await act()) + REST, next);
+  const awake = () => seen && !calm.matches && !document.hidden;
+  const play = () => after(act() + REST, next);
   async function next() {
     if (!awake()) return;
     // (one played by hand meanwhile is seen to its end)
@@ -81,8 +80,7 @@ export function start(page, el) {
     clearTimeout(clock);
     if (awake()) after(rest, play);
   }
-  new IntersectionObserver(([e]) => ((seen = e.isIntersecting), go()), { threshold: 0.5 }).observe(pen);
+  new IntersectionObserver(([e]) => ((seen = e.isIntersecting), go(400)), { threshold: 0.5 }).observe(pen);
   document.addEventListener("visibilitychange", () => go());
   calm.addEventListener("change", () => go());
-  page.woken.then(page.motion).then(() => ((motion = true), go(0)));
 }
