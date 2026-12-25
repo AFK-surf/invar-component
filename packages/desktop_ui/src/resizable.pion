@@ -548,6 +548,10 @@ pub fn ResizableHandle(
 ///| width `width` (kept by its owner; none said: its own), `split_sidebar_w` at first (`default_width`), dragged
 ///| between `least` and `most` and never leaving the detail under `split_detail_least`; a double click on the
 ///| handle puts it back to `default_width`. `label`: what a screen reader calls the handle.
+///| `folded`: whether the sidebar is put away whole, its owner's to turn (a `SidebarButton` in the detail does), and turned by
+///| the handle: dragged under half of `least`, by Home and by Enter on it. A `Sidebar` in it folds to its rail so where none
+///| is said. Where the detail would be left under `split_detail_least` either folds by itself, and opened there it comes in
+///| over the detail; `folded` is turned on for that and off again with room, so save it as a person turns it, not as it is.
 #render_thread
 pub fn SplitView(
   parent : view::View,
@@ -557,6 +561,7 @@ pub fn SplitView(
   default_width~ : Double = desktop_tokens::split_sidebar_w,
   least~ : Double = desktop_tokens::split_sidebar_least,
   most~ : Double = desktop_tokens::split_sidebar_most,
+  folded? : signals::Signal[Bool],
   label~ : () -> String = fn() { words_here(parent).nav.resize_sidebar },
   disabled~ : () -> Bool = fn() { false },
 ) -> view::View {
@@ -589,31 +594,105 @@ pub fn SplitView(
       let hi = room()
       if x < least { least } else if x > hi { hi } else { x }
     }
+    // (no wider than its least it leaves the detail too little: put away by itself)
+    let narrow = row.memo(fn() {
+      match row.laid_size_told() {
+        Some((rw, _)) => side_pane_narrow(rw, least)
+        None => false
+      }
+    })
+    // (what folds: the pane whole where its owner says so, else the sidebar in it, once that has told)
+    let folds : signals::Signal[Option[SideFold]] = signals::signal_by(match folded {
+      Some(f) => Some(SideFold::{ on: fn() { narrow() || f.get() }, wide: fn() { 0.0 }, turn: fn(on) { view::transition(fn() { f.set(on) }) } })
+      None => None
+    }, same=fn(_a, _b) { false })
+    let shut = fn() { folds.get() is Some(f) && (f.on)() }
+    let stands = fn() {
+      match folds.get() {
+        Some(f) if (f.on)() => (f.wide)()
+        _ => clamp(w.get())
+      }
+    }
+    let away = signals::signal(false)
+    let turns = match folded {
+      Some(f) => {
+        split_view_gives_way(row, f, narrow, away, sidebar)
+        let turn = fn() { view::transition(fn() { f.set(!f.untracked()) }) }
+        sidebar_turns_ctx.provide_is(row, Some(SidebarTurns::{ open: fn() { !f.get() }, turn, label: fn() {
+          let say = words_here(row).nav
+          if f.get() { say.expand_sidebar } else { say.collapse_sidebar }
+        } }))
+        Some(turn)
+      }
+      None => None
+    }
+    let ways = reshape_for(row, fn() { folded is Some(_) && shut() }, motion=desktop_tokens::sidebar_tempo, tells=false)
     let _ = row.box(fn(side : view::View) -> Unit {
+      side_pane_ctx.provide_is(side, Some(SidePane::{ wide: fn() { clamp(w.get()) }, narrow, folds: fn(f) { if folded is None { folds.set(Some(f)) } }, turns, chose: fn() { () } }))
       let _ = side
-      .width(view::Live::By(fn() { Some(clamp(w.get())) }))
+      .width(view::Live::By(fn() { Some(stands()) }))
       .shrink(view::Live::Is(0.0))
       .min_height(view::Live::Is(Some(0.0)))
       .clips(view::Live::Is(true))
       resizable_sides(side, true, fn() { false }, fn() { true })
-      sidebar(side)
+      if folded is None {
+        return sidebar(side)
+      }
+      // (as wide as it stands open whatever cuts it, going out by its own side with the edge of the detail: nothing in it is
+      // laid out again)
+      ways.card(side)
+      let _ = side.lines_up(view::Live::Is(Some(view::Along::End)))
+      side.show(fn() { !away.get() }, at_once=true, fn(whole : view::View) -> Unit {
+        ways.rides(whole)
+        let _ = pressable_put_away(whole, shut)
+        .grow(view::Live::Is(1.0))
+        .shrink(view::Live::Is(0.0))
+        .min_height(view::Live::Is(Some(0.0)))
+        .width(view::Live::By(fn() { Some(clamp(w.get())) }))
+        sidebar(whole)
+      })
     })
-    let value = fn() { clamp(w.get()) }
-    let set = fn(x : Double) { w.set(signals::untracked(fn() { clamp(x) })) }
+    // (dragged under half its least it folds, back past that it opens; folded, a step of the keys opens it)
+    let shut_w = match folds.untracked() { Some(f) => signals::untracked(f.wide); None => least }
+    let dragged = ui::ref_new(fn() { false })
+    let set = fn(x : Double) {
+      if folds.untracked() is Some(f) {
+        let was = signals::untracked(f.on)
+        let now = if was && !(dragged.v)() { x <= shut_w } else { x < (shut_w + least) / 2.0 }
+        if now != was { (f.turn)(now) }
+        if now { return }
+      }
+      w.set(signals::untracked(fn() { clamp(x) }))
+    }
     let h = headless::split(
       row,
       label,
-      value,
-      min=least,
+      stands,
+      min=shut_w,
       max=most,
       step=0.0,
       set,
-      fn(h : view::View, sp : headless::Split) { resizable_handle_look(h, sp, true, false) },
+      fn(h : view::View, sp : headless::Split) {
+        dragged.v = fn() { signals::untracked(fn() { sp.dragging() }) }
+        resizable_handle_look(h, sp, true, false)
+        // (nothing beside it: no edge to draw till a hand or the keys are on it)
+        if folded is Some(_) {
+          let _ = h.group_alpha(view::Live::By(fn() { if !shut() || sp.hovered() || sp.dragging() || sp.focus_shown() { 1.0 } else { 0.0 } }))
+        }
+      },
       axis=headless::SplitAxis::Horizontal,
-      reset=fn() { w.set(signals::untracked(fn() { clamp(default_width) })) },
+      reset=fn() { set(default_width) },
       said_value=fn(x : Double) { (words_here(parent).nav.points)(x.round().to_int()) },
-      disabled~,
+      disabled=fn() { disabled() || (narrow() && folds.get() is Some(_)) },
     )
+    pressable_key(h, fn(k : view::Key) -> Bool {
+      if folds.untracked() is Some(f) && k.mods == 0 && k.code == ui::key_code_enter && !signals::untracked(fn() { disabled() || narrow() }) {
+        (f.turn)(!signals::untracked(f.on))
+        true
+      } else {
+        false
+      }
+    })
     let _ = row.box(fn(d : view::View) -> Unit {
       let _ = d
       .grow(view::Live::Is(1.0))
@@ -626,4 +705,30 @@ pub fn SplitView(
       detail(d)
     })
   })
+}
+
+///| `folded` turned on as `narrow` (followed) leaves the detail too little room and back off with room, where it was off;
+///| turned off meanwhile, what `body` builds comes in over the detail, and `folded` is on again as that goes.
+fn split_view_gives_way(row : view::View, folded : signals::Signal[Bool], narrow : () -> Bool, away : signals::Signal[Bool], body : (view::View) -> Unit) -> Unit {
+  let ours = ui::ref_new(false)
+  let open = signals::signal(false)
+  row.reacts(narrow, fn(on : Bool) -> Unit {
+    if on && !folded.untracked() {
+      ours.v = true
+      folded.set(true)
+    } else if !on && ours.v {
+      ours.v = false
+      folded.set(false)
+    }
+  })
+  row.reacts(fn() { folded.get() }, fn(shut : Bool) -> Unit {
+    if !shut && signals::untracked(narrow) {
+      away.set(true)
+      open.set(true)
+    } else {
+      open.set(false)
+    }
+  }, at_start=false)
+  row.reacts(fn() { open.get() }, fn(on : Bool) -> Unit { if !on && signals::untracked(narrow) { folded.set(true) } }, at_start=false)
+  side_drawer_over(row, open, narrow, away, fn() { words_here(row).nav.sidebar }, body)
 }

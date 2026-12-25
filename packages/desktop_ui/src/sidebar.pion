@@ -150,9 +150,9 @@ pub fn sidebar_width(
 }
 
 ///| How wide a row's words (and what trails them) are laid out in `th`, open or a rail alike: what a row leaves of the
-///| open sidebar past its glyph, so the rail cuts them and lays nothing of them out again.
-fn sidebar_words_w(th : desktop_tokens::Theme, density : desktop_tokens::SidebarDensity) -> Double {
-  density.w() -
+///| sidebar `open` wide past its glyph, so the rail cuts them and lays nothing of them out again.
+fn sidebar_words_w(th : desktop_tokens::Theme, open : Double) -> Double {
+  open -
   2.0 * (th.gap(desktop_tokens::sidebar_inset) + th.gap(desktop_tokens::sidebar_row_pad)) -
   desktop_tokens::sidebar_glyph -
   th.gap(desktop_tokens::sidebar_row_gap)
@@ -544,7 +544,7 @@ fn sidebar_key(plan : SidebarPlan, i : Int) -> String {
 
 ///| How the keys go along the lines of `plan`: to its rows and the titles that fold or have acts (in the rail, to its rows
 ///| alone).
-fn sidebar_keys(plan : signals::Computed[SidebarPlan], rail : signals::Signal[Bool], selected : () -> String, acts : (String) -> Bool) -> LineKeys {
+fn sidebar_keys(plan : signals::Computed[SidebarPlan], rail : signals::Computed[Bool], selected : () -> String, acts : (String) -> Bool) -> LineKeys {
   LineKeys::{
     key: fn(i) { sidebar_key(plan.get(), i) },
     find: fn(key) { plan.get().find(key) },
@@ -604,7 +604,12 @@ fn SidebarActs::shows(self : SidebarActs, key : String, at : (Double, Double), b
 ///| What a sidebar shares with its rows: the reshape of its cause, the rail, what is folded and opened, the words' way.
 struct SidebarState {
   r : Reshape
-  rail : signals::Signal[Bool]
+  // (whether it is a rail now; what opens it then)
+  rail : signals::Computed[Bool]
+  opens : () -> Unit
+  // (how wide it stands open; whether its head and foot are in the drawer over the page now)
+  open_w : () -> Double
+  away : signals::Signal[Bool]
   turned : signals::Signal[Array[String]]
   // (what may be done to its lines, where its owner says any)
   acts : Option[SidebarActs]
@@ -622,7 +627,7 @@ struct SidebarState {
   tip : TipLine
   // (how the row of the place shown is drawn)
   tone : SelectionTone
-  // (how wide it stands open and how tall its rows)
+  // (how tall its rows)
   density : desktop_tokens::SidebarDensity
 }
 
@@ -634,12 +639,16 @@ struct SidebarState {
 ///| (`SelectionTone::Quiet` by default; `Contrast` the ink itself under the canvas's words: a branded sidebar's chosen
 ///| channel standing clear of its deep ground; `Solid` the accent's fill). `density`: how wide it stands and how tall its
 ///| rows (`SidebarDensity`). `head`: the app's own head in place of its button (its `⌘B` kept), a row (two lines are a box
-///| in it); `foot`: what stands at its foot, under every group, gone in the rail: neither seen nor pressed there, no stop of
-///| the keys, read to nobody.
+///| in it), a `SidebarButton` in it to fold it; `foot`: what stands at its foot, under every group. In the rail both are
+///| gone, neither seen nor pressed, no stop of the keys, read to nobody, and its own button stands at its head.
 ///| `turned`: what a person turned, the rows of nested rows opened (by id) and the groups folded (`group:` and the group's
 ///| id), kept by its owner to be saved; the row over the place shown is opened as the sidebar is made. `entries`: what may
 ///| be done to the row of an id, or to a group (`group:` and its id): a menu at the end of its line under the pointer or the
 ///| keys, and wherever a menu is asked for on it; none for a line it gives none.
+///| Beside a page in a window too narrow for both (`split_detail_least`) it is a rail whatever `rail` says, and opened there
+///| it comes in over the page (`SideDrawer`), to go as a place is chosen: `rail` stays what a person said with room. A page
+///| that has a pane of its own beside it is in a `SplitView`, which knows the room left. In a `SplitView` or a `SideDrawer` it
+///| is as wide and as tall as that.
 ///| What stands after it in `parent` rides its edge as it folds and opens. The sidebar's node.
 #render_thread
 pub fn Sidebar(
@@ -680,27 +689,62 @@ pub fn Sidebar(
       None => 0
     })
   }, loc="sidebar plan")
-  // (the cause every shape in it changes for: the rail, a group folded, a row's nested rows opened; `0` again as it is
-  // turned back to where it began)
-  let began : signals::Ref[Option[SidebarShape]] = signals::ref_new(None)
-  let turns = signals::ref_new(0)
-  let shape = signals::computed_ref(fn(_last) {
-    let now = SidebarShape::{ rail: rail.get(), turned: sidebar_set(turned.get()), turn: 0 }
-    match began.v {
-      None => {
-        began.v = Some(now)
-        now
+  // (the pane it stands in, if one holds it: as wide and as tall as that, and no rail where that goes whole)
+  let pane = side_pane_ctx.untracked(parent)
+  let pane_turns = match pane { Some(p) => p.turns; None => None }
+  let open_w = match pane { Some(p) => p.wide; None => fn() { density.w() } }
+  let on_select = match pane {
+    Some(p) => fn(id : String) -> Unit {
+      on_select(id)
+      (p.chose)()
+    }
+    None => on_select
+  }
+  let said_rail = rail
+  parent.box(fn(side : view::View) -> Unit {
+    // (whether the page beside it has too little room)
+    let narrow = match pane {
+      Some(p) => p.narrow
+      None => side.memo(fn() {
+        let w = side.window_w()
+        side.in_row() && w > 0.0 && side_pane_narrow(w, density.w())
+      })
+    }
+    let rail = signals::computed(fn(_last) { pane_turns is None && (said_rail.get() || narrow()) }, loc="sidebar rail")
+    // (the cause every shape in it changes for: the rail, a group folded, a row's nested rows opened; `0` again as it is
+    // turned back to where it began)
+    let began : signals::Ref[Option[SidebarShape]] = signals::ref_new(None)
+    let turns = signals::ref_new(0)
+    let shape = signals::computed_ref(fn(_last) {
+      let now = SidebarShape::{ rail: rail.get(), turned: sidebar_set(turned.get()), turn: 0 }
+      match began.v {
+        None => {
+          began.v = Some(now)
+          now
+        }
+        Some(b) if b.rail == now.rail && sidebar_same(b.turned, now.turned) => now
+        _ => {
+          turns.v = turns.v + 1
+          SidebarShape::{ ..now, turn: turns.v }
+        }
       }
-      Some(b) if b.rail == now.rail && sidebar_same(b.turned, now.turned) => now
-      _ => {
-        turns.v = turns.v + 1
-        SidebarShape::{ ..now, turn: turns.v }
+    }, loc="sidebar shape")
+    let r = reshape_for(side, fn() { shape.get().turn }, motion=desktop_tokens::sidebar_tempo, tells=false)
+    // (come in over the page while there is no room beside it: this window's own, `rail` let be)
+    let over = signals::signal(false)
+    let away = signals::signal(false)
+    let opens = fn() {
+      if signals::untracked(narrow) {
+        away.set(true)
+        over.set(true)
+      } else {
+        said_rail.set(false)
       }
     }
-  }, loc="sidebar shape")
-  let r = reshape_for(parent, fn() { shape.get().turn }, motion=desktop_tokens::sidebar_tempo, tells=false)
-  let turn_rail = fn() { r.change(fn() { rail.set(!rail.untracked()) }) }
-  parent.box(fn(side : view::View) -> Unit {
+    let turn_rail = match pane_turns {
+      Some(f) => f
+      None => fn() { r.change(fn() { if rail.untracked() { opens() } else { said_rail.set(true) } }) }
+    }
     // (inverted: the whole of it, its rows, tips and menus, in the other look, said as a preset, never a colour)
     if look == SidebarLook::Inverted {
       desktop_tokens::provide_look(side, fn(p) { p.inverted() })
@@ -713,8 +757,10 @@ pub fn Sidebar(
     let kind = if look == SidebarLook::Flush { SurfaceKind::Canvas } else { SurfaceKind::Sidebar }
     let _ = surface(side, kind, radius=SurfaceRadius::Step(desktop_tokens::Radius::None))
     let _ = side
-    .width(view::Live::By(fn() { Some(sidebar_width(desktop_tokens::theme(side), rail.get(), density~)) }))
-    .shrink(view::Live::Is(0.0))
+    .width(view::Live::By(fn() { Some(if rail.get() { sidebar_width(desktop_tokens::theme(side), true) } else { open_w() }) }))
+    .grow(view::Live::Is(if pane is Some(_) { 1.0 } else { 0.0 }))
+    .shrink(view::Live::Is(if pane is Some(_) { 1.0 } else { 0.0 }))
+    .min_height(view::Live::Is(if pane is Some(_) { Some(0.0) } else { None }))
     .clips(view::Live::Is(true))
     .gap(view::Live::By(fn() { desktop_tokens::theme(side).gap(desktop_tokens::sidebar_row_between) }))
     .padding(view::Live::By(fn() {
@@ -736,7 +782,7 @@ pub fn Sidebar(
       if foot is Some(_) { 0.0 } else { desktop_tokens::theme(side).gap(desktop_tokens::sidebar_inset) }
     }, motion=desktop_tokens::sidebar_tempo, keys~)
     // (each row's tip and press read the rail: told to all in sight as it turns, seldom)
-    rail.set_broadcast(true)
+    said_rail.set_broadcast(true)
     // (the place shown, or in the rail the row its nested place shown is folded into)
     let is_chosen = side.selected(fn() {
       let p = plan.get()
@@ -747,7 +793,7 @@ pub fn Sidebar(
       Some(_) => Some(SidebarActs::{ card: MenuCard::new(), at: ui::ref_new((0.0, 0.0)), of: signals::signal("") })
       None => None
     }
-    let st = SidebarState::{ r, rail, turned, acts, plan, shape, lines, measure, wide, is_chosen, tip, tone: selection_tone, density }
+    let st = SidebarState::{ r, rail, opens, open_w, away, turned, acts, plan, shape, lines, measure, wide, is_chosen, tip, tone: selection_tone, density }
     let _ = side.on_key(fn(k : view::Key) -> Bool {
       let p = desktop_tokens::platform_now(side)
       let mods = if p == desktop_tokens::DesktopPlatform::Mac { ui::mod_cmd } else { ui::mod_ctrl }
@@ -758,6 +804,7 @@ pub fn Sidebar(
         false
       }
     })
+    sidebar_turns_ctx.provide_is(side, Some(SidebarTurns::{ open: fn() { !rail.get() }, turn: turn_rail, label: fn() { if rail.get() { expand() } else { collapse() } } }))
     // (its head: the button that turns it, where the rail keeps it; or the app's own, at least as tall)
     let _ = side.box(fn(hd : view::View) -> Unit {
       let _ = hd
@@ -779,11 +826,22 @@ pub fn Sidebar(
       match head {
         Some(f) => {
           let _ = hd.min_height(row_h(hd, desktop_tokens::sidebar_head_h)).clips(view::Live::Is(true))
-          f(hd)
+          sidebar_part(hd, st, fn(whole : view::View) -> Unit {
+            let _ = whole.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle)))
+            f(whole)
+          })
+          // (gone in the rail: its own button there, so there is always one that opens it)
+          let _ = hd.box(fn(own : view::View) -> Unit {
+            let _ = pressable_put_away(own, fn() { !rail.get() })
+            .over_logical(view::Live::By(fn() { (Some(0.0), None, Some(0.0), Some(desktop_tokens::sidebar_head_btn_x(desktop_tokens::theme(own)))) }))
+            .center()
+            .group_alpha(view::Live::By(fn() { 1.0 - st.seen(own) }))
+            let _ = SidebarButton(own)
+          })
         }
         None => {
           let _ = hd.height(row_h(hd, desktop_tokens::sidebar_head_h))
-          let _ = IconButton(hd, icon=invar_icons::panel_left(), size=IconButtonSize::Compact, label=fn() { if rail.get() { expand() } else { collapse() } }, on_press=turn_rail, turned=fn() { !rail.get() })
+          let _ = SidebarButton(hd)
         }
       }
     })
@@ -819,19 +877,36 @@ pub fn Sidebar(
             let x = desktop_tokens::theme(ft).gap(desktop_tokens::sidebar_inset)
             (x, 0.0, x, 0.0)
           }))
-          .group_alpha(view::Live::By(fn() { st.seen(ft) }))
-          let _ = pressable_put_away(ft, fn() { rail.get() })
-          // (as wide as the open sidebar leaves it, the rail cutting it as it does a row's words, never laying it out again)
-          let _ = ft.box(fn(whole : view::View) -> Unit {
-            let _ = whole.shrink(view::Live::Is(0.0)).width(view::Live::By(fn() {
-              Some(density.w() - 2.0 * desktop_tokens::theme(whole).gap(desktop_tokens::sidebar_inset))
-            }))
-            f(whole)
-          })
+          sidebar_part(ft, st, f)
         })
       }
       None => ()
     }
+    // (what folds in a pane that does not go whole; with too little room there, or in the window, opened over the page)
+    if pane_turns is None {
+      if pane is Some(p) {
+        (p.folds)(SideFold::{ on: fn() { rail.get() }, wide: fn() { sidebar_width(desktop_tokens::theme(side), true) }, turn: fn(on) { r.change(fn() { said_rail.set(on) }) } })
+      }
+      // (turned by the app meanwhile, it goes)
+      side.reacts(fn() { said_rail.get() }, fn(_on : Bool) -> Unit { over.set(false) }, at_start=false)
+      // (made in its look already)
+      let look = if look == SidebarLook::Flush { look } else { SidebarLook::Recessed }
+      side_drawer_over(side, over, narrow, away, label, fn(panel : view::View) -> Unit {
+        let _ = Sidebar(panel, groups~, selected~, on_select~, rail=said_rail, label~, shortcut~, collapse~, expand~, look~, selection_tone~, density~, head?=head, foot?=foot, turned~, entries?=entries)
+      })
+    }
+  })
+}
+
+///| What the app puts at a sidebar's head or foot, `f`, in `v`: as wide as the open sidebar leaves it, the rail cutting it as it
+///| does a row's words, never laying it out again; gone in the rail, and let go of while the drawer over the page has it.
+fn sidebar_part(v : view::View, st : SidebarState, f : (view::View) -> Unit) -> Unit {
+  v.show(fn() { !st.away.get() }, at_once=true, fn(whole : view::View) -> Unit {
+    let _ = pressable_put_away(whole, fn() { st.rail.get() })
+    .shrink(view::Live::Is(0.0))
+    .width(view::Live::By(fn() { Some((st.open_w)() - 2.0 * desktop_tokens::theme(whole).gap(desktop_tokens::sidebar_inset)) }))
+    .group_alpha(view::Live::By(fn() { st.seen(whole) }))
+    f(whole)
   })
 }
 
@@ -905,7 +980,7 @@ fn sidebar_title(slot : view::View, st : SidebarState, line : signals::Signal[Li
       .shrink(view::Live::Is(0.0))
       .width(view::Live::By(fn() {
         let th = desktop_tokens::theme(words)
-        Some(sidebar_words_w(th, st.density) + desktop_tokens::sidebar_glyph + th.gap(desktop_tokens::sidebar_row_gap))
+        Some(sidebar_words_w(th, (st.open_w)()) + desktop_tokens::sidebar_glyph + th.gap(desktop_tokens::sidebar_row_gap))
       }))
       .group_alpha(view::Live::By(fn() { st.seen(words) }))
       let chevron = fn() {
@@ -981,7 +1056,7 @@ fn sidebar_row(
     } else if st.rail.untracked() {
       st.lines.stays(line.untracked().at)
       st.r.change(fn() {
-        st.rail.set(false)
+        (st.opens)()
         if !signals::untracked(open_now) { turn() }
       })
     } else {
@@ -1054,7 +1129,7 @@ fn sidebar_row(
           .lines_up(view::Live::Is(Some(view::Along::Middle)))
           .gap(view::Live::By(fn() { desktop_tokens::theme(words).gap(desktop_tokens::sidebar_row_gap) }))
           .shrink(view::Live::Is(0.0))
-          .width(view::Live::By(fn() { Some(sidebar_words_w(desktop_tokens::theme(words), st.density)) }))
+          .width(view::Live::By(fn() { Some(sidebar_words_w(desktop_tokens::theme(words), (st.open_w)())) }))
           .group_alpha(view::Live::By(fn() { st.seen(words) }))
           let l = Label(words, text=fn() { line.get().of.label }, style=desktop_tokens::sidebar_row_style, weight=if face.unread {
             desktop_tokens::sidebar_unread_weight
