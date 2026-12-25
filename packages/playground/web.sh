@@ -2,11 +2,17 @@
 # Builds the playground for the web: a private copy of the package with a wasm32 main (the host's settings, the
 # clipboard, the address bar's hash and links out wired through storage.mjs), then Invar's own web build, its JS minified.
 #   INVAR_ROOT=<the pinned invar checkout> bash packages/playground/web.sh [out_dir]
+# PG_SITE_FACE=<address>: the site's words, and the looks it shows in Inter, in the typeface served there (`regular.woff2`, `medium.woff2`), whose files
+# are not in this repository; unsaid, in Inter as everything else.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 pkg=packages/playground
 out="${1:-target/playground-web}"
 : "${INVAR_ROOT:?Set INVAR_ROOT to the pinned Invar checkout}"
+if [[ -n "${PG_SITE_FACE:-}" && ! "$PG_SITE_FACE" =~ ^https://[A-Za-z0-9./_-]+$ ]]; then
+  echo "PG_SITE_FACE is not an https address: $PG_SITE_FACE" >&2
+  exit 2
+fi
 stage=$(mktemp -d packages/playground-web.XXXXXXXX)
 trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/src"
@@ -66,6 +72,12 @@ fn main() -> Unit {
   })
 }
 PION
+if [ -n "${PG_SITE_FACE:-}" ]; then
+  # (asked for as the page starts, before a word is set)
+  sed -i.bak "s@^  ui::run(\"Invar UI\"@  site_face_from(\"$PG_SITE_FACE/regular.woff2\", \"$PG_SITE_FACE/medium.woff2\")\n&@" "$stage/src/main.pion"
+  rm "$stage/src/main.pion.bak"
+  grep -q site_face_from "$stage/src/main.pion"
+fi
 mkdir -p "$stage/tools/scripts" "$stage/tools/web"
 cp "$INVAR_ROOT/scripts/invar" "$stage/tools/scripts/"
 cp "$INVAR_ROOT"/web/{host.js,host_webgpu.js,pion_host_bridge.mjs,pion_wasm_rt_web.min.mjs,inter.woff2,index.html} "$stage/tools/web/"

@@ -16,9 +16,15 @@ Live: <https://afk-surf.github.io/invar-ui/>
 
 ## Home
 
-- `src/home_page.pion`: `#/`, over the whole window: what the library is, its index by section, a few of the phone's
-  components, how to add it, questions. Its words stand on one type scale (`HomeType`), its title in Inter Variable's
-  display end (`fonts/InterVariableDisplay.ttf`, `scripts/subset_inter_variable.py --display`).
+- `src/home_page.pion`: `#/`, over the whole window, on two columns: the name, the ways on and each section's label in the
+  first, what they are of in the second. The title says what the library is in ink and the rest in grey; how it is made,
+  its index by section, how to add it and questions follow, set apart by white space alone. Its words stand on one type
+  scale (`HomeType`), its title in Inter Variable's display end (`fonts/InterVariableDisplay.ttf`,
+  `scripts/subset_inter_variable.py --display`).
+- The site is set in Inter, as its components are. The published site sets its own words, and every look shown there that
+  names Inter, in Suisse Int'l, a licensed typeface whose files are in no branch of this repository:
+  `PG_SITE_FACE=<address> bash packages/playground/web.sh` has the page ask for them where they are served
+  (`site_face_from` in `src/kit.pion`), Inter standing in until they come.
 - `src/home_wall.pion`: the live cards beside the title, turned by the look chosen (`home_looks`).
 - `#/components` is the Mobile library, `#/desktop` the Desktop one.
 
