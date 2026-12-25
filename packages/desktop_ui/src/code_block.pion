@@ -6,7 +6,7 @@
 ///| face, coloured quietly by `code_core` (`desktop_tokens::code_ink`); a gutter of line numbers in tabular figures and
 ///| the tertiary ink stands before them, as wide as the longest number. Lines longer than the block pan across together
 ///| under a sideways wheel (`pan_across`), never wrapping; `max_lines` caps how tall it grows (the rest scrolls inside
-///| it, and only the lines in sight are made). A line said to stand out (`marked`) lies on the accent's low wash across the block.
+///| it). Only the lines in sight are made (`pan_lines`), whatever scrolls them. A line said to stand out (`marked`) lies on the accent's low wash across the block.
 ///|
 ///| The copy button's glyph turns into a tick by its shape as the words are copied (`copy_check_shapes`: one figure
 ///| drawn throughout, nothing laid out) and back after `code_copied_ms`; pressed again on its way it turns back from
@@ -193,21 +193,45 @@ struct CodeBlockLine {
   open : Bool
 }
 
-///| The lines of `src` in `lang`.
-fn code_block_lines(lang : String, src : String) -> Array[CodeBlockLine] {
-  let lines = code_lines(src)
-  let open = code_lines_open(lang, lines)
-  let out : Array[CodeBlockLine] = []
-  for i, l in lines {
-    out.push(CodeBlockLine::{ no: i + 1, words: l, open: open[i] })
+///| A block's text as it is read: the text and its language, its lines, where in the text the last of them starts, and the
+///| words of the widest before that one.
+struct CodeBlockRead {
+  lang : String
+  src : String
+  lines : Array[CodeBlockLine]
+  last : Int
+  wide : String
+}
+
+///| `src` in `lang` read into its lines. One that goes on from what `was` read (an answer being written out) is read on from
+///| the last line of that: a line more costs itself, however many are over it.
+fn code_block_read(was : Option[CodeBlockRead], lang : String, src : String) -> CodeBlockRead {
+  let lines : Array[CodeBlockLine] = []
+  let mut from = 0
+  let mut open = false
+  let mut wide = ""
+  if was is Some(was) && was.lang == lang && src.starts_with(was.src) {
+    lines.extend(was.lines)
+    if lines.pop() is Some(last) { open = last.open }
+    from = was.last
+    wide = was.wide
   }
-  out
+  let more = code_lines(src.slice(from, src.length()).to_string())
+  let opens = code_lines_open(lang, more, in_comment=open)
+  let over = [wide]
+  for i, words in more {
+    lines.push(CodeBlockLine::{ no: lines.length() + 1, words, open: opens[i] })
+    if i + 1 < more.length() { over.push(words) }
+  }
+  let mut last = src.length()
+  while last > from && src.code_unit_at(last - 1).to_int() != 10 { last = last - 1 }
+  CodeBlockRead::{ lang, src, lines, last, wide: code_widest(over) }
 }
 
 ///| A block of `code` (followed) in `lang` (followed; `""`: plain), under a head saying `title` where said, else its
 ///| language (see the file's head). `numbers`: its gutter of line numbers. `marked` (followed): the numbers of the lines
-///| that stand out. `max_lines`: how many lines it shows before it scrolls inside itself, only those in sight made (`0`:
-///| all of them shown and made, so code of some hundreds of lines or more is told how many). `head`: whether it
+///| that stand out. `max_lines`: how many lines it shows before it scrolls inside itself (`0`: all of them, scrolled by the
+///| page). `head`: whether it
 ///| has a head at all (a block in running words may go without). `gives_way`: held shorter by what holds it (a dialog in
 ///| a short window), it is as short, its head kept and its lines scrolling under it. `copy_text`, `on_copied`, `words`: its copy button's.
 #render_thread
@@ -225,16 +249,14 @@ pub fn CodeBlock(
   on_copied? : (String) -> Unit,
   words~ : () -> CopyWords = fn() { words_here(parent).copy },
 ) -> view::View {
-  let lines = signals::computed_ref(fn(_) { code_block_lines(lang(), code()) })
+  let read = signals::computed_ref(fn(was) { code_block_read(was, lang(), code()) })
   // (how many figures the longest number takes: every line told only as that changes, never as a line is written)
-  let digits = signals::computed_ref(fn(_) { code_digits(lines.get().length()) })
+  let digits = signals::computed_ref(fn(_) { code_digits(read.get().lines.length()) })
   let _ = digits.set_broadcast(true)
   let style = desktop_tokens::code_style
   let line_h = fn(v : view::View) -> Double { desktop_tokens::style_line_of(v, style) + 2.0 * desktop_tokens::code_line_lead }
-  // (scrolled down inside itself, it makes the lines in sight alone)
-  let scroll = if max_lines > 0 || gives_way { Some(view::Scroll::new()) } else { None }
-  // (how tall what scrolls it stands in a column that gives it less, as last laid out; before that the window's height)
-  let given = signals::signal(-1.0)
+  // (scrolled down inside itself; else by the page, and read out whole)
+  let capped = max_lines > 0 || gives_way
   Surface(parent, kind=SurfaceKind::Well, radius=SurfaceRadius::R(desktop_tokens::code_r), clips=true, children=fn(w : view::View) -> Unit {
     let _ = code_frame(w)
     if gives_way {
@@ -271,32 +293,21 @@ pub fn CodeBlock(
         }))
         let _ = row.box(fn(col : view::View) -> Unit {
           let _ = col.shrink(view::Live::Is(0.0)).fills_across(view::Live::Is(true))
-          let make = fn(slot : view::View, l : signals::Signal[CodeBlockLine]) -> Unit { code_block_line(slot, digits, lang, l, numbers, marked, style) }
-          match scroll {
-            Some(s) =>
-            pan_lines_in_sight(
-              col,
-              fn() { s.drawn_now() },
-              fn() { lines.get() },
-              fn(l : CodeBlockLine) -> Int { l.no },
-              home=fn(l : CodeBlockLine) -> Int { l.no - 1 },
-              line=fn() { line_h(col) },
-              tall=fn() {
-                // (as tall as it was laid out, however tall: given all its lines take, what holds the block scrolls it)
-                let h = given.get()
-                let most = if max_lines > 0 { line_h(col) * max_lines.to_double() } else if h >= 0.0 { h } else { col.window_h() }
-                if h >= 0.0 && h < most { h } else { most }
-              },
-              wide=col.memo(fn() { code_block_wide(col, lines.get(), if numbers { digits.get() } else { 0 }) }),
-              make,
-            )
-            None => pan_lines(col, fn() { lines.get() }, fn(l : CodeBlockLine) -> Int { l.no }, make)
-          }
+          let line = col.memo(fn() { line_h(col) })
+          pan_lines(
+            col,
+            fn() { read.get().lines },
+            fn(_i, l) { l.no },
+            top=fn(i) { line() * i.to_double() },
+            wide=col.memo(fn() { code_block_wide(col, read.get(), if numbers { digits.get() } else { 0 }) }),
+            told=fn() { !capped && ui::screen_reader_on() },
+            fn(slot, l) { code_block_line(slot, digits, lang, l, numbers, marked, style) },
+          )
         })
       })
       })
     }
-    if max_lines > 0 || gives_way {
+    if capped {
       let _ = w.box(fn(cap : view::View) -> Unit {
         if max_lines > 0 {
           let _ = cap.max_height(view::Live::By(fn() {
@@ -306,9 +317,8 @@ pub fn CodeBlock(
         }
         if gives_way {
           let _ = cap.shrink(view::Live::Is(1.0)).min_height(view::Live::Is(Some(0.0)))
-          let _ = base_sized(cap, fn(_w, h) { given.set(h) })
         }
-        let _ = ui::scroll_box(cap, scroll?=scroll, fill=false, fn(inner : view::View) -> Unit { body(inner) })
+        let _ = ui::scroll_box(cap, fill=false, fn(inner : view::View) -> Unit { body(inner) })
       })
     } else {
       body(w)
@@ -316,15 +326,12 @@ pub fn CodeBlock(
   })
 }
 
-///| How wide the widest of `lines` is laid out in `v` behind a gutter of `digits` figures (`0`: none).
-fn code_block_wide(v : view::View, lines : Array[CodeBlockLine], digits : Int) -> Double {
+///| How wide the widest line of `read` is laid out in `v` behind a gutter of `digits` figures (`0`: none).
+fn code_block_wide(v : view::View, read : CodeBlockRead, digits : Int) -> Double {
   let th = desktop_tokens::theme(v)
   let gutter = if digits > 0 { desktop_tokens::column_grown(v, desktop_tokens::code_digit_w * digits.to_double()) + th.gap(desktop_tokens::code_gutter_gap) } else { 0.0 }
-  let words : Array[String] = []
-  for l in lines {
-    words.push(l.words)
-  }
-  2.0 * th.gap(desktop_tokens::code_pad_x) + gutter + code_widest(v, words)
+  let last = read.lines[read.lines.length() - 1].words
+  2.0 * th.gap(desktop_tokens::code_pad_x) + gutter + code_width(v, code_widest([read.wide, last]))
 }
 
 ///| What a block is called: its title where said, else its language, else what `v` says code is.
@@ -345,7 +352,7 @@ fn code_block_line(
   slot : view::View,
   digits : signals::Computed[Int],
   lang : () -> String,
-  l : signals::Signal[CodeBlockLine],
+  l : () -> CodeBlockLine,
   numbers : Bool,
   marked : () -> Array[Int],
   style : desktop_tokens::TextStyle,
@@ -358,7 +365,7 @@ fn code_block_line(
   let _ = code_wash(slot, fill=fn() {
     let th = desktop_tokens::theme(slot)
     let under = surface_fill_here(slot)
-    if marked().contains(l.get().no) { desktop_tokens::code_mark_wash(th, under) } else { desktop_tokens::with_alpha(under, 0.0) }
+    if marked().contains(l().no) { desktop_tokens::code_mark_wash(th, under) } else { desktop_tokens::with_alpha(under, 0.0) }
   })
   if numbers {
     let _ = slot.box(fn(g : view::View) -> Unit {
@@ -368,12 +375,12 @@ fn code_block_line(
       .shrink(view::Live::Is(0.0))
       .min_width(view::Live::By(fn() { Some(desktop_tokens::column_grown(g, desktop_tokens::code_digit_w * digits.get().to_double())) }))
       .margin_logical(view::Live::By(fn() { (0.0, desktop_tokens::theme(g).gap(desktop_tokens::code_gutter_gap), 0.0, 0.0) }))
-      let _ = Label(g, text=fn() { l.get().no.to_string() }, style~, ink=Ink::Tertiary, tabular=true, face=hostapi::face_code)
+      let _ = Label(g, text=fn() { l().no.to_string() }, style~, ink=Ink::Tertiary, tabular=true, face=hostapi::face_code)
     })
   }
   let _ = slot.box(fn(row : view::View) -> Unit {
     let _ = code_line(row, pieces=fn() {
-      let line = l.get()
+      let line = l()
       code_pieces(line.words, code_line_runs(lang(), line.words, in_comment=line.open).0)
     })
   })

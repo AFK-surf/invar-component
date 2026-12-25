@@ -58,103 +58,241 @@ pub fn pan_across(clip : view::View, body : (view::View) -> Unit, fades~ : Bool 
   })
 }
 
-///| `items` (followed) laid one after another in `col` (a block's lines), each made by
-///| `make` in its own node and kept by its `key`, in runs of `pan_run` (no box of their own: laid out by `col`): a line changed or written at the foot is told to its own run, the others only compared whole, so
-///| a long block costs a line more what a short one does. All of it is made: what is panned across has no window of its
-///| own, down it the page scrolls.
+///| One line of a column (`pan_lines`): which it is, how far down the column it stands, how tall, and what it is.
+#derive(Eq)
+struct PanLine[T] {
+  at : Int
+  top : Double
+  tall : Double
+  of : T
+}
+
+///| What is in sight of a column, from how far down it to how far, in its own points; how far down all that is scrolled it
+///| stands (`place`) and how tall it is (`tall`): both the same as it is only scrolled; and whether all that moved it had
+///| set out as it was looked at (`settled`).
+#derive(Eq)
+struct PanSight {
+  from : Double
+  to : Double
+  place : Double
+  tall : Double
+  settled : Bool
+}
+
+///| The lines of a column that are nodes, in runs (the first, and one past the last), and what was in sight of it.
+struct PanMade {
+  sight : PanSight
+  runs : Array[(Int, Int)]
+}
+
+///| `items` (followed) one under another down `col` (a block's lines), each made by `make` in a node of its own and kept by
+///| its `key` (told which it is, and it). Where each stands is known with none of them made: the `i`th `top` (followed) down
+///| `col`, one past the last where they end; and so is how wide the widest is (`wide`, followed). `col` is as big as all of
+///| them, and only those in sight of what scrolls it are nodes, be that its own scroll or the page's: thousands of lines
+///| cost what a screenful does, and neither a bar nor how far it pans changes as they come and go. All of them are nodes
+///| where nothing scrolls it, and while `told` (followed: a screen reader on, that reads past what is in sight).
+///|
+///| A line scrolled out of sight is let go of at once. As anything else moves the column or its lines, all that are nodes
+///| stay till that has set out, and then those on the way to where it goes: they are drawn there. `reshape`: what each goes
+///| with (`Reshape::rides`), all of them there till it is over; one that comes in sight meanwhile goes on with the one over
+///| it.
+///|
+///| `stops` (followed, rising): those the keys stop at. The first and the last of them, and the ones round where the keys
+///| were last, are nodes too: Tab goes from one to the next out of sight as in it.
 pub fn pan_lines[T : Eq, K : collections::Hash + Eq + collections::MapKey](
   col : view::View,
   items : () -> Array[T],
-  key : (T) -> K,
-  make : (view::View, signals::Signal[T]) -> Unit,
-) -> Unit {
-  m_pan_runs(col, fn() {
-    let all = items()
-    let runs : Array[(Int, Array[T])] = []
-    let mut run : Array[T] = []
-    for x in all {
-      run.push(x)
-      if run.length() == desktop_tokens::pan_run {
-        runs.push((runs.length(), run))
-        run = []
-      }
-    }
-    if run.length() > 0 {
-      runs.push((runs.length(), run))
-    }
-    runs
-  }, key, make)
-}
-
-///| The items of `runs` (followed: each run's number and what is in it) one after another in `col`, a run no box.
-fn m_pan_runs[T : Eq, K : collections::Hash + Eq + collections::MapKey](
-  col : view::View,
-  runs : () -> Array[(Int, Array[T])],
-  key : (T) -> K,
-  make : (view::View, signals::Signal[T]) -> Unit,
-) -> Unit {
-  col.each(runs, fn(r : (Int, Array[T])) -> Int { r.0 }, fn(slot : view::View, r : signals::Signal[(Int, Array[T])]) -> Unit { slot.each(fn() { r.get().1 }, key, make, at_once=true) }, at_once=true, contents=true)
-}
-
-///| How many of `n` lines of `line` tall each stand in sight scrolled `at` down, `tall` of them shown, with a few more on
-///| either side (`pan_over`): the first of them and one past the last.
-fn pan_in_sight(n : Int, line : Double, at : Double, tall : Double) -> (Int, Int) {
-  if line <= 0.0 {
-    return (0, n)
-  }
-  let over = desktop_tokens::pan_over
-  let lo = (at / line).floor().to_int() - over
-  let hi = ((at + tall) / line).ceil().to_int() + over
-  // (scrolled past the last line, as lines are taken away: the last of them, till it is put back)
-  let hi = if hi > n { n } else { hi }
-  let most = n - (tall / line).ceil().to_int() - over
-  let lo = if lo > most { most } else { lo }
-  (if lo < 0 { 0 } else { lo }, if hi < 0 { 0 } else { hi })
-}
-
-///| `items` (followed) laid one after another down `col`, each `line` (followed) tall, in what is scrolled `at` (followed)
-///| down and shows `tall` (followed) of: those in sight alone are made, each by `make` in its own node kept by its `key`, a line come into sight made as
-///| it does, one gone let go of. `col` is as tall as all of them and at least `wide` (followed: the widest of them), so
-///| neither its bar nor how far it pans changes as it is scrolled. `home`: a number of its own an item keeps whatever
-///| comes over it, rising down `items` (they are kept in runs of `pan_run` numbers, as `pan_lines` does). A thousand lines cost what a screenful does.
-pub fn pan_lines_in_sight[T : Eq, K : collections::Hash + Eq + collections::MapKey](
-  col : view::View,
-  at : () -> Double,
-  items : () -> Array[T],
-  key : (T) -> K,
-  home~ : (T) -> Int,
-  line~ : () -> Double,
-  tall~ : () -> Double,
+  key : (Int, T) -> K,
+  top~ : (Int) -> Double,
   wide~ : () -> Double,
-  make : (view::View, signals::Signal[T]) -> Unit,
+  told~ : () -> Bool = fn() { false },
+  stops~ : () -> Array[Int] = fn() { [] },
+  reshape? : Reshape,
+  make : (view::View, () -> T) -> Unit,
 ) -> Unit {
-  let all = signals::computed_ref(fn(_was : Option[Array[T]]) -> Array[T] { items() })
-  let seen = col.memo(fn() -> (Int, Int) { pan_in_sight(all.get().length(), line(), at(), tall()) })
-  // (the room of those before and after them kept in it)
-  let _ = col
-  .min_width(view::Live::By(fn() { Some(wide()) }))
-  .padding(view::Live::By(fn() {
-    let (lo, hi) = seen()
-    let h = line()
-    (0.0, h * lo.to_double(), 0.0, h * (all.get().length() - hi).to_double())
-  }))
-  m_pan_runs(col, fn() -> Array[(Int, Array[T])] {
-    let (lo, hi) = seen()
-    let a = all.get()
-    let end = if hi < a.length() { hi } else { a.length() }
-    let runs : Array[(Int, Array[T])] = []
-    for i in lo..<end {
-      let r = home(a[i]) / desktop_tokens::pan_run
-      if runs.length() == 0 || runs[runs.length() - 1].0 != r {
-        runs.push((r, []))
+  // (none till it is told where it stands, in the pass that lays it out: seen with its lines from its first frame)
+  let sight = signals::signal(if col.scroll_holding() is Some(_) { PanSight::{ ..m_pan_whole, to: 0.0, from: 0.0 } } else { m_pan_whole })
+  let looks = fn() {
+    guard m_pan_sight(col) is Some(now) else { return }
+    let was = sight.untracked()
+    let settled = was.settled && now.scrolled(was)
+    sight.set(PanSight::{ ..now, settled })
+    if !settled { m_pan_then(col, fn() { if m_pan_sight(col) is Some(now) { sight.set(now) } }) }
+  }
+  // (moved under what scrolls it, and that taller or shorter)
+  let _ = col.on_layout(fn(_x : Double, _y : Double, _w : Double, _h : Double) { looks() })
+  let _ = col.on_visibility(fn(_seen : Bool, _part : Option[(Double, Double, Double, Double)]) { looks() }, every_rect=true)
+  // (the line the keys were last in)
+  let keyed = signals::signal(-1)
+  // (what each that goes with others is made in)
+  let slots : Map[K, view::View] = Map::new()
+  let slot_of = fn(i : Int) -> Option[view::View] { slots.get(key(i, signals::untracked(items)[i])) }
+  let made = signals::computed_by(fn(was : Option[PanMade]) -> PanMade {
+    let n = items().length()
+    let sight = sight.get()
+    let mut runs = m_pan_with([], if told() { (0, n) } else { m_pan_between(n, top, sight) }, n)
+    let goes = signals::untracked(fn() { reshape is Some(r) && r.goes() })
+    if was is Some(was) && (goes || !sight.settled || sight == was.sight) {
+      for r in was.runs { runs = m_pan_with(runs, r, n) }
+      // (those under one on its way are as far off their places as that is)
+      if goes {
+        for k, r in was.runs {
+          guard r.1 <= n && slot_of(r.1 - 1) is Some(last) else { continue }
+          let by = reshape_off(last)
+          let (from, to) = m_pan_between(n, top, PanSight::{ ..sight, from: sight.from - by, to: sight.to - by })
+          let end = if k + 1 < was.runs.length() { was.runs[k + 1].0 } else { n }
+          runs = m_pan_with(runs, (if from > r.1 { from } else { r.1 }, if to < end { to } else { end }), n)
+        }
       }
-      runs[runs.length() - 1].1.push(a[i])
     }
-    runs
-  }, key, fn(slot : view::View, x : signals::Signal[T]) -> Unit {
-    let _ = slot.height(view::Live::By(fn() { Some(line()) })).shrink(view::Live::Is(0.0))
-    make(slot, x)
-  })
+    let stops = stops()
+    let next = m_pan_first(stops.length(), fn(i) { stops[i] < keyed.get() })
+    for i in [0, next - 1, next, next + 1, stops.length() - 1] {
+      if i >= 0 && i < stops.length() { runs = m_pan_with(runs, (stops[i], stops[i] + 1), n) }
+    }
+    PanMade::{ sight, runs }
+  }, same=fn(a, b) { a.runs == b.runs }, loc="pan lines")
+  // (the one next over it that is a node)
+  let over = fn(i : Int) -> Option[view::View] {
+    let mut at = -1
+    for r in made.untracked().runs {
+      if r.0 < i { at = if r.1 < i { r.1 - 1 } else { i - 1 } }
+    }
+    if at < 0 { None } else { slot_of(at) }
+  }
+  let _ = col
+  .shrink(view::Live::Is(0.0))
+  .min_width(view::Live::By(fn() { Some(wide()) }))
+  .height(view::Live::By(fn() { Some(top(items().length())) }))
+  // (in runs of `pan_run`, no box of their own: a line changed is told to its own run, the others only compared whole)
+  col.each(fn() -> Array[(Int, Array[PanLine[T]])] {
+    let all = items()
+    let out : Array[(Int, Array[PanLine[T]])] = []
+    for r in made.get().runs {
+      for i in r.0..<r.1 {
+        let run = i / desktop_tokens::pan_run
+        if out.length() == 0 || out[out.length() - 1].0 != run { out.push((run, [])) }
+        out[out.length() - 1].1.push(PanLine::{ at: i, top: top(i), tall: top(i + 1) - top(i), of: all[i] })
+      }
+    }
+    out
+  }, fn(r) { r.0 }, fn(run, r) {
+    run.each(fn() { r.get().1 }, fn(l) { key(l.at, l.of) }, fn(slot, l) {
+      // (each where it stands: one come or gone lays out none but itself)
+      let _ = slot
+      .over_at(view::Live::By(fn() { (Some(0.0), Some(l.get().top), Some(0.0), None) }))
+      .height(view::Live::By(fn() { Some(l.get().tall) }))
+      if reshape is Some(r) {
+        let k = key(l.untracked().at, l.untracked().of)
+        slots.set(k, slot)
+        let _ = slot.owns(fn() { slots.remove(k) })
+        r.rides(slot)
+        m_pan_then(slot, fn() { if over(l.untracked().at) is Some(by) { reshape_joins(slot, by) } })
+      }
+      if signals::untracked(stops).contains(l.untracked().at) {
+        slot.reacts(fn() { slot.focus_within() }, fn(on : Bool) { if on { keyed.set(l.untracked().at) } }, at_start=false)
+      }
+      make(slot, slot.memo(fn() { l.get().of }))
+    }, at_once=true)
+  }, at_once=true, contents=true)
+}
+
+///| `does` once all that a change moves has set out, where `v` is there still.
+fn m_pan_then(v : view::View, does : () -> Unit) -> Unit {
+  let root = v.tree.root()
+  let _ = root.after_layout(fn() { let _ = root.after_layout(fn() { if v.alive() { does() } }) })
+}
+
+///| All of a column.
+let m_pan_whole : PanSight = PanSight::{ from: -1.0e9, to: 1.0e9, place: 0.0, tall: 0.0, settled: true }
+
+///| What is in sight of `col` in all that scrolls it (all of it where nothing does), however small it is drawn: where it is
+///| laid out, where it is drawn on its way there, and between the two; and as much of it as what scrolls it shows, laid out
+///| and on its way. None said while it is folded away, put by or drawn as nothing: its lines stay as they are till it is
+///| shown.
+fn m_pan_sight(col : view::View) -> Option[PanSight] {
+  let drawn = col.drawn_scale()
+  guard drawn > 0.0 && !col.shown_nowhere() && !reshape_folded(col) else { return None }
+  let y = col.rect().1
+  let off = m_pan_off(col)
+  let mut sight = PanSight::{ ..m_pan_whole, tall: col.laid_size().1 }
+  let mut on = Some(col)
+  while on is Some(v) && v.scroll_holding() is Some(s) && s.shown_by() is Some(area) {
+    let (_, top, _, room) = area.rect()
+    // (how far it is drawn from its place in what shows it, and what shows it from its own)
+    let by = off - m_pan_off(area)
+    let ground = area.tree.ground_drawn_of(area.id())
+    let (over, under) = (ground.dy * area.drawn_scale(), (ground.dy + ground.dh) * area.drawn_scale())
+    // (and how far down what it scrolls it stands)
+    let mut held = v
+    while held.parent() is Some(p) && p.id() != area.id() { held = p }
+    sight = PanSight::{
+      ..sight,
+      from: sight.from.max((top - y + over.min(0.0) - by.max(0.0)) / drawn),
+      to: sight.to.min((top + room - y + under.max(0.0) - by.min(0.0)) / drawn),
+      place: sight.place + v.rect().1 - held.rect().1,
+    }
+    on = area.parent()
+  }
+  Some(sight)
+}
+
+///| Whether it is what was in sight (`was`), only scrolled on: the column as tall where it stood, in as much room.
+fn PanSight::scrolled(self : PanSight, was : PanSight) -> Bool {
+  let same = fn(a : Double, b : Double) -> Bool { (a - b).abs() < 0.01 }
+  same(self.place, was.place) && same(self.tall, was.tall) && same(self.to - self.from, was.to - was.from)
+}
+
+///| How far down from where it is laid out `v` is drawn, by whatever moves it or what holds it.
+fn m_pan_off(v : view::View) -> Double {
+  match v.tree.drawn_bounds(v.id(), drawn=true) {
+    Some(b) => b.1 - v.rect().1
+    None => 0.0
+  }
+}
+
+///| Which of the `n` lines of a column, the `i`th `top(i)` down it, are in `sight` (the first, and one past the last), with
+///| `pan_over` more on either side; none where none of it is.
+fn m_pan_between(n : Int, top : (Int) -> Double, sight : PanSight) -> (Int, Int) {
+  guard sight.from < sight.to && sight.to > 0.0 && sight.from < top(n) else { return (0, 0) }
+  (
+    m_pan_first(n, fn(i) { top(i + 1) <= sight.from }) - desktop_tokens::pan_over,
+    m_pan_first(n, fn(i) { top(i) < sight.to }) + desktop_tokens::pan_over,
+  )
+}
+
+///| How many of `n` in order are `before` what is looked for: all those come first.
+fn m_pan_first(n : Int, before : (Int) -> Bool) -> Int {
+  let mut from = 0
+  let mut to = n
+  while from < to {
+    let mid = (from + to) / 2
+    if before(mid) { from = mid + 1 } else { to = mid }
+  }
+  from
+}
+
+///| `runs` of lines (in order, none meeting another) with `run`, as far as it is of the `n` lines there are, and those it
+///| meets one with it.
+fn m_pan_with(runs : Array[(Int, Int)], run : (Int, Int), n : Int) -> Array[(Int, Int)] {
+  let mut from = if run.0 > 0 { run.0 } else { 0 }
+  let mut to = if run.1 < n { run.1 } else { n }
+  guard from < to else { return runs }
+  let over : Array[(Int, Int)] = []
+  let under : Array[(Int, Int)] = []
+  for r in runs {
+    if r.1 < from {
+      over.push(r)
+    } else if r.0 > to {
+      under.push(r)
+    } else {
+      from = if r.0 < from { r.0 } else { from }
+      to = if r.1 > to { r.1 } else { to }
+    }
+  }
+  over.push((from, to))
+  over.extend(under)
+  over
 }
 
 ///| `v` made a strip of tabs `build` lays in it, as wide as they are where there is the room; in less of it, no tab is

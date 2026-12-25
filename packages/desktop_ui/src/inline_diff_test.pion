@@ -236,10 +236,12 @@ test "inline_diff: at most so many lines tall, it makes the lines in sight alone
       })
       let _ = t.frames(4, ms=16.0)
       let out : Array[Array[String]] = []
+      // (what is in sight in it)
       let look = fn() {
         let words : Array[String] = []
+        let box = test_support_drawn(t, test_support_node(held))
         for d in t.drawn() {
-          if d.words != "" && d.words != " " && d.alpha > 0.0 {
+          if d.words != "" && d.words != " " && d.alpha > 0.0 && d.y + d.h > box.y && d.y < box.y + box.h {
             words.push(d.words)
           }
         }
@@ -312,4 +314,118 @@ test "inline_diff: at most so many lines tall, the view not shown makes nothing 
   let at = (3000.0 / (desktop_tokens::code_style.line() + 2.0 * desktop_tokens::diff_line_lead)).to_int() + 4
   debug_assert(test_support_count(t, fn(d) { d.words == "\{at}" && d.alpha > 0.0 }) > 0, "line \{at} is not in sight side by side")
   debug_assert(test_support_idle(t) == 0, "at rest")
+}
+
+///| `n` lines of a file, every sixteenth another where `changed`.
+fn inline_diff_test_long(n : Int, changed~ : Bool = false) -> String {
+  let out : Array[String] = []
+  for i in 0..<n {
+    out.push(if changed && i % 16 == 8 { "let a\{i} = other(\{i}, \"words\")" } else { "let a\{i} = step(\{i})" })
+  }
+  out.join("\n")
+}
+
+///| A fold pressed that shows between the window's top and `foot` down it: the last there, or the `first`.
+fn inline_diff_test_fold(t : ui::Tester, foot : Double, first~ : Bool = false) -> Unit {
+  let mut press : Option[(Double, Double)] = None
+  for one in t.all(view::Role::Button, has="unchanged lines") {
+    let (_, top, _, end) = t.seen_bounds_of(one)
+    if top > 0.0 && end > top + 1.0 && end < foot && (press is None || !first) {
+      press = Some((one.rect.0 + 100.0, (top + end) / 2.0))
+    }
+  }
+  guard press is Some((x, y)) else { abort("no fold in sight") }
+  t.tap(x, y)
+}
+
+test "inline_diff: in a page, nine times the lines cost no more: opened, scrolled, a fold opened, laid side by side and back" {
+  let costs : Array[String] = []
+  // (as many figures in the counts of either, and its runs of lines as far on)
+  for n in [160, 1440] {
+    let (before, after) = (inline_diff_test_long(n), inline_diff_test_long(n, changed=true))
+    let layout = signals::signal(DiffLayout::Unified)
+    let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let _ = ScrollArea(p, height=500.0, children=fn(c) { inline_diff_test_one(c, held, before, after, layout) })
+    })
+    t.motion_unjudged(true)
+    let diff = test_support_node(held)
+    let at = test_support_drawn(t, diff)
+    let cost = ["\{diff.tree.alive()} nodes, \{t.drawn_instances_keyed().length()} drawn"]
+    let went = fn(what : String, act : () -> Unit) {
+      let (made, laid) = (diff.tree.work_count(view::TreeCount::Made), diff.tree.work_count(view::TreeCount::Laid))
+      act()
+      desktop_audit::walk_on(t, 150)
+      cost.push("\{what}: \{diff.tree.work_count(view::TreeCount::Made) - made} made, \{diff.tree.work_count(view::TreeCount::Laid) - laid} laid, \{diff.tree.alive()} nodes")
+    }
+    went("on", fn() { t.wheel(at.x + 100.0, at.y + 100.0, 160.0) })
+    went("a fold opened", fn() { inline_diff_test_fold(t, 500.0) })
+    went("side by side", fn() { layout.set(DiffLayout::Split) })
+    went("back", fn() { layout.set(DiffLayout::Unified) })
+    went("to the foot", fn() { t.wheel(at.x + 100.0, at.y + 100.0, 1.0e6) })
+    went("side by side there", fn() { layout.set(DiffLayout::Split) })
+    costs.push(cost.join("\n  "))
+    t.dispose()
+  }
+  debug_assert(costs[0] == costs[1], "160 lines: \{costs[0]}\n1440: \{costs[1]}")
+}
+
+test "inline_diff: with the lines in sight alone every frame is as with all of them made: folds opened, a wheel on the way, side by side and back" {
+  let (before, after) = (inline_diff_test_long(240), inline_diff_test_long(240, changed=true))
+  m_pan_test_alike("a comparison", fn() {
+    let layout = signals::signal(DiffLayout::Unified)
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let _ = ScrollArea(p, height=540.0, children=fn(c) {
+        let _ = InlineDiff(c, before=fn() { before }, after=fn() { after }, layout=fn() { layout.get() }, on_layout=fn(l) { layout.set(l) })
+      })
+    })
+    let fold = fn(first : Bool) { inline_diff_test_fold(t, 540.0, first~) }
+    MPanTestScene::{ t, steps: [
+      ("a fold opened", fn() { fold(false) }, 6),
+      ("another on its way", fn() { fold(false) }, 4),
+      ("a wheel on the way of both", fn() { t.wheel(400.0, 200.0, 420.0) }, 4),
+      ("and back up", fn() { t.wheel(400.0, 200.0, -420.0) }, 30),
+      ("one more", fn() { fold(true) }, 30),
+      ("side by side", fn() { t.tap_by_name("Split") }, 6),
+      ("back on its way", fn() { t.tap_by_name("Unified") }, 30),
+      ("far on", fn() { t.wheel(400.0, 200.0, 1200.0) }, 2),
+      ("a fold opened there", fn() { fold(true) }, 30),
+      ("side by side there", fn() { layout.set(DiffLayout::Split) }, 30),
+      ("a fold opened in it", fn() { fold(true) }, 30),
+    ] }
+  })
+}
+
+test "inline_diff: the keys go from fold to fold out of sight, and open the one they are on" {
+  let n = 600
+  let layout = signals::signal(DiffLayout::Unified)
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = ScrollArea(p, height=300.0, children=fn(c) { inline_diff_test_one(c, held, inline_diff_test_long(n), inline_diff_test_long(n, changed=true), layout) })
+    let _ = Button(p, label=fn() { "After" }, on_press=fn() { () })
+  })
+  t.motion_unjudged(true)
+  // (past the switch, onto the first fold)
+  test_support_tab_to(t, "unchanged lines")
+  let folds = fn() -> Int {
+    let mut seen = 0
+    while !test_support_focus(t).contains("After") {
+      debug_assert(test_support_focus(t).contains("unchanged lines") && seen < 40, "after \{seen} folds on \{test_support_focus(t)}")
+      seen = seen + 1
+      t.tab()
+      desktop_audit::walk_on(t, 60)
+    }
+    seen
+  }
+  assert_eq(folds(), 38)
+  // (back into them, one opened: the keys go on from there)
+  for _i in 0..<5 {
+    t.key(ui::key_tab, mods=ui::mod_shift_key)
+    desktop_audit::walk_on(t, 60)
+  }
+  t.key(ui::key_enter)
+  desktop_audit::walk_on(t, 60)
+  t.tab()
+  desktop_audit::walk_on(t, 60)
+  assert_eq(folds(), 4)
 }

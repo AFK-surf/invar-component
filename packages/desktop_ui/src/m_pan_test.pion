@@ -127,3 +127,364 @@ test "m_pan: a wheel turned down over it scrolls the page it stands in" {
   let now = test_support_drawn(t, test_support_node(clip))
   debug_assert(now.y < d.y - 20.0, "the page scrolled: \{d.y} → \{now.y}")
 }
+
+///| How tall a line of `m_pan_test_lines` is.
+let m_pan_test_line_h : Double = 20.0
+
+///| Lines from 0 up to `n` (followed) down `col` (`pan_lines`), each saying which it is, a letter of it reaching out over its
+///| top, and counted in `made` as it is made; those of `stops` buttons; those in `taller` (followed) ten times as tall.
+fn m_pan_test_lines(
+  col : view::View,
+  n : () -> Int,
+  made : signals::Ref[Int],
+  told~ : () -> Bool = fn() { ui::screen_reader_on() },
+  stops~ : () -> Array[Int] = fn() { [] },
+  taller~ : () -> Array[Int] = fn() { [] },
+  reshape? : Reshape,
+) -> Unit {
+  pan_lines(col, fn() {
+    let out : Array[Int] = []
+    for i in 0..<n() {
+      out.push(i)
+    }
+    out
+  }, fn(_i, l) { l }, top=fn(i) {
+    let mut lines = i
+    for t in taller() {
+      if t < i { lines = lines + 9 }
+    }
+    m_pan_test_line_h * lines.to_double()
+  }, wide=fn() { 100.0 }, told~, stops~, reshape?=reshape, fn(slot, l) {
+    made.v = made.v + 1
+    if signals::untracked(stops).contains(signals::untracked(l)) {
+      let _ = Button(slot, label=fn() { "line \{l()}" }, size=ButtonSize::Xs, on_press=fn() { () })
+    } else {
+      let _ = Label(slot, text=fn() { "line \{l()}" })
+      let _ = slot.box(fn(b : view::View) -> Unit {
+        let _ = b.over_at(view::Live::Is((Some(80.0), Some(-14.0), None, None)))
+        let _ = Label(b, text=fn() { "o" })
+      })
+    }
+  })
+}
+
+///| A scene of lines, and what is done to it: each step said, done, and so many frames long.
+struct MPanTestScene {
+  t : ui::Tester
+  steps : Array[(String, () -> Unit, Int)]
+}
+
+///| One thing the last frame shows: what it is (a letter by its drawing), its colour, and what its cut leaves of it.
+struct MPanTestSeen {
+  what : String
+  seen : (Double, Double, Double, Double)
+}
+
+///| All the last frame shows of a window `800` tall, in the order drawn.
+fn m_pan_test_seen(t : ui::Tester) -> Array[MPanTestSeen] {
+  let least = fn(a : Double, b : Double) -> Double { if a < b { a } else { b } }
+  let most = fn(a : Double, b : Double) -> Double { if a > b { a } else { b } }
+  let out : Array[MPanTestSeen] = []
+  let cuts = t.drawn_cut()
+  let mut at = 0
+  for one in t.drawn_instances_keyed() {
+    // (the pieces of a shape are said with it)
+    while cuts[at].0 == 12 { at = at + 1 }
+    let (kind, x, y, w, h, cut) = cuts[at]
+    at = at + 1
+    let seen = (most(x, cut.0), most(most(y, cut.1), 0.0), least(x + w, cut.2), least(least(y + h, cut.3), 800.0))
+    if seen.2 > seen.0 + 0.01 && seen.3 > seen.1 + 0.01 {
+      // (a shape's own drawing is another where it lies between two pixels)
+      out.push(MPanTestSeen::{ what: "\{kind} \{if kind == 11 { 0.0 } else { one[13] }} in \{one[8]} \{one[9]} \{one[10]} \{one[11]}", seen })
+    }
+  }
+  out
+}
+
+///| `scene` twice, with the lines in sight alone and with every one of them made (as while a screen reader is on): the
+///| window shows the same on every frame.
+fn m_pan_test_alike(what : String, scene : () -> MPanTestScene) -> Unit {
+  let film = fn(whole : Bool) -> Array[(String, Array[MPanTestSeen])] {
+    let s = scene()
+    s.t.motion_unjudged(true)
+    s.t.set_screen_reader(whole)
+    let _ = s.t.frames(2, ms=16.0)
+    let out : Array[(String, Array[MPanTestSeen])] = []
+    for step in s.steps {
+      (step.1)()
+      for i in 0..<step.2 {
+        let _ = s.t.frames(1, ms=16.0)
+        out.push(("\{step.0}, frame \{i}", m_pan_test_seen(s.t)))
+      }
+    }
+    s.t.dispose()
+    out
+  }
+  let say = fn(all : Array[MPanTestSeen], i : Int) -> String { if i < all.length() { "\{all[i].what} from \{all[i].seen.0}, \{all[i].seen.1} to \{all[i].seen.2}, \{all[i].seen.3}" } else { "nothing" } }
+  let near = fn(a : Double, b : Double) -> Bool { (a - b).abs() < 0.3 }
+  let all = film(true)
+  let few = film(false)
+  for i, f in all {
+    let (a, b) = (f.1, few[i].1)
+    for k = 0; k < a.length() || k < b.length(); k = k + 1 {
+      let same = k < a.length() && k < b.length() && a[k].what == b[k].what && near(a[k].seen.0, b[k].seen.0) && near(a[k].seen.1, b[k].seen.1) && near(a[k].seen.2, b[k].seen.2) && near(a[k].seen.3, b[k].seen.3)
+      debug_assert(same, "\{what}, \{f.0}: with every line made \{say(a, k)}; with those in sight \{say(b, k)}")
+    }
+  }
+}
+
+test "m_pan: six thousand lines cost what two hundred do, whatever scrolls them: the page, a scroll of their own, one in the other, drawn smaller" {
+  let opened : Map[String, Int] = Map::new()
+  for holder in ["the page", "their own", "one in the other", "smaller"] {
+    let costs : Array[String] = []
+    for n in [200, 6000] {
+      let made = signals::ref_new(0)
+      let area : signals::Ref[Option[view::View]] = signals::ref_new(None)
+      let lines = fn(c : view::View) { let _ = c.box(fn(v : view::View) -> Unit { m_pan_test_lines(v, fn() { n }, made) }) }
+      let own = fn(p : view::View, h : Double) {
+        let _ = p.box(fn(cap : view::View) -> Unit {
+          let _ = cap.max_height(view::Live::Is(Some(h))).shrink(view::Live::Is(0.0))
+          area.v = Some(ui::scroll_box(cap, fill=false, lines))
+        })
+      }
+      let t = test_support_tester(test_support_preset(), fn(p) {
+        match holder {
+          "their own" => own(p, 400.0)
+          "one in the other" => { let _ = ScrollArea(p, height=400.0, children=fn(c) { own(c, 700.0) }) }
+          "smaller" => area.v = Some(ScrollArea(p, height=400.0, children=fn(c) { let _ = c.box(fn(b : view::View) -> Unit { lines(b.scale(view::Live::Is(0.5))) }) }))
+          _ => area.v = Some(ScrollArea(p, height=400.0, children=lines))
+        }
+      })
+      let area = test_support_node(area)
+      let at = test_support_drawn(t, area)
+      let cost = ["\{made.v} made, \{area.tree.alive()} nodes"]
+      opened.set(holder, made.v)
+      // (a few lines on, to the foot at once, and back to the head)
+      for by in [100.0, 1.0e6, -1.0e6] {
+        made.v = 0
+        t.wheel(at.x + 40.0, at.y + 40.0, by)
+        desktop_audit::walk_on(t, 20)
+        cost.push("\{by} on: \{made.v} made, \{area.tree.alive()} nodes")
+      }
+      costs.push(cost.join("; "))
+      t.dispose()
+    }
+    debug_assert(costs[0] == costs[1], "\{holder}:\n200 lines: \{costs[0]}\n6000: \{costs[1]}")
+  }
+  // (a scroll taller than the page round it shows what the page does)
+  assert_eq(opened.get("one in the other"), opened.get("the page"))
+}
+
+test "m_pan: with the lines in sight alone every frame is as with all of them made, whatever moves them or what shows them" {
+  m_pan_test_alike("a page", fn() {
+    let n = signals::signal(400)
+    let sc = view::Scroll::new()
+    let here = signals::signal(false)
+    let away = signals::signal(false)
+    let open : signals::Signal[Array[String]] = signals::signal([])
+    let beside : signals::Signal[Array[String]] = signals::signal([])
+    let tall = signals::signal(300.0)
+    let over = signals::signal(40.0)
+    let small = signals::signal(1.0)
+    let made = signals::ref_new(0)
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let _ = p.show(fn() { here.get() }, fn(p) {
+        let _ = p.box(fn(room : view::View) -> Unit {
+          let _ = room.height(view::Live::By(fn() { Some(tall.get()) })).shrink(view::Live::Is(0.0)).laid_nowhere(view::Live::By(fn() { away.get() }))
+          let _ = room.box(fn(b : view::View) -> Unit {
+            let _ = b.grow(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0))).min_height(view::Live::Is(Some(0.0))).scrolls(sc, fn(c) {
+              let _ = c.box(fn(top : view::View) -> Unit { let _ = top.height(view::Live::By(fn() { Some(over.get()) })).shrink(view::Live::Is(0.0)) })
+              let _ = Accordion(c, items=fn() { [AccordionItem::new("tall", "Is it accessible?"), AccordionItem::new("short", "Is it animated?")] }, open=fn() { open.get() }, on_change=fn(ids) { open.set(ids) }, content=fn(c, id) {
+                let _ = c.box(fn(b : view::View) -> Unit { let _ = b.height(view::Live::Is(Some(if id == "tall" { 900.0 } else { 120.0 }))).shrink(view::Live::Is(0.0)) })
+              })
+              let _ = c.box(fn(b : view::View) -> Unit {
+                let _ = b.scale(view::Live::By(fn() { small.get() }))
+                let _ = b.box(fn(v : view::View) -> Unit { m_pan_test_lines(v, fn() { n.get() }, made) })
+              })
+            })
+          })
+          let _ = Accordion(room, items=fn() { [AccordionItem::new("b", "Is it styled?")] }, open=fn() { beside.get() }, on_change=fn(ids) { beside.set(ids) }, content=fn(c, _id) {
+            let _ = c.box(fn(b : view::View) -> Unit { let _ = b.height(view::Live::Is(Some(200.0))).shrink(view::Live::Is(0.0)) })
+          })
+        })
+      })
+    })
+    let press = fn(id : String) { view::transition(fn() { open.set(if open.untracked().length() > 0 { [] } else { [id] }) }) }
+    sc.put(3000.0)
+    MPanTestScene::{ t, steps: [
+      ("opened as far down as it was left", fn() { here.set(true) }, 3),
+      ("jumped", fn() { sc.put(6000.0) }, 2),
+      ("glided", fn() { sc.spring_to(2000.0) }, 30),
+      ("grown over at once", fn() { over.set(3000.0) }, 2),
+      ("shrunk over at once", fn() { over.set(40.0) }, 2),
+      ("fewer", fn() { n.set(60) }, 2),
+      ("more", fn() { n.set(400) }, 2),
+      ("near the head", fn() { sc.put(400.0) }, 2),
+      ("a tall fold opened over them", fn() { press("tall") }, 40),
+      ("shut", fn() { press("tall") }, 5),
+      ("opened on its way", fn() { press("tall") }, 5),
+      ("shut again, a wheel on the way", fn() {
+        press("tall")
+        t.wheel(100.0, 200.0, 60.0)
+      }, 40),
+      ("a short one opened", fn() { press("short") }, 30),
+      ("shut", fn() { press("short") }, 30),
+      ("opened, and what is over it longer in the same moment", fn() {
+        press("short")
+        over.set(60.0)
+      }, 30),
+      ("in more room", fn() { tall.set(700.0) }, 2),
+      ("in less as one opens beside them", fn() { view::transition(fn() { beside.set(["b"]) }) }, 40),
+      ("in more as it shuts", fn() { view::transition(fn() { beside.set([]) }) }, 40),
+      ("in less", fn() { tall.set(300.0) }, 2),
+      ("drawn smaller", fn() { small.set(0.3) }, 2),
+      ("larger", fn() { small.set(1.0) }, 2),
+      ("put by", fn() { away.set(true) }, 2),
+      ("scrolled there", fn() { sc.put(5000.0) }, 2),
+      ("brought back", fn() { away.set(false) }, 2),
+    ] }
+  })
+  m_pan_test_alike("a card whose lines open", fn() {
+    let taller : signals::Signal[Array[Int]] = signals::signal([])
+    let over = signals::signal(40.0)
+    let made = signals::ref_new(0)
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let _ = ScrollArea(p, height=400.0, children=fn(c) {
+        let reshape = reshape_for(c, fn() { taller.get() })
+        let _ = c.box(fn(top : view::View) -> Unit { let _ = top.height(view::Live::By(fn() { Some(over.get()) })).shrink(view::Live::Is(0.0)) })
+        let _ = c.box(fn(card : view::View) -> Unit {
+          reshape.card(card)
+          let _ = card.box(fn(v : view::View) -> Unit { m_pan_test_lines(v, fn() { 400 }, made, taller=fn() { taller.get() }, reshape~) })
+        })
+      })
+    })
+    MPanTestScene::{ t, steps: [
+      ("one opens, what stands over them longer with it", fn() {
+        view::transition(fn() {
+          taller.set([3])
+          over.set(140.0)
+        })
+      }, 4),
+      ("another on its way", fn() { view::transition(fn() { taller.set([3, 8]) }) }, 4),
+      ("a wheel on the way of both", fn() { t.wheel(100.0, 200.0, 500.0) }, 4),
+      ("and back up", fn() { t.wheel(100.0, 200.0, -400.0) }, 30),
+      ("both shut", fn() { view::transition(fn() { taller.set([]) }) }, 30),
+    ] }
+  })
+  m_pan_test_alike("a conversation", fn() {
+    let keys = signals::signal(["a", "b", "c"])
+    let n = signals::signal(30)
+    let host = MessageScrollerHost::new()
+    let made = signals::ref_new(0)
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let _ = p.box(fn(b : view::View) -> Unit {
+        let _ = b.height(view::Live::Is(Some(500.0))).fills_across(view::Live::Is(true))
+        let _ = MessageScroller(b, keys=fn() { keys.get() }, host~, row=fn(r, k, _in) {
+          let _ = Body(r, text=fn() { "Message \{k}" })
+          let _ = r.box(fn(v : view::View) -> Unit { m_pan_test_lines(v, fn() { if k == "c" { n.get() } else { 60 } }, made) })
+        })
+      })
+    })
+    MPanTestScene::{ t, steps: [
+      ("written", fn() { n.set(31) }, 2),
+      ("one more", fn() { view::transition(fn() { keys.set(["a", "b", "c", "d"]) }) }, 8),
+      ("written on its way", fn() { n.set(40) }, 30),
+      ("up", fn() { t.wheel(400.0, 300.0, -900.0) }, 20),
+      ("older ones over them", fn() { keys.set(["x", "y", "a", "b", "c", "d"]) }, 3),
+      ("one gone", fn() { view::transition(fn() { keys.set(["x", "y", "a", "c", "d"]) }) }, 30),
+      ("to the end", fn() { host.to_end() }, 40),
+    ] }
+  })
+}
+
+test "m_pan: as lines are written at the foot, shown there, those gone by are let go of" {
+  let n = signals::signal(100)
+  let made = signals::ref_new(0)
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = p.box(fn(b : view::View) -> Unit {
+      held.v = Some(b)
+      let _ = b.height(view::Live::Is(Some(300.0))).fills_across(view::Live::Is(true))
+      let _ = MessageScroller(b, keys=fn() { ["a"] }, row=fn(r, _k, _in) {
+        let _ = r.box(fn(v : view::View) -> Unit { m_pan_test_lines(v, fn() { n.get() }, made) })
+      })
+    })
+  })
+  t.motion_unjudged(true)
+  let written = fn(more : Int) -> Int {
+    for _i in 0..<more {
+      n.set(n.untracked() + 1)
+      let _ = t.frames(1, ms=16.0)
+    }
+    test_support_node(held).tree.alive()
+  }
+  let (few, many) = (written(2), written(100))
+  debug_assert(t.find("line 201") is Some(_), "the line written last out of sight")
+  debug_assert(many < few + 8, "\{few} nodes after two lines, \{many} after a hundred more")
+}
+
+test "m_pan: every line is there where nothing scrolls them, and while they are read out whole" {
+  let whole = signals::ref_new(0)
+  let made = signals::ref_new(0)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = p.box(fn(v : view::View) -> Unit { m_pan_test_lines(v, fn() { 200 }, whole) })
+    let _ = ScrollArea(p, height=200.0, children=fn(c) { let _ = c.box(fn(v : view::View) -> Unit { m_pan_test_lines(v, fn() { 200 }, made) }) })
+  })
+  assert_eq(whole.v, 200)
+  debug_assert(made.v < 30, "\{made.v} lines made in a page 200 tall")
+  t.set_screen_reader(true)
+  let _ = t.frames(1, ms=16.0)
+  assert_eq(made.v, 200)
+}
+
+test "m_pan: put by, the lines stay as they were; shown again, none is made" {
+  let away = signals::signal(false)
+  let made = signals::ref_new(0)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = ScrollArea(p, height=200.0, children=fn(c) { let _ = c.box(fn(v : view::View) -> Unit { m_pan_test_lines(v, fn() { 200 }, made) }) })
+    .laid_nowhere(view::Live::By(fn() { away.get() }))
+  })
+  let first = made.v
+  for put in [true, false] {
+    away.set(put)
+    let _ = t.frames(2, ms=16.0)
+  }
+  debug_assert(first > 0 && made.v == first, "\{first} lines made, then \{made.v}")
+}
+
+test "m_pan: the keys go from one stop to the next out of sight, either way, and the page with them" {
+  let made = signals::ref_new(0)
+  let stops = [5, 400, 1200, 1210, 2990]
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = Button(p, label=fn() { "Before" }, on_press=fn() { () })
+    let _ = ScrollArea(p, height=200.0, children=fn(c) {
+      let _ = c.box(fn(v : view::View) -> Unit { m_pan_test_lines(v, fn() { 3000 }, made, stops=fn() { stops }) })
+    })
+    let _ = Button(p, label=fn() { "After" }, on_press=fn() { () })
+  })
+  t.motion_unjudged(true)
+  let on = fn(name : String) { debug_assert(test_support_focus(t).contains(name), "to \{name}: on \{test_support_focus(t)}") }
+  let went = fn(back : Bool) {
+    if back { t.key(ui::key_tab, mods=ui::mod_shift_key) } else { t.tab() }
+    desktop_audit::walk_on(t, 60)
+  }
+  // (from what stands under them to the last, that was never in sight)
+  went(true)
+  on("After")
+  for i in 0..<stops.length() {
+    went(true)
+    on("line \{stops[stops.length() - 1 - i]}")
+  }
+  went(true)
+  on("Before")
+  // (and to the first, scrolled out of sight)
+  t.wheel(100.0, 100.0, 30000.0)
+  desktop_audit::walk_on(t, 60)
+  for s in stops {
+    went(false)
+    on("line \{s}")
+  }
+  went(false)
+  on("After")
+  debug_assert(made.v < 300, "\{made.v} lines made on the way")
+}
