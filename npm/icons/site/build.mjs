@@ -9,6 +9,7 @@ import { motionOf, railsOf } from "./motion.js";
 import { parts as sections } from "./parts/index.js";
 import { reel } from "./parts/film.js";
 import { turns } from "./parts/hero.js";
+import { suisse } from "./suisse.mjs";
 import { selectHtml } from "./ui.js";
 import { axes, install, manners, plain, solid, valuesOf, views, words } from "./views.js";
 
@@ -118,29 +119,25 @@ const faces = "playground/assets/faces/";
 // (what the first screen is not made of comes with the rest)
 const sheets = ["style.css", "ui.css"].map((file) => read(file).toString().split("/* ---- not of the first screen ---- */"));
 const style = await small([
-  face("Inter First", `data:font/woff2;base64,${base64(read("InterFirst.woff2"))}`, "600"),
+  ...suisse.map(([file, weight]) => face("Suisse Site", file, weight).replace("}", ";ascent-override:96.75%;descent-override:24.25%;line-gap-override:0%}")),
   ...sheets.map(([first]) => first), css("hero"),
 ].join("\n"));
 const rest = await small([
-  face("Inter Variable", "inter.woff2", "100 900"),
   face("Geist Mono", "mono.woff2", "100 900"),
   ...sheets.map(([, after]) => after),
   ...Object.keys(sections).filter((id) => id !== "hero").map(css),
 ].join("\n"));
 
-// (each face goes out with its licence, as the OFL asks)
-const licences = ["desktop_tokens/fonts/OFL-Inter.txt", `${faces}OFL-geistmono.txt`]
-  .map((file) => read(file, packages).toString())
-  .map((text, i) => (i ? text.split("\n", 1)[0] : text))
-  .reverse()
-  .join("\n");
+// (the face goes out with its licence, as the OFL asks)
+const licences = read(`${faces}OFL-geistmono.txt`, packages).toString();
 
 const parts = {
   style,
 };
 let page = read("index.html")
   .toString()
-  .replace("<!--licences-->", () => `<script type="text/plain" id="licences">\nInvar Icons: ${read("../LICENSE")}\nThe typefaces of this page:\n${licences}</script>`);
+  .replace("<!--faces-->", () => suisse.filter(([file]) => !file.includes("Book")).map(([file]) => `<link rel="preload" as="font" type="font/woff2" crossorigin href="${file}">`).join("\n")) // (the two of the first screen)
+  .replace("<!--licences-->", () => `<script type="text/plain" id="licences">\nInvar Icons: ${read("../LICENSE")}\nThe code face of this page:\n${licences}</script>`);
 for (const [name, text] of Object.entries(parts)) page = page.replace(`/*${name}*/`, () => text);
 const byName = new Map(icons.map((icon, i) => [icon.name, { ...icon, group: catalog.iconGroupOf[i], words: catalog.iconWords[i] }]));
 const see = views((name) => byName.get(name), set);
@@ -228,7 +225,6 @@ const files = {
   "turns.js": turnsFile,
   ...spokenFiles,
   "og.png": picture,
-  "inter.woff2": read("InterVariable.woff2"),
   "mono.woff2": read(faces + "geistmono.woff2", packages),
 };
 rmSync(new URL("dist/", here), { recursive: true, force: true });
