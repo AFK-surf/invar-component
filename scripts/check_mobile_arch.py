@@ -816,6 +816,9 @@ def check_radius_static(root):
 
 # What can be turned off and has no row in `turned_off_test.pion`: why not.
 TURNED_OFF_NO_ROW = {
+    "AlertAction::new": "one answer of an alert, its others and its × on: held in alert_test.pion",
+    "DialogAction::new": "one choice of a confirmation, its others and its × on: held in dialog_test.pion",
+    "SheetHead": "its ✓ alone, its × on: held in icon_button_test.pion",
     "slider_hand": "a finger's hand on a track another control made: held through Slider, RangeSlider and the colour tracks",
     "Tooltip": "turns off the tip alone, never what it stands on: held in tooltip_test.pion",
 }

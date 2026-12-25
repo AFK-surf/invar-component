@@ -27,24 +27,27 @@ pub enum ToastKind {
 pub struct ToastHost {
   gen : signals::Signal[Int]
   up : signals::Signal[Bool]
-  kind : signals::Ref[ToastKind]
-  text : signals::Ref[() -> String]
-  detail : signals::Ref[() -> String]
-  action : signals::Ref[Option[(() -> String, () -> Unit)]]
-  ms : signals::Ref[Double]
+  // (the toast numbered last, and those said since that wait for it to go)
+  say : signals::Ref[ToastSay]
+  waits : Array[ToastSay]
   layer : signals::Ref[Option[view::View]]
   clock : signals::Ref[Option[() -> Unit]]
+  // (when the clock of the one up was set: what waits shortens it from there)
+  since : signals::Ref[Double]
   // (what the toast in sight says now: what it goes on saying once it goes out, whatever its words' sources say by then)
   seen : signals::Ref[Option[ToastSay]]
   was : signals::Ref[Option[ToastSay]]
 }
 
-///| What one toast says: its kind, its words, its grey second line, its trailing action.
+///| What one toast says: its kind, its words, its grey second line, its trailing action; how long it stays and whom it
+///| tells that it went with its action not taken.
 struct ToastSay {
   kind : ToastKind
   text : () -> String
   detail : () -> String
   action : Option[(() -> String, () -> Unit)]
+  ms : Double
+  on_gone : () -> Unit
 }
 
 ///|
@@ -52,21 +55,14 @@ pub fn ToastHost::new() -> ToastHost {
   ToastHost::{
     gen: signals::signal(0),
     up: signals::signal(false),
-    kind: ui::ref_new(ToastKind::Note),
-    text: ui::ref_new(fn() { "" }),
-    detail: ui::ref_new(fn() { "" }),
-    action: ui::ref_new(None),
-    ms: ui::ref_new(mobile_tokens::toast_ms),
+    say: ui::ref_new(ToastSay::{ kind: ToastKind::Note, text: fn() { "" }, detail: fn() { "" }, action: None, ms: 0.0, on_gone: fn() { () } }),
+    waits: [],
     layer: ui::ref_new(None),
     clock: ui::ref_new(None),
+    since: ui::ref_new(0.0),
     seen: ui::ref_new(None),
     was: ui::ref_new(None),
   }
-}
-
-///| What the toast numbered last says.
-fn ToastHost::said(self : ToastHost) -> ToastSay {
-  ToastSay::{ kind: self.kind.v, text: self.text.v, detail: self.detail.v, action: self.action.v }
 }
 
 ///| The number of the toast said last, `0` before any.
@@ -81,7 +77,11 @@ pub fn ToastHost::is_up(self : ToastHost) -> Bool {
 
 ///| Say `text` (and `detail`, a grey second line) for `ms` (unsaid: `toast_ms`, with an action `toast_act_ms`), a success
 ///| with the confirm haptic, a failure with the reject one; `action` a trailing word and what it does (the toast goes as
-///| it is pressed). One said while another is up takes its place.
+///| it is pressed). One said while another is up takes its place; one with an action is left up for its time, at most
+///| `toast_waited_ms` once another waits (`toast_waited_read_ms` with a screen reader on). Of those that wait, words alone
+///| give way to what is said after them, and past `toast_waits` the oldest gives way. `on_gone`: it is gone and its
+///| action was not taken (its time was up, pushed away, another in its place), once: what Undo could still bring back is
+///| now gone for good. Of the action and `on_gone` just one runs.
 pub fn ToastHost::show(
   self : ToastHost,
   kind : ToastKind,
@@ -89,18 +89,44 @@ pub fn ToastHost::show(
   ms? : Double,
   detail~ : () -> String = fn() { "" },
   action? : (() -> String, () -> Unit),
+  on_gone~ : () -> Unit = fn() { () },
 ) -> Unit {
+  let ms = ms.unwrap_or(if action is Some(_) { mobile_tokens::toast_act_ms } else { mobile_tokens::toast_ms })
+  let say = ToastSay::{ kind, text, detail, action, ms, on_gone }
+  if !self.up.untracked() {
+    self.put(say)
+  } else if self.waits.is_empty() && self.say.v.action is None {
+    let gone = self.say.v.on_gone
+    self.put(say)
+    gone()
+  } else {
+    let last = self.waits.length() - 1
+    let gives = if last >= 0 && self.waits[last].action is None {
+      Some(last)
+    } else if last + 1 >= mobile_tokens::toast_waits {
+      Some(0)
+    } else {
+      None
+    }
+    let gone = match gives {
+      Some(i) => self.waits.remove(i).on_gone
+      None => fn() { () }
+    }
+    self.waits.push(say)
+    self.clock_set()
+    gone()
+  }
+}
+
+///| `say` up, in the place of whatever is.
+fn ToastHost::put(self : ToastHost, say : ToastSay) -> Unit {
   // (what the one before said, whether it is up or on its way out: the layer leaves it fading where it is drawn, if it
   // is in sight)
   self.was.v = if self.gen.untracked() > 0 { self.seen.v } else { None }
-  self.kind.v = kind
-  self.text.v = text
-  self.detail.v = detail
-  self.action.v = action
-  self.ms.v = ms.unwrap_or(if action is Some(_) { mobile_tokens::toast_act_ms } else { mobile_tokens::toast_ms })
+  self.say.v = say
   self.gen.set(self.gen.untracked() + 1)
   self.up.set(true)
-  match kind {
+  match say.kind {
     Success => mobile_tokens::haptic_confirm()
     Failure => mobile_tokens::haptic_reject()
     Note => ()
@@ -108,16 +134,30 @@ pub fn ToastHost::show(
   self.wind()
 }
 
-///| Hide whatever toast is up.
+///| Hide the toast that is up, and those that wait for it with it: each is told (`on_gone`).
 pub fn ToastHost::hide(self : ToastHost) -> Unit {
-  self.stop_clock()
-  self.up.set(false)
+  let gone = self.waits.copy()
+  self.waits.clear()
+  self.goes()
+  for say in gone {
+    (say.on_gone)()
+  }
 }
 
-///| Hide the toast numbered `g`, and only it: what a clock calls, so a clock of one before never hides one after.
-fn ToastHost::hide_if(self : ToastHost, g : Int) -> Unit {
-  if self.gen.untracked() == g {
-    self.hide()
+///| The toast that is up goes, told so but where its action was `taken`, and the next that waits comes up.
+fn ToastHost::goes(self : ToastHost, taken~ : Bool = false) -> Unit {
+  if !self.up.untracked() {
+    return
+  }
+  let gone = self.say.v.on_gone
+  self.stop_clock()
+  if self.waits.is_empty() {
+    self.up.set(false)
+  } else {
+    self.put(self.waits.remove(0))
+  }
+  if !taken {
+    gone()
   }
 }
 
@@ -132,14 +172,34 @@ fn ToastHost::stop_clock(self : ToastHost) -> Unit {
   }
 }
 
-///| The clock of the toast up now set anew, `ms` from now on the layer's timeline (none before the layer is made: it
+///| The clock of the toast up now set anew, its time from now on the layer's timeline (none before the layer is made: it
 ///| winds it as it is).
 fn ToastHost::wind(self : ToastHost) -> Unit {
   self.stop_clock()
   match self.layer.v {
     Some(v) if self.up.untracked() => {
+      self.since.v = v.cause_at()
+      self.clock.v = Some(fn() { () })
+      self.clock_set()
+    }
+    _ => ()
+  }
+}
+
+///| The clock that runs (none while a finger holds the toast) set by what waits now. It hides the toast it was set for
+///| and no other.
+fn ToastHost::clock_set(self : ToastHost) -> Unit {
+  match (self.layer.v, self.clock.v) {
+    (Some(v), Some(stop)) => {
+      stop()
       let g = self.gen.untracked()
-      self.clock.v = Some(v.at_moment(v.cause_at() + self.ms.v, fn() { self.hide_if(g) }))
+      let most = if signals::untracked(ui::screen_reader_on) { mobile_tokens::toast_waited_read_ms } else { mobile_tokens::toast_waited_ms }
+      let ms = if self.waits.is_empty() { self.say.v.ms } else { self.say.v.ms.min(most) }
+      self.clock.v = Some(v.at_moment((self.since.v + ms).max(v.cause_at()), fn() {
+        if self.gen.untracked() == g {
+          self.goes()
+        }
+      }))
     }
     _ => ()
   }
@@ -164,7 +224,7 @@ fn toast_action(parent : view::View, host : ToastHost, label : () -> String, act
     let hit = hit_of(b)
     let _ = pressable(b, label=label, feel=PressFeel::None, capsule=true, on_press=fn() {
       if live {
-        host.hide()
+        host.goes(taken=true)
         act()
       }
     })
@@ -196,8 +256,13 @@ fn toast_content(c : view::View, host : ToastHost, say : ToastSay, live : Bool) 
     .padding(view::Live::Is((0.0, mobile_tokens::toast_pad_y, 0.0, mobile_tokens::toast_pad_y)))
     .says(view::Live::By(fn() {
       let two = detail()
-      Some(view::said(view::Role::Status, label=if two == "" { text() } else { text() + words_here(words).common.sep + two }))
+      let label = if two == "" { text() } else { text() + words_here(words).common.sep + two }
+      Some(view::said(view::Role::Status, label~, actions=if live { base_dismiss } else { [] }))
     }))
+    .on_action("dismiss", fn(_a : view::ActionAt) -> Bool {
+      host.goes()
+      true
+    }, can=fn() { live && host.up.get() })
     words.pick(fn() { detail() != "" }, at_once=true, contents=true, fn(words : view::View, two : Bool) -> Unit {
       let weight = if two { mobile_tokens::w_semibold } else { mobile_tokens::w_medium }
       let _ = Label(words, text~, style=mobile_tokens::TextStyle::Subheadline, weight=weight, wrap=true, max_lines=2, shrinks=true)
@@ -241,159 +306,210 @@ fn toast_slot(layer : view::View, build : (view::View) -> Unit) -> Unit {
   })
 }
 
-///| The layer the toasts of `host` are drawn in: the last of a window's overlays, so a toast floats over every sheet.
+///| Where a toast's layer lies in the window when what it was asked for in is not all of it (a phone's frame on a wide
+///| page, drawn smaller there): its corner, how big it is laid out, how big it is drawn.
+#derive(Eq)
+struct ToastPlace {
+  x : Double
+  y : Double
+  w : Double
+  h : Double
+  k : Double
+}
+
+///| Where `v` stands in the window now, `None` where it is all of it.
+fn toast_place(v : view::View) -> Option[ToastPlace] {
+  let (w, h) = v.laid_size()
+  let k = v.drawn_scale()
+  let (x, y, _, _) = v.placed_window_now()
+  let (x, y) = match v.tree.drawn_bounds(v.id(), drawn=true) { Some((dx, dy, _, _)) if k != 1.0 => (dx, dy); _ => (x, y) }
+  let (_, _, rw, rh) = v.tree.root().placed_window_now()
+  if w <= 0.0 || k <= 0.0 || (x == 0.0 && y == 0.0 && w * k == rw && h * k == rh) { None } else { Some(ToastPlace::{ x, y, w, h, k }) }
+}
+
+///| `told` as `v`, or anything that holds it, is laid out anew, for as long as `b` lives.
+fn toast_follows(b : view::View, v : view::View, told : () -> Unit) -> Unit {
+  let _ = b.owns(v.on_layout(fn(_x, _y, _w, _h) { told() }))
+  if v.parent() is Some(p) {
+    toast_follows(b, p, told)
+  }
+}
+
+///| The layer the toasts of `host` are drawn in, over all of what is modal in the window, pressed and read out there: it
+///| hangs on the window's root, with the look `parent` gives, keeps to `parent`'s place (all of the window, or a phone's
+///| frame in it, cut to it) and goes with it.
 #render_thread
 pub fn ToastOverlay(parent : view::View, host~ : ToastHost) -> view::View {
-  parent.box(fn(layer : view::View) -> Unit {
-    host.layer.v = Some(layer)
-    let _ = layer.owns(fn() {
-      host.stop_clock()
-      host.layer.v = None
-    })
-    let _ = layer.over(view::Live::Is(true)).points(view::Live::Is(false))
-    let top = signals::untracked(fn() { mobile_tokens::safe_top(layer) })
-    let reach = fn(h : Double) -> Double { h + top + toast_drop + mobile_tokens::toast_shadow_reach }
-    // (`drop`: `1` standing, `0` out of sight above; past `1` pulled down. With motion reduced it says how opaque the
-    // toast is instead, a `120ms` fade in place.)
-    let drop = motion::NodeWay::new(if host.up.untracked() { 1.0 } else { 0.0 })
-    let faded = signals::signal(false)
-    // (how tall the toast in sight was laid out last: what a unit of `drop` moves it is `reach` of that)
-    let tall : signals::Ref[Double] = ui::ref_new(mobile_tokens::toast_min_h)
-    let go = fn(to : Double, spec : motion::Spec, velocity : Double) -> Unit {
-      faded.set(signals::untracked(ui::reduced_motion))
-      // (a way turned mid-flight keeps its own speed; one a finger let go of sets out at the finger's)
-      if velocity == 0.0 {
-        mobile_tokens::go_way(drop, layer, to, spec, reach=reach(tall.v), tint=0.0, marks_turn=true, reduced_fade_ms=mobile_tokens::toast_fade_reduced)
-      } else {
-        mobile_tokens::go_way(drop, layer, to, spec, reach=reach(tall.v), tint=0.0, velocity~, reduced_fade_ms=mobile_tokens::toast_fade_reduced)
-      }
+  parent.tree.root().box(fn(over : view::View) -> Unit {
+    let place : signals::Signal[Option[ToastPlace]] = signals::signal(None)
+    let _ = over
+    .inherit_context_from(parent)
+    .lives_with(parent)
+    .over(view::Live::Is(true))
+    .over_all(view::Live::Is(true))
+    .points(view::Live::Is(false))
+    .padding(view::Live::By(fn() { match place.get() { Some(p) => (p.x, p.y, 0.0, 0.0); None => (0.0, 0.0, 0.0, 0.0) } }))
+    let refresh = fn() { place.set(signals::untracked(fn() { toast_place(parent) })) }
+    toast_follows(over, parent, refresh)
+    over.reacts(fn() { host.gen.get() }, fn(_g) { refresh() }, at_start=false)
+    let layer = over.box(fn(_v : view::View) -> Unit { () })
+    let _ = layer
+    .points(view::Live::Is(false))
+    .grow(view::Live::By(fn() { if place.get() is None { 1.0 } else { 0.0 } }))
+    .shrink(view::Live::Is(0.0))
+    .width(view::Live::By(fn() { match place.get() { Some(p) => Some(p.w); None => None } }))
+    .height(view::Live::By(fn() { match place.get() { Some(p) => Some(p.h); None => None } }))
+    .scale(view::Live::By(fn() { match place.get() { Some(p) => p.k; None => 1.0 } }), about=view::Pivot::At(0.0, 0.0))
+    .clips(view::Live::By(fn() { place.get() is Some(_) }))
+    toast_layer(layer, host)
+  })
+}
+
+///| What `ToastOverlay` draws, in `layer`.
+fn toast_layer(layer : view::View, host : ToastHost) -> Unit {
+  host.layer.v = Some(layer)
+  let _ = layer.owns(fn() {
+    host.stop_clock()
+    host.layer.v = None
+  })
+  let top = signals::untracked(fn() { mobile_tokens::safe_top(layer) })
+  let reach = fn(h : Double) -> Double { h + top + toast_drop + mobile_tokens::toast_shadow_reach }
+  // (`drop`: `1` standing, `0` out of sight above; past `1` pulled down. With motion reduced it says how opaque the
+  // toast is instead, a `120ms` fade in place.)
+  let drop = motion::NodeWay::new(if host.up.untracked() { 1.0 } else { 0.0 })
+  let faded = signals::signal(false)
+  // (how tall the toast in sight was laid out last: what a unit of `drop` moves it is `reach` of that)
+  let tall : signals::Ref[Double] = ui::ref_new(mobile_tokens::toast_min_h)
+  let go = fn(to : Double, spec : motion::Spec, velocity : Double) -> Unit {
+    faded.set(signals::untracked(ui::reduced_motion))
+    // (a way turned mid-flight keeps its own speed; one a finger let go of sets out at the finger's)
+    if velocity == 0.0 {
+      mobile_tokens::go_way(drop, layer, to, spec, reach=reach(tall.v), tint=0.0, marks_turn=true, reduced_fade_ms=mobile_tokens::toast_fade_reduced)
+    } else {
+      mobile_tokens::go_way(drop, layer, to, spec, reach=reach(tall.v), tint=0.0, velocity~, reduced_fade_ms=mobile_tokens::toast_fade_reduced)
     }
-    // (the toast before one said while it was up: what it said and how far down it stood, numbered so each one replaced
-    // is made anew under the new one; with none fading, no node at all, so its going makes nothing in its place)
-    let before : signals::Ref[Option[(ToastSay, Double)]] = ui::ref_new(None)
-    let before_n = signals::signal(0)
-    toast_slot(layer, fn(slot : view::View) -> Unit {
-      slot.each(fn() { if before_n.get() > 0 { [before_n.get()] } else { [] } }, fn(n : Int) -> Int { n }, at_once=true, fn(cap : view::View, _n : signals::Signal[Int]) -> Unit {
-        match before.v {
-          Some((say, at)) => {
-            // (it fades out where it stood, then is let go)
-            let fade = motion::NodeWay::new(1.0)
-            // (it fades over whatever the page holds under it: its fill, its shadow, its words, its action)
-            let tint = signals::untracked(fn() {
-              let th = mobile_tokens::theme(cap)
-              mobile_tokens::fade_tint_any([surface_fill(th, SurfaceKind::Floating), th.shadow_overlay.ink, th.ink, th.ink2, th.accent])
-            })
-            mobile_tokens::go_way(fade, cap, 0.0, mobile_tokens::m_toast_out, tint~, reduced_fade_ms=mobile_tokens::toast_fade_reduced)
-            let _ = cap.at_moment(fade.end(), fn() {
-              before.v = None
-              before_n.set(0)
-            })
-            toast_capsule(cap, fn() { say.action is Some(_) })
-            let _ = cap.points(view::Live::Is(false)).hides(view::Live::Is(true)).alpha(view::Live::By(fn() { fade.shown(cap) }))
-            let _ = mobile_tokens::moved_by_way(cap, fade, fn(_w : Double, h : Double, _t : Double) -> (Double, Double) {
-              (0.0, (at - 1.0) * reach(h))
-            })
-            let _ = cap.box(fn(c : view::View) -> Unit { toast_content(c, host, say, false) })
-          }
-          None => ()
-        }
-      })
-    })
-    layer.reacts(fn() { host.up.get() }, fn(now : Bool) -> Unit {
-      let to = if now { 1.0 } else { 0.0 }
-      if drop.target() != to {
-        go(to, if now { mobile_tokens::m_toast } else { mobile_tokens::m_toast_out }, 0.0)
-      }
-    }, at_start=false)
-    // (one said while another is in sight, up or on its way out: that one left fading where it is drawn, this one dropped
-    // in from the top, never its words swapped in the place of the one before)
-    layer.reacts(fn() { host.gen.get() }, fn(_g : Int) -> Unit {
-      match host.was.v {
-        Some(say) => {
-          host.was.v = None
-          let at = drop.value_at(layer.cause_at())
-          if at > 0.0 {
-            // (with motion reduced the one before goes at once: two toasts' words never lie over each other)
-            if !signals::untracked(ui::reduced_motion) {
-              before.v = Some((say, if at > 1.0 { 1.0 } else { at }))
-              before_n.set(before_n.untracked() + 1)
-            }
-            drop.put(0.0)
-            go(1.0, mobile_tokens::m_toast, 0.0)
-          }
+  }
+  // (the toast before one said while it was up: what it said and how far down it stood, numbered so each one replaced
+  // is made anew under the new one; with none fading, no node at all, so its going makes nothing in its place)
+  let before : signals::Ref[Option[(ToastSay, Double)]] = ui::ref_new(None)
+  let before_n = signals::signal(0)
+  toast_slot(layer, fn(slot : view::View) -> Unit {
+    slot.each(fn() { if before_n.get() > 0 { [before_n.get()] } else { [] } }, fn(n : Int) -> Int { n }, at_once=true, fn(cap : view::View, _n : signals::Signal[Int]) -> Unit {
+      match before.v {
+        Some((say, at)) => {
+          // (it fades out where it stood, then is let go)
+          let fade = motion::NodeWay::new(1.0)
+          // (it fades over whatever the page holds under it: its fill, its shadow, its words, its action)
+          let tint = signals::untracked(fn() {
+            let th = mobile_tokens::theme(cap)
+            mobile_tokens::fade_tint_any([surface_fill(th, SurfaceKind::Floating), th.shadow_overlay.ink, th.ink, th.ink2, th.accent])
+          })
+          mobile_tokens::go_way(fade, cap, 0.0, mobile_tokens::m_toast_out, tint~, reduced_fade_ms=mobile_tokens::toast_fade_reduced)
+          let _ = cap.at_moment(fade.end(), fn() {
+            before.v = None
+            before_n.set(0)
+          })
+          toast_capsule(cap, fn() { say.action is Some(_) })
+          let _ = cap.points(view::Live::Is(false)).hides(view::Live::Is(true)).alpha(view::Live::By(fn() { fade.shown(cap) }))
+          let _ = mobile_tokens::moved_by_way(cap, fade, fn(_w : Double, h : Double, _t : Double) -> (Double, Double) {
+            (0.0, (at - 1.0) * reach(h))
+          })
+          let _ = cap.box(fn(c : view::View) -> Unit { toast_content(c, host, say, false) })
         }
         None => ()
       }
-    }, at_start=false)
-    host.wind()
-    // (made anew for each toast said, so one replacing another is a toast of its own, never the one before jumping;
-    // gone, no node at all, so its going makes nothing in its place)
-    toast_slot(layer, fn(slot : view::View) -> Unit {
-      let shown = fn() -> Array[Int] { if host.up.get() || drop.goes(layer) { [host.gen.get()] } else { [] } }
-      slot.each(shown, fn(g : Int) -> Int { g }, at_once=true, fn(cap : view::View, _g : signals::Signal[Int]) -> Unit {
-        let _ = mobile_tokens::moved_by_way(cap, drop, fn(_w : Double, h : Double, t : Double) -> (Double, Double) {
-          tall.v = h
-          if faded.untracked() { (0.0, 0.0) } else { (0.0, (drop.value_at(t) - 1.0) * reach(h)) }
-        })
-        let say = host.said()
-        let mine = signals::untracked(fn() { host.gen.get() })
-        cap.reacts(fn() { ((say.text)(), (say.detail)(), match say.action { Some((label, _)) => label(); None => "" }) }, fn(now : (String, String, String)) -> Unit {
-          let (text, detail, label) = now
-          host.seen.v = Some(ToastSay::{
-            kind: say.kind,
-            text: fn() { text },
-            detail: fn() { detail },
-            action: match say.action { Some((_, act)) => Some((fn() { label }, act)); None => None },
-          })
-        }, at_start=true)
-        toast_capsule(cap, fn() { say.action is Some(_) })
-        let _ = cap
-        // (on its way out it is said gone: it takes no press, its action none, what is under it takes them)
-        .presses(view::Live::By(fn() { host.up.get() && host.gen.get() == mine }))
-        .alpha(view::Live::By(fn() { if faded.get() { drop.shown(layer) } else { 1.0 } }))
-        // (a finger: 1:1 from where it took hold, a rubber band below where it stands; let go, up and away past `16pt`
-        // or a flick, else home with the finger's speed; the clock held meanwhile)
-        let from = ui::ref_new((0.0, 1.0))
-        let held = ui::ref_new(false)
-        let home = fn(vy : Double) -> Unit {
-          go(1.0, mobile_tokens::m_snap, vy * 1000.0 / reach(cap.laid_size().1))
-          host.wind()
+    })
+  })
+  layer.reacts(fn() { host.up.get() }, fn(now : Bool) -> Unit {
+    let to = if now { 1.0 } else { 0.0 }
+    if drop.target() != to {
+      go(to, if now { mobile_tokens::m_toast } else { mobile_tokens::m_toast_out }, 0.0)
+    }
+  }, at_start=false)
+  // (one said while another is in sight, up or on its way out: that one left fading where it is drawn, this one dropped
+  // in from the top, never its words swapped in the place of the one before)
+  layer.reacts(fn() { host.gen.get() }, fn(_g : Int) -> Unit {
+    match host.was.v {
+      Some(say) => {
+        host.was.v = None
+        let at = drop.value_at(layer.cause_at())
+        if at > 0.0 {
+          // (with motion reduced the one before goes at once: two toasts' words never lie over each other)
+          if !signals::untracked(ui::reduced_motion) {
+            before.v = Some((say, if at > 1.0 { 1.0 } else { at }))
+            before_n.set(before_n.untracked() + 1)
+          }
+          drop.put(0.0)
+          go(1.0, mobile_tokens::m_toast, 0.0)
         }
-        let _ = cap.on_drag(fn(d : view::Drag) -> Unit {
-          // (one on its way out is not caught: it is said gone)
-          if d.kind == view::DragIs::Down {
-            held.v = host.up.untracked()
-          }
-          if !held.v {
-            return
-          }
-          let r = reach(cap.laid_size().1)
-          match d.kind {
-            view::DragIs::Down => {
-              host.stop_clock()
-              faded.set(false)
-              let at = drop.value_at(cap.cause_at())
-              drop.put(at)
-              from.v = (d.wy, at)
-            }
-            view::DragIs::Moved => {
-              let p = from.v.1 + (d.wy - from.v.0) / r
-              drop.put(if p <= 1.0 { p } else { 1.0 + motion::rubber_band((p - 1.0) * r, cap.laid_size().1, coeff=mobile_tokens::rubber_band) / r })
-            }
-            view::DragIs::Up => {
-              let dy = d.wy - from.v.0
-              if dy < -mobile_tokens::toast_dismiss_drag || (dy < 0.0 && d.vy() < -mobile_tokens::toast_dismiss_flick) {
-                go(0.0, mobile_tokens::m_toast_out, d.vy() * 1000.0 / r)
-                host.hide()
-              } else {
-                home(d.vy())
-              }
-            }
-            view::DragIs::Off => home(0.0)
-          }
-        })
-        let _ = cap.box(fn(c : view::View) -> Unit { toast_content(c, host, say, true) })
+      }
+      None => ()
+    }
+  }, at_start=false)
+  host.wind()
+  // (made anew for each toast said, so one replacing another is a toast of its own, never the one before jumping;
+  // gone, no node at all, so its going makes nothing in its place)
+  toast_slot(layer, fn(slot : view::View) -> Unit {
+    let shown = fn() -> Array[Int] { if host.up.get() || drop.goes(layer) { [host.gen.get()] } else { [] } }
+    slot.each(shown, fn(g : Int) -> Int { g }, at_once=true, fn(cap : view::View, _g : signals::Signal[Int]) -> Unit {
+      let _ = mobile_tokens::moved_by_way(cap, drop, fn(_w : Double, h : Double, t : Double) -> (Double, Double) {
+        tall.v = h
+        if faded.untracked() { (0.0, 0.0) } else { (0.0, (drop.value_at(t) - 1.0) * reach(h)) }
       })
+      let say = host.say.v
+      let mine = signals::untracked(fn() { host.gen.get() })
+      cap.reacts(fn() { ((say.text)(), (say.detail)(), match say.action { Some((label, _)) => label(); None => "" }) }, fn(now : (String, String, String)) -> Unit {
+        let (text, detail, label) = now
+        let action = match say.action { Some((_, act)) => Some((fn() { label }, act)); None => None }
+        host.seen.v = Some(ToastSay::{ ..say, text: fn() { text }, detail: fn() { detail }, action })
+      }, at_start=true)
+      toast_capsule(cap, fn() { say.action is Some(_) })
+      let _ = cap
+      // (on its way out it is said gone: it takes no press, its action none, what is under it takes them)
+      .presses(view::Live::By(fn() { host.up.get() && host.gen.get() == mine }))
+      .alpha(view::Live::By(fn() { if faded.get() { drop.shown(layer) } else { 1.0 } }))
+      // (a finger: 1:1 from where it took hold, a rubber band below where it stands; let go, up and away past `16pt`
+      // or a flick, else home with the finger's speed; the clock held meanwhile)
+      let from = ui::ref_new((0.0, 1.0))
+      let held = ui::ref_new(false)
+      let home = fn(vy : Double) -> Unit {
+        go(1.0, mobile_tokens::m_snap, vy * 1000.0 / reach(cap.laid_size().1))
+        host.wind()
+      }
+      let _ = cap.on_drag(fn(d : view::Drag) -> Unit {
+        // (one on its way out is not caught: it is said gone)
+        if d.kind == view::DragIs::Down {
+          held.v = host.up.untracked()
+        }
+        if !held.v {
+          return
+        }
+        let r = reach(cap.laid_size().1)
+        match d.kind {
+          view::DragIs::Down => {
+            host.stop_clock()
+            faded.set(false)
+            let at = drop.value_at(cap.cause_at())
+            drop.put(at)
+            from.v = (d.wy, at)
+          }
+          view::DragIs::Moved => {
+            let p = from.v.1 + (d.wy - from.v.0) / r
+            drop.put(if p <= 1.0 { p } else { 1.0 + motion::rubber_band((p - 1.0) * r, cap.laid_size().1, coeff=mobile_tokens::rubber_band) / r })
+          }
+          view::DragIs::Up => {
+            let dy = d.wy - from.v.0
+            if dy < -mobile_tokens::toast_dismiss_drag || (dy < 0.0 && d.vy() < -mobile_tokens::toast_dismiss_flick) {
+              go(0.0, mobile_tokens::m_toast_out, d.vy() * 1000.0 / r)
+              host.goes()
+            } else {
+              home(d.vy())
+            }
+          }
+          view::DragIs::Off => home(0.0)
+        }
+      })
+      let _ = cap.box(fn(c : view::View) -> Unit { toast_content(c, host, say, true) })
     })
   })
 }
