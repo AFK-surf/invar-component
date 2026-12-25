@@ -12,7 +12,7 @@ description: >-
 
 Pion is a new language, Invar its interface framework, invar-ui the components: `desktop_ui` for windows and browsers, `mobile_ui`
 for phones; an app uses one of them. It reads like React, SwiftUI or Compose and is none of them: what you know of those often compiles
-here and does something else. Do not guess a name or an argument: `look` prints it.
+and does something else. Do not guess a name or argument: `look` prints it.
 
 ## Five commands
 
@@ -21,20 +21,20 @@ python3 ui.py new my-app --desktop      # a small whole app that runs, and its p
 python3 ui.py look Button Dialog        # how each is called: types, defaults, what it is for and not for
 python3 ui.py look --for "pick a date"  # which component does that;   look --icon save   an icon's name
 python3 ui.py see                       # compiles, checks and draws the app: wide and narrow, light and dark
-python3 ui.py see "tap New; type Ada; tap Add" "resize 700 700"   # and one picture more after each quoted run of steps
+python3 ui.py see "tap New; type Ada; tap Add" "resize 700 700"   # and one picture more after each quoted run
 python3 ui.py web                       # the browser's build, in dist/
-python3 ui.py guide forms               # more on one subject: they stand at the end of this page
+python3 ui.py guide forms               # more on one subject: listed at the end here
 ```
 
-`ui.py` lies beside this page, and `new` puts a copy in the app. From then on run that one, in the app's folder: it fits the version the
-app is pinned to. An app without it: `new` there, no name. **The first run compiles everything**, 75 s of work and longer on a busy
-machine: allow the command ten minutes. If it was cut off, `see` in the app's folder goes on. Later runs need ten seconds.
+`ui.py` lies beside this page; `new` puts a copy in the app. Run that one from then on, in the app's folder: it fits the version the
+app is pinned to. An app without it: `new` there, no name. **The first run compiles everything**, 75 seconds and more on a
+busy machine: allow it ten minutes. If it was cut off, `see` in the app's folder goes on. Later ones take ten.
 
 ## The order of work
 
 1. `new`. Open its pictures; read `src/app.pion`, the store, and the page nearest to yours. Pages are written like that here.
 2. Write your pages down: the one main act of each, and what it shows in every state.
-3. `guide components` says which component is for what. Then `look` at those you will use, ten in a call.
+3. `guide components` says what each is for. Then `look` at those you will use, ten in a call.
 4. The state first, with every act that changes it, made once in `app_root`. Then a file for each page. Delete what is left of the sample.
 5. `see`, **open the pictures**, mend what it says and what you see. Then again with the steps a person would take, till it says `no faults`
    and you would show them to anyone.
@@ -70,8 +70,7 @@ pub fn seat_page(page : view::View, seats : signals::Signal[Array[Seat]]) -> Uni
 }
 ```
 
-This is Invar alone. In an app the button, the rows and the empty page are the library's: they bring looks, keys and
-names read out.
+This is Invar alone. In an app the button, the rows, the empty page are the library's, with looks, keys, names read out.
 
 ## What compiles and is wrong
 
@@ -90,13 +89,14 @@ The compiler says nothing of these. `see` finds the first six; know the rest by 
 | `v.switch_by(fn() { seats.get() }, …)` | all is made anew at each change: what was typed and scrolled is gone | switch on few values: `is_empty()`, a page's name |
 | a signal made in a page | gone when the page is left | in the store |
 | a press made in `while` or `for i = 0; …` | sees `i` as the loop left it | `for i in 0..<n`, `for x in xs` |
+| `arr_sort_by` by the day alone | two of one day trade places at some later change | by day, then `id` |
 | `30 * 24 * 60 * 60 * 1000`; `done / all * 100` | an `Int` runs over: -1702967296; whole division: 0 | `30.0 * 86400000.0`; `done * 100 / all` |
 
 What does not compile, and is written this way here: `label=fn() { "Save" }` (words and states are closures; icons, ids and sizes are not), `gap(8.0)`,
 `if a { b } else { c }`, `x.unwrap_or(y)`, `Seat::{ ..seat, name: "Bo" }`, `let f = fn(x : Int) { … }`, `let xs : Array[Seat] = []`,
 an `Option` as `icon?=icon` (for an argument without a default),
 `collections::arr_map(xs, f)`, `arr_filter`, `arr_find_first`, `arr_sort_by`. `look` prints these too: `look arr_sort_by`.
-What an array has by itself: `pionc docs Array`. To search, in the app's folder: `pionc doc -p collections --filter arr_`.
+More, in the app: `pionc docs Array`, `pionc doc -p collections --filter arr_`.
 
 ## Layout
 
@@ -125,18 +125,18 @@ A box is a column. What it holds is as wide as the column and as tall as itself,
 - **Every state**: nothing yet (and the act that begins it), nothing found, loading, failed (why, and Try again).
 - **Say it once.** No heading that repeats the title, no line that explains what is plain. Words a person would use: "3 days late".
 - **Nothing dead, nothing untrue.** Each control does something; "Saved" only where it is; what was typed is there on coming back.
-- **What can be taken back is done at once and offers Undo; what cannot is asked first,** and then it is done and not offered back.
+- **What can be taken back is done at once and offers Undo; what cannot is asked first,** then done and not offered back.
 
 ## Before you call it finished
 
 Each with `see "…"`: a quoted run opens the app anew, light and dark by turns; `resize 1024 1600` shows a long page whole.
 
 - [ ] each page with nothing in it, loading, failed, with 200 rows, with one very long name (change what `app_root` begins with)
-- [ ] the narrowest and the widest window (`resize 700 700`; a phone: `resize 320 640`), in light and in dark
+- [ ] the narrowest and the widest window (`resize 700 700`; a phone: `320 640`, `1024 768`), in light and in dark
 - [ ] each form sent empty, sent wrong, sent right; each delete, and its undo
 - [ ] by keyboard, in a window: `key tab` everywhere, `key enter`, `key esc`; on a phone: `back`
 - [ ] leave a page half typed and come back; press every button, row and link once
-- [ ] in a browser: a reload on each page, Back, Forward
+- [ ] in a browser: a reload on each page, Back (what one sees changes), Forward
 
 ## More
 
