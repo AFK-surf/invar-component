@@ -24,6 +24,8 @@ What it takes is in [the Playground's README](../packages/playground/README.md).
 in a worktree of `main` (`git worktree add ../before origin/main`; one from before `PG_AT` takes this
 `packages/playground_window/src/main.pion`). Same size, same data, or it is no comparison.
 
+On Linux code in Geist Mono on the Colors page comes out as boxes and a video as a black field: nothing to compare there.
+
 Look at the picture itself, not at the code that should have made it. A film is read frame by frame
 (`ffmpeg -i x.mp4 f%03d.png`), above all the first frame after the press and the last three.
 
@@ -158,8 +160,7 @@ Each was seen; none is only suspected. The first list is worth the most: one men
   frame.
 - A wizard of four named steps runs past its end at 300 pt. A `Pagination` in a card of 240 pt fits in none of its forms.
 - A tooltip's card stays where its point stood when the points change under a pointer that stays.
-- Names over names: a sideways `BarChart` of thirty in 200 pt; a `RangeBar` whose two ends are nine digits; a `StatCard` with a
-  unit in 120 pt.
+- Names over names: a `RangeBar` whose two ends are nine digits; a `StatCard` with a unit in 120 pt.
 - Room not said once: a card's action stands 10 pt from its top and 16 from its side; words in a `WellRow` stand 12 pt in and
   in a `Card` 16; the × of a promo 2 pt under its title's middle.
 - Three rows put in ahead of one that stays, in the frame something over the list opens as well, are seen at up to half
@@ -177,6 +178,8 @@ Each was seen; none is only suspected. The first list is worth the most: one men
 - The chevrons that turn (`disclosure_group.pion`, `branch_list.pion`, `stacked_menu.pion`) end 5 pt short of the marks of the
   rows beside them. One helper in `a_accessory.pion`, for all three.
 - One ink of code reads `Lc` 57.9 in the dark, under the 60 of words.
+- A `Button` in a column that stretches it, without `fill`, is seen as wide as its words and takes a finger over the whole column
+  (`pressable_extend_by` in `a_pressable.pion`).
 - The button back to the newest (`fab.pion`) goes down behind the composer, and shows again under it for some 60 ms.
 - `MessageBubble` has no failed, no retry, no run of several from one person, and does not say whose words they are to a screen
   reader.
@@ -196,6 +199,10 @@ Each was seen; none is only suspected. The first list is worth the most: one men
 - What a page says and does not do: Spinner is "in three sizes" and takes any; Button offers five of its seven kinds; Context
   Menu says press and hold, and opens by a plain press on a button. Email Draft is filed under "Code and diffs".
 - "Related components" are the first four of the group by the alphabet, so nearly every Content page shows the same four.
+- A stage sets the whole of what it shows in its middle, so a switch over a specimen moves under the hand that pressed it, half
+  as far as the specimen grows: Data List 56 pt, Metric Card 23, Form 22, Inline Diff 20.
+- The phone's top bar cuts a long component's name: it stands in the middle between one button and two.
+- A `DataTable` that scrolls cuts its last row hard at the foot of its card.
 - On Snap Carousel's card the next card is cut square 22 pt short of the stage's side; on its page it runs to it.
 - A mouse does not swipe Swipe Tabs where it is put down on words, nor Snap Carousel at all. How it should is to be settled first.
 - The palette does not find a component by the line on its card. Tried as plain keywords it answers "date" with 92 for 37.
