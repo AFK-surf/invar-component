@@ -21,10 +21,10 @@ const sheets = {
 };
 
 export const html = (see) => `
-  ${opens(["Six styles", "六种风格"], ["Six ready combinations of corner, stroke, fill and stance.", "转角、线宽、填充和姿态的六种现成搭配。"])}
-  <ul class="sheets">${manners.map(([id, ...both]) => {
+  ${opens("Six styles", "Six ready combinations of corner, stroke, fill and stance.")}
+  <ul class="sheets">${manners.map(([id, name]) => {
     const sticker = ([name, size, x, y, w, h, turn]) => `<span style="left:${x}px;top:${y}px;width:${w}px;height:${h}px${turn ? `;rotate:${turn}deg` : ""}"><b data-n="${name}" style="width:${size}px">${see.draw(name, AT, presets.get(id))}</b></span>`;
-    return `<li data-v="${id}"><div class="ground" aria-hidden="true"><div class="sheet">${sheets[id].map(sticker).join("")}</div></div>${said(both, "h3")}</li>`;
+    return `<li data-v="${id}"><div class="ground" aria-hidden="true"><div class="sheet">${sheets[id].map(sticker).join("")}</div></div>${said(name, "h3")}</li>`;
   }).join("")}</ul>`;
 
 export function start(page, el) {
