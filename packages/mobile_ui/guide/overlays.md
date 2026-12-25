@@ -41,13 +41,13 @@ pub fn FolderRow(v : view::View, menu~ : mobile_ui::MenuHost, alert~ : mobile_ui
   })
 }
 
-///| One word asked for. Left empty, the old name stays.
+///| One word asked for. While there is none, Rename is off.
 fn folder_rename(alert : mobile_ui::AlertHost, name : signals::Signal[String]) -> Unit {
   let typed = ui::Field::new(text=name.untracked())
   alert.show(title=fn() { "Rename" }, field=mobile_ui::AlertField::new(typed, placeholder=fn() { "Name" }), actions=fn() {
     [
       mobile_ui::AlertAction::new("Cancel", style=.AlertCancel, on_press=fn() { () }),
-      mobile_ui::AlertAction::new("Rename", preferred=true, on_press=fn() { if typed.text().trim() != "" { name.set(typed.text().trim()) } }),
+      mobile_ui::AlertAction::new("Rename", preferred=true, disabled=fn() { typed.text().trim() == "" }, on_press=fn() { name.set(typed.text().trim()) }),
     ]
   })
 }
