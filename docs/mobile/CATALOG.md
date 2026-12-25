@@ -255,7 +255,8 @@ A `WindowedList` that reads from its foot, as every long conversation does:
 
 Nothing else moves the scroll: no `put` as a message comes, no height kept by the page. A message comes in a
 `view::transition`, so what is over it goes up to make room; words that grow need none. A finger that has not yet moved
-the list does not stop it: one that scrolls it does.
+the list does not stop it: one that scrolls it does. This talk is between two people, `Outgoing` and `Incoming`, `12pt`
+apart; with an assistant say `Mine` and `Theirs`, `24pt` apart.
 
 ```pion
 ///| One message: its id, whether it is the person's, its words.
@@ -292,7 +293,7 @@ pub fn MyLongChat(parent : view::View, messages : signals::Signal[Array[MyMessag
       foot=tail,
       empty=fn(e : view::View) -> Unit { let _ = mobile_ui::EmptyState(e, icon="chat", title=fn() { "Say hello" }) },
       row=fn(r : view::View, key : () -> String) -> Unit {
-        let _ = mobile_ui::Spacer(r, h=fn() { mobile_tokens::sp_24 })
+        let _ = mobile_ui::Spacer(r, h=fn() { mobile_tokens::sp_12 })
         // (a row is taken again for another message: which side it is on is followed, as its words are)
         for mine in [true, false] {
           r.show(fn() { my_message(messages, key()).mine == mine }, fn(b : view::View) -> Unit {
