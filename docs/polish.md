@@ -239,11 +239,8 @@ a line read right to left is not kept apart; a password's dots stand 1.5 pt unde
 
 ## Landing it
 
-- **Open a pull request only when you are asked to.** The work so far lies on the branch `claude/charming-mendel-4uw764` of this
-  repository, with `main` merged into it; go on there until it is merged, and take `main` in often, a conflict settled by
-  hand and the whole suite after it. A second branch, `claude/kind-thompson-ypns14`, is on how agents are taught the library
-  (`skills/`, the presets, a page of settings) and touches some of the same files: whoever lands second settles that.
-  This paragraph goes with the merge.
+- **Open a pull request only when you are asked to.** Go on on one branch until it is merged, and take `main` in often: a
+  conflict settled by hand, and the whole suite after it.
 - **A commit has a person as its author and no trailer**: `python3 scripts/check_hygiene.py --commits origin/main` refuses the
   rest. An agent's own commits on a branch are written again before a pull request: on a new branch from `main`,
   `git merge --squash`, then `git commit --author` with the name and the `users.noreply.github.com` address of the person who
