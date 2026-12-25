@@ -6,9 +6,11 @@
 ///| A page comes in from the right over the one it covers, which slides a third of the way under a light scrim; both
 ///| moved by the host (`moved_by_way`), the scrim faded by it (`visual_look`), all three from one number: how far the
 ///| top page stands off its place. On iOS a swipe from the left `28pt` takes the page back one to one, the grab kept;
-///| let go past half the screen, or thrown right, it goes, else it comes back, the finger's speed handed to the spring.
+///| let go past half the screen, or thrown right, it goes (where it may be left: `NavPage(closes=)`), else it comes back, the
+///| finger's speed handed to the spring.
 ///| While a page moves on its own a finger put on the screen catches it where it is drawn and holds it again. The
-///| system's Back pops it (Android's key or gesture), before anything under the stack takes it. With motion reduced a
+///| system's Back pops it (Android's key or gesture), and `Escape`, `Cmd-[` and `Alt` with the left arrow on a keyboard: after what is
+///| open in the page, before anything under the stack takes it. With motion reduced a
 ///| page is there or gone at once, never travelling (a cross-fade would draw one page's words through the other's).
 ///|
 ///| Where there is room for two (`panes`) the same stack stands in two panes: its first page in the left one, still and
@@ -53,10 +55,11 @@ enum NavStackRole {
 
 ///| The stack as drawn: its pages (the root first), the one popped while it still goes out, how far the top page
 ///| stands off its place to the right (`at`, points), the reference width (`span`, points) coupling under-page parallax
-///| and scrim smoothly across viewport width changes, whether it moves on its own and whether a finger holds it.
+///| and scrim smoothly across viewport width changes, whether it moves on its own and whether a finger holds it. `near`: it
+///| moves on its last `nav_stack_there`: the page that stays is pressed as one at rest.
 ///| `width`: how wide the pushed pages are laid out. `edge`: where a finger went down at the edge a swipe back starts from, and
 ///| on which page, till it is claimed. `paned` (followed): whether the first page stands in a pane of its own; `first_in` what
-///| holds it, in a stack that may stand in two.
+///| holds it, in a stack that may stand in two. `leaves`: whether each page may be left (`leave.pion`), by its number.
 struct NavStackState {
   pages : Array[NavStackPage]
   mut leaving : Option[NavStackPage]
@@ -65,6 +68,7 @@ struct NavStackState {
   mut edge : Option[(Double, Int)]
   mut moving : Bool
   mut settle_under : Bool
+  mut near : Bool
   mut motion_gen : Int
   mut width : Double
   mut settle : () -> Unit
@@ -74,6 +78,7 @@ struct NavStackState {
   span : motion::NodeWay
   paned : () -> Bool
   mut first_in : Option[view::View]
+  leaves : Map[Int, () -> Bool]
 }
 
 ///|
@@ -87,6 +92,23 @@ fn NavStackState::top(self : NavStackState) -> Option[NavStackPage] {
     Some(p) => Some(p)
     None => if self.pages.length() > 0 { Some(self.pages[self.pages.length() - 1]) } else { None }
   }
+}
+
+///| Whether the page `down` under the last may be left.
+fn NavStackState::may(self : NavStackState, down : Int) -> Bool {
+  match self.leaves.get(self.pages[self.pages.length() - 1 - down].serial) {
+    Some(f) => f()
+    None => true
+  }
+}
+
+///| How many of the last pages may be left, one after another from the top, `most` of them asked.
+fn NavStackState::frees(self : NavStackState, most : Int) -> Int {
+  let mut n = 0
+  while n < most && self.may(n) {
+    n = n + 1
+  }
+  n
 }
 
 ///| What page `serial` is doing.
@@ -121,7 +143,12 @@ struct NavStackRow {
 ///| What page `page` is drawn as, doing what page `serial` does.
 fn NavStackState::row(self : NavStackState, page : NavStackPage, serial : Int) -> NavStackRow {
   let role = self.role(serial)
-  let active = role == NavStackRole::Top && (!self.moving || self.settle_under) && self.held is None
+  let out = self.near && self.leaving is Some(_)
+  let active = self.held is None && (match role {
+    Top => !out && (!self.moving || self.settle_under || self.near)
+    Under => out
+    Away => false
+  })
   NavStackRow::{ page, role, active, settling: role == NavStackRole::Top && self.settle_under, still: false }
 }
 
@@ -354,6 +381,7 @@ pub fn NavStack(
       edge: None,
       moving: false,
       settle_under: false,
+      near: false,
       motion_gen: 0,
       width: init_w,
       settle: fn() { () },
@@ -363,7 +391,25 @@ pub fn NavStack(
       span: motion::NodeWay::new(init_w),
       paned,
       first_in: None,
+      leaves: Map::new(),
     }
+    // (left with what holds the stack: every page of it, the top one asked first)
+    let _ = leave_asked(b, fn() { st.frees(st.pages.length()) == st.pages.length() })
+    // (Back, the system's or by a key, while there is a page to go back to: said before the pages, so what is open in one is
+    // asked first. Laid out always, so popping the last page lays nothing out)
+    let back = fn() { if st.frees(1) == 1 { let _ = nav.pop() } }
+    let _ = b.box(fn(k : view::View) -> Unit {
+      let _ = k
+      .over(view::Live::Is(true))
+      .points(view::Live::Is(false))
+      .presses(view::Live::By(fn() { nav.can_pop() }))
+      .takes_back(back)
+      .on_key(fn(e : view::Key) -> Bool {
+        let goes = nav_stack_back_key(e)
+        if goes { back() }
+        goes
+      })
+    })
     let entries = fn() -> Array[(String, String)] {
       let out : Array[(String, String)] = []
       for e in nav.entries() {
@@ -450,7 +496,7 @@ pub fn NavStack(
         .over(view::Live::Is(true))
         .presses(view::Live::By(fn() {
           let _ = st.ver.get()
-          (st.moving && !st.settle_under) || st.held is Some(_)
+          (st.moving && !st.settle_under && !st.near) || st.held is Some(_)
         }))
         .on_drag(fn(d) {
           if d.kind == view::DragIs::Down {
@@ -460,23 +506,32 @@ pub fn NavStack(
         })
       })
     }
-    // (a press on the tab on screen: its first page, however deep it is)
+    // (a press on the tab on screen: its first page, however deep it is; no further than a page that may not be left)
     shell_takes_reselect(b, fn() {
       let deep = nav.can_pop()
       if deep {
-        nav.pop_to_root()
+        let over = st.pages.length() - 1
+        let frees = st.frees(over)
+        if frees == over {
+          nav.pop_to_root()
+        } else {
+          for _ in 0..<frees { let _ = nav.pop() }
+        }
       }
       deep
     })
-    // (the system's Back, while there is a page to pop: laid out always, so popping the last page lays nothing out)
-    let _ = b.box(fn(k : view::View) -> Unit {
-      let _ = k
-      .over(view::Live::Is(true))
-      .points(view::Live::Is(false))
-      .presses(view::Live::By(fn() { nav.can_pop() }))
-      .takes_back(fn() { let _ = nav.pop() })
-    })
   })
+}
+
+///| Whether a key goes back a page: `Escape` (not while a field has the keys), `Cmd-[`, `Alt` and the left arrow.
+fn nav_stack_back_key(k : view::Key) -> Bool {
+  if k.code == ui::key_escape {
+    k.mods == 0 && !ui::field_has_focus()
+  } else if k.code == ui::key_of_char('[') {
+    (k.mods & ui::mod_cmd) != 0 && (k.mods & (ui::mod_ctrl | ui::mod_alt)) == 0
+  } else {
+    k.code == ui::key_code_left && (k.mods & ui::mod_alt) != 0 && (k.mods & (ui::mod_cmd | ui::mod_ctrl | ui::mod_shift_key)) == 0
+  }
 }
 
 ///| `v` a box over what holds it from top to foot: `across` (followed) how far in from its left, and how wide, `None` as far
@@ -570,6 +625,8 @@ fn nav_stack_page(pv : view::View, st : NavStackState, row : signals::Signal[Nav
   let _ = pv.box(fn(content : view::View) -> Unit {
     let _ = content.fill()
     let page = row.untracked().page
+    st.leaves.set(page.serial, leave_holds(content))
+    let _ = content.owns(fn() { st.leaves.remove(page.serial) })
     if apart {
       nav_stack_place_ctx.provide_is(content, Some(NavStackPlace::{ paned: st.paned, first: fn() { st.first_beside(page.serial) } }))
     }
@@ -841,11 +898,21 @@ fn nav_stack_moves(b : view::View, st : NavStackState, end : Double) -> Unit {
   st.motion_gen = st.motion_gen + 1
   let gen = st.motion_gen
   st.moving = true
-  if end <= b.cause_at() {
+  st.near = false
+  let now = b.cause_at()
+  if end <= now {
     nav_stack_rest(st)
     return
   }
-  st.settle = b.at_moment(end, fn() {
+  // (the page that stays: under the one going out it goes that share of its way)
+  let off = mobile_tokens::nav_stack_there / (if st.leaving is Some(_) { nav::nav_parallax_ratio } else { 1.0 })
+  let there = b.at_moment(nav_stack_near_at(st.at, now, end, off), fn() {
+    if gen == st.motion_gen {
+      st.near = true
+      st.bump()
+    }
+  })
+  let rests = b.at_moment(end, fn() {
     if gen != st.motion_gen {
       return
     }
@@ -853,6 +920,22 @@ fn nav_stack_moves(b : view::View, st : NavStackState, end : Double) -> Unit {
     nav_stack_rest(st)
     st.bump()
   })
+  st.settle = fn() {
+    there()
+    rests()
+  }
+}
+
+///| When from `from` till its `end` the way `at` comes within `off` of where it goes (to a millisecond).
+fn nav_stack_near_at(at : motion::NodeWay, from : Double, end : Double, off : Double) -> Double {
+  let to = signals::untracked(fn() { at.target() })
+  let mut far = from
+  let mut near = end
+  while near - far > 1.0 {
+    let mid = (far + near) / 2.0
+    if (at.value_at(mid) - to).abs() > off { far = mid } else { near = mid }
+  }
+  near
 }
 
 ///| `st` at rest: its top page in its place, none going out, none under it in sight.
@@ -862,6 +945,7 @@ fn nav_stack_rest(st : NavStackState) -> Unit {
   st.motion_gen = st.motion_gen + 1
   st.moving = false
   st.settle_under = false
+  st.near = false
   st.leaving = None
   st.at.put(0.0)
   if st.width > 0.0 {
@@ -924,6 +1008,7 @@ fn nav_stack_hold(b : view::View, st : NavStackState, nav : nav::NavController[S
         st.edge = None
         st.held = Some(page.serial)
         st.moving = false
+        st.near = false
         held_at.v = place(d)
         st.at.put(held_at.v)
         match st.leaving {
@@ -948,7 +1033,7 @@ fn nav_stack_hold(b : view::View, st : NavStackState, nav : nav::NavController[S
         (match heading.v {
           Some(out) if !slid.v && up => out
           _ => up && nav_stack_commits(x, st.width, speed)
-        })
+        }) && st.frees(1) == 1
         let to = if goes { st.width } else { 0.0 }
         st.at.put(x)
         nav_stack_go(st, b, to, velocity=nav_stack_arriving(x, to, speed))

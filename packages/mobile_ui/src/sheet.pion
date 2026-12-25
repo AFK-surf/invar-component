@@ -179,7 +179,9 @@ fn sheet_gone_at(way : motion::NodeWay, from : Double, wh : Double) -> Double {
 ///| when it is taller than the room it has. Its head normally stays fixed. Where the head and action
 ///| cannot both fit, the head joins the body's scroll under the fixed grabber. The card makes room
 ///| for at least one line above the action, up to Large. `detents`:
-///| where it may rest (the one `SheetHost::open` asks for, or the first). `on_closed`: told once it is out of sight;
+///| where it may rest (the one `SheetHost::open` asks for, or the first). `closes`: asked as a person sends it away (its head's ×,
+///| the scrim, a pull, Back, `Escape`, a screen reader); `false` keeps it up, and is where to ask whether to throw away what
+///| was typed. `SheetHost::close` asks nothing. `on_closed`: told once it is out of sight;
 ///| `on_presence`: told its presence as it changes (`SheetHost::presence`); `presence`, the window's `SheetPresence`
 ///| (what sinks a `MobileShell`'s tab bar), counted in and out with it. `ahead`: built the frame after the layer is
 ///| first laid out and kept while it is closed (laid out out of sight under the window, taking no press and read out
@@ -200,6 +202,7 @@ pub fn Sheet(
   parent : view::View,
   host~ : SheetHost,
   detents~ : Array[Detent] = [Medium, Large],
+  closes~ : () -> Bool = fn() { true },
   on_closed? : () -> Unit,
   on_presence? : (Double) -> Unit,
   presence? : SheetPresence,
@@ -259,7 +262,9 @@ pub fn Sheet(
       // fitted card takes, none while not fitted)
       let head_h = signals::signal(0.0)
       // (the title of the head in it, told by it: `sheet_called`)
-      let titled = SheetTitled::new()
+      let may = leave_holds(s)
+      let leaves = fn() { may() && signals::untracked(closes) }
+      let titled = SheetTitled::new(leaves)
       // A column with no rows still has a measured height.
       let body_h : signals::Signal[Option[Double]] = signals::signal(None)
       let foot_h = signals::signal(0.0)
@@ -432,6 +437,8 @@ pub fn Sheet(
           closed()
         }))
       }
+      // (sent away by a person, where it may be left)
+      let leave = fn() { if leaves() { close(None) } }
       // (to detent `i` on `spec`, its top going `speed` and its height `grows` points a second, else as fast as each goes.
       // Its foot is where its top and height put it: set out as fast up as its top goes (`grows` = -`speed`), on one
       // spring with it, its foot goes on as it was, never over the window's foot on the way (a top let go or caught
@@ -575,18 +582,11 @@ pub fn Sheet(
         bounds.v = signals::untracked(limits)
         match sheet_settle(tops(), top, speed, foot() + mobile_tokens::sheet_inset) {
           Some(i) => go_to(i, sheet_snap, Some(speed), Some(-speed))
-          None => close(Some(speed))
+          None if leaves() => close(Some(speed))
+          None => go_to(rest_at.v, sheet_snap, Some(speed), Some(-speed))
         }
       })
       let _ = s.over(view::Live::Is(true))
-      // (the system's Back closes it while it is up; kept closed, it is none of its)
-      if ahead {
-        s.show(up, fn(bk : view::View) -> Unit {
-          let _ = bk.over(view::Live::Is(true)).points(view::Live::Is(false)).takes_back(fn() { close(None) })
-        }, at_once=true)
-      } else {
-        let _ = s.takes_back(fn() { close(None) })
-      }
       // (shared `View::slides` deadline & drag wake for both the scrim and the card: `-1` while held, `gone` while
       // closing so nothing wakes for the spring's invisible tail, else `max(pos.end(), size.end())`)
       let slide_till = fn() -> Double {
@@ -609,7 +609,7 @@ pub fn Sheet(
       // `visual_look` stays looks-only)
       let _ = Scrim(
         s,
-        on_dismiss=fn() { close(None) },
+        on_dismiss=leave,
         moving_at=fn(t : Double) { pos.goes_at(t) },
         shown_at=fn(t : Double) {
           let wh = room.v.0
@@ -682,7 +682,7 @@ pub fn Sheet(
         })
         .says(view::Live::By(fn() {
           let title = titled.said()
-          Some(view::said(view::Role::Dialog, label=if title != "" { title } else { words_here(card).nav.sheet }))
+          Some(view::said(view::Role::Dialog, label=if title != "" { title } else { words_here(card).nav.sheet }, actions=base_dismiss))
         }))
         sheet_title_ctx.provide_is(card, Some(titled))
         // (laid out from its foot as tall as `laid_h` has it, drawn with its top where `pos` has it via `View::slides`
@@ -887,7 +887,7 @@ pub fn Sheet(
       })
       // (the system's Back and presses its own only while it is up and not on its way down (its presence `1`): from the
       // moment it starts down, what is under it takes them)
-      let _ = base_overlay_modal(s, fn() { up() && host.presence.get() > 0.0 }, focus=OverlayFocus::First(card), on_dismiss=fn() { close(None) })
+      let _ = base_overlay_modal(s, fn() { up() && host.presence.get() > 0.0 }, focus=OverlayFocus::First(card), on_dismiss=leave)
     })
   })
 }
@@ -1057,15 +1057,17 @@ fn sheet_grabber(hd : view::View) -> Unit {
 }
 
 ///| The titles of the heads standing in a sheet, in the order they came: two stand at once while a step gives way to the
-///| next, and the one left goes on naming it. `told` anew as one comes or goes, counting them.
+///| next, and the one left goes on naming it. `told` anew as one comes or goes, counting them. `leaves`: whether the sheet
+///| may be left, asked by a head's ×.
 struct SheetTitled {
+  leaves : () -> Bool
   heads : signals::Ref[Array[(Int, () -> String)]]
   told : signals::Signal[Int]
 }
 
 ///|
-fn SheetTitled::new() -> SheetTitled {
-  SheetTitled::{ heads: signals::ref_new([]), told: signals::signal(0) }
+fn SheetTitled::new(leaves : () -> Bool) -> SheetTitled {
+  SheetTitled::{ leaves, heads: signals::ref_new([]), told: signals::signal(0) }
 }
 
 ///| What the sheet is called by the last head to come to stand in it (followed), `""` with none.
@@ -1124,6 +1126,10 @@ pub fn SheetHead(
   parent.box(fn(h : view::View) -> Unit {
     sheet_called(h, title)
     let scrolling = sheet_scrolling_head.untracked(h)
+    let close = match sheet_title_ctx.untracked(h) {
+      Some(of) => fn() { if (of.leaves)() { on_close() } }
+      None => on_close
+    }
     let side = fn(make : (view::View) -> Unit) {
       if scrolling {
         let _ = h.box(fn(slot) {
@@ -1146,7 +1152,7 @@ pub fn SheetHead(
     }))
     .gap(view::Live::Is(mobile_tokens::sheet_head_gap))
     .lines_up(view::Live::Is(Some(if scrolling { view::Along::Start } else { view::Along::Middle })))
-    side(fn(p) { let _ = IconButton(p, icon=invar_icons::close(), label=fn() { words_here(h).common.close }, on_press=on_close, kind=IconButtonKind::Quiet) })
+    side(fn(p) { let _ = IconButton(p, icon=invar_icons::close(), label=fn() { words_here(h).common.close }, on_press=close, kind=IconButtonKind::Quiet) })
     let _ = h.box(fn(mid : view::View) -> Unit {
       let _ = gives_way(mid).lines_up(view::Live::Is(Some(view::Along::Middle)))
       let _ = Label(mid, text=title, style=mobile_tokens::TextStyle::Headline, centered=true, lines=Lines::Max(mobile_tokens::head_title_lines))

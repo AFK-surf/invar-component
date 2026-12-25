@@ -192,7 +192,12 @@ moment one starts closing, Back is what is under it's:
 
 `Alert` (answers Cancel; one with no Cancel stays) → `ConfirmationDialog` → `EditMenu`, `ContextMenu`, `Popover` →
 `Sheet` (a `ShareSheet` too) → a floating button's speed dial (`FAB`) → a split view's detail, folded (`SplitView`) → a
-pushed page (`NavStack`) → the first tab.
+pushed page (`NavStack`, what is open in it before it; Command-[ and Alt with the left arrow too, `Escape` not while a field has the
+keys) → the first tab (Android's Back alone).
+
+What holds something unsaved says `closes` (`NavPage`, `Sheet`): it is asked once, on every way a person has out of it (these, a swipe, a pull, the
+scrim, its ×, its Back button, the tab pressed again, a screen reader's Dismiss), what stands in it first; `false` keeps it, a
+page or a sheet under a finger springing home. `NavController::pop` and `SheetHost::close` ask nothing.
 
 An overlay takes Back, presses and the screen reader only while it is up and not on its way out
 (`base_overlay_modal`).

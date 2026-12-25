@@ -199,6 +199,7 @@ Where a thing let go would land decides what it does, not where the finger left 
 |---|---|---|
 | `Sheet` | closes landing 40% of its lowest height under its lowest detent, or flicked down from it; a flick goes one detent on | `sheet_close_share` 0.4 |
 | `NavStack` (iOS edge swipe) | from the left 28pt; pops past half the screen or thrown at 500 pt/s | `nav_stack_commit` 0.5 |
+| `NavStack` (a page on its way) | a finger catches it till it is 2pt from its place, then presses what is in it | `nav_stack_there` 2 |
 | `SwipeRow` | opens past 40% of its tray, or flicked at 0.45 pt/ms | `swipe_open_threshold`, `swipe_velocity_threshold` |
 | `SlideAction` | confirms past 82%, or flung past 55% at 0.45 pt/ms | |
 | `ToastOverlay` | dismissed pushed up 16pt or flicked at 0.5 pt/ms | `toast_dismiss_drag`, `toast_dismiss_flick` |
