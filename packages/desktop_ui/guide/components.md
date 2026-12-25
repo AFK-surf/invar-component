@@ -67,7 +67,7 @@ your own.
 | **`Dialog`** | A short task: something added, renamed, asked for. | A long one (`Sheet`); a warning (`AlertDialog`). |
 | **`AlertDialog`** | The question before what cannot be taken back. | What can be: do it, and offer Undo (`Sonner`). |
 | **`Sheet`** | A longer task at the side, the page still in view: details, filters, a form. | Two answers (`Dialog`). |
-| **`CommandDialog`** | Every act and place of the app, found by typing; ⌘K opens it. | The search of a list (`SearchField`). |
+| **`CommandDialog`** | Every act and place of the app, found by typing; ⌘K opens it. What your server finds: `field=` to read what is typed, `filters=false`. | The search of a list (`SearchField`). |
 | **`Tooltip`** | A control's keys, or more than its name, as the pointer rests on it. A glyph alone says its name without one. | What one must know to use it: say it in view. |
 | **`Sonner`** | "It is done", for a moment, with Undo; one in the app, told through its host. | What must be answered (`AlertDialog`); a field that is wrong (`Field`). |
 
