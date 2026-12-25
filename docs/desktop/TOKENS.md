@@ -619,7 +619,7 @@ value. A component reads them through its theme, never as a number passed to it.
 | `DesignTool` | floating, items `ControlStep::M` 32, `sp_8` in, `sp_4` apart, rules `Full`, groups on wells, a tool on in the accent | as `Standard` | `Spacious` 32 / 24, chosen row `Flush` | as `Standard` | compact | yes |
 | `Workspace` | as `Standard` | `row_m` 32, `sp_6`, a lit row's words lifted (`lit_lifts_ink`) | as `Standard` | `Spacious` 50 / 32 | regular | yes |
 | `Media` | as `Standard` | as `Standard` | as `Standard` | `Media` 56 / 32, head `Upper(table_upper_tracking)` | regular | no |
-| `Dense` | as `Standard` | `row_xs` 24, `sp_4` | `Compact` 24 / 12 | `Compact` 28 / 24 | compact | no |
+| `Dense` | as `Standard` | `row_xs` 24, `sp_4` | `Compact` 24 / 12 | `Compact` 32 / 28 | compact | no |
 
 A toolbar's items' height, padding and gaps, a menu row's height and its card's padding, and the tone a tool that is on
 takes follow a switch of the profile (laid out once, then at rest; a colour alone redrawn, `laid == 0`). Whether a
