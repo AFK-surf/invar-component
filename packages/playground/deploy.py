@@ -55,7 +55,7 @@ BOOT_PLACES = [
     ('icons', 'Icons', len(icon_catalog.read(icon_catalog.LIST.read_text()).icons)),
     ('create', 'Create', None),
 ]
-BOOT_DESKTOP = 152
+BOOT_DESKTOP = 153
 MAX_DELTA_BASES = 5
 DELTA_KEEP_RATIO = 0.85
 
