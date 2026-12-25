@@ -166,7 +166,7 @@ your own.
 | **`Breadcrumb`** | The way down to this page, each step of it pressed. | One step back (a ghost `Button` in the page's `bar`). |
 | **`TabPanels`** | What the `Tabs` over it show, and read out as theirs. | Tabs that lead to other pages (`TabNav`). |
 | **`TabNav`** | Links to a few pages, side by side. | Faces of one page (`Tabs`). |
-| **`NavigationMenu`** | The top of a web site: words that open panels of links. | An app (`Sidebar`). |
+| **`NavigationMenu`** | The top of a web site: words that open panels of links; `current=` on the link of the page shown. | An app (`Sidebar`). |
 | **`Pagination`** | The pages of a long answer, by number. | A `DataTable`, which has its own. |
 | **`SidebarRow`** | One row of a side bar you lay out yourself. | The whole of it (`Sidebar`). |
 | **`MenuSubArrow`** | The arrow at the end of a row that opens another list. | |

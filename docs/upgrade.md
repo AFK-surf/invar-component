@@ -711,3 +711,4 @@ A change to a public name adds its row here, in the pull request that makes it.
 | `desktop_tokens::{popover_r, hover_card_r}` | `desktop_tokens::float_r`, which both were: a floating card has one corner |
 | Desktop: in a column, a `Popover`, a `HoverCard` or a `Tooltip` round a control narrower than the column stood at the column's middle, and a tip came with the pointer anywhere beside its control | they stand at the control, and the tip comes with the pointer on it |
 | Desktop: Tab past the last control of a `Popover` went round to the window's first, the card still up | it goes on to what comes after the control that opened it, and the card closes: a test that tabs through one ends there |
+| Desktop: Tab from the open title of a `NavigationMenu` went past its panel, which stayed up | it goes into the panel, and on from its last link to what comes after the title, the panel closed |
