@@ -714,5 +714,5 @@ A change to a public name adds its row here, in the pull request that makes it.
 | `desktop_ui::{SelectRow, SelectRowKind, SelectListLook, picker_trigger_face}` and the functions of a select's list (`select_rows`, `select_step` and the like) | none: what the pickers are made of |
 | A `Combobox` found an option by its `value` too | by what it says alone (`label`, `detail`, `group`) and by `SelectOption::new(keywords=)`: a code people type goes there |
 | `desktop_ui::SelectOption::{ … }` written out | takes `detail: ""` and `keywords: []`, or make it by `SelectOption::new` |
-| Desktop: a `Combobox` of several said "Osaka +1" in one run of words | the name and "+1" apart, the name alone cut: a test looks for each |
+| Desktop: a `Combobox` of several said "Osaka +1" in one run of words | the name, and " +1" in words of its own that are never cut: a test looks for each |
 | Desktop: a `ModelPicker` whose `selected` it does not know showed the first of its models | that id |
