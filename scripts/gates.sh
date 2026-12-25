@@ -503,6 +503,7 @@ fi
 renice -n 5 -p "$$" > /dev/null
 spawn_task "doc_colors" task_doc_colors
 spawn_task "guide" task_guide
+spawn_task "icon_treeshake" python3 scripts/check_icon_treeshake.py
 spawn_task "selftest_desktop" python3 scripts/selftest_gates.py --suite desktop
 spawn_task "icon_ir" python3 scripts/check_icon_ir.py --strict ${hygiene[@]+"${hygiene[@]}"}
 spawn_task "static_fast" task_static_fast

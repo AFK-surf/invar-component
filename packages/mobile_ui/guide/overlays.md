@@ -29,9 +29,9 @@ toast says what was done in one line and is gone in seconds: what one has to kno
 pub fn FolderRow(v : view::View, menu~ : mobile_ui::MenuHost, alert~ : mobile_ui::AlertHost, ask~ : mobile_ui::DialogHost, move_to~ : mobile_ui::SheetHost, name~ : signals::Signal[String], on_open~ : () -> Unit, on_delete~ : () -> Unit) -> Unit {
   mobile_ui::ContextMenuTrigger(v, host=menu, label=fn() { name.get() }, items=fn() {
     [
-      mobile_ui::MenuItem::new("Rename", icon="edit", on_press=fn() { folder_rename(alert, name) }),
-      mobile_ui::MenuItem::new("Move", icon="folder", on_press=fn() { move_to.open() }),
-      mobile_ui::MenuItem::new("Delete", icon="trash", destructive=true, section=true, on_press=fn() {
+      mobile_ui::MenuItem::new("Rename", icon=invar_icons::edit(), on_press=fn() { folder_rename(alert, name) }),
+      mobile_ui::MenuItem::new("Move", icon=invar_icons::folder(), on_press=fn() { move_to.open() }),
+      mobile_ui::MenuItem::new("Delete", icon=invar_icons::trash(), destructive=true, section=true, on_press=fn() {
         // (it takes all that is in it along, and nothing brings that back: so it asks)
         ask.show(title=fn() { "Delete “\{name.get()}”?" }, message=fn() { "The notes in it go too." }, actions=fn() { [mobile_ui::DialogAction::new("Delete", destructive=true, on_press=on_delete)] }) |> ignore
       }),

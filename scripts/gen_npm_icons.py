@@ -53,7 +53,7 @@ def check_contract():
 
     motion = (ROOT / "packages/desktop_tokens/src/icon_motion.pion").read_text()
     svg = (ROOT / "npm/icons/src/svg.ts").read_text()
-    names = capture(motion, r'fn icon_spins\([^)]*\)\s*-> Bool\s*\{\s*match name\s*\{\s*([^=]+)=>\s*true\s*_\s*=>\s*false')
+    names = capture(motion, r'fn icon_spins\([^)]*\)\s*-> Bool\s*\{\s*match (?:name|icon\.name)\s*\{\s*([^=]+)=>\s*true\s*_\s*=>\s*false')
     same("icon_spins", [json.loads(name) for name in names.split("|")],
          json.loads(capture(svg, r"const spinning = new Set\((\[[^]]+\])\)")))
     same("digest", capture(pion, r"hash\s*==\s*0x([\da-f]{16})L"),
@@ -84,36 +84,41 @@ def generate():
     def array(key):
         return literal(listing, f"invar_{key}", list)
 
-    def string(key):
-        return literal(data, f"invar_{key}", str)
-
-    # style_id looks up shared names before falling back to invar_id.
-    lookup = re.search(r"(?ms)^pub fn invar_id\s*\([^)]*\)\s*->\s*Int\s*\{(.*?)^\}", data)
-    if not lookup:
-        raise ValueError("missing invar_id lookup")
-    ids = dict(re.findall(r'"([a-z0-9-]+)"\s*=>\s*(\d+)', lookup[1]))
+    ids = {}
+    rails = {}
+    drawn_re = re.compile(
+        r'^pub fn (\w+)\(\) -> Icon \{ icon_drawn\((\d+), "([a-z0-9-]+)", ("(?:[^"\\]|\\.)*")(?:\s*,\s*mass=(\d+))?\) \}$',
+        re.M,
+    )
+    solid_re = re.compile(
+        r'^pub fn (\w+)\(\) -> Icon \{ icon_solid\((\w+)\(\), (\d+), "([a-z0-9-]+)"\) \}$',
+        re.M,
+    )
+    by_fn = {}
+    for m in drawn_re.finditer(data):
+        fn_name, icon_id, icon_name, rail_lit, _mass = m.groups()
+        rail = json.loads(rail_lit.replace(r"\u{40}", "@"))
+        ids[icon_name] = icon_id
+        rails[icon_name] = (rail, False)
+        by_fn[fn_name] = rail
+    for m in solid_re.finditer(data):
+        _fn_name, base_fn, icon_id, icon_name = m.groups()
+        if base_fn not in by_fn:
+            raise ValueError(f"orphan filled drawing: {icon_name}")
+        ids[icon_name] = icon_id
+        rails[icon_name] = (by_fn[base_fn], True)
+    if not ids:
+        raise ValueError("missing icon_drawn entries in data.pion")
     shared_names = literal(pack, "pack_names", list)
     if not shared_names:
         raise ValueError("missing shared icon names")
     for index, name in enumerate(shared_names):
         if ids.get(name) != str(index):
             raise ValueError(f"shared id mismatch for {name}")
-        ids[name] = str(index)
-    blob, index = string("blob"), string("index")
-    slots = {}
-    for name, value in ids.items():
-        i = int(value) * 4
-        a, b, c, flags = (ord(x) - 35 for x in index[i:i + 4])
-        pos = ((flags // 2 * 89 + a) * 89 + b) * 89 + c - 1
-        if not 0 <= pos < len(blob):
-            raise ValueError(name)
-        slots[name] = pos, bool(flags % 2)
-    starts = sorted({pos for pos, _ in slots.values()})
-    ends = dict(zip(starts, starts[1:] + [len(blob)]))
 
     def record(name):
-        pos, solid = slots[name]
-        return dict(rail=blob[pos:ends[pos]], solid=solid)
+        rail, solid = rails[name]
+        return dict(rail=rail, solid=solid)
 
     names = array("names")
     if set(names) != set(ids):

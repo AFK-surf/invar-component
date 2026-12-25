@@ -1294,7 +1294,7 @@ pub enum IconStyle {{
   Invar
 }}
 
-///| Zero-allocation handle returned by `icon_pack(style, name)`, carrying the semantic index and precomputed
+///| Zero-allocation handle returned by `icon_pack(style, icon)`, carrying the semantic index and precomputed
 ///| mathematical optical offset `(optical_dx, optical_dy)` on the 24-unit grid.
 #derive(Eq)
 pub struct IconGlyph {{
@@ -1302,6 +1302,7 @@ pub struct IconGlyph {{
   pub id : Int
   pub optical_dx : Double
   pub optical_dy : Double
+  priv icon : Option[invar_icons::Icon]
 }}
 
 ///| All supported icon libraries in canonical display order.
@@ -1388,9 +1389,9 @@ pub fn icon_id(name : String) -> Int {{
 {icon_id_body}
 }}
 
-///| Whether `name` exists in `style` (O(1), zero allocation).
-pub fn has_icon(style : IconStyle, name : String) -> Bool {{
-  style_id(style, name) >= 0
+///| Whether `icon` exists in `style` (O(1), zero allocation).
+pub fn has_icon(style : IconStyle, icon : invar_icons::Icon) -> Bool {{
+  style_id(style, icon) >= 0
 }}
 
 fn dec_digit(c : Int) -> Int {{
@@ -1438,53 +1439,54 @@ fn style_optical(style : IconStyle) -> String {{
   }}
 }}
 
-fn optical_dx_by_id(style : IconStyle, id : Int) -> Double {{
-  if style == IconStyle::Invar {{ return invar_icons::invar_offset(id).0 }}
+fn optical_dx_for(style : IconStyle, icon : invar_icons::Icon, id : Int) -> Double {{
+  if style == IconStyle::Invar {{ return invar_icons::invar_offset(icon).0 }}
   let table = style_optical(style)
   dec2(table, id * 4).to_double() / 900.0 - 2.0
 }}
 
-fn optical_dy_by_id(style : IconStyle, id : Int) -> Double {{
-  if style == IconStyle::Invar {{ return invar_icons::invar_offset(id).1 }}
+fn optical_dy_for(style : IconStyle, icon : invar_icons::Icon, id : Int) -> Double {{
+  if style == IconStyle::Invar {{ return invar_icons::invar_offset(icon).1 }}
   let table = style_optical(style)
   dec2(table, id * 4 + 2).to_double() / 900.0 - 2.0
 }}
 
-///| O(1), zero-allocation lookup of `name` in `style`, returning its glyph handle and precomputed 24-grid optical offset.
-pub fn icon_pack(style : IconStyle, name : String) -> Option[IconGlyph] {{
-  let id = style_id(style, name)
+///| O(1), zero-allocation lookup of `icon` in `style`, returning its glyph handle and precomputed 24-grid optical offset.
+pub fn icon_pack(style : IconStyle, icon : invar_icons::Icon) -> Option[IconGlyph] {{
+  let id = style_id(style, icon)
   if id < 0 {{
     return None
   }}
-  Some(IconGlyph::{{ style: style, id: id, optical_dx: optical_dx_by_id(style, id), optical_dy: optical_dy_by_id(style, id) }})
+  let carried = if style == IconStyle::Invar {{ Some(icon) }} else {{ None }}
+  Some(IconGlyph::{{ style: style, id: id, optical_dx: optical_dx_for(style, icon, id), optical_dy: optical_dy_for(style, icon, id), icon: carried }})
 }}
 
 ///| Precomputed horizontal optical offset on the 24-unit grid (O(1), zero allocation; `0.0` if unknown).
-pub fn optical_dx(style : IconStyle, name : String) -> Double {{
-  let id = style_id(style, name)
-  if id < 0 {{ 0.0 }} else {{ optical_dx_by_id(style, id) }}
+pub fn optical_dx(style : IconStyle, icon : invar_icons::Icon) -> Double {{
+  let id = style_id(style, icon)
+  if id < 0 {{ 0.0 }} else {{ optical_dx_for(style, icon, id) }}
 }}
 
 ///| Precomputed vertical optical offset on the 24-unit grid (O(1), zero allocation; `0.0` if unknown).
-pub fn optical_dy(style : IconStyle, name : String) -> Double {{
-  let id = style_id(style, name)
-  if id < 0 {{ 0.0 }} else {{ optical_dy_by_id(style, id) }}
+pub fn optical_dy(style : IconStyle, icon : invar_icons::Icon) -> Double {{
+  let id = style_id(style, icon)
+  if id < 0 {{ 0.0 }} else {{ optical_dy_for(style, icon, id) }}
 }}
 
 ///| Precomputed optical centering offset `(dx, dy)` in points for a glyph rendered in a `size x size` box (O(1), zero allocation).
-pub fn optical_offset(style : IconStyle, name : String, size : Double) -> (Double, Double) {{
-  let id = style_id(style, name)
+pub fn optical_offset(style : IconStyle, icon : invar_icons::Icon, size : Double) -> (Double, Double) {{
+  let id = style_id(style, icon)
   if id < 0 {{
     return (0.0, 0.0)
   }}
   let k = size / 24.0
-  (optical_dx_by_id(style, id) * k, optical_dy_by_id(style, id) * k)
+  (optical_dx_for(style, icon, id) * k, optical_dy_for(style, icon, id) * k)
 }}
 
 ///| Precomputed optical centering offset `(dx, dy)` in points for a named style slug (`"lucide"`, `"tabler"`,
-///| `"phosphor"`, `"remix"`; unknown slugs fall back to Lucide). O(1), zero allocation.
-pub fn optical_offset_in(style : String, name : String, size : Double) -> (Double, Double) {{
-  optical_offset(icon_style_from_slug(style).unwrap_or(IconStyle::Lucide), name, size)
+///| `"phosphor"`, `"remix"`, `"invar"`; unknown slugs fall back to Lucide). O(1), zero allocation.
+pub fn optical_offset_in(style : String, icon : invar_icons::Icon, size : Double) -> (Double, Double) {{
+  optical_offset(icon_style_from_slug(style).unwrap_or(IconStyle::Lucide), icon, size)
 }}
 
 fn dist_to_seg(px : Double, py : Double, ax : Double, ay : Double, bx : Double, by : Double) -> Double {{
@@ -1726,22 +1728,22 @@ pub fn icon_glyph_shapes(glyph : IconGlyph, scale : Double, ink : Int64, width :
   decode_range(style_blob(glyph.style), start, end, scale, ink, width)
 }}
 
-///| Decode `name` in `style` at `scale` points per grid unit, inked `ink`, stroked `width` wide; `None` if unknown.
-pub fn pack_shapes_style(style : IconStyle, name : String, scale : Double, ink : Int64, width : Double) -> Option[Array[paint::Shape]] {{
-  let id = style_id(style, name)
+///| Decode `icon` in `style` at `scale` points per grid unit, inked `ink`, stroked `width` wide; `None` if unknown.
+pub fn pack_shapes_style(style : IconStyle, icon : invar_icons::Icon, scale : Double, ink : Int64, width : Double) -> Option[Array[paint::Shape]] {{
+  let id = style_id(style, icon)
   if id < 0 {{
     return None
   }}
-  if style == IconStyle::Invar {{ return Some(invar_icons::invar_draw(id, scale, ink, width, false, -1, 3, false, false)) }}
+  if style == IconStyle::Invar {{ return Some(invar_icons::invar_draw(icon, scale, ink, width, invar_icons::InvarLook::usual())) }}
   let idx = style_index(style)
   let start = dec3(idx, id * 3)
   let end = dec3(idx, (id + 1) * 3)
   Some(decode_range(style_blob(style), start, end, scale, ink, width))
 }}
 
-///| Decode `name` in the default Lucide slot at `scale` points per grid unit, inked `ink`, stroked `width` wide; `None` if unknown.
-pub fn pack_shapes(name : String, scale : Double, ink : Int64, width : Double) -> Option[Array[paint::Shape]] {{
-  pack_shapes_style(IconStyle::Lucide, name, scale, ink, width)
+///| Decode `icon` in the default Lucide slot at `scale` points per grid unit, inked `ink`, stroked `width` wide; `None` if unknown.
+pub fn pack_shapes(icon : invar_icons::Icon, scale : Double, ink : Int64, width : Double) -> Option[Array[paint::Shape]] {{
+  pack_shapes_style(IconStyle::Lucide, icon, scale, ink, width)
 }}
 
 fn pt_in_poly(x : Double, y : Double, pts : Array[Double]) -> Bool {{

@@ -184,6 +184,23 @@ def arrow(x, y, way, half=2.5, reach=2.5, part=1):
     return [('S', part, 0, [tail, polar(*tip, -.75, way)]), ('S', part, 0, arrowhead(tip, way, reach))]
 
 
+def spanner(x, y, head=5, grip=2.25, long=6.75*sqrt(2), neck=2, tip=1, open=42, deep=1, jaw=1):
+    """The one open-end spanner of the set, `wrench` as it is given: a round head about (x, y), a jaw to the upper right and a handle not half
+    as wide to the lower left, `long` from the middle of the head to that of its round end. The sides of the jaw point at the middle of the
+    head, so its tips are square ends. Between parallel sides they are hooks, and the white in them a needle."""
+    fork = -((head+neck)**2-(grip+neck)**2)**.5
+    wheels = [(0, 0, head), (fork, grip+neck, -neck), (-long, 0, grip), (fork, -grip-neck, -neck), (0, 0, head),
+              (*polar(0, 0, head-tip, -open), tip), (deep, 0, -jaw), (*polar(0, 0, head-tip, open), tip)]
+    return round_(*[(x+(u+v)*sqrt(.5), y+(v-u)*sqrt(.5), r) for u, v, r in wheels])
+
+
+def little_spanner(x, y, part=1):
+    """That spanner as a mark about its middle, and the middle of its head, about which it turns. A plate in both, as `little_heart`: drawn
+    with the pen, a handle and a hook were a twig."""
+    x, y = x+.7, y-.7
+    return plates(part, spanner(x, y, 2.25, 1, 3.75, 1, .5, 44, .75, .75)), (x, y)
+
+
 def dot(x, y, r=1, part=1):
     return [('K', part, 0, [(x, y), (r, 0)])]
 
@@ -318,6 +335,17 @@ def crest(x=11.75, top=7.5, foot=15, half=3.25, R=6, tip=.75):
     """A small shield, built as the large one is: slopes to round shoulders, two equal circles, a round point."""
     side = foot-tip-sqrt((R-tip)**2-(R-half)**2)
     return solid(belt((x-half+1.25, top+1.75, 1.25), (x, top+2, 2), (x+half-1.25, top+1.75, 1.25), (x+half-R, side, R), (x, foot-tip, tip), (x-half+R, side, R)))
+
+
+def little_bell(x, y, part=1):
+    """`bell` as a mark, 6 x 8, solid: its shoulders, its lip, and the clapper as a dot under it. `y` is a unit under the middle of its dome."""
+    dome = ease(join(round_((x, y-1, 2.25), (x+2, y+1.25, .75), (x-2, y+1.25, .75)), box(x-3, y+.75, x+3, y+2.25, .75)), .25)
+    return [*plates(part, dome), *dot(x, y+4, .75, part)]
+
+
+def cursor_mark(x, y, k=.5, part=1):
+    """The pointer of `mouse-pointer` as a mark, solid: `x`, `y` is its tip."""
+    return plates(part, poly([(x+k*a, y+k*b) for a, b in ((0, 0), (13.25, 5), (7.25, 7.25), (5, 13.25))], [.75, .75, .25, .75]))
 
 
 def carved(mark, whole=False):

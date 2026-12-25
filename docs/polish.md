@@ -251,7 +251,7 @@ Each was seen; none is only suspected. The first list is worth the most: one men
 
 ## In Invar itself
 
-A fault whose root is in Invar is mended there, never worked round here twice. Eight are mended on the branch
+A fault whose root is in Invar is mended there, never worked round here twice. Seven are mended on the branch
 `claude/charming-mendel-4uw764` of [AFK-surf/invar](https://github.com/AFK-surf/invar), each with its test, not merged yet.
 Once a pin here holds them, this goes in the same commit:
 
@@ -262,7 +262,7 @@ Once a pin here holds them, this goes in the same commit:
 | `asked` and `lays_anew` in `packages/desktop_ui/src/review_center.pion` | a list in a scrolling page as tall as it was counted |
 | `base_stood` in both libraries | `was_placed()` true of what is laid out nowhere |
 
-Then centred words of two lines can be evened (`balance`), in `Label`, in `Tooltip` and in the home page's lead.
+The home page's lead can be evened (`balance`): this pin evens words in pieces, and cuts no word for it.
 
 Not mended yet, there: a finger told in the window's points (above); `Scroll::spring_to` to an end that still grows; a list whose
 rows are taken away while its page is put away stays too tall (a `CommentsPanel` given other threads there);
@@ -274,8 +274,9 @@ stand 1.5 pt under the middle.
 - **Open a pull request only when you are asked to.** Go on on one branch until it is merged, and take `main` in often: a
   conflict settled by hand, and the whole suite after it.
 - **A commit has a person as its author and no trailer**: `python3 scripts/check_hygiene.py --commits origin/main` refuses the
-  rest, and `gates.sh --commits` with it. An agent's own commits on a branch are written again before a pull request: on a new
-  branch from `main`, `git merge --squash`, then `git commit --author` with the name and the `users.noreply.github.com`
-  address of the person who asked for it. `main` takes a pull request as one commit in any case.
+  rest, and `gates.sh --commits` with it, so the Linux check of a pull request runs no test while an agent's commits are in it.
+  They are written again before it lands: on a new branch from `main`, `git merge --squash`, then `git commit --author` with
+  the name and the `users.noreply.github.com` address of the person who asked for it. `main` takes a pull request as one commit
+  in any case.
 - **Pictures** of what changed to the eye, before and after, go into the pull request, never into the repository.
 - **macOS.** The gates there run the Playground's tests natively. From Linux say that it has not been done.

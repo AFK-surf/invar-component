@@ -38,8 +38,9 @@ def inside(s, at=0):
 
 
 def short(t):
-    """A type as one reads it: `Live[X]` is an X, or a closure that gives one. (`ui::` stays: `ui::Field` is no `desktop_ui::Field`.)"""
-    t = re.sub(r"\b(?!ui::)\w+::(?=[A-Z])", "", re.sub(r"\s+", " ", t)).strip()
+    """A type as one reads it: `Live[X]` is an X, or a closure that gives one. (`ui::` stays: `ui::Field` is no `desktop_ui::Field`; and
+    `invar_icons::`, which says where an `Icon` comes from.)"""
+    t = re.sub(r"\b(?!ui::|invar_icons::)\w+::(?=[A-Z])", "", re.sub(r"\s+", " ", t)).strip()
     return re.sub(r"\bLive\[((?:[^][]|\[[^][]*\])*)\]", r"\1 or () -> \1", t)
 
 
@@ -300,7 +301,7 @@ def sample(t):
     """Something of the type `t`, for a call that is made up."""
     if f := re.match(r"\((.*)\) -> (.*)$", t):
         return f"fn({', '.join(n for n, _ in zip('vab' if f[1].startswith('View') else 'abc', inside('(' + f[1] + ')')[0]))}) {{ {sample(f[2])} }}"
-    return {"String": '"Name"', "Double": "1.0", "Int": "1", "Bool": "true"}.get(t, "...")
+    return {"String": '"Name"', "Double": "1.0", "Int": "1", "Bool": "true", "invar_icons::Icon": "invar_icons::plus()"}.get(t, "...")
 
 
 def show(name, half=None, told=None, brief=False):
@@ -343,9 +344,26 @@ def called(name, half, of=""):
     return [] if name in parts else parts or [way] * bool(way)
 
 
+@lru_cache
+def icons():
+    """The icons of the set: the name of each, what else it is looked for by, and its call."""
+    at = os.path.join(DIRS["invar_icons"], "src")
+    s, call = read(os.path.join(at, "list.pion")), dict(re.findall(r'"(\S+)" => Some\((\w+\(\))\)', read(os.path.join(at, "named.pion"))))
+    names, words = (re.findall(r'"((?:[^"\\]|\\.)*)"', s.split("pub fn " + f)[1].split("\n}")[0]) for f in ("invar_names", "invar_words"))
+    return [(n, w, "invar_icons::" + call[n]) for n, w in zip(names, words)]
+
+
+def drawn(word, most):
+    """How the icons are called that `word` may mean, the likeliest first: the one of that name, then by its words (`trash-2` is a trash)."""
+    own = [r for r in icons() if r[0] == word.replace("_", "-")]
+    return list(dict.fromkeys(call for *_, call in own + best(re.sub(r"[-_ ]?\d+$", "", word), icons())))[:most]
+
+
 def instead(name, of="", half=None):
     """For a name that is not there: what it is here, where others call it so; else the names near it (of the type `of`)."""
     *_, over, name = "", *name.replace(".", "::").split("::")
+    if over == "invar_icons":
+        return "near it: " * bool(near := drawn(name, 5)) + ", ".join(near)
     of, half = of or over * over[:1].isupper(), half or halves()[0]
     here = called(name, half, of) if of != "Option" or name == "unwrap" else []
     # (what an array does elsewhere by a method, `collections` does by a function: `arr_fold`, `opt_map`)
@@ -357,16 +375,15 @@ def instead(name, of="", half=None):
 def look(a):
     hs, seen = halves(a.half), set()
     if a.icon:
-        s = read(os.path.join(DIRS["invar_icons"], "src", "list.pion"))
-        names, words = (re.findall(r'"((?:[^"\\]|\\.)*)"', s.split("pub fn " + f)[1].split("\n}")[0]) for f in ("invar_names", "invar_words"))
         for w in a.icon:
-            print(f"{w}: " + (" ".join(n for n, _ in best(w, list(zip(names, words)))[:30]) or "no icon of that name or meaning: try another word"))
+            print(f"{w}: " + (" ".join(drawn(w, 30)) or "no icon of that name or meaning: try another word"))
     elif a.words:
         out = [line for h in hs for line in fits(" ".join(a.words), h)]
         print("\n".join(out) or "nothing by those words: `guide components` has them all")
     else:
         globals().update(ROOM=4 if len(a.names) < 3 else 1)
-        out = [show(n, a.half, seen) or f"{n}: there is none; " + (instead(n, "", a.half) or "`guide components` has them all") for n in a.names]
+        pictures = {call: f"{call}: the icon `{n}`" for n, _, call in icons()} if "invar_icons::" in " ".join(a.names) else {}
+        out = [show(n, a.half, seen) or pictures.get(n.removesuffix("()") + "()") or f"{n}: there is none; " + (instead(n, "", a.half) or "`guide components` has them all") for n in a.names]
         # (a name may be there and be something else than what one knows by it: `today` is a day of the calendar's)
         also = [called(n, hs[0]) if f"`{n}`" in ", ".join(ELSEWHERE).split(", ") else [] for n in a.names]
         out = [f"{n}: what others call so is here: {', '.join(y)}\n" * (y != [] and ": there is none; " not in x) + x for n, x, y in zip(a.names, out, also)]

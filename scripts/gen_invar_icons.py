@@ -102,6 +102,34 @@ from icon_shards import (
     shard_zzzd_badges_parcels,
     shard_zzze_borders_tables,
     shard_zzzf_curves_maths,
+    shard_zzzg_marked_bodies,
+    shard_zzzh_coins_clouds,
+    shard_zzzi_sparkles_arrows,
+    shard_zzzj_knots_letters,
+    shard_zzzk_focus_pads,
+    shard_zzzl_animals_food,
+    shard_zzzm_buildings_toys,
+    shard_zzzn_arrows_comm_commerce,
+    shard_zzzn_devices_cars_home,
+    shard_zzzn_more_signs,
+    shard_zzzo_money_ui,
+    shard_zzzo_objects_travel,
+    shard_zzzo_auto_home,
+    shard_zzzo_shapes_ui,
+    shard_zzzp_marks_states,
+    shard_zzzp_signs_maths,
+    shard_zzzp_objects_world,
+    shard_zzzq_currencies_signs,
+    shard_zzzq_media_ui,
+    shard_zzzq_weather_traffic,
+    shard_zzzq_world_home,
+    shard_zzzs_layout,
+    shard_zzzs_craft,
+    shard_zzzt_canvas_media,
+    shard_zzzu_design_media,
+    shard_zzzu_text_ideas,
+    shard_zzzv_toys_objects,
+    shard_zzzv_talk_media,
 )
 
 SHARDS = (
@@ -189,6 +217,34 @@ SHARDS = (
     shard_zzzd_badges_parcels,
     shard_zzze_borders_tables,
     shard_zzzf_curves_maths,
+    shard_zzzg_marked_bodies,
+    shard_zzzh_coins_clouds,
+    shard_zzzi_sparkles_arrows,
+    shard_zzzj_knots_letters,
+    shard_zzzk_focus_pads,
+    shard_zzzl_animals_food,
+    shard_zzzm_buildings_toys,
+    shard_zzzn_arrows_comm_commerce,
+    shard_zzzn_devices_cars_home,
+    shard_zzzn_more_signs,
+    shard_zzzo_money_ui,
+    shard_zzzo_objects_travel,
+    shard_zzzo_auto_home,
+    shard_zzzo_shapes_ui,
+    shard_zzzp_marks_states,
+    shard_zzzp_signs_maths,
+    shard_zzzp_objects_world,
+    shard_zzzq_currencies_signs,
+    shard_zzzq_media_ui,
+    shard_zzzq_weather_traffic,
+    shard_zzzq_world_home,
+    shard_zzzs_layout,
+    shard_zzzs_craft,
+    shard_zzzt_canvas_media,
+    shard_zzzu_design_media,
+    shard_zzzu_text_ideas,
+    shard_zzzv_toys_objects,
+    shard_zzzv_talk_media,
 )
 
 # Objects stand where the eye finds their middle; the generator seats them. The signs
@@ -207,6 +263,13 @@ SIGNS = {
     shard_t_craft_layout,
     shard_u_media_devices,
     shard_v_code,
+    shard_zzzi_sparkles_arrows,
+    shard_zzzj_knots_letters,
+    shard_zzzk_focus_pads,
+    shard_zzzp_signs_maths,
+    shard_zzzq_currencies_signs,
+    shard_zzzs_layout,
+    shard_zzzs_craft,
 }
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -455,46 +518,83 @@ def record(name, g, tones, bed=(), off=None):
     return blob
 
 
+# What a Pion function cannot be called: the words of the language, those that are words in some places alone among them.
+KEYWORDS = frozenset("""as bench bench_loop break continue debug_assert else enum extern false fn for guard if impl import in
+    is let match move mut pub return scope self spawn struct test trait true type use val while""".split())
+# What `packages/invar_icons` calls its own functions by, beside those that begin with `invar_`.
+TAKEN = frozenset(("icon_drawn", "icon_named", "icon_solid"))
+
+
+def function(name):
+    """The function that gives an icon: its name with `_` for `-`, and `icon_` before it where that is no name in Pion."""
+    word = name.replace('-', '_')
+    return f'icon_{word}' if word in KEYWORDS or word[0].isdigit() else word
+
+
+def functions(names):
+    """The function of each name. Two names of one function, or one that the package has already, are an error."""
+    found = {}
+    for name in names:
+        word = function(name)
+        if word in TAKEN or word.startswith('invar_'):
+            raise ValueError(f'{name}: `{word}` is a function of the package already')
+        if word in found:
+            raise ValueError(f'{name} and {found[word]} are both `{word}`')
+        found[word] = name
+    return {name: word for word, name in found.items()}
+
+
 def compile_library():
+    """The names in the order of their numbers, those that every library has first, and the record of each drawing."""
     shared=[row[0] for row in read_map(ROOT/'scripts/desktop_icon_map.txt')]
     keys=names()
     assert set(shared)<=set(keys)
-    extra=sorted(set(keys)-set(shared))
-    lookup=shared+extra
-    blob=''
-    offsets={}
+    lookup=shared+sorted(set(keys)-set(shared))
     drawings = masters()
     tones = icon_tones.kept(drawings)
     if tones is None:
         raise ValueError("the tones are those of other drawings, run scripts/gen_invar_icons.py")
-    for name,g in drawings.items():
-        offsets[name]=len(blob)
-        blob+=record(name,g,*tones[name],off=drawings.get(name+'-off'))
-    index=''
-    for n in lookup:
-        v=0 if n not in keys else 1+offsets[n.removesuffix('-filled')]
-        index+=one(v//7921%89)+word(v%7921)+one(int(n.endswith('-filled'))+v//(7921*89)*2)
-    return keys,extra,lookup,index,blob
+    return lookup,{name: record(name,g,*tones[name],off=drawings.get(name+'-off')) for name,g in drawings.items()}
 
 
 @cache
 def source():
-    """The drawings: what an app that shows one icon needs. Worked out once: a check asks for it with each rule."""
-    keys,extra,lookup,index,blob=compile_library()
-    lines=['// Generated by scripts/gen_invar_icons.py. One rail record per foundation drawing.',
-           '///| The number a drawing goes by (`invar_draw`), negative where the set has no such name.',
-           'pub fn invar_id(name : String) -> Int {','  match name.length() {']
-    place={n:i for i,n in enumerate(lookup) if n in keys}
+    """The drawings: one function for each, so an app has those it calls for. Worked out once: a check asks for it with each rule."""
+    lookup,records=compile_library()
+    call=functions(lookup)
+    place={n:i for i,n in enumerate(lookup)}
+    lines=['// Generated by scripts/gen_invar_icons.py. One function for each name.']
+    for n,i in place.items():
+        if n.endswith('-filled'):
+            base=n.removesuffix('-filled')
+            if base not in place:
+                raise ValueError(f'{n}: solid icon has no outline counterpart `{base}`')
+            lines.append(f'pub fn {call[n]}() -> Icon {{ icon_solid({call[base]}(), {i}, "{n}") }}')
+            continue
+        if n in PAIRS and n+'-filled' not in place:
+            raise ValueError(f'{n}: solid pair `{n}-filled` missing from icon catalog')
+        # An encoded character sequence can look like a mail address in source.
+        # Escape the delimiter without changing any decoded byte.
+        rail=json.dumps(records[n]).replace('@', r'\u{40}')
+        mass=f', mass={place[n+"-filled"]}' if n+"-filled" in place else ''
+        lines.append(f'pub fn {call[n]}() -> Icon {{ icon_drawn({i}, "{n}", {rail}{mass}) }}')
+    return '\n'.join(lines)+'\n'
+
+
+def lookup_source():
+    """The one function that reaches every drawing, in a file of its own beside them."""
+    lookup,_=compile_library()
+    call=functions(lookup)
+    place={n:i for i,n in enumerate(lookup)}
+    lines=['// Generated by scripts/gen_invar_icons.py. Every icon by its name.',
+            '///| The icon of a name that is only known as the app runs, as in a page that shows the whole set. An app that calls this',
+            '///| has every drawing of the set in it: call for the icon itself wherever it is known.',
+            'pub fn icon_named(name : String) -> Option[Icon] {','  match name.length() {']
     for size in sorted({len(n) for n in place}):
-        lines.append(f'    {size} =>')
-        lines.append('    match name {')
-        lines.extend(f'      "{n}" => {i}' for n,i in place.items() if len(n)==size)
-        lines+=['      _ => -1','    }']
-    # An encoded character sequence can look like a mail address in source.
-    # Escape the delimiter without changing any decoded byte or offset.
-    stream = json.dumps(blob).replace("@", r"\u{40}")
-    lines+=['    _ => -1' ,'  }','}',f'fn invar_index() -> String {{ {json.dumps(index)} }}',
-            f'fn invar_blob() -> String {{ {stream} }}',f'fn invar_count() -> Int {{ {len(keys)} }}']
+        lines+=[f'    {size} =>','    match name {']
+        lines.extend(f'      "{n}" => Some({call[n]}())' for n in place if len(n)==size)
+        lines+=['      _ => None','    }']
+    lines+=['    _ => None','  }','}',f'fn invar_count() -> Int {{ {len(place)} }}']
     return '\n'.join(lines)+'\n'
 
 
@@ -518,7 +618,7 @@ def browsing():
 
 
 FILES = {ROOT/'packages/invar_icons/src'/name: make
-         for name,make in (('data.pion',source),('list.pion',browsing))}
+         for name,make in (('data.pion',source),('named.pion',lookup_source),('list.pion',browsing))}
 
 if __name__=='__main__':
     if icon_tones.kept(masters()) is None:

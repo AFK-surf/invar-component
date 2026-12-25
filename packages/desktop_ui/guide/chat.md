@@ -39,7 +39,7 @@ pub fn AgentChat(page : view::View, field~ : ui::Field, turns~ : () -> Array[Tur
     room.fill()
     if nothing {
       room.justify(.Middle)
-      desktop_ui::EmptyState(room, glyph="message-circle", title=fn() { "Ask about your equipment" }, description=fn() { "Who has it, what is late, what to buy next." })
+      desktop_ui::EmptyState(room, glyph=invar_icons::message_circle(), title=fn() { "Ask about your equipment" }, description=fn() { "Who has it, what is late, what to buy next." })
       return
     }
     desktop_ui::MessageScroller(room, host=list, keys=fn() { all.keys() }, row=fn(slot, id, enters) {

@@ -67,8 +67,9 @@ def blank(text):
 
 
 def without_before(text):
-    """`text` with the first cell of every row under `Before` blanked, every character where it was."""
-    cell = re.compile(r"^\|[^|\n]*", re.M)
+    """`text` with the first cell of every row under `Before` blanked, every character where it was: a bar it says (`\\|`)
+    ends no cell."""
+    cell = re.compile(r"^\|(?:\\.|[^|\\\n])*", re.M)
     first = lambda m: "|" + " " * (len(m.group()) - 1)
     return BEFORE.sub(lambda m: m.group()[: m.start(1) - m.start()] + cell.sub(first, m.group(1)), text)
 
@@ -193,6 +194,8 @@ ELSEWHERE = {
         "Dot", "press_feel", "nav_fold", "nav_fold_span", "r_xl", "r_menu", "change_card_pad", "menu_words_at",
         "menu_card_out", "mood_pad_pad_y", "mood_step", "trend_ink", "knob_spring",
     },
+    # (a page of the framework's own repository)
+    "docs/upgrade.md": {"docs/upgrade/pion-b50e8585.md"},
     # (what a formula calls its terms)
     "docs/desktop/TOKENS.md": {"box_c", "perceptual_c", "left_ink", "right_ink"},
 }

@@ -59,6 +59,8 @@ def errors(told):
             mend = look.instead(f"{brought[pkg]}::{word}" if pkg else word, of) or mend or look.instead(of)
         elif "mismatch" in said:
             other = look.instead("View::padding") * ("::padding`" in said)
+            if "invar_icons::Icon" in d["expected"] and "String" in d["found"]:
+                other = "an icon is a value, not its name: `look --icon save` says how it is called"
             mend = f"wants {look.short(d['expected'])}, got {look.short(d['found'])}" + f"; {other}" * bool(other)
         elif none := re.search(r"struct `(?:\w+::)*(\w+)` has no field `(\w+)`", said):
             mend = look.instead(none[2], none[1])

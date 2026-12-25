@@ -19,7 +19,7 @@ and does something else. Do not guess a name or argument: `look` prints it.
 ```sh
 python3 ui.py new my-app --desktop      # a small whole app that runs, and its pictures; or --phone
 python3 ui.py look Button Dialog        # how each is called: types, defaults, what it is for and not for
-python3 ui.py look --for "pick a date"  # which component does that;   look --icon save   an icon's name
+python3 ui.py look --for "pick a date"  # which component does that;   look --icon save   how an icon is called
 python3 ui.py see                       # compiles, checks and draws the app: wide and narrow, light and dark
 python3 ui.py see "tap New; type Ada; tap Add" "resize 700 700"   # and one picture more after each quoted run
 python3 ui.py web                       # the browser's build, in dist/
@@ -92,7 +92,8 @@ The compiler says nothing of these. `see` finds the first six; know the rest by 
 | `arr_sort_by` by the day alone | two of one day trade places at a later change | by day, then `id` |
 | `30 * 24 * 60 * 60 * 1000`; `done / all * 100` | an `Int` runs over: -1702967296; whole division: 0 | `30.0 * 86400000.0`; `done * 100 / all` |
 
-What does not compile, and is written this way here: `label=fn() { "Save" }` (words and states are closures; icons, ids and sizes are not), `gap(8.0)`,
+What does not compile, and is written this way here: `label=fn() { "Save" }` (words and states are closures; icons, ids and sizes are not),
+`icon=invar_icons::save()` (with `import "invar_icons"`: a value, never a name in quotes, so the app holds the icons it calls and no others), `gap(8.0)`,
 `if a { b } else { c }`, `x.unwrap_or(y)`, `Seat::{ ..seat, name: "Bo" }`, `let f = fn(x : Int) { … }`, `let xs : Array[Seat] = []`,
 an `Option` as `icon?=icon` (for an argument without a default),
 `collections::arr_map(xs, f)`, `arr_filter`, `arr_find_first`, `arr_sort_by`. `look` prints these too: `look arr_sort_by`.

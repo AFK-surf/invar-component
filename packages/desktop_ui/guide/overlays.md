@@ -34,7 +34,7 @@ pub fn PlanHead(v : view::View, dialogs : desktop_ui::AlertDialogHost, on_copy~ 
   v.box(fn(head) {
     head.row(true).gap(desktop_tokens::sp_8).align_items(.Middle)
     desktop_ui::Popover(head, open=view_open, label=fn() { "What is shown" }, trigger=fn(t) {
-      desktop_ui::Button(t, label=fn() { "View" }, icon="eye", kind=.Outline, on_press=fn() { view_open.set(!view_open.get()) })
+      desktop_ui::Button(t, label=fn() { "View" }, icon=invar_icons::eye(), kind=.Outline, on_press=fn() { view_open.set(!view_open.get()) })
     }, content=fn(c) {
       desktop_ui::Form(c, children=fn(form) {
         desktop_ui::Checkbox(form, label=fn() { "Weekends" }, checked=fn() { weekends.get() }, on_change=fn(on) { weekends.set(on) })
@@ -43,10 +43,10 @@ pub fn PlanHead(v : view::View, dialogs : desktop_ui::AlertDialogHost, on_copy~ 
     })
     desktop_ui::MenuButton(head, label=fn() { "More" }, kind=.Outline, entries=fn() {
       [
-        desktop_ui::MenuEntry::item("Details", icon="info", on_press=fn() { details.open() }),
-        desktop_ui::MenuEntry::item("Copy", icon="copy", on_press=on_copy),
+        desktop_ui::MenuEntry::item("Details", icon=invar_icons::info(), on_press=fn() { details.open() }),
+        desktop_ui::MenuEntry::item("Copy", icon=invar_icons::copy(), on_press=on_copy),
         desktop_ui::MenuEntry::rule(),
-        desktop_ui::MenuEntry::item("Delete…", icon="trash", destructive=true, on_press=fn() {
+        desktop_ui::MenuEntry::item("Delete…", icon=invar_icons::trash(), destructive=true, on_press=fn() {
           dialogs.show(title=fn() { "Delete “Autumn plan”?" }, message=fn() { "Its 24 files go for good, for everyone." }, confirm_label=fn() { "Delete" }, on_confirm=on_delete)
         }),
       ]

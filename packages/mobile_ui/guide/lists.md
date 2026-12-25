@@ -64,7 +64,7 @@ pub fn TickList(v : view::View, items : signals::Signal[Array[Item]], scroll~ : 
     // (two presses on a row, here alone: the ring ticks it off, its words open it)
     mobile_ui::LeadingCheckRow(row, title=fn() { it().name }, checked=fn() { it().is_done }, on_toggle=fn() { turn(signals::untracked(key)) }, on_press=fn() { on_open(signals::untracked(key)) })
   }, empty=fn(v) {
-    mobile_ui::EmptyState(v, icon="list-check", title=fn() { "Nothing to do" }, message=fn() { "What you add stands here until it is done." })
+    mobile_ui::EmptyState(v, icon=invar_icons::list_check(), title=fn() { "Nothing to do" }, message=fn() { "What you add stands here until it is done." })
   })
 }
 ```

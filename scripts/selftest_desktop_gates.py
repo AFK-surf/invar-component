@@ -749,10 +749,11 @@ def test_optical_governance():
         ("OPTICAL_LOCAL_FN", "packages/desktop_ui/src/a_opt.pion", "fn optical_dx(s : Double) -> Double { s }\n"),
         ("OPTICAL_LITERAL_DX", "packages/desktop_ui/src/m_opt.pion", 'pub fn O(p : Int) -> Int { Glyph(p, "chevron-right", dx=1.0) }\n'),
         ("OPTICAL_DISC_MISSING", "packages/desktop_ui/src/m_disc.pion", 'pub fn D(p : Int) -> Int { let _ = round_disc(p)\n Glyph(p, "chevron-right") }\n'),
+        ("OPTICAL_DISC_MISSING", "packages/desktop_ui/src/m_disc_ic.pion", "pub fn D(p : Int) -> Int { let _ = round_disc(p)\n Glyph(p, invar_icons::chevron_right()) }\n"),
         (
             "OPTICAL_DISC_MISSING",
             "packages/desktop_ui/src/m_sq_disc.pion",
-            'pub fn Sq(p : view::View) -> Unit {\n  let _ = p.box(fn(b : view::View) -> Unit {\n    let _ = b.fixed(d, d).center()\n    let _ = Glyph(b, name="arrow-up")\n  })\n}\n',
+            'pub fn Sq(p : view::View) -> Unit {\n  let _ = p.box(fn(b : view::View) -> Unit {\n    let _ = b.fixed(d, d).center()\n    let _ = Glyph(b, name=invar_icons::arrow_up())\n  })\n}\n',
         ),
         # An automatic centring with a hand nudge stacked on it: in the call, or chained after it.
         ("OPTICAL_AUTO_STACKED", "packages/desktop_ui/src/m_stack_dx.pion", 'pub fn S(p : Int) -> Int { Glyph(p, name="play-filled", optical=.Auto, dx=tok) }\n'),
@@ -787,9 +788,9 @@ def test_optical_governance():
         files["packages/desktop_ui/src/m_disc_ok.pion"] = (
             'pub fn D(p : Int) -> Int {\n'
             '  let _ = round_disc(p)\n'
-            '  let _ = Glyph(p, name="chevron-right", optical=.Auto)\n'
-            '  let _ = Glyph(p, name="chevron-right") // optical-exempt\n'
-            '  Glyph(p, name="close")\n'
+            '  let _ = Glyph(p, name=invar_icons::chevron_right(), optical=.Auto)\n'
+            '  let _ = Glyph(p, name=invar_icons::chevron_right()) // optical-exempt\n'
+            '  Glyph(p, name=invar_icons::close())\n'
             '}\n'
             'pub fn Sq(p : view::View) -> Unit {\n'
             '  let _ = p.box(fn(b : view::View) -> Unit {\n'

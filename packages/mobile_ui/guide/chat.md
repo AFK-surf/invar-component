@@ -43,13 +43,13 @@ pub fn AgentChat(page : view::View, field~ : ui::Field, turns~ : () -> Array[Tur
   let tail = fn(v : view::View) -> Double { mobile_tokens::foot_of(v) + box_h.get() + mobile_tokens::sp_24 }
   mobile_ui::Screen(page, children=fn(screen) {
     mobile_ui::WindowedList(screen, keys=fn() { all.keys() }, scroll~, place~, follows_end=true, short_at_end=true, top=fn(v) { mobile_ui::nav_bar_room(v) }, foot=tail, empty=fn(v) {
-      mobile_ui::EmptyState(v, icon="message-circle", title=fn() { "Ask about your garden" }, message=fn() { "What to sow now, what the leaves say." })
+      mobile_ui::EmptyState(v, icon=invar_icons::message_circle(), title=fn() { "Ask about your garden" }, message=fn() { "What to sow now, what the leaves say." })
     }, row=fn(row, id) { agent_turn(row, fn() { all.get(id()).unwrap_or(Turn::{ id: "", mine: false, text: "", stage: Done }) }, on_retry) })
     mobile_ui::NavBar(screen, title=fn() { "Garden" }, scrolled=fn() { scroll.drawn_now() })
     mobile_ui::EasingEdge(screen, top=false, height=0.0, reach=tail, scroll=fn() { Some(scroll) })
     mobile_ui::ScreenLayer(screen, children=fn(over) {
       mobile_tokens::safe_area_ctx.provide_by(over, fn() { Some((0.0, tail(screen))) })
-      mobile_ui::FAB(over, icon="arrow-down", label=fn() { "To the newest" }, kind=.Floating, hidden=fn() { scroll.follows_now() }, on_press=fn() { place.to_end(glide=true) })
+      mobile_ui::FAB(over, icon=invar_icons::arrow_down(), label=fn() { "To the newest" }, kind=.Floating, hidden=fn() { scroll.follows_now() }, on_press=fn() { place.to_end(glide=true) })
     })
     let writes = mobile_ui::AgentComposer(screen, field~, inline_send=true, on_foot=true, running=fn() { collections::arr_find_first(turns(), fn(t) { t.stage == Coming }) is Some(_) }, on_stop~, on_send=fn() {
       on_send(field.text().trim())
@@ -70,7 +70,7 @@ fn agent_turn(row : view::View, turn : () -> Turn, on_retry : () -> Unit) -> Uni
       mobile_ui::MarkdownView(words, source=fn() { turn().text })
     })
     v.show(fn() { turn().stage == Done }, at_once=true, fn(v) {
-      mobile_ui::MessageActions(v, actions=fn() { [mobile_ui::MessageAction::{ icon: "copy", label: "Copy", on_press: fn() { ui::clipboard_set(turn().text) } }] })
+      mobile_ui::MessageActions(v, actions=fn() { [mobile_ui::MessageAction::{ icon: invar_icons::copy(), label: "Copy", on_press: fn() { ui::clipboard_set(turn().text) } }] })
     })
     v.show(fn() { turn().stage == Failed }, at_once=true, fn(v) {
       mobile_ui::Gap(v, step=.Lg)

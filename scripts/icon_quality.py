@@ -145,7 +145,7 @@ def continuity(name, rails):
 
 
 # Only meridians and perspective faces may be axis-aligned ellipses.
-ELLIPSES = {"database", "globe", "cylinder", "cone", "oval", "torus", "rotate-360",
+ELLIPSES = {"database", "globe", "cylinder", "cone", "oval", "torus", "rotate-360", "gyroscope",
             *("database-"+mark for mark in ("plus", "check", "up", "down", "search", "lock", "zap", "sparkle"))}
 
 
@@ -283,6 +283,8 @@ MANY = {
     "scan-barcode": "bars", "typewriter": "keys", "calendar-days": "days", "cpu-sparkle": "pins", "bug-off": "legs", "brain-circuit": "leads",
     "neural-network": "nodes", "voice-id": "corners and bars", "select-all": "dashes", "select-half": "dashes",
     "gradient": "dots", "film-grain": "grains", "hue": "dashes", "harmonica": "holes", "synthesizer": "keys and knobs", "molecule": "atoms and bonds", "space-rover": "wheels", "puzzle-cube": "fields",
+    "circle-dotted": "dots", "check-circle-dashed": "dashes", "x-circle-dashed": "dashes", "vector-anchor-mirrored": "handles", "goat": "horns, ears and beard", "usb": "branches",
+    "halftone": "dots", "math-operations": "signs", "voice-translate": "bars", "voice-switch": "bars",
     **{f"border-{side}": "dots" for side in ("inner", "top", "bottom", "left", "right", "none")},
 }
 
