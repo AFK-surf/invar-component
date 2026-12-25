@@ -22,7 +22,7 @@ its subject. Is nothing here for it? `guide theme` makes a part of your own. (Th
 
 | Component | For | Not for |
 |---|---|---|
-| **`NavPage`** | A whole page: its title and buttons in a bar, what scrolls under it, what stands on its foot; Back, where it was pushed. | A page that is one long list (`WindowedList`: the starter's `ListPage`). |
+| **`NavPage`** | A whole page: its title and buttons in a bar, what scrolls under it, what stands on its foot; Back, where it was pushed. One long list or `SwipeTabs` in it: `scrolls=false`. | A part of a page (`Surface`, a loop). |
 | **`NavStack`** | Pages pushed over one another, taken back by the edge and by Android's Back; in a wide window in two panes, where asked to. | A task that ends (`Sheet`). |
 | **`TabBar`** `TabPage` | The app's two to five places, each a glyph (its name under it: `labels=true`), and what each shows: the starter's `AppFrame` joins them. | Acts (a bar's buttons); faces of one thing (`Segmented`). |
 | **`WindowedList`** | One long list, of ten rows or ten thousand; a chat, which keeps to its end. | A few rows on a page (a loop); a place within another scroller. |
@@ -105,7 +105,7 @@ its subject. Is nothing here for it? `guide theme` makes a part of your own. (Th
 
 | Component | For | Not for |
 |---|---|---|
-| **`MobileShell`** | Tabs with their bars and scrollers in one, for short pages; what is pushed covers the tabs. | A tab that is one long list or keeps pages of its own (the starter's `AppFrame`). |
+| **`MobileShell`** | The app's places as tabs at the foot, each a page whole: a `NavPage`, a `NavStack`, one long list. | What is modal (a `Sheet`, an `Alert`): that stands beside it. |
 | **`SwipeTabs`** | Faces of one thing, swiped across. | The app's places (`TabBar`); the same rows, fewer of them (`Segmented`). |
 | **`SplitView`** | A list of places and the one chosen beside it, in a wide window; on a phone one after the other. | An app for phones alone (`NavStack`). |
 | **`Screen`** `ScreenLayer` `FootBar` `EasingEdge` | A screen you put together yourself: its ground, a layer over all of it, what stands on its foot, how what scrolls fades out under a bar. | A page (`NavPage` has them). |

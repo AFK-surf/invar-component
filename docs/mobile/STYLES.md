@@ -627,14 +627,16 @@ pub fn MyCardApp(parent : view::View) -> view::View {
     for i = 0; i < 4; i = i + 1 {
       tabs.push(mobile_ui::TabItem::new(names[i], icon=icons[i]))
     }
-    let _ = mobile_ui::MobileShell(root, tabs=fn() { tabs }, selected=fn() { tab.get() }, on_select=fn(i) { tab.set(i) }, presence=mobile_ui::SheetPresence::new(), page=fn(col : view::View, i : Int) -> Unit {
-      let _ = mobile_ui::PageInset(col, children=fn(d : view::View) -> Unit {
-        let _ = mobile_ui::Title(d, text=fn() { names[i] }, level=0)
+    let _ = mobile_ui::MobileShell(root, tabs=fn() { tabs }, selected=fn() { tab.get() }, on_select=fn(i) { tab.set(i) }, presence=mobile_ui::SheetPresence::new(), root=fn(page : view::View, i : Int) -> Unit {
+      let _ = mobile_ui::ScrollColumn(page, children=fn(col : view::View) -> Unit {
+        let _ = mobile_ui::PageInset(col, children=fn(d : view::View) -> Unit {
+          let _ = mobile_ui::Title(d, text=fn() { names[i] }, level=0)
+        })
+        let _ = mobile_ui::Gap(col, step=mobile_tokens::Spacing::Xl)
+        if i == 0 {
+          my_card_home(col)
+        }
       })
-      let _ = mobile_ui::Gap(col, step=mobile_tokens::Spacing::Xl)
-      if i == 0 {
-        my_card_home(col)
-      }
     })
   })
 }
@@ -642,7 +644,7 @@ pub fn MyCardApp(parent : view::View) -> view::View {
 
 What the preset did without the page saying it: the page is `#000000` and the goal's card `#16181A` with a blue
 glow at its head; the tab bar is the system's, 49pt over the home indicator, `Home` in the accent and the other
-names grey; `Home` the title and the balance are 700; the last row clears the bar by itself (`shell_page_tail`).
+names grey; `Home` the title and the balance are 700; the last row clears the bar by itself.
 The shell has no action here: a docked bar's action is an accent disc, and this page already has its commit.
 
 ## Recipe 6: a money transfer in its own lime (`vivid_money`)
