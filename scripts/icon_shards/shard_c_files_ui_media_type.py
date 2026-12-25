@@ -167,10 +167,13 @@ def draw(add):
         *_plus(1, 8, 8.25, 2),
         pivots=[(8, 8), (8, 8.25)],
     )
+    # The left side of a back that is bared goes by its outside, as the back does, or a light pen would set it beside the line it goes on
+    # from. Which side of a line that is, its foot says, which turns in and is never seen; with that it is as long as the right one.
+    bared = lambda top: ('A', 1, 0, [(1, top), (1, 13.375), (1.125, 13.375)])
     add('folder', 'tray',
         # The front leaf opens about its foot, and bares the sides of the back as far as it goes. Solid, it lies in the plate. Its edge has
         # nearly as much white over it as under it, and more than a bold pen is wide.
-        ('A', 0, 11, [(1, 9.5), *FOLDER[:4], (15, 9.5)]), *[('L', 1, 0, [(x, 8.75), (x, 13.25)]) for x in (1.75, 14.25)],
+        ('A', 0, 11, [(1, 8.5), *FOLDER[:4], (15, 8.5)]), bared(8.5), ('A', 1, 0, [(15, 8.5), (15, 13.25)]),
         ('B', 2, (11, 0), [(1, 8), (15, 8), (15, 14), (1, 14)]),
         pivots=[(8, 8), (8, 8), (8, 13.25)], hidden=(1,), solid=(('B', 0, 11, FOLDER),),
         # (the pale of the back goes on under the leaf, which bares it)
@@ -304,9 +307,10 @@ def draw(add):
     back = C.poly([(1, 2), (6, 2), (8, 4), (13, 4), (13, 8), (3, 8.5), (1, 8.5)], [2.5, 2.5, 2.5, 2, 0, 0, 0])
     clear = C.grow(C.poly([(1, 15), (1, 11), (4.75, 7.75), (17, 7.75), (17, 15)], [0, .25, 1.25, 0, 0]))
     add('folder-open', 'tray',
-        ('A', 0, 10, [(1, 11.5), (1, 2), (6, 2), (8, 4), (13, 4), (13, 8)]), *flap,
+        ('A', 0, 10, [(1, 11.5), (1, 2), (6, 2), (8, 4), (13, 4), (13, 7.75)]), *flap,
         # The sides of the back that the leaf bares as it is pushed on. It is seen from its left, so its free end goes to the right.
-        ('L', 1, 0, [(1.75, 11.25), (1.75, 13.25)]), ('L', 1, 0, [(12.25, 8.5), (12.25, 13.25)]),
+        # The bared one goes by its outside, as the back does.
+        bared(11.25), ('A', 1, 0, [(13, 8), (13, 13.25)]),
         pivots=[(8, 8), (8, 8), (0, 13.25)], hidden=(1,), solid=(*C.plates(0, C.ease(C.cut(back, clear), .5)), *flap),
         body=C.plates(0, C.grow(C.poly([(1, 14), (1, 2), (6, 2), (8, 4), (13, 4), (13, 14)], [2, 2.5, 2.5, 2.5, 2, 2]), -C.PEN/2))+C.plates(2, C.grow(leaf, -C.PEN/2)),
     )

@@ -57,6 +57,8 @@ struct SnapState {
   mut last_wide : Double
   mut pending_ext : Option[(String, Int)]
   mut suppress_shown : Bool
+  // (the page chosen as the finger came down)
+  mut held : Int
 }
 
 ///| Whether `x` is a finite layout number.
@@ -96,6 +98,14 @@ fn snap_carousel_find_key(n : Int, key : (Int) -> String, target_key : String, h
     }
   }
   None
+}
+
+///| How a carousel that is not told stands its pages in a viewport `wide` points across: on a phone, the widest too
+///| (`carousel_phone_w`), a card in the middle, the ones beside it peeking in alike (`SnapCenter`); on a wider screen, once a
+///| card has grown to its widest, the first at the page's text line and the next after it (`SnapLeading`), never alone in the
+///| middle.
+pub fn snap_carousel_align(wide : Double, peek~ : Double = mobile_tokens::carousel_peek, gap~ : Double = mobile_tokens::carousel_gap, max_card_w~ : Double = mobile_tokens::carousel_card_max_w) -> SnapAlign {
+  if wide > mobile_tokens::carousel_phone_w && wide - 2.0 * (peek + gap) > max_card_w { SnapAlign::SnapLeading } else { SnapAlign::SnapCenter }
 }
 
 ///| Compute carousel geometry for `count` items in a viewport `wide` points across.
@@ -186,6 +196,11 @@ pub fn snap_carousel_settle(m : SnapCarouselMetrics, predicted : Double) -> Doub
 ///|
 ///| Non-generic index-driven API (`count`, `key`, `item`) matching `Wheel` / `PeopleList`:
 ///| - Stable `key(i)` is the single source of identity across same-length reorders, prepends, deletions, and `0 -> N`.
+///| - `align`, not said, goes with the width (`snap_carousel_align`): centred on a phone, at the page's text line on a wider
+///|   screen.
+///|   There, as with any `SnapLeading`, the last pages that fit together have one place, the row's end: a swipe to it
+///|   chooses the last, the ones before it by the keys, a screen reader or the app; one of them chosen stays so as a finger
+///|   moves the row a little and lets it back. Where each is to be chosen by a swipe alone, say `SnapCenter`.
 ///| - Neighbor peek (`SnapCenter` / `SnapLeading`), drag/fling snapping, mid-glide finger catch & alignment.
 ///| - External `selected` during hold/glide is queued and reliably converged (never dropped or overwritten by `shown`).
 ///| - Reactive viewport width changes (320 / 393 / 430 / landscape), Reduce Motion, `adjustable_places`, and
@@ -199,7 +214,7 @@ pub fn SnapCarousel(
   on_select~ : (Int) -> Unit,
   label~ : () -> String,
   page_label? : (Int) -> String,
-  align~ : SnapAlign = SnapAlign::SnapCenter,
+  align? : SnapAlign,
   peek~ : Double = mobile_tokens::carousel_peek,
   gap~ : Double = mobile_tokens::carousel_gap,
   min_card_w~ : Double = mobile_tokens::carousel_card_min_w,
@@ -228,12 +243,13 @@ pub fn SnapCarousel(
         let n = count()
         if n < 0 { 0 } else { n }
       })
+      let align_now = fn() -> SnapAlign { align.unwrap_or(snap_carousel_align(room.width(), peek~, gap~, max_card_w~)) }
       // (card width depends only on viewport width, never on item count: zero card-width fan-out on items mutation)
       let card_w_memo = inner.memo(fn() {
         snap_carousel_metrics(
           1,
           room.width(),
-          align~,
+          align=align_now(),
           peek~,
           gap~,
           min_card_w~,
@@ -245,7 +261,7 @@ pub fn SnapCarousel(
         snap_carousel_metrics(
           n_memo(),
           room.width(),
-          align~,
+          align=align_now(),
           peek~,
           gap~,
           min_card_w~,
@@ -270,6 +286,11 @@ pub fn SnapCarousel(
         last_wide: 0.0,
         pending_ext: None,
         suppress_shown: false,
+        held: -1,
+      }
+      // (of pages that have one place, the one chosen as the finger came down is still the one there)
+      let of_place = fn(m : SnapCarouselMetrics, page : Int) -> Int {
+        if st.held >= 0 && st.held < m.count && (snap_carousel_offset(m, st.held) - snap_carousel_offset(m, page)).abs() < 0.5 { st.held } else { page }
       }
 
       let pending_timer : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
@@ -340,7 +361,7 @@ pub fn SnapCarousel(
             let m = signals::untracked(metrics)
             if m.count > 0 && !signals::untracked(fn() { sc.in_hand() }) {
               let cur = signals::untracked(fn() { sc.drawn_now() })
-              let page = snap_carousel_page_at(m, cur)
+              let page = of_place(m, snap_carousel_page_at(m, cur))
               apply_index(page, true)
             }
           }
@@ -446,6 +467,7 @@ pub fn SnapCarousel(
           return
         }
         // (c) Data / key mutation (same-length reorder, prepend, delete, 0 -> N, or per-slot key swap)
+        st.held = -1
         if st.phase == SnapPhase::SnapHolding || !(signals::untracked(fn() { room.width() }) > 0.0) {
           return
         }
@@ -479,6 +501,7 @@ pub fn SnapCarousel(
         }
         let n = signals::untracked(n_memo)
         if n > 0 && i >= 0 && i < n {
+          let i = of_place(signals::untracked(metrics), i)
           st.active_key = Some(signals::untracked(fn() { key(i) }))
           if i != signals::untracked(selected) {
             st.last_sel = i
@@ -493,6 +516,7 @@ pub fn SnapCarousel(
         cancel_timer()
         if held {
           st.phase = SnapPhase::SnapHolding
+          st.held = signals::untracked(selected)
           return
         }
         match st.pending_ext {
@@ -512,7 +536,7 @@ pub fn SnapCarousel(
             if signals::untracked(ui::reduced_motion) {
               st.phase = SnapPhase::SnapIdle
               let m = signals::untracked(metrics)
-              let page = snap_carousel_page_at(m, to)
+              let page = of_place(m, snap_carousel_page_at(m, to))
               put_offset(to)
               if page >= 0 && page < m.count {
                 st.active_key = Some(signals::untracked(fn() { key(page) }))
