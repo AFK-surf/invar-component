@@ -131,52 +131,54 @@ Each was seen; none is only suspected. The first list is worth the most: one men
 - **A finger is told in the window's points.** Held at another scale (a phone drawn small on a page), what reads how far a
   finger went takes it for its own points: a swipe row, a slide action, an index bar, a swipe deck, swiped tabs, a mood
   pad; on the Desktop a clip timeline (at half size its ruler pressed at 23 s goes to 10.9), a list put in another order, and
-  by reading a board, a switch and a side drawer. The charts, the voice message and `SlideMark` work it out for themselves.
-  The root is Invar's `view::Drag`, which could tell it in the points of the node it is on; what works it out here goes then.
+  by reading a board, a switch and a side drawer. The root is Invar's `view::Drag`, which could tell it in the points of the
+  node it is on. What works it out by `drawn_scale` goes then: the charts, the voice message, `SlideMark`, the phone's slider,
+  switch and tab bar.
 - **Rows that stay jump, on the Desktop.** `rows_way_each` (`m_rows_way.pion`) gives a way to what comes and goes alone. In
   another order, or with as many others in their place, the rows that stay are at their new places in one frame; in another
-  order and another number they pass through one another (a `PromptHistory` sorted otherwise). The phone's goes from place
-  to place.
+  order and another number they pass through one another (a `PromptHistory` sorted otherwise). The phone's go from place to
+  place, but in another order they too are there at once.
 - **A glyph after words that turn lies over them.** The chevron of `Button(trailing_icon=)`, `MenuButton` and `ModelPicker`
   goes to its new place over the words still leaving. It belongs in `reshape_worded`: behind their end till they are gone.
 - **Words that turn in the change that puts a row in elsewhere.** The rows that were there are drawn over the new one for some
   100 ms (a button's, a toggle's or a change's tag's words). Two ways set out at one moment, and the later goes by the
   earlier. One mend was tried and refused by the Tester.
-- **Too many told of one write.** Past 64 readers a Tester stops. Some forty new names under a plot, a `CodeBlock` of thirty
-  lines whose language turns (each line reads `lang`; `code_block_lines` could carry it), a `CommentThread` of twelve.
+- **Too many told of one write.** Past 64 readers a Tester stops: a `CodeBlock` of more than thirty lines whose language turns
+  (each line reads `lang` twice; `code_block_lines` could carry it), a `CommentThread` of twelve.
 - **A row said in points where words grow.** A `BillingSchedule`'s lanes at letters of 2, "Thought for 3s" in an answer at 1.5.
   The way is `row_grown`.
 
 ### Desktop
 
 - `BarChart` draws a value below zero out of its plot, over the names under it. It wants an axis at zero.
-- `AmountDisplay` in a box made narrower is not fitted again, and runs out of it.
+- `AmountDisplay` in a box made narrower is not fitted again, and runs out of it at both sides.
 - `OptionFormCard` knows its choices by their place: two that change at once trade their words.
-- `ModelRouter`'s names step sideways as the widest kind comes or goes; grouped inspector sections step as one does.
-- A `Tag`'s own words do not turn, and what stands beside it steps. "Clear all" of a `FilterBar` is there and gone in one
-  frame.
+- `ModelRouter`'s names step sideways as the widest kind comes or goes, and a new row is there in one frame; grouped inspector
+  sections step as one does.
+- A `Tag`'s own words do not turn, and what stands beside it steps.
 - A wizard of four named steps runs past its end at 300 pt. A `Pagination` in a card of 240 pt fits in none of its forms.
 - A tooltip's card stays where its point stood when the points change under a pointer that stays.
-- Names over names: a `RangeBar` whose two ends are nine digits; a `StatCard` with a unit in 120 pt.
+- A `StatCard` in 120 pt loses the figure of its change, and a long unit is cut through a letter.
 - Room not said once: a card's action stands 10 pt from its top and 16 from its side; words in a `WellRow` stand 12 pt in and
   in a `Card` 16; the × of a promo 2 pt under its title's middle.
 - Three rows put in ahead of one that stays, in the frame something over the list opens as well, are seen at up to half
   their ink under it for four frames: `rows_way_waits` goes by the list's own spring, and the two changes go on the slower.
-- `CommentsPanel` given other threads while its page is put away keeps the height it had. It waits for Invar (below).
 
 ### Mobile
 
-- `AgentComposer` closes in one frame as its words or its last attachment go, and the page over it steps.
-- A `FieldGroup`'s help line comes and goes in one frame where there is no error.
+- As the words or the last attachment of an `AgentComposer` go, what it held and the page over it are at their end in one
+  frame, behind a card still on its way: its `CardMorph` moves the card alone.
+- A `FieldGroup`'s help line makes its room in one frame where there is no error, and a red mark is seen there for two: its foot
+  follows the error alone, and nothing said counts as one.
 - Letters at 1.6 and 2: the seven figures in the middle of a `ShareChart` are cut, and at 320 pt its names have no room. At
-  320 pt the words of a `ColorPicker` are cut.
+  320 pt the hex figure of a `ColorPicker` runs out of its field.
 - An `AmountPair` whose figure stands on two lines moves 10 pt in one frame as the two trade; an open menu of units fades where
   it stood.
 - The chevrons that turn (`disclosure_group.pion`, `branch_list.pion`, `stacked_menu.pion`) end 5 pt short of the marks of the
   rows beside them. One helper in `a_accessory.pion`, for all three.
-- One ink of code reads `Lc` 57.9 in the dark, under the 60 of words.
+- In a code block in the dark key words read `Lc` 57.9 and numbers 59.5, under the 60 of words (`md_editor.pion`).
 - A `Button` in a column that stretches it, without `fill`, is seen as wide as its words and takes a finger over the whole column
-  (`pressable_extend_by` in `a_pressable.pion`).
+  (its `hit` in `button.pion`).
 - The button back to the newest (`fab.pion`) goes down behind the composer, and shows again under it for some 60 ms.
 - `MessageBubble` has no failed, no retry, no run of several from one person, and does not say whose words they are to a screen
   reader.
@@ -185,16 +187,18 @@ Each was seen; none is only suspected. The first list is worth the most: one men
 
 ### The site
 
-- Cards that show a stand-in drawn for them and not the component: Date Sheet, Time Sheet, Composer Drawer, Dock Window, Mood
-  Sheet, Option Form Card, the dots of Color Picker.
+- Cards that show a stand-in drawn for them and not the component: Alert, Confirmation Dialog, Context Menu, Date Sheet, Time
+  Sheet, Composer Drawer, Dock Window, Mood Sheet, Option Form Card, the dots of Color Picker.
 - At 390 pt words are cut on Direction Provider, Data Table, Kanban, Change Summary and Prompt Library. At 320, and in windows
-  from 1201 to 1270, some lines on the library's cards. At letters of 1.3 the German names in the sidebar.
+  from 1201 to 1270, some lines on the library's cards. In German at letters of 1.3, nearly all of those lines, and in the
+  sidebar the longest names, a section's with the count beside it.
 - Words in English on a German, Japanese, Korean or Spanish page: those of many demos with no row in `i18n_words.pion`, and
   all of the phone library's own. Some twenty phone demos name a control in English in every language, which only a screen
   reader says. One key with two meanings is told by one word: "Save" beside a download mark is "Merken" in German. A test
   over the sources, of some fifteen lines, would hold the first two.
-- What a page says and does not do: Spinner is "in three sizes" and takes any; Button offers five of its seven kinds; Context
-  Menu says press and hold, and opens by a plain press on a button. Email Draft is filed under "Code and diffs".
+- What a page says and does not do: Spinner is "in three sizes" and takes any; Button offers five of its seven kinds and three
+  of its four sizes; Context Menu says press and hold, and opens by a plain press on a button. Email Draft is filed under
+  "Code and diffs".
 - "Related components" are the first four of the group by the alphabet, so nearly every Content page shows the same four.
 - A stage sets the whole of what it shows in its middle, so a switch over a specimen moves under the hand that pressed it, half
   as far as the specimen grows: Data List 56 pt, Metric Card 23, Form 22, Inline Diff 20.
@@ -203,8 +207,7 @@ Each was seen; none is only suspected. The first list is worth the most: one men
 - On Snap Carousel's card the next card is cut square 22 pt short of the stage's side; on its page it runs to it.
 - A mouse does not swipe Swipe Tabs where it is put down on words, nor Snap Carousel at all. How it should is to be settled first.
 - The palette does not find a component by the line on its card. Tried as plain keywords it answers "date" with 92 for 37.
-- From Icons to a component by the palette the controls in the bar step 80 pt.
-- The first press on the phone's Sketch Drawer, and Swap on the Desktop's Amount Pair, are refused by the Tester.
+- From Icons or Colors to a component by the palette the controls in the bar step 82 pt: those pages have no Glass in theirs.
 
 ### Not looked at yet
 
@@ -245,9 +248,10 @@ Once a pin here holds them, this goes in the same commit:
 
 Then centred words of two lines can be evened (`balance`), in `Label`, in `Tooltip` and in the home page's lead.
 
-Not mended yet, there: how far a finger went in what is held smaller; `Scroll::spring_to` to an end that still grows; a list whose
-rows are taken away while its page is put away stays too tall; `max_width(within=true)` pays no heed to its own margins; code in
-a line read right to left is not kept apart; a password's dots stand 1.5 pt under the middle.
+Not mended yet, there: a finger told in the window's points (above); `Scroll::spring_to` to an end that still grows; a list whose
+rows are taken away while its page is put away stays too tall (a `CommentsPanel` given other threads there);
+`max_width(within=true)` pays no heed to its own margins; code in a line read right to left is not kept apart; a password's dots
+stand 1.5 pt under the middle.
 
 ## Landing it
 
