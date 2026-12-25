@@ -54,7 +54,7 @@ your own.
 | **`RadioGroup`** | One of two to six, all in view, a line said of each. | Short words (`Segmented`); more (`Select`). |
 | **`Segmented`** | One of two to five short words: a filter, a theme. One is always chosen: the first, where `selected` says none. | Other content under it (`Tabs`); a question not answered yet (`RadioGroup`, `ToggleGroup(single=true)`). |
 | **`Select`** | One of a list that opens: a role on its row, a country. | Fewer than five with room to stand open (`Segmented`, `RadioGroup`); searched (`Combobox`); acts (`MenuButton`). |
-| **`DatePicker`** `DateRangePicker` | A day, or a first and a last day, in a form. | A month that is always open (`Calendar`). |
+| **`DatePicker`** `DateRangePicker` | A day, or a first and a last day, in a form; `on_clear` where it may be none. | A month that is always open (`Calendar`). |
 | **`SearchField`** | The search of a page or a list. | Every act of the app by typing (`CommandDialog`); a `DataTable`, which has its own. |
 | **`ImageWell`** | A picture one changes by pressing it: a face, a logo. | Files put to something (`MediaPickerField`). |
 | **`Form`** `FieldGroup` | Fields that are checked and sent together, in groups where there are many. | Settings, which hold at once (`Section`). |
@@ -107,10 +107,10 @@ your own.
 
 | Component | For | Not for |
 |---|---|---|
-| **`Combobox`** | One or several of a long list, found by typing. | A short list (`Select`); words of one's own (`TokenField`). |
+| **`Combobox`** | One or several of a long list, found by typing; `clear=true` where it may be none. | A short list (`Select`); words of one's own (`TokenField`). |
 | **`Slider`** | A value where the place says more than the figure: loudness, size. | An exact number (`NumberInput`); two ends (`RangeSlider`). |
 | **`Stepper`** | A small whole number, one more or one less. | A wide range (`NumberInput`). |
-| **`TimePicker`** | A time of day. | How long something takes (`NumberInput` with a unit). |
+| **`TimePicker`** | A time of day; `on_clear` where it may be none. | How long something takes (`NumberInput` with a unit). |
 | **`CheckboxGroup`** | Several boxes under one label. | One of them only (`RadioGroup`). |
 | **`RangeSlider`** | A least and a most on one track: a price from, to. | One value (`Slider`). |
 | **`Rating`** | Stars given or shown. | Yes or no (`Toggle`). |
@@ -166,7 +166,7 @@ your own.
 | **`Breadcrumb`** | The way down to this page, each step of it pressed. | One step back (a ghost `Button` in the page's `bar`). |
 | **`TabPanels`** | What the `Tabs` over it show, and read out as theirs. | Tabs that lead to other pages (`TabNav`). |
 | **`TabNav`** | Links to a few pages, side by side. | Faces of one page (`Tabs`). |
-| **`NavigationMenu`** | The top of a web site: words that open panels of links. | An app (`Sidebar`). |
+| **`NavigationMenu`** | The top of a web site: words that open panels of links; `current=` on the link of the page shown. | An app (`Sidebar`). |
 | **`Pagination`** | The pages of a long answer, by number. | A `DataTable`, which has its own. |
 | **`SidebarRow`** | One row of a side bar you lay out yourself. | The whole of it (`Sidebar`). |
 | **`MenuSubArrow`** | The arrow at the end of a row that opens another list. | |

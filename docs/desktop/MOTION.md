@@ -382,6 +382,9 @@ out. In each case the room is reserved first, and only an opacity, a turn or a p
   come back to: `near.opener_active_in()` (a menu, a `Popover`).
 - A control a hover fades in must not take presses while it is unseen: gate `.presses(` or `.show(` by the same state
   (`HOVER_CLICK_THROUGH`).
+- What a menu's button, a bar's title or a picker opens comes as the mouse's button goes down (`PressableStroke`): let go
+  within `press_stroke_ms` 200 or on what opened it, it stays; on a row, that is chosen; on the page, it closes and the
+  page is not pressed. A finger, which may be going to scroll, opens it as it is let go.
 - A press that turns into a scroll (past the touch slop) is called off. A pointer slid off the target lets the wash
   go back and does nothing as it lifts there.
 
