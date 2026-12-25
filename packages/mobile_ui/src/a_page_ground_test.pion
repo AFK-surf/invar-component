@@ -763,3 +763,338 @@ test "page_ground: reactivating an earlier kept branch preserves mount Z-order u
   mobile_audit::assert_idle_quiet(t, ms=2000.0, most=0, label="page_ground z-order")
   t.dispose()
 }
+
+///| Builds a 2-tab shell where tab 1's independent scroll list sits in a sibling `ScreenLayer` without a `Surface`
+///| wrapper so its `NavBar` directly inherits the shell's `page_behind_ctx`.
+fn a_page_ground_test_per_tab_shell(
+  tab : signals::Signal[Int],
+  mode : TitleMode,
+  chrome : Bool,
+  carried : Bool,
+  backdrop : (view::View, Int) -> Unit,
+  tab1_scroll : view::Scroll,
+  tab0_scroll : signals::Ref[Option[view::Scroll]],
+  tab0_found : signals::Signal[Bool],
+  leads~ : Bool = false,
+) -> (ui::Tester, Double, signals::Signal[Double]) {
+  let tabs = fn() { [TabItem::new("Home", icon=invar_icons::home()), TabItem::new("Inbox", icon=invar_icons::bell())] }
+  let top_ref : signals::Ref[Double] = signals::ref_new(0.0)
+  let tab1_room = signals::signal(0.0)
+  let build = fn(app : view::View) -> Unit {
+    let _ = surface(app, SurfaceKind::Canvas)
+    let _ = MobileShell(app, tabs~, selected=fn() { tab.get() }, on_select=fn(i) { tab.set(i) }, presence=SheetPresence::new(), backdrop~, page=fn(col, at) {
+      if at == 0 {
+        let _ = col.on_layout(fn(_x, _y, _w, _h) {
+          if tab0_scroll.v is None {
+            tab0_scroll.v = col.scroll_holding()
+            tab0_found.set(true)
+          }
+        })
+        let _ = Spacer(col, h=fn() { 120.0 })
+        let _ = col.box(fn(v) {
+          let _ = v.height(view::Live::Is(Some(700.0))).shrink(view::Live::Is(0.0)).ground(view::Live::Is(0x20A040FFL))
+        })
+        a_page_ground_test_rows(col, at)
+      }
+    })
+    let _ = ScreenLayer(app, children=fn(layer) {
+      top_ref.v = signals::untracked(fn() { navbar_top(layer) })
+      layer.switch_kept(fn() { tab.get() }, fn(b, at) {
+        let _ = b.fill().points(view::Live::Is(false))
+        bar_seat_while(b, fn() { tab.get() == at })
+        if at == 0 {
+          let scrolled = fn() {
+            match (if tab0_found.get() { tab0_scroll.v } else { None }) {
+              Some(s) => s.drawn_now()
+              None => 0.0
+            }
+          }
+          let _ = if carried {
+            NavBar(b, title=fn() { "Home" }, mode~, scrolled~, actions=fn() { [] })
+          } else {
+            NavBar(b, title=fn() { "Home" }, mode~, scrolled~, trailing=navbar_test_more)
+          }
+        } else {
+          let _ = ui::scroll_box(b, scroll=tab1_scroll, bar=false, fn(col) {
+            let _ = col.padding(view::Live::By(fn() { (0.0, nav_bar_room(col, mode~, leads~), 0.0, shell_page_tail(col)) }))
+            let _ = col.box(fn(v) {
+              let _ = v.height(view::Live::Is(Some(900.0))).shrink(view::Live::Is(0.0)).ground(view::Live::Is(a_page_ground_test_red))
+            })
+          })
+          let _ = if carried {
+            NavBar(b, title=fn() { "Inbox" }, mode~, scrolled=fn() { tab1_scroll.drawn_now() }, room=tab1_room, actions=fn() { [] })
+          } else if leads {
+            NavBar(
+              b,
+              title=fn() { "Inbox" },
+              mode~,
+              scrolled=fn() { tab1_scroll.drawn_now() },
+              room=tab1_room,
+              leading=fn(end) {
+                let _ = IconButton(end, icon=invar_icons::chevron_left(), label=fn() { "Back" }, on_press=fn() { () })
+              },
+              trailing=navbar_test_more,
+            )
+          } else {
+            NavBar(b, title=fn() { "Inbox" }, mode~, scrolled=fn() { tab1_scroll.drawn_now() }, room=tab1_room, trailing=navbar_test_more)
+          }
+        }
+      }, keeps=true)
+    })
+  }
+  let t = if chrome {
+    system_chrome_test_on(system_chrome_test_pose("outer84"), fn(p) {
+      let _ = SystemChrome(p, host=SystemChromeHost::new(), places=tabs, selected=fn() { tab.get() }, on_select=fn(i) { tab.set(i) }, children=build)
+    })
+  } else {
+    ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(p) {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+      build(p.fill())
+    })
+  }
+  let _ = t.frames(2, ms=16.0)
+  (t, top_ref.v, tab1_room)
+}
+
+///| Checks that `rgb` is close to `expected` (in `0 … 1` per channel).
+fn a_page_ground_test_rgb_near(rgb : (Double, Double, Double), expected : (Double, Double, Double), tol~ : Double = 0.02) -> Bool {
+  (rgb.0 - expected.0).abs() + (rgb.1 - expected.1).abs() + (rgb.2 - expected.2).abs() < tol
+}
+
+///| RGB channels (`0 … 1`) of an opaque `0xRRGGBBFF` colour.
+fn a_page_ground_test_rgb(ink : Int64) -> (Double, Double, Double) {
+  (
+    ((ink >> 24) & 0xFFL).to_double() / 255.0,
+    ((ink >> 16) & 0xFFL).to_double() / 255.0,
+    ((ink >> 8) & 0xFFL).to_double() / 255.0,
+  )
+}
+
+///| Whether `s` is currently drawn visibly (`alpha > 0.5`).
+fn a_page_ground_test_words_visible(t : ui::Tester, s : String) -> Bool {
+  for d in t.drawn() {
+    if d.words == s && d.alpha > 0.5 {
+      return true
+    }
+  }
+  false
+}
+
+test "page_ground: non-backdrop tab keeps NavBar easing edge over its sibling ScreenLayer scroll on phone and outer84" {
+  let canvas = a_page_ground_test_rgb(mobile_tokens::Theme::of(false).canvas)
+  let red = a_page_ground_test_rgb(a_page_ground_test_red)
+  for env in [(false, false, false), (false, false, true), (true, false, false), (true, false, true), (true, true, false)] {
+    let (chrome, carried, leads) = env
+    let modes = if leads { [TitleMode::Large] } else { [TitleMode::Inline, TitleMode::Large] }
+    for mode in modes {
+      let label = "\{if chrome { "outer84" } else { "phone" }}\{if carried { " carried" } else { "" }}\{if leads { " leads" } else { "" }}, \{if mode == TitleMode::Large { "large" } else { "inline" }}"
+      let tab = signals::signal(0)
+      let tab1_scroll = view::Scroll::list()
+      let tab0_scroll : signals::Ref[Option[view::Scroll]] = signals::ref_new(None)
+      let tab0_found = signals::signal(false)
+      let (t, top, tab1_room) = a_page_ground_test_per_tab_shell(
+        tab,
+        mode,
+        chrome,
+        carried,
+        fn(bg, at) { if at == 0 { a_page_ground_test_of(a_page_ground_test_blue)(bg) } },
+        tab1_scroll,
+        tab0_scroll,
+        tab0_found,
+        leads~,
+      )
+      // Tab 0 has PageGround: title bar reveals blue backdrop with no opaque canvas EasingEdge, and content uses page_goes_out.
+      a_page_ground_test_at(t, a_page_ground_test_blue, [100.0], true, "\{label} tab 0 backdrop visible", y=top + 12.0)
+      let mut tab0_fade = 0.0
+      for f in t.drawn_fades() {
+        if f.0 == 0 && (f.2 - 700.0).abs() < 0.51 && f.4 > 0.0 {
+          tab0_fade = f.4
+        }
+      }
+      debug_assert(tab0_fade > 0.0, "\{label}: tab 0 scrolled content uses page_goes_out")
+      // Switch to Tab 1 (no backdrop) and scroll its independent ScreenLayer list under NavBar.
+      tab.set(1)
+      let _ = t.frames(2, ms=16.0)
+      if chrome {
+        a_page_ground_test_at(t, a_page_ground_test_blue, [382.5, 465.5], false, "\{label} tab 1 no blue leak", y=150.0)
+      }
+      // For Large title mode on tab 1, verify no double fade from page_goes_out while the Large title itself is still visible
+      // (both at rest and scrolled slightly into the fade zone before folding off-screen).
+      if mode == TitleMode::Large {
+        debug_assert(a_page_ground_test_words_visible(t, "Inbox"), "\{label}: tab 1 large title visible at rest")
+        debug_assert(!a_page_ground_test_goes_out(t, "Inbox"), "\{label}: tab 1 large title at rest uses EasingEdge, not page_goes_out")
+        t.wheel(150.0, 400.0, 6.0)
+        mobile_audit::walk_on(t, 60)
+        debug_assert(tab1_scroll.drawn_now() > 0.0 && tab1_scroll.drawn_now() < 20.0, "\{label}: tab 1 slightly scrolled before fold: \{tab1_scroll.drawn_now()}")
+        debug_assert(a_page_ground_test_words_visible(t, "Inbox"), "\{label}: tab 1 large title still visible during slight scroll")
+        debug_assert(!a_page_ground_test_goes_out(t, "Inbox"), "\{label}: tab 1 large title uses EasingEdge, not page_goes_out")
+      }
+      t.wheel(150.0, 400.0, 180.0)
+      mobile_audit::walk_on(t, 60)
+      debug_assert(tab1_scroll.drawn_now() > 130.0, "\{label}: tab 1 list scrolled: \{tab1_scroll.drawn_now()}")
+      let line = if carried && mode == TitleMode::Inline {
+        tab1_room.untracked() - mobile_tokens::navbar_large_below
+      } else {
+        top + mobile_tokens::bar_h
+      }
+      let above = a_scrim_test_seen(t, 100.0, line - 4.0, faded=true)
+      let mid = a_scrim_test_seen(t, 100.0, line + mobile_tokens::edge_soft * 0.5, faded=true)
+      let below = a_scrim_test_seen(t, 100.0, line + mobile_tokens::edge_soft + 6.0, faded=true)
+      debug_assert(a_page_ground_test_rgb_near(above, canvas), "\{label}: tab 1 title bar top must show canvas fade, got (\{above.0}, \{above.1}, \{above.2})")
+      debug_assert(!a_page_ground_test_rgb_near(mid, canvas) && !a_page_ground_test_rgb_near(mid, red), "\{label}: tab 1 mid-ramp must blend canvas and list instead of hard cut, got (\{mid.0}, \{mid.1}, \{mid.2})")
+      debug_assert(a_page_ground_test_rgb_near(below, red), "\{label}: tab 1 below fade shows list content, got (\{below.0}, \{below.1}, \{below.2})")
+      // Switch back to Tab 0 (0 -> 1 -> 0): PageGround remains visible behind title bar and idles quietly.
+      tab.set(0)
+      mobile_audit::walk_on(t, 60)
+      a_page_ground_test_at(t, a_page_ground_test_blue, [100.0], true, "\{label} tab 0 restored backdrop visible", y=top + 12.0)
+      mobile_audit::assert_idle_quiet(t, ms=2000.0, most=0, label="\{label} mixed backdrop")
+      t.dispose()
+    }
+  }
+}
+
+test "page_ground: starting on non-backdrop tab 1 then lazily opening backdrop tab 0 switches cleanly on same frame" {
+  let canvas = a_page_ground_test_rgb(mobile_tokens::Theme::of(false).canvas)
+  let tab = signals::signal(1)
+  let tab1_scroll = view::Scroll::list()
+  let tab0_scroll : signals::Ref[Option[view::Scroll]] = signals::ref_new(None)
+  let tab0_found = signals::signal(false)
+  let (t, top, _) = a_page_ground_test_per_tab_shell(
+    tab,
+    TitleMode::Inline,
+    false,
+    false,
+    fn(bg, at) { if at == 0 { a_page_ground_test_of(a_page_ground_test_blue)(bg) } },
+    tab1_scroll,
+    tab0_scroll,
+    tab0_found,
+  )
+  t.wheel(150.0, 400.0, 180.0)
+  mobile_audit::walk_on(t, 60)
+  let above = a_scrim_test_seen(t, 100.0, top + mobile_tokens::bar_h - 4.0, faded=true)
+  debug_assert(a_page_ground_test_rgb_near(above, canvas), "initial tab 1 shows canvas EasingEdge")
+  tab.set(0)
+  let _ = t.frame(ms=16.0)
+  a_page_ground_test_at(t, a_page_ground_test_blue, [100.0], true, "lazily mounted tab 0 shows backdrop on first frame", y=top + 12.0)
+  mobile_audit::walk_on(t, 60)
+  mobile_audit::assert_idle_quiet(t, ms=2000.0, most=0, label="lazy backdrop tab 0")
+  t.dispose()
+}
+
+test "page_ground: all-tab backdrop shell keeps backdrop behind NavBar across every tab switch" {
+  let tab = signals::signal(0)
+  let tab1_scroll = view::Scroll::list()
+  let tab0_scroll : signals::Ref[Option[view::Scroll]] = signals::ref_new(None)
+  let tab0_found = signals::signal(false)
+  let (t, top, _) = a_page_ground_test_per_tab_shell(
+    tab,
+    TitleMode::Inline,
+    true,
+    false,
+    fn(bg, at) { a_page_ground_test_of(if at == 0 { a_page_ground_test_blue } else { a_page_ground_test_red })(bg) },
+    tab1_scroll,
+    tab0_scroll,
+    tab0_found,
+  )
+  a_page_ground_test_at(t, a_page_ground_test_blue, [100.0, 430.0], true, "tab 0 blue", y=top + 12.0)
+  tab.set(1)
+  let _ = t.frame(ms=16.0)
+  a_page_ground_test_at(t, a_page_ground_test_red, [100.0, 430.0], true, "tab 1 red", y=top + 12.0)
+  tab.set(0)
+  let _ = t.frame(ms=16.0)
+  a_page_ground_test_at(t, a_page_ground_test_blue, [100.0, 430.0], true, "tab 0 blue again", y=top + 12.0)
+  mobile_audit::assert_idle_quiet(t, ms=2000.0, most=0, label="all-tab backdrop")
+  t.dispose()
+}
+
+test "page_ground: reactive bg.show slot starting false is kept active as backdrop while empty tab gets EasingEdge" {
+  let show_bg = signals::signal(false)
+  let canvas = a_page_ground_test_rgb(mobile_tokens::Theme::of(false).canvas)
+  let tab = signals::signal(0)
+  let tab1_scroll = view::Scroll::list()
+  let tab0_scroll : signals::Ref[Option[view::Scroll]] = signals::ref_new(None)
+  let tab0_found = signals::signal(false)
+  let (t, top, _) = a_page_ground_test_per_tab_shell(
+    tab,
+    TitleMode::Inline,
+    false,
+    false,
+    fn(bg, at) {
+      if at == 0 {
+        bg.show(fn() { show_bg.get() }, fn(v) { a_page_ground_test_of(a_page_ground_test_blue)(v) }, at_once=true)
+      }
+    },
+    tab1_scroll,
+    tab0_scroll,
+    tab0_found,
+  )
+  show_bg.set(true)
+  let _ = t.frame(ms=16.0)
+  a_page_ground_test_at(t, a_page_ground_test_blue, [100.0], true, "tab 0 reactive backdrop visible behind NavBar", y=top + 12.0)
+  tab.set(1)
+  let _ = t.frames(2, ms=16.0)
+  t.wheel(150.0, 400.0, 180.0)
+  mobile_audit::walk_on(t, 60)
+  let above = a_scrim_test_seen(t, 100.0, top + mobile_tokens::bar_h - 4.0, faded=true)
+  debug_assert(a_page_ground_test_rgb_near(above, canvas), "tab 1 still gets EasingEdge")
+  mobile_audit::assert_idle_quiet(t, ms=2000.0, most=0, label="reactive bg.show backdrop")
+  t.dispose()
+}
+
+test "page_ground: direct bg.ground static and reactive bindings count as backdrop while empty tab keeps EasingEdge" {
+  let canvas = a_page_ground_test_rgb(mobile_tokens::Theme::of(false).canvas)
+  for reactive in [false, true] {
+    let label = if reactive { "Live::By" } else { "Live::Is" }
+    let tint = signals::signal(a_page_ground_test_blue)
+    let tab = signals::signal(0)
+    let tab1_scroll = view::Scroll::list()
+    let tab0_scroll : signals::Ref[Option[view::Scroll]] = signals::ref_new(None)
+    let tab0_found = signals::signal(false)
+    let (t, top, _) = a_page_ground_test_per_tab_shell(
+      tab,
+      TitleMode::Inline,
+      false,
+      false,
+      fn(bg, at) {
+        if at == 0 {
+          if reactive {
+            let _ = bg.ground(view::Live::By(fn() { tint.get() }))
+          } else {
+            let _ = bg.ground(view::Live::Is(a_page_ground_test_blue))
+          }
+        }
+      },
+      tab1_scroll,
+      tab0_scroll,
+      tab0_found,
+    )
+    a_page_ground_test_at(t, a_page_ground_test_blue, [100.0], true, "\{label} tab 0 direct bg.ground visible behind NavBar", y=top + 12.0)
+    let mut tab0_fade = 0.0
+    for f in t.drawn_fades() {
+      if f.0 == 0 && (f.2 - 700.0).abs() < 0.51 && f.4 > 0.0 {
+        tab0_fade = f.4
+      }
+    }
+    debug_assert(tab0_fade > 0.0, "\{label}: tab 0 scrolled content uses page_goes_out")
+    if reactive {
+      let next = 0x208060FFL
+      tint.set(next)
+      let _ = t.frame(ms=16.0)
+      a_page_ground_test_at(t, next, [100.0], true, "\{label} tab 0 updated ground visible behind NavBar", y=top + 12.0)
+    }
+    tab.set(1)
+    let _ = t.frames(2, ms=16.0)
+    t.wheel(150.0, 400.0, 180.0)
+    mobile_audit::walk_on(t, 60)
+    let above = a_scrim_test_seen(t, 100.0, top + mobile_tokens::bar_h - 4.0, faded=true)
+    debug_assert(a_page_ground_test_rgb_near(above, canvas), "\{label}: tab 1 still gets EasingEdge")
+    tab.set(0)
+    mobile_audit::walk_on(t, 60)
+    let expected = if reactive { 0x208060FFL } else { a_page_ground_test_blue }
+    a_page_ground_test_at(t, expected, [100.0], true, "\{label} tab 0 restored direct bg.ground visible", y=top + 12.0)
+    mobile_audit::assert_idle_quiet(t, ms=2000.0, most=0, label="direct bg.ground \{label}")
+    t.dispose()
+  }
+}
