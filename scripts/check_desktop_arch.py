@@ -768,10 +768,14 @@ OFF_NO_CONTROL = {
 
 
 def _tried(root, name, listed):
-    """The components called in the test file `name` in the functions `listed` finds: its list of what it tries."""
+    """The components called in the test file `name` in the functions `listed` finds, and those a row of it is named by (one
+    whose call another file's helper writes out): its list of what it tries."""
     path = os.path.join(root, UI_SRC, name)
-    text = cl.read_stripped(path) if os.path.exists(path) else ""
-    return {c for f in re.finditer(rf"^fn {listed}\b.*?^}}", text, re.M | re.S) for c in re.findall(r"\b([A-Z]\w*)\(", f.group(0))}
+    if not os.path.exists(path):
+        return set()
+    called = {c for f in re.finditer(rf"^fn {listed}\b.*?^}}", cl.read_stripped(path), re.M | re.S) for c in re.findall(r"\b([A-Z]\w*)\(", f.group(0))}
+    with open(path, encoding="utf-8") as f:
+        return called | set(re.findall(r'_row\("([A-Z]\w*)", fn\(', f.read()))
 
 
 def check_control_tried(root):

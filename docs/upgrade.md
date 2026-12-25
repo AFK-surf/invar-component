@@ -627,6 +627,10 @@ A change to a public name adds its row here, in the pull request that makes it.
 | `desktop_ui::row_side_ctx`, `row_lane_ctx`, `lane_box_x`, `lane_pad`, `desktop_tokens::row_lane_wash_inset`, `row_lane_box_x`, `row_lane_pad` | none: what holds rows says how far in they stand |
 | Desktop: rows of a `Section` or a `WellGroup` shared a point with the line between them | the line has a point of its own, the last row is as tall as the rest, and in a `WellGroup` a row of words alone is as tall as one with a switch at its end: 41 from one row to the next, 36 before. What stands under such a group moves down |
 | Desktop `Accordion`, `Collapsible` and `DisclosureGroup` in a `Section` or a `WellGroup` were a card in it, or bare heads of their own height | rows of that group, their lines its lines |
+| Desktop `Dialog`, `Sheet`, `Drawer` and `Popover`: what they hold stood one straight on the other | 16pt apart, as a `Form`'s fields; a `gap(…)` you say on the box you are given stands as before, spacers of your own between them go |
+| Desktop: two controls in one `Field` (a slider and its figure's own box) touched | 8pt apart |
+| Desktop `WellRow` with one thing in it: that as wide as its own words, nothing where it has none (a tree, a skeleton) | as wide as the row. Two and more stand side by side as before |
+| `desktop_ui::one_of_item(space_only=)` | gone: a radio is always chosen by Space, and Return sends the form round it |
 | a `match` over `mobile_ui::MdBlock` with no arm for the rest | new is `Table(head, aligns, rows)`, what a table came as a paragraph of before; `aligns` and each row are as long as `head` |
 | `desktop_ui::MdBlock::MdTable(head, aligns, rows)`, whose `aligns` and rows were as long as each was written | each as long as `head`: what a row lacks is an empty cell, what it has past it is left out. A `\|` in inline code is a bar, its backslash gone |
 | a table's rule with a colon among its dashes (`\|--:--\|`), read as a table by both libraries' `MarkdownView` | no table: a colon stands before a cell's dashes or after them. The last line of a text may still be a rule being written (`\|---\|:`), and is one |
