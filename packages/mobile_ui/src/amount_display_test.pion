@@ -32,15 +32,20 @@ fn amount_display_test_figures(t : ui::Tester) -> Array[view::Drawn] {
   out
 }
 
-///| The middle across of what the amount draws, as drawn now.
-fn amount_display_test_mid(t : ui::Tester) -> Double {
-  let f = amount_display_test_figures(t)
+///| Where what the amount draws starts and ends across, as drawn now.
+fn amount_display_test_ends(t : ui::Tester) -> (Double, Double) {
   let mut lo = 1.0e9
   let mut hi = -1.0e9
-  for d in f {
+  for d in amount_display_test_figures(t) {
     if d.x < lo { lo = d.x }
     if d.x + d.w > hi { hi = d.x + d.w }
   }
+  (lo, hi)
+}
+
+///| The middle across of what the amount draws, as drawn now.
+fn amount_display_test_mid(t : ui::Tester) -> Double {
+  let (lo, hi) = amount_display_test_ends(t)
   (lo + hi) / 2.0
 }
 
@@ -632,6 +637,49 @@ fn amount_display_test_alone(make : (view::View) -> Unit) -> ui::Tester {
 }
 
 ///|
+test "amount_display: given another room, or larger letters in it, it is fitted there and then, in the first frame of it; typed meanwhile, it comes to rest in it" {
+  let wide = signals::signal(300.0)
+  let text = signals::signal("1280.50")
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = amount_display_test_alone(fn(p) {
+    let _ = p.box(fn(b : view::View) -> Unit {
+      held.v = Some(b)
+      let _ = b.width(view::Live::By(fn() { Some(wide.get()) }))
+      let _ = AmountDisplay(b, text=fn() { text.get() }, prefix=fn() { "$" })
+    })
+  })
+  // (in the middle of its room and `want` wide, never out of it)
+  let stands = fn(want : Double, label : String) -> Unit {
+    let (lo, hi) = amount_display_test_ends(t)
+    guard held.v is Some(b) else { abort("no box") }
+    let (x, _, w, _) = b.placed_window_now()
+    debug_assert((hi - lo - want).abs() <= 0.01 && (lo - x - (x + w - hi)).abs() <= 0.01 && lo > x - 0.01, "\{label}: \{lo} … \{hi} in \{x} … \{x + w}, not \{want} wide")
+  }
+  let (lo, hi) = amount_display_test_ends(t)
+  let whole = hi - lo
+  for w in [120.0, 60.0, 300.0, 180.0] {
+    wide.set(w)
+    let _ = t.frame(ms=1000.0 / 240.0)
+    stands(if w < whole { w } else { whole }, "\{w}")
+    mobile_audit::assert_idle_quiet(t, label="fitted to \{w}")
+  }
+  t.set_font_scale(2.0)
+  let _ = t.frames(2, ms=1000.0 / 240.0)
+  stands(180.0, "larger letters")
+  // (typed and narrowed before a frame, then narrowed on its way)
+  text.set("12805.01")
+  wide.set(120.0)
+  mobile_audit::walk_on(t, 60)
+  stands(120.0, "typed and narrowed at once")
+  text.set("128050.12")
+  let _ = t.frames(3, ms=1000.0 / 240.0)
+  wide.set(100.0)
+  mobile_audit::walk_on(t, 60)
+  stands(100.0, "narrowed on its way")
+  t.dispose()
+}
+
+///|
 test "amount_display: grouped by three, each digit and each separator itself wherever the figure grows or shrinks: nothing drawn holds two characters, no two seen over each other, frame by frame" {
   let keys = fn(s : String) -> Array[String] {
     let out : Array[String] = []
@@ -671,6 +719,51 @@ test "amount_display: grouped by three, each digit and each separator itself whe
     let _ = mobile_audit::assert_motion_composited(t, during=fn() { text.set(from) }, frames=160, label="\{to} to \{from}")
     t.dispose()
   }
+}
+
+///|
+test "amount_display: a separator or a figure coming or going, every other one goes to its place one way alone: no frame of it back the other way" {
+  let faults : Array[String] = []
+  for pair in [("12345", "1234"), ("1234", "123"), ("1000", "100"), ("99999", "9999"), ("12.5", "12"), ("88", "11"), ("1234567", "12")] {
+    for turn in [pair, (pair.1, pair.0)] {
+      let (from, to) = turn
+      for hz in [60, 240] {
+        let period = 1000.0 / hz.to_double()
+        let text = signals::signal(from)
+        let t = amount_display_test_tree(text, signals::signal(0))
+        t.set_frame_period(period)
+        mobile_audit::walk_on(t, 40)
+        // (each seen: as it is, where it set out, the furthest it has been)
+        let mut was : Array[(view::Drawn, Double, Double)] = []
+        for i in 0..=(hz / 2) {
+          if i == 1 {
+            text.set(to)
+          }
+          let _ = t.frame(ms=period)
+          let now : Array[(view::Drawn, Double, Double)] = []
+          for d in amount_display_test_figures(t) {
+            let mut start = d.x
+            let mut far = d.x
+            for one in was {
+              let (e, x, most) = one
+              if e.id == d.id {
+                start = x
+                far = if (d.x - x).abs() > (most - x).abs() { d.x } else { most }
+              }
+            }
+            // (a way lands within half a device pixel of its end)
+            if (far - d.x).abs() > 0.25 && faults.length() < 12 {
+              faults.push("\{from} to \{to} at \{hz} Hz, frame \{i}: \{d.words} from \{start} as far as \{far}, then \{d.x}")
+            }
+            now.push((d, start, far))
+          }
+          was = now
+        }
+        t.dispose()
+      }
+    }
+  }
+  debug_assert(faults.length() == 0, "turned back:\n\{faults.join("\n")}")
 }
 
 ///| `now` after `was` (each character's node, words, place, width and ink seen): none but one another is drawn over turns

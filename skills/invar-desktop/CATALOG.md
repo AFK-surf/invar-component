@@ -154,8 +154,8 @@ Sections: [Buttons and toggles](#buttons-and-toggles) · [Selection and sliders]
 | **`Segmented`**<br>`segmented.pion` | `labels`, `selected`, `on_select` | `size`, `glyphs`, `label`, `fill`, `disabled`, `dots`, `dividers`, `names`, `shape` | 2–5 short choices or view modes with a gliding knob; `size` unsaid is the suite's (`SegmentedSize::FromSuite`). | Navigation between pages (`Tabs`, `TabNav`). |
 | **`NavigationMenu`**<br>`navigation_menu.pion` | `items` | `label` | A site-style top navigation whose one panel glides between triggers. | An app's main navigation (`Sidebar`). |
 | **`Breadcrumb`**<br>`breadcrumb.pion` | `crumbs`, `on_crumb` | `mark`, `glyphs`, `most`, `label`, `more`, `wraps` | The way down to the current page; folds its middle into a menu, and in a bar is cut before the buttons beside it. | Sibling views (`Tabs`). |
-| **`Pagination`**<br>`pagination.pion` | `pages`, `current`, `on_page` | `label`, `previous`, `next`, `disabled` | Page numbers of a long result, fewer of them where the room is narrow. | A `DataTable` (paging built in with `page_size`). |
-| **`TabNav`**<br>`tab_nav.pion` | `tabs`, `active`, `on_select` | `label`, `size`, `high_contrast`, `disabled` | A link bar between pages, in three sizes; scrolls across where its tabs do not fit. | Views kept inside one page (`Tabs`). |
+| **`Pagination`**<br>`pagination.pion` | `pages`, `current`, `on_page` | `label`, `previous`, `next`, `disabled`, `flush` | Page numbers of a long result, fewer of them where the room is narrow. At the end of a card's row, `flush=ControlFlush::End`: its last chevron on the card's edge. | A `DataTable` (paging built in with `page_size`). |
+| **`TabNav`**<br>`tab_nav.pion` | `tabs`, `active`, `on_select` | `label`, `size`, `high_contrast`, `disabled` | A link bar between pages, in two sizes (`S1`, `S2`); scrolls across where its tabs do not fit. | Views kept inside one page (`Tabs`). |
 
 ## Layout and surfaces
 
@@ -213,9 +213,9 @@ Sections: [Buttons and toggles](#buttons-and-toggles) · [Selection and sliders]
 
 | Component | Required | Optional | Use for | Not for |
 |---|---|---|---|---|
-| **`BarChart`**<br>`chart.pion` | `data` | `categories`, `stacked`, `horizontal`, `height`, `tooltip`, `axis`, `format`, `label`, `on_select` | Comparing categories; grouped, stacked or horizontal. Wrap in `ChartContainer`. | A trend over many points (`LineChart`). |
-| **`LineChart`**<br>`chart.pion` | `data` | `categories`, `curve`, `height`, `tooltip`, `axis`, `format`, `label`, `on_select` | Trends over time, several series, solid or dashed. | Parts of a whole (`PieChart`, `BreakdownChart`). |
-| **`AreaChart`**<br>`chart.pion` | `data` | `categories`, `stacked`, `expand`, `curve`, `height`, `tooltip`, `axis`, `format`, `label`, `on_select` | Volume over time, stacked or normalised to 100%. | Precise comparison of series (`LineChart`). |
+| **`BarChart`**<br>`chart.pion` | `data` | `categories`, `stacked`, `horizontal`, `height`, `tooltip`, `legend`, `axis`, `format`, `label`, `on_select` | Comparing categories; grouped, stacked or horizontal. Wrap in `ChartContainer`. | A trend over many points (`LineChart`). |
+| **`LineChart`**<br>`chart.pion` | `data` | `categories`, `curve`, `height`, `tooltip`, `legend`, `axis`, `format`, `label`, `on_select` | Trends over time, several series, solid or dashed. | Parts of a whole (`PieChart`, `BreakdownChart`). |
+| **`AreaChart`**<br>`chart.pion` | `data` | `categories`, `stacked`, `expand`, `curve`, `height`, `tooltip`, `legend`, `axis`, `format`, `label`, `on_select` | Volume over time, stacked or normalised to 100%. | Precise comparison of series (`LineChart`). |
 | **`PieChart`**<br>`chart.pion` | `values` | `categories`, `tones`, `donut`, `height`, `tooltip`, `legend`, `name`, `format`, `label`, `on_select` | A few shares of a whole, pie or donut. | More than ~5 slices (`BreakdownChart`, `BarChart`). |
 | **`RadarChart`**<br>`chart.pion` | `data` | `categories`, `height`, `legend`, `tooltip`, `format`, `label`, `on_select` | Several axes compared, each named round it (`RadialBarChart` for progress rings). | Time series. |
 | **`TrendLine`**<br>`chart.pion` | `values` | `tone`, `area`, `height`, `label` | A sparkline beside a figure (`FigureLabel`, `NameLabel`). | A chart a person reads values off. |
@@ -346,7 +346,9 @@ The atoms most pages reach for: `Label` / `Title` / `Body` / `Caption` / `Footno
 (a step of the spacing ladder as a spacer), `FieldFrame` (a field's box round a custom control). `FigureLabel` takes
 `weight_by` beside `weight` (a weight that follows the look: a metric's figures); a figure past its format's room is
 never shown as another: it takes the digits it has (`whole` unsaid), or is written short (`12.4M`: `whole` said, or
-past 15 digits). No number (NaN, infinite) is a dash in the same room, read out as no data.
+past 15 digits). No number (NaN, infinite) is a dash in the same room, read out as no data. `rolls=true`: each digit that
+changes turns to its new one, up as the figure rises and down as it falls; changed again within `figure_follow_ms` (a
+slider, a finger on a chart) it is there at once.
 
 ## Data types and constructors
 

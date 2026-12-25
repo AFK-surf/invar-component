@@ -201,7 +201,7 @@ move for any reference, and each one that differs goes into the adaptation note:
 | a 6pt lip, a lip in another colour, a lip under a card or a chip | 4pt, the key's own colour darker, under buttons only | one tactile key |
 | 40pt rows, 11pt captions, a 15pt body | 48 / 52 / 64 rows, nothing under 12, a 17 body | a finger's reach and an eye's |
 | its own red, green and amber for states | the library's `danger`, `positive`, `warning` | state colours are no part of a preset |
-| its own figure face in the hero amount | the library's numeral face, at the look's weight | large figures keep one face |
+| its own figure face in the hero amount | the look's heading face, the numeral face where that is Inter, at the look's weight | large figures go with the titles |
 | a tab bar of six places, or with a raised middle button | two to five places and one action (a circle beside the capsule, a slot at the docked bar's end) | a tab bar is for places |
 | a coloured navigation bar | floating bar buttons over a soft edge; the colour on cards, the commit and a `Wash` | no full-width colour strip |
 | the brand's mark, its pictures, its copy | invented data of the same shape | a style is matched; assets and words are the product's own |
@@ -246,7 +246,8 @@ the note, not a workaround:
   `Theme::cta`: they stay in the accent when the commit is in ink.
 - A component with a ground of its own inside a toned card (a `Tag`, a quiet button) keeps its own ground; only
   words and glyphs turn.
-- The numeral face of large figures (`AmountDisplay`, `NumberPad`) is the library's; a look turns their weight only.
+- Large figures (`AmountDisplay`, `NumberPad`) have no face of their own to set: the look's heading face, the library's
+  numeral face where that is Inter; their weight is the look's.
 - The lip is a `Button`'s. Round buttons, a `FAB`, chips, tiles and rows have none in a tactile look.
 - A rounded key is a `Button`'s shape. Chips, segments, round buttons and the tab bar's pill stay round.
 - The tab bar's style and its names are read once, as the shell is made. A look switched while a shell is up

@@ -1,9 +1,12 @@
-///| A conversation's messages (`V2_PLAN.md`, molecules): the person's words in a grey bubble at the end of the column,
-///| the replies as plain paragraphs at the text column, and the row of actions under a reply (copy, try again, share,
-///| more). Layout only: the bubble is a `Pill` surface, the words `Body`, each action a `Pressable` holding a `Glyph`.
+///| A conversation's messages (`V2_PLAN.md`, molecules). With an assistant: the person's words in a grey bubble at the end
+///| of the column, the replies as plain paragraphs at the text column, and the row of actions under a reply (copy, try
+///| again, share, more). Between people: a bubble each, what was sent on the accent at the end, what was received on the
+///| grey at the start. Layout only: a bubble is a `Pill` surface, the words `Body`, each action a `Pressable` holding a
+///| `Glyph`.
 ///|
-///| Each sits straight in a conversation's column, its own sides kept (`page_x`, a bubble `64pt` from the start), so a
-///| page lays turns `24pt` apart and a reply's actions `12pt` under its words.
+///| Each sits straight in a conversation's column, its own sides kept, so a page lays turns `24pt` apart and a reply's
+///| actions `12pt` under its words: words where a page's stand (`page_x`), a bubble on the line of the composer under it
+///| and of the bar's buttons over it (`chrome_x`), `64pt` from the far side.
 
 import "invar_icons"
 import "mobile_tokens"
@@ -12,12 +15,21 @@ import "signals"
 import "ui"
 import "view"
 
-///| Whose words a message is: the person's (`Mine`, a bubble at the end), or the assistant's (`Theirs`, bare
-///| paragraphs).
+///| Whose words a message is, and in which conversation. With an assistant: the person's (`Mine`, a pill-grey bubble at
+///| the end) or the assistant's (`Theirs`, bare paragraphs). Between people, the sides a voice message has (`VoiceSide`)
+///| and its colours: what this person sent (`Outgoing`, a bubble at the end on the accent) or was sent (`Incoming`, a
+///| pill-grey one at the start).
 #derive(Eq)
 pub enum MessageSide {
   Mine
   Theirs
+  Outgoing
+  Incoming
+}
+
+///| Whether a message of `side` is this person's own, at the column's end.
+fn message_sent(side : MessageSide) -> Bool {
+  side == MessageSide::Mine || side == MessageSide::Outgoing
 }
 
 ///| One action under a reply: its glyph, what a screen reader calls it, what it does.
@@ -36,13 +48,34 @@ fn message_paragraphs(text : String) -> Array[(Int, String)] {
   out
 }
 
-///| A message's bubble in `row`, as wide as what `children` puts in it, giving way as the room runs out: the pill grey, or
-///| `tone` laid on it; `small`, as a glance at another conversation shows one (`SubChat`), its corners and its words' room
-///| a step under a message's own.
+///| `v`'s words, `text` (followed), told to a screen reader; nothing while there are none.
+fn message_told(v : view::View, text : () -> String) -> Unit {
+  let _ = v.says(view::Live::By(fn() {
+    let s = text()
+    if s != "" { Some(view::said(view::Role::Text, label=s)) } else { None }
+  }))
+}
+
+///| `row` made what a bubble stands in across its conversation: at its end (`sent`) or its start, as far in there as the
+///| composer (`chrome_x`, or as what holds it says: `page_side`), and at least `lead` from the far side.
+fn message_bubble_row(row : view::View, sent~ : Bool, lead~ : Double = mobile_tokens::message_bubble_lead) -> Unit {
+  let _ = row
+  .row(view::Live::Is(true))
+  .lies_along(view::Live::Is(if sent { view::Lies::End } else { view::Lies::Start }))
+  .padding(view::Live::By(fn() {
+    let x = page_side(row, line=mobile_tokens::chrome_x)
+    if sent { (lead, 0.0, x, 0.0) } else { (x, 0.0, lead, 0.0) }
+  }))
+}
+
+///| A message's bubble in `row`, as wide as what `children` puts in it, giving way as the room runs out: the pill grey,
+///| `tone` laid on it, or `ground` (in its theme) in its place; `small`, as a glance at another conversation shows one
+///| (`SubChat`), its corners and its words' room a step under a message's own.
 fn message_bubble(
   row : view::View,
   children : (view::View) -> Unit,
   tone~ : mobile_tokens::SurfaceTone = mobile_tokens::SurfaceTone::Kind,
+  ground? : (mobile_tokens::Theme) -> Int64,
   small~ : Bool = false,
 ) -> Unit {
   let (r, x, y) = if small {
@@ -50,28 +83,44 @@ fn message_bubble(
   } else {
     (mobile_tokens::message_bubble_r, mobile_tokens::message_bubble_pad_x, mobile_tokens::message_bubble_pad_y)
   }
-  let _ = Surface(row, kind=SurfaceKind::Pill, tone~, radius=SurfaceRadius::R(r), children=fn(b : view::View) -> Unit {
+  let fill_by = match ground {
+    Some(f) => Some(fn() { f(mobile_tokens::theme(row)) })
+    None => None
+  }
+  let _ = Surface(row, kind=SurfaceKind::Pill, tone~, fill_by?=fill_by, radius=SurfaceRadius::R(r), children=fn(b : view::View) -> Unit {
     let _ = b.shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0))).padding(view::Live::Is((x, y, x, y)))
     children(b)
   })
 }
 
-///| The person's bubble in `row`: `text` in Body on the pill grey, held for `on_long_press`.
-fn message_bubble_mine(
+///| The bubble of a message of `side` in `row`: `text` in Body on the pill grey, on the accent in what reads there
+///| (`Outgoing`: what is picked of it on the lighter accent a voice message's rate stands on, the window's own blue lost
+///| there), held for `on_long_press`. Sent by a `flight`, it is unseen till that lands in it, told what it is drawn in.
+fn message_bubble_words(
   row : view::View,
   text : () -> String,
+  side : MessageSide,
   on_long_press : Option[(view::View) -> Unit],
   flight : Option[OutgoingFlightHost],
   flight_id : Option[Int],
 ) -> Unit {
-  message_bubble(row, fn(b : view::View) -> Unit {
-    let lbl = Body(b, text~)
+  let (ground, ink) = if side == MessageSide::Outgoing {
+    (Some(mobile_tokens::voice_out_ground), Some(mobile_tokens::voice_out_played))
+  } else {
+    (None, None)
+  }
+  message_bubble(row, ground?=ground, fn(b : view::View) -> Unit {
+    let lbl = match ink {
+      Some(f) => Label(b, text~, lines=Lines::Wrap, ink_by=fn() { f(mobile_tokens::theme(b)) }, picked_by=fn() { mobile_tokens::voice_out_rate(mobile_tokens::theme(b)) })
+      None => Body(b, text~)
+    }
+    message_told(lbl, text)
     match (flight, flight_id) {
       (Some(h), Some(fid)) => {
         let _ = b.group_alpha(view::Live::By(fn() { if h.is_flying(fid) { 0.0 } else { 1.0 } }))
         let stop = b.on_layout(fn(_x : Double, _y : Double, _w : Double, _h : Double) {
           if signals::untracked(fn() { h.is_flying(fid) }) {
-            h.report_target(fid, b, words=lbl)
+            h.report_target(fid, b, words=lbl, ground?=ground, ink?=ink)
           }
         })
         let _ = b.owns(stop)
@@ -105,8 +154,11 @@ fn message_bubble_arrives(come : view::View, rises~ : Bool = true) -> Unit {
 }
 
 ///| A message: `Mine`, `text` (followed) in Body on the pill grey, its corners `24pt`, `16pt` in from its sides and
-///| `10pt` from its top and foot, at the column's end `20pt` in, as wide as its words up to `64pt` from the start,
+///| `8pt` from its top and foot, at the column's end `16pt` in, as wide as its words up to `64pt` from the start,
 ///| wrapping there; `Theirs`, its paragraphs in Body `12pt` apart at the text column (`20pt` in each side), on nothing.
+///| `Outgoing` is `Mine`'s bubble on the accent, its words in what reads there; `Incoming`, a bubble as `Mine`'s at the
+///| column's start, as far short of its end (the grey of both a step darker in a grey card, as any `Pill` is). A screen
+///| reader is told the words, a reply's a paragraph at a time.
 ///| `on_long_press` is told the bubble (or the paragraphs) held still under a finger or asked for its menu (what a menu
 ///| grows out of). `arrives`: the person's bubble was just sent, and comes into place as Comma's Router chat sends one
 ///| (`message_send_at`): risen out of the composer `message_send_rise` under its place and a little smaller, it comes up
@@ -125,11 +177,8 @@ pub fn MessageBubble(
 ) -> view::View {
   parent.box(fn(row : view::View) -> Unit {
     match side {
-      Mine => {
-        let _ = row
-        .row(view::Live::Is(true))
-        .lies_along(view::Live::Is(view::Lies::End))
-        .padding(view::Live::By(fn() { (mobile_tokens::message_bubble_lead, 0.0, page_side(row), 0.0) }))
+      Mine | Outgoing => {
+        message_bubble_row(row, sent=true)
         let flying = match (flight, flight_id) {
           (Some(h), Some(fid)) => signals::untracked(fn() { h.is_flying(fid) })
           _ => false
@@ -139,11 +188,15 @@ pub fn MessageBubble(
           let _ = row.box(fn(come : view::View) -> Unit {
             let _ = come.shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
             message_bubble_arrives(come)
-            message_bubble_mine(come, text, on_long_press, flight, flight_id)
+            message_bubble_words(come, text, side, on_long_press, flight, flight_id)
           })
         } else {
-          message_bubble_mine(row, text, on_long_press, flight, flight_id)
+          message_bubble_words(row, text, side, on_long_press, flight, flight_id)
         }
+      }
+      Incoming => {
+        message_bubble_row(row, sent=false)
+        message_bubble_words(row, text, side, on_long_press, None, None)
       }
       Theirs => {
         let _ = row.padding(page_x_padding(row))
@@ -152,7 +205,8 @@ pub fn MessageBubble(
           para : view::View,
           p : signals::Signal[(Int, String)],
         ) -> Unit {
-          let _ = Body(para, text=fn() { p.get().1 })
+          let words = fn() { p.get().1 }
+          message_told(Body(para, text=words), words)
         }, at_once=true)
         match on_long_press {
           Some(f) => pressable_hold(row, f)
@@ -164,7 +218,7 @@ pub fn MessageBubble(
 }
 
 ///| The actions under a reply, in a row `12pt` apart at the text column: each a `32pt` disc, clear until pressed
-///| (then washed and subtly sunk via `pressable_sink_of`), its glyph `18pt` Semibold in ink, its press reaching the least a finger presses
+///| (then washed and subtly sunk via `pressable_sink_of`), its glyph `16pt` Semibold in ink, its press reaching the least a finger presses
 ///| round it (laid out as the disc alone).
 #render_thread
 pub fn MessageActions(parent : view::View, actions~ : () -> Array[MessageAction]) -> view::View {

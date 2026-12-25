@@ -81,8 +81,8 @@ thing takes are Layer A; the numbers are the `Native` feel.
 | `m_composer_grow` | 1.0 | 0.17 | 1366 | a composer's card growing |
 | `m_composer_shrink` | 1.0 | 0.14 | 2014 | and shrinking |
 | `m_amount_in` / `_out` / `_move` | 1.0 | 0.20 / 0.13 / 0.18 | 987 / 2336 / 1218 | a figure coming, going, the rest closing in |
-| `m_disclosure` / `_close` | 1.0 | 0.35 / 0.20 | 322 / 987 | a disclosure group opening, closing |
-| `m_reorder` | 1.0 | 0.35 | 322 | rows making way for a carried row |
+| `m_disclosure` / `_close` | 1.0 | 0.35 / 0.20 | 322 / 987 | a disclosure group opening, closing; a `Timeline`'s step, a part of `ShareRows` coming or going; `m_branch`, a branch list folding and unfolding, an item of it coming or going |
+| `m_reorder` | 1.0 | 0.35 | 322 | rows making way for a carried row, or for one put in or taken out, the group's foot with them |
 | `m_tabbar_lift_in` | 0.8 | 0.16 | 1542 | the tab pill lifting |
 | `m_tabbar_fly` | 0.85 | 0.30 | 439 | the pill flying to the chosen tab |
 | `m_tabbar_lift_out` | 1.0 | 0.30 | 439 | the pill settling |
@@ -98,7 +98,7 @@ thing takes are Layer A; the numbers are the `Native` feel.
 | `m_menu_morph_close_wide` / `_tall` | 1.0 | 0.19 / 0.18 | 1094 / 1218 | and back |
 | `m_stack` | 0.84 | 0.24 | 685 | a stacked menu's branch |
 | `m_toast` / `m_toast_out` | 1.0 | 0.20 / 0.15 | 987 / 1755 | a toast dropping in, going |
-| `m_dialog` / `m_dialog_close` | 1.0 | 0.21 / 0.16 | 895 / 1542 | a dialog or alert card, a card's height (`CardMorph`) |
+| `m_dialog` / `m_dialog_close` | 1.0 | 0.21 / 0.16 | 895 / 1542 | a dialog or alert card, a card's height (`CardMorph`), a poll's choice coming or going |
 | `m_fab_dial` / `_close` | 0.90 / 1.0 | 0.20 / 0.14 | 987 / 2014 | a speed dial's actions |
 
 **Tier 4: as big as the screen**
@@ -259,6 +259,7 @@ one to the other.
 | `MorphTray` | one card from step to step, out to a whole page and back | edges and corners on `m_present_pt`; the old step fades out 60ms as the new fades in 100ms from the first frame, never an empty card |
 | `MenuMorph` | a control and its menu | above |
 | `RowSlide` | a row of chips, attachments or thumbnails | laid out at once; each cell drawn from where it stood and going home on `m_move`; one leaving shrinks on `m_leave` while the rest close in at the same moment |
+| `ReorderList`, `BranchList`, `Timeline`, `ShareRows`, `PollDraftCard` | a list as a row is put in or taken out | laid out at once; the rows under it, the group's foot and what stands beside the list drawn from where they stood, on one spring (`m_reorder`, `m_branch`, `m_disclosure`, a poll's `m_dialog`); a new row's words fade in once they stand clear in the place it opens, one taken out is gone before its place closes, so no edge on its way cuts them; several under one another are uncovered and covered as one piece, their room never bare of them all; one that comes where another goes, no taller, is there in its stead at once |
 | Icon morphs | one glyph through its states | play ↔ pause (`VoiceBubble`), eye ↔ eye-off (`PasswordField`, `TxPrivacyToggle`, `ValueCarousel`), copy → check (`SummarySection`, `MarkdownView`), send → stop (`AgentComposer`): one figure whose outline is drawn again on `m_choose` (`play_pause_shapes`, `eye_toggle_shapes`, `copy_check_shapes`, `send_stop_shapes`), never two glyphs cross-faded. A button of your own draws one through `Button(figure=)` / `IconButton(figure=)`, in its ink by `glyph_inked`, never by a tint of its own (a look of two tones keeps its paler body so) |
 | `AmountDisplay` | a number as it is typed (SwiftUI's `numericText`) | below |
 | `PageDots` | a bounded row of dots | at most 7 slots laid out once; shrinking and lighting on `m_choose` |
@@ -285,6 +286,7 @@ library, both only on their way.
 | Menu, popover, tooltip | not scaled; fade as one group |
 | `NavStack` | the page is there or gone at once (no cross-fade) |
 | `ReorderList` | nothing scrolls by itself |
+| A row put in or taken out of `ReorderList`, `BranchList`, `Timeline`, `ShareRows`, `PollDraftCard` | there or gone at once |
 | `Spinner`, skeletons | held still |
 | `AmountDisplay` | figures fade, nothing shakes (the haptic still plays) |
 | Liquid glass | the glass stays, nothing lifts |

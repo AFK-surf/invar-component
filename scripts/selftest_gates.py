@@ -23,6 +23,8 @@ Runs:
      - `check_followed_size.py`: a size read straight in a followed function is RED in either library; in a handler, a
        reaction's body, `untracked` or told GREEN
      - `check_followed_size.py`: a size that lays the tree out again to answer, in `on_layout`, is RED; one told GREEN
+     - `check_followed_size.py`: a size or a place taken as `on_layout` tells it, as drawn, is RED; read as laid out,
+       GREEN
      - `upgrade.py`: an app of the old way is put right, and no more than that, by what the compiler itself says of it
      - `gates.sh`: the playground's own tests run in every scope of `--native-only` on macOS, once and alone, and
        a red one there is RED; elsewhere they are said to be skipped
@@ -648,6 +650,8 @@ let _ = desktop_ui::Button(p, label=fn() { "a, b" }, on_press=fn() { go(x=1) }, 
         (good + "| Before | After |\n|---|---|\n| `old_word`, `Kind::Gone`, `gone.pion` | `their_word` |\n", None),
         (good + "| Before | After |\n|---|---|\n| `their_word` | `old_word` |\n", "DOC_WORD"),
         (good + "| Before | After |\n|---|---|\n| `old_word` | none |\n\n`old_word`\n", "DOC_WORD"),
+        # (a bar a cell says, `\|`, ends no cell: the rows after such a one are read as those before it)
+        (good + "| Before | After |\n|---|---|\n| `a \\| b` | none |\n| `gone` | `old_word` |\n", "DOC_WORD"),
         (good + "`gone.pion`\n", "DOC_FILE"),
         (good.replace("Button", "Knob"), "DOC_NAME"),
         ("nothing named\n", "DOC_MISSING"),
@@ -816,6 +820,26 @@ def test_followed_size_gate():
         "let _ = v.on_layout(fn(_x, _y, _w, _h) { tell(signals::untracked(fn() { v.laid_size_told() })) })",
         "let _ = v.on_layout(fn(_x, _y, _w, _h) { tell(v.placed_window_now(), v.rect()) })\n  go(v.laid_size())",
         "let _ = v.on_layout(tell)",
+    ]))
+    assert faults == [], faults
+    # RED: what `on_layout` tells, taken: a size, a place, both, in either library
+    for call in (
+        "let told = v.on_layout(fn(_x : Double, _y : Double, _w : Double, h : Double) { tall.set(h) })",
+        "let _ = b.on_layout(fn(_x, _y, w, _h) {\n    if w > 1.0 { wide.v = w }\n  })",
+        "let _ = v.owns(v.on_layout(fn(_, _, w, h) { size.set((w, h)) }))",
+        "let _ = v.on_layout(fn(_x, y, _w, h) { under.set(y + h / 2.0 > b.rect().1) })",
+        "let _ = v.on_layout(fn(x, y, w, h) { at.set((x, y, w, h)) })",
+    ):
+        for package in ("mobile_ui", "desktop_ui"):
+            faults = run(f"pub fn C(v : Int) -> Unit {{\n  {call}\n}}\n", package)
+            assert len(faults) == 1 and "[SIZE_AS_DRAWN]" in faults[0] and f"{package}/src/card.pion:2" in faults[0], (call, faults)
+    # GREEN: how big it is laid out, where it stands, where a finger meets it, neither, a comment
+    faults = run("\n".join([
+        "let _ = base_sized(v, fn(_w, h) { tall.set(h) })",
+        "let _ = v.on_layout(fn(_x, _y, _w, _h) { tall.set(v.laid_size().1) })",
+        "let _ = v.on_layout(fn(_x, _y, _w, _h) { at.set(v.placed_window_now()) })",
+        "let _ = v.on_layout(fn(_x, _y, _w, _h) { lane.v = v.rect().1 })",
+        "// let _ = v.on_layout(fn(_x, _y, _w, h) { tall.set(h) })",
     ]))
     assert faults == [], faults
 
@@ -1630,7 +1654,7 @@ def main():
         ("gates.sh --scope / --changed-from CLI & derive_scope (--no-renames)", test_gates_scope_cli_and_derive_scope),
         ("real components in the playground (press*, .on_press, headless::*; a list that only shrinks)", test_real_components_gate),
         ("the playground's tests wait as a host does (EVERY_FRAME)", test_playground_waits_gate),
-        ("a size read where only what is followed may be (SIZE_NOT_FOLLOWED)", test_followed_size_gate),
+        ("a size read where only what is followed may be, or as drawn (SIZE_NOT_FOLLOWED, SIZE_LAID_AGAIN, SIZE_AS_DRAWN)", test_followed_size_gate),
         ("a node drawn by a motion of its own that does not say so (MOTION_NOT_OWNED)", test_motion_owned_gate),
         ("upgrade.py puts words and lists in functions where the compiler asks for one", test_upgrade_puts_right),
         ("upgrade.py converts icon literals to invar_icons values, idempotent, dynamic strings untouched", test_upgrade_icons_by_value),

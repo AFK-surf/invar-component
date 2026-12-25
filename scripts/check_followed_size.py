@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""How big a thing is, read where it may not be: `[SIZE_NOT_FOLLOWED]`, `[SIZE_LAID_AGAIN]`, desktop and mobile alike.
+"""How big a thing is, read where it may not be: `[SIZE_NOT_FOLLOWED]`, `[SIZE_LAID_AGAIN]`, `[SIZE_AS_DRAWN]`, desktop and
+mobile alike.
 
 `View::laid_size()`, `rect()`, `placed_window_now()` and `laid_place_now()` say how a thing is laid out at the moment they
 are asked, and tell nobody when that changes: right in an event's handler, wrong in what is asked again only as what it
@@ -14,7 +15,12 @@ A reading of one moment, meant so, is said so: `signals::untracked(fn() { v.laid
 `[SIZE_LAID_AGAIN]`: `laid_window_now()` or `laid_place_now()` written straight in what `.on_layout(...)` is told by. Each
 lays the tree out as it is now, so once another's `on_layout` has set what the layout reads, each that asks lays the whole
 tree out again: a page of a hundred, a hundred layouts. `untracked` is no way round it. Say instead what the layout just
-done placed: what `on_layout` is told, `placed_window_now()`, or `laid_size()`, which there reads the size just placed.
+done placed: `placed_window_now()`, or `laid_size()`, which there reads the size just placed.
+
+`[SIZE_AS_DRAWN]`: a number `.on_layout(...)` tells, taken. All four are where and how big the thing is drawn: 96 of the
+120 it is laid out in on a card drawn at 80 %, so what is laid out by them is wrong there and right everywhere else. That
+it was laid out is what `on_layout` is for. How big: `base_sized(v, fn(w, h) { ... })` in a library, or `laid_size()`
+there. Where: `placed_window_now()`, or where a finger meets it, as drawn and meant so, `rect()`.
 
 Not seen: a reading in a closure or a function that a followed one calls (nothing in the text says who calls it).
 
@@ -39,6 +45,7 @@ READ_RE = re.compile(r"\.\s*(laid_size|rect|placed_window_now|laid_place_now)\s*
 ON_LAYOUT_RE = re.compile(r"\.\s*on_layout\s*\(\s*(?=fn\s*\()")
 LAYS_RE = re.compile(r"\.\s*(laid_window_now|laid_place_now)\s*\(\s*\)")
 UNTRACKED_RE = re.compile(r"\buntracked\s*\(")
+TOLD_RE = re.compile(r"\.\s*on_layout\s*\(\s*fn\s*\(([^()]*)\)")
 PAIRS = {"(": ")", "[": "]", "{": "}"}
 
 
@@ -89,8 +96,16 @@ def size_faults(root=ROOT):
                 line = text.count("\n", 0, at) + 1
                 faults.append(
                     f"[SIZE_LAID_AGAIN] {rel}:{line}: `{read}()` in `on_layout` lays the whole tree out again, once for each "
-                    f"that asks: what `on_layout` is told, `placed_window_now()`, or `laid_size()` for how big"
+                    f"that asks: `placed_window_now()`, or `laid_size()` for how big"
                 )
+            for m in TOLD_RE.finditer(text):
+                names = [one.split(":")[0].strip() for one in m.group(1).split(",")]
+                if not all(n.startswith("_") for n in names):
+                    line = text.count("\n", 0, m.start()) + 1
+                    faults.append(
+                        f"[SIZE_AS_DRAWN] {rel}:{line}: what `on_layout` tells is as drawn, smaller in what is drawn smaller: "
+                        f"`laid_size()` there or `base_sized(v, fn(w, h) {{ ... }})` for how big, `placed_window_now()` for where"
+                    )
     return faults
 
 

@@ -1,9 +1,11 @@
 ///| A figure on one line of words, and its digits rolling (`FigureLabel(rolls=true)`). At rest the figure is that line
 ///| alone. As a new value comes it is taken apart: each digit that changes turns on a wheel of its own in its place, its
-///| figures a line apart, the short way round to the one it shows now (`9` to `0` is one step on), a larger one
-///| coming up from under. One digit more: the room is made first (what stands before the digits, the sign and the prefix,
-///| never crossed by them), then the new digit rolls in; one digit fewer: it fades first, then the room closes. Once all
-///| of it has landed the wheels are gone and the line stands where they did, to the pixel.
+///| figures a line apart, up from under as the figure rises and down as it falls (`9` to `0` is one step on), so in a rise
+///| no digit is ever seen to fall; what passes the line's head and foot fades there, never cut across. One digit more: the
+///| room is made first (what stands before the digits, the sign and the prefix, never crossed by them), then the new digit
+///| rolls in; one digit fewer: it fades first, then the room closes. Once all of it has landed the wheels are gone and the
+///| line stands where they did, to the pixel. Changed again sooner than its digits could be read (`figure_follow_ms`: a
+///| finger on a chart, a slider), it follows: they are there at once, and roll again once it has been left alone.
 ///|
 ///| Where each mark stands is worked out from how wide its marks are (`FigureRoom`), so taken apart it lays out its own
 ///| marks once, on the frame it is, and nothing on any frame of its way (`laid == 0`). The wheels, the room and the sign
@@ -30,12 +32,29 @@ fn figure_roll_digit(n : Double) -> Int {
   (n - 10.0 * (n / 10.0).floor()).to_int()
 }
 
-///| Where a wheel drawn at `at` goes to show `d`: the turn of it nearest where it was going (`to`; at rest, where it
-///| stands), so one said anew on its way goes on, never back the way it came for a turn a little nearer; never a whole
-///| turn or more off.
-fn figure_roll_to(d : Int, at : Double, to : Double) -> Double {
-  let next = d.to_double() + 10.0 * ((to - d.to_double()) / 10.0).round()
+///| Where a wheel drawn at `at` goes to show `d`: on from where it was going (`to`; at rest, where it stands), `up` as its
+///| figure rises, else down, so one said anew on its way goes on unless the figure itself has turned; never a whole turn or
+///| more off.
+fn figure_roll_to(d : Int, at : Double, to : Double, up~ : Bool) -> Double {
+  let turns = (to - d.to_double()) / 10.0
+  let next = d.to_double() + 10.0 * (if up { turns.ceil() } else { turns.floor() })
   next - 10.0 * ((next - at) / 10.0).trunc()
+}
+
+///| Whether the digits of `now` say more than those of `was` did (each a sign, its whole digits, its decimal ones): the
+///| way they turn. Of the digits alone: a debt that shrinks is digits falling.
+fn figure_roll_rises(was : (Int, Array[Int], Array[Int]), now : (Int, Array[Int], Array[Int])) -> Bool {
+  if now.1.length() != was.1.length() {
+    return now.1.length() > was.1.length()
+  }
+  for part in [(was.1, now.1), (was.2, now.2)] {
+    for i in 0..<part.1.length() {
+      if i < part.0.length() && part.1[i] != part.0[i] {
+        return part.1[i] > part.0[i]
+      }
+    }
+  }
+  true
 }
 
 ///| How opaque a digit is with `room` of its own there (`1`: all): none of it seen while what stands before the digits
@@ -229,13 +248,14 @@ fn FigureWheel::new(d : Int) -> FigureWheel {
   }
 }
 
-///| Its digit `d` from now on (`-1`: none), rolled to in `v`, a line of it `line` high (there at once unless it `turns`).
+///| Its digit `d` from now on (`-1`: none), rolled to in `v`, `up` or down, a line of it `line` high (there at once unless
+///| it `turns`, whatever it was on its way to).
 #render_thread
-fn FigureWheel::turns(self : FigureWheel, v : view::View, d : Int, line : Double, turns~ : Bool) -> Unit {
-  if d == self.digit.untracked() {
+fn FigureWheel::turns(self : FigureWheel, v : view::View, d : Int, line : Double, up~ : Bool, turns~ : Bool) -> Unit {
+  let at = v.cause_at()
+  if d == self.digit.untracked() && (turns || !(self.way.goes_at(at) || self.seen.goes_at(at))) {
     return
   }
-  let at = v.cause_at()
   self.digit.set(d)
   if !turns {
     self.shows.set(FigureWheelShows::of(d))
@@ -264,7 +284,7 @@ fn FigureWheel::turns(self : FigureWheel, v : view::View, d : Int, line : Double
     self.way.put((d - 1).to_double())
   }
   let spec = if fresh { mobile_tokens::figure_spring_after(wait=self.due - at) } else { mobile_tokens::figure_spring() }
-  let to = if fresh { d.to_double() } else { figure_roll_to(d, self.way.value_at(at), signals::untracked(fn() { self.way.target() })) }
+  let to = if fresh { d.to_double() } else { figure_roll_to(d, self.way.value_at(at), signals::untracked(fn() { self.way.target() }), up~) }
   mobile_tokens::go_way(self.way, v, to, spec, reach=line)
   mobile_tokens::go_way(self.seen, v, 1.0, spec)
 }
@@ -303,11 +323,22 @@ fn figure_roll(
     decimals: [],
   }
   let was = signals::ref_new(first)
+  // (when it last changed, and whether it follows what changes it: twice in one moment is one change of it)
+  let changed = signals::ref_new(-mobile_tokens::figure_follow_ms)
+  let follows = signals::ref_new(false)
   let digit_of = fn(ws : Array[Int], p : Int) -> Int { if p < ws.length() { ws[ws.length() - 1 - p] } else { -1 } }
   art.reacts(parts, fn(now : (Int, Array[Int], Array[Int])) -> Unit {
     let (sign, ws, ds) = now
     let at = art.cause_at()
     let high = signals::untracked(line)
+    if at != changed.v {
+      follows.v = at - changed.v < mobile_tokens::figure_follow_ms
+      changed.v = at
+    }
+    let up = figure_roll_rises(was.v, now)
+    // (under a finger all of it is there at once, its room and its sign too: a digit waiting for its room is a figure
+    // read wrong)
+    let turns = turns && !follows.v
     if roll.whole.length() == 0 {
       for p in 0..<whole {
         roll.whole.push(FigureWheel::new(digit_of(was.v.1, p)))
@@ -323,14 +354,24 @@ fn figure_roll(
       }
     }
     for p in 0..<whole {
-      roll.whole[p].turns(art, digit_of(ws, p), high, turns~)
+      roll.whole[p].turns(art, digit_of(ws, p), high, up~, turns~)
     }
     for k in 0..<ds.length() {
       if k < roll.decimals.length() {
-        roll.decimals[k].turns(art, ds[k], high, turns~)
+        roll.decimals[k].turns(art, ds[k], high, up~, turns~)
       }
     }
     let to = ws.length().to_double()
+    let signed = if sign != 0 { 1.0 } else { 0.0 }
+    if sign != 0 {
+      roll.sign.set(sign)
+    }
+    if follows.v {
+      roll.room.put(to)
+      roll.signed.put(signed)
+      was.v = now
+      return
+    }
     if ws.length() != was.v.1.length() {
       // (one digit fewer: the room closes once it is gone; never held up on a way already going)
       let room = roll.room.value_at(at)
@@ -338,10 +379,7 @@ fn figure_roll(
       mobile_tokens::make_way(roll.room, art, to, spec, reach=high)
     }
     if sign != was.v.0 {
-      if sign != 0 {
-        roll.sign.set(sign)
-      }
-      mobile_tokens::make_way(roll.signed, art, if sign != 0 { 1.0 } else { 0.0 }, mobile_tokens::figure_spring(), reach=high, tint=1.0)
+      mobile_tokens::make_way(roll.signed, art, signed, mobile_tokens::figure_spring(), reach=high, tint=1.0)
     }
     was.v = now
   }, at_start=false)
@@ -448,6 +486,10 @@ fn FigureRoll::draws(
       let _ = c.box(fn(hole : view::View) -> Unit {
         let _ = hole
         .clips(view::Live::Is(true))
+        .fades(view::Live::By(fn() {
+          let soft = if w.shows.get() == FigureWheelShows::Turns { mobile_tokens::figure_roll_soft * line() } else { 0.0 }
+          (0.0, soft, 0.0, soft)
+        }))
         .alpha(view::Live::By(fn() { roomed(hole) }))
         .shrink(view::Live::Is(0.0))
         .height(view::Live::By(high))

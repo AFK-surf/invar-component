@@ -260,9 +260,8 @@ that place at once. Anything else it makes stands where it is laid out.
 Left alone on the way inwards: what a motion of its own places (`motion_owns`), though what that holds goes; the rows a
 windowed list draws; and what stands further out of sight than the window is tall. A motion that draws only the ground
 of a node, a slider's fill, says `placed=false`, and the node still goes. What binds `drawn_off` or `ground_drawn` itself
-says one or the other (`MOTION_NOT_OWNED`); a card drawn as tall as its steps go is told how much wider it goes
-(`CardMorph::goes_wide`), a well as tall as its rows are many is `reshape_tall`. What draws something by where a thing it
-holds is laid out (a knob over a row) is told as the act sets out and goes the difference on the act's own spring from the
+says one or the other (`MOTION_NOT_OWNED`); a well as tall as its rows are many is `reshape_tall`. What draws something
+by where a thing it holds is laid out (a knob over a row) is told as the act sets out and goes the difference on the act's own spring from the
 same moment (`reshape_told`), so it stays on that thing on every frame, neither reading the other. How big a part is, is
 said to the layout (`width_share`, edges), never told back a frame later: that comes too late for the act. On the frame of
 the press all of it is drawn where it was (`m_reshape_still_test.pion`: a component that draws itself takes a line in its
@@ -349,7 +348,9 @@ at rest it goes at once wherever its own choice does. Words are lit by as much a
 A floating card going from one step to the next (`MorphTray`, `QuestionCard`): the next is laid out at once and fades
 in from the first frame on a ground of the card's own colour (`step_in_ms` 160), the one it leaves fades out at the
 same time, quicker (`step_out_ms` 100). At every frame what the two show together is more than half seen. Waiting for
-the old step to be gone before the new comes is a gate failure (`STEP_FADE_GAP`).
+the old step to be gone before the new comes is a gate failure (`STEP_FADE_GAP`). Where the card stands in a page
+(`QuestionCard`, `OptionFormCard`, `InspectorCard`), what stands over it and under it goes with its top and its foot,
+from the same moment on the same spring as its height.
 
 ### 8.4 Everything else the library already carries
 

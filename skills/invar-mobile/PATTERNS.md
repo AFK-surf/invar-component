@@ -382,7 +382,9 @@ what a control does (nothing on a phone hovers).
 ## 7. A conversation with a composer
 
 Messages on the canvas in the one column; the composer floats on the foot, 8pt over the keyboard while it is up; the
-canvas eases in over the composer's top so messages go out of sight softly, never cut on a line.
+canvas eases in over the composer's top so messages go out of sight softly, never cut on a line. This one is with an
+assistant (`MessageSide::Mine` unless said, `Theirs` its answers); between people say each message's side: `Outgoing` on
+the accent, `Incoming` in grey.
 
 ```pion
 #render_thread
