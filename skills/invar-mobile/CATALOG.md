@@ -300,7 +300,7 @@ How a subtree's look is said. Pages call none of these: the app's root and its o
 | Titles | `Title(text~; level, ink, lines, weight, tabular, centered)` | `level` 0 LargeTitle, 1 Title1, 2 Title2, 3 Title3; one line unless said. |
 | Body text | `Body(text~; ink, lines, compact, weight, tabular, centered)`, `Caption(text~; ink, lines, weight, tabular, centered, trim)`, `Footnote(text~; ink, lines, weight, tabular, centered, mono)` | Wrap unless said; `Body(compact=true)` is Callout. |
 | A glyph | `Glyph(name~; size, ink, ink_by, weight, filled, turn, dx, dy, optical, loc)` | `filled` swaps to the filled twin on the same node; `optical=true` inside a disc, square or capsule. |
-| A glyph's shapes on a node of your own | `glyph_inked(g, shapes, ink)`, `shapes` a `() -> Array[paint::Shape]` over `glyph_shapes_here(v, name, size, weight)` (made once, `.eval()` in it), `eye_toggle_shapes`, … | Its ink, with the paler body of a look in two tones kept: a tint of your own fills that body in. How far its ink stands off its box: `glyph_clear(name, size, weight; style)`. |
+| A glyph's shapes on a node of your own | `glyph_inked(g, shapes, ink)`, `shapes` a `() -> Array[paint::Shape]` over `glyph_shapes_here(v, name, size, weight)` (made once, `.eval()` in it), `eye_toggle_shapes`, … | Its ink, with the paler body of a look in two tones kept: a tint of your own fills that body in. How far its ink stands off its box: `glyph_clear(size, weight; style)`. |
 
 ### Rows
 

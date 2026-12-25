@@ -83,7 +83,7 @@ def shadowed_actions(source):
             continue
         body = source.split(header, 1)[1].split("\n}", 1)[0]
         body = re.sub(r"//[^\n]*", "", body)
-        dispatch = re.search(r"\bmatch\s+(name|icon_outlined\(name\))\s*\{", body)
+        dispatch = re.search(r"\bmatch\s+(name|icon\.name|icon\.outlined\(\)\.name|icon_outlined\(name\))\s*\{", body)
         if not dispatch:
             yield f"{name}: missing literal dispatch"
             continue
@@ -102,7 +102,7 @@ def shadowed_actions(source):
             for key in re.findall(r'"([^"]+)"|(_)', pattern):
                 value = key[0] or key[1]
                 # A solid sister answers with the word of its outline.
-                if value in seen or "_" in seen or value.endswith("-filled") and dispatch[1] != "name":
+                if value in seen or "_" in seen or value.endswith("-filled") and dispatch[1] not in ("name", "icon.name"):
                     yield f"{name}: unreachable action {value}"
                 seen.add(value)
 
@@ -267,6 +267,8 @@ if __name__ == "__main__":
     data, engine, points = inputs()
     drawings = len(icons.masters())
     errors=list(issues(data,engine,points,drawings,icons.source()))
+    if (SRC/"named.pion").read_text() != icons.lookup_source():
+        errors.append("stale lookup")
     before = list_at(args.commits) if args.commits else None
     errors.extend(listed((SRC/"list.pion").read_text(),before))
     tokens = SRC.parents[1]/"desktop_tokens/src"
