@@ -13,6 +13,10 @@ fn token_field_test_tester(
   w~ : signals::Signal[Double] = signals::signal(360.0),
   disabled~ : signals::Signal[Bool] = signals::signal(false),
   dir~ : TextDirection = TextDirection::Ltr,
+  max_height? : Double,
+  single_line~ : Bool = false,
+  max_token_width? : Double,
+  token_tone? : (String) -> desktop_tokens::Tone,
 ) -> ui::Tester {
   test_support_tester(preset, fn(p) {
     let p = if dir == TextDirection::Ltr { p } else { DirectionProvider(p, dir=fn() { dir }, children=fn(_) { () }) }
@@ -35,6 +39,10 @@ fn token_field_test_tester(
         placeholder=fn() { "Add people" },
         label=fn() { "To" },
         disabled=fn() { disabled.get() },
+        max_height?=max_height,
+        single_line~,
+        max_token_width?=max_token_width,
+        token_tone?=token_tone,
       )
       let _ = Label(col, text=fn() { "Under" })
     })
@@ -708,5 +716,288 @@ test "token_field: those after one on its way go to another line, or one let go 
       token_field_test_apart(t, label, does)
       t.dispose()
     }
+  }
+}
+
+test "token_field: single_line stays one line high without wrapping and scrolls to end on add and focus" {
+  let th = desktop_tokens::Theme::light()
+  let field = ui::Field::new()
+  let tokens = signals::signal(["Lin Park", "Ada Wong", "Sam Lee", "Kim Novak", "Ravi Shah"])
+  let t = token_field_test_tester(test_support_preset(), field, tokens, w=signals::signal(260.0), single_line=true)
+  desktop_audit::walk_on(t, 20)
+  let mut field_h = 0.0
+  for d in t.drawn() {
+    if d.ground == desktop_tokens::field_fill(th) && d.radius == desktop_tokens::token_field_step.metrics().r {
+      field_h = d.h
+    }
+  }
+  debug_assert(test_support_near(field_h, desktop_tokens::token_field_step.metrics().h, tol=0.5), "single_line keeps one-line height: \{field_h}")
+  let (gx, _, gw, vh) = t.all(view::Role::Group, label="To")[0].rect
+  debug_assert(test_support_near(vh, desktop_tokens::token_field_step.metrics().h, tol=0.5), "group stays single-line height: \{vh}")
+  let y0 = test_support_words(t, "Lin Park").y
+  let y1 = test_support_words(t, "Ravi Shah").y
+  debug_assert(test_support_near(y0, y1, tol=0.5), "single_line keeps tokens on one row: \{y0} vs \{y1}")
+  let lin_before = test_support_words(t, "Lin Park").x
+  let ravi_before = test_support_words(t, "Ravi Shah").x
+  debug_assert(ravi_before > gx + gw, "initial row overflows viewport: \{ravi_before} vs \{gx + gw}")
+  // Focusing scrolls horizontally to the end so the last token / input enters sight
+  field.focus()
+  desktop_audit::walk_on(t, 20)
+  let lin_after_focus = test_support_words(t, "Lin Park").x
+  let (fx, _, fw, _) = t.all(view::Role::TextField)[0].rect
+  debug_assert(lin_after_focus < lin_before - 20.0, "focus scrolled horizontally: \{lin_before} → \{lin_after_focus}")
+  debug_assert(lin_after_focus < gx, "first token scrolled past left edge: \{lin_after_focus} vs \{gx}")
+  debug_assert(fx + fw <= gx + gw + 2.0, "input scrolled into viewport on focus: \{fx + fw} vs \{gx + gw}")
+  // Adding a token scrolls further to keep the new token and input visible
+  tokens.set(token_field_test_plus(tokens.get(), ["Jo Bell"]))
+  desktop_audit::walk_on(t, 20)
+  let y2 = test_support_words(t, "Jo Bell").y
+  debug_assert(test_support_near(y0, y2, tol=0.5), "added token stays on same row: \{y0} vs \{y2}")
+  let lin_after_add = test_support_words(t, "Lin Park").x
+  let (fx2, _, fw2, _) = t.all(view::Role::TextField)[0].rect
+  debug_assert(lin_after_add < lin_after_focus - 10.0, "add scrolled further left: \{lin_after_focus} → \{lin_after_add}")
+  debug_assert(fx2 + fw2 <= gx + gw + 2.0, "input stays inside viewport after add: \{fx2 + fw2} vs \{gx + gw}")
+  t.dispose()
+}
+
+test "token_field: single_line takes precedence when max_height is also provided" {
+  let th = desktop_tokens::Theme::light()
+  let field = ui::Field::new()
+  let tokens = signals::signal(["Lin Park", "Ada Wong", "Sam Lee", "Kim Novak", "Ravi Shah"])
+  let t = token_field_test_tester(test_support_preset(), field, tokens, w=signals::signal(240.0), max_height=88.0, single_line=true)
+  desktop_audit::walk_on(t, 20)
+  let mut field_h = 0.0
+  for d in t.drawn() {
+    if d.ground == desktop_tokens::field_fill(th) && d.radius == desktop_tokens::token_field_step.metrics().r {
+      field_h = d.h
+    }
+  }
+  debug_assert(test_support_near(field_h, desktop_tokens::token_field_step.metrics().h, tol=0.5), "single_line ignores max_height: \{field_h}")
+  let y0 = test_support_words(t, "Lin Park").y
+  let y1 = test_support_words(t, "Ravi Shah").y
+  debug_assert(test_support_near(y0, y1, tol=0.5), "single_line keeps tokens on one row even with max_height: \{y0} vs \{y1}")
+  let (gx, _, gw, _) = t.all(view::Role::Group, label="To")[0].rect
+  field.focus()
+  desktop_audit::walk_on(t, 20)
+  debug_assert(test_support_words(t, "Lin Park").x < gx, "horizontal scroll works when both set")
+  let (fx, _, fw, _) = t.all(view::Role::TextField)[0].rect
+  debug_assert(fx + fw <= gx + gw + 2.0, "input visible in single_line + max_height combo")
+  t.dispose()
+}
+
+test "token_field: max_height caps wrapping field height, allows vertical scroll, and keeps input visible on add" {
+  let th = desktop_tokens::Theme::light()
+  let field = ui::Field::new()
+  let tokens = signals::signal(["Lin Park", "Ada Wong", "Sam Lee", "Kim Novak", "Ravi Shah", "Jo Bell", "Mara Novak", "Grace Hopper"])
+  let t = token_field_test_tester(test_support_preset(), field, tokens, w=signals::signal(240.0), max_height=68.0)
+  desktop_audit::walk_on(t, 20)
+  let mut field_h = 0.0
+  for d in t.drawn() {
+    if d.ground == desktop_tokens::field_fill(th) && d.radius == desktop_tokens::token_field_step.metrics().r {
+      field_h = d.h
+    }
+  }
+  debug_assert(field_h <= 68.5, "max_height caps field height: \{field_h}")
+  let (gx, gy, gw, gh) = t.all(view::Role::Group, label="To")[0].rect
+  debug_assert(gh <= 68.5, "group height capped: \{gh}")
+  let before_y = test_support_words(t, "Lin Park").y
+  t.wheel(gx + gw / 2.0, gy + gh / 2.0, 120.0)
+  desktop_audit::walk_on(t, 20)
+  let after_y = test_support_words(t, "Lin Park").y
+  debug_assert(after_y < before_y - 1.0, "vertical wheel scrolls tokens inside max_height: \{before_y} → \{after_y}")
+  // Scroll back to top, then add a token — must auto-scroll bottom so input stays visible
+  t.wheel(gx + gw / 2.0, gy + gh / 2.0, -240.0)
+  desktop_audit::walk_on(t, 20)
+  tokens.set(token_field_test_plus(tokens.get(), ["Zoe Bell"]))
+  desktop_audit::walk_on(t, 20)
+  let (_, fy, _, fh) = t.all(view::Role::TextField)[0].rect
+  debug_assert(fy >= gy - 1.0 && fy + fh <= gy + gh + 1.0, "input stays inside max_height viewport after add: [\{fy}, \{fy + fh}] vs [\{gy}, \{gy + gh}]")
+  t.dispose()
+}
+
+test "token_field: arrow keys scroll off-screen marked token into sight in single_line and max_height modes" {
+  // Horizontal single_line mode
+  let field = ui::Field::new()
+  let tokens = signals::signal(["Lin Park", "Ada Wong", "Sam Lee", "Kim Novak", "Ravi Shah", "Jo Bell"])
+  let t = token_field_test_tester(test_support_preset(), field, tokens, w=signals::signal(240.0), single_line=true)
+  desktop_audit::walk_on(t, 20)
+  let (gx, _, gw, _) = t.all(view::Role::Group, label="To")[0].rect
+  field.focus()
+  desktop_audit::walk_on(t, 20)
+  debug_assert(test_support_words(t, "Lin Park").x < gx, "first token starts scrolled off-screen left")
+  // Backspace marks last token, then ArrowLeft walks all the way to the first token
+  t.backspace()
+  for _ in 0..<5 {
+    t.press("Left")
+    desktop_audit::walk_on(t, 12)
+  }
+  let lin_x = test_support_words(t, "Lin Park").x
+  debug_assert(lin_x >= gx - 1.0 && lin_x < gx + gw, "ArrowLeft scrolled Lin Park back into sight: \{lin_x} vs [\{gx}, \{gx + gw}]")
+  t.backspace()
+  desktop_audit::walk_on(t, 40)
+  assert_eq(tokens.get()[0], "Ada Wong")
+  t.dispose()
+
+  // Vertical max_height mode
+  let field2 = ui::Field::new()
+  let tokens2 = signals::signal(["Lin Park", "Ada Wong", "Sam Lee", "Kim Novak", "Ravi Shah", "Jo Bell", "Mara Novak", "Grace Hopper"])
+  let t2 = token_field_test_tester(test_support_preset(), field2, tokens2, w=signals::signal(240.0), max_height=68.0)
+  desktop_audit::walk_on(t2, 20)
+  let (_, gy2, _, gh2) = t2.all(view::Role::Group, label="To")[0].rect
+  field2.focus()
+  desktop_audit::walk_on(t2, 20)
+  debug_assert(test_support_words(t2, "Lin Park").y < gy2, "top token starts scrolled off-screen above")
+  t2.backspace()
+  for _ in 0..<7 {
+    t2.press("Left")
+    desktop_audit::walk_on(t2, 12)
+  }
+  let lin_y2 = test_support_words(t2, "Lin Park").y
+  debug_assert(lin_y2 >= gy2 - 1.0 && lin_y2 < gy2 + gh2, "ArrowLeft scrolled Lin Park back into vertical sight: \{lin_y2} vs [\{gy2}, \{gy2 + gh2}]")
+  t2.backspace()
+  desktop_audit::walk_on(t2, 40)
+  assert_eq(tokens2.get()[0], "Ada Wong")
+  t2.dispose()
+}
+
+test "token_field: single_line RTL keeps marked token inside sight across arrow navigation" {
+  let field = ui::Field::new()
+  let tokens = signals::signal(["Lin Park", "Ada Wong", "Sam Lee", "Kim Novak", "Ravi Shah", "Jo Bell"])
+  let t = token_field_test_tester(test_support_preset(), field, tokens, w=signals::signal(240.0), dir=TextDirection::Rtl, single_line=true)
+  desktop_audit::walk_on(t, 20)
+  let (gx, _, gw, _) = t.all(view::Role::Group, label="To")[0].rect
+  field.focus()
+  desktop_audit::walk_on(t, 20)
+  // In RTL, focusing scrolls toward the reading end (left), pushing the first token past the right edge
+  let lin_before = test_support_words(t, "Lin Park").x
+  debug_assert(lin_before > gx + gw - 1.0, "RTL first token starts off-screen right: \{lin_before} vs \{gx + gw}")
+  // Backspace marks the last token ("Jo Bell"); in RTL it must stay visible inside [gx, gx + gw]
+  t.backspace()
+  desktop_audit::walk_on(t, 12)
+  let jo_x = test_support_words(t, "Jo Bell").x
+  debug_assert(jo_x >= gx - 1.0 && jo_x < gx + gw, "RTL marked last token stays in sight: \{jo_x} vs [\{gx}, \{gx + gw}]")
+  // In RTL, Right moves toward the earlier tokens (toward "Lin Park")
+  for _ in 0..<5 {
+    t.press("Right")
+    desktop_audit::walk_on(t, 12)
+  }
+  let lin_x = test_support_words(t, "Lin Park").x
+  let lin_w = test_support_words(t, "Lin Park").w
+  debug_assert(lin_x >= gx - 1.0 && lin_x + lin_w <= gx + gw + 1.0, "RTL Right arrow scrolled Lin Park into sight: [\{lin_x}, \{lin_x + lin_w}] vs [\{gx}, \{gx + gw}]")
+  // Escape releases marked back to None, scrolling the input back into sight
+  t.press("Escape")
+  desktop_audit::walk_on(t, 20)
+  let (fx, _, fw, _) = t.all(view::Role::TextField)[0].rect
+  debug_assert(fx >= gx - 2.0 && fx + fw <= gx + gw + 2.0, "RTL Escape scrolled input back into sight: [\{fx}, \{fx + fw}] vs [\{gx}, \{gx + gw}]")
+  t.dispose()
+}
+
+test "token_field: releasing marked scrolls input back into sight in single_line and max_height modes" {
+  // single_line mode: walk mark to first token, then type to release mark
+  let field = ui::Field::new()
+  let tokens = signals::signal(["Lin Park", "Ada Wong", "Sam Lee", "Kim Novak", "Ravi Shah", "Jo Bell"])
+  let t = token_field_test_tester(test_support_preset(), field, tokens, w=signals::signal(240.0), single_line=true)
+  desktop_audit::walk_on(t, 20)
+  let (gx, _, gw, _) = t.all(view::Role::Group, label="To")[0].rect
+  field.focus()
+  desktop_audit::walk_on(t, 20)
+  t.backspace()
+  for _ in 0..<5 {
+    t.press("Left")
+    desktop_audit::walk_on(t, 12)
+  }
+  debug_assert(test_support_words(t, "Lin Park").x >= gx - 1.0, "scrolled to start on marked first token")
+  t.type_text("z")
+  desktop_audit::walk_on(t, 20)
+  let (fx, _, fw, _) = t.all(view::Role::TextField)[0].rect
+  debug_assert(fx >= gx - 2.0 && fx + fw <= gx + gw + 2.0, "typing released mark and scrolled input back into sight: [\{fx}, \{fx + fw}] vs [\{gx}, \{gx + gw}]")
+  t.dispose()
+
+  // max_height mode: walk mark to first token, then Escape to release mark
+  let field2 = ui::Field::new()
+  let tokens2 = signals::signal(["Lin Park", "Ada Wong", "Sam Lee", "Kim Novak", "Ravi Shah", "Jo Bell", "Mara Novak", "Grace Hopper"])
+  let t2 = token_field_test_tester(test_support_preset(), field2, tokens2, w=signals::signal(240.0), max_height=68.0)
+  desktop_audit::walk_on(t2, 20)
+  let (_, gy2, _, gh2) = t2.all(view::Role::Group, label="To")[0].rect
+  field2.focus()
+  desktop_audit::walk_on(t2, 20)
+  t2.backspace()
+  for _ in 0..<7 {
+    t2.press("Left")
+    desktop_audit::walk_on(t2, 12)
+  }
+  debug_assert(test_support_words(t2, "Lin Park").y >= gy2 - 1.0, "scrolled to top on marked first token")
+  t2.press("Escape")
+  desktop_audit::walk_on(t2, 20)
+  let (_, fy2, _, fh2) = t2.all(view::Role::TextField)[0].rect
+  debug_assert(fy2 >= gy2 - 2.0 && fy2 + fh2 <= gy2 + gh2 + 2.0, "Escape released mark and scrolled input back into vertical sight: [\{fy2}, \{fy2 + fh2}] vs [\{gy2}, \{gy2 + gh2}]")
+  t2.dispose()
+}
+
+test "token_field: max_token_width caps capsule width while keeping × visible and clickable" {
+  let th = desktop_tokens::Theme::light()
+  let long_name = "Alexandra Quist-Lindholm-Montgomery@example.com"
+  let tokens = signals::signal([long_name, "Ada"])
+  let t = token_field_test_tester(test_support_preset(), ui::Field::new(), tokens, w=signals::signal(360.0), max_token_width=140.0)
+  desktop_audit::walk_on(t, 20)
+  let caps = token_field_test_caps(t, th)
+  debug_assert(caps.length() == 2, "two capsules drawn: \{caps.length()}")
+  debug_assert(caps[0].w <= 140.5, "long token capped by max_token_width: \{caps[0].w}")
+  let x = t.all(view::Role::Button, label="Remove \{long_name}")
+  debug_assert(x.length() == 1, "× button present")
+  let (xx, xy, xw, xh) = x[0].rect
+  debug_assert(xw >= 24.0 && xh >= 24.0, "× remains full pointer target: \{xw}×\{xh}")
+  debug_assert(xx + xw <= caps[0].x + caps[0].w + 6.0, "× not pushed past capped capsule: \{xx + xw} vs \{caps[0].x + caps[0].w}")
+  t.click(view::Role::Button, label="Remove \{long_name}")
+  desktop_audit::walk_on(t, 40)
+  assert_eq(tokens.get(), ["Ada"])
+  t.dispose()
+}
+
+test "token_field: token_tone mixes neutral and semantic tones in light and dark with distinct marked state and contrast" {
+  for dark in [false, true] {
+    let th = desktop_tokens::Theme::of(dark)
+    let field = ui::Field::new()
+    let tokens = signals::signal(["Lin Park", "Blocked", "Focus", "Ready", "Hold", "Brand"])
+    let tone_of = fn(s : String) -> desktop_tokens::Tone {
+      match s {
+        "Blocked" => desktop_tokens::Tone::Danger
+        "Focus" => desktop_tokens::Tone::Accent
+        "Ready" => desktop_tokens::Tone::Positive
+        "Hold" => desktop_tokens::Tone::Warning
+        "Brand" => desktop_tokens::Tone::Ink
+        _ => desktop_tokens::Tone::Neutral
+      }
+    }
+    let t = token_field_test_tester(test_support_preset(dark~), field, tokens, w=signals::signal(420.0), token_tone=tone_of)
+    desktop_audit::walk_on(t, 20)
+    let under = desktop_tokens::field_fill(th)
+    let danger_rest = desktop_tokens::control_paint(th, desktop_tokens::ButtonStyle::new(desktop_tokens::Tone::Danger, desktop_tokens::Emphasis::Tinted), under)
+    let danger_solid = desktop_tokens::control_paint(th, desktop_tokens::ButtonStyle::new(desktop_tokens::Tone::Danger, desktop_tokens::Emphasis::Solid), under)
+    let neutral_found = test_support_count(t, fn(d) { d.ground == th.pill && test_support_near(d.h, desktop_tokens::token_field_step.metrics().inner()) })
+    debug_assert(neutral_found == 1, "neutral token keeps pill fill: \{neutral_found}")
+    let danger_found = test_support_count(t, fn(d) { d.ground == danger_rest.ground && test_support_near(d.h, desktop_tokens::token_field_step.metrics().inner()) })
+    debug_assert(danger_found == 1, "danger token draws tinted fill in dark=\{dark}")
+    let blocked_words = test_support_words(t, "Blocked")
+    debug_assert(blocked_words.ink == danger_rest.ink, "danger token text matches tinted ink in dark=\{dark}")
+    debug_assert(desktop_tokens::apca_min(blocked_words.ink, danger_rest.ground) >= desktop_tokens::control_words_least, "danger token contrast")
+    // (Backspace marks the last token; remove down to Blocked and mark it solid danger)
+    tokens.set(["Lin Park", "Blocked"])
+    desktop_audit::walk_on(t, 40)
+    field.focus()
+    let _ = t.frames(4, ms=16.0)
+    t.backspace()
+    desktop_audit::walk_on(t, 40)
+    let solid_found = test_support_count(t, fn(d) { d.ground == danger_solid.ground && test_support_near(d.h, desktop_tokens::token_field_step.metrics().inner()) })
+    debug_assert(solid_found == 1, "marked danger token transitions to solid fill in dark=\{dark}")
+    debug_assert(test_support_words(t, "Blocked").ink == danger_solid.ink, "marked danger text uses contrasting ink")
+    debug_assert(danger_solid.ground != danger_rest.ground && danger_solid.ground != th.chosen, "marked danger distinct from rest and neutral chosen")
+    t.backspace()
+    desktop_audit::walk_on(t, 60)
+    assert_eq(tokens.get(), ["Lin Park"])
+    field.let_go()
+    desktop_audit::walk_on(t, 20)
+    assert_eq(test_support_idle(t), 0)
+    t.dispose()
   }
 }

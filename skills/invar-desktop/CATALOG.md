@@ -84,7 +84,7 @@ Sections: [Buttons and toggles](#buttons-and-toggles) · [Selection and sliders]
 | **`ScopeBar`**<br>`scope_bar.pion` | `scopes`, `selected`, `on_select`, `shown` | `label`, `disabled` | The scopes of a search, shown while it is active; in less room than they take the row scrolls, the chosen one in sight. | Top-level navigation. |
 | **`FilterBar`**<br>`filter_bar.pion` | `items`, `active`, `on_toggle`, `on_clear_all` | `label`, `clear_label`, `disabled` | The active filters as pills with one Clear. | Choosing the filters (`FilterMenu`). |
 | **`ChoiceChips`**<br>`chips.pion` | `labels`, `selected`, `on_select`, `label` | `disabled`, `look`, `size`, `value_by` | `ChoiceChips`: one of a few short choices in a wrapping row; `Chip`/`ChipRow` for removable or custom chips. | More than ~8 choices (`Select`, `Combobox`). |
-| **`TokenField`**<br>`token_field.pion` | `tokens`, `on_add`, `on_remove`, `field`, `placeholder`, `label` | `remove_label`, `disabled` | Typed entries that turn into removable chips (recipients, tags). | Choosing from a fixed list (`Combobox(multiple=true)`). |
+| **`TokenField`**<br>`token_field.pion` | `tokens`, `on_add`, `on_remove`, `field`, `placeholder`, `label` | `remove_label`, `disabled`, `max_height`, `single_line`, `max_token_width`, `token_tone` | Typed entries that turn into removable chips (recipients, tags). | Choosing from a fixed list (`Combobox(multiple=true)`). |
 | **`FilterMenu`**<br>`filter_menu.pion` | `groups`, `chosen`, `on_toggle`, `on_clear_all` | `open`, `on_close`, `title`, `clear_label`, `empty_label`, `navigate_label`, `select_label` | A grouped filter panel with check boxes, folding groups and keys. | Two or three filters (`ChoiceChips`, `Select`). |
 
 ## Pickers and dates

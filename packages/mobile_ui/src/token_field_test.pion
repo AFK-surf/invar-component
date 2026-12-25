@@ -30,6 +30,9 @@ fn token_field_test_tree(
   android~ : Bool = false,
   off~ : () -> Bool = fn() { false },
   name~ : String = "To",
+  single_line~ : Bool = false,
+  max_token_width? : Double,
+  token_tone? : (String) -> mobile_tokens::Tone,
 ) -> ui::Tester {
   ui::Tester::tree(token_field_test_screen(dark, android, fn(p) {
     let _ = TokenField(
@@ -53,6 +56,9 @@ fn token_field_test_tree(
       placeholder=fn() { "Add people" },
       label=fn() { name },
       disabled=off,
+      single_line~,
+      max_token_width?=max_token_width,
+      token_tone?=token_tone,
     )
     let _ = Footnote(p, text=fn() { "Under the field" })
   }), w=w, h=852.0, platform=if android { 2 } else { 1 }, dark=dark)
@@ -524,5 +530,260 @@ test "token_field: a token taken away goes out under the one coming to its place
     }
   }
   debug_assert(met > 2, "they met: \{met}")
+  t.dispose()
+}
+
+///|
+test "token_field: single_line keeps one row height without wrapping and scrolls to end on add and focus" {
+  let tokens = signals::signal(["Lin Park", "Ada Wong", "Grace Hopper", "Kai"])
+  let field = ui::Field::new()
+  let t = token_field_test_tree(tokens, field, w=320.0, single_line=true)
+  t.frame()
+  let th = mobile_tokens::Theme::light()
+  let well = token_field_test_well(t, th)
+  debug_assert(token_field_test_near(well.h, mobile_tokens::field_h, tol=0.5), "single_line keeps 44pt height: \{well.h}")
+  let lin_before = match token_field_test_words(t, "Lin Park") {
+    Some(a) => a
+    None => abort("missing Lin Park")
+  }
+  let kai_before = match token_field_test_words(t, "Kai") {
+    Some(b) => b
+    None => abort("missing Kai")
+  }
+  debug_assert(token_field_test_near(lin_before.y, kai_before.y, tol=0.5), "tokens share one line: \{lin_before.y} vs \{kai_before.y}")
+  debug_assert(kai_before.x > well.x + well.w, "initial row overflows viewport: \{kai_before.x} vs \{well.x + well.w}")
+  field.focus()
+  mobile_audit::walk_on(t, 20)
+  let lin_after_focus = match token_field_test_words(t, "Lin Park") {
+    Some(a) => a.x
+    None => abort("missing Lin Park after focus")
+  }
+  debug_assert(lin_after_focus < lin_before.x - 20.0, "focus scrolled horizontally: \{lin_before.x} → \{lin_after_focus}")
+  debug_assert(lin_after_focus < well.x, "first token scrolled past well left edge: \{lin_after_focus} vs \{well.x}")
+  let a = tokens.get().copy()
+  a.push("Zoe Bell")
+  tokens.set(a)
+  mobile_audit::walk_on(t, 20)
+  let well2 = token_field_test_well(t, th)
+  debug_assert(token_field_test_near(well2.h, mobile_tokens::field_h, tol=0.5), "single_line height stays 44pt after add: \{well2.h}")
+  let lin_after_add = match token_field_test_words(t, "Lin Park") {
+    Some(d) => d.x
+    None => abort("missing Lin Park after add")
+  }
+  debug_assert(lin_after_add < lin_after_focus - 10.0, "add scrolled further left: \{lin_after_focus} → \{lin_after_add}")
+  match token_field_test_words(t, "Zoe Bell") {
+    Some(z) => debug_assert(z.x + z.w <= well2.x + well2.w + 2.0, "added token scrolled into viewport: \{z.x + z.w} vs \{well2.x + well2.w}")
+    None => abort("missing Zoe Bell")
+  }
+  field.let_go()
+  t.frames(5)
+  mobile_audit::assert_idle_quiet(t, label="single_line")
+  t.dispose()
+}
+
+///|
+test "token_field: single_line exiting ghost stays aligned with deleted token after horizontal scroll" {
+  let tokens = signals::signal(["Lin Park", "Ada Wong", "Grace Hopper", "Kai", "Zoe Bell"])
+  let field = ui::Field::new()
+  let t = token_field_test_tree(tokens, field, w=320.0, single_line=true)
+  t.frame()
+  field.focus()
+  mobile_audit::walk_on(t, 20)
+  let th = mobile_tokens::Theme::light()
+  let well = token_field_test_well(t, th)
+  let lin_x_before = match token_field_test_words(t, "Lin Park") {
+    Some(d) => d.x
+    None => abort("no Lin Park")
+  }
+  debug_assert(lin_x_before < well.x - 20.0, "horizontally scrolled before delete: \{lin_x_before} vs \{well.x}")
+  let zoe_x_before = match token_field_test_words(t, "Zoe Bell") {
+    Some(d) => d.x
+    None => abort("no Zoe Bell before delete")
+  }
+  t.backspace()
+  mobile_audit::walk_on(t, 30)
+  t.backspace()
+  t.frame(ms=8.0)
+  let lin_x_after = match token_field_test_words(t, "Lin Park") {
+    Some(d) => d.x
+    None => abort("no Lin Park after delete")
+  }
+  match token_field_test_words(t, "Zoe Bell") {
+    Some(g) => {
+      // Compare in `wrap`-local coordinates (accounting for any scroll clamp when the row shrinks)
+      let before_in_wrap = zoe_x_before - lin_x_before
+      let ghost_in_wrap = g.x - lin_x_after
+      debug_assert((ghost_in_wrap - before_in_wrap).abs() <= 2.0, "ghost x matches deleted token in wrap coordinates after scroll: \{ghost_in_wrap} vs \{before_in_wrap}")
+    }
+    None => abort("missing exiting ghost for Zoe Bell")
+  }
+  mobile_audit::walk_on(t, 60)
+  debug_assert(tokens.get().length() == 4, "Zoe Bell removed")
+  field.let_go()
+  t.frames(5)
+  mobile_audit::assert_idle_quiet(t, label="single_line ghost align")
+  t.dispose()
+}
+
+///|
+test "token_field: dynamic signal-driven token_tone updates exiting ghost color without untracked read warning" {
+  let th = mobile_tokens::Theme::light()
+  let is_danger = signals::signal(false)
+  let tokens = signals::signal(["Lin Park", "Ada Wong"])
+  let field = ui::Field::new()
+  let tone_of = fn(s : String) -> mobile_tokens::Tone {
+    if s == "Ada Wong" && is_danger.get() { mobile_tokens::Tone::Danger } else { mobile_tokens::Tone::Neutral }
+  }
+  let t = token_field_test_tree(tokens, field, token_tone=tone_of)
+  t.frame()
+  let well = token_field_test_well(t, th)
+  let danger_solid = mobile_tokens::control_paint(th, mobile_tokens::ButtonStyle::new(mobile_tokens::Tone::Danger, mobile_tokens::Emphasis::Solid), well.ground)
+  let danger_rest = mobile_tokens::control_paint(th, mobile_tokens::ButtonStyle::new(mobile_tokens::Tone::Danger, mobile_tokens::Emphasis::Tinted), well.ground)
+  // Flip tone dynamically from Neutral to Danger after initial mount
+  is_danger.set(true)
+  t.frame()
+  let rb = t.all(view::Role::Button, label="Remove Ada Wong")[0].rect
+  t.touch(0, rb.0 + rb.2 / 2.0, rb.1 + rb.3 / 2.0)
+  t.touch(2, rb.0 + rb.2 / 2.0, rb.1 + rb.3 / 2.0)
+  t.frame(ms=8.0)
+  let mut ghost_words_ok = false
+  let mut neutral_caps = 0
+  for d in t.drawn() {
+    if d.words == "Ada Wong" {
+      debug_assert(d.ink == danger_rest.ink || d.ink == danger_solid.ink, "ghost uses new danger ink after tone flip: \{d.ink}")
+      ghost_words_ok = true
+    }
+    if token_field_test_near(d.h, mobile_tokens::token_h, tol=6.0) && d.ground == th.pill_on_well {
+      neutral_caps = neutral_caps + 1
+    }
+  }
+  debug_assert(ghost_words_ok, "exiting ghost rendered for Ada Wong")
+  debug_assert(neutral_caps == 1, "only Lin Park remains neutral during ghost exit: \{neutral_caps}")
+  mobile_audit::walk_on(t, 60)
+  debug_assert(tokens.get() == ["Lin Park"], "Ada Wong removed")
+  mobile_audit::assert_idle_quiet(t, label="dynamic token_tone")
+  t.dispose()
+}
+
+///|
+test "token_field: max_token_width caps capsule width while keeping × clickable and ghost capped" {
+  let long_name = "Katherine Johnson Flight Research Division"
+  let tokens = signals::signal([long_name, "Ada"])
+  let t = token_field_test_tree(tokens, ui::Field::new(), w=390.0, max_token_width=160.0)
+  t.frame()
+  let caps = token_field_test_caps(t)
+  debug_assert(caps.length() == 2, "two capsules: \{caps.length()}")
+  debug_assert(caps[0].w <= 160.5, "long token capped: \{caps[0].w}")
+  let x = t.all(view::Role::Button, label="Remove \{long_name}")
+  debug_assert(x.length() == 1, "× present")
+  let r = x[0].rect
+  debug_assert(r.2 >= 44.0 - 0.01 && r.3 >= 44.0 - 0.01, "finger reach ×: \{r.2}×\{r.3}")
+  t.touch(0, r.0 + r.2 / 2.0, r.1 + r.3 / 2.0)
+  t.touch(2, r.0 + r.2 / 2.0, r.1 + r.3 / 2.0)
+  t.frame(ms=16.0)
+  for d in t.drawn() {
+    if token_field_test_near(d.h, mobile_tokens::token_h, tol=4.0) && d.ground == mobile_tokens::Theme::light().pill_on_well {
+      debug_assert(d.w <= 160.5, "ghost width capped: \{d.w}")
+    }
+  }
+  mobile_audit::walk_on(t, 40)
+  debug_assert(tokens.get() == ["Ada"], "long token removed")
+  mobile_audit::assert_idle_quiet(t, label="max_token_width")
+  t.dispose()
+}
+
+///|
+test "token_field: token_tone mixes neutral and semantic tones, marks danger solid, preserves ghost tone, and rests quietly" {
+  for dark in [false, true] {
+    let th = mobile_tokens::Theme::of(dark)
+    let field = ui::Field::new()
+    let tokens = signals::signal(["Lin Park", "Excluded"])
+    let tone_of = fn(s : String) -> mobile_tokens::Tone {
+      if s == "Excluded" { mobile_tokens::Tone::Danger } else { mobile_tokens::Tone::Neutral }
+    }
+    let t = token_field_test_tree(tokens, field, dark~, token_tone=tone_of)
+    t.frame()
+    let well = token_field_test_well(t, th)
+    let rest_p = mobile_tokens::control_paint(th, mobile_tokens::ButtonStyle::new(mobile_tokens::Tone::Danger, mobile_tokens::Emphasis::Tinted), well.ground)
+    let solid_p = mobile_tokens::control_paint(th, mobile_tokens::ButtonStyle::new(mobile_tokens::Tone::Danger, mobile_tokens::Emphasis::Solid), well.ground)
+    let mut neutral_n = 0
+    let mut danger_n = 0
+    for d in t.drawn() {
+      if token_field_test_near(d.h, mobile_tokens::token_h) {
+        if d.ground == th.pill_on_well { neutral_n = neutral_n + 1 }
+        if d.ground == rest_p.ground { danger_n = danger_n + 1 }
+      }
+    }
+    debug_assert(neutral_n == 1 && danger_n == 1, "neutral & danger tinted drawn: \{neutral_n}, \{danger_n}")
+    match token_field_test_words(t, "Excluded") {
+      Some(w) => {
+        debug_assert(w.ink == rest_p.ink, "danger tinted ink in dark=\{dark}")
+        debug_assert(mobile_tokens::apca_min(w.ink, rest_p.ground) >= mobile_tokens::accent_least, "danger token contrast")
+      }
+      None => abort("no Excluded words")
+    }
+    field.focus()
+    t.frame()
+    t.backspace()
+    mobile_audit::walk_on(t, 40)
+    let mut solid_n = 0
+    for d in t.drawn() {
+      if token_field_test_near(d.h, mobile_tokens::token_h) && d.ground == solid_p.ground {
+        solid_n = solid_n + 1
+      }
+    }
+    debug_assert(solid_n == 1, "marked danger turns solid in dark=\{dark}")
+    debug_assert(solid_p.ground != rest_p.ground && solid_p.ground != th.chosen, "marked danger distinct from rest and chosen")
+    // (remove and verify exiting ghost retains solid danger tone, never flashes back to pill_on_well)
+    t.backspace()
+    t.frames(2, ms=8.0)
+    let mut ghost_neutral = 0
+    for d in t.drawn() {
+      if d.words == "Excluded" {
+        debug_assert(d.ink != th.ink, "ghost retains danger ink")
+      }
+      if token_field_test_near(d.h, mobile_tokens::token_h, tol=6.0) && d.ground == th.pill_on_well {
+        ghost_neutral = ghost_neutral + 1
+      }
+    }
+    debug_assert(ghost_neutral == 1, "only Lin Park is neutral during ghost exit: \{ghost_neutral}")
+    mobile_audit::walk_on(t, 60)
+    debug_assert(tokens.get() == ["Lin Park"], "Excluded removed")
+    field.let_go()
+    t.frames(5)
+    mobile_audit::assert_idle_quiet(t, label="token_tone dark=\{dark}")
+    t.dispose()
+  }
+}
+
+///|
+test "token_field: single_line backspace mark scrolls last token back into sight after horizontal drag" {
+  let tokens = signals::signal(["Lin Park", "Ada Wong", "Grace Hopper", "Kai", "Zoe Bell"])
+  let field = ui::Field::new()
+  let t = token_field_test_tree(tokens, field, w=320.0, single_line=true)
+  t.frame()
+  let th = mobile_tokens::Theme::light()
+  let well = token_field_test_well(t, th)
+  field.focus()
+  mobile_audit::walk_on(t, 20)
+  // Scroll content back toward the start while keeping focus so "Zoe Bell" moves off-screen right
+  t.wheel_with(well.x + well.w / 2.0, well.y + well.h / 2.0, -400.0, 0.0, 0)
+  mobile_audit::walk_on(t, 40)
+  let zoe_before = match token_field_test_words(t, "Zoe Bell") {
+    Some(d) => d.x
+    None => abort("no Zoe Bell")
+  }
+  debug_assert(zoe_before > well.x + well.w - 10.0, "Zoe Bell scrolled off-screen before backspace: \{zoe_before} vs \{well.x + well.w}")
+  debug_assert(field.focused(), "field remains focused after drag")
+  t.backspace()
+  mobile_audit::walk_on(t, 80)
+  let zoe_after = match token_field_test_words(t, "Zoe Bell") {
+    Some(d) => d
+    None => abort("no Zoe Bell after backspace")
+  }
+  debug_assert(zoe_after.x + zoe_after.w <= well.x + well.w + 2.0, "backspace scrolled marked Zoe Bell back into sight: \{zoe_after.x + zoe_after.w} vs \{well.x + well.w}")
+  field.let_go()
+  mobile_audit::walk_on(t, 40)
+  mobile_audit::assert_idle_quiet(t, label="single_line backspace mark")
   t.dispose()
 }
