@@ -648,6 +648,8 @@ let _ = desktop_ui::Button(p, label=fn() { "a, b" }, on_press=fn() { go(x=1) }, 
         (good + "| Before | After |\n|---|---|\n| `old_word`, `Kind::Gone`, `gone.pion` | `their_word` |\n", None),
         (good + "| Before | After |\n|---|---|\n| `their_word` | `old_word` |\n", "DOC_WORD"),
         (good + "| Before | After |\n|---|---|\n| `old_word` | none |\n\n`old_word`\n", "DOC_WORD"),
+        # (a bar a cell says, `\|`, ends no cell: the rows after such a one are read as those before it)
+        (good + "| Before | After |\n|---|---|\n| `a \\| b` | none |\n| `gone` | `old_word` |\n", "DOC_WORD"),
         (good + "`gone.pion`\n", "DOC_FILE"),
         (good.replace("Button", "Knob"), "DOC_NAME"),
         ("nothing named\n", "DOC_MISSING"),
