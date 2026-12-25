@@ -98,7 +98,8 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
   not fit a phone 320 wide wraps (`View::wraps`), or goes past its screen.
 - Text: HIG text styles only, weights 400 / 500 / 600 / 700 (a `DisplayWeight::Black` look's display figure and two
   largest titles `900`), nothing under 12pt. The host grows words itself (Dynamic Type), so a node of words is told its
-  line through `type_told` (a field through `field_type.pion`), never what is drawn, which would grow twice.
+  size and line by `words_told` (a field too), never what is drawn, which would grow twice; what is laid out round words
+  asks `style_size_of` / `style_line_of`, never a style's measure times `type_scale()` (`TYPE_BY_HAND`).
 - Corners are concentric: inner radius = outer radius - inset.
 - Corners are drawn in the look (`scripts/check_arch.py`: `RADIUS_STATIC`, `RADIUS_CAPSULE_AS_R`): a role corner
   (`r_xs` … `r_l`, or a token said as one) is set through a `SurfaceRadius` or `surface_corner_by` (`Theme::corner`,

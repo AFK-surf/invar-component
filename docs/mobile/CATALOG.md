@@ -24,9 +24,10 @@ stay on one line.
 A subtree sets its words smaller or larger than the ladder, on top of Dynamic Type, by `provide_type_scale(v, scale)`
 (`type_scale_ctx`, `1` unless said, followed; not `ui::font_scale`, so siblings are untouched): `Label` (every text form),
 `Row`'s line heights and two-line centring, `NavBar`'s large-title fold and `Badge`'s capsule follow it; at `0.88` Body
-`14.96`, Title1 `21.12`, Footnote and Caption1 held at `12` (`scaled_font_size`: never under `t_min`; `scaled_line_height`
-grows the line box as the size). `type_scale_of(v)`, `style_size_of(v, style)`, `style_line_of(v, style)` read it with
-Dynamic Type (a scaled line as the host draws it, `scaled_line_drawn`); at `1` each is exactly the ladder's value.
+`14.96`, Title1 `21.12`, Footnote and Caption1 drawn at `12` (`scaled_font_size`: never drawn under `t_min`, a person's own smaller
+size of words with it), the line box as the size. `type_scale_of(v)`, `style_size_of(v, style)`, `style_line_of(v, style)` read it with
+Dynamic Type, as drawn: the system's curve grows large words less, and a line goes with its words, so lines stand as close
+at twice the size as at the usual one; at `1` each is exactly the ladder's value.
 
 **Colors** (`Theme`, light / dark; every one off the OKLCH palette, `palette.pion`, or a `grey`): canvas `#FFFFFF / #0F0F0F`, floating `#FFFFFF / #212121`, menu `#F9F9F9 / #262626`,
 sheet `#FFFFFF / #1A1A1A`, well `#F2F2F2 / #2C2C2E`, pill `#F2F2F2 / #363638` (on a well `pill_on_well`

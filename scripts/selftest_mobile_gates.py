@@ -640,6 +640,7 @@ def test_design_ladder_gates():
             "packages/mobile_ui/src/widget.pion",
             "pub fn W(v : view::View) -> Unit { let _ = IconButton(v, icon=\"x\", label=\"X\", on_press=fn() { () }, size=36.0, glyph=18.0) }\n",
         ),
+        "TYPE_BY_HAND": ("packages/mobile_ui/src/widget.pion", "pub fn w_line() -> Double { mobile_tokens::TextStyle::Body.line() * mobile_tokens::type_scale() }\n"),
         "WEIGHT_LITERAL": ("packages/mobile_ui/src/widget.pion", "pub fn W(v : view::View) -> Unit { let _ = Label(v, text=fn() { \"a\" }, weight=500) }\n"),
     }
     for code, (path, body) in red.items():

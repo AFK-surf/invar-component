@@ -10,7 +10,8 @@ Enforces zero-tolerance rules (no baseline waiver file):
      generic constructors (e.g. `pub fn SnapCarousel[T : Eq](`).
   5. Design ladders: component tokens say spacing, glyphs and corners by their ladder step (`TOKEN_LITERAL_SPACING`,
      `GLYPH_LADDER`, `RADIUS_LADDER`), `mobile_ui` keeps no local measure (`UI_LOCAL_VALUE`), a round button is one of
-     two tiers (`ROUND_TIER`), words are set in named weights (`WEIGHT_LITERAL`).
+     two tiers (`ROUND_TIER`), words are set in named weights (`WEIGHT_LITERAL`),
+     and how large they are drawn is never worked out by hand (`TYPE_BY_HAND`).
   7. Corners in the look: a role corner of the ladder (`r_xs` … `r_l`, or a token said as one) is never set static in
      `mobile_ui` (`RADIUS_STATIC`: `.radius(view::Live::Is(<role corner>))`), so a preset's `Roundness` moves it
      (`surface_corner_by`, a `SurfaceRadius`); round ends said by a height are `SurfaceRadius::Half(h)`, never an `R`
@@ -507,6 +508,22 @@ def check_round_tiers(root):
 # Words are set in a named weight (`w_*`, a role's), never a number.
 WEIGHT_LITERAL_RE = re.compile(r"(?<![\w.])[4-7]00(?![\w.])")
 
+# How large and how tall words are drawn is asked of `style_size_of` / `style_line_of`: the host's curve grows large words
+# less, and a subtree has a scale of its own, so a style's measure times `type_scale()` is neither.
+TYPE_BY_HAND_RE = re.compile(r"\.(?:line|size)\(\)\s*\*\s*(?:mobile_tokens::)?type_scale\(\)|\btype_scale\(\)\s*\*\s*[\w:]+\.(?:line|size)\(\)")
+
+
+def check_type_by_hand(root):
+    faults = []
+    for rel_dir in ("packages/mobile_ui/src", "packages/mobile_pages/src", "packages/mobile_tokens/src"):
+        for _, rel, path in cl.sources(rel_dir, root=root):
+            with open(path, encoding="utf-8") as f:
+                stripped = cl.strip_pion_source(f.read())
+            for m in TYPE_BY_HAND_RE.finditer(stripped):
+                lineno = stripped.count("\n", 0, m.start()) + 1
+                faults.append(f"[TYPE_BY_HAND] {rel}:{lineno}: a style's measure times `type_scale()`; as drawn it is `style_size_of(v, style)`, `style_line_of(v, style)`")
+    return faults
+
 
 def check_weight_literals(root):
     faults = []
@@ -881,6 +898,7 @@ def check_arch(root=cl.ROOT):
     faults.extend(check_ui_local_values(root))
     faults.extend(check_round_tiers(root))
     faults.extend(check_weight_literals(root))
+    faults.extend(check_type_by_hand(root))
     faults.extend(check_step_fade_gaps(root))
     faults.extend(check_smooth_arcs_and_press(root))
     faults.extend(check_optical_governance(root))
