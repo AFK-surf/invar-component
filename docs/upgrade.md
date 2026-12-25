@@ -708,3 +708,4 @@ A change to a public name adds its row here, in the pull request that makes it.
 | Desktop: a `DataTable`'s row opened by an action called "Open", by hand | `on_open=`: Return, a second press at once, and one press where rows are not chosen. A press on a row now takes the keys there; Shift with a press or an arrow chooses all on the way, Command-A all, and Escape, while any is chosen, none: in a dialog the first Escape lets go of them, the second closes it |
 | Desktop: another page, order or search of a `DataTable` left its rows scrolled where they were | from the first row |
 | `desktop_ui::TableWords` written out whole | with `rows` (how many rows there are, in words) and `no_rows` too |
+| Desktop: a right click on a `DataTable`'s row did nothing where it has `actions` | opens them as a menu; a `ContextMenu` of yours round the table still opens in its place |
