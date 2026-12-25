@@ -416,7 +416,7 @@ No 10, 14 or 18.
 | Text column | 20 from the sides | `page_x` | words, flat rows, chips, `PageInset(side=TextColumn)` |
 | Chrome | 16 | `chrome_x` | the top bar's round buttons, a foot bar, a toolbar |
 | Grey groups | 16, or 20 from 414pt wide | `group_x(width)` | `WellGroup`, a field, a sheet's side line (`sheet_x`) |
-| Foot floats | 28, less on a narrow screen or where a tab's name asks for it (8 off its tab's sides); in a wide window a phone's width (414), centred | `foot_x`, `tabbar_fit`, `tabbar_name_side` | the tab capsule, the action circle (a docked tab bar spans the foot) |
+| Foot floats | 28, less on a narrow screen or where a tab's name asks for it (6 off its tab's sides); in a wide window a phone's width (414), centred | `foot_x`, `tabbar_fit`, `tabbar_name_side` | the tab capsule, the action circle (a docked tab bar spans the foot) |
 | Foot height | `max(safe_bottom − 6, 16)` | `foot_of(v)` | every bottom float (Android with a button bar: the whole safe area; over the app's bar handed to the system: 16 over it) |
 | Page foot | as `foot_of`, without those 16 | `page_foot_of(v)` | a page's last row where nothing stands on its foot |
 | Sheet inset | 8 | `sheet_inset` | a sheet's card from the sides and foot; the least any float keeps |
