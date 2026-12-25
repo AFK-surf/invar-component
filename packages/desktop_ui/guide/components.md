@@ -55,7 +55,7 @@ your own.
 | **`RadioGroup`** | One of two to six, all in view, a line said of each. | Short words (`Segmented`); more (`Select`). |
 | **`Segmented`** | One of two to five short words: a filter, a theme. One is always chosen: the first, where `selected` says none. | Other content under it (`Tabs`); a question not answered yet (`RadioGroup`, `ToggleGroup(single=true)`). |
 | **`Select`** | One of a list that opens: a role on its row, a country. | Fewer than five with room to stand open (`Segmented`, `RadioGroup`); searched (`Combobox`); acts (`MenuButton`). |
-| **`DatePicker`** `DateRangePicker` | A day, or a first and a last day, in a form. | A month that is always open (`Calendar`). |
+| **`DatePicker`** `DateRangePicker` | A day, or a first and a last day, in a form; `on_clear` where it may be none. | A month that is always open (`Calendar`). |
 | **`SearchField`** | The search of a page or a list. | Every act of the app by typing (`CommandDialog`); a `DataTable`, which has its own. |
 | **`ImageWell`** | A picture one changes by pressing it: a face, a logo. | Files put to something (`MediaPickerField`). |
 | **`Form`** `FieldGroup` | Fields that are checked and sent together, in groups where there are many. | Settings, which hold at once (`Section`). |
@@ -111,7 +111,7 @@ your own.
 | **`Combobox`** | One or several of a long list, found by typing: people, with a `detail` and a `lead`. What your server finds: `query=` to read what is typed, `filters=false`. | A short list (`Select`); words of one's own (`TokenField`). |
 | **`Slider`** | A value where the place says more than the figure: loudness, size. | An exact number (`NumberInput`); two ends (`RangeSlider`). |
 | **`Stepper`** | A small whole number, one more or one less. | A wide range (`NumberInput`). |
-| **`TimePicker`** | A time of day. | How long something takes (`NumberInput` with a unit). |
+| **`TimePicker`** | A time of day; `on_clear` where it may be none. | How long something takes (`NumberInput` with a unit). |
 | **`CheckboxGroup`** | Several boxes under one label. | One of them only (`RadioGroup`). |
 | **`RangeSlider`** | A least and a most on one track: a price from, to. | One value (`Slider`). |
 | **`Rating`** | Stars given or shown. | Yes or no (`Toggle`). |

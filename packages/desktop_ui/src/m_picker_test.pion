@@ -1,0 +1,134 @@
+import "desktop_audit"
+import "desktop_tokens"
+import "headless_core"
+import "signals"
+import "ui"
+import "view"
+
+///| What the pickers of a test hold, and what they told.
+struct PickerTest {
+  day : signals::Signal[Option[headless_core::CalDate]]
+  span : signals::Signal[Option[headless_core::DateRange]]
+  time : signals::Signal[Option[TimeOfDay]]
+  off : signals::Signal[Bool]
+  told : Array[String]
+}
+
+///| A day, a span and a time that may be none, a day that may not ("Kept"), and a page under them that tells its presses.
+fn m_picker_test_window(open_day : signals::Signal[Bool]) -> (ui::Tester, PickerTest) {
+  let today = headless_core::CalDate::new(2026, 12, 19)
+  let p = PickerTest::{ day: signals::signal(Some(today)), span: signals::signal(Some(headless_core::DateRange::normalized(today, today))), time: signals::signal(Some(TimeOfDay::new(9, 30))), off: signals::signal(false), told: [] }
+  let off = fn() { p.off.get() }
+  let t = test_support_tester(test_support_preset(), fn(root) {
+    let _ = DatePicker(root, label=fn() { "Due" }, value=fn() { p.day.get() }, on_change=fn(d) { p.told.push("day \{d.day}"); p.day.set(Some(d)) }, on_clear=fn() { p.told.push("no day"); p.day.set(None) }, today~, open=open_day, disabled=off)
+    let _ = DateRangePicker(root, label=fn() { "Stay" }, value=fn() { p.span.get() }, on_change=fn(r) { p.span.set(Some(r)) }, on_clear=fn() { p.told.push("no span"); p.span.set(None) }, today~, disabled=off)
+    let _ = TimePicker(root, label=fn() { "At" }, value=fn() { p.time.get() }, on_change=fn(x) { p.time.set(Some(x)) }, on_clear=fn() { p.told.push("no time"); p.time.set(None) }, disabled=off)
+    let _ = DatePicker(root, label=fn() { "Kept" }, value=fn() { Some(today) }, on_change=fn(_d) { p.told.push("kept") }, today~)
+    let _ = Pressable(root, label=fn() { "Page" }, on_press=fn() { p.told.push("page") }, children=fn(b) { let _ = b.fixed(900.0, 500.0) })
+  })
+  (t, p)
+}
+
+///| The clear discs one can press, from the top.
+fn m_picker_test_discs(t : ui::Tester) -> Array[ui::SemNode] {
+  let out : Array[ui::SemNode] = []
+  for n in t.all(view::Role::Button, label="Clear") { if !n.disabled { out.push(n) } }
+  out
+}
+
+test "picker: what is chosen is taken away by the disc in its chevron's place or by a key, told once, where it may be none" {
+  let open = signals::signal(false)
+  let (t, p) = m_picker_test_window(open)
+  let wrong : Array[String] = []
+  let told = fn(what : String, said : String) {
+    desktop_audit::walk_on(t, 30)
+    let now = p.told.join(",")
+    if now != said { wrong.push("\{what}: \{now}") }
+    p.told.clear()
+  }
+  let discs = m_picker_test_discs(t)
+  assert_eq(discs.length(), 3)
+  // (its middle where the chevron of the picker that is never cleared stands)
+  let kept = t.get(view::Role::Button, label="Kept").rect
+  let d = discs[0].rect
+  let chevron = kept.0 + kept.2 - desktop_tokens::Theme::light().gap(desktop_tokens::picker_chevron_pad) - desktop_tokens::picker_chevron / 2.0
+  debug_assert(test_support_near(d.0 + d.2 / 2.0, chevron, tol=0.5), "the disc at \{d.0 + d.2 / 2.0}, a chevron at \{chevron}")
+  t.tap(d.0 + d.2 / 2.0, d.1 + d.3 / 2.0)
+  told("the disc", "no day")
+  assert_true(!open.get() && test_support_focus(t).contains("Due") && m_picker_test_discs(t).length() == 2)
+  t.key(ui::key_code_backspace)
+  told("nothing to clear", "")
+  test_support_tab_to(t, "Stay")
+  t.key(ui::key_code_backspace)
+  told("a key", "no span")
+  test_support_tab_to(t, "Kept")
+  t.key(ui::key_code_backspace)
+  told("one that is never none", "")
+  // (a time: its words cleared and given up, or its disc)
+  let at = t.get(view::Role::TextField, label="At").rect
+  t.tap(at.0 + 4.0, at.1 + at.3 / 2.0)
+  t.key(ui::key_code_end)
+  for _ in 0..<5 { t.key(ui::key_code_backspace) }
+  t.key(ui::key_code_enter)
+  told("words cleared", "no time")
+  t.key(ui::key_code_enter)
+  told("none to clear", "")
+  p.time.set(Some(TimeOfDay::new(10, 0)))
+  desktop_audit::walk_on(t, 30)
+  let x = m_picker_test_discs(t)[0].rect
+  t.tap(x.0 + x.2 / 2.0, x.1 + x.3 / 2.0)
+  told("a time's disc", "no time")
+  assert_true(test_support_focus(t).contains("At"))
+  // (off: no disc, no key)
+  p.day.set(Some(headless_core::CalDate::new(2026, 12, 20)))
+  test_support_tab_to(t, "Due")
+  p.off.set(true)
+  desktop_audit::walk_on(t, 30)
+  t.key(ui::key_code_backspace)
+  told("off", "")
+  assert_eq(m_picker_test_discs(t).length(), 0)
+  if wrong.length() > 0 { abort(wrong.join("\n")) }
+}
+
+test "picker: ↓ and ↑ open it; one stroke of the mouse opens it and chooses, let go on the page it closes and presses nothing" {
+  let open = signals::signal(false)
+  let (t, p) = m_picker_test_window(open)
+  let wrong : Array[String] = []
+  let then = fn(what : String, up : Bool, said : String) {
+    desktop_audit::walk_on(t, 30)
+    let now = p.told.join(",")
+    if open.untracked() != up || now != said { wrong.push("\{what}: up \{open.untracked()}, \{now}") }
+    p.told.clear()
+    open.set(false)
+    desktop_audit::walk_on(t, 30)
+  }
+  for k in [ui::key_code_down, ui::key_code_up] {
+    test_support_tab_to(t, "Due")
+    t.key(k)
+    then("a key", true, "")
+  }
+  let control = test_support_mid_of(t, view::Role::Button, "Due")
+  t.tap(control.0, control.1)
+  desktop_audit::walk_on(t, 30)
+  assert_true(open.untracked())
+  t.tap(control.0, control.1)
+  then("clicked twice", false, "")
+  dropdown_test_hold(t, control)
+  dropdown_test_let_go(t, test_support_mid_of(t, view::Role::GridCell, date_picker_test_cell(2026, 12, 24)))
+  then("let go on a day", false, "day 24")
+  dropdown_test_hold(t, control)
+  dropdown_test_let_go(t, (880.0, 600.0))
+  then("let go on the page", false, "")
+  dropdown_test_hold(t, control)
+  t.key(ui::key_escape)
+  dropdown_test_let_go(t, control)
+  then("shut by Escape, let go on the control", false, "")
+  dropdown_test_hold(t, control)
+  p.off.set(true)
+  dropdown_test_let_go(t, (880.0, 600.0))
+  then("turned off", false, "")
+  // (its app opens it all the same: shut again)
+  open.set(true)
+  then("opened while it is off", false, "")
+  if wrong.length() > 0 { abort(wrong.join("\n")) }
+}
