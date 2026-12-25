@@ -1088,6 +1088,66 @@ def test_radius_static_gate():
     assert rc == 0, f"expected corners in the look to pass:\n{out}"
 
 
+def test_measure_text_width_gate():
+    def arch(files_extra):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            files = base_fixture()
+            files.update(files_extra)
+            write_tree(root, files)
+            return run_arch(root)
+
+    # (1) bare ui::measure_text_width outside text.pion -> RED
+    rc, out = arch(
+        {
+            "packages/mobile_ui/src/button.pion": (
+                "pub fn btn_w(s : String, px : Double) -> Double {\n"
+                "  ui::measure_text_width(s, px, weight=500)\n"
+                "}\n"
+            ),
+        }
+    )
+    assert rc == 1 and "[MEASURE_WIDTH_UNWRAPPED]" in out, f"expected MEASURE_WIDTH_UNWRAPPED:\n{out}"
+    # (2) ui::measure_text_width inside text.pion without style_bits=/tracking= -> RED
+    rc, out = arch(
+        {
+            "packages/mobile_ui/src/text.pion": (
+                "pub fn words_w(s : String, px : Double) -> Double {\n"
+                "  ui::measure_text_width(s, px, weight=500)\n"
+                "}\n"
+            ),
+        }
+    )
+    assert rc == 1 and "[MEASURE_WIDTH_NO_STYLE]" in out, f"expected MEASURE_WIDTH_NO_STYLE:\n{out}"
+    # (3) second ui::measure_text_width inside text.pion -> RED
+    rc, out = arch(
+        {
+            "packages/mobile_ui/src/text.pion": (
+                "fn words_width_in(s : String, px : Double) -> Double {\n"
+                "  ui::measure_text_width(s, px, weight=500, style_bits=0, tracking=0.0)\n"
+                "}\n"
+                "fn extra(s : String, px : Double) -> Double {\n"
+                "  ui::measure_text_width(s, px, weight=500, style_bits=0, tracking=0.0)\n"
+                "}\n"
+            ),
+        }
+    )
+    assert rc == 1 and "[MEASURE_WIDTH_UNWRAPPED]" in out, f"expected single call enforcement:\n{out}"
+    # (4) single call inside text.pion with style_bits= and tracking=, plus test/comment elsewhere -> GREEN
+    rc, out = arch(
+        {
+            "packages/mobile_ui/src/text.pion": (
+                "fn words_width_in(s : String, px : Double, w : Int) -> Double {\n"
+                "  ui::measure_text_width(s, px, weight=w, style_bits=bits, tracking=t)\n"
+                "}\n"
+            ),
+            "packages/mobile_ui/src/button.pion": "// ui::measure_text_width(s, px)\n",
+            "packages/mobile_ui/src/button_test.pion": "test \"ok\" { let _ = ui::measure_text_width(\"a\", 12.0) }\n",
+        }
+    )
+    assert rc == 0, f"expected wrapped measure_text_width to pass:\n{out}"
+
+
 def main():
     tests = [
         ("clean baseline (layers + arch)", test_clean_baseline),
@@ -1112,6 +1172,7 @@ def main():
         ("icon pack: the package calls nothing of `pack.pion` that the Central pack lacks", test_central_pack_stands_in),
         ("optical governance: local optical_dx / literal Glyph dx / dark_disc without optical=true RED; optical=true GREEN", test_optical_governance_gate),
         ("corners in the look: a role corner set static / round ends as R(h / 2) RED; r_sheet, capsule, theme corner, role R GREEN", test_radius_static_gate),
+        ("measure_text_width: bare call outside text.pion / missing style_bits or tracking / second call RED; single wrapped call, comment, test GREEN", test_measure_text_width_gate),
     ]
     print("selftest_gates: running counterexample suite")
     for name, fn in tests:

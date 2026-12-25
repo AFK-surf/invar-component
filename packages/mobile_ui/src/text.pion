@@ -2,11 +2,13 @@
 ///| (`mobile_tokens::TextStyle`), and every glyph through `Glyph`: a size off the ladder or a colour off the palette has
 ///| nowhere to come from.
 
+import "hostapi"
 import "icons"
 import "invar_icons"
 import "mobile_icon_pack"
 import "mobile_tokens"
 import "paint"
+import "signals"
 import "text"
 import "ui"
 import "view"
@@ -320,17 +322,188 @@ pub fn Label(
   })
 }
 
+///| Tree-scoped broadcast mirror of `View::words_redone()`. Keeps one subscriber on `Tree::words_redone`
+///| per tree so 100+ `words_width` callers can re-measure on font changes without hitting `[FAN_OUT]`.
+let words_redone_key : view::Lent[signals::Computed[Int]] = view::Lent::new()
+
+fn words_tree_root(v : view::View) -> view::View {
+  match v.parent() {
+    Some(p) => words_tree_root(p)
+    None => v
+  }
+}
+
+fn words_redone_of(v : view::View) -> Int {
+  let root = words_tree_root(v)
+  let c = match root.lent(words_redone_key) {
+    Some(existing) => existing
+    None => {
+      let created = signals::detached(fn() {
+        signals::broadcast_computed(fn(_was : Option[Int]) -> Int { root.words_redone() })
+      })
+      let _ = root.owns(fn() { created.dispose() })
+      let _ = root.lends(words_redone_key, created)
+      created
+    }
+  }
+  c.get()
+}
+
+///| Tree-scoped per-face broadcast mirrors of `Tree::words_face_redone(face)` for slots in `[face_try, face_sys_default)`.
+let words_face_redone_key : view::Lent[Array[Option[signals::Computed[Int]]]] = view::Lent::new()
+
+fn words_face_redone_of(v : view::View, face : Int) -> Int {
+  guard face >= hostapi::face_try && face < hostapi::face_sys_default else { return 0 }
+  let root = words_tree_root(v)
+  let slots = match root.lent(words_face_redone_key) {
+    Some(existing) => existing
+    None => {
+      let arr : Array[Option[signals::Computed[Int]]] = Array::make(hostapi::faces_most, None)
+      let _ = root.owns(fn() {
+        for s in arr {
+          match s {
+            Some(c) => c.dispose()
+            None => ()
+          }
+        }
+      })
+      let _ = root.lends(words_face_redone_key, arr)
+      arr
+    }
+  }
+  let c = match slots[face] {
+    Some(existing) => existing
+    None => {
+      let slot = face
+      let created = signals::detached(fn() {
+        signals::broadcast_computed(fn(_was : Option[Int]) -> Int { root.tree.words_face_redone(slot) })
+      })
+      slots[face] = Some(created)
+      created
+    }
+  }
+  c.get()
+}
+
+fn words_face_resolved(f : Int) -> Int {
+  if f == hostapi::face_sys_default {
+    f
+  } else if f != 0 && ui::face_given(f) {
+    f
+  } else {
+    0
+  }
+}
+
+///| Shared implementation behind `words_width` (the sole production caller of `ui::measure_text_width` in `mobile_ui`).
+///| When `v` is `Some(view)`, subscribes to `words_redone_of(view)` (and `words_face_redone_of(view, desired_face)` for
+///| slots in `[face_try, face_sys_default)`) so callers re-measure when a font arrives, and resolves the active look's
+///| `style_face`, weight, and tracking; when `v` is `None` (view-less public layout helpers and `ui::field` default
+///| measurement), uses `face = 0` and `style`'s default tracking.
+fn words_width_in(
+  v : Option[view::View],
+  text : String,
+  style : mobile_tokens::TextStyle,
+  weight? : Int,
+  tabular~ : Bool = false,
+  mono~ : Bool = false,
+  size? : Double,
+  face? : Int,
+  tracking? : Double,
+) -> Double {
+  let used_face = match v {
+    Some(view) => {
+      let _ = words_redone_of(view)
+      let desired_face = match face {
+        Some(f) => f
+        None => if mono { 0 } else { mobile_tokens::face_here(view, style.is_heading()).unwrap_or(0) }
+      }
+      if desired_face >= hostapi::face_try && desired_face < hostapi::face_sys_default {
+        let _ = words_face_redone_of(view, desired_face)
+      }
+      words_face_resolved(desired_face)
+    }
+    None =>
+    match face {
+      Some(f) => words_face_resolved(f)
+      None => 0
+    }
+  }
+  let used_size = match size {
+    Some(s) => s
+    None =>
+    match v {
+      Some(view) => mobile_tokens::style_size_of(view, style)
+      None => style.size() * mobile_tokens::type_scale()
+    }
+  }
+  let used_weight = match weight {
+    Some(w) => w
+    None =>
+    match v {
+      Some(view) => label_weight(view, style)
+      None => mobile_tokens::snap_weight(style.weight())
+    }
+  }
+  let used_tracking = match tracking {
+    Some(t) => t
+    None =>
+    if mono {
+      0.0
+    } else {
+      match v {
+        Some(view) =>
+        match face {
+          Some(_) =>
+          if used_face == 0 || used_face == hostapi::face_ui {
+            style.tracking_in(None) * used_size
+          } else {
+            style.tracking_in(Some(used_face)) * used_size
+          }
+          None => label_tracking(view, style) * used_size
+        }
+        None =>
+        if used_face == 0 || used_face == hostapi::face_ui {
+          style.tracking_in(None) * used_size
+        } else {
+          style.tracking_in(Some(used_face)) * used_size
+        }
+      }
+    }
+  }
+  let bits = hostapi::style_face(used_face) | (if tabular { hostapi::style_tabular } else { 0 }) | (if mono { hostapi::style_mono } else { 0 })
+  ui::measure_text_width(text, used_size, weight=used_weight, style_bits=bits, tracking=used_tracking)
+}
+
+///| How wide `text` is drawn on one line in `v` by a `Label` of `style` (tracked, and measured again as a font comes
+///| in): in the look's face (`face_here`, or `face` where given), at `style`'s size there (or `size` where given), in
+///| `weight` (unsaid: `label_weight`), with `style`'s tracking (`label_tracking`, or `tracking` where given), figures
+///| all one width where `tabular`, monospaced where `mono`.
+pub fn words_width(
+  v : view::View,
+  text : String,
+  style : mobile_tokens::TextStyle,
+  weight? : Int,
+  tabular~ : Bool = false,
+  mono~ : Bool = false,
+  size? : Double,
+  face? : Int,
+  tracking? : Double,
+) -> Double {
+  words_width_in(Some(v), text, style, weight?=weight, tabular~, mono~, size?=size, face?=face, tracking?=tracking)
+}
+
 ///| How wide the widest piece of `s` that no line may break is drawn at `size` (points as drawn), `weight`: what words
 ///| need at the least to be wrapped with none of them broken. A line breaks where Invar's own wrapping does (UAX #14: at
 ///| a space, on both sides of a Chinese character, never inside `Don't`), so `深色Configuration` needs `Configuration`.
-fn words_unbroken_w(s : String, size : Double, weight : Int) -> Double {
+fn words_unbroken_w(s : String, size : Double, weight : Int, v? : view::View, style~ : mobile_tokens::TextStyle = mobile_tokens::TextStyle::Body) -> Double {
   let mut most = 0.0
   let mut from = 0
   for b in text::break_opportunities_utf8(s) {
     let piece = s.slice(from, b.0).trim()
     from = b.0
     if piece.length() > 0 {
-      most = most.max(ui::measure_text_width(piece, size, weight~))
+      most = most.max(words_width_in(v, piece, style, weight~, size~))
     }
   }
   most
