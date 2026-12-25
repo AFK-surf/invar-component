@@ -191,8 +191,6 @@ Each was seen; none is only suspected. The first list is worth the most: one men
 - An `AmountPair` whose figure stands on two lines moves 10 pt in one frame as the two trade; an open menu of units fades where
   it stood.
 - In a code block in the dark key words read `Lc` 57.9 and numbers 59.5, under the 60 of words (`md_editor.pion`).
-- A `Button` in a column that stretches it, without `fill`, is seen as wide as its words and takes a finger over the whole column
-  (its `hit` in `button.pion`).
 - The button back to the newest (`fab.pion`) goes down behind the composer, and shows again under it for some 60 ms.
 - `MessageBubble` has no failed, no retry, no run of several from one person, and does not say whose words they are to a screen
   reader.
