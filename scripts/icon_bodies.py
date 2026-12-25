@@ -320,6 +320,17 @@ def crest(x=11.75, top=7.5, foot=15, half=3.25, R=6, tip=.75):
     return solid(belt((x-half+1.25, top+1.75, 1.25), (x, top+2, 2), (x+half-1.25, top+1.75, 1.25), (x+half-R, side, R), (x, foot-tip, tip), (x-half+R, side, R)))
 
 
+def little_bell(x, y, part=1):
+    """`bell` as a mark, 6 x 8, solid: its shoulders, its lip, and the clapper as a dot under it. `y` is a unit under the middle of its dome."""
+    dome = ease(join(round_((x, y-1, 2.25), (x+2, y+1.25, .75), (x-2, y+1.25, .75)), box(x-3, y+.75, x+3, y+2.25, .75)), .25)
+    return [*plates(part, dome), *dot(x, y+4, .75, part)]
+
+
+def cursor_mark(x, y, k=.5, part=1):
+    """The pointer of `mouse-pointer` as a mark, solid: `x`, `y` is its tip."""
+    return plates(part, poly([(x+k*a, y+k*b) for a, b in ((0, 0), (13.25, 5), (7.25, 7.25), (5, 13.25))], [.75, .75, .25, .75]))
+
+
 def carved(mark, whole=False):
     """The same mark inside a body: ink in the outline, a cut in the solid. A cut that ends near an edge is a seam and runs out over it;
     one that is `whole` stays a mark."""

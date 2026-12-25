@@ -102,6 +102,13 @@ from icon_shards import (
     shard_zzzd_badges_parcels,
     shard_zzze_borders_tables,
     shard_zzzf_curves_maths,
+    shard_zzzg_marked_bodies,
+    shard_zzzh_coins_clouds,
+    shard_zzzi_sparkles_arrows,
+    shard_zzzj_knots_letters,
+    shard_zzzk_focus_pads,
+    shard_zzzl_animals_food,
+    shard_zzzm_buildings_toys,
 )
 
 SHARDS = (
@@ -189,6 +196,13 @@ SHARDS = (
     shard_zzzd_badges_parcels,
     shard_zzze_borders_tables,
     shard_zzzf_curves_maths,
+    shard_zzzg_marked_bodies,
+    shard_zzzh_coins_clouds,
+    shard_zzzi_sparkles_arrows,
+    shard_zzzj_knots_letters,
+    shard_zzzk_focus_pads,
+    shard_zzzl_animals_food,
+    shard_zzzm_buildings_toys,
 )
 
 # Objects stand where the eye finds their middle; the generator seats them. The signs
@@ -207,6 +221,9 @@ SIGNS = {
     shard_t_craft_layout,
     shard_u_media_devices,
     shard_v_code,
+    shard_zzzi_sparkles_arrows,
+    shard_zzzj_knots_letters,
+    shard_zzzk_focus_pads,
 }
 
 ROOT = Path(__file__).resolve().parents[1]
