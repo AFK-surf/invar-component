@@ -708,3 +708,4 @@ A change to a public name adds its row here, in the pull request that makes it.
 | Desktop: an `Alert`, a `Callout`, a `Banner` and a toast were a status in any tone | in the danger tone an alert, which cuts in on what is being read: a test that finds one as `Status` finds `Alert` |
 | Desktop: a `Gauge`, a `UsageMeter` and a `RangeBar` were read out as the pieces they are drawn with | as one meter: its name, what it stands at in words, its range. A test that finds one of their figures as `Text` reads the `Meter`'s `value` |
 | `desktop_ui::ChartWords.used_of`, `range_low`, `range_high` | gone; `range_at(at, low, high)` says a `RangeBar` whole |
+| Desktop: the actions of an `Item` were read out as their `label` alone | with the row they act on: "Edit, Roadmap". A `label` says only what it does ("Edit"); a test that finds one by it finds both |
