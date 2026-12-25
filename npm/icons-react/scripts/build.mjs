@@ -47,41 +47,35 @@ export function loadIconCatalog() {
   const listSrc = readFileSync(resolve(REPO_ROOT, "packages/invar_icons/src/list.pion"), "utf8");
   const packSrc = readFileSync(resolve(REPO_ROOT, "packages/desktop_icon_pack/src/pack.pion"), "utf8");
 
-  const lookupMatch = dataSrc.match(/^pub fn invar_id\s*\([^)]*\)\s*->\s*Int\s*\{([\s\S]*?)^\}/m);
-  if (!lookupMatch) throw new Error("Missing invar_id lookup in data.pion");
   const ids = new Map();
-  for (const m of lookupMatch[1].matchAll(/"([a-z0-9-]+)"\s*=>\s*(\d+)/g)) {
-    ids.set(m[1], Number(m[2]));
+  const rails = new Map();
+  const byFn = new Map();
+  const drawnRe =
+    /^pub fn (\w+)\(\) -> Icon \{ icon_drawn\((\d+), "([a-z0-9-]+)", ("(?:[^"\\]|\\.)*")(?:\s*,\s*mass=(\d+))?\) \}$/gm;
+  for (const m of dataSrc.matchAll(drawnRe)) {
+    const [, fnName, iconId, name, railLit] = m;
+    const rail = JSON.parse(railLit.replaceAll("\\u{40}", "@"));
+    ids.set(name, Number(iconId));
+    rails.set(name, { rail, solid: false });
+    byFn.set(fnName, rail);
   }
+  const solidRe = /^pub fn (\w+)\(\) -> Icon \{ icon_solid\((\w+)\(\), (\d+), "([a-z0-9-]+)"\) \}$/gm;
+  for (const m of dataSrc.matchAll(solidRe)) {
+    const [, , baseFn, iconId, name] = m;
+    const baseRail = byFn.get(baseFn);
+    if (baseRail === undefined) throw new Error(`Orphan filled drawing in data.pion: ${name}`);
+    ids.set(name, Number(iconId));
+    rails.set(name, { rail: baseRail, solid: true });
+  }
+  if (ids.size === 0) throw new Error("Missing icon_drawn entries in data.pion");
   const sharedNames = parsePionLiteral(packSrc, "pack_names", "array");
   for (let i = 0; i < sharedNames.length; i++) {
     assert.equal(ids.get(sharedNames[i]), i, `Shared icon id mismatch for ${sharedNames[i]}`);
   }
-
-  const blob = parsePionLiteral(dataSrc, "invar_blob", "string");
-  const index = parsePionLiteral(dataSrc, "invar_index", "string");
-
-  const slots = new Map();
-  const startSet = new Set();
-  for (const [name, id] of ids.entries()) {
-    const i = id * 4;
-    const a = index.charCodeAt(i) - 35;
-    const b = index.charCodeAt(i + 1) - 35;
-    const c = index.charCodeAt(i + 2) - 35;
-    const flags = index.charCodeAt(i + 3) - 35;
-    const pos = ((Math.floor(flags / 2) * 89 + a) * 89 + b) * 89 + c - 1;
-    assert.ok(pos >= 0 && pos < blob.length, `Invalid blob offset for ${name}`);
-    slots.set(name, { pos, solid: flags % 2 === 1 });
-    startSet.add(pos);
-  }
-  const starts = [...startSet].sort((x, y) => x - y);
-  const ends = new Map();
-  for (let i = 0; i < starts.length; i++) {
-    ends.set(starts[i], i + 1 < starts.length ? starts[i + 1] : blob.length);
-  }
   const recordFor = (name) => {
-    const { pos, solid } = slots.get(name);
-    return { rail: blob.slice(pos, ends.get(pos)), solid };
+    const rec = rails.get(name);
+    assert.ok(rec, `Missing rail data for ${name}`);
+    return rec;
   };
 
   const names = parsePionLiteral(listSrc, "invar_names", "array");

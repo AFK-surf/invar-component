@@ -373,7 +373,7 @@ breakdown_item(key : String, value : Double, label~ : String = "", tone? : Chart
 CalendarPreset::new(label : () -> String, range : (headless_core::CalDate) -> headless_core::DateRange) -> CalendarPreset
 
 // change_summary.pion
-ChangeValue::new(title : String, detail~ : String = "", icon? : String) -> ChangeValue
+ChangeValue::new(title : String, detail~ : String = "", icon? : invar_icons::Icon) -> ChangeValue
 ChangeEntry::new(key : String, label~ : String, before~ : ChangeValue, after~ : ChangeValue, on_edit? : () -> Unit) -> ChangeEntry
 ChangeSummaryWords::en() -> ChangeSummaryWords
 ChangeSummaryWords::zh() -> ChangeSummaryWords
@@ -387,25 +387,25 @@ figure_format(decimals~ : Int = 0, group~ : Bool = true, whole? : Int, prefix~ :
 figure_text(value : Double, f : FigureFormat) -> String
 
 // chat_composer.pion
-ComposerAttachment::new(key : String, title : String, subtitle~ : String = "", icon~ : String = "file") -> ComposerAttachment
-ComposerPlugin::new(id : String, label : String, icon~ : String = "puzzle", hint~ : String = "") -> ComposerPlugin
-ComposerMode::new(icon : String, label : String) -> ComposerMode
+ComposerAttachment::new(key : String, title : String, subtitle~ : String = "", icon~ : invar_icons::Icon = invar_icons::file()) -> ComposerAttachment
+ComposerPlugin::new(id : String, label : String, icon~ : invar_icons::Icon = invar_icons::puzzle(), hint~ : String = "") -> ComposerPlugin
+ComposerMode::new(icon : invar_icons::Icon, label : String) -> ComposerMode
 
 // checkbox_group.pion
 CheckboxChoice::new(value : String, label : String, detail~ : String = "", disabled~ : Bool = false) -> CheckboxChoice
 
 // choice_cards.pion
-ChoiceCard::new(title : String, detail~ : String = "", glyph~ : String = "") -> ChoiceCard
+ChoiceCard::new(title : String, detail~ : String = "", glyph? : invar_icons::Icon) -> ChoiceCard
 
 // choice_tiles.pion
-ChoiceTile::new(title : String, glyph~ : String, detail~ : String = "") -> ChoiceTile
+ChoiceTile::new(title : String, glyph~ : invar_icons::Icon, detail~ : String = "") -> ChoiceTile
 
 // code_block.pion
 CopyWords::en() -> CopyWords
 CopyWords::zh() -> CopyWords
 
 // command.pion
-CommandItem::new(key : String, label : String, group~ : String = "", glyph~ : String = "", keywords~ : Array[String] = [], mods~ : Array[desktop_tokens::KeyMod] = [], shortcut~ : String = "", disabled~ : Bool = false, detail~ : String = "", mark~ : (String, String) = ("", "")) -> CommandItem
+CommandItem::new(key : String, label : String, group~ : String = "", glyph? : invar_icons::Icon, keywords~ : Array[String] = [], mods~ : Array[desktop_tokens::KeyMod] = [], shortcut~ : String = "", disabled~ : Bool = false, detail~ : String = "", mark? : (invar_icons::Icon, String)) -> CommandItem
 CommandScopes::new(names : () -> Array[String], selected~ : () -> Int, on_select~ : (Int) -> Unit, label? : () -> String) -> CommandScopes
 CommandFoot::new(hints~ : () -> Array[(String, String)] = fn() { [] }, tally~ : (Int) -> String = fn(_n) { "" }) -> CommandFoot
 
@@ -417,7 +417,7 @@ DataItem::new(label : String, value : DataValue) -> DataItem
 
 // data_table.pion
 DataColumn::new(id : String, title : String, cell~ : (Int) -> String, align~ : TableAlign = TableAlign::Start, width? : Double, grow~ : Double = 1.0, sortable~ : Bool = true, hideable~ : Bool = true, compare? : (Int, Int) -> Int) -> DataColumn
-DataTableAction::new(glyph : String, label : () -> String, on_press~ : (Int) -> Unit) -> DataTableAction
+DataTableAction::new(glyph : invar_icons::Icon, label : () -> String, on_press~ : (Int) -> Unit) -> DataTableAction
 
 // decision_table.pion
 DecisionRule::new(id : String, conditions~ : Array[String], actions~ : Array[String], confidence~ : Double = 1.0, hits~ : Int = 0) -> DecisionRule
@@ -429,10 +429,10 @@ DialogAction::new(label : () -> String, on_press~ : () -> Unit, kind~ : DialogAc
 MediaItem::new(id : String, name~ : String, src~ : String = "", progress~ : Double = -1.0) -> MediaItem
 
 // edit_menu.pion
-EditAction::new(label : String, on_press~ : () -> Unit, icon~ : String = "", destructive~ : Bool = false, disabled~ : () -> Bool = fn() { false }) -> EditAction
+EditAction::new(label : String, on_press~ : () -> Unit, icon? : invar_icons::Icon, destructive~ : Bool = false, disabled~ : () -> Bool = fn() { false }) -> EditAction
 
 // filter_bar.pion
-filter_item(id : String, label : String, value? : String, icon? : String) -> FilterItem
+filter_item(id : String, label : String, value? : String, icon? : invar_icons::Icon) -> FilterItem
 
 // filter_menu.pion
 filter_choice(id : String, label : String, tag? : String) -> FilterChoice
@@ -447,17 +447,17 @@ DiffWords::zh() -> DiffWords
 DiffRevision::new(key : String, title~ : String, author~ : String = "", when~ : String = "", added~ : Int = 0, removed~ : Int = 0) -> DiffRevision
 
 // item.pion
-ItemAction::new(glyph : String, label : () -> String, on_press : () -> Unit) -> ItemAction
+ItemAction::new(glyph : invar_icons::Icon, label : () -> String, on_press : () -> Unit) -> ItemAction
 Person::new(id : String, name : String, detail : String) -> Person
 
 // m_agent.pion
 agent_info(id : String, name : String, role~ : String = "", model~ : String = "", state~ : AgentState = AgentState::AgentIdle, task~ : String = "", load~ : Double = 0.0, beat~ : String = "", runs~ : Int = 0, lead~ : String = "") -> AgentInfo
 
 // m_menu_entry.pion
-MenuEntry::item(label : String, on_press~ : () -> Unit, icon~ : String = "", lead? : (view::View) -> Unit, lead_w~ : Double = desktop_tokens::menu_lead_w, mods~ : Array[desktop_tokens::KeyMod] = [], key~ : String = "", detail~ : String = "", destructive~ : Bool = false, disabled~ : () -> Bool = menu_entry_no, note~ : String = "") -> MenuEntry
+MenuEntry::item(label : String, on_press~ : () -> Unit, icon? : invar_icons::Icon, lead? : (view::View) -> Unit, lead_w~ : Double = desktop_tokens::menu_lead_w, mods~ : Array[desktop_tokens::KeyMod] = [], key~ : String = "", detail~ : String = "", destructive~ : Bool = false, disabled~ : () -> Bool = menu_entry_no, note~ : String = "") -> MenuEntry
 MenuEntry::check(label : String, checked~ : () -> Bool, on_toggle~ : (Bool) -> Unit, mods~ : Array[desktop_tokens::KeyMod] = [], key~ : String = "", disabled~ : () -> Bool = menu_entry_no) -> MenuEntry
 MenuEntry::radio(label : String, chosen~ : () -> Bool, on_choose~ : () -> Unit, lead? : (view::View) -> Unit, lead_w~ : Double = desktop_tokens::menu_lead_w, detail~ : String = "", mods~ : Array[desktop_tokens::KeyMod] = [], key~ : String = "", disabled~ : () -> Bool = menu_entry_no, note~ : String = "", face? : (view::View, () -> Bool, () -> Bool) -> Unit) -> MenuEntry
-MenuEntry::sub(label : String, entries~ : Array[MenuEntry], icon~ : String = "", lead? : (view::View) -> Unit, lead_w~ : Double = desktop_tokens::menu_lead_w, mods~ : Array[desktop_tokens::KeyMod] = [], key~ : String = "", disabled~ : () -> Bool = menu_entry_no) -> MenuEntry
+MenuEntry::sub(label : String, entries~ : Array[MenuEntry], icon? : invar_icons::Icon, lead? : (view::View) -> Unit, lead_w~ : Double = desktop_tokens::menu_lead_w, mods~ : Array[desktop_tokens::KeyMod] = [], key~ : String = "", disabled~ : () -> Bool = menu_entry_no) -> MenuEntry
 MenuEntry::header(title : String) -> MenuEntry
 MenuEntry::rule() -> MenuEntry
 MenuEntry::block(label : String, build~ : (view::View) -> Unit) -> MenuEntry
@@ -479,7 +479,7 @@ MenubarMenu::new(title : String, entries~ : () -> Array[MenuEntry], disabled~ : 
 kpi_period(name : String, value : Double, change : Double, points : Array[Double], categories~ : Array[String] = []) -> KpiPeriod
 
 // model_picker.pion
-ModelInfo::new(id : String, name : String, provider~ : String = "", context~ : String = "", icon~ : String = "cpu") -> ModelInfo
+ModelInfo::new(id : String, name : String, provider~ : String = "", context~ : String = "", icon~ : invar_icons::Icon = invar_icons::cpu()) -> ModelInfo
 ModelRoute::new(task : String, model : String, share~ : Double = 0.0) -> ModelRoute
 PromptItem::new(id : String, title : String, body~ : String = "", tag~ : String = "") -> PromptItem
 PromptEntry::new(id : String, text : String, when~ : String = "") -> PromptEntry
@@ -488,7 +488,7 @@ PromptEntry::new(id : String, text : String, when~ : String = "") -> PromptEntry
 calendar_today() -> headless_core::CalDate
 
 // navigation_menu.pion
-NavLink::new(title : String, on_press~ : () -> Unit, line~ : String = "", icon~ : String = "") -> NavLink
+NavLink::new(title : String, on_press~ : () -> Unit, line~ : String = "", icon? : invar_icons::Icon) -> NavLink
 NavMenuItem::menu(title : String, links~ : Array[NavLink], columns~ : Int = 1, id~ : String = "") -> NavMenuItem
 NavMenuItem::link(title : String, on_press~ : () -> Unit, id~ : String = "") -> NavMenuItem
 
@@ -498,7 +498,7 @@ ProfileAccount::new(name : String, email~ : String, avatar? : AvatarContent) -> 
 // promo.pion
 Tip::new(title : String, text : String) -> Tip
 SetupStep::new(id : String, title : String, text : String, action : String) -> SetupStep
-WalkPage::new(glyph : String, title : String, text : String) -> WalkPage
+WalkPage::new(glyph : invar_icons::Icon, title : String, text : String) -> WalkPage
 
 // question_card.pion
 Question::new(title : String, options~ : Array[String]) -> Question
@@ -514,20 +514,20 @@ Comment::new(key : String, author~ : String, when~ : String = "", words~ : Strin
 ReviewThread::new(key : String, quote~ : String = "", comments~ : Array[Comment], resolved~ : Bool = false) -> ReviewThread
 CommentWords::en() -> CommentWords
 CommentWords::zh() -> CommentWords
-ReviewItem::new(key : String, title~ : String, detail~ : String = "", icon~ : String = "file-text", status~ : ReviewStatus = ReviewStatus::Waiting) -> ReviewItem
+ReviewItem::new(key : String, title~ : String, detail~ : String = "", icon~ : invar_icons::Icon = invar_icons::file_text(), status~ : ReviewStatus = ReviewStatus::Waiting) -> ReviewItem
 ReviewWords::en() -> ReviewWords
 ReviewWords::zh() -> ReviewWords
 EmailWords::en() -> EmailWords
 EmailWords::zh() -> EmailWords
 
 // select.pion
-SelectOption::new(value : String, label : String, icon~ : String = "", group~ : String = "", disabled~ : Bool = false) -> SelectOption
+SelectOption::new(value : String, label : String, icon? : invar_icons::Icon, group~ : String = "", disabled~ : Bool = false) -> SelectOption
 
 // share_dialog.pion
-ShareAction::new(label : () -> String, icon~ : String, on_press~ : () -> Unit) -> ShareAction
+ShareAction::new(label : () -> String, icon~ : invar_icons::Icon, on_press~ : () -> Unit) -> ShareAction
 
 // sidebar.pion
-SidebarItem::new(id : String, label : String, icon~ : String = "", badge~ : String = "", items~ : Array[SidebarItem] = [], unread~ : Bool = false, avatar? : AvatarContent, avatar_shape~ : desktop_tokens::AvatarShape = desktop_tokens::AvatarShape::Rounded, folded~ : Bool = false, guide~ : Bool = false) -> SidebarItem
+SidebarItem::new(id : String, label : String, icon? : invar_icons::Icon, badge~ : String = "", items~ : Array[SidebarItem] = [], unread~ : Bool = false, avatar? : AvatarContent, avatar_shape~ : desktop_tokens::AvatarShape = desktop_tokens::AvatarShape::Rounded, folded~ : Bool = false, guide~ : Bool = false) -> SidebarItem
 SidebarGroup::new(title : String, items~ : Array[SidebarItem], folds~ : Bool = false, disclosure~ : desktop_tokens::DisclosureSide = desktop_tokens::DisclosureSide::Trailing, caret~ : desktop_tokens::SidebarCaret = desktop_tokens::SidebarCaret::Chevron) -> SidebarGroup
 
 // telemetry_meters.pion
@@ -537,16 +537,16 @@ latency_sample(label : String, p50 : Double, p95 : Double, p99 : Double) -> Late
 TimeOfDay::new(hour : Int, minute : Int) -> TimeOfDay
 
 // toggle_group.pion
-toggle_item(value : String, label~ : String, icon? : String, text? : String, disabled~ : Bool = false, turned? : () -> Bool) -> ToggleItem
+toggle_item(value : String, label~ : String, icon? : invar_icons::Icon, text? : String, disabled~ : Bool = false, turned? : () -> Bool) -> ToggleItem
 
 // toolbar.pion
-toolbar_button(label~ : String, icon? : String, text? : String, on_press~ : () -> Unit, disabled~ : () -> Bool = fn() { false }) -> ToolbarItem
-toolbar_toggle(label~ : String, icon? : String, text? : String, on~ : () -> Bool, on_change~ : (Bool) -> Unit, disabled~ : () -> Bool = fn() { false }, turned? : () -> Bool) -> ToolbarItem
+toolbar_button(label~ : String, icon? : invar_icons::Icon, text? : String, on_press~ : () -> Unit, disabled~ : () -> Bool = fn() { false }) -> ToolbarItem
+toolbar_toggle(label~ : String, icon? : invar_icons::Icon, text? : String, on~ : () -> Bool, on_change~ : (Bool) -> Unit, disabled~ : () -> Bool = fn() { false }, turned? : () -> Bool) -> ToolbarItem
 toolbar_link(text~ : String, on_press~ : () -> Unit, disabled~ : () -> Bool = fn() { false }) -> ToolbarItem
 toolbar_separator() -> ToolbarItem
 
 // tree_view.pion
-TreeNode::new(id : String, title : String, glyph~ : String = "", children~ : Array[TreeNode] = [], accent? : desktop_tokens::AccentColor) -> TreeNode
+TreeNode::new(id : String, title : String, glyph? : invar_icons::Icon, children~ : Array[TreeNode] = [], accent? : desktop_tokens::AccentColor) -> TreeNode
 
 // words.pion
 provide_words(v : view::View, words : () -> Words) -> Unit
@@ -567,7 +567,7 @@ window's root wherever it is put, so nothing that clips its parent cuts it.
 ```pion
 // alert_dialog.pion
 AlertDialogHost::new() -> AlertDialogHost
-AlertDialogHost::show(self : AlertDialogHost, title~ : () -> String, message~ : () -> String = fn() { "" }, confirm_label~ : () -> String, on_confirm~ : () -> Unit, cancel_label? : () -> String, on_cancel~ : () -> Unit = fn() { () }, destructive~ : Bool = true, icon? : String) -> Unit
+AlertDialogHost::show(self : AlertDialogHost, title~ : () -> String, message~ : () -> String = fn() { "" }, confirm_label~ : () -> String, on_confirm~ : () -> Unit, cancel_label? : () -> String, on_cancel~ : () -> Unit = fn() { () }, destructive~ : Bool = true, icon? : invar_icons::Icon) -> Unit
 AlertDialogHost::close(self : AlertDialogHost) -> Unit
 AlertDialogHost::is_open(self : AlertDialogHost) -> Bool
 
@@ -645,10 +645,10 @@ written leading-dot: `kind={.Outline}`.
 | Enum | Variants |
 |---|---|
 | `AvatarSize` | `Xxs` · `Xs18` · `Xs` · `S` · `S26` · `M` · `Ml` · `L` |
-| `AvatarContent` | `Initials(String)` · `Glyph(String)` · `Image(String)` · `Face(Int)` |
+| `AvatarContent` | `Initials(String)` · `Glyph(invar_icons::Icon)` · `Image(String)` · `Face(Int)` |
 | `AvatarTint` | `Accent` · `Neutral` · `Hue(Int)` |
 | `BadgeKind` | `NoBadge` · `Dot` · `Count(String)` · `Text(String)` |
-| `desktop_tokens::TagPart` | `Dot` · `Icon(String)` · `Words(String)` · `Strong(String)` · `Muted(String)` |
+| `desktop_tokens::TagPart` | `Dot` · `Icon(invar_icons::Icon)` · `Words(String)` · `Strong(String)` · `Muted(String)` |
 | `desktop_tokens::TagSize` | `Micro14` · `Small16` · `Regular20` |
 | `desktop_tokens::TagFill` | `Solid` · `Soft` · `Outline` |
 | `desktop_tokens::TagRadius` | `Micro2` · `Micro25` · `Small4` · `Pill` |
@@ -672,7 +672,7 @@ written leading-dot: `kind={.Outline}`.
 | `SidebarLook` | `Recessed` · `Flush` · `Inverted` · `Branded` |
 | `AnswerPart` | `Words(String)` · `Cite(Int)` |
 | `BillingStatus` | `Upcoming` · `Current` · `Paid` · `Due` · `Overdue` · `Credited` |
-| `BreadcrumbMark` | `Mark(String)` · `Words(String)` |
+| `BreadcrumbMark` | `Mark(invar_icons::Icon)` · `Words(String)` |
 | `ButtonKind` | `Ink` · `Accent` · `Secondary` · `Outline` · `Ghost` · `Destructive` · `Link` · `Dashed` |
 | `ButtonSize` | `Xs` · `S` · `M` · `L` |
 | `CardStyle` | `CardFilled` · `CardRaised` |
@@ -689,8 +689,8 @@ written leading-dot: `kind={.Outline}`.
 | `IconButtonShape` | `Square` · `Round` |
 | `ControlFlush` | `Inset` (default) · `Start` · `End` |
 | `DiffLayout` | `Unified` · `Split` |
-| `InputAddon` | `Text(() -> String)` · `Icon(String)` · `Unit(() -> String)` · `Button(() -> String, () -> Unit)` · `IconButton(String, () -> String, () -> Unit)` |
-| `ItemLead` | `LeadNone` · `LeadGlyph(String)` · `LeadTile(String)` · `LeadAvatar(String)` · `LeadCustom((view::View) -> Unit)` |
+| `InputAddon` | `Text(() -> String)` · `Icon(invar_icons::Icon)` · `Unit(() -> String)` · `Button(() -> String, () -> Unit)` · `IconButton(invar_icons::Icon, () -> String, () -> Unit)` |
+| `ItemLead` | `LeadNone` · `LeadGlyph(invar_icons::Icon)` · `LeadTile(invar_icons::Icon)` · `LeadAvatar(String)` · `LeadCustom((view::View) -> Unit)` |
 | `AgentState` | `AgentIdle` · `AgentQueued` · `AgentRunning` · `AgentWaiting` · `AgentPaused` · `AgentDone` · `AgentFailed` |
 | `NoticeLead` | `NoLead` · `Toned(NoticeTone)` · `Busy` |
 | `MessageRole` | `User` · `Assistant` · `System` |

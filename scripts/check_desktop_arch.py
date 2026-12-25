@@ -1090,8 +1090,8 @@ ASYMMETRIC_GLYPHS_RE = re.compile(
     r"^(?:play(?:-filled)?|chevron-[a-z-]+|arrow-(?:left|right|up|down|up-right|up-left|down-right|down-left)(?:-circle)?|send|delete-left(?:-filled)?|reply"
     r"|log-in|log-out|alert-triangle(?:-filled)?|volume(?:-[a-z0-9]+)?|skip-(?:back|forward)(?:-filled)?)$"
 )
-# (the name said `name="…"`, or as the second positional argument: `Glyph(p, "…")`)
-GLYPH_NAME_LITERAL_RE = re.compile(r'(?:\bname\s*=\s*|\A\(\s*[^,()"]+,\s*)"([^"]*)"')
+# (the name said `name="…"` / `name=invar_icons::…()`, or as the second positional argument)
+GLYPH_NAME_LITERAL_RE = re.compile(r'(?:\bname\s*=\s*|\A\(\s*[^,()"]+,\s*)(?:"([^"]*)"|invar_icons::([a-z0-9_]+)\s*\(\s*\))')
 OPTICAL_SAID_RE = re.compile(r"\boptical\s*=")
 OPTICAL_AUTO_RE = re.compile(r"\boptical\s*=\s*(?:desktop_tokens::Optical::|Optical::|\.)Auto\b")
 GLYPH_DXY_ARG_RE = re.compile(r"\b(?:dx|dy)\s*=")
@@ -1106,7 +1106,10 @@ def _glyph_said(call):
     if OPTICAL_SAID_RE.search(call) or re.search(r"\bturn\s*=", call):
         return True
     m = GLYPH_NAME_LITERAL_RE.search(call)
-    return not (m and ASYMMETRIC_GLYPHS_RE.match(m.group(1)))
+    if not m:
+        return True
+    name = m.group(1) if m.group(1) is not None else m.group(2).removeprefix("icon_").replace("_", "-")
+    return not ASYMMETRIC_GLYPHS_RE.match(name)
 
 
 def check_optical_governance(root):
