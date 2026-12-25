@@ -183,8 +183,6 @@ Each was seen; none is only suspected. The first list is worth the most: one men
   frame, behind a card still on its way: its `CardMorph` moves the card alone.
 - Letters at 1.6 and 2: the seven figures in the middle of a `ShareChart` are cut, and at 320 pt its names have no room. At
   320 pt the hex figure of a `ColorPicker` runs out of its field.
-- A list changed on a page put away, that brought back before a frame is drawn and a list under it changed: the first is at its
-  end in one frame, and what stands under it goes there apart from it, over it or with a gap between.
 - An item put into a `BranchList` over one that came last less than 100 ms before: the line over it is still fading in, paler
   than it is further down.
 - Words changed again within 300 ms, with those just told already seen, are there at once, however long (`m_words_turn.pion`). The
