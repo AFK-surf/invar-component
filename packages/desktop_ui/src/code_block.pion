@@ -6,7 +6,8 @@
 ///| face, coloured quietly by `code_core` (`desktop_tokens::code_ink`); a gutter of line numbers in tabular figures and
 ///| the tertiary ink stands before them, as wide as the longest number. Lines longer than the block pan across together
 ///| under a sideways wheel (`pan_across`), never wrapping; `max_lines` caps how tall it grows (the rest scrolls inside
-///| it, and only the lines in sight are made). A line said to stand out (`marked`) lies on the accent's low wash across the block.
+///| it). The lines in sight alone are made, wherever it stands and however many it has. A line said to stand out
+///| (`marked`) lies on the accent's low wash across the block.
 ///|
 ///| The copy button's glyph turns into a tick by its shape as the words are copied (`copy_check_shapes`: one figure
 ///| drawn throughout, nothing laid out) and back after `code_copied_ms`; pressed again on its way it turns back from
@@ -22,6 +23,7 @@
 import "desktop_tokens"
 import "hostapi"
 import "icons"
+import "invar_long"
 import "signals"
 import "ui"
 import "view"
@@ -205,8 +207,8 @@ fn code_block_lines(lang : String, src : String) -> Array[CodeBlockLine] {
 
 ///| A block of `code` (followed) in `lang` (followed; `""`: plain), under a head saying `title` where said, else its
 ///| language (see the file's head). `numbers`: its gutter of line numbers. `marked` (followed): the numbers of the lines
-///| that stand out. `max_lines`: how many lines it shows before it scrolls inside itself, only those in sight made (`0`:
-///| all of them shown and made, so code of some hundreds of lines or more is told how many). `head`: whether it
+///| that stand out. `max_lines`: how many lines it shows before it scrolls inside itself (`0`: it is as tall as all of
+///| them, in what scrolls the page); either way the lines in sight alone are made. `head`: whether it
 ///| has a head at all (a block in running words may go without). `gives_way`: held shorter by what holds it (a dialog in
 ///| a short window), it is as short, its head kept and its lines scrolling under it. `copy_text`, `on_copied`, `words`: its copy button's.
 #render_thread
@@ -228,12 +230,11 @@ pub fn CodeBlock(
   // (how many figures the longest number takes: every line told only as that changes, never as a line is written)
   let digits = signals::computed_ref(fn(_) { code_digits(lines.get().length()) })
   let _ = digits.set_broadcast(true)
+  // (its language and its marks told to the lines there are all at once, each once)
+  let lang_now = signals::broadcast_computed(fn(_was : Option[String]) -> String { lang() })
+  let marks = signals::broadcast_computed(fn(_was : Option[Array[Int]]) -> Array[Int] { marked() })
   let style = desktop_tokens::code_style
   let line_h = fn(v : view::View) -> Double { desktop_tokens::style_line_of(v, style) + 2.0 * desktop_tokens::code_line_lead }
-  // (scrolled down inside itself, it makes the lines in sight alone)
-  let scroll = if max_lines > 0 || gives_way { Some(view::Scroll::new()) } else { None }
-  // (how tall what scrolls it stands in a column that gives it less, as last laid out; before that the window's height)
-  let given = signals::signal(-1.0)
   Surface(parent, kind=SurfaceKind::Well, radius=SurfaceRadius::R(desktop_tokens::code_r), clips=true, children=fn(w : view::View) -> Unit {
     let _ = code_frame(w)
     if gives_way {
@@ -269,28 +270,13 @@ pub fn CodeBlock(
           (0.0, th.gap(desktop_tokens::code_pad_y), 0.0, th.gap(desktop_tokens::code_pad_y))
         }))
         let _ = row.box(fn(col : view::View) -> Unit {
-          let _ = col.shrink(view::Live::Is(0.0)).fills_across(view::Live::Is(true))
-          let make = fn(slot : view::View, l : signals::Signal[CodeBlockLine]) -> Unit { code_block_line(slot, digits, lang, l, numbers, marked, style) }
-          match scroll {
-            Some(s) =>
-            pan_lines_in_sight(
-              col,
-              fn() { s.drawn_now() },
-              fn() { lines.get() },
-              fn(l : CodeBlockLine) -> Int { l.no },
-              home=fn(l : CodeBlockLine) -> Int { l.no - 1 },
-              line=fn() { line_h(col) },
-              tall=fn() {
-                // (as tall as it was laid out, however tall: given all its lines take, what holds the block scrolls it)
-                let h = given.get()
-                let most = if max_lines > 0 { line_h(col) * max_lines.to_double() } else if h >= 0.0 { h } else { col.window_h() }
-                if h >= 0.0 && h < most { h } else { most }
-              },
-              wide=col.memo(fn() { code_block_wide(col, lines.get(), if numbers { digits.get() } else { 0 }) }),
-              make,
-            )
-            None => pan_lines(col, fn() { lines.get() }, fn(l : CodeBlockLine) -> Int { l.no }, make)
-          }
+          // (as wide as its widest line, made or not)
+          let wide = col.memo(fn() { code_block_wide(col, lines.get(), if numbers { digits.get() } else { 0 }) })
+          let _ = col.shrink(view::Live::Is(0.0)).fills_across(view::Live::Is(true)).min_width(view::Live::By(fn() { Some(wide()) }))
+          invar_long::rows_near(col, fn() { lines.get() }, fn(l : CodeBlockLine) -> Int { l.no }, tall=fn() {
+            let h = line_h(col)
+            fn(_l : CodeBlockLine) -> Double { h }
+          }, fn(slot : view::View, l : signals::Signal[CodeBlockLine]) -> Unit { code_block_line(slot, digits, lang_now, l, numbers, marks, style) })
         })
       })
       })
@@ -305,9 +291,8 @@ pub fn CodeBlock(
         }
         if gives_way {
           let _ = cap.shrink(view::Live::Is(1.0)).min_height(view::Live::Is(Some(0.0)))
-          let _ = base_sized(cap, fn(_w, h) { given.set(h) })
         }
-        let _ = ui::scroll_box(cap, scroll?=scroll, fill=false, fn(inner : view::View) -> Unit { body(inner) })
+        let _ = ui::scroll_box(cap, fill=false, body)
       })
     } else {
       body(w)
@@ -343,10 +328,10 @@ fn code_block_said(v : view::View, title : Option[() -> String], lang : () -> St
 fn code_block_line(
   slot : view::View,
   digits : signals::Computed[Int],
-  lang : () -> String,
+  lang : signals::Computed[String],
   l : signals::Signal[CodeBlockLine],
   numbers : Bool,
-  marked : () -> Array[Int],
+  marks : signals::Computed[Array[Int]],
   style : desktop_tokens::TextStyle,
 ) -> Unit {
   let _ = slot.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle)))
@@ -357,7 +342,7 @@ fn code_block_line(
   let _ = code_wash(slot, fill=fn() {
     let th = desktop_tokens::theme(slot)
     let under = surface_fill_here(slot)
-    if marked().contains(l.get().no) { desktop_tokens::code_mark_wash(th, under) } else { desktop_tokens::with_alpha(under, 0.0) }
+    if marks.get().contains(l.get().no) { desktop_tokens::code_mark_wash(th, under) } else { desktop_tokens::with_alpha(under, 0.0) }
   })
   if numbers {
     let _ = slot.box(fn(g : view::View) -> Unit {
@@ -373,7 +358,7 @@ fn code_block_line(
   let _ = slot.box(fn(row : view::View) -> Unit {
     let _ = code_line(row, pieces=fn() {
       let line = l.get()
-      code_pieces(line.words, code_line_runs(lang(), line.words, in_comment=line.open).0)
+      code_pieces(line.words, code_line_runs(lang.get(), line.words, in_comment=line.open).0)
     })
   })
 }

@@ -157,8 +157,7 @@ Each was seen; none is only suspected. The first list is worth the most: one men
 - **Words that turn in the change that puts a row in elsewhere.** The rows that were there are drawn over the new one for some
   100 ms (a button's, a toggle's or a change's tag's words). Two ways set out at one moment, and the later goes by the
   earlier. One mend was tried and refused by the Tester.
-- **Too many told of one write.** Past 64 readers a Tester stops: a `CodeBlock` of more than thirty lines whose language turns
-  (each line reads `lang` twice; `code_block_lines` could carry it), a `CommentThread` of twelve.
+- **Too many told of one write.** Past 64 readers a Tester stops: a `CommentThread` of twelve.
 - **A row said in points where words grow.** A `BillingSchedule`'s lanes at letters of 2, "Thought for 3s" in an answer at 1.5.
   The way is `row_grown`.
 

@@ -1,0 +1,507 @@
+///| A long column that is as tall as all its rows and makes only those near what shows of it (`rows_near`).
+///|
+///| What stands in it is the rows that can be seen, a few past them on either side, and a room of no ink as tall as each
+///| run of rows left out. So how tall it is, where each row stands and how far what holds it scrolls are what they are
+///| with every row made, and it needs no height of its own nor anything that scrolls it alone: it stands in a page as
+///| anything else does, and ten thousand rows cost a frame what a windowful does.
+///|
+///| Where it shows is worked out from the window and what scrolls it each time that is laid out or scrolled, and what
+///| comes into sight is made before that same frame is drawn: never a hole, however far it is thrown. As a row near what
+///| shows is missing, more of them than that are made at once the way it is scrolled, so the frames between only move
+///| what is drawn. Rows go only as others come (or as all of it is a window away), never on a frame that lays them out
+///| elsewhere, and never one that is still drawn in sight on its way out (pushed down by what opens over it) or holds the
+///| keys. Moved further than a window at once and drawn on its way there, it shows the rows of both its ends, none of
+///| those between.
+///|
+///| It follows one thing on a frame, where it is laid out itself, and only while a row of it is not made: once all are,
+///| as a short column's are when it has shown, they stay. What the window and what scrolls it show is told to all the
+///| columns in them at once. So a page may hold many.
+
+import "collections"
+import "signals"
+import "view"
+
+///| How far past what shows its rows are there at least, and one of them: where a screen reader goes next.
+let rows_near_past : Double = 48.0
+
+///| How far past it they are made as one there is missing, the way it is scrolled, and stay on either side: this share of
+///| what shows, `rows_near_ahead_least` at least. As far as Invar draws ahead of what a list moves, so no more frames
+///| than that has drawn anew are.
+let rows_near_ahead : Double = 0.25
+
+///| How far past it that is at least.
+let rows_near_ahead_least : Double = 128.0
+
+///| How small at least it is taken to be drawn (one growing in from nothing would show all of its rows).
+let rows_near_small : Double = 0.1
+
+///| A row that is made: `id`, what its node is kept by; its key; what it shows and how tall it stands; its node; and
+///| where it stands among all the rows.
+struct RowsNearRow[T, K] {
+  id : Int
+  key : K
+  item : signals::Signal[T]
+  tall : signals::Signal[Double]
+  mut node : Option[view::View]
+  mut at : Int
+}
+
+///| All the rows: what each shows, how far down each starts (and, last, where the last one ends), and the places of
+///| those that take the keys.
+struct RowsNearTable[T] {
+  rows : Array[T]
+  tops : Array[Double]
+  stops : Array[Int]
+}
+
+///| `rows`, each as tall as `tall` says, those that `stops` says take the keys told apart.
+fn rows_near_table[T](rows : Array[T], tall : (T) -> Double, stops : (T) -> Bool) -> RowsNearTable[T] {
+  let tops : Array[Double] = [0.0]
+  let at : Array[Int] = []
+  let mut foot = 0.0
+  for i, x in rows {
+    foot = foot + tall(x)
+    tops.push(foot)
+    if stops(x) {
+      at.push(i)
+    }
+  }
+  RowsNearTable::{ rows, tops, stops: at }
+}
+
+///| How many of `n`, from the first on, `are` so (all that are stand before those that are not).
+fn rows_near_count(n : Int, are : (Int) -> Bool) -> Int {
+  let mut lo = 0
+  let mut hi = n
+  while lo < hi {
+    let mid = (lo + hi) / 2
+    if are(mid) {
+      lo = mid + 1
+    } else {
+      hi = mid
+    }
+  }
+  lo
+}
+
+///| The row `y` down: the last that starts there or over it (the first, over all of them).
+fn RowsNearTable::at[T](self : RowsNearTable[T], y : Double) -> Int {
+  (rows_near_count(self.rows.length(), fn(i) { self.tops[i] <= y }) - 1).max(0)
+}
+
+///| How tall all of them are.
+fn RowsNearTable::all[T](self : RowsNearTable[T]) -> Double {
+  self.tops[self.rows.length()]
+}
+
+///| Of the rows that take the keys, those the keys can go to next from rows `lo` to `hi` (one past the last) and from
+///| outside the column: the nearest on either side, the first and the last.
+fn RowsNearTable::stops_by[T](self : RowsNearTable[T], lo : Int, hi : Int) -> Array[Int] {
+  let n = self.stops.length()
+  let over = rows_near_count(n, fn(i) { self.stops[i] < lo })
+  let under = rows_near_count(n, fn(i) { self.stops[i] < hi })
+  let out : Array[Int] = []
+  for i in [0, over - 1, under, n - 1] {
+    if i >= 0 && i < n {
+      out.push(self.stops[i])
+    }
+  }
+  out
+}
+
+///| Where a column that scrolls stands in the window, its top and its foot, told to all the columns of rows in it.
+struct RowsNearPane {
+  v : view::View
+  span : signals::Signal[(Double, Double)]
+}
+
+///| Those of the columns that scroll, each kept by its node.
+let rows_near_panes : view::Lent[RowsNearPane] = view::Lent::new()
+
+///| Where each of the columns that scroll `col` stands, the nearest first.
+fn rows_near_spans(col : view::View) -> Array[signals::Signal[(Double, Double)]] {
+  let out : Array[signals::Signal[(Double, Double)]] = []
+  let mut by = col.scroll_holding()
+  while by is Some(s) && s.shown_by() is Some(v) {
+    let pane = match v.lent(rows_near_panes) {
+      Some(p) if p.v == v => p
+      _ => {
+        let (_, y, _, h) = v.rect()
+        let p = RowsNearPane::{ v, span: signals::broadcast_signal((y, y + h)) }
+        let _ = v.lends(rows_near_panes, p)
+        let _ = v.on_layout(fn(_x, y, _w, h) { p.span.set((y, y + h)) })
+        p
+      }
+    }
+    out.push(pane.span)
+    by = match v.layout_parent() {
+      Some(over) => over.scroll_holding()
+      None => None
+    }
+  }
+  out
+}
+
+///| What hides `col` whole: something of no height that holds it, where it is seen nowhere.
+fn rows_near_hider(col : view::View) -> Option[view::View] {
+  let (_, top, _, foot) = col.tree.seen_bounds(col.id())
+  if foot > top {
+    return None
+  }
+  let mut at = col.layout_parent()
+  while at is Some(v) {
+    if v.rect().3 <= 0.0 {
+      return Some(v)
+    }
+    at = v.layout_parent()
+  }
+  None
+}
+
+///| A column: its node, what stands in it and what is known of where it shows.
+struct RowsNear[T, K] {
+  col : view::View
+  key : (T) -> K
+  // (what stands in it, in order: a row's `id`, or −1 − the number of a room)
+  stands : signals::Signal[Array[Int]]
+  rooms : Array[signals::Signal[Double]]
+  all : signals::Signal[Double]
+  mut table : RowsNearTable[T]
+  mut made : Array[RowsNearRow[T, K]]
+  mut ids : Int
+  // (from where to where in the window what it holds can show; how far down there it stands and how small it is drawn)
+  mut span : (Double, Double)
+  mut place : Option[(Double, Double)]
+  // (the end of following where it is laid out; none: all of its rows are made)
+  mut follows : Option[() -> Unit]
+  // (put away: the end of following what hides it, by which it is known to be taken out)
+  mut hidden : Option[() -> Unit]
+  // (how far down the window it is laid out, and the last frame on which that or its rows were otherwise)
+  mut laid : Double
+  mut turned : Int
+}
+
+///| How far down it shows from and to, where it is laid out (one still on its way in shows as it will once it is there).
+fn RowsNear::sight[T, K](self : RowsNear[T, K]) -> Option[(Double, Double)] {
+  guard self.place is Some((y, scale)) else { return None }
+  let (top, foot) = self.span
+  Some(((top - y) / scale, (foot - y) / scale))
+}
+
+///| The rows no further than `on` from what shows, and the next one on either side: the first of them and one past the
+///| last (none of them, where all of it is further).
+fn RowsNear::within[T, K](self : RowsNear[T, K], on : Double) -> (Int, Int) {
+  let t = self.table
+  let n = t.rows.length()
+  guard n > 0 && self.sight() is Some((from, to)) && to > from && to > 0.0 - on && from < t.all() + on else { return (0, 0) }
+  let lo = t.at(from - on).min(t.at(from) - 1)
+  let hi = t.at(to + on).max(t.at(to) + 1) + 1
+  (lo.max(0), hi.min(n))
+}
+
+///| How far past what shows rows are made as one there is missing, the way it is scrolled, and stay on either side.
+fn RowsNear::ahead[T, K](self : RowsNear[T, K]) -> Double {
+  match self.sight() {
+    Some((from, to)) => ((to - from) * rows_near_ahead).max(rows_near_ahead_least)
+    None => 0.0
+  }
+}
+
+///| Whether all of it is a window away from what shows, or more.
+fn RowsNear::far[T, K](self : RowsNear[T, K]) -> Bool {
+  match self.sight() {
+    Some((from, to)) => 2.0 * to - from < 0.0 || 2.0 * from - to > self.table.all()
+    None => false
+  }
+}
+
+///| The rows there for the keys alone, rows `lo` to `hi` (one past the last) being those near what shows: the one the
+///| keys are in, and those they can go to next from it, from what shows and from outside the column.
+fn RowsNear::keys[T, K](self : RowsNear[T, K], lo : Int, hi : Int) -> Array[Int] {
+  let all = self.table.stops_by(lo, hi)
+  if self.col.has_focus_within() {
+    for r in self.made {
+      if r.node is Some(v) && v.has_focus_within() {
+        all.push(r.at)
+        all.extend(self.table.stops_by(r.at, r.at + 1))
+      }
+    }
+  }
+  let out : Array[Int] = []
+  for i in all {
+    if (i < lo || i >= hi) && !out.contains(i) {
+      out.push(i)
+    }
+  }
+  out
+}
+
+///| Whether `r` is drawn from `top` to `foot` in the window.
+fn RowsNearRow::drawn[T, K](self : RowsNearRow[T, K], top : Double, foot : Double) -> Bool {
+  guard self.node is Some(v) && v.tree.drawn_bounds(v.id(), drawn=true) is Some((_, y, _, h)) else { return false }
+  y < foot && y + h > top
+}
+
+///| Room `k` made as tall as rows `from` to `to` (one past the last): what it stands as.
+fn RowsNear::room[T, K](self : RowsNear[T, K], k : Int, from : Int, to : Int) -> Int {
+  let tall = self.table.tops[to] - self.table.tops[from]
+  if k < self.rooms.length() {
+    self.rooms[k].set(tall)
+  } else {
+    self.rooms.push(signals::signal(tall))
+  }
+  -1 - k
+}
+
+///| The column looked at again, as where it shows is otherwise: nothing to see to once all of it is made, nor while it is
+///| put away.
+fn RowsNear::look[T, K](self : RowsNear[T, K]) -> Unit {
+  if self.follows is Some(_) && self.hidden is None && self.place is Some(_) {
+    self.settle(anew=false)
+    self.follow()
+  }
+}
+
+///| It stands `y` down the window and is drawn `h` tall, as it was placed last.
+fn RowsNear::placed[T, K](self : RowsNear[T, K], y : Double, h : Double) -> Unit {
+  let tall = self.col.placed_now().3
+  self.place = Some((y, if tall > 0.0 { (h / tall).max(rows_near_small) } else { 1.0 }))
+}
+
+///| Where the column is laid out followed while a row of it is not made, no longer once all are.
+fn RowsNear::follow[T, K](self : RowsNear[T, K]) -> Unit {
+  let whole = self.place is Some(_) && self.made.length() == self.table.rows.length()
+  match self.follows {
+    Some(stop) if whole => {
+      stop()
+      self.follows = None
+    }
+    None if !whole => self.follows = Some(self.col.on_layout(fn(_x, y, _w, h) {
+      self.placed(y, h)
+      self.look()
+    }))
+    _ => ()
+  }
+}
+
+///| Whether the column is put away. If so, it is looked at again once what hides it has a height.
+fn RowsNear::put_away[T, K](self : RowsNear[T, K]) -> Bool {
+  guard rows_near_hider(self.col) is Some(v) else { return false }
+  if self.hidden is None {
+    self.hidden = Some(v.on_layout(fn(_x, _y, _w, h) {
+      if h > 0.0 && self.hidden is Some(stop) {
+        stop()
+        self.hidden = None
+        self.look()
+      }
+    }))
+  }
+  true
+}
+
+///| What stands in the column set anew, where a row near what shows or one for the keys is not made yet, where all of it
+///| is far away or where its rows are others (`anew`).
+fn RowsNear::settle[T, K](self : RowsNear[T, K], anew~ : Bool) -> Unit {
+  let (lo, hi) = self.within(rows_near_past)
+  if !anew && lo == hi && self.made.is_empty() && self.table.stops.is_empty() {
+    return
+  }
+  let keys = self.keys(lo, hi)
+  let mut there = 0
+  let mut over = false
+  let mut under = false
+  for r in self.made {
+    if r.at >= lo && r.at < hi {
+      there = there + 1
+      over = over || r.at == lo
+      under = under || r.at == hi - 1
+    } else if keys.contains(r.at) {
+      there = there + 1
+    }
+  }
+  if !anew && there == hi - lo + keys.length() && !(lo == hi && self.made.length() > there && self.far()) {
+    return
+  }
+  // (put away, it makes nothing and lets go of nothing: as it was, it is there again as it is taken out)
+  let away = self.put_away()
+  if away && !anew {
+    return
+  }
+  // (laid out elsewhere, or its rows are: what draws them on their way there says so once all is laid out, so none goes
+  // on this frame. What changes between two frames is drawn on the next)
+  let tree = self.col.tree
+  let frame = tree.frame_seq() + (if tree.in_frame() { 0 } else { 1 })
+  let laid = match tree.laid_origin(self.col.id()) {
+    Some((_, y)) => y
+    None => self.laid
+  }
+  if anew || laid != self.laid {
+    self.laid = laid
+    self.turned = frame
+  }
+  // (made on the way it is scrolled: neither where it was moved further than what shows, nor where nothing is missing)
+  let (first, last) = self.within(self.ahead())
+  let lo = if under && !over { lo.min(first) } else { lo }
+  let hi = if over && !under { hi.max(last) } else { hi }
+  let keys = self.keys(lo, hi)
+  let was : Map[Int, RowsNearRow[T, K]] = Map::new()
+  let places : Array[Int] = []
+  let (_, top, _, foot) = tree.seen_bounds(self.col.id())
+  let (top, foot) = (top.max(0.0), foot.min(self.col.window_h()))
+  for r in self.made {
+    was.set(r.at, r)
+    if away || (r.at < lo || r.at >= hi) && !keys.contains(r.at) && (r.at >= first && r.at < last || self.turned == frame || r.drawn(top, foot)) {
+      places.push(r.at)
+    }
+  }
+  if !away {
+    for i in lo..<hi {
+      places.push(i)
+    }
+    places.extend(keys)
+  }
+  places.sort()
+  let rows = self.table.rows
+  let made : Array[RowsNearRow[T, K]] = []
+  let stands : Array[Int] = []
+  let mut next = 0
+  let mut rooms = 0
+  for i in places {
+    if i > next {
+      stands.push(self.room(rooms, next, i))
+      rooms = rooms + 1
+    }
+    let r = match was.get(i) {
+      Some(r) => r
+      None => {
+        self.ids = self.ids + 1
+        let tall = self.table.tops[i + 1] - self.table.tops[i]
+        RowsNearRow::{ id: self.ids, key: (self.key)(rows[i]), item: signals::signal_ref(rows[i]), tall: signals::signal(tall), node: None, at: i }
+      }
+    }
+    made.push(r)
+    stands.push(r.id)
+    next = i + 1
+  }
+  if next < rows.length() {
+    stands.push(self.room(rooms, next, rows.length()))
+  }
+  self.made = made
+  if stands != self.stands.untracked() {
+    self.stands.set(stands)
+  }
+}
+
+///| The rows are now those of `table`: each one made is found among them by its key, where it was or anywhere else, and
+///| given what it shows now; one no longer there is let go of.
+fn RowsNear::changed[T : Eq, K : collections::Hash + Eq](self : RowsNear[T, K], table : RowsNearTable[T]) -> Unit {
+  self.table = table
+  let rows = table.rows
+  let made : Array[RowsNearRow[T, K]] = []
+  let moved : Map[K, RowsNearRow[T, K]] = Map::new()
+  let taken : Map[Int, Bool] = Map::new()
+  for r in self.made {
+    if r.at < rows.length() && (self.key)(rows[r.at]) == r.key {
+      made.push(r)
+      taken.set(r.at, true)
+    } else {
+      moved.set(r.key, r)
+    }
+  }
+  if moved.length() > 0 {
+    for i, x in rows {
+      let k = (self.key)(x)
+      if moved.get(k) is Some(r) && !taken.contains(i) {
+        moved.remove(k)
+        r.at = i
+        made.push(r)
+        if moved.length() == 0 {
+          break
+        }
+      }
+    }
+  }
+  for r in made {
+    let now = rows[r.at]
+    if r.item.untracked() != now {
+      r.item.set(now)
+    }
+    r.tall.set(table.tops[r.at + 1] - table.tops[r.at])
+  }
+  self.made = made
+  self.all.set(table.all())
+  if self.follows is None && self.place is Some(_) {
+    let (_, y, _, h) = self.col.rect()
+    self.placed(y, h)
+  }
+  self.settle(anew=true)
+  self.follow()
+}
+
+///| `rows` (followed) one under another down `col`, a node of its own that holds nothing else: each known by its `key`,
+///| as tall as `tall` says (what that follows read once, then asked of each row) and made by `make` in a node of its
+///| own once it is near what shows (see the file's head), given what it shows as a signal that is set as that changes.
+///| Its node and all that is in it are let go of as it is scrolled away: what must outlast that is kept outside it.
+///| `stops`: whether a row takes the keys; the next one on either side is there out of sight too, so Tab goes from one to
+///| the other as though all were made.
+#render_thread
+pub fn rows_near[T : Eq, K : collections::Hash + Eq](
+  col : view::View,
+  rows : () -> Array[T],
+  key : (T) -> K,
+  tall~ : () -> (T) -> Double,
+  stops~ : (T) -> Bool = fn(_x) { false },
+  make : (view::View, signals::Signal[T]) -> Unit,
+) -> Unit {
+  let table = signals::computed_ref(fn(_was) { rows_near_table(rows(), tall(), stops) })
+  let near : RowsNear[T, K] = RowsNear::{
+    col,
+    key,
+    stands: signals::signal_ref([]),
+    rooms: [],
+    all: signals::signal(0.0),
+    table: RowsNearTable::{ rows: [], tops: [0.0], stops: [] },
+    made: [],
+    ids: 0,
+    span: (0.0, 0.0),
+    place: None,
+    follows: None,
+    hidden: None,
+    laid: 0.0,
+    turned: 0,
+  }
+  signals::untracked(fn() { near.changed(table.get()) })
+  col.reacts_by(fn() { table.get() }, fn(_a, _b) { false }, fn(t) { near.changed(t) }, at_start=false)
+  let _ = col.height(view::Live::By(fn() { Some(near.all.get()) }))
+  let spans = signals::untracked(fn() { rows_near_spans(col) })
+  // (as many columns as there are are told of the window: a broadcast)
+  let span = signals::broadcast_computed(fn(_was : Option[(Double, Double)]) -> (Double, Double) {
+    let mut top = 0.0
+    let mut foot = col.window_h()
+    for s in spans {
+      let (t, f) = s.get()
+      top = top.max(t)
+      foot = foot.min(f)
+    }
+    (top, foot)
+  })
+  col.reacts(fn() { span.get() }, fn(now) {
+    near.span = now
+    near.look()
+  })
+  col.each(fn() { near.stands.get() }, fn(i : Int) -> Int { i }, fn(slot : view::View, i : signals::Signal[Int]) -> Unit {
+    let i = i.untracked()
+    let _ = slot.shrink(view::Live::Is(0.0))
+    if i < 0 {
+      let _ = slot.height(view::Live::By(fn() { Some(near.rooms[-1 - i].get()) }))
+      return
+    }
+    for r in near.made {
+      if r.id == i {
+        r.node = Some(slot)
+        let _ = slot.height(view::Live::By(fn() { Some(r.tall.get()) }))
+        make(slot, r.item)
+      }
+    }
+  }, at_once=true)
+}

@@ -28,7 +28,8 @@ Three numbers, held by tests on every component, in every feel:
 | `idle == 0` | `desktop_audit::assert_idle_quiet` (2000 ms) | at rest nothing is drawn and nothing asks for a frame (the one frame a screen at rest may draw is the system's caret blinking in the text field that has the keys) |
 
 And one about data: work never grows with how much a component holds. Lists are windowed (`DataTable`, `Command`,
-`Select`, `PeopleList`, `MessageScroller` make only the rows in sight), never walked.
+`Select`, `PeopleList`, `MessageScroller` make only the rows in sight), never walked; what stands in a page as tall as all
+its lines (`CodeBlock`, `InlineDiff`) makes those near what shows as the page is scrolled (`invar_long::rows_near`).
 
 The way to keep `laid == 0`: lay out once, at the act, at the final shape; then move only what the compositor draws.
 Never animate a `width`, a `height`, a `padding` or a `gap`.

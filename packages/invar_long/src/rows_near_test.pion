@@ -1,0 +1,680 @@
+import "invar_audit"
+import "signals"
+import "ui"
+import "view"
+
+///| A page of the tests: `build` lays it out round the column of rows it is given, `play` does to it what is done and
+///| has frames drawn. `tall`: the window's height; `ride`: how far down each row is drawn off where it is laid.
+struct RowsNearTest {
+  build : (view::View, (view::View) -> Unit) -> Unit
+  play : (ui::Tester, (Int) -> Unit) -> Unit
+  rows : signals::Signal[Array[Int]]
+  tall : Double
+  ride : () -> Double
+}
+
+///| How tall row `i` is: every seventh more than the others.
+fn rows_near_test_tall(i : Int) -> Double {
+  if i % 7 == 0 { 45.5 } else { 20.0 }
+}
+
+///| Row `i` made in `slot`: its words, and every fifth one a button.
+fn rows_near_test_row(slot : view::View, i : signals::Signal[Int]) -> Unit {
+  let _ = slot.words(view::Live::By(fn() { "row \{i.get()}" }))
+  if i.untracked() % 5 == 0 {
+    let _ = slot.on_press(fn() { () }).focusable(view::Live::Is(true)).says(view::Live::By(fn() {
+      Some(view::said(view::Role::Button, label="row \{i.get()}"))
+    }))
+  }
+}
+
+///| The rows of `page` down a column in `p`: those near what shows (`near`), or every one, as anybody would write it.
+fn rows_near_test_column(p : view::View, page : RowsNearTest, near : Bool) -> Unit {
+  let make = fn(slot : view::View, i : signals::Signal[Int]) -> Unit {
+    let _ = slot.drawn_off(view::Live::By(fn() { (0.0, (page.ride)()) }))
+    rows_near_test_row(slot, i)
+  }
+  let _ = p.box(fn(col : view::View) {
+    let _ = col.shrink(view::Live::Is(0.0))
+    if near {
+      rows_near(col, fn() { page.rows.get() }, fn(i) { i }, tall=fn() { rows_near_test_tall }, stops=fn(i) { i % 5 == 0 }, make)
+    } else {
+      col.each(fn() { page.rows.get() }, fn(i : Int) -> Int { i }, fn(slot : view::View, i : signals::Signal[Int]) {
+        let _ = slot.shrink(view::Live::Is(0.0)).height(view::Live::By(fn() { Some(rows_near_test_tall(i.get())) }))
+        make(slot, i)
+      }, at_once=true)
+    }
+  })
+}
+
+///| The numbers from `from` up to `to`, that one not among them.
+fn rows_near_test_run(from : Int, to : Int) -> Array[Int] {
+  let out : Array[Int] = []
+  for i in from..<to {
+    out.push(i)
+  }
+  out
+}
+
+///| `n` rows and a page of them that is not played.
+fn rows_near_test_page(n : Int, build : (view::View, (view::View) -> Unit) -> Unit, tall~ : Double = 400.0) -> RowsNearTest {
+  RowsNearTest::{ build, play: fn(_t, _walk) { () }, rows: signals::signal_ref(rows_near_test_run(0, n)), tall, ride: fn() { 0.0 } }
+}
+
+///| A box in `p` as tall as `tall` says, `words` in it.
+fn rows_near_test_box(p : view::View, words : String, tall : () -> Double) -> Unit {
+  let _ = p.box(fn(v : view::View) {
+    let _ = v.height(view::Live::By(fn() { Some(tall()) })).shrink(view::Live::Is(0.0)).clips(view::Live::Is(true)).words(view::Live::Is(words))
+  })
+}
+
+///| A box in `p` that `open` opens, of no height while it is shut, `build` laid in it.
+fn rows_near_test_fold(p : view::View, open : signals::Signal[Bool], build : (view::View) -> Unit) -> Unit {
+  let _ = p.box(fn(card : view::View) {
+    let _ = card.shrink(view::Live::Is(0.0)).clips(view::Live::Is(true)).height(view::Live::By(fn() { if open.get() { None } else { Some(0.0) } }))
+    build(card)
+  })
+}
+
+///| `v` a box of the window's own size that `scroll` scrolls, `build` laid in it.
+fn rows_near_test_scrolls(v : view::View, scroll : view::Scroll, build : (view::View) -> Unit) -> Unit {
+  let _ = v.box(fn(area : view::View) {
+    let _ = area.width(view::Live::Is(Some(300.0))).height(view::Live::By(fn() { Some(area.window_h()) }))
+    let _ = ui::scroll_box(area, scroll~, build)
+  })
+}
+
+///| What shows of `t`'s window as it was drawn last: all that is drawn, in order, cut to what is seen of it.
+fn rows_near_test_seen(t : ui::Tester, tall : Double) -> String {
+  let sb = StringBuilder::new()
+  for r in t.drawn_instances_keyed() {
+    let (x0, y0) = (r[0].max(r[16]).max(0.0), r[1].max(r[17]).max(0.0))
+    let (x1, y1) = ((r[0] + r[2]).min(r[18]).min(300.0), (r[1] + r[3]).min(r[19]).min(tall))
+    if x1 > x0 && y1 > y0 {
+      for v in [r[0], r[1], r[2], r[3], r[5], r[11], r[12], x0, y0, x1, y1] {
+        sb.write_string("\{(v * 64.0).round()},")
+      }
+      sb.write_string(" ")
+    }
+  }
+  sb.to_string()
+}
+
+///| The page `of` makes, played with its rows near what shows made and with every one of them made: drawn the same on
+///| every frame. How many nodes are alive at its end, either way.
+fn rows_near_test_same(of : () -> RowsNearTest) -> (Int, Int) {
+  let run = fn(near : Bool) -> (Array[String], Int) {
+    let page = of()
+    let alive : signals::Ref[() -> Int] = signals::ref_new(fn() { 0 })
+    let t = ui::Tester::tree(fn(root : view::View) {
+      alive.v = fn() { root.tree.alive() }
+      (page.build)(root, fn(p : view::View) { rows_near_test_column(p, page, near) })
+    }, w=300.0, h=page.tall, fanout_limit=0, scroll_each_limit=0)
+    // (rows are put in and taken away at once, as an app does)
+    t.motion_unjudged(true)
+    let out : Array[String] = []
+    let walk = fn(n : Int) {
+      for _i in 0..<n {
+        let _ = t.frames(1, ms=1000.0 / 60.0)
+        out.push(rows_near_test_seen(t, page.tall))
+      }
+    }
+    walk(2)
+    (page.play)(t, walk)
+    let n = (alive.v)()
+    t.dispose()
+    (out, n)
+  }
+  let (few, few_alive) = run(true)
+  let (all, all_alive) = run(false)
+  debug_assert(few.length() == all.length(), "\{few.length()} frames, \{all.length()}")
+  for i, s in all {
+    debug_assert(few[i] == s, "frame \{i}:\nnear \{few[i]}\nall \{s}")
+  }
+  (few_alive, all_alive)
+}
+
+test "rows_near: drawn on each frame as every row made would be, wheeled, thrown, jumped, and as rows come and go" {
+  let (few, all) = rows_near_test_same(fn() {
+    let sc = view::Scroll::new()
+    let page = rows_near_test_page(1000, fn(root, rows) {
+      rows_near_test_scrolls(root, sc, fn(p : view::View) {
+        rows_near_test_box(p, "over", fn() { 150.0 })
+        rows(p)
+        rows_near_test_box(p, "under", fn() { 90.0 })
+      })
+    })
+    RowsNearTest::{
+      ..page,
+      play: fn(t, walk) {
+        for by in [40.0, 40.0, 333.0, 2000.0, -120.0, 9000.0, 90000.0, -500.0, -90000.0, 700.0] {
+          t.wheel(100.0, 200.0, by)
+          walk(4)
+        }
+        sc.put(12000.0)
+        walk(2)
+        // (put in over what shows; taken away from over it and from among it; turned round; all others; none; all again)
+        let all = rows_near_test_run(0, 1000)
+        let over = rows_near_test_run(2000, 2010)
+        over.extend(all)
+        let fewer : Array[Int] = []
+        let turned : Array[Int] = []
+        for i in all {
+          if i % 3 != 0 {
+            fewer.push(i)
+          }
+          turned.push(999 - i)
+        }
+        for rows in [over, fewer, turned, rows_near_test_run(5000, 5400), [], all] {
+          page.rows.set(rows)
+          walk(3)
+        }
+      },
+    }
+  })
+  debug_assert(few * 5 < all, "\{few} nodes near, \{all} with all made")
+}
+
+test "rows_near: in a box that scrolls in a page that scrolls, in a window that grows" {
+  let first : signals::Ref[Int] = signals::ref_new(0)
+  let _ = rows_near_test_same(fn() {
+    let (sc, own) = (view::Scroll::new(), view::Scroll::new())
+    let tall = signals::signal(200.0)
+    let alive : signals::Ref[() -> Int] = signals::ref_new(fn() { 0 })
+    let page = rows_near_test_page(400, fn(root, rows) {
+      alive.v = fn() { root.tree.alive() }
+      rows_near_test_scrolls(root, sc, fn(p : view::View) {
+        rows_near_test_box(p, "over", fn() { 250.0 })
+        let _ = p.box(fn(box : view::View) {
+          let _ = box.height(view::Live::By(fn() { Some(tall.get()) })).shrink(view::Live::Is(0.0))
+          let _ = ui::scroll_box(box, scroll=own, rows)
+        })
+        rows_near_test_box(p, "under", fn() { 900.0 })
+      })
+    }, tall=800.0)
+    RowsNearTest::{
+      ..page,
+      play: fn(t, walk) {
+        if first.v == 0 {
+          first.v = (alive.v)()
+        }
+        t.resize(300.0, 280.0)
+        walk(2)
+        for by in [(sc, 90.0), (own, 60.0), (sc, 150.0), (own, 2000.0), (sc, 300.0), (own, -900.0), (sc, -400.0)] {
+          by.0.put(by.0.drawn_now() + by.1)
+          walk(2)
+        }
+        t.resize(300.0, 800.0)
+        walk(2)
+        // (the box alone taller and lower, what it scrolls where it was)
+        for h in [230.0, 260.0, 500.0, 120.0] {
+          tall.set(h)
+          walk(2)
+        }
+      },
+    }
+  })
+  debug_assert(first.v < 40, "\{first.v} nodes in a box a quarter of the window tall")
+}
+
+test "rows_near: put away it makes nothing, there on the frame it is taken out; drawn small, all that shows is there" {
+  let put_away : signals::Ref[Int] = signals::ref_new(0)
+  let _ = rows_near_test_same(fn() {
+    let sc = view::Scroll::new()
+    let open = signals::signal(false)
+    let all_open = signals::signal(true)
+    let size = signals::signal(1.0)
+    let alive : signals::Ref[() -> Int] = signals::ref_new(fn() { 0 })
+    let page = rows_near_test_page(300, fn(root, rows) {
+      alive.v = fn() { root.tree.alive() }
+      rows_near_test_scrolls(root, sc, fn(p : view::View) {
+        let _ = p.scale(view::Live::By(fn() { size.get() })).padding(view::Live::Is((130.0, 0.0, 0.0, 0.0)))
+        rows_near_test_box(p, "over", fn() { 60.0 })
+        rows_near_test_fold(p, all_open, fn(card : view::View) { rows_near_test_fold(card, open, rows) })
+        rows_near_test_box(p, "under", fn() { 500.0 })
+      })
+    })
+    RowsNearTest::{
+      ..page,
+      play: fn(t, walk) {
+        if put_away.v == 0 {
+          put_away.v = (alive.v)()
+        }
+        for i in 0..<3 {
+          open.set(i != 1)
+          walk(2)
+          sc.put(700.0 * i.to_double())
+          walk(2)
+        }
+        // (its middle in the window's, whatever its size)
+        sc.put(3628.0)
+        for s in [1.6, 0.5, 0.25, 0.7, 1.0] {
+          size.set(s)
+          walk(2)
+          let mut shown = 0
+          for d in t.drawn() {
+            if d.words.starts_with("row ") && d.x + d.w > 0.0 && d.x < 300.0 && d.y + d.h > 0.0 && d.y < 400.0 {
+              shown = shown + 1
+            }
+          }
+          debug_assert(shown > (10.0 / s).to_int(), "drawn \{s} of its size, \{shown} rows show")
+        }
+        sc.put(100.0)
+        // (one fold in another: either shut, both, and each opened first)
+        for folds in [(false, true), (true, true), (false, false), (false, true), (true, true), (false, false), (true, false), (true, true)] {
+          all_open.set(folds.0)
+          open.set(folds.1)
+          walk(2)
+        }
+      },
+    }
+  })
+  debug_assert(put_away.v < 20, "\{put_away.v} nodes while it is put away")
+}
+
+test "rows_near: a row pushed out stays while it is drawn on its way, and goes after it" {
+  let (few, _all) = rows_near_test_same(fn() {
+    let sc = view::Scroll::new()
+    let over = signals::signal(40.0)
+    let off = signals::signal(0.0)
+    let page = rows_near_test_page(400, fn(root, rows) {
+      rows_near_test_scrolls(root, sc, fn(p : view::View) {
+        rows_near_test_box(p, "over", fn() { over.get() })
+        rows(p)
+      })
+    })
+    // (what is over it opens and shuts at once, each row drawn from where it was to where it is laid now)
+    let turns = fn(walk : (Int) -> Unit, to : Double) {
+      off.set(over.untracked() - to)
+      over.set(to)
+      walk(1)
+      for _i in 0..<8 {
+        off.set(off.untracked() * 0.6)
+        walk(1)
+      }
+      off.set(0.0)
+      walk(2)
+    }
+    RowsNearTest::{
+      ..page,
+      ride: fn() { off.get() },
+      play: fn(_t, walk) {
+        turns(walk, 340.0)
+        turns(walk, 40.0)
+        sc.put(1500.0)
+        walk(2)
+        turns(walk, 330.0)
+        sc.put(1650.0)
+        turns(walk, 40.0)
+        // (scrolled on: those that went out are let go of)
+        sc.put(4000.0)
+        walk(2)
+      },
+    }
+  })
+  debug_assert(few < 70, "\{few} nodes")
+}
+
+test "rows_near: ten thousand rows cost what a hundred do, a window away none of them, and nothing at rest" {
+  let run = fn(n : Int) -> Array[Int] {
+    let sc = view::Scroll::new()
+    let tree : signals::Ref[Option[view::Tree]] = signals::ref_new(None)
+    let size = signals::signal(1.0)
+    let page = rows_near_test_page(n, fn(root, rows) {
+      tree.v = Some(root.tree)
+      rows_near_test_scrolls(root, sc, fn(p : view::View) {
+        let _ = p.scale(view::Live::By(fn() { size.get() }))
+        rows_near_test_box(p, "over", fn() { 900.0 })
+        rows(p)
+      })
+    })
+    let t = ui::Tester::tree(fn(root : view::View) { (page.build)(root, fn(p : view::View) { rows_near_test_column(p, page, true) }) }, w=300.0, h=400.0, scroll_each_limit=0)
+    let out : Array[Int] = []
+    // (what the tree has done since the last frame told of)
+    let was = [0, 0, 0, 0, 0, 0]
+    let say = fn() {
+      if tree.v is Some(tr) {
+        out.push(tr.alive())
+        for i, c in [view::TreeCount::Made, view::TreeCount::LetGo, view::TreeCount::Laid, view::TreeCount::Visited, view::TreeCount::BindingsRun, view::TreeCount::Passes] {
+          let now = tr.work_count(c)
+          out.push(now - was[i])
+          was[i] = now
+        }
+      }
+    }
+    invar_audit::walk_on(t, 3)
+    say()
+    sc.put(900.0)
+    invar_audit::walk_on(t, 3)
+    for _i in 0..<30 {
+      t.wheel(100.0, 200.0, 40.0)
+      let _ = t.frames(1, ms=1000.0 / 60.0)
+      say()
+    }
+    for y in [500.0, 100.0, 0.0] {
+      sc.put(y)
+      invar_audit::walk_on(t, 2)
+    }
+    say()
+    // (the scroll bar gone first)
+    invar_audit::walk_on(t, 180)
+    debug_assert(invar_audit::host_frames_over(t, 500.0) == 0, "a frame drawn at rest")
+    // (drawn tiny, as what grows in from nothing starts: what a tenth of its size shows, no more)
+    t.motion_unjudged(true)
+    let mut tall = 900.0
+    for i in 0..<n {
+      tall = tall + rows_near_test_tall(i)
+    }
+    sc.put(tall / 2.0 - 200.0)
+    size.set(0.001)
+    invar_audit::walk_on(t, 2)
+    if tree.v is Some(tr) {
+      debug_assert(tr.alive() < 400, "\{tr.alive()} nodes for \{n} rows drawn tiny")
+    }
+    t.dispose()
+    out
+  }
+  let (hundred, many) = (run(100), run(10000))
+  // (each frame of the wheel's, after the first told of)
+  for i in 7..<hundred.length() {
+    debug_assert(many[i] == hundred[i], "\{i / 7}, \{i % 7}: \{hundred[i]} of a hundred rows, \{many[i]} of ten thousand")
+  }
+  // (alive before any of it showed, and once it is a window away again: its first row and its last, for the keys)
+  debug_assert(many[0] < 16 && many[many.length() - 7] == many[0], "\{many[0]} nodes, then \{many[many.length() - 7]}")
+}
+
+///| The row the keys are in, by what is read out of it.
+fn rows_near_test_focus(t : ui::Tester) -> String {
+  match t.focused() {
+    Some(n) => n.label
+    None => ""
+  }
+}
+
+test "rows_near: Tab goes through every row that takes the keys, either way, and one that has them stays as it is scrolled away" {
+  let sc = view::Scroll::new()
+  let page = rows_near_test_page(120, fn(root, rows) {
+    rows_near_test_scrolls(root, sc, fn(p : view::View) {
+      for words in ["over", "under"] {
+        let _ = p.box(fn(v : view::View) {
+          let _ = v.height(view::Live::Is(Some(700.0))).shrink(view::Live::Is(0.0)).focusable(view::Live::Is(true)).on_press(fn() { () }).says(view::Live::Is(Some(view::said(view::Role::Button, label=words))))
+        })
+        if words == "over" {
+          rows(p)
+        }
+      }
+    })
+  })
+  let t = ui::Tester::tree(fn(root : view::View) { (page.build)(root, fn(p : view::View) { rows_near_test_column(p, page, true) }) }, w=300.0, h=400.0)
+  invar_audit::walk_on(t, 2)
+  let told : Array[String] = []
+  for _i in 0..<26 {
+    t.tab()
+    invar_audit::walk_on(t, 40)
+    told.push(rows_near_test_focus(t))
+  }
+  let want = ["over"]
+  for i in 0..<24 {
+    want.push("row \{i * 5}")
+  }
+  want.push("under")
+  debug_assert(told == want, told.join(", "))
+  let back = [want[25]]
+  for _i in 0..<25 {
+    t.tab(back=true)
+    invar_audit::walk_on(t, 40)
+    back.push(rows_near_test_focus(t))
+  }
+  for i in 0..<26 {
+    debug_assert(back[i] == want[25 - i], back.join(", "))
+  }
+  // (the keys in a row: scrolled far away from it, they are in it still, and the next key goes on from it)
+  t.tab()
+  t.tab()
+  invar_audit::walk_on(t, 40)
+  debug_assert(rows_near_test_focus(t) == "row 5", rows_near_test_focus(t))
+  t.wheel(100.0, 200.0, 2500.0)
+  invar_audit::walk_on(t, 30)
+  debug_assert(rows_near_test_focus(t) == "row 5", rows_near_test_focus(t))
+  t.tab()
+  invar_audit::walk_on(t, 40)
+  debug_assert(rows_near_test_focus(t) == "row 10", rows_near_test_focus(t))
+  t.dispose()
+}
+
+test "rows_near: a row is made once while it is near, whatever comes in over it, and a key said twice is two rows" {
+  let sc = view::Scroll::new()
+  let rows = signals::signal_ref(rows_near_test_run(0, 200))
+  let made : Array[Int] = []
+  let t = ui::Tester::tree(fn(root : view::View) {
+    rows_near_test_scrolls(root, sc, fn(p : view::View) {
+      let _ = p.box(fn(col : view::View) {
+        rows_near(col, fn() { rows.get() }, fn(i) { i }, tall=fn() { fn(_i) { 20.0 } }, fn(slot, i) {
+          made.push(i.untracked())
+          let _ = slot.words(view::Live::By(fn() { "row \{i.get()}" }))
+        })
+      })
+    })
+  }, w=300.0, h=400.0)
+  t.motion_unjudged(true)
+  invar_audit::walk_on(t, 2)
+  let first = made.length()
+  // (three put in at its head: they alone are made)
+  let more = [1000, 1001, 1002]
+  more.extend(rows_near_test_run(0, 200))
+  rows.set(more)
+  invar_audit::walk_on(t, 2)
+  debug_assert(made.length() == first + 3, "made \{first}, then \{made.length()}")
+  rows.set([7, 7, 3, 7])
+  invar_audit::walk_on(t, 2)
+  let seen : Array[String] = []
+  for d in t.drawn() {
+    if d.words != "" {
+      seen.push("\{d.words} at \{d.y.round()}")
+    }
+  }
+  debug_assert(seen.join(", ") == "row 7 at 0, row 7 at 20, row 3 at 40, row 7 at 60", seen.join(", "))
+  t.dispose()
+}
+
+test "rows_near: scrolled a little at a time, one frame in ten makes rows and the others only move them; to and fro, none does" {
+  let sc = view::Scroll::new()
+  let tree : signals::Ref[Option[view::Tree]] = signals::ref_new(None)
+  let page = rows_near_test_page(1000, fn(root, rows) {
+    tree.v = Some(root.tree)
+    rows_near_test_scrolls(root, sc, rows)
+  })
+  let t = ui::Tester::tree(fn(root : view::View) { (page.build)(root, fn(p : view::View) { rows_near_test_column(p, page, true) }) }, w=300.0, h=400.0)
+  // (the frames of `n` turns of the wheel that made a node, and what the others laid out)
+  let turns = fn(n : Int, by : Double) -> (Int, Int) {
+    let mut made = 0
+    let mut laid = 0
+    for _i in 0..<n {
+      guard tree.v is Some(tr) else { return (0, 0) }
+      let was = (tr.work_count(view::TreeCount::Made), tr.work_count(view::TreeCount::Laid))
+      t.wheel(100.0, 200.0, by)
+      let _ = t.frames(1, ms=1000.0 / 60.0)
+      if tr.work_count(view::TreeCount::Made) > was.0 {
+        made = made + 1
+      } else {
+        laid = laid + tr.work_count(view::TreeCount::Laid) - was.1
+      }
+    }
+    (made, laid)
+  }
+  invar_audit::walk_on(t, 3)
+  sc.put(3000.0)
+  invar_audit::walk_on(t, 3)
+  let _ = turns(20, 10.0)
+  for by in [10.0, -10.0] {
+    let (made, laid) = turns(80, by)
+    debug_assert(made >= 5 && made <= 10 && laid == 0, "by \{by}: \{made} of 80 frames made rows, the others laid out \{laid}")
+  }
+  // (to and fro over one place: what the first turns made is there still)
+  let _ = turns(10, 6.0)
+  let _ = turns(10, -6.0)
+  for by in [6.0, -6.0, 6.0, -6.0] {
+    let (made, laid) = turns(10, by)
+    debug_assert(made == 0 && laid == 0, "by \{by}: \{made} of 10 frames made rows, the others laid out \{laid}")
+  }
+  t.dispose()
+}
+
+test "rows_near: its rows changed out of sight, it makes none; a hundred short ones make each row once and keep it" {
+  let sc = view::Scroll::new()
+  let rows = signals::signal_ref(rows_near_test_run(0, 500))
+  let few = signals::signal_ref(rows_near_test_run(0, 4))
+  let (long, short) = (signals::ref_new(0), signals::ref_new(0))
+  let column = fn(p : view::View, made : signals::Ref[Int], rows : () -> Array[Int]) -> Unit {
+    let _ = p.box(fn(col : view::View) {
+      let _ = col.shrink(view::Live::Is(0.0))
+      rows_near(col, rows, fn(i) { i }, tall=fn() { fn(_i) { 20.0 } }, fn(slot, i) {
+        made.v = made.v + 1
+        let _ = slot.words(view::Live::By(fn() { "row \{i.get()}" }))
+      })
+    })
+  }
+  let t = ui::Tester::tree(fn(root : view::View) {
+    rows_near_test_scrolls(root, sc, fn(p : view::View) {
+      column(p, long, fn() { rows.get() })
+      for n in 0..<100 {
+        rows_near_test_box(p, "over \{n}", fn() { 30.0 })
+        column(p, short, fn() { if n == 0 { few.get() } else { rows_near_test_run(0, 4) } })
+      }
+    })
+  }, w=300.0, h=400.0)
+  t.motion_unjudged(true)
+  invar_audit::walk_on(t, 2)
+  // (past the long one)
+  sc.put(10600.0)
+  invar_audit::walk_on(t, 4)
+  let was = long.v
+  for run in [rows_near_test_run(1000, 1500), rows_near_test_run(0, 500)] {
+    rows.set(run)
+    invar_audit::walk_on(t, 2)
+  }
+  debug_assert(long.v == was, "\{long.v - was} rows made of a column out of sight")
+  // (the short ones all seen, in a window as tall as they are, and then gone through)
+  t.resize(300.0, 11000.0)
+  invar_audit::walk_on(t, 2)
+  t.resize(300.0, 400.0)
+  for i in 0..<100 {
+    sc.put(20600.0 - i.to_double() * 100.0)
+    invar_audit::walk_on(t, 1)
+  }
+  debug_assert(short.v == 400, "\{short.v} rows made of 400")
+  // (one that has shown, and is a window away: its rows others)
+  few.set(rows_near_test_run(10, 14))
+  invar_audit::walk_on(t, 2)
+  debug_assert(short.v == 400, "\{short.v - 400} rows made of a short column out of sight")
+  t.dispose()
+}
+
+test "rows_near: moved a window away and, on its way there, to a third place: what is drawn on its way stays, and goes after it" {
+  let sc = view::Scroll::new()
+  let rows = signals::signal_ref(rows_near_test_run(0, 12))
+  let over = signals::signal(1000.0)
+  let off = signals::signal(0.0)
+  let col : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = ui::Tester::tree(fn(root : view::View) {
+    rows_near_test_scrolls(root, sc, fn(p : view::View) {
+      rows_near_test_box(p, "over", fn() { over.get() })
+      let _ = p.box(fn(c : view::View) {
+        col.v = Some(c)
+        let _ = c.shrink(view::Live::Is(0.0))
+        rows_near(c, fn() { rows.get() }, fn(i) { i }, tall=fn() { fn(_i) { 20.0 } }, fn(slot, i) {
+          let _ = slot.words(view::Live::By(fn() { "row \{i.get()}" })).drawn_off(view::Live::By(fn() { (0.0, off.get()) }))
+        })
+      })
+      rows_near_test_box(p, "under", fn() { 3000.0 })
+    })
+  }, w=300.0, h=400.0, fanout_limit=0, scroll_each_limit=0)
+  t.motion_unjudged(true)
+  let at = fn(words : String) -> Double {
+    for d in t.drawn() {
+      if d.words == words {
+        return d.y.round()
+      }
+    }
+    -1.0
+  }
+  let frame = fn() {
+    let _ = t.frames(1, ms=1000.0 / 60.0)
+  }
+  let stands = fn(row : Double, when : String) {
+    debug_assert(at("row 5") == row, "\{when}: row 5 at \{at("row 5")}, not \{row}")
+  }
+  invar_audit::walk_on(t, 2)
+  sc.put(900.0)
+  invar_audit::walk_on(t, 40)
+  stands(200.0, "at rest")
+  guard col.v is Some(c) else { return }
+  // (all of it made: moved up by what goes from over it, as its rows are many more. Only once that is laid out is it said
+  // to be drawn on its way)
+  over.set(0.0)
+  rows.set(rows_near_test_run(0, 400))
+  let _ = c.after_layout(fn() { off.set(1000.0) })
+  frame()
+  stands(200.0, "as it sets out")
+  off.set(900.0)
+  sc.put(901.0)
+  frame()
+  stands(99.0, "on its way")
+  // (and from there down, as far again)
+  over.set(2500.0)
+  let _ = c.after_layout(fn() { off.set(-1600.0) })
+  frame()
+  stands(99.0, "as it turns")
+  off.set(-1500.0)
+  frame()
+  stands(199.0, "on its way again")
+  // (there: once other rows come, those that went out are gone)
+  off.set(0.0)
+  sc.put(5500.0)
+  frame()
+  sc.put(5600.0)
+  frame()
+  sc.put(5800.0)
+  frame()
+  stands(-1.0, "after it")
+  t.dispose()
+}
+
+test "rows_near: in a box that grows with it up to a limit, rows it pushes out stay while they are drawn on their way" {
+  let sc = view::Scroll::new()
+  let rows = signals::signal_ref(rows_near_test_run(0, 8))
+  let off = signals::signal(0.0)
+  let col : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(box : view::View) {
+      let _ = box.max_height(view::Live::Is(Some(300.0)))
+      let _ = ui::scroll_box(box, scroll=sc, fill=false, fn(p : view::View) {
+        let _ = p.box(fn(c : view::View) {
+          col.v = Some(c)
+          let _ = c.shrink(view::Live::Is(0.0))
+          rows_near(c, fn() { rows.get() }, fn(i) { i }, tall=fn() { fn(_i) { 20.0 } }, fn(slot, i) {
+            let _ = slot.words(view::Live::By(fn() { "row \{i.get()}" })).drawn_off(view::Live::By(fn() { (0.0, if i.get() < 100 { off.get() } else { 0.0 }) }))
+          })
+        })
+      })
+    })
+  }, w=300.0, h=400.0)
+  t.motion_unjudged(true)
+  invar_audit::walk_on(t, 2)
+  guard col.v is Some(c) else { return }
+  // (thirty put in over the last four)
+  let more = rows_near_test_run(0, 4)
+  more.extend(rows_near_test_run(100, 130))
+  more.extend(rows_near_test_run(4, 8))
+  rows.set(more)
+  let _ = c.after_layout(fn() { off.set(-600.0) })
+  let _ = t.frames(1, ms=1000.0 / 60.0)
+  let seen : Array[String] = []
+  for d in t.drawn() {
+    if d.words == "row 5" || d.words == "row 112" {
+      seen.push("\{d.words} at \{d.y.round()}")
+    }
+  }
+  debug_assert(seen.join(", ") == "row 112 at 320, row 5 at 100", seen.join(", "))
+  t.dispose()
+}

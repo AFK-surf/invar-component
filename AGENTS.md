@@ -12,9 +12,10 @@ It houses two strictly isolated UI paradigms and a shared interactive playground
 - **Mobile** (`packages/mobile_{tokens,icon_pack,ui,audit,pages,shots,films,bench}`): detailed iOS/Android HIG, gesture,
   motion, preset, and audit rules live in [`packages/mobile_ui/AGENTS.md`](packages/mobile_ui/AGENTS.md) and
   [`docs/mobile/`](docs/mobile/CATALOG.md).
-- **Shared** (`packages/invar_{icons,audit}`). `packages/invar_icons`: Invar's own icons, drawn by the rules of
+- **Shared** (`packages/invar_{icons,long,audit}`). `packages/invar_icons`: Invar's own icons, drawn by the rules of
   [`docs/invar-icons-spec.md`](docs/invar-icons-spec.md). Both paradigms draw from it; it imports neither. How one is added,
-  moved, styled and reviewed: [`skills/invar-icons`](skills/invar-icons/SKILL.md). `packages/invar_audit`: what a drawn
+  moved, styled and reviewed: [`skills/invar-icons`](skills/invar-icons/SKILL.md). `packages/invar_long`: how what is
+  long costs what is seen of it (`rows_near`), with no look of its own; neither paradigm writes one. `packages/invar_audit`: what a drawn
   page of either side is held to alike, and what of it is seen; it imports neither, and each side's own audit adds what is
   its own (its words, its rules). A rule of both sides goes there, never into the two audits one by one.
 - **The guide** (`packages/invar_guide`, and `guide/` and `start/` in `packages/desktop_ui` and `packages/mobile_ui`): what those who write apps
@@ -113,6 +114,9 @@ This extra run stays out of routine PR checks and CI.
   (`scripts/check_motion_owned.py`: `MOTION_NOT_OWNED`). A shift that only adds to where a node is drawn is `moved_by`.
 - What makes things in a loop writes `for i in 0..<n`: in `for i = 0; …; …` every function made reads the last `i`
   (`LOOP_COUNTER`).
+- What stands in a page as tall as its data makes it (lines, rows) is laid by `invar_long::rows_near`, which makes the
+  rows near what shows alone; what is itself the scroller is a windowed list of Invar's (`scrolls_window`). Never an
+  `each` of rows that nobody counted.
 - Anything pressable has a name (`headless::button`, or `.says(...)`).
 - Non-public top-level names carry their file's prefix, so files in one package never clash.
 
