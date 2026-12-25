@@ -58,7 +58,7 @@ pub fn PlanHead(v : view::View, dialogs : desktop_ui::AlertDialogHost, on_copy~ 
 }
 
 ///| Every place, (id, name, icon), found by typing. Once, beside the dialogs. ⌘K opens it: then give a `SearchField` `shortcut=false`.
-pub fn FindPlace(root : view::View, places : Array[(String, String, String)], on_open~ : (String) -> Unit) -> Unit {
+pub fn FindPlace(root : view::View, places : Array[(String, String, invar_icons::Icon)], on_open~ : (String) -> Unit) -> Unit {
   let open = signals::signal(false)
   desktop_ui::CommandDialog(root, open~, on_select=on_open, items=fn() {
     collections::arr_map(places, fn(p) { desktop_ui::CommandItem::new(p.0, p.1, glyph=p.2, group="Go to") })

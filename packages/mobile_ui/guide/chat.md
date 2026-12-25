@@ -43,7 +43,7 @@ pub fn AgentChat(page : view::View, field~ : ui::Field, turns~ : () -> Array[Tur
   let tail = fn(v : view::View) -> Double { mobile_tokens::foot_of(v) + box_h.get() + mobile_tokens::sp_24 }
   mobile_ui::Screen(page, children=fn(screen) {
     mobile_ui::WindowedList(screen, keys=fn() { all.keys() }, scroll~, place~, follows_end=true, short_at_end=true, top=fn(v) { mobile_ui::nav_bar_room(v) }, foot=tail, empty=fn(v) {
-      mobile_ui::EmptyState(v, icon=invar_icons::message_circle(), title=fn() { "Ask about your garden" }, message=fn() { "What to sow now, what the leaves say." })
+      mobile_ui::EmptyState(v, icon=invar_icons::message_circle(), title=fn() { "Ask about your garden" }, message=fn() { "What to sow now." })
     }, row=fn(row, id) { agent_turn(row, fn() { all.get(id()).unwrap_or(Turn::{ id: "", mine: false, text: "", stage: Done }) }, on_retry) })
     mobile_ui::NavBar(screen, title=fn() { "Garden" }, scrolled=fn() { scroll.drawn_now() })
     mobile_ui::EasingEdge(screen, top=false, height=0.0, reach=tail, scroll=fn() { Some(scroll) })
@@ -82,7 +82,7 @@ fn agent_turn(row : view::View, turn : () -> Turn, on_retry : () -> Unit) -> Uni
 }
 ```
 
-The list opens at its end and stays there while words come; scrolled up it stays where one reads, and a round button leads back. The box stands on the keyboard while one types, and its
+The list opens at its end and stays there while words come; scrolled up it stays where one reads, and a round button leads back. The box stands on the keyboard, and its
 button stops an answer that comes: what was written so far stays, as `Done`.
 
 Where the work asks for it: `QuestionCard` (it asks back); the box's `modes=`, `attachments=`, `on_add=`; `RunCard` (it works on a phone). Between people: `Composer`, and a

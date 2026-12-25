@@ -60,7 +60,7 @@ pub fn BooksPage(page : view::View, books : () -> Array[Book], on_label~ : (Arra
         desktop_ui::DataColumn::new("year", "Year", cell=fn(i) { "\{books()[i].year}" }, align=.End, compare=fn(a, b) { books()[a].year - books()[b].year }),
       ]
     }, selected=fn() { picked.get() }, on_select=fn(ids) { picked.set(ids) }, actions=[
-      desktop_ui::DataTableAction::new("eye", fn() { "Open" }, on_press=fn(i) { on_open(books()[i].id) }),
+      desktop_ui::DataTableAction::new(invar_icons::eye(), fn() { "Open" }, on_press=fn(i) { on_open(books()[i].id) }),
     ])
   })
 }

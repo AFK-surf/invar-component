@@ -37,7 +37,7 @@ pub fn FolderRow(v : view::View, menu~ : mobile_ui::MenuHost, alert~ : mobile_ui
       }),
     ]
   }, children=fn(v) {
-    mobile_ui::Row(v, title=fn() { name.get() }, leading=.Glyph("folder", .Secondary), trailing=.Push, on_press=on_open)
+    mobile_ui::Row(v, title=fn() { name.get() }, leading=.Glyph(invar_icons::folder(), .Secondary), trailing=.Push, on_press=on_open)
   })
 }
 
