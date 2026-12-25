@@ -87,3 +87,5 @@ What these do by themselves:
 
 Where the work asks for it: `ReasoningSummary` (what it thought, folded), `QuestionCard` (it asks back), `CitedAnswer` (where it has it from), `ChatMarker` (a day, "new"),
 `AgentComposer` (ways to go about it, "Plan" and "Build"), `ModelPicker`. Several conversations are a list at the side: `guide lists`. Between people `ChatBubble` has the tail, `RichComposer` the `@`.
+A tool it called, a step of its work: a `Collapsible` that ends in its state (`trailing=` an `AgentStateTag`, `value=` the same in words) and holds a `CodeBlock` of what came back; steps of a step
+stand in it.

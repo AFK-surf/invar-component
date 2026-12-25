@@ -172,7 +172,7 @@ your own.
 | **`MenuSubArrow`** | The arrow at the end of a row that opens another list. | |
 | **`ResizablePanelGroup`** `ResizablePanel` `ResizableHandle` | Three or more parts with hands between them. | Two (`SplitView`). |
 | **`Accordion`** | Several titles that fold, one or many open: questions and answers. | One (`Collapsible`). |
-| **`Collapsible`** `DisclosureGroup` | One part that folds; the same on a ground of its own. | Several (`Accordion`). |
+| **`Collapsible`** `DisclosureGroup` | One part that folds; the same on a ground of its own. At its head's end how what it holds is doing (`value`, `trailing`). | Several (`Accordion`). |
 | **`ScrollArea`** | A part of a page with an edge, scrolled by itself. | A page (`Page`); a long list (`DataTable`). |
 | **`WellGroup`** | Rows on one grey ground, inside a dialog or a card. | Rows of a page (`Section`). |
 | **`TreeView`** | Things within things, opened and closed: folders, layers. | Places of the app (`Sidebar`). |
