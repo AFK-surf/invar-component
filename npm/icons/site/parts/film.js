@@ -12,9 +12,9 @@ const TWICE = 2; // how often each act is shown
 const lasts = (svg) => parseFloat(svg.match(/dur="([\d.]+)ms"/)?.[1]) || 0;
 
 export const html = (see) => `
-  <header>${said(["Frame by frame", "逐帧查看"], "h3")}${said(["Drag along the frames, or press the icon to hold it.", "沿画格拖动查看，点图标可暂停。"], "p")}</header>
-  <button type="button" class="large" aria-label="Pause" data-zh-label="暂停"><div>${see.draw(reel[0], LARGE)}</div><svg class="line" viewBox="0 0 ${LARGE} ${LARGE}" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="${see.line(reel[0], LARGE)}"/></svg></button>
-  <div class="plate" role="slider" tabindex="0" aria-label="Moment of the act" data-zh-label="动作的时刻" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+  <header>${said("Frame by frame", "h3")}${said("Drag along the frames, or press the icon to hold it.", "p")}</header>
+  <button type="button" class="large" aria-label="Pause" data-t-label><div>${see.draw(reel[0], LARGE)}</div><svg class="line" viewBox="0 0 ${LARGE} ${LARGE}" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="${see.line(reel[0], LARGE)}"/></svg></button>
+  <div class="plate" role="slider" tabindex="0" aria-label="Moment of the act" data-t-label aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
     <div class="frames">${Array.from({ length: FRAMES }, () => `<i></i>`).join("")}</div>
   </div>`;
 
@@ -69,7 +69,7 @@ export function start(page, el) {
     };
     frame = requestAnimationFrame(step);
   }
-  const word = () => (large.ariaLabel = paused ? page.t("Play", "播放") : page.t("Pause", "暂停"));
+  const word = () => (large.ariaLabel = paused ? page.t("Play it") : page.t("Pause"));
   function pause(to) {
     paused = to;
     word();
@@ -88,7 +88,7 @@ export function start(page, el) {
   const say = (t) => {
     plate.ariaValueMax = ms;
     plate.ariaValueNow = Math.round(t);
-    plate.ariaValueText = page.t(`${Math.round(t)} of ${ms} ms`, `${Math.round(t)} 毫秒，共 ${ms} 毫秒`);
+    plate.ariaValueText = page.t("{n} of {all} ms", { n: Math.round(t), all: ms });
   };
   const hold = (t) => {
     if (!ms) return;

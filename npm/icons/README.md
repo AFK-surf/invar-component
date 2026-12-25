@@ -188,7 +188,8 @@ These four icons remain upright even when the selected style leans.
 `npm run site` builds the [page that shows the set](https://afk-surf.github.io/invar-ui/icons/) into `site/dist`, to be served from anywhere, a folder on disk
 included. `index.html` is the first screen, whole in itself; the script, the drawings (`set.js`) and the engine
 (`acts.js`) come after it, each as it is wanted. Each part of the page is one file in `site/parts`, drawn at build and
-brought to life as it comes near; `site/ui.js` holds its controls, after those of `desktop_ui`. Still icons are drawn by
+brought to life as it comes near; `site/ui.js` holds its controls, after those of `desktop_ui`. `site/words` holds what the page says in each other language:
+the build stops where one lacks a sentence. Still icons are drawn by
 this package. `site/InterVariable.woff2` is the Latin of Inter 4, and `site/InterFirst.woff2` the few letters of its
 first screen (weight 600, optical size 32): new words there need it cut anew. Both are under the licence in
 `packages/desktop_tokens/fonts/OFL-Inter.txt`.

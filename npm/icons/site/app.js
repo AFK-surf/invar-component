@@ -1,8 +1,8 @@
 // The page of the set, brought to life. It stands drawn already (each part's `html`, at build); here it is only changed.
 import { motionOf, railsOf } from "./motion.js";
 import { parts } from "./parts/index.js";
-import { segmented, select } from "./ui.js";
-import { axes, code, mannerOf, plain, presets, views } from "./views.js";
+import { select } from "./ui.js";
+import { axes, code, mannerOf, plain, presets, solid, views } from "./views.js";
 
 const $ = (id) => document.getElementById(id);
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
@@ -11,7 +11,7 @@ const brought = (name) =>
   new Promise((done, fail) => {
     const there = () => done(self.sent[name]);
     if (self.sent?.[name]) return there();
-    const file = document.querySelector(`script[src="${name}.js"]`) ?? document.head.appendChild(Object.assign(document.createElement("script"), { src: `${name}.js` }));
+    const file = document.querySelector(`script[src^="${name}.js"]`) ?? document.head.appendChild(Object.assign(document.createElement("script"), { src: `${name}.js${ACTS}` }));
     if (file.failed) return fail();
     file.addEventListener("load", there);
     file.addEventListener("error", fail);
@@ -37,7 +37,7 @@ function work(left) {
 
 /* The few icons the first screen and the controls are made of come with this script (`FEW`, by build.mjs); the page works with
    them, and what shows the whole set waits for `whole`. */
-/* global FEW */
+/* global FEW, ACTS, bring, told, speak, wanted */
 const icons = new Map(FEW);
 const set = { groups: [], icons: [] };
 const see = views((name) => icons.get(name), set);
@@ -113,7 +113,6 @@ const warm = (motion) => {
   return motion;
 };
 
-let said;
 const page = {
   see, calm, later, choice, pick, rove, stop, stepOf,
   /** What is chosen in the sheet: an icon, which other parts show too, and the look the sheet has. The rest of the page stays plain. */
@@ -123,8 +122,13 @@ const page = {
     for (const what of ["scroll", "pointermove", "touchstart", "keydown"]) addEventListener(what, up, { once: true, passive: true });
     setTimeout(up, 4000);
   }),
-  zh: () => +(document.documentElement.lang === "zh-CN"),
-  t: (en, zh) => (page.zh() ? zh : en),
+  /** The language that is read, and what it brings: `ready` sentences, and `dict`, the icon each word stands for. */
+  lang: () => document.documentElement.lang,
+  bring,
+  /** English words in it, `{places}` filled. */
+  t: (en, places) => told(en, places),
+  /** A number as it is written there. */
+  n: (n) => n.toLocaleString(page.lang()),
   /** Chooses a name, a look, or both. */
   set(what) {
     page.of = { ...page.of, ...what };
@@ -138,12 +142,13 @@ const page = {
     near.unobserve(el);
     near.observe(el);
   },
-  /** `f` as the language changes. (`data-zh` texts change by themselves.) */
+  /** `f` as the language changes. (What is marked `data-t` changes by itself.) */
   onLang: (f) => langs.push(f),
-  /** The engine's own motion, once it is there: `(name, size, look) -> svg` that moves by itself, "" for one that stands still. */
-  motion: () => (page.engine ??= Promise.all([bytesOf("acts").then((r) => r.arrayBuffer()), whole]).then(async ([wasm, { index, blob }]) => warm(await motionOf(wasm, index, blob))).catch(() => () => "")),
-  /** Plays the icon in `at` once: what stands in `at` is drawn anew. */
-  async play(at, name, size, look = plain) {
+  /** (An engine and drawings of two versions number the icons apart: then all stand still, for each would turn into another.)
+   *  The engine's own motion, once it is there: `(name, size, look) -> svg` that moves by itself, "" for one that stands still. */
+  motion: () => (page.engine ??= Promise.all([bytesOf("acts").then((r) => r.arrayBuffer()), whole]).then(async ([wasm, { index, blob, numbers }]) => (self.sent.numbers === numbers ? warm(await motionOf(wasm, index, blob)) : () => "")).catch(() => () => "")),
+  /** Plays the icon in `at` once: what stands in `at` is drawn anew; one that has no motion only if it is to be there `still`. */
+  async play(at, name, size, look = plain, still = false) {
     if (at.until > performance.now()) return;
     at.until = Infinity;
     const motion = await page.motion();
@@ -151,7 +156,7 @@ const page = {
     if (at.until !== Infinity) return;
     const svg = drawnAt(motion, name, size, look);
     at.until = 0;
-    if (!svg) return;
+    if (!svg) return void (still && (at.innerHTML = see.draw(name, size, look)));
     at.innerHTML = svg;
     const ms = parseFloat(svg.match(/dur="([\d.]+)ms"/)?.[1]) || 800;
     at.until = performance.now() + ms;
@@ -171,12 +176,12 @@ const page = {
       done = document.execCommand("copy");
       area.remove();
     }
-    $("said").textContent = done ? page.t("Copied", "已复制") : page.t("Could not copy", "复制失败");
+    $("said").textContent = done ? page.t("Copied") : page.t("Could not copy");
     const mark = button?.querySelector("b");
     if (!mark || !done) return;
     mark.innerHTML = see.draw("check", 16);
-    clearTimeout(said);
-    said = setTimeout(() => (mark.innerHTML = see.draw("copy", 16)), 1400);
+    clearTimeout(mark.said);
+    mark.said = setTimeout(() => (mark.innerHTML = see.draw("copy", 16)), 1400);
   },
 };
 const langs = [];
@@ -212,7 +217,8 @@ $("d-copy").addEventListener("click", (e) => page.copy(see.draw(page.of.name, 24
 const host = (e) => e.target.closest?.("a, button, label, summary") ?? e.target.closest?.("[data-i]");
 const stir = (el) => {
   if (calm.matches) return;
-  for (const b of el.matches("[data-i]") ? [el] : el.querySelectorAll("[data-i]")) page.play(b, b.dataset.i, +(b.dataset.s ?? 16));
+  // (the act of `copy` ends in a tick, which here says that it is copied: it is left to `page.copy`)
+  for (const b of el.matches("[data-i]") ? [el] : el.querySelectorAll("[data-i]:not([data-i=copy])")) page.play(b, b.dataset.i, +(b.dataset.s ?? 16), b.hasAttribute("data-f") ? solid : plain);
 };
 document.addEventListener("pointerover", (e) => {
   const el = host(e);
@@ -223,7 +229,7 @@ document.addEventListener("focusin", (e) => e.target.matches(":focus-visible") &
 document.addEventListener("click", (e) => e.pointerType === "touch" && host(e) && stir(host(e)));
 
 /* Each part, as it comes near; those that show the set at large, once it is here */
-const shows = new Set(["stage", "sheet", "say"]);
+const shows = new Set(["stage", "sheet", "say", "eg", "over"]);
 const come = new IntersectionObserver((all) => {
   for (const { target, isIntersecting } of all) {
     if (!isIntersecting) continue;
@@ -235,15 +241,19 @@ const come = new IntersectionObserver((all) => {
 }, { rootMargin: "900px" });
 for (const id of Object.keys(parts)) come.observe($(id));
 
-segmented($("lang"), (to) => {
-  try {
-    localStorage.setItem("invar-icons-lang", to);
-  } catch {}
-  speak(to, later);
-  // (and again after the parts out of sight, whose words are changed when there is time)
-  const told = () => langs.forEach((f) => f());
-  told();
-  later(told);
+const tongue = select($("lang"), {
+  draw: (name, size) => see.draw(name, size),
+  onChange: async (to) => {
+    try {
+      localStorage.setItem("invar-icons-lang", to);
+    } catch {}
+    if (!(await speak(to, later))) return;
+    // (and again after the parts out of sight, whose words are changed when there is time)
+    const heard = () => langs.forEach((f) => f());
+    heard();
+    later(heard);
+  },
 });
+tongue.value = wanted;
 dock();
 document.documentElement.dataset.ready = "";
