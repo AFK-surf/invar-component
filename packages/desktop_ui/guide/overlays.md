@@ -4,7 +4,7 @@
 |---|---|---|
 | a control's keys, or more than its name (a glyph's comes by itself) | `Tooltip` | the pointer leaves, a press, Escape |
 | more about a name or a link | `HoverCard` | the pointer leaves, a press outside, Escape |
-| a few controls beside a button | `Popover` | a press outside, Escape |
+| a few controls beside a button | `Popover` | a press outside, Escape, Tab out of it |
 | acts on a thing | `MenuButton`, `ContextMenu` | a choice, a press outside, Escape |
 | a short task | `Dialog` | an answer, its ×, Escape; a press outside, until something was typed into it |
 | a yes before something is lost for good | `AlertDialog` | an answer, Escape (it is a "Cancel"); no press outside |
