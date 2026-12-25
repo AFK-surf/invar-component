@@ -1,17 +1,21 @@
 // Draws og.png, the picture a link to the page is shown with: `node og.mjs`, with Playwright at hand. Invar's dot, the name and
 // the licence, no more: it is mostly seen as small as a stamp.
 import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
+import { suisse } from "./suisse.mjs";
 const { chromium } = createRequire(import.meta.url)("playwright");
 
 const here = new URL("./", import.meta.url);
-const face = readFileSync(new URL("InterVariable.woff2", here)).toString("base64");
+const faces = await Promise.all(suisse.map(async ([file, weight]) => {
+  const got = await fetch(file);
+  if (!got.ok) throw new Error(`${file}: ${got.status}`);
+  return `@font-face { font-family: Suisse; font-weight: ${weight}; src: url(data:font/woff2;base64,${Buffer.from(await got.arrayBuffer()).toString("base64")}); }`;
+}));
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1200, height: 630 } });
 await page.setContent(`<style>
-  @font-face { font-family: Inter; font-weight: 100 900; src: url(data:font/woff2;base64,${face}); }
+  ${faces.join("\n  ")}
   * { margin: 0; box-sizing: border-box; }
-  body { position: relative; width: 1200px; height: 630px; background: #fff; color: #0d0d0d; font-family: Inter; font-optical-sizing: auto; -webkit-font-smoothing: antialiased; }
+  body { position: relative; width: 1200px; height: 630px; background: #fff; color: #0d0d0d; font-family: Suisse; -webkit-font-smoothing: antialiased; }
   body { display: grid; place-content: center; justify-items: center; }
   h1 { display: flex; align-items: center; gap: 28px; font-size: 112px; line-height: 120px; font-weight: 600; letter-spacing: -.045em; }
   /* (as tall as a capital, and level with it) */

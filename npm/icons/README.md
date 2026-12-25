@@ -1,6 +1,6 @@
 # @invar-ui/icons
 
-2,405 [Invar icons](https://afk-surf.github.io/invar-ui/#/icons) as tree-shakable ESM with TypeScript declarations.
+3,056 [Invar icons](https://afk-surf.github.io/invar-ui/#/icons) as tree-shakable ESM with TypeScript declarations.
 The package draws each icon synchronously at the requested size. React and Vue are optional peers.
 
 ```sh
@@ -190,9 +190,9 @@ included. `index.html` is the first screen, whole in itself; the script, the dra
 (`acts.js`) come after it, each as it is wanted. Each part of the page is one file in `site/parts`, drawn at build and
 brought to life as it comes near; `site/ui.js` holds its controls, after those of `desktop_ui`. `site/words` holds what the page says in each other language:
 the build stops where one lacks a sentence. Still icons are drawn by
-this package. `site/InterVariable.woff2` is the Latin of Inter 4, and `site/InterFirst.woff2` the few letters of its
-first screen (weight 600, optical size 32): new words there need it cut anew. Both are under the licence in
-`packages/desktop_tokens/fonts/OFL-Inter.txt`.
+this package. The page is set in Suisse Intl, which is licensed and not ours to hand on: no file of it is in this repository
+or in what is built. The page reads it from Comma's site (`site/suisse.mjs`), which allows it to, and stands in Arial scaled to
+the same widths where it can not.
 
 Icons move by the engine itself: `site/motion.wasm.gz` is `animated_glyph_svg` of `desktop_ui`, with what it calls and
 nothing else. After an icon is added or taken away (the build stops until then), or a gesture or the code of a motion
