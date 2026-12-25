@@ -36,17 +36,16 @@ def answer(p):
 
 def errors(told):
     """What the compiler found, short: each with its line and what it is called here; then how the components in it are called."""
-    # (from a line that cannot be read Pion goes on as if what it stands in were not there: all it says of names then follows from that)
-    unread = [d for d in told if d["code"] == "E_PARSE" and "top-level declaration" not in d["message"]]
-    unread = [d for i, d in enumerate(unread) if not i or (d["file"], d["line"]) != (unread[i - 1]["file"], unread[i - 1]["line"])]
-    told = unread or [d for d in told if d["code"] == "E_PARSE"][:1] or told
+    # (from a line that cannot be read Pion goes on as if what it stands in were not there: all that it says after it may follow from that)
+    unread = sorted((d for d in told if d["code"] == "E_PARSE"), key=lambda d: -d["line"])
+    told = list({d["file"]: d for d in unread}.values()) or told  # (the first of each file)
     # (what only follows from another would mislead: a type to be added, where a name is not known; a name out of a package that is not there)
     lost = {d["file"] for d in told if "unknown" in d["message"]}
     away = re.findall(r"imported package `(\w+)`", json.dumps(told))
     follows = lambda d: d["message"].startswith("cannot infer") and d["file"] in lost or re.search(rf"`(?:{'|'.join(away or '-')})::", d["message"])
     told = [d for d in told if not follows(d)]
-    rest = ": what else is wrong Pion can tell once these lines are right" * (told[0]["code"] == "E_PARSE")
-    out, named = [f"see: it does not compile, so nothing was drawn ({len(told)} errors{rest})"], []
+    rest = ": what else is wrong Pion can tell once this is right" * (told[0]["code"] == "E_PARSE")
+    out, named = [f"see: it does not compile, so nothing was drawn ({len(told)} error{'s' * (len(told) > 1)}{rest})"], []
     for d in sorted(told, key=lambda d: (d["file"], d["line"]))[:40]:
         line, said, mend = d["line"], d["message"], re.sub("^check .*", "", d.get("fixit") or "")
         text = read(d["file"]) if os.path.exists(d["file"]) else ""
