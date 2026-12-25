@@ -17,6 +17,7 @@
 
 **What the library does by itself.** The keys go into what opened, stay there, and go back to where they were; Escape closes the innermost first; what is too tall scrolls; it keeps clear of the
 window's edges. So no `focus()`, no `ScrollArea`, no box of your own that floats, no number that says what lies over what.
+Where Escape would throw away what took a while to write, `closes` keeps it up and asks first (`DialogHost::show` says how).
 
 **Undo, or ask?** Never both. What can be taken back is done at once and offers Undo: a thing deleted, a person taken out of the team (`Store::remove`, `Store::let_go`). What cannot (a mail that goes out, what ends for other people) is asked first, and the
 question says what goes and what stays; then it is done and not offered back. What ends everything asks for its name, written out: `ask_end`.

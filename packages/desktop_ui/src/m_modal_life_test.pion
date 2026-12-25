@@ -1,0 +1,176 @@
+import "desktop_audit"
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| A page with a dialog, a sheet, a drawer and a tray, each `New item` answered by `Add` (`busy`: at work), and asked by
+///| `closes` as it is put away: each with what opens it and what closes it.
+fn modal_life_test_page(closes : () -> Bool, busy~ : () -> Bool = fn() { false }) -> (ui::Tester, Array[(String, () -> Unit, () -> Unit)]) {
+  let (dialog, sheet, drawer, tray) = (DialogHost::new(), SheetHost::new(), DrawerHost::new(), TrayHost::new())
+  let title = fn() { "New item" }
+  let children = fn(b : view::View) -> Unit { Body(b, text=fn() { "Shown to all" }) }
+  let actions = [DialogAction::new(fn() { "Add" }, kind=DialogActionKind::Primary, loading=busy, on_press=fn() { () })]
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    Dialog(p, host=dialog)
+    Sheet(p, host=sheet, title~, actions~, closes~, children~)
+    Drawer(p, host=drawer, title~, actions~, closes~, children~)
+    MorphTray(p, host=tray)
+  })
+  (t, [
+    ("dialog", fn() { dialog.show(title~, body=children, actions~, closes~) }, fn() { dialog.close() }),
+    ("sheet", fn() { sheet.open() }, fn() { sheet.close() }),
+    ("drawer", fn() { drawer.open() }, fn() { drawer.close() }),
+    ("tray", fn() { tray.open(TrayStep::new("name", title~, answers=actions, build=fn(b, _host) { children(b) }), closes~) }, fn() { tray.close() }),
+  ])
+}
+
+test "m_modal_life: put away with no answer (Escape, its ×, a press beside it, a drawer drawn down) the app is asked once and may keep it up, where it rests; the app's own close asks nothing" {
+  let faults : Array[String] = []
+  let asked : signals::Ref[Int] = signals::ref_new(0)
+  let (t, kinds) = modal_life_test_page(fn() {
+    asked.v = asked.v + 1
+    false
+  })
+  for k in kinds {
+    let (kind, open, close) = k
+    open()
+    desktop_audit::walk_on(t, 60)
+    let stood = test_support_words(t, "New item")
+    let ways : Array[(String, () -> Unit)] = [
+      ("Escape", fn() { t.key(ui::key_escape) }),
+      ("its ×", fn() { t.click(view::Role::Button, label="Close") }),
+      ("beside", fn() { t.tap(20.0, 20.0) }),
+    ]
+    if kind == "drawer" {
+      ways.push(("drawn down", fn() { t.drag(stood.x + 40.0, stood.y + 4.0, stood.x + 40.0, stood.y + 300.0, steps=4) }))
+    }
+    for w in ways {
+      asked.v = 0
+      (w.1)()
+      desktop_audit::walk_on(t, 60)
+      if t.find("New item") is None || asked.v != 1 || (test_support_words(t, "New item").y - stood.y).abs() > 0.5 {
+        faults.push("\{kind}, \{w.0}: up \{t.find("New item") is Some(_)}, asked \{asked.v}")
+      }
+    }
+    asked.v = 0
+    close()
+    desktop_audit::walk_on(t, 60)
+    if t.find("New item") is Some(_) || asked.v != 0 {
+      faults.push("\{kind}, closed by the app: up \{t.find("New item") is Some(_)}, asked \{asked.v}")
+    }
+  }
+  t.dispose()
+  if faults.length() > 0 { abort(faults.join("\n")) }
+}
+
+test "m_modal_life: with an answer at work it is not put away, nor the app asked; an answer asks nothing" {
+  let faults : Array[String] = []
+  let asked : signals::Ref[Int] = signals::ref_new(0)
+  let busy = signals::signal(false)
+  let (t, kinds) = modal_life_test_page(fn() {
+    asked.v = asked.v + 1
+    true
+  }, busy=fn() { busy.get() })
+  for k in kinds {
+    let (kind, open, close) = k
+    let says = fn(what : String, stays : Bool, asks : Int) {
+      desktop_audit::walk_on(t, 60)
+      if (t.find("New item") is Some(_)) != stays || asked.v != asks {
+        faults.push("\{kind}, \{what}: up \{t.find("New item") is Some(_)}, asked \{asked.v}")
+      }
+    }
+    asked.v = 0
+    busy.set(true)
+    open()
+    desktop_audit::walk_on(t, 60)
+    t.key(ui::key_escape)
+    says("Escape with an answer at work", true, 0)
+    busy.set(false)
+    // (a tray's answer goes where the app takes it)
+    if kind == "tray" { close() } else { t.click(view::Role::Button, label="Add") }
+    says("answered", false, 0)
+    if test_support_idle(t) != 0 { faults.push("\{kind}: goes on drawing") }
+  }
+  t.dispose()
+  if faults.length() > 0 { abort(faults.join("\n")) }
+}
+
+test "m_modal_life: words half typed are asked about in an alert over it: kept, they are there, the keys in the field; discarded, both go and the keys are back on what opened it" {
+  let name = ui::Field::new()
+  let dialog = DialogHost::new()
+  let alert = AlertDialogHost::new()
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    Button(p, label=fn() { "Open" }, on_press=fn() {
+      dialog.show(
+        title=fn() { "New item" },
+        body=fn(b) { Field(b, label=fn() { "Name" }, children=fn(f) { Input(f, field=name) }) },
+        actions=[DialogAction::cancel()],
+        closes=fn() {
+          if name.text() != "" {
+            alert.show(title=fn() { "Discard “\{name.text()}”?" }, message=fn() { "It is kept nowhere." }, confirm_label=fn() { "Discard" }, on_confirm=fn() { dialog.close() })
+          }
+          name.text() == ""
+        },
+      )
+    })
+    Dialog(p, host=dialog)
+    AlertDialog(p, host=alert)
+  })
+  test_support_tab_to(t, "Open")
+  t.key(ui::key_enter)
+  desktop_audit::walk_on(t, 60)
+  t.type_text("Lens")
+  let asks = fn() {
+    t.key(ui::key_escape)
+    desktop_audit::walk_on(t, 60)
+    debug_assert(t.find("Discard “Lens”?") is Some(_) && t.find("New item") is Some(_), "not asked")
+  }
+  asks()
+  t.key(ui::key_escape)
+  desktop_audit::walk_on(t, 60)
+  debug_assert(t.find("Discard “Lens”?") is None && t.find("New item") is Some(_) && t.focused() is Some(s) && s.label == "Name", "kept: the keys on \{t.focus_said()}")
+  asks()
+  t.click(view::Role::Button, label="Discard")
+  desktop_audit::walk_on(t, 60)
+  debug_assert(t.find("New item") is None && t.find("Discard “Lens”?") is None, "not gone")
+  debug_assert(t.focused() is Some(s) && s.label == "Open", "gone: the keys on \{t.focus_said()}")
+  assert_eq(test_support_idle(t), 0)
+  t.dispose()
+}
+
+test "m_modal_life: a screen reader is told what it is about, as it is now" {
+  let told = fn(t : ui::Tester, role : view::Role) -> String { t.get(role).description }
+  let left = signals::signal(24)
+  let about = fn() { "\{left.get()} files go" }
+  let title = fn() { "Delete?" }
+  let children = fn(_b : view::View) -> Unit { () }
+  let (dialog, alert, share, sheet, drawer) = (DialogHost::new(), AlertDialogHost::new(), ShareDialogHost::new(), SheetHost::new(), DrawerHost::new())
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    Dialog(p, host=dialog)
+    AlertDialog(p, host=alert)
+    ShareDialog(p, host=share)
+    Sheet(p, host=sheet, title~, description=about, children~)
+    Drawer(p, host=drawer, title~, description=about, children~)
+  })
+  alert.show(title~, message=about, confirm_label=fn() { "Delete" }, on_confirm=fn() { () })
+  desktop_audit::walk_on(t, 60)
+  left.set(23)
+  desktop_audit::walk_on(t, 10)
+  assert_eq(told(t, view::Role::AlertDialog), "23 files go")
+  alert.close()
+  for k in [
+    ("dialog", fn() { dialog.show(title~, message=about, actions=[]) }, fn() { dialog.close() }),
+    ("share", fn() { share.show(message=about, link=fn() { "example.com/plan" }) }, fn() { share.close() }),
+    ("sheet", fn() { sheet.open() }, fn() { sheet.close() }),
+    ("drawer", fn() { drawer.open() }, fn() { drawer.close() }),
+  ] {
+    let (kind, open, close) = k
+    desktop_audit::walk_on(t, 60)
+    open()
+    desktop_audit::walk_on(t, 60)
+    debug_assert(told(t, view::Role::Dialog) == "23 files go", "\{kind}: \{told(t, view::Role::Dialog)}")
+    close()
+  }
+  t.dispose()
+}
