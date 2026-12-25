@@ -228,50 +228,37 @@ pub fn markdown_spans(line : String) -> Array[MdSpan] {
 ///| `src`'s blocks, in order.
 pub fn markdown_blocks(src : String) -> Array[MdBlock] {
   let out : Array[MdBlock] = []
-  for b in markdown_view_blocks(src) {
+  for b in markdown_lines_pieces(None, src, markdown_view_read).made {
     out.push(b.0)
   }
   out
 }
 
-///| `src`'s blocks, in order, each table with its lines as they are written (`""` with any other).
-fn markdown_view_blocks(src : String) -> Array[(MdBlock, String)] {
+///| The block the piece `p` of a text is (`None`: a blank line), and its lines where it is a table; `was`, what stood in its
+///| place as the text was read before.
+fn markdown_view_read(p : MarkdownLinesPart, was : Option[(MdBlock, Array[String])]) -> Option[(MdBlock, Array[String])] {
   let words = fn(lines : Array[String], at : MarkdownLinesWhere) -> Array[MdSpan] { markdown_spans(markdown_lines_shown(lines, at)) }
-  let out : Array[(MdBlock, String)] = []
-  let add = fn(b : MdBlock) { out.push((b, "")) }
-  for p in markdown_lines_parts(src) {
-    match p {
-      PartBlank => ()
-      // (past the fourth level, the smallest)
-      PartHeading(k, s) => add(MdBlock::Heading(if k > 4 { 4 } else { k }, markdown_spans(markdown_lines_trim(s))))
-      PartPara(lines) => add(MdBlock::Para(words(lines, InPara)))
-      PartItem(_, lines) => {
-        add(MdBlock::Bullet(match markdown_lines_task(lines) {
-          Some((done, lines)) => markdown_spans((if done { "[x] " } else { "[ ] " }) + markdown_lines_shown(lines, InItem))
-          None => words(lines, InBullet)
-        }))
-      }
-      PartNumbered(v, _, from, lines) => {
-        let lines = lines.copy()
-        lines[0] = lines[0].slice(from, lines[0].length()).to_string()
-        add(MdBlock::Numbered(v, words(lines, InItem)))
-      }
-      PartQuote(lines) => add(MdBlock::Quote(words(lines, InQuote)))
-      PartCode(lang, code) => add(MdBlock::Code(lang, code))
-      // (no block here is a rule: as written)
-      PartRule(line) => add(MdBlock::Para(markdown_spans(markdown_lines_trim(line))))
-      PartTable(lines) => {
-        let head = markdown_table_row(lines[0])
-        let n = head.length()
-        let rows : Array[Array[Array[MdSpan]]] = []
-        for i in 2..<lines.length() {
-          rows.push(markdown_table_filled(markdown_table_row(lines[i]), n, []))
-        }
-        out.push((MdBlock::Table(head, markdown_table_filled(markdown_table_aligns(lines[1]), n, MdLeft), rows), lines.join("\n")))
-      }
+  let block = match p {
+    PartBlank => return None
+    // (past the fourth level, the smallest)
+    PartHeading(k, s) => MdBlock::Heading(if k > 4 { 4 } else { k }, markdown_spans(markdown_lines_trim(s)))
+    PartPara(lines) => MdBlock::Para(words(lines, InPara))
+    PartItem(_, lines) => MdBlock::Bullet(match markdown_lines_task(lines) {
+      Some((done, lines)) => markdown_spans((if done { "[x] " } else { "[ ] " }) + markdown_lines_shown(lines, InItem))
+      None => words(lines, InBullet)
+    })
+    PartNumbered(v, _, from, lines) => {
+      let lines = lines.copy()
+      lines[0] = lines[0].slice(from, lines[0].length()).to_string()
+      MdBlock::Numbered(v, words(lines, InItem))
     }
+    PartQuote(lines) => MdBlock::Quote(words(lines, InQuote))
+    PartCode(lang, code) => MdBlock::Code(lang, code)
+    // (no block here is a rule: as written)
+    PartRule(line) => MdBlock::Para(markdown_spans(markdown_lines_trim(line)))
+    PartTable(lines) => return Some((markdown_table_read(lines, was), lines))
   }
-  out
+  Some((block, []))
 }
 
 ///| `spans` as pieces of words to set (bold `600`, or `700` over a heading's `600`).
@@ -308,16 +295,20 @@ pub fn MarkdownView(
   parent.box(fn(col : view::View) -> Unit {
     let _ = col.gap(view::Live::Is(mobile_tokens::md_block_gap)).min_width(view::Live::Is(Some(0.0)))
     // (the blocks read once per change of the words, each kept by its place and what it is)
-    let blocks = signals::computed_ref(fn(_) {
-      let out : Array[(Int, MdBlock, String)] = []
-      for i, b in markdown_view_blocks(source()) {
-        out.push((i, b.0, b.1))
+    let read = signals::computed_ref(fn(was) { markdown_lines_pieces(was, source(), markdown_view_read) })
+    // (each with its place, its lines where it is a table, and whether a heading stands over it)
+    let blocks = fn() -> Array[(Int, MdBlock, Array[String], Bool)] {
+      let out : Array[(Int, MdBlock, Array[String], Bool)] = []
+      let mut headed = false
+      for i, b in read.get().made {
+        out.push((i, b.0, b.1, headed))
+        headed = b.0 is Heading(_, _)
       }
       out
-    })
+    }
     // (a block being written while it is shown fills its lines in turn, told to each of its words once, as that begins)
-    let writing = md_writing(col, source, fn() { blocks.get().length() })
-    col.each(fn() { blocks.get() }, fn(p : (Int, MdBlock, String)) -> String {
+    let writing = md_writing(col, source, fn() { read.get().made.length() })
+    col.each(blocks, fn(p : (Int, MdBlock, Array[String], Bool)) -> String {
       let kind = match p.1 {
         Heading(l, _) => "h\{l}"
         Para(_) => "p"
@@ -329,16 +320,11 @@ pub fn MarkdownView(
         Table(head, _, _) => "t\{head.length()}"
       }
       "\{p.0}:\{kind}"
-    }, fn(slot : view::View, p : signals::Signal[(Int, MdBlock, String)]) -> Unit {
+    }, fn(slot : view::View, p : signals::Signal[(Int, MdBlock, Array[String], Bool)]) -> Unit {
       let first = p.untracked()
       if first.0 > 0 && !(first.1 is Heading(_, _)) {
         // (what a heading heads stands close under it; followed: the line over it may turn into a heading as it is written)
-        let _ = slot.margin(view::Live::By(fn() {
-          let all = blocks.get()
-          let at = p.get().0
-          let headed = at > 0 && at - 1 < all.length() && all[at - 1].1 is Heading(_, _)
-          (0.0, if headed { mobile_tokens::md_head_below - mobile_tokens::md_block_gap } else { 0.0 }, 0.0, 0.0)
-        }))
+        let _ = slot.margin(view::Live::By(fn() { (0.0, if p.get().3 { mobile_tokens::md_head_below - mobile_tokens::md_block_gap } else { 0.0 }, 0.0, 0.0) }))
       }
       markdown_view_block(slot, first.0, first.1, fn() { p.get().1 }, fn() { p.get().2 }, fn() { first.0 < writing.get() }, on_link, copy_text, on_copied, words)
       // (whatever it is, as tall as that where the room is short, never drawn under the next)
@@ -347,14 +333,14 @@ pub fn MarkdownView(
   })
 }
 
-///| One block in `slot` (`now`, followed: its words as they change; `written`, a table's lines as they are written;
+///| One block in `slot` (`now`, followed: its words as they change; `lines`, a table's as they are written;
 ///| `evens`, followed: whether its lines are evened, `md_text`).
 fn markdown_view_block(
   slot : view::View,
   at : Int,
   first : MdBlock,
   now : () -> MdBlock,
-  written : () -> String,
+  lines : () -> Array[String],
   evens : () -> Bool,
   on_link : Option[(String) -> Unit],
   copy_text : (String, (Bool) -> Unit) -> Unit,
@@ -412,8 +398,8 @@ fn markdown_view_block(
       let n = head.length()
       markdown_table(slot, n, fn() {
         match now() {
-          Table(head, aligns, rows) => MarkdownTableNow::{ written: written(), head, aligns, rows }
-          _ => MarkdownTableNow::{ written: "", head: markdown_table_filled([], n, []), aligns: markdown_table_filled([], n, MdLeft), rows: [] }
+          Table(head, aligns, rows) => MarkdownTableNow::{ lines: lines(), head, aligns, rows }
+          _ => MarkdownTableNow::{ lines: [], head: markdown_table_filled([], n, []), aligns: markdown_table_filled([], n, MdLeft), rows: [] }
         }
       }, evens, on_link)
     }
