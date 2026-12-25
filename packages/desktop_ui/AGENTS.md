@@ -1,3 +1,7 @@
+> **Writing an app with this package? This page is not for you.** In the app's own folder run `new` of the `ui.py` that lies in the package beside this one:
+> `python3 …/packages/invar_guide/ui.py new`. It puts a `ui.py` into the app and leaves its pages alone; `python3 ui.py guide` is then the guide that fits the
+> version the app is pinned to. What follows is for those who change the library itself.
+
 # Working in invar-ui
 
 Rules for anyone (person or agent) changing this repository. Keep them true in what you change. Desktop components for
@@ -305,7 +309,7 @@ An asymmetric glyph in a disc or a square says its decision (`OPTICAL_DISC_MISSI
 on top (`OPTICAL_AUTO_STACKED`); no local `dx` / `dy` numbers, no local optical helpers. A compact capsule
 (`capsule_compact_pad`) keeps its glyph's ink as far in as its words. `desktop_audit` holds each glyph to what was said
 of it and fails any perceptual centre pushed past its holder's middle (`optical-overcomp`). When to use which:
-`skills/invar-desktop/SKILL.md` (optical weight boundaries).
+`docs/desktop/TOKENS.md` §8 (optical weight boundaries).
 
 ## Glyphs beside words
 

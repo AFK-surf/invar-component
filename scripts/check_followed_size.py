@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""How big a thing is, read where it may not be: `[SIZE_NOT_FOLLOWED]`, `[SIZE_LAID_AGAIN]`, desktop and mobile alike.
+"""How big a thing is, read where it may not be: `[SIZE_NOT_FOLLOWED]`, `[SIZE_LAID_AGAIN]`, desktop and mobile alike,
+the two apps `ui.py new` copies (`packages/<side>_ui/start`) too.
 
 `View::laid_size()`, `rect()`, `placed_window_now()` and `laid_place_now()` say how a thing is laid out at the moment they
 are asked, and tell nobody when that changes: right in an event's handler, wrong in what is asked again only as what it
@@ -58,9 +59,9 @@ def _end(text, at):
 def size_faults(root=ROOT):
     faults = []
     packages = os.path.join(root, "packages")
-    for package in sorted(os.listdir(packages)) if os.path.isdir(packages) else []:
-        if not package.startswith(("desktop_", "mobile_")):
-            continue
+    held = sorted(p for p in os.listdir(packages) if p.startswith(("desktop_", "mobile_"))) if os.path.isdir(packages) else []
+    # (an app's pages too: the two apps `ui.py new` copies)
+    for package in (*held, "desktop_ui/start", "mobile_ui/start"):
         for _name, rel, path in cl.sources(f"packages/{package}/src", root=root):
             with open(path, encoding="utf-8") as f:
                 text = cl.strip_pion_source(f.read())

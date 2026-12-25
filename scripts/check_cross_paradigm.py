@@ -9,6 +9,8 @@ Desktop (`packages/desktop_*`) and Mobile (`packages/mobile_*`) are strictly iso
     `desktop_*` package, directly, via aliases, or transitively (`[DEP_CROSS_PARADIGM]`).
   - Only `packages/playground` may reach both `desktop_*` and `mobile_*`, and `packages/playground_window`, its native
     entry, through it alone: a component of either side named there is a fault.
+  - What people read and copy names no package of the other half, and not the word that asks `ui.py` for it, comments too: the
+    guide and the starter in `packages/desktop_ui`, and those in `packages/mobile_ui` (`[DOC_CROSS_PARADIGM]`).
   - No manifest may reference the retired mobile or component repositories (with or without `.git`).
 
 usage: python3 scripts/check_cross_paradigm.py [--root DIR]
@@ -205,8 +207,22 @@ def _bfs_find(graph, start, pred):
     return None
 
 
-def cross_paradigm_faults(root=ROOT):
+def doc_faults(root):
+    """The guide and the starter of a half that name the other one."""
     faults = []
+    for own, other in (("desktop", "mobile_\\w+|--phone"), ("mobile", "desktop_\\w+|--desktop")):
+        for part in ("guide", "start"):
+            for folder, dirs, files in os.walk(os.path.join(root, "packages", own + "_ui", part)):
+                dirs[:] = sorted(d for d in dirs if d not in ("build", "dist"))
+                for path in (os.path.join(folder, f) for f in sorted(files) if f.endswith((".md", ".pion", ".toml"))):
+                    for at, line in enumerate(open(path, encoding="utf-8"), 1):
+                        for named in re.findall(rf"(?<!\w)(?:{other})", line):
+                            faults.append(f"[DOC_CROSS_PARADIGM] {os.path.relpath(path, root)}:{at}: names `{named}`, which is the other half's")
+    return faults
+
+
+def cross_paradigm_faults(root=ROOT):
+    faults = doc_faults(root)
     ws_deps = {}
     root_manifest = os.path.join(root, "pion.toml")
     if os.path.isfile(root_manifest):

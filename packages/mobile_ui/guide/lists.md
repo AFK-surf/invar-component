@@ -1,0 +1,69 @@
+# Lists
+
+| What is listed | Take |
+|---|---|
+| things of one kind, each opened by a press | a `Row` each, on the page itself: `LoanRow` in the starter |
+| settings, facts, a few places to go | rows of a `WellGroup`: `SettingsPage`, `LoanPage` |
+| what one ticks off, or picks several of | `LeadingCheckRow`: below |
+| what happened, by time | `ActivityItem`; money in and out `TransactionRow`; a day's plans `AgendaDay` |
+| pictures one looks for by eye | `CoverGrid`; a few in passing `MediaStrip` |
+| an order one gives by hand | `ReorderList` |
+
+**The row** says which thing it is (its name, a picture where one helps), one line more, and one value at its end. The rest stands on the thing's own page. A press opens it; what is asked for
+first, what is late, stands first, and the word over a group says why it is one.
+
+## What the starter's list does
+
+Take `OutPage` as it is and write your own row and groups.
+
+- **`keys`** says what is shown, in which order: the search, the filter and the groups are all in that one place, and only keys come out of it.
+- **Five faces**: the list; on its way (`LoansWaiting`: as rows will stand); did not come (`LoansFailed`: with a way to ask again); nothing there yet (says what will stand here, and offers to
+  add the first); nothing found (says for what, and the search stays).
+- **Pulled down it asks again** (`Store::ask_for_loans`): what is there stays while it does, and also when it fails; then a toast says so.
+- **A swipe is a short cut** (`out_row`): the thing's own page has the same as a button, for a swipe is not to be seen. Two acts at the most, the red one last.
+- What is taken away is gone at once, and the toast brings it back: `Store::remove`.
+
+## Many rows
+
+A loop makes every row. With more than fifty, `see` and a test stop: UNVIRTUALIZED_SCROLL_EACH. `WindowedList` makes those in sight, for ten or ten thousand; it is the page's scroller, so it never
+stands in another. Its row is handed `key()`, which changes as the row is used again: read it where you show it, never keep it. Read the thing by `v.keyed_by`, never by going through the list: else
+each row is told of every change, and it stops with FAN_OUT.
+
+## What one ticks off
+
+```pion
+import "collections"
+import "mobile_ui"
+import "signals"
+import "view"
+
+#derive(Eq)
+pub struct Item {
+  id : String
+  name : String
+  is_done : Bool
+}
+
+///| `items` lives in the store; `top` and `foot` are the room its page keeps under its bars.
+pub fn TickList(v : view::View, items : signals::Signal[Array[Item]], scroll~ : view::Scroll, top~ : (view::View) -> Double, foot~ : (view::View) -> Double, on_open~ : (String) -> Unit) -> Unit {
+  let by_id = v.keyed_by(fn() { items.get() }, fn(it) { it.id })
+  // What is still to do first: ticked off, it sinks to the end, and comes back up when that was a slip.
+  let keys = v.memo(fn() -> Array[String] {
+    let shown = collections::arr_filter(items.get(), fn(it) { !it.is_done })
+    shown.extend(collections::arr_filter(items.get(), fn(it) { it.is_done }))
+    collections::arr_map(shown, fn(it) { it.id })
+  })
+  let turn = fn(id : String) {
+    items.set(collections::arr_map(items.untracked(), fn(it) { if it.id == id { Item::{ ..it, is_done: !it.is_done } } else { it } }))
+  }
+  mobile_ui::WindowedList(v, scroll~, top~, foot~, keys~, row=fn(row, key) {
+    let it = fn() { by_id.get(key()).unwrap_or(Item::{ id: "", name: "", is_done: false }) }
+    // (two presses on a row, here alone: the ring ticks it off, its words open it)
+    mobile_ui::LeadingCheckRow(row, title=fn() { it().name }, checked=fn() { it().is_done }, on_toggle=fn() { turn(signals::untracked(key)) }, on_press=fn() { on_open(signals::untracked(key)) })
+  }, empty=fn(v) {
+    mobile_ui::EmptyState(v, icon="list-check", title=fn() { "Nothing to do" }, message=fn() { "What you add stands here until it is done." })
+  })
+}
+```
+
+Several at once (delete, move): the same rows after "Select" in the bar, which then says "Done"; the acts stand in the page's foot, off while nothing is picked.

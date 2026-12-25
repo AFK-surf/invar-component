@@ -8,7 +8,7 @@ components by category.
 ## A new component
 
 Takes every gesture through the primitive named below and ships, with its first version and in the same commit, the
-tests that hold it to the contract here and to the motion rules in [AGENTS.md](AGENTS.md) (continuity on the
+tests that hold it to the contract here and to the motion rules in [AGENTS.md](../../packages/mobile_ui/AGENTS.md) (continuity on the
 compositor, interruption from where it is drawn, Reduce Motion). Never a gesture of its own, never tests added later.
 
 ## Everything a finger touches

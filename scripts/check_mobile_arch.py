@@ -484,7 +484,7 @@ ICON_BUTTON_CALL_RE = re.compile(r"\bIconButton\(")
 
 def check_round_tiers(root):
     faults = []
-    for rel_dir in ("packages/mobile_ui/src", "packages/mobile_pages/src"):
+    for rel_dir in ("packages/mobile_ui/src", "packages/mobile_pages/src", "packages/mobile_ui/start/src"):
         for name, rel, path in cl.sources(rel_dir, root=root):
             with open(path, encoding="utf-8") as f:
                 text = cl.strip_pion_source(f.read(), keep_strings=True)

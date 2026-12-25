@@ -1,3 +1,7 @@
+> **Writing an app with this package? This page is not for you.** In the app's own folder run `new` of the `ui.py` that lies in the package beside this one:
+> `python3 …/packages/invar_guide/ui.py new`. It puts a `ui.py` into the app and leaves its pages alone; `python3 ui.py guide` is then the guide that fits the
+> version the app is pinned to. What follows is for those who change the library itself.
+
 # Working in invar-ui (Mobile)
 
 Rules for anyone (person or agent) changing this repository. Keep them true in what you change.

@@ -243,10 +243,11 @@ def _visual_call(text, idx):
     return found
 
 
-def _library_sources(root, include_tests=False):
-    """`(name, rel, path)` of every source of the library a reader builds on: `desktop_ui` and `desktop_pages`."""
-    for rel_dir in (UI_SRC, PAGES_SRC):
-        yield from cl.sources(rel_dir, root=root, include_tests=include_tests)
+def _library_sources(root, where=(UI_SRC, PAGES_SRC)):
+    """`(name, rel, path)` of every source of the library a reader builds on: `desktop_ui` and `desktop_pages`. A rule that
+    takes a `where` holds for an app's pages too: `check_arch.py` asks it of the apps `ui.py new` copies."""
+    for rel_dir in where:
+        yield from cl.sources(rel_dir, root=root)
 
 
 # --- 1. Dependencies ---------------------------------------------------------------------------------------------
@@ -323,9 +324,9 @@ RAW_COLOR_RE = re.compile(r"\b0x[0-9A-Fa-f]{6,8}L\b")
 MASK_INK = {"0x000000FFL", "0x000000ffL"}
 
 
-def check_raw_colors(root):
+def check_raw_colors(root, where=(UI_SRC, PAGES_SRC)):
     faults = []
-    for name, rel, path in _library_sources(root):
+    for name, rel, path in _library_sources(root, where):
         stripped = cl.read_stripped(path)
         for m in RAW_COLOR_RE.finditer(stripped):
             if cl.is_atom(name) and m.group(0) in MASK_INK:
@@ -369,9 +370,9 @@ def _unwrap_jsx_expr(val):
     return s
 
 
-def check_raw_measures(root):
+def check_raw_measures(root, where=(UI_SRC, PAGES_SRC)):
     faults = []
-    for name, rel, path in _library_sources(root):
+    for name, rel, path in _library_sources(root, where):
         stripped = cl.read_stripped(path)
         seen_radius = set()
         seen_spacing = set()
@@ -446,9 +447,9 @@ def check_ui_local_values(root):
 WEIGHT_LITERAL_RE = re.compile(r"(?<![\w.])[4-7]00(?![\w.])")
 
 
-def check_weight_literals(root):
+def check_weight_literals(root, where=(UI_SRC, PAGES_SRC, TOKENS_SRC)):
     faults = []
-    for rel_dir in (UI_SRC, PAGES_SRC, TOKENS_SRC):
+    for rel_dir in where:
         for name, rel, path in cl.sources(rel_dir, root=root):
             if name == "type.pion":
                 continue
@@ -686,9 +687,9 @@ def _positional_args(call):
     return sum(1 for a in parts if not re.match(r"^\s*[A-Za-z_][A-Za-z0-9_]*\s*(=|~|\?=)", a) and a.strip())
 
 
-def check_way_bypass(root):
+def check_way_bypass(root, where=(UI_SRC, TOKENS_SRC, PAGES_SRC)):
     faults = []
-    for src in (UI_SRC, TOKENS_SRC, PAGES_SRC):
+    for src in where:
         for _name, rel, path in cl.sources(src, root=root):
             if rel == WAY_HOME:
                 continue
@@ -820,10 +821,10 @@ POINTER_STILL_LIT = {
 }
 
 
-def check_pointer_still(root):
+def check_pointer_still(root, where=(UI_SRC, PAGES_SRC)):
     """`pointed()` turns true as a row is scrolled under a pointer that stays still: nothing is chosen by it."""
     faults = []
-    for name, rel, path in _library_sources(root):
+    for name, rel, path in _library_sources(root, where):
         if name in POINTER_STILL_LIT:
             continue
         stripped = cl.read_stripped(path)
@@ -867,10 +868,10 @@ def _split_top(text):
     return [p for p in parts if p]
 
 
-def check_logical_sides(root):
+def check_logical_sides(root, where=(UI_SRC, PAGES_SRC)):
     """Sides that differ left and right are a start and an end: said as those, the direction turns them."""
     faults = []
-    for name, rel, path in _library_sources(root):
+    for name, rel, path in _library_sources(root, where):
         if name in LOGICAL_SIDES_SCREEN:
             continue
         stripped = cl.read_stripped(path)
@@ -900,10 +901,10 @@ ONE_DIRECTION_FILES = {
 }
 
 
-def check_one_direction(root):
+def check_one_direction(root, where=(UI_SRC, PAGES_SRC)):
     """Which way a page reads is asked in a few places alone; a component says how far along the reading it goes."""
     faults = []
-    for name, rel, path in _library_sources(root):
+    for name, rel, path in _library_sources(root, where):
         if name == "direction.pion":
             continue
         stripped = cl.read_stripped(path)
@@ -1023,9 +1024,9 @@ def _said_apart(text):
     return out
 
 
-def check_curves_and_presses(root):
+def check_curves_and_presses(root, where=(UI_SRC, PAGES_SRC)):
     faults = []
-    for name, rel, path in _library_sources(root):
+    for name, rel, path in _library_sources(root, where):
         stripped = cl.read_stripped(path)
 
         def at(i):

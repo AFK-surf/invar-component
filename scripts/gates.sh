@@ -75,10 +75,13 @@ derive_scope() {
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     case "$f" in
-      packages/desktop_*|skills/invar-desktop|skills/invar-desktop/*|skills/invar-icons|skills/invar-icons/*)
+      packages/desktop_*|skills/invar-desktop|skills/invar-desktop/*|skills/invar-icons|skills/invar-icons/*|docs/desktop|docs/desktop/*)
         has_desktop=1 ;;
       packages/mobile_*|skills/invar-mobile|skills/invar-mobile/*|docs/mobile|docs/mobile/*)
         has_mobile=1 ;;
+      # (the guide and `ui.py` are held by `task_guide`, whatever the scope: any that looks over the workspace will do)
+      packages/invar_guide|packages/invar_guide/*|skills/invar-ui|skills/invar-ui/*)
+        has_desktop=1 ;;
       packages/playground|packages/playground/*|packages/playground_window|packages/playground_window/*)
         has_playground=1 ;;
       *)
@@ -344,6 +347,20 @@ task_static_fast() {
   python3 scripts/check_doc_names.py
 }
 
+# The guide for app authors, the two apps it begins with and the commands of `ui.py`. Where none of them nor a script is
+# what changed, their code is only compiled, so that what a change to a component breaks in them shows;
+# `scripts/release_tests.sh` runs all of it before a pin is raised.
+task_guide() {
+  local base="$changed_from"
+  local how=()
+  if [ -z "$base" ] && [ -n "$ci_phase" ]; then base="HEAD^"; fi
+  if [ -n "$base" ] && base="$(git merge-base "$base" HEAD 2> /dev/null)" &&
+    git diff --quiet "$base" -- packages/invar_guide skills/invar-ui packages/{desktop,mobile}_ui/{guide,start} scripts; then
+    how+=(--types)
+  fi
+  PIONC="$compiler" python3 scripts/check_guide.py ${how[@]+"${how[@]}"}
+}
+
 # On its own: with a cold compiler cache it builds the tokens (seconds), so it runs beside the script gates.
 task_doc_colors() {
   python3 scripts/check_doc_colors.py
@@ -487,6 +504,7 @@ if [ "$scope" != playground ]; then
 fi
 renice -n 5 -p "$$" > /dev/null
 spawn_task "doc_colors" task_doc_colors
+spawn_task "guide" task_guide
 spawn_task "selftest_desktop" python3 scripts/selftest_gates.py --suite desktop
 spawn_task "icon_ir" python3 scripts/check_icon_ir.py --strict ${hygiene[@]+"${hygiene[@]}"}
 spawn_task "static_fast" task_static_fast

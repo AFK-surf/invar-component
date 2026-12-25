@@ -1,0 +1,131 @@
+///| The sheet to lend something, or to change what was noted.
+///| Its fields are made once, with the store, so what was typed is still there when the sheet is swept away by mistake;
+///| closing it with something unsaved asks first.
+
+import "headless_core"
+import "hostapi"
+import "mobile_ui"
+import "signals"
+import "ui"
+import "view"
+
+pub struct LoanForm {
+  sheet : mobile_ui::SheetHost
+  days : mobile_ui::SheetHost
+  thing : ui::Field
+  who : ui::Field
+  worth : ui::Field
+  note : ui::Field
+  due : signals::Signal[Option[headless_core::CalDate]]
+  // The loan as it was when the form opened, and whether it was sent once: only then does a field say what is wrong.
+  was : signals::Signal[Loan]
+  tried : signals::Signal[Bool]
+}
+
+pub fn LoanForm::new() -> LoanForm {
+  LoanForm::{
+    sheet: mobile_ui::SheetHost::new(),
+    days: mobile_ui::SheetHost::new(),
+    thing: ui::Field::new(),
+    who: ui::Field::new(),
+    worth: ui::Field::new(),
+    note: ui::Field::new(),
+    due: signals::signal(None),
+    was: signals::signal(Loan::new()),
+    tried: signals::signal(false),
+  }
+}
+
+pub fn LoanForm::open(self : LoanForm, loan : Loan) -> Unit {
+  self.thing.set(loan.thing)
+  self.who.set(loan.who)
+  self.worth.set(if loan.worth > 0 { "\{loan.worth}" } else { "" })
+  self.note.set(loan.note)
+  self.due.set(loan.due)
+  self.was.set(loan)
+  self.tried.set(false)
+  self.sheet.open(detent=.Large)
+}
+
+///| The loan as the form says it now. (Its worth is -1 where what was typed is no number: never what it was.)
+fn LoanForm::now(self : LoanForm) -> Loan {
+  Loan::{ ..self.was.get(), thing: self.thing.text().trim(), who: self.who.text().trim(), worth: self.worth_typed().unwrap_or(-1), note: self.note.text().trim(), due: self.due.get() }
+}
+
+///| What was typed as its worth: nothing is 0, and what is no whole number is `None`.
+fn LoanForm::worth_typed(self : LoanForm) -> Option[Int] {
+  let words = self.worth.text().trim()
+  if words == "" { return Some(0) }
+  guard words.to_int() is Some(n) && n >= 0 else { return None }
+  Some(n)
+}
+
+///| Keeps the loan and closes; or stays, with the caret in the first field that is wrong.
+fn LoanForm::save(self : LoanForm, app : Store) -> Unit {
+  let loan = signals::untracked(fn() { self.now() })
+  self.tried.set(true)
+  if loan.thing == "" {
+    self.thing.focus()
+  } else if loan.who == "" {
+    self.who.focus()
+  } else if loan.worth < 0 {
+    self.worth.focus()
+  } else {
+    self.was.set(loan)
+    app.keep(loan)
+    self.sheet.close()
+  }
+}
+
+///| The usual times take one press; any other day is picked from a calendar.
+fn LoanForm::due_choices(self : LoanForm) -> Array[mobile_ui::MenuItem] {
+  let in_days = fn(label : String, days : Int) -> mobile_ui::MenuItem { mobile_ui::MenuItem::new(label, on_press=fn() { self.due.set(Some(today().add_days(days))) }) }
+  [
+    in_days("In a week", 7),
+    in_days("In two weeks", 14),
+    in_days("In a month", 30),
+    mobile_ui::MenuItem::new("Another day…", on_press=fn() { self.days.open(detent=.Large) }),
+    mobile_ui::MenuItem::new("No date", section=true, on_press=fn() { self.due.set(None) }),
+  ]
+}
+
+pub fn LoanSheet(v : view::View, app : Store) -> Unit {
+  let form = app.form
+  let new = fn() -> Bool { form.was.get().id == 0 }
+  let wrong = fn(when : () -> Bool, words : String) -> () -> Option[String] { fn() { if form.tried.get() && when() { Some(words) } else { None } } }
+  let ask = fn() {
+    if form.now() != form.was.get() {
+      app.alert.show(title=fn() { "Discard what you typed?" }, message=fn() { "It is not saved yet." }, actions=fn() {
+        [
+          mobile_ui::AlertAction::new("Discard", style=.AlertDestructive, on_press=fn() { () }),
+          mobile_ui::AlertAction::new("Keep editing", on_press=fn() { form.sheet.open(detent=.Large) }),
+        ]
+      })
+    }
+  }
+  mobile_ui::Sheet(v, host=form.sheet, detents=[.Large], on_closed=ask, head=fn(head) {
+    mobile_ui::SheetHead(head, title=fn() { if new() { "Lend something" } else { "Edit" } }, on_close=fn() { form.sheet.close() }, confirm=(fn() { if new() { "Add" } else { "Save" } }, fn() { form.save(app) }))
+  }, content=fn(sheet) {
+    // (a new one starts with the keyboard up, once the sheet itself has had the focus)
+    let _ = ui::after(sheet, 1.0, fn() { if form.was.untracked().id == 0 { form.thing.focus() } })
+    mobile_ui::SheetGroups(sheet, children=fn(groups) {
+      mobile_ui::WellGroup(groups, label=fn() { "What and to whom" }, children=fn(group) {
+        // (the keyboard's Return goes on to the next field)
+        mobile_ui::TextField(group, field=form.thing, style=.InRow, placeholder=fn() { "Thing" }, on_submit=fn() { form.who.focus() }, error=wrong(fn() { form.thing.text().trim() == "" }, "Say what you lend."))
+        mobile_ui::TextField(group, field=form.who, style=.InRow, placeholder=fn() { "Who has it" }, on_submit=fn() { form.worth.focus() }, error=wrong(fn() { form.who.text().trim() == "" }, "Say who has it."))
+      })
+      mobile_ui::WellGroup(groups, label=fn() { "Terms" }, children=fn(group) {
+        mobile_ui::MenuRow(group, title=fn() { "Due back" }, value=fn() { match form.due.get() { Some(day) => day_words(day); None => "No date" } }, on_open=fn(from) { app.menu.show(from, fn() { form.due_choices() }) })
+        mobile_ui::TextField(group, field=form.worth, style=.InRow, label=fn() { "Worth" }, placeholder=fn() { app.currency.get() + "0" }, keyboard=hostapi::ime_action_number, error=wrong(fn() { form.worth_typed() is None }, "Write a whole number, such as 40."))
+      })
+      mobile_ui::WellGroup(groups, label=fn() { "Note" }, children=fn(group) {
+        mobile_ui::TextArea(group, field=form.note, style=.InRow, placeholder=fn() { "Note" })
+      })
+    })
+  })
+  let picked = fn() -> Option[headless_core::DateRange] { match form.due.get() { Some(day) => Some(headless_core::DateRange::normalized(day, day)); None => None } }
+  // (told its today only once, so it is made again on another day)
+  v.switch_by(fn() { app.day.get() }, fn(v, today) {
+    mobile_ui::DateSheet(v, host=form.days, mode=.Day, today~, value=picked, is_disabled=fn(day) { day.to_epoch_days() < form.was.untracked().lent.to_epoch_days() }, on_apply=fn(day) { form.due.set(match day { Some(d) => Some(d.start); None => None }) })
+  })
+}

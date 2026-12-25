@@ -1,0 +1,93 @@
+///| All that is asked of the loans, and done to them.
+///| A page calls these and changes nothing itself, so an undo, a check and a test have one place.
+
+import "collections"
+
+///| Asks the server for the loans. Where there is a list already it stays, and only a toast says that this failed.
+pub fn Store::ask_for_loans(self : Store) -> Unit {
+  let has_list = match self.load.untracked() { Ready | Refreshing => true; _ => false }
+  self.load.set(if has_list { Refreshing } else { Loading })
+  self.server.ask(fn(answer) {
+    // (the answer may come when the account has been left)
+    guard self.signed_in.untracked() else { return }
+    self.load.set(if has_list || answer is Some(_) { Ready } else { Failed })
+    match answer {
+      Some(loans) => self.loans.set(loans)
+      None => if has_list { self.toast.show(.Failure, fn() { "Can't load the list" }) }
+    }
+  })
+}
+
+pub fn Store::loan(self : Store, id : Int) -> Option[Loan] {
+  collections::arr_find_first(self.loans.get(), fn(l) { l.id == id })
+}
+
+///| What is out: due soonest first, without a date last.
+pub fn Store::lent_out(self : Store) -> Array[Loan] {
+  let out = collections::arr_filter(self.loans.get(), fn(l) { l.back is None })
+  let day = fn(l : Loan) -> Int { match l.due { Some(day) => day.to_epoch_days(); None => 1000000 } }
+  collections::arr_sort_by(out, fn(a, b) { day(a) - day(b) })
+  out
+}
+
+pub fn Store::late_count(self : Store) -> Int {
+  collections::arr_filter(self.lent_out(), fn(l) { l.is_late() }).length()
+}
+
+///| What came back, the latest first.
+pub fn Store::returned(self : Store) -> Array[Loan] {
+  let back = collections::arr_filter(self.loans.get(), fn(l) { l.back is Some(_) })
+  let day = fn(l : Loan) -> Int { match l.back { Some(day) => day.to_epoch_days(); None => 0 } }
+  collections::arr_sort_by(back, fn(a, b) { day(b) - day(a) })
+  back
+}
+
+///| Opens the form for a new loan: `thing` and its worth filled in where it was lent before.
+pub fn Store::lend(self : Store, thing~ : String = "", worth~ : Int = 0) -> Unit {
+  let days = self.lend_for.untracked()
+  let due = if days > 0 { Some(today().add_days(days)) } else { None }
+  self.form.open(Loan::{ ..Loan::new(), thing, worth, due })
+}
+
+///| Keeps a loan: a new one (id 0), or the changed one in the place of the old.
+pub fn Store::keep(self : Store, loan : Loan) -> Unit {
+  if loan.id != 0 {
+    self.change(loan.id, fn(_old) { loan })
+  } else {
+    let id = collections::arr_fold(self.loans.untracked(), 0, fn(most, l) { most.max(l.id) }) + 1
+    self.add(Loan::{ ..loan, id })
+    self.toast.show(.Success, fn() { "\{loan.thing} added" })
+  }
+}
+
+pub fn Store::got_back(self : Store, loan : Loan) -> Unit {
+  self.change(loan.id, fn(l) { Loan::{ ..l, back: Some(today()) } })
+  self.done("\{loan.thing} is back", fn() { self.change(loan.id, fn(l) { Loan::{ ..l, back: None } }) })
+}
+
+pub fn Store::remove(self : Store, loan : Loan) -> Unit {
+  self.put(collections::arr_filter(self.loans.untracked(), fn(l) { l.id != loan.id }))
+  // (only this one comes back: what was changed since stays)
+  self.done("\{loan.thing} deleted", fn() { self.add(loan) })
+}
+
+fn Store::add(self : Store, loan : Loan) -> Unit {
+  let loans = self.loans.untracked().copy()
+  loans.push(loan)
+  self.put(loans)
+}
+
+fn Store::change(self : Store, id : Int, to : (Loan) -> Loan) -> Unit {
+  self.put(collections::arr_map(self.loans.untracked(), fn(l) { if l.id == id { to(l) } else { l } }))
+}
+
+///| Every change comes through here: the pages show it at once, and the server is told.
+fn Store::put(self : Store, loans : Array[Loan]) -> Unit {
+  self.loans.set(loans)
+  self.server.keep(loans)
+}
+
+///| Says what was done, long enough to read it and to take it back.
+fn Store::done(self : Store, words : String, undo : () -> Unit) -> Unit {
+  self.toast.show(.Success, fn() { words }, ms=5000.0, action=(fn() { "Undo" }, undo))
+}

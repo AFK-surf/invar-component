@@ -1,0 +1,88 @@
+import "hostapi"
+import "signals"
+import "ui"
+import "view"
+
+///| What `net` asks, answered by the test: `answer(t, 0, …)` says something of the first.
+struct StateServer {
+  asked : Array[Int]
+}
+
+fn StateServer::new() -> StateServer {
+  let server = StateServer::{ asked: [] }
+  hostapi::set_http_host(hostapi::HttpHost::{
+    open: fn(id, _method, _url, _headers, _body) {
+      server.asked.push(id)
+      hostapi::http_started
+    },
+    cancel: fn(_id) { },
+  })
+  server
+}
+
+fn StateServer::answer(self : StateServer, t : ui::Tester, nth : Int, what : (Int) -> hostapi::HttpEvent) -> Unit {
+  let (json, bytes) = hostapi::http_message(what(self.asked[nth]))
+  if bytes.is_empty() { t.post(hostapi::http_channel, json) } else { t.post(hostapi::http_channel, json, bytes~) }
+  t.frames(2)
+}
+
+fn state_words(answer : Result[String, String]) -> String {
+  match answer {
+    Ok(text) => "came: " + text
+    Err(why) => "did not: " + why
+  }
+}
+
+test "two are asked for at once: one comes in pieces, one is not there" {
+  let server = StateServer::new()
+  let heard : Array[String] = []
+  let t = ui::Tester::tree(fn(_root : view::View) {
+    let net = Net::new()
+    net.get("https://example.com/a", fn(answer) { heard.push(state_words(answer)) })
+    net.get("https://example.com/b", fn(answer) { heard.push(state_words(answer)) })
+  })
+  let bytes = "Süd".to_bytes()
+  server.answer(t, 0, fn(id) { .Meta(id, 200, "{}") })
+  server.answer(t, 1, fn(id) { .Meta(id, 404, "{}") })
+  server.answer(t, 0, fn(id) { .Chunk(id, bytes.slice(0, 2)) })
+  server.answer(t, 0, fn(id) { .Chunk(id, bytes.slice(2, bytes.length())) })
+  server.answer(t, 1, fn(id) { .End(id) })
+  server.answer(t, 0, fn(id) { .End(id) })
+  t.dispose()
+  hostapi::set_http_host(hostapi::HttpHost::none())
+  if heard != ["did not: The server answered 404.", "came: Süd"] { panic(heard.join(" | ")) }
+}
+
+test "where nothing can be fetched, that is said at once" {
+  let heard : Array[String] = []
+  let t = ui::Tester::tree(fn(_root : view::View) { Net::new().get("https://example.com/a", fn(answer) { heard.push(state_words(answer)) }) })
+  t.dispose()
+  if heard != ["did not: This program cannot reach a server."] { panic(heard.join(" | ")) }
+}
+
+test "a list is read, and something else is refused" {
+  if names_in("[{\"name\": \"North\"}, {\"name\": \"Süd\"}]") != Some(["North", "Süd"]) { panic("the names were not read") }
+  if names_in("[{\"name\": 7}]") != None || names_in("<html>") != None { panic("read what is no list of names") }
+}
+
+test "kept is said only where it was" {
+  let t = ui::Tester::tree(fn(_root : view::View) { })
+  if keep("halls", "North") { panic("nobody keeps it, and it was said to be kept") }
+  t.set_app_said("halls", "North")
+  if !keep("halls", "North") { panic("it was kept, and that was not said") }
+  let day = today().format_iso()
+  t.dispose()
+  if day != "2026-09-21" { panic("a test's day is \{day}") }
+}
+
+test "what changes is kept, and what was there already is not told again" {
+  let halls = signals::signal("North")
+  let t = ui::Tester::tree(fn(root : view::View) { keep_on(root, "halls", fn() { halls.get() }) })
+  t.frames(2)
+  if !t.app_told("halls").is_empty() { panic("told as the app started: " + t.app_told("halls").join(" | ")) }
+  halls.set("North, Süd")
+  t.frames(2)
+  let told = t.app_told("halls")
+  t.dispose()
+  if told != ["North, Süd"] { panic("told: " + told.join(" | ")) }
+}

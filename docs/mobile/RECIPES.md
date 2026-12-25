@@ -351,4 +351,4 @@ pub fn MyRuns(app : view::View, runs~ : nav::NavController[String]) -> view::Vie
 | A destructive confirmation and a toast (`DialogHost::show`, `DialogAction`, `ToastHost::show`) | `ask_delete` in `detail_page` (`detail.pion`); the Log out row in `settings_page` (`settings.pion`); the layers in `pages_overlays` (`detail.pion`) |
 | A foot bar: a round button beside the one commit (`EasingEdge` at the foot, `FootBar`, `gives_way`, `Button(kind=Ink, fill=true)`) | the end of `detail_page` in `detail.pion` |
 | A segmented switch between two lists (`Segmented` in `PageInset(side=Chrome)`) | `detail_page` in `detail.pion` |
-| An account row with an avatar, switches in `SettingRow` | `settings_avatar`, `settings_switch`, `settings_page` in `settings.pion` |
+| An account row with an avatar, switches in `ToggleRow` | `settings_avatar`, `settings_page` in `settings.pion` |
