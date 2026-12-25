@@ -169,8 +169,6 @@ Each was seen; none is only suspected. The first list is worth the most: one men
 
 - As the words or the last attachment of an `AgentComposer` go, what it held and the page over it are at their end in one
   frame, behind a card still on its way: its `CardMorph` moves the card alone.
-- A `FieldGroup`'s help line makes its room in one frame where there is no error, and a red mark is seen there for two: its foot
-  follows the error alone, and nothing said counts as one.
 - Letters at 1.6 and 2: the seven figures in the middle of a `ShareChart` are cut, and at 320 pt its names have no room. At
   320 pt the hex figure of a `ColorPicker` runs out of its field.
 - An `AmountPair` whose figure stands on two lines moves 10 pt in one frame as the two trade; an open menu of units fades where
