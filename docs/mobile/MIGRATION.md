@@ -19,6 +19,9 @@ the components are built against that revision's `view` and `ui`, and are tested
 mobile_tokens = { git = "https://github.com/AFK-surf/invar-ui.git", rev = "<sha>", subdir = "packages/mobile_tokens" }
 mobile_ui = { git = "https://github.com/AFK-surf/invar-ui.git", rev = "<sha>", subdir = "packages/mobile_ui" }
 view = { git = "https://github.com/AFK-surf/invar.git", rev = "<the rev invar-ui's pion.toml names>", subdir = "packages/view" }
+
+[native]
+allow_deps = ["halt", "host", "hostapi"]
 ```
 
 Nothing moves under a pinned commit: an app that stays on the 0.1 commit (and its Invar) keeps building as it did, and
@@ -100,8 +103,8 @@ No compatibility mode keeps 0.1's motion or look: what 0.2 draws differently, it
   `t³(4 − 3t)` ramp that grows from its gap at rest (24pt under a plain bar, 8pt under a large title below a back button, and on a root page the gap over its large title, which follows the type size) to 40pt (`mobile_tokens::edge_soft`) as content goes
   under, instead of 0.1's fixed 24pt; a large title is no longer cut on a line. The edge is a band of canvas laid over
   what scrolls, so it is right only over a page whose ground is the plain canvas (see CATALOG.md, NavBar). An
-  `EasingEdge` of your own keeps its fixed length unless you pass `past` (at a foot,
-  `past=fn() { mobile_ui::scroll_past_foot(sc) }`).
+  `EasingEdge` of your own keeps its fixed length unless you give it the page's scroll
+  (`scroll=fn() { Some(sc) }`): it then goes with the finger, and glides to its new length where rows come or go.
 - **Large titles.** Pulled past the top on iOS, the large title comes down with the page and back with it; on Android
   the page stretches and the title stays.
 - **Separators in groups.** The line between two rows starts at the upper row's words: after a row led by a glyph at
@@ -120,8 +123,8 @@ No compatibility mode keeps 0.1's motion or look: what 0.2 draws differently, it
   white tick; the menu and the popover have a card's corners (24); a toast is a capsule; a `RangeBar`'s capsule slides
   between periods.
 - **Faces beside two lines.** A `Leading::Avatar` beside a second line is 40 (M) on both lines' middle in a grey group
-  too (it was 24 there); a `ListRow` whose `leading` is a face says so with `lead_centred=true` (else what leads a
-  two-line row stays on the first line's middle, as a glyph does).
+  too (it was 24 there); a `ListRow` whose `leading` is a face says so with `lead_centred=true` (its column is
+  then a face's wide).
 - **One inset, never two.** A row in a `DisclosureGroup` stands on the group's own 16 (`row_side_ctx`), its title on
   the head's line and its end on the chevron's; a `CoverGrid` inside a `PageInset` stands in once, by itself.
 - **Overlays brisker, and gone quicker than they come.** A sheet rises on `m_present` 0.25 and goes on

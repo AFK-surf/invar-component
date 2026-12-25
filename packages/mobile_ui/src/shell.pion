@@ -42,27 +42,42 @@ struct ShellSlot {
 ///|
 let shell_slot_ctx : ui_context::Context[Option[ShellSlot]] = ui_context::Context::new(fn() { None })
 
-///| What a stack of pages in a tab of a `MobileShell` (anything under `v`) says to take its pushed page back: `pop`
-///| gives `true` where it took one. A press on the tab on screen asks it before taking the page to its top; it is
-///| forgotten as `v` goes. Outside a shell, nothing.
+///| What a press on the tab on screen does before it takes the page to its top, whoever draws the tabs, the shell or the
+///| system (`SystemChrome`): `pop` gives `true` where it took a page back (or did what stands for it), and the press is
+///| done. For what is in a tab of a `MobileShell` and, in a `SystemChrome`, for what is round or over the shell, asked first;
+///| the last that came first, those not in front never (`bar_seat_while`). A `NavStack` says it of its own pushed pages.
+///| Forgotten as `v` goes. In neither, nothing.
 pub fn shell_takes_reselect(v : view::View, pop : () -> Bool) -> Unit {
-  match shell_slot_ctx.untracked(v) {
-    Some(slot) => {
-      slot.pops.push(pop)
-      let _ = v.owns(fn() {
-        let mut at = -1
-        for i, p in slot.pops {
-          if physical_equal(p, pop) {
-            at = i
-          }
-        }
-        if at >= 0 {
-          let _ = slot.pops.remove(at)
-        }
-      })
-    }
-    None => ()
+  let pops = match (shell_slot_ctx.untracked(v), system_chrome_of(v)) {
+    (Some(slot), _) => slot.pops
+    (None, Some(host)) => host.pops
+    _ => return
   }
+  let front = bar_seat_ctx.untracked(v).front
+  shell_kept(v, pops, fn() { front() && pop() })
+}
+
+///| `f` kept in `all` for as long as `v` is there.
+fn shell_kept(v : view::View, all : Array[() -> Bool], f : () -> Bool) -> Unit {
+  all.push(f)
+  let _ = v.owns(fn() {
+    for i, had in all {
+      if physical_equal(had, f) {
+        let _ = all.remove(i)
+        break
+      }
+    }
+  })
+}
+
+///| Whether one of `all` took the press, the last that came asked first.
+fn shell_asks(all : Array[() -> Bool]) -> Bool {
+  for k = all.length() - 1; k >= 0; k = k - 1 {
+    if (all[k])() {
+      return true
+    }
+  }
+  false
 }
 
 ///| The room a page keeps under its last row: past the floating tab bar and the canvas's fade over it, or past a docked
@@ -111,11 +126,11 @@ fn shell_scroll_home(sc : view::Scroll, slot : ShellSlot) -> Unit {
 ///| the look says, `TabBarStyle`) at the foot, tab `i`'s page built by `page` once,
 ///| into a column on a scroll of its own that clears the status bar at its top and the tab bar at its foot, kept with
 ///| where it was scrolled while another tab shows. A press on the tab on screen takes back what its pages pushed
-///| (`shell_takes_reselect`), else scrolls its page to its top. While `presence` covers the window the tab bar sinks
-///| and fades on `m_present`. On Android the system's Back on a tab past the first goes to the first (what a page
-///| pushed takes it before). In a `SystemChrome` whose tabs the system draws there is no tab bar, from the first frame on,
-///| and nothing moves as one comes or goes with the device's pose; `action` then stands alone at the foot's end, clear of
-///| the system's bars, the last row of a page scrolling clear of it.
+///| (`shell_takes_reselect`), else scrolls its page to its top; one on the system's place for it does the same. While
+///| `presence` covers the window the tab bar sinks and fades on `m_present`. On Android the system's Back on a tab past the
+///| first goes to the first (what a page pushed takes it before). In a `SystemChrome` whose tabs the system draws there is
+///| no tab bar, from the first frame on, and nothing moves as one comes or goes with the device's pose; `action` then
+///| stands alone at the foot's end, clear of the system's bars, the last row of a page scrolling clear of it.
 #render_thread
 pub fn MobileShell(
   parent : view::View,
@@ -137,7 +152,7 @@ pub fn MobileShell(
     let slots : Array[ShellSlot] = []
     let scrolls : Array[view::Scroll] = []
     let tabs = follow_once(tabs)
-    // (a page and a scroll a tab, made as it comes; `kept`: how many there are)
+    // (a page and a scroll a tab, made as it comes)
     let grow = fn() -> Int {
       for _ in slots.length()..<signals::untracked(tabs).length() {
         slots.push(ShellSlot::{ pops: [], homing_end: ui::ref_new(None) })
@@ -145,11 +160,16 @@ pub fn MobileShell(
       }
       slots.length()
     }
-    let kept = signals::signal(grow())
-    root.reacts(fn() { tabs().length() }, at_start=false, fn(_n : Int) { kept.set(grow()) })
+    // (the tab on screen, -1 for one that is not there yet: chosen before it comes, it is shown as it does. One taken away
+    // stays as it stands till another is chosen)
+    let shown = fn() -> Int {
+      let there = tabs().length()
+      let at = selected()
+      if at >= 0 && (at < there || at < slots.length()) { at } else { -1 }
+    }
     let _ = root.box(fn(pages : view::View) -> Unit {
       let _ = pages.over(view::Live::Is(true))
-      pages.switch_kept(selected, fn(tv : view::View, tab : Int) -> Unit {
+      pages.switch_kept(shown, fn(tv : view::View, tab : Int) -> Unit {
         let _ = tv.fill()
         if tab < 0 || tab >= grow() {
           return
@@ -165,26 +185,39 @@ pub fn MobileShell(
         })
       }, keeps=true)
     })
+    let home = fn(i : Int) -> Unit {
+      if i >= 0 && i < slots.length() && !shell_asks(slots[i].pops) {
+        shell_scroll_home(scrolls[i], slots[i])
+      }
+    }
+    // (one way for both bars: what is round the shell first, then the tab's own)
+    let chrome = system_chrome_of(root)
     let reselect = fn(i : Int) -> Unit {
-      if i < 0 || i >= slots.length() {
-        return
+      if !(chrome is Some(host) && shell_asks(host.pops)) {
+        home(i)
       }
-      let pops = slots[i].pops
-      for k = pops.length() - 1; k >= 0; k = k - 1 {
-        if (pops[k])() {
-          return
+    }
+    if chrome is Some(host) {
+      let front = bar_seat_ctx.untracked(root).front
+      shell_kept(root, host.shells, fn() {
+        let here = front()
+        if here {
+          home(selected())
         }
-      }
-      shell_scroll_home(scrolls[i], slots[i])
+        here
+      })
     }
-    // (the soft edge over the tab bar grows as far as what the tab on screen holds goes on under it)
-    let past = fn() {
-      let i = selected()
-      if i >= 0 && i < kept.get() { scroll_past_foot(scrolls[i]) } else { 0.0 }
-    }
-    // (a docked bar is solid across the foot: nothing goes on under it to fade)
+    // (the soft edge over the tab bar is the page's on screen, as long as what that page holds goes on under the bar, and
+    // comes and goes with it: another tab chosen shows another page with an edge of its own, there at its length from its
+    // first frame, never one edge made longer or shorter. None is kept for a page out of sight. A docked bar is solid across
+    // the foot: nothing goes on under it to fade)
     if mobile_tokens::tab_bar_of(root).0 == mobile_tokens::TabBarStyle::Floating {
-      let _ = EasingEdge(root, top=false, height=0.0, fade=mobile_tokens::shell_fade, reach=shell_page_tail, past~)
+      root.switch_by(shown, fn(v : view::View, tab : Int) -> Unit {
+        if tab >= 0 && tab < grow() {
+          let scroll = scrolls[tab]
+          let _ = EasingEdge(v, top=false, height=0.0, fade=mobile_tokens::shell_fade, reach=shell_page_tail, scroll=fn() { Some(scroll) })
+        }
+      }, contents=true)
     }
     let _ = root.box(fn(foot : view::View) -> Unit {
       let _ = foot.over(view::Live::Is(true)).points(view::Live::Is(false))

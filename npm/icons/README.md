@@ -1,6 +1,6 @@
 # @invar-ui/icons
 
-2,398 [Invar icons](https://afk-surf.github.io/invar-ui/#/icons) as tree-shakable ESM with TypeScript declarations.
+2,405 [Invar icons](https://afk-surf.github.io/invar-ui/#/icons) as tree-shakable ESM with TypeScript declarations.
 The package draws each icon synchronously at the requested size. React and Vue are optional peers.
 
 ```sh
@@ -182,6 +182,24 @@ all six manners at 24 per icon), then the ten variant matrices in test order.
 For a full dump include all six manners and append matrices for
 `status-updating`, `status-busy`, `status-waiting` and `progress-ring`.
 These four icons remain upright even when the selected style leans.
+
+## The page of the set
+
+`npm run site` builds the [page that shows the set](https://afk-surf.github.io/invar-ui/icons/) into `site/dist`, to be served from anywhere, a folder on disk
+included. `index.html` is the first screen, whole in itself; the script, the drawings (`set.js`) and the engine
+(`acts.js`) come after it, each as it is wanted. Each part of the page is one file in `site/parts`, drawn at build and
+brought to life as it comes near; `site/ui.js` holds its controls, after those of `desktop_ui`. Still icons are drawn by
+this package. `site/InterVariable.woff2` is the Latin of Inter 4, and `site/InterFirst.woff2` the few letters of its
+first screen (weight 600, optical size 32): new words there need it cut anew. Both are under the licence in
+`packages/desktop_tokens/fonts/OFL-Inter.txt`.
+
+Icons move by the engine itself: `site/motion.wasm.gz` is `animated_glyph_svg` of `desktop_ui`, with what it calls and
+nothing else. After an icon is added or taken away (the build stops until then), or a gesture or the code of a motion
+changes, run from the repository root:
+
+```sh
+. packages/playground/pion-env.sh && python3 npm/icons/site/motion.py
+```
 
 ## First release with npm OIDC
 

@@ -14,7 +14,9 @@
 ///|   not strictly smoothstep's `3t^2 - 2t^3`: `View::fades` takes no other curve, so `edge_soft_smooth` is a Bool.
 
 import "mobile_tokens"
+import "motion"
 import "signals"
+import "ui"
 import "view"
 
 ///| How far what a scroll holds goes on past its foot (what is still under a foot bar), `0` at its foot or before it is
@@ -35,15 +37,66 @@ fn easing_edge_soft(v : view::View, rest : () -> Double, past : () -> Double) ->
   })
 }
 
+///| What the soft edge is as long as it is by: which scroll goes under it, how far that can go, and the length they come to.
+#derive(Eq)
+struct EasingEdgeRoom {
+  serial : Int
+  room : Double
+  soft : Double
+}
+
+///| How much longer than its length `soft` the edge is drawn: `0`, but as it glides after what `scroll` holds (or the room
+///| it has) grew or shrank under a page nobody scrolled. The length is then another at once; it is drawn on from the one it
+///| had, on the spring rows make way on. What a finger scrolls is not in it, so scrolled on meanwhile the edge goes on from
+///| where it is drawn, with the finger. Another scroll, one only just there and Reduce Motion: at once. `within`: a length
+///| held to what the edge can be, as it is drawn.
+fn easing_edge_lag(band : view::View, soft : () -> Double, within : (Double) -> Double, scroll : () -> Option[view::Scroll]) -> motion::NodeWay {
+  let lag = motion::NodeWay::new(0.0)
+  let was : signals::Ref[Option[EasingEdgeRoom]] = signals::ref_new(None)
+  // (when the scroll under it came: what is laid out for it in that same moment is its first length, not another)
+  let came = signals::ref_new(0.0)
+  let now = signals::computed(fn(_was) {
+    let (serial, room) = match scroll() {
+      Some(s) => (s.serial(), s.reach())
+      None => (-1, 0.0)
+    }
+    EasingEdgeRoom::{ serial, room, soft: soft() }
+  })
+  band.reacts(fn() { now.get() }, fn(n) {
+    let at = band.cause_at()
+    let before = was.v
+    was.v = Some(n)
+    guard before is Some(b) && b.serial == n.serial else {
+      came.v = at
+      lag.put(0.0)
+      return
+    }
+    if b.room == n.room || b.soft == n.soft {
+      return
+    }
+    if at == came.v || !band.was_placed() || signals::untracked(ui::reduced_motion) {
+      lag.put(0.0)
+    } else {
+      // (from where it is drawn: the way it was on may be past that, a finger having scrolled it to either end)
+      let drawn = signals::untracked(fn() { within(b.soft + lag.value_at(at)) })
+      mobile_tokens::make_way_from(lag, band, drawn - n.soft, mobile_tokens::m_move, at)
+    }
+  })
+  lag
+}
+
 ///| The canvas easing in over what scrolls under the parent's top (or foot, `top=false`). The bar's line stands `fade`
 ///| short of `height` past the safe area (or of `reach` from the parent's edge, when given): solid canvas from the
 ///| parent's edge to the line, then a smooth ramp over what scrolls (`mobile_tokens::edge_soft_seen`), out of sight at the
 ///| line. `fade` is how far what scrolls stands clear of the line at rest; `past`, how far it has gone on under it since
 ///| (a page's scroll; a foot's: `scroll_past_foot`): the ramp is `fade` long at rest and grows to `edge_soft` as it goes
 ///| under. `rest`, when given, is `fade` as it changes (read again as it does, as a type size changes it); else `fade`
-///| holds. The band is laid out at its greatest reach. It clips its canvas with a negative `clips_past` to leave
-///| out the unused part of the ramp. At the foot it shifts down by that same amount, keeping the cut exactly at
-///| the parent's bottom. Neither end paints beyond the parent when embedded between other bars. It takes no press.
+///| holds. `scroll`, when given, is what scrolls under it, in place of `past`: it goes with the finger as `past` does, and
+///| where what the scroll holds, or the room it has, grows or shrinks by itself (rows put in or taken out, the keyboard
+///| coming) it glides to its new length with the rows; another scroll (another tab's) is there at once. The band is laid
+///| out at its greatest reach. It clips its canvas with a negative `clips_past` to leave out the unused part of the ramp.
+///| At the foot it shifts down by that same amount, keeping the cut exactly at the parent's bottom. Neither end paints
+///| beyond the parent when embedded between other bars. It takes no press.
 #render_thread
 pub fn EasingEdge(
   parent : view::View,
@@ -53,7 +106,17 @@ pub fn EasingEdge(
   reach? : (view::View) -> Double,
   past? : () -> Double,
   rest? : () -> Double,
+  scroll? : () -> Option[view::Scroll],
 ) -> view::View {
+  let past = match scroll {
+    Some(f) => Some(fn() {
+      match f() {
+        Some(s) => if top { s.drawn_now() } else { scroll_past_foot(s) }
+        None => 0.0
+      }
+    })
+    None => past
+  }
   let fade = match rest {
     Some(f) => f
     None => fn() { fade }
@@ -74,7 +137,15 @@ pub fn EasingEdge(
     let soft = match past {
       Some(f) => {
         let length = easing_edge_soft(band, fade, f)
-        fn() { length.get() }
+        match scroll {
+          Some(s) => {
+            // (what the edge is at rest and whole, however it is scrolled on its way)
+            let within = fn(l : Double) -> Double { l.max(fade()).min(most()) }
+            let lag = easing_edge_lag(band, fn() { length.get() }, within, s)
+            fn() { within(length.get() + lag.shown(band)) }
+          }
+          None => fn() { length.get() }
+        }
       }
       None => fade
     }

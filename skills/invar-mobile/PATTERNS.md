@@ -182,7 +182,7 @@ fn my_pushed_page(v : view::View, stack : nav::NavController[String], title : St
     let _ = mobile_ui::DestructiveRow(page, title=fn() { "Delete item" }, on_press=fn() { my_ask_delete(dialog, toast, fn() { let _ = stack.pop() }) })
   })
   // (the foot: the canvas easing in over what scrolls, then the one commit)
-  let _ = mobile_ui::EasingEdge(v, top=false, height=0.0, reach=tail, past=fn() { mobile_ui::scroll_past_foot(sc) })
+  let _ = mobile_ui::EasingEdge(v, top=false, height=0.0, reach=tail, scroll=fn() { Some(sc) })
   let _ = mobile_ui::FootBar(v, children=fn(f : view::View) -> Unit {
     // (the one commit takes what is left of the foot: the box that holds it gives way)
     let _ = f.box(fn(b : view::View) -> Unit {
@@ -252,6 +252,10 @@ What cannot be undone asks in a `ConfirmationDialog` (the floating card off the 
 The destructive answer is said `destructive=true` and is drawn filled in the danger colour. What was done is told by
 a toast. A question that must be answered and cannot be waved off is an `Alert` (`AlertHost::show`).
 
+What waits for the answer is told of it either way: `show(on_cancel=)` runs for every way out that is no choice (×, the
+scrim, Back, `Escape`, `close()`), so exactly one of the choices' `on_press` and `on_cancel` runs, once. `show` gives
+`false` where one is up already: that ask was never made, and nothing of it runs.
+
 ```pion
 ///| Asks, then runs `gone` and says so.
 fn my_ask_delete(dialog : mobile_ui::DialogHost, toast : mobile_ui::ToastHost, gone : () -> Unit) -> Unit {
@@ -272,7 +276,9 @@ that asks something, a swipe that deletes by itself.
 Rows lie flat on the canvas (`ListRow`, `NavRow`, `ToggleRow`, ...) or in a grey group (`WellGroup` + `WellRow`).
 A row's end mark says what a press does: `›` pushes, `⌃⌄` opens a menu, `↗` leaves the app, a switch is its own
 target. `SwipeRow` wraps any row with actions revealed by a swipe; one `SwipeHost` a list keeps at most one row open.
-From a few hundred rows on, the list is a `WindowedList`: a screenful of nodes whatever its length.
+From a few hundred rows on, the list is a `WindowedList`: a screenful of nodes whatever its length. A conversation says
+`follows_end=true, short_at_end=true` too: kept at its newest message, left where it is read once scrolled up
+(`docs/mobile/CATALOG.md`, "A chat's list"); never a `put` of your own as a message comes.
 
 ```pion
 ///| A long list of conversations: swipe to pin or archive, pull down to refresh.
@@ -395,7 +401,7 @@ pub fn MyChat(parent : view::View) -> view::View {
       }, at_once=true)
     })
     let _ = mobile_ui::NavBar(root, title=fn() { "Assistant" }, subtitle=fn() { "Quick answers" }, scrolled=fn() { sc.drawn_now() })
-    let _ = mobile_ui::EasingEdge(root, top=false, height=0.0, reach=tail, past=fn() { mobile_ui::scroll_past_foot(sc) })
+    let _ = mobile_ui::EasingEdge(root, top=false, height=0.0, reach=tail, scroll=fn() { Some(sc) })
     let _ = mobile_ui::Composer(root, field~, placeholder=fn() { "Ask anything" }, on_add=fn() { () }, on_send=fn(s : String) {
       let all = said.untracked().copy()
       all.push(s)

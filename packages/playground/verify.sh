@@ -10,7 +10,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 D=packages/playground
 out=$(mkdir -p "${1:-target/verify}" && cd "${1:-target/verify}" && pwd)
-INVAR_REV=cee0694f5c07dcc9fe1a11b04f370e70ecb4d29d
+INVAR_REV=89224651a8bfea68290f4b9fc840ebb40ca779f9
 tools=$HOME/.cache/invar-ui-tools
 mkdir -p "$tools"
 step() { printf '\n== %s (%s)\n' "$1" "$(date -u +%H:%M:%S)"; }
@@ -80,6 +80,7 @@ grep -q '^exit=0$' "$out/fmt.log"
 step "check (native)"
 bash $D/tool.sh check 2>&1 | tee "$out/check.log" | tail -3
 grep -q '^exit=0$' "$out/check.log"
+$PIONC check --json packages/playground_window > "$out/check_window.json" || { python3 $D/report.py "$out/check_window.json"; exit 1; }
 step "check (wasm32)"
 bash $D/tool.sh checkw 2>&1 | tee "$out/checkw.log" | tail -3
 grep -q '^exit=0$' "$out/checkw.log"
@@ -111,6 +112,9 @@ PG_DEPLOY_ROOT="$PWD/$root" python3 $D/deploy.py --from-dir target/playground-we
 rm -rf "$out/site" && mkdir -p "$out/site"
 cp -RL "$root/current/." "$out/site/"
 touch "$out/site/.nojekyll"
+# (the page of the icons is served beside it, at icons/: a site published without it would take that page down)
+(cd npm/icons && npm ci --silent --no-fund --no-audit && npm run site) > "$out/icons_site.log" 2>&1 || { tail -40 "$out/icons_site.log"; exit 1; }
+cp -R npm/icons/site/dist "$out/site/icons"
 du -sh "$out/site" | tee -a "$out/deploy.log"
 
 step "real Chrome on WebGPU"

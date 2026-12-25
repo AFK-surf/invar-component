@@ -1,7 +1,7 @@
 ///| A block of rich text written in Markdown (`MarkdownView`): a reply, a note, release notes. A small parser of its
 ///| own reads it a line at a time (no patterns): `#` … `####` headings, paragraphs (lines run together until a blank
-///| one), `-` / `*` / `+` bullets and `1.` numbered items, `>` quotes, and ```` ``` ```` code blocks (an optional
-///| language after the fence); inside a line, `**bold**`, `*italic*` / `_italic_`, `~~struck~~`, `` `code` `` and `[words](link)`,
+///| one), `-` / `*` / `+` bullets and `1.` numbered items, `>` quotes, ```` ``` ```` code blocks (an optional
+///| language after the fence) and `|`-parted tables (`markdown_table.pion`); inside a line, `**bold**`, `*italic*` / `_italic_`, `~~struck~~`, `` `code` `` and `[words](link)`,
 ///| a backslash keeping the mark after it as it is. How lines run together and break is `markdown_lines.pion`'s. What it
 ///| cannot read is shown as written.
 ///|
@@ -33,8 +33,17 @@ pub struct MdSpan {
   pub link : String
 }
 
-///| A block: a heading (its level `1 … 4`), a paragraph, a bullet's item, a numbered item (its number), a quote, or a
-///| code block (its language, `""` where none is said, and its lines).
+///| Where a table's column lines its cells up.
+#derive(Eq)
+pub enum MdAlign {
+  MdLeft
+  MdCenter
+  MdRight
+}
+
+///| A block: a heading (its level `1 … 4`), a paragraph, a bullet's item, a numbered item (its number), a quote, a code
+///| block (its language, `""` where none is said, and its lines), or a table (its head's cells, how each column lines up,
+///| its rows' cells: as many in each row as in its head).
 #derive(Eq)
 pub enum MdBlock {
   Heading(Int, Array[MdSpan])
@@ -43,6 +52,7 @@ pub enum MdBlock {
   Numbered(Int, Array[MdSpan])
   Quote(Array[MdSpan])
   Code(String, String)
+  Table(Array[Array[MdSpan]], Array[MdAlign], Array[Array[Array[MdSpan]]])
 }
 
 ///| Where `pat` (ASCII) is in `s` at or after `from` (`-1`: nowhere).
@@ -217,16 +227,26 @@ pub fn markdown_spans(line : String) -> Array[MdSpan] {
 
 ///| `src`'s blocks, in order.
 pub fn markdown_blocks(src : String) -> Array[MdBlock] {
-  let words = fn(lines : Array[String], at : MarkdownLinesWhere) -> Array[MdSpan] { markdown_spans(markdown_lines_shown(lines, at)) }
   let out : Array[MdBlock] = []
+  for b in markdown_view_blocks(src) {
+    out.push(b.0)
+  }
+  out
+}
+
+///| `src`'s blocks, in order, each table with its lines as they are written (`""` with any other).
+fn markdown_view_blocks(src : String) -> Array[(MdBlock, String)] {
+  let words = fn(lines : Array[String], at : MarkdownLinesWhere) -> Array[MdSpan] { markdown_spans(markdown_lines_shown(lines, at)) }
+  let out : Array[(MdBlock, String)] = []
+  let add = fn(b : MdBlock) { out.push((b, "")) }
   for p in markdown_lines_parts(src) {
     match p {
       PartBlank => ()
       // (past the fourth level, the smallest)
-      PartHeading(k, s) => out.push(MdBlock::Heading(if k > 4 { 4 } else { k }, markdown_spans(markdown_lines_trim(s))))
-      PartPara(lines) => out.push(MdBlock::Para(words(lines, InPara)))
+      PartHeading(k, s) => add(MdBlock::Heading(if k > 4 { 4 } else { k }, markdown_spans(markdown_lines_trim(s))))
+      PartPara(lines) => add(MdBlock::Para(words(lines, InPara)))
       PartItem(_, lines) => {
-        out.push(MdBlock::Bullet(match markdown_lines_task(lines) {
+        add(MdBlock::Bullet(match markdown_lines_task(lines) {
           Some((done, lines)) => markdown_spans((if done { "[x] " } else { "[ ] " }) + markdown_lines_shown(lines, InItem))
           None => words(lines, InBullet)
         }))
@@ -234,18 +254,20 @@ pub fn markdown_blocks(src : String) -> Array[MdBlock] {
       PartNumbered(v, _, from, lines) => {
         let lines = lines.copy()
         lines[0] = lines[0].slice(from, lines[0].length()).to_string()
-        out.push(MdBlock::Numbered(v, words(lines, InItem)))
+        add(MdBlock::Numbered(v, words(lines, InItem)))
       }
-      PartQuote(lines) => out.push(MdBlock::Quote(words(lines, InQuote)))
-      PartCode(lang, code) => out.push(MdBlock::Code(lang, code))
-      // (no block here is a rule or a table: as written, a table a line a row)
-      PartRule(line) => out.push(MdBlock::Para(markdown_spans(markdown_lines_trim(line))))
+      PartQuote(lines) => add(MdBlock::Quote(words(lines, InQuote)))
+      PartCode(lang, code) => add(MdBlock::Code(lang, code))
+      // (no block here is a rule: as written)
+      PartRule(line) => add(MdBlock::Para(markdown_spans(markdown_lines_trim(line))))
       PartTable(lines) => {
-        let rows : Array[String] = []
-        for l in lines {
-          rows.push(markdown_lines_trim(l))
+        let head = markdown_table_row(lines[0])
+        let n = head.length()
+        let rows : Array[Array[Array[MdSpan]]] = []
+        for i in 2..<lines.length() {
+          rows.push(markdown_table_filled(markdown_table_row(lines[i]), n, []))
         }
-        out.push(MdBlock::Para(markdown_spans(rows.join("\n"))))
+        out.push((MdBlock::Table(head, markdown_table_filled(markdown_table_aligns(lines[1]), n, MdLeft), rows), lines.join("\n")))
       }
     }
   }
@@ -287,13 +309,13 @@ pub fn MarkdownView(
     let _ = col.gap(view::Live::Is(mobile_tokens::md_block_gap)).min_width(view::Live::Is(Some(0.0)))
     // (the blocks read once per change of the words, each kept by its place and what it is)
     let blocks = signals::computed_ref(fn(_) {
-      let out : Array[(Int, MdBlock)] = []
-      for i, b in markdown_blocks(source()) {
-        out.push((i, b))
+      let out : Array[(Int, MdBlock, String)] = []
+      for i, b in markdown_view_blocks(source()) {
+        out.push((i, b.0, b.1))
       }
       out
     })
-    col.each(fn() { blocks.get() }, fn(p : (Int, MdBlock)) -> String {
+    col.each(fn() { blocks.get() }, fn(p : (Int, MdBlock, String)) -> String {
       let kind = match p.1 {
         Heading(l, _) => "h\{l}"
         Para(_) => "p"
@@ -301,23 +323,26 @@ pub fn MarkdownView(
         Numbered(_, _) => "n"
         Quote(_) => "q"
         Code(_, _) => "c"
+        // (a column more or less is another table; lined up otherwise, as its rule goes on, the same)
+        Table(head, _, _) => "t\{head.length()}"
       }
       "\{p.0}:\{kind}"
-    }, fn(slot : view::View, p : signals::Signal[(Int, MdBlock)]) -> Unit {
+    }, fn(slot : view::View, p : signals::Signal[(Int, MdBlock, String)]) -> Unit {
       let first = p.untracked()
-      markdown_view_block(slot, first.0, first.1, fn() { p.get().1 }, on_link, copy_text, on_copied, words)
+      markdown_view_block(slot, first.0, first.1, fn() { p.get().1 }, fn() { p.get().2 }, on_link, copy_text, on_copied, words)
       // (whatever it is, as tall as that where the room is short, never drawn under the next)
       let _ = slot.shrink(view::Live::Is(0.0))
     }, at_once=true)
   })
 }
 
-///| One block in `slot` (`now`, followed: its words as they change).
+///| One block in `slot` (`now`, followed: its words as they change; `written`, a table's lines as they are written).
 fn markdown_view_block(
   slot : view::View,
   at : Int,
   first : MdBlock,
   now : () -> MdBlock,
+  written : () -> String,
   on_link : Option[(String) -> Unit],
   copy_text : (String, (Bool) -> Unit) -> Unit,
   on_copied : Option[(String) -> Unit],
@@ -326,7 +351,7 @@ fn markdown_view_block(
   let spans = fn() {
     match now() {
       Heading(_, s) | Para(s) | Bullet(s) | Numbered(_, s) | Quote(s) => s
-      Code(_, _) => []
+      Code(_, _) | Table(_, _, _) => []
     }
   }
   let para = fn(v : view::View, style : mobile_tokens::TextStyle, ink : Ink, heading : Bool) {
@@ -366,6 +391,15 @@ fn markdown_view_block(
       })
     }
     Code(_, _) => markdown_view_code(slot, now, copy_text, on_copied, words)
+    Table(head, _, _) => {
+      let n = head.length()
+      markdown_table(slot, n, fn() {
+        match now() {
+          Table(head, aligns, rows) => MarkdownTableNow::{ written: written(), head, aligns, rows }
+          _ => MarkdownTableNow::{ written: "", head: markdown_table_filled([], n, []), aligns: markdown_table_filled([], n, MdLeft), rows: [] }
+        }
+      }, on_link)
+    }
   }
 }
 

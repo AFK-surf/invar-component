@@ -14,13 +14,16 @@ It houses two strictly isolated UI paradigms and a shared interactive playground
   [`docs/invar-icons-spec.md`](docs/invar-icons-spec.md). Both paradigms draw from it; it imports neither. How one is added,
   moved, styled and reviewed: [`skills/invar-icons`](skills/invar-icons/SKILL.md).
 - **Playground** (`packages/playground`): the sole package allowed to depend on both `desktop_*` and `mobile_*`.
+  `packages/playground_window` is its native entry and nothing else: `main`, the system's window and the offscreen
+  renderer. No component, page or other code of what is shown goes there, so the Playground's tests need not link them.
 
 ## Paradigm isolation (zero waivers)
 
 - Desktop and Mobile never import or depend on each other (`scripts/check_cross_paradigm.py`, `[DEP_CROSS_PARADIGM]`).
 - No `packages/desktop_*` manifest or `.pion` file (production or `*_test.pion`) may reference any `mobile_*` package.
 - No `packages/mobile_*` manifest or `.pion` file (production or `*_test.pion`) may reference any `desktop_*` package.
-- Only `packages/playground` may depend on both paradigms.
+- Only `packages/playground` may depend on both paradigms. `packages/playground_window` reaches them through it alone, and
+  the gate lets that one package through by its name.
 
 ## Single Invar pin
 
@@ -96,24 +99,27 @@ selected and skipped counts separately. `main` runs every static gate and saves 
 clean pull request run of this repository keeps its snapshot, for two weeks, under its commit and Pion. `main` looks at
 those of the pull requests merged since its own snapshot, the last ten commits at most (`scripts/ci_reach.py --tested`),
 and runs the tests that passed in none of them by the fingerprint they have now: what two changes reach together, and not
-what a pull request already ran on the same code, though `main` moved on in between. A fork, a run that is not green or
+what a pull request already ran on the same code, though `main` moved on in between. A run keeps a
+snapshot only once every test in it has passed, so one that was cut off after its tests and is green when run again
+still counts. A fork, a run with any attempt that kept none (a test may have failed in it) or
 an error there adds nothing, which leaves `main` more to run and never less. It publishes a new snapshot only after a
 clean run. Local gates still run every test in scope.
 One macOS job (`macOS arm64`, `macos.yml`)
-runs full `--native-only`: the native checks and the Playground's own tests (its app links the system's windows, so Linux
-skips them and says so). It compares the Playground tests against a verified `reach-snap-v1` snapshot saved on `main`
-only (missing or invalid snapshot, a new pin or toolchain runs all tests; unchanged runs such as `scripts/`, `.github/`
-or `docs/` skip them all, while edits inside dependency sources still run all Playground tests because the app links
-native host/film code). On pull requests, it runs where changes touch `packages/playground/`, `scripts/`, `.github/`, or
-a `pion.toml` or `pion.lock`, skips the planner (`macos-gate`), and records an exact-tree receipt step
-`Verified main tree <tree> (<PION_SHA>)` after `Run native gates` passes on same-repository pull requests targeting
-`main`. On pushes to `main`, `macos-gate` (`Plan macOS run`, Ubuntu, `timeout-minutes: 2`, fail-closed via
+runs full `--native-only`: the native checks and the Playground's own tests side by side (Linux skips those tests and
+says so). It compares the Playground tests against a verified `reach-snap-v1` snapshot saved on `main`
+only (missing or invalid snapshot, a new pin or toolchain runs all tests in a pull request; unchanged runs such as `scripts/`, `.github/`
+or `docs/` skip them all). On `main` it goes the Linux job's way: it builds the tests, links the Playground's app
+(`packages/playground_window`, which a pull request only checks) and has it draw one picture, saves the
+compiled objects, looks at what passed in this job of the pull requests merged since, and runs the rest, so a pin a pull request brought in is
+tested once. On pull requests, it runs where changes touch `packages/playground/`, `packages/playground_window/`, `scripts/`, `.github/`, or
+a `pion.toml` or `pion.lock`, and skips the planner (`macos-gate`). On pushes to `main`,
+`macos-gate` (`Plan macOS run`, Ubuntu, `timeout-minutes: 2`, fail-closed via
 `scripts/ci_macos_reuse.py`) skips `macOS arm64` only when a real green `main` run finished within 4 hours, no cache or
 workflow input changed (`pion.toml`/`pion.lock`, `.github/workflows/macos.yml`, `scripts/ci_macos_reuse.py`,
-`scripts/gates.sh`, `scripts/ci_reach.py`, `scripts/ci-fetch-pion-prebuilt.sh`), and either every changed file is
+`scripts/gates.sh`, `scripts/ci_reach.py`, `scripts/ci-fetch-pion-prebuilt.sh`), and every changed file is
 strictly non-native (`*.md`, `docs/**`, `skills/**`, `packages/npm-icons/**`, `THIRD_PARTY_NOTICES.md`, `LICENSE`,
-`LICENSE-*`, `.gitignore`, `.github/workflows/npm-icons-ci.yml`) or a same-repository pull request already passed
-`Run native gates` and the matching exact-tree receipt step. A pull request that changes
+`LICENSE-*`, `.gitignore`, `.github/workflows/npm-icons-ci.yml`). A pull request green on the same tree is no reason to
+skip: only `main` links the app and draws with it. A pull request that changes
 components and not the Playground gets no macOS run: run `scripts/gates.sh` on macOS before you push it, or its fault
 in the Playground is first seen on `main`. A component's test goes beside it in its package, never in the Playground;
 a test of what the Playground itself shows, or of components of both paradigms side by side, goes in

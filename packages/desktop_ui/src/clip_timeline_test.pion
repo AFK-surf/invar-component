@@ -1,0 +1,1343 @@
+import "desktop_audit"
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| What a timeline told, in order, and the film an app keeps for it.
+struct ClipTimelineTest {
+  clips : signals::Signal[Array[TimelineClip]]
+  at : signals::Signal[Double]
+  chosen : signals::Signal[String]
+  zoom : signals::Signal[Double]
+  off : signals::Signal[Bool]
+  had : signals::Signal[String]
+  told : signals::Ref[Array[String]]
+  asked : signals::Ref[Int]
+  seen : signals::Ref[Array[TimelineFrame]]
+  takes : signals::Ref[Bool]
+  cut : signals::Ref[Double]
+}
+
+///| Four clips, `42` seconds in all; the third plays half as fast again.
+fn clip_timeline_test_film() -> Array[TimelineClip] {
+  [
+    TimelineClip::new("a", "Fjord", from=2.0, to=11.0, whole=16.0),
+    TimelineClip::new("b", "Coast", from=4.0, to=18.0, whole=22.0),
+    TimelineClip::new("c", "Valley", from=0.0, to=13.5, whole=24.0, speed=1.5),
+    TimelineClip::new("d", "Ridge", from=1.0, to=11.0, whole=14.0),
+  ]
+}
+
+///| `n` clips of ten seconds.
+fn clip_timeline_test_long(n : Int) -> Array[TimelineClip] {
+  let out : Array[TimelineClip] = []
+  for i in 0..<n {
+    out.push(TimelineClip::new("k\{i}", "Take \{i + 1}", from=2.0, to=12.0, whole=16.0))
+  }
+  out
+}
+
+///|
+fn clip_timeline_test_of(clips : Array[TimelineClip], at~ : Double = 5.0, chosen~ : String = "", zoom~ : Double = 0.0) -> ClipTimelineTest {
+  ClipTimelineTest::{
+    clips: signals::signal(clips),
+    at: signals::signal(at),
+    chosen: signals::signal(chosen),
+    zoom: signals::signal(zoom),
+    off: signals::signal(false),
+    had: signals::signal(""),
+    told: signals::ref_new([]),
+    asked: signals::ref_new(0),
+    seen: signals::ref_new([]),
+    takes: signals::ref_new(true),
+    cut: signals::ref_new(0.0),
+  }
+}
+
+///| A second to three figures, as it is told.
+fn clip_timeline_test_s(x : Double) -> String {
+  let n = (x * 1000.0).round().to_int()
+  "\{n / 1000}.\{n % 1000 / 100}\{n % 100 / 10}\{n % 10}"
+}
+
+///| The timeline of `s` in `p`, the app taking what it is told while `takes`.
+fn clip_timeline_test_in(p : view::View, s : ClipTimelineTest) -> Unit {
+  let say = fn(w : String) { s.told.v.push(w) }
+  let _ = ClipTimeline(
+    p,
+    clips=fn() { s.clips.get() },
+    at=fn() { s.at.get() },
+    on_seek=fn(t) {
+      say("seek \{clip_timeline_test_s(t)}")
+      s.at.set(t)
+    },
+    chosen=fn() { s.chosen.get() },
+    on_choose=fn(id) {
+      say("choose \{id}")
+      s.chosen.set(id)
+    },
+    on_trim=fn(id, from, to) {
+      say("trim \{id} \{clip_timeline_test_s(from)} \{clip_timeline_test_s(to)}")
+      if s.takes.v {
+        let out : Array[TimelineClip] = []
+        for c in s.clips.untracked() {
+          out.push(if c.id == id { TimelineClip::{ ..c, from, to } } else { c })
+        }
+        s.clips.set(out)
+      }
+    },
+    on_move=fn(id, to) {
+      say("move \{id} \{to}")
+      if s.takes.v {
+        let out = s.clips.untracked().copy()
+        for i in 0..<out.length() {
+          if out[i].id == id {
+            let c = out.remove(i)
+            out.insert(to, c)
+            break
+          }
+        }
+        s.clips.set(out)
+      }
+    },
+    zoom=fn() { s.zoom.get() },
+    on_zoom=fn(z) {
+      say("zoom")
+      s.zoom.set(z)
+    },
+    picture=fn(_id, _moment) {
+      s.asked.v = s.asked.v + 1
+      s.had.get()
+    },
+    wave=fn(_id) { [0.2, 0.9, 0.4, 0.6] },
+    on_seen=fn(all) {
+      say("seen")
+      s.seen.v = all
+    },
+    on_scrub=fn(on) { say("scrub \{on}") },
+    on_trimming=fn(frame) {
+      match frame {
+        Some(f) => {
+          say("trimming \{f.clip} \{clip_timeline_test_s(f.at)}")
+          s.cut.v = f.at
+        }
+        None => say("trimming none")
+      }
+    },
+    disabled=fn() { s.off.get() },
+  )
+}
+
+///|
+fn clip_timeline_test_scene(s : ClipTimelineTest, preset~ : signals::Signal[desktop_tokens::SuitePreset] = test_support_preset()) -> ui::Tester {
+  let t = test_support_tester(preset, fn(p) { clip_timeline_test_in(p, s) })
+  s.told.v = []
+  t
+}
+
+///| A timeline as the tables of every component make one: its film kept as it is, `tell` told what each asks for.
+fn clip_timeline_test_plain(
+  p : view::View,
+  tell : (String) -> Unit,
+  clips~ : () -> Array[TimelineClip] = clip_timeline_test_film,
+  at~ : () -> Double = fn() { 5.0 },
+  on_seek? : (Double) -> Unit,
+  chosen~ : String = "b",
+  wave? : (String) -> Array[Double],
+  on_scrub? : (Bool) -> Unit,
+  on_trimming? : (Option[TimelineFrame]) -> Unit,
+  fps~ : Double = 30.0,
+  label? : () -> String,
+  disabled~ : () -> Bool = fn() { false },
+) -> view::View {
+  ClipTimeline(
+    p,
+    clips~,
+    at~,
+    on_seek=on_seek.unwrap_or(fn(_t) { tell("seek") }),
+    chosen=fn() { chosen },
+    on_choose=fn(_id) { tell("choose") },
+    on_trim=fn(_id, _from, _to) { tell("trim") },
+    on_move=fn(_id, _to) { tell("move") },
+    zoom=fn() { 0.0 },
+    on_zoom=fn(_z) { tell("zoom") },
+    picture=fn(_id, _moment) { "" },
+    wave=wave.unwrap_or(fn(_id) { [0.5] }),
+    on_scrub=on_scrub.unwrap_or(fn(_on) { () }),
+    on_trimming=on_trimming.unwrap_or(fn(_frame) { () }),
+    fps~,
+    label=label.unwrap_or(fn() { "" }),
+    disabled~,
+  )
+}
+
+///| How wide a second is with all `long` seconds in sight, in a window `1280` wide.
+fn clip_timeline_test_scale(long : Double) -> Double {
+  (1280.0 - 2.0 * desktop_tokens::sp_24 - desktop_tokens::clip_timeline_heads - desktop_tokens::clip_timeline_tail) / long
+}
+
+///| Where `at` seconds along such a film stand across the window.
+fn clip_timeline_test_x(at : Double, long~ : Double = 42.0) -> Double {
+  desktop_tokens::sp_24 + desktop_tokens::clip_timeline_heads + at * clip_timeline_test_scale(long)
+}
+
+///| The middle of the ruler, of the pictures and of the sound, down the window.
+let clip_timeline_test_ruler : Double = 24.0 + 12.0
+
+///|
+let clip_timeline_test_track : Double = 24.0 + 68.0
+
+///| `a` is `b`, as near as `tol`.
+fn clip_timeline_test_near(a : Double, b : Double, tol~ : Double) -> Unit {
+  if !test_support_near(a, b, tol~) { abort("\{a} is not \{b}") }
+}
+
+///| What was told but which pictures are in sight.
+fn clip_timeline_test_told(s : ClipTimelineTest) -> Array[String] {
+  let out : Array[String] = []
+  for w in s.told.v {
+    if w != "seen" { out.push(w) }
+  }
+  out
+}
+
+///| What was told that begins with `what`.
+fn clip_timeline_test_only(s : ClipTimelineTest, what : String) -> Array[String] {
+  let out : Array[String] = []
+  for w in s.told.v {
+    if w.starts_with(what) { out.push(w) }
+  }
+  out
+}
+
+///| The clip called `name` as it is drawn: from where to where across the window.
+fn clip_timeline_test_clip(t : ui::Tester, name : String) -> (Double, Double) {
+  match t.drawn_by_name(name, role=view::Role::Button) {
+    Some(d) => (d.x, d.x + d.w)
+    None => abort("no clip \{name}")
+  }
+}
+
+///| What has the keys, by its name.
+fn clip_timeline_test_focus(t : ui::Tester) -> String {
+  let parts = test_support_focus(t).split("\"")
+  if parts.length() > 1 { parts[1].to_string() } else { "" }
+}
+
+///| The ring of the clip chosen as it is drawn: from where to where across the window.
+fn clip_timeline_test_ring(t : ui::Tester) -> (Double, Double) {
+  guard ui::view_tree() is Some(tree) else { abort("no tree") }
+  for d in t.drawn() {
+    if d.edge.0 == desktop_tokens::clip_timeline_ring {
+      let g = tree.ground_drawn_of(d.id)
+      return (d.x + g.dx, d.x + g.dx + d.w + g.dw)
+    }
+  }
+  abort("no ring")
+}
+
+///| The hand moved to `x`: the most any part of that frame laid out.
+fn clip_timeline_test_move(t : ui::Tester, x : Double, y : Double) -> Int {
+  t.hold_move(x, y)
+  let p = t.frame_perf()
+  if p.tree_laid > p.laid { p.tree_laid } else { p.laid }
+}
+
+test "clip timeline: how long a film is, and what is shown at a moment of it" {
+  let film = clip_timeline_test_film()
+  assert_eq(clip_timeline_length(film), 42.0)
+  assert_eq(clip_timeline_frame(film, 0.0), Some(TimelineFrame::{ clip: "a", at: 2.0 }))
+  // (at a cut the later one; one played faster goes through more of what it was taken from)
+  assert_eq(clip_timeline_frame(film, 9.0), Some(TimelineFrame::{ clip: "b", at: 4.0 }))
+  assert_eq(clip_timeline_frame(film, 25.0), Some(TimelineFrame::{ clip: "c", at: 3.0 }))
+  assert_eq(clip_timeline_frame(film, 99.0), Some(TimelineFrame::{ clip: "d", at: 11.0 }))
+  assert_eq(clip_timeline_frame([], 1.0), None)
+}
+
+test "clip timeline: an end is cut on whole frames, never under one, never past what it was taken from" {
+  let c = TimelineClip::new("c", "", from=3.0, to=9.0, whole=12.0, speed=1.5)
+  let near = fn(got : (Double, Double), from : Double, to : Double) {
+    clip_timeline_test_near(got.0, from, tol=1.0e-9)
+    clip_timeline_test_near(got.1, to, tol=1.0e-9)
+  }
+  // (a second along the film is a second and a half of it)
+  near(clip_timeline_trimmed(c, last=true, by=-1.0, fps=30.0), 3.0, 7.5)
+  near(clip_timeline_trimmed(c, last=false, by=1.0, fps=30.0), 4.5, 9.0)
+  // (under half a frame is nothing)
+  near(clip_timeline_trimmed(c, last=true, by=0.01, fps=30.0), 3.0, 9.0)
+  near(clip_timeline_trimmed(c, last=true, by=0.02, fps=30.0), 3.0, 9.05)
+  // (one frame is left, of the film's: a twentieth of a second of it)
+  near(clip_timeline_trimmed(c, last=true, by=-50.0, fps=30.0), 3.0, 3.05)
+  near(clip_timeline_trimmed(c, last=false, by=50.0, fps=30.0), 8.95, 9.0)
+  near(clip_timeline_trimmed(c, last=true, by=50.0, fps=30.0), 3.0, 12.0)
+  near(clip_timeline_trimmed(c, last=false, by=-50.0, fps=30.0), 0.0, 9.0)
+  // (a still picture has no end; with nothing said of how long it was, it is only made shorter)
+  near(clip_timeline_trimmed(TimelineClip::new("s", "", from=0.0, to=3.0, whole=1.0 / 0.0), last=true, by=50.0, fps=30.0), 0.0, 53.0)
+  near(clip_timeline_trimmed(TimelineClip::new("s", "", from=0.0, to=3.0), last=true, by=5.0, fps=30.0), 0.0, 3.0)
+  near(clip_timeline_trimmed(c, last=true, by=0.0 / 0.0, fps=30.0), 3.0, 9.0)
+}
+
+test "clip timeline: a clip carried lands past those whose middle it has gone past" {
+  let s = clip_timeline_starts(clip_timeline_test_film())
+  assert_eq(s, [0.0, 9.0, 23.0, 32.0, 42.0])
+  // (the first, its end past the middle of the second, at 16)
+  assert_true(clip_timeline_landing(s, 0, 6.9) == 0 && clip_timeline_landing(s, 0, 7.1) == 1)
+  assert_eq(clip_timeline_landing(s, 0, 33.0), 3)
+  assert_true(clip_timeline_landing(s, 2, 16.1) == 2 && clip_timeline_landing(s, 2, 15.9) == 1 && clip_timeline_landing(s, 2, 0.0) == 0)
+  assert_true(clip_timeline_range(s, 10.0, 24.0) == (1, 3) && clip_timeline_range(s, -5.0, 0.5) == (0, 1))
+}
+
+test "clip timeline: a bar of the sound is as loud as the loudest it stands for, however many that is" {
+  for n in [3000, 3001, 20000] {
+    for at in [0, 1, 63, 64, 700, 1501, 2999] {
+      let all = Array::make(n, 0.1)
+      all[at] = 1.0
+      for bars in [1, 7, 10, 400] {
+        let whole = 100.0
+        let got = clip_timeline_loud(clip_timeline_sound_of(all), whole, bars.to_double() * 3.0 / whole, 0, bars, 3.0, 5.0)
+        assert_eq(got.length(), bars)
+        let k = at * bars / n
+        if got[k].1 != 1.0 { abort("\{n} numbers, \{bars} bars: the loud one at \{at} is \{got[k].1}") }
+        // (and only there: in the one beside it at most, which shares it)
+        for i, b in got {
+          assert_true((b.0 - (i.to_double() * 3.0 + 5.0)).abs() < 1.0e-9)
+          if (i - k).abs() > 1 { assert_eq(b.1, 0.1) }
+        }
+      }
+    }
+  }
+}
+
+test "clip timeline: a sound written on or cut short in the same array is drawn as it is now, zoomed, told of and not" {
+  for told in [false, true] {
+    for n in [80000, 20030, 5000, 10, 0] {
+      let all = Array::make(20000, 0.5)
+      let wave = signals::signal(0)
+      let zoom = signals::signal(0.0)
+      let t = test_support_tester(test_support_preset(), fn(p) {
+        let _ = ClipTimeline(
+          p,
+          clips=fn() { [TimelineClip::new("a", "Fjord", from=0.0, to=60.0), TimelineClip::new("b", "Coast", from=0.0, to=60.0)] },
+          at=fn() { 0.0 },
+          on_seek=fn(_t) { () },
+          chosen=fn() { "" },
+          on_choose=fn(_id) { () },
+          on_trim=fn(_id, _from, _to) { () },
+          on_move=fn(_id, _to) { () },
+          zoom=fn() { zoom.get() },
+          on_zoom=fn(z) { zoom.set(z) },
+          picture=fn(_id, _moment) { "" },
+          wave=fn(_id) {
+            let _ = wave.get()
+            all
+          },
+        )
+      })
+      while all.length() < n { all.push(0.7) }
+      while all.length() > n { let _ = all.pop() }
+      if told { wave.set(1) }
+      let _ = t.frames(2)
+      t.wheel_with(600.0, clip_timeline_test_track, 0.0, -30.0, ui::wheel_mod_cmd)
+      let _ = t.frames(2)
+      assert_true(zoom.untracked() > 0.0)
+      t.dispose()
+    }
+  }
+}
+
+test "clip timeline: a sound is looked through once for all the clips of it, anew as it is told, and let go of with the last" {
+  let loudest = fn(s : ClipSound) -> Double { clip_timeline_loud(s, 1.0, 3.0, 0, 1, 3.0, 0.0)[0].1 }
+  let sounds = ClipSounds::{ had: [] }
+  let all = Array::make(640, 0.1)
+  let a = sounds.take(all, None)
+  let b = sounds.take(all, None)
+  assert_true(physical_equal(a, b) && sounds.had.length() == 1)
+  // (written on: what is new is seen; cut short and written on again: nothing of what was there)
+  for _i in 0..<640 { all.push(0.6) }
+  assert_eq(loudest(a), 0.6)
+  while all.length() > 100 { let _ = all.pop() }
+  assert_eq(loudest(a), 0.1)
+  while all.length() < 640 { all.push(0.2) }
+  assert_eq(loudest(a), 0.2)
+  // (written over and told: the first of them told looks, the other takes that)
+  all[70] = 0.9
+  let a1 = sounds.take(all, Some(a))
+  let b1 = sounds.take(all, Some(b))
+  assert_true(physical_equal(a1, b1) && !physical_equal(a1, a) && sounds.had.length() == 1)
+  assert_eq(loudest(b1), 0.9)
+  // (another in its place)
+  let other = sounds.take([0.3], Some(a1))
+  assert_eq(sounds.had.length(), 2)
+  sounds.leave(b1)
+  assert_eq(sounds.had.length(), 1)
+  sounds.leave(other)
+  assert_eq(sounds.had.length(), 0)
+}
+
+test "clip timeline: the zoom goes from all of it to the closest, on from where it is, and is worked out back" {
+  let (fit, close) = (5.0, 300.0)
+  assert_true(clip_timeline_scale_of(0.0, fit, close) == 5.0 && clip_timeline_scale_of(1.0, fit, close) == 300.0)
+  let mut last = 0.0
+  for i in 0..<21 {
+    let x = clip_timeline_scale_of(i.to_double() / 20.0, fit, close)
+    assert_true(x > last)
+    last = x
+  }
+  // (at a scale that is not the zoom's own any more, no jump, and both ways round alike)
+  let at = desktop_tokens::clip_timeline_scale(0.4, 0.4, 60.0, fit, close)
+  clip_timeline_test_near(at, 60.0, tol=1.0e-6)
+  for to in [8.0, 40.0, 61.0, 250.0] {
+    let z = desktop_tokens::clip_timeline_zoom(to, 0.4, 60.0, fit, close)
+    clip_timeline_test_near(desktop_tokens::clip_timeline_scale(z, 0.4, 60.0, fit, close), to, tol=1.0e-6)
+  }
+}
+
+test "clip timeline: cut shorter at no zoom, the smallest steps of a wheel still bring it closer, and back; a mouse's notch goes no further than a key" {
+  let s = clip_timeline_test_of(clip_timeline_test_film(), chosen="b")
+  let t = clip_timeline_test_scene(s)
+  let y = clip_timeline_test_track
+  t.drag(clip_timeline_test_x(23.0) - 5.0, y, clip_timeline_test_x(14.0), y)
+  desktop_audit::walk_on(t, 40)
+  let wide = fn() -> Double { let (a, b) = clip_timeline_test_clip(t, "Ridge"); b - a }
+  let was = wide()
+  for _i in 0..<5 {
+    t.wheel_with(600.0, y, 0.0, -4.0, ui::wheel_mod_cmd)
+  }
+  let _ = t.frames(2)
+  clip_timeline_test_near(wide(), was * (0.2).exp(), tol=4.0)
+  for _i in 0..<8 {
+    t.wheel_with(600.0, y, 0.0, 4.0, ui::wheel_mod_cmd)
+  }
+  let _ = t.frames(2)
+  assert_eq(s.zoom.untracked(), 0.0)
+  assert_true(clip_timeline_test_clip(t, "Ridge").1 < 1256.0)
+  let was = wide()
+  t.wheel_with(600.0, y, 0.0, -120.0, ui::wheel_mod_cmd)
+  let _ = t.frames(2)
+  clip_timeline_test_near(wide(), was * desktop_tokens::clip_timeline_zoom_key, tol=4.0)
+  t.dispose()
+}
+
+test "clip timeline: closest, then the film made longer: the wheel, a pinch and - bring it back in even steps; closer never makes it less" {
+  let one = TimelineClip::new("a", "Fjord", from=0.0, to=6.0, whole=60.0)
+  let y = clip_timeline_test_track
+  for z in [1.0, 0.95] {
+    for how in 0..<3 {
+      let s = clip_timeline_test_of([one], at=0.0, chosen="a")
+      let t = clip_timeline_test_scene(s)
+      s.zoom.set(z)
+      let _ = t.frames(2)
+      s.clips.set([TimelineClip::{ ..one, to: 40.0 }])
+      desktop_audit::walk_on(t, 60)
+      let wide = fn() -> Double { let (a, b) = clip_timeline_test_clip(t, "Fjord"); b - a }
+      let was = wide()
+      assert_true(was > 40.0 * desktop_tokens::clip_timeline_close)
+      // (closer: as close as it is, or more)
+      t.wheel_with(600.0, y, 0.0, -4.0, ui::wheel_mod_cmd)
+      let _ = t.frames(2)
+      if wide() < was - 1.0 { abort("at \{z}: closer took \{was} to \{wide()}") }
+      let mut last = wide()
+      for i in 0..<3 {
+        match how {
+          0 => t.wheel_with(600.0, y, 0.0, 4.0, ui::wheel_mod_cmd)
+          1 => {
+            t.pinch_begin(600.0, y)
+            t.pinch_to(600.0, y, -0.1)
+            t.pinch_end(600.0, y)
+          }
+          _ => {
+            if i == 0 { t.key(ui::key_tab) }
+            t.key(ui::key_of_char('-'))
+          }
+        }
+        let _ = t.frames(2)
+        let now = wide()
+        let share = now / last
+        if !(share < 0.97 && share > 0.78) { abort("at \{z}, way \{how}, step \{i}: \{last} to \{now}") }
+        last = now
+      }
+      t.dispose()
+    }
+  }
+}
+
+///|
+fn clip_timeline_scale_of(z : Double, fit : Double, close : Double) -> Double {
+  desktop_tokens::clip_timeline_scale(z, 0.0, fit, fit, close)
+}
+
+test "clip timeline: times as a film's, a speed as it is shown, marks and moments of a few even steps" {
+  assert_true(desktop_tokens::clip_timeline_clock(65.9) == "01:05" && desktop_tokens::clip_timeline_clock(3661.0) == "1:01:01" && desktop_tokens::clip_timeline_clock(-1.0) == "00:00")
+  assert_true(desktop_tokens::clip_timeline_speed_said(1.0) == "" && desktop_tokens::clip_timeline_speed_said(1.5) == "1.5×" && desktop_tokens::clip_timeline_speed_said(2.0) == "2×" && desktop_tokens::clip_timeline_speed_said(0.25) == "0.25×")
+  assert_true(desktop_tokens::clip_timeline_marks_at(30.0) == (1.0, 10.0) && desktop_tokens::clip_timeline_marks_at(0.3) == (60.0, 600.0))
+  assert_true(desktop_tokens::clip_timeline_moment(3.8) == 2.0 && desktop_tokens::clip_timeline_moment(0.01) == 0.25)
+}
+
+test "clip timeline: the ruler pressed and dragged takes the playhead along on whole frames, nothing laid out, then rests" {
+  let s = clip_timeline_test_of(clip_timeline_test_film())
+  let t = clip_timeline_test_scene(s)
+  let y = clip_timeline_test_ruler
+  t.hold_drag(clip_timeline_test_x(20.0), y, clip_timeline_test_x(20.0), y, steps=1)
+  assert_eq(s.told.v[0], "scrub true")
+  assert_eq(s.told.v[1], "seek 20.000")
+  let mut most = 0
+  for i in 1..<30 {
+    let laid = clip_timeline_test_move(t, clip_timeline_test_x(20.0 + i.to_double() * 0.31), y)
+    most = if laid > most { laid } else { most }
+    let frame = s.at.untracked() * 30.0
+    assert_true((frame - frame.round()).abs() < 1.0e-6 && (s.at.untracked() - 20.0 - i.to_double() * 0.31).abs() <= 1.0 / 60.0 + 1.0e-6)
+  }
+  assert_eq(most, 0)
+  t.release(clip_timeline_test_x(30.0), y)
+  assert_eq(s.told.v[s.told.v.length() - 1], "scrub false")
+  assert_eq(s.at.untracked(), 30.0)
+  assert_true(clip_timeline_test_only(s, "choose").length() == 0)
+  desktop_audit::walk_on(t, 30)
+  assert_eq(test_support_idle(t), 0)
+  // (past its ends: at them)
+  t.tap(clip_timeline_test_x(43.0), y)
+  assert_eq(s.at.untracked(), 42.0)
+  t.dispose()
+}
+
+test "clip timeline: taken by its line over the tracks, the playhead does not jump under the hand and chooses no clip" {
+  let s = clip_timeline_test_of(clip_timeline_test_film(), at=15.0)
+  let t = clip_timeline_test_scene(s)
+  let y = clip_timeline_test_track
+  let x = clip_timeline_test_x(15.0) + 3.0
+  t.hold_drag(x, y, x, y, steps=1)
+  assert_eq(s.told.v, ["scrub true"])
+  t.hold_move(x + 2.0 * clip_timeline_test_scale(42.0), y)
+  t.release(x + 2.0 * clip_timeline_test_scale(42.0), y)
+  assert_eq(s.at.untracked(), 17.0)
+  assert_eq(clip_timeline_test_only(s, "choose").length(), 0)
+  t.dispose()
+}
+
+test "clip timeline: a cut where the playhead stands is there to be dragged, by either end; the ruler still takes the playhead" {
+  let y = clip_timeline_test_track
+  let x = clip_timeline_test_x(23.0)
+  for off in [-8.0, -4.0, -2.0, 0.0, 2.0, 4.0, 8.0] {
+    // (the last end of the one before the cut, then the first of the one after it)
+    for id in ["b", "c"] {
+      let s = clip_timeline_test_of(clip_timeline_test_film(), at=23.0, chosen=id)
+      let t = clip_timeline_test_scene(s)
+      t.drag(x + off, y, x + off + (if id == "b" { -60.0 } else { 60.0 }), y)
+      if clip_timeline_test_only(s, "trim \{id}").length() != 1 || clip_timeline_test_only(s, "seek").length() != 0 {
+        abort("\{id} at \{off}: \{clip_timeline_test_told(s).join("; ")}")
+      }
+      t.dispose()
+    }
+  }
+  let s = clip_timeline_test_of(clip_timeline_test_film(), at=23.0, chosen="b")
+  let t = clip_timeline_test_scene(s)
+  t.drag(x, clip_timeline_test_ruler, x + 60.0, clip_timeline_test_ruler)
+  assert_true(clip_timeline_test_only(s, "seek").length() > 0 && clip_timeline_test_only(s, "trim").length() == 0)
+  t.dispose()
+}
+
+test "clip timeline: a clip pressed is chosen, told once; pressed again it is not told" {
+  let s = clip_timeline_test_of(clip_timeline_test_film())
+  let t = clip_timeline_test_scene(s)
+  t.tap(clip_timeline_test_x(26.0), clip_timeline_test_track)
+  t.tap(clip_timeline_test_x(26.0), clip_timeline_test_track)
+  assert_eq(clip_timeline_test_told(s), ["choose c"])
+  assert_eq(t.all(view::Role::Slider).length(), 3)
+  desktop_audit::walk_on(t, 30)
+  assert_eq(test_support_idle(t), 0)
+  t.dispose()
+}
+
+test "clip timeline: its last end dragged cuts a clip, those after it with it; told once, nothing laid out as it goes" {
+  let s = clip_timeline_test_of(clip_timeline_test_film(), chosen="b")
+  let t = clip_timeline_test_scene(s)
+  let y = clip_timeline_test_track
+  let scale = clip_timeline_test_scale(42.0)
+  let x = clip_timeline_test_x(23.0) - 5.0
+  let after = clip_timeline_test_clip(t, "Valley")
+  t.hold_drag(x, y, x, y, steps=1)
+  assert_eq(clip_timeline_test_told(s), ["trimming b 17.967"])
+  let mut most = 0
+  for i in 1..<41 {
+    let laid = clip_timeline_test_move(t, x - i.to_double() * 0.1 * scale, y)
+    most = if laid > most { laid } else { most }
+  }
+  assert_eq(most, 0)
+  // (four seconds gone: the next one drawn right after it, with the hand)
+  clip_timeline_test_near(clip_timeline_test_clip(t, "Valley").0, after.0 - 4.0 * scale, tol=0.6)
+  assert_eq(s.told.v[s.told.v.length() - 1], "trimming b 13.967")
+  assert_eq(clip_timeline_test_only(s, "trim ").length(), 0)
+  // (the ring of the one held with it)
+  let ring = clip_timeline_test_ring(t)
+  clip_timeline_test_near(ring.0, clip_timeline_test_x(9.0) - desktop_tokens::clip_timeline_ring, tol=1.0)
+  clip_timeline_test_near(ring.1, clip_timeline_test_x(19.0) - desktop_tokens::clip_timeline_gap + desktop_tokens::clip_timeline_ring, tol=1.0)
+  t.release(x - 4.0 * scale, y)
+  assert_eq(clip_timeline_test_only(s, "trim "), ["trim b 4.000 14.000"])
+  assert_eq(s.told.v.contains("trimming none"), true)
+  // (it is there already: nothing goes on after)
+  desktop_audit::walk_on(t, 60)
+  clip_timeline_test_near(clip_timeline_test_clip(t, "Valley").0, after.0 - 4.0 * scale, tol=0.6)
+  assert_eq(test_support_idle(t), 0)
+  // (dragged past what it was taken from: to its end, and no further)
+  let x = clip_timeline_test_x(19.0) - 5.0
+  t.drag(x, y, x + 400.0, y)
+  assert_eq(clip_timeline_test_only(s, "trim ")[1], "trim b 4.000 22.000")
+  t.dispose()
+}
+
+test "clip timeline: its first end dragged cuts what comes first, then the clip closes up; one frame is always left" {
+  let s = clip_timeline_test_of(clip_timeline_test_film(), chosen="b")
+  let t = clip_timeline_test_scene(s)
+  let y = clip_timeline_test_track
+  let scale = clip_timeline_test_scale(42.0)
+  let x = clip_timeline_test_x(9.0) + 5.0
+  t.hold_drag(x, y, x, y, steps=1)
+  let _ = clip_timeline_test_move(t, x + 3.0 * scale, y)
+  assert_eq(s.told.v[s.told.v.length() - 1], "trimming b 7.000")
+  t.release(x + 3.0 * scale, y)
+  assert_eq(clip_timeline_test_only(s, "trim "), ["trim b 7.000 18.000"])
+  desktop_audit::walk_on(t, 60)
+  clip_timeline_test_near(clip_timeline_test_clip(t, "Coast").0, clip_timeline_test_x(9.0), tol=0.6)
+  t.drag(clip_timeline_test_x(9.0) + 5.0, y, clip_timeline_test_x(41.0), y)
+  assert_eq(clip_timeline_test_only(s, "trim ")[1], "trim b 17.967 18.000")
+  t.dispose()
+}
+
+test "clip timeline: what the app does not take goes back where it was" {
+  let s = clip_timeline_test_of(clip_timeline_test_film(), chosen="b")
+  s.takes.v = false
+  let t = clip_timeline_test_scene(s)
+  let y = clip_timeline_test_track
+  let was = (clip_timeline_test_clip(t, "Coast"), clip_timeline_test_clip(t, "Valley"))
+  let x = clip_timeline_test_x(23.0) - 5.0
+  t.drag(x, y, x - 120.0, y)
+  t.drag(clip_timeline_test_x(12.0), y, clip_timeline_test_x(22.0), y)
+  assert_eq(clip_timeline_test_only(s, "trim ").length(), 1)
+  assert_eq(clip_timeline_test_only(s, "move"), ["move b 2"])
+  desktop_audit::walk_on(t, 60)
+  assert_true((clip_timeline_test_clip(t, "Coast"), clip_timeline_test_clip(t, "Valley")) == was)
+  assert_eq(test_support_idle(t), 0)
+  t.dispose()
+}
+
+test "clip timeline: a clip carried past others changes places with them, told once with its new place, nothing laid out as it goes" {
+  let s = clip_timeline_test_of(clip_timeline_test_film())
+  let t = clip_timeline_test_scene(s)
+  let y = clip_timeline_test_track
+  let scale = clip_timeline_test_scale(42.0)
+  let x = clip_timeline_test_x(3.0)
+  t.hold_drag(x, y, x + 10.0, y, steps=2)
+  assert_eq(clip_timeline_test_told(s), ["choose a"])
+  let _ = clip_timeline_test_move(t, x + 20.0, y)
+  let mut most = 0
+  for i in 1..<21 {
+    let laid = clip_timeline_test_move(t, x + 20.0 + i.to_double() * 0.5 * scale, y)
+    most = if laid > most { laid } else { most }
+  }
+  assert_eq(most, 0)
+  for _i in 0..<40 {
+    let laid = clip_timeline_test_move(t, x + 20.0 + 10.0 * scale, y)
+    most = if laid > most { laid } else { most }
+  }
+  assert_eq(most, 0)
+  // (the second has gone to the beginning, the third is where it was)
+  clip_timeline_test_near(clip_timeline_test_clip(t, "Coast").0, clip_timeline_test_x(0.0), tol=0.6)
+  clip_timeline_test_near(clip_timeline_test_clip(t, "Valley").0, clip_timeline_test_x(23.0), tol=0.6)
+  assert_eq(clip_timeline_test_only(s, "move").length(), 0)
+  t.release(x + 20.0 + 10.0 * scale, y)
+  assert_eq(clip_timeline_test_only(s, "move"), ["move a 1"])
+  desktop_audit::walk_on(t, 60)
+  clip_timeline_test_near(clip_timeline_test_clip(t, "Fjord").0, clip_timeline_test_x(14.0), tol=0.6)
+  assert_eq(test_support_idle(t), 0)
+  t.dispose()
+}
+
+test "clip timeline: a clip carried has its sound on the ground of the others', on the canvas and on a dialog, light and dark" {
+  for dark in [false, true] {
+    for dialog in [false, true] {
+      let s = clip_timeline_test_of(clip_timeline_test_film())
+      let t = test_support_tester(test_support_preset(dark~), fn(p) {
+        if dialog {
+          let _ = Surface(p, kind=SurfaceKind::Dialog, children=fn(d : view::View) -> Unit { clip_timeline_test_in(d, s) })
+        } else {
+          clip_timeline_test_in(p, s)
+        }
+      })
+      let grounds = fn() -> Array[Int64] {
+        let out : Array[Int64] = []
+        for d in t.drawn() {
+          if d.h == desktop_tokens::clip_timeline_sound_h && d.ground != 0L { out.push(d.ground) }
+        }
+        out
+      }
+      assert_eq(grounds().length(), 1)
+      guard t.drawn_by_name("Fjord", role=view::Role::Button) is Some(clip) else { abort("no clip") }
+      let (x, y) = (clip.x + clip.w / 2.0, clip.y + clip.h / 2.0)
+      t.hold_drag(x, y, x + 60.0, y, steps=4)
+      let now = grounds()
+      assert_eq(now.length(), 2)
+      assert_eq(now[1], now[0])
+      t.release(x + 60.0, y)
+      t.dispose()
+    }
+  }
+}
+
+test "clip timeline: clips changed under the hand that holds one call it off: nothing told of what is gone, all in their places" {
+  let y = clip_timeline_test_track
+  // (an end held: the clip taken away, then cut otherwise by an undo; a whole one held: taken away)
+  for case in 0..<3 {
+    let s = clip_timeline_test_of(clip_timeline_test_film(), chosen="b")
+    let t = clip_timeline_test_scene(s)
+    let x = if case < 2 { clip_timeline_test_x(23.0) - 5.0 } else { clip_timeline_test_x(12.0) }
+    t.hold_drag(x, y, x - 60.0, y, steps=4)
+    let now = clip_timeline_test_film()
+    if case == 1 {
+      now[1] = TimelineClip::{ ..now[1], to: 16.0 }
+    } else {
+      let _ = now.remove(1)
+    }
+    s.clips.set(now)
+    let _ = t.frames(2)
+    t.hold_move(x - 90.0, y)
+    t.release(x - 90.0, y)
+    assert_eq(clip_timeline_test_only(s, "trim ").length() + clip_timeline_test_only(s, "move").length(), 0)
+    if case < 2 {
+      let said = clip_timeline_test_only(s, "trimming")
+      assert_eq(said[said.length() - 1], "trimming none")
+    }
+    desktop_audit::walk_on(t, 60)
+    let valley = clip_timeline_test_clip(t, "Valley").0
+    // (a second as wide as it was: only the clips are others)
+    clip_timeline_test_near(valley, clip_timeline_test_x(if case == 1 { 21.0 } else { 9.0 }), tol=0.6)
+    assert_eq(test_support_idle(t), 0)
+    t.dispose()
+  }
+}
+
+test "clip timeline: a name or how long it was taken from changed under the hand calls nothing off" {
+  let s = clip_timeline_test_of(clip_timeline_test_film(), chosen="b")
+  let t = clip_timeline_test_scene(s)
+  let y = clip_timeline_test_track
+  let x = clip_timeline_test_x(23.0) - 5.0
+  let scale = clip_timeline_test_scale(42.0)
+  t.hold_drag(x, y, x - scale, y, steps=4)
+  let now = clip_timeline_test_film()
+  now[1] = TimelineClip::{ ..now[1], name: "Shore", whole: 40.0 }
+  s.clips.set(now)
+  let _ = t.frames(1)
+  t.hold_move(x - 2.0 * scale, y)
+  t.release(x - 2.0 * scale, y)
+  assert_eq(clip_timeline_test_only(s, "trim "), ["trim b 4.000 16.000"])
+  t.dispose()
+}
+
+test "clip timeline: an hour of film makes what is in sight alone, tells which pictures as that changes, and plays by moving the playhead" {
+  let s = clip_timeline_test_of(clip_timeline_test_long(360), at=1800.0, zoom=0.7)
+  let t = clip_timeline_test_scene(s)
+  let made = t.all(view::Role::Button).length()
+  assert_true(made > 2 && made < 12)
+  let seen = s.seen.v
+  assert_true(seen.length() > 4 && seen.length() < 40)
+  for f in seen {
+    assert_true(f.at >= 0.0 && f.at < 12.0)
+  }
+  // (played: the playhead alone, no picture asked for again, no clip made, nothing laid out)
+  s.asked.v = 0
+  s.told.v = []
+  let mut most = 0
+  for i in 1..<61 {
+    let laid = test_support_laid(t, fn() { s.at.set(1800.0 + i.to_double() / 60.0) }, frames=1)
+    most = if test_support_most(laid) > most { test_support_most(laid) } else { most }
+  }
+  assert_true(most == 0 && s.asked.v == 0 && s.told.v.length() == 0)
+  // (gone out of sight it is followed, and other pictures are told)
+  s.at.set(1840.0)
+  desktop_audit::walk_on(t, 10)
+  assert_eq(s.told.v, ["seen"])
+  assert_true(s.seen.v != seen && t.all(view::Role::Button).length() < 12)
+  // (wheeled across: what comes in sight is made, never all of it)
+  for _i in 0..<30 {
+    t.wheel_with(600.0, clip_timeline_test_track, 200.0, 0.0, 0)
+  }
+  desktop_audit::walk_on(t, 300)
+  assert_true(t.all(view::Role::Button).length() < 14)
+  assert_eq(test_support_idle(t), 0)
+  t.dispose()
+}
+
+test "clip timeline: held at the side of what is in sight, it goes on under the hand" {
+  let s = clip_timeline_test_of(clip_timeline_test_long(60), at=0.0, zoom=0.6)
+  let t = clip_timeline_test_scene(s)
+  t.hold_drag(700.0, clip_timeline_test_ruler, 1250.0, clip_timeline_test_ruler, steps=4)
+  let was = s.at.untracked()
+  let _ = t.frames(30)
+  let on = s.at.untracked()
+  assert_true(on > was + 1.0)
+  t.hold_move(700.0, clip_timeline_test_ruler)
+  let back = s.at.untracked()
+  let _ = t.frames(30)
+  assert_eq(s.at.untracked(), back)
+  t.release(700.0, clip_timeline_test_ruler)
+  t.dispose()
+}
+
+///| Two clips with much more on either side of each, the one called `name` chosen, at `zoom`; the end of it that is its last
+///| where `last` held at that side of the window for `n` frames: how far it was cut as it came there and at the end (s), and
+///| the timeline as it is held.
+fn clip_timeline_test_held_out(name : String, last : Bool, zoom : Double, n : Int) -> (ClipTimelineTest, ui::Tester, Double, Double) {
+  let film = [TimelineClip::new("a", "Fjord", from=60.0, to=90.0, whole=600.0), TimelineClip::new("b", "Coast", from=60.0, to=90.0, whole=600.0)]
+  let s = clip_timeline_test_of(film, at=0.0, chosen=if name == "Fjord" { "a" } else { "b" }, zoom~)
+  let t = clip_timeline_test_scene(s)
+  let y = clip_timeline_test_track
+  if last {
+    for _i in 0..<40 {
+      t.wheel_with(600.0, y, 200.0, 0.0, 0)
+    }
+    desktop_audit::walk_on(t, 100)
+  }
+  let (a, b) = clip_timeline_test_ring(t)
+  let to = if last { 1250.0 } else { 100.0 }
+  t.hold_drag(if last { b - 7.0 } else { a + 7.0 }, y, to, y, steps=4)
+  let was = s.cut.v
+  let _ = t.frames(n)
+  (s, t, was, s.cut.v)
+}
+
+///| An end of the film's own (its last where `last`) held at the side of what is in sight, zoomed out and in: it goes on
+///| under the hand, laying out once a room, and stays where the hand leaves it.
+fn clip_timeline_test_goes_on(last : Bool) -> Unit {
+  for zoom in [0.0, 0.5] {
+    let (s, t, was, now) = clip_timeline_test_held_out(if last { "Coast" } else { "Fjord" }, last, zoom, 60)
+    let more = if last { now - was } else { was - now }
+    if !(more > 5.0) { abort("zoom \{zoom}, last \{last}: from \{was} to \{now}") }
+    // (the end is still under the hand)
+    let x = if last { 1250.0 } else { 100.0 }
+    let (a, b) = clip_timeline_test_ring(t)
+    clip_timeline_test_near(if last { b - 7.0 } else { a + 7.0 }, x, tol=2.0)
+    // (as it is held there most frames lay nothing out: room is made once for a room's worth of it)
+    let mut laid = 0
+    for _i in 0..<30 {
+      let _ = t.frames(1)
+      let p = t.frame_perf()
+      if p.tree_laid > 0 || p.laid > 0 { laid = laid + 1 }
+    }
+    if laid > 8 { abort("zoom \{zoom}, last \{last}: \{laid} of 30 frames laid out") }
+    // (let go of: cut there, at rest, the end where the hand left it where there is more than fits)
+    let (a, b) = clip_timeline_test_ring(t)
+    t.release(x, clip_timeline_test_track)
+    if clip_timeline_test_only(s, "trim ").length() != 1 { abort("cut \{clip_timeline_test_only(s, "trim ").join("; ")}") }
+    // (where all of it is kept in sight it goes to that side of the film, no further off than the hand was from there)
+    let (a0, b0) = (clip_timeline_test_x(0.0) - desktop_tokens::clip_timeline_ring, clip_timeline_test_x(42.0))
+    let _ = t.frames(1)
+    let (a1, b1) = clip_timeline_test_ring(t)
+    if zoom > 0.0 {
+      if last { clip_timeline_test_near(b1, b, tol=1.5) } else { clip_timeline_test_near(a1, a, tol=1.5) }
+    } else if last {
+      clip_timeline_test_near(b1, b0, tol=(b - b0).abs() + 1.5)
+    } else {
+      clip_timeline_test_near(a1, a0, tol=(a - a0).abs() + 1.5)
+    }
+    desktop_audit::walk_on(t, 300)
+    let (a1, b1) = clip_timeline_test_ring(t)
+    if last { clip_timeline_test_near(b1, if zoom > 0.0 { b } else { b0 }, tol=1.5) } else { clip_timeline_test_near(a1, if zoom > 0.0 { a } else { a0 }, tol=1.5) }
+    assert_eq(test_support_idle(t), 0)
+    t.dispose()
+  }
+}
+
+test "clip timeline: the film's first end held at the side of what is in sight goes on under the hand" {
+  clip_timeline_test_goes_on(false)
+}
+
+test "clip timeline: the film's last end held at the side of what is in sight goes on under the hand" {
+  clip_timeline_test_goes_on(true)
+}
+
+test "clip timeline: all of it in sight, the first end of a later clip let go of past the film's beginning: nothing jumps, all go to their places" {
+  let film = [TimelineClip::new("a", "Fjord", from=60.0, to=90.0, whole=600.0), TimelineClip::new("b", "Coast", from=200.0, to=230.0, whole=600.0)]
+  let y = clip_timeline_test_track
+  let begins = clip_timeline_test_x(0.0)
+  for x in [100.0, 110.0, 130.0, 140.0] {
+    for n in [0, 1, 10, 30] {
+      let s = clip_timeline_test_of(film, at=0.0, chosen="b")
+      let t = clip_timeline_test_scene(s)
+      let (a, _) = clip_timeline_test_ring(t)
+      t.hold_drag(a + 7.0, y, x, y, steps=4)
+      let _ = t.frames(n)
+      let (coast, fjord) = (clip_timeline_test_ring(t).0, clip_timeline_test_clip(t, "Fjord").0)
+      t.release(x, y)
+      // (all of it is in sight again at once, each as far from the beginning as it was by that, and on its way)
+      let long = clip_timeline_length(s.clips.untracked())
+      let by = clip_timeline_test_scale(long) / clip_timeline_test_scale(60.0)
+      let said = "let go of at \{x} after \{n} frames"
+      let (coast1, fjord1) = (clip_timeline_test_ring(t).0, clip_timeline_test_clip(t, "Fjord").0)
+      if (coast1 - (begins + (coast - begins) * by)).abs() > 5.0 { abort("\{said}: the end from \{coast} to \{coast1}") }
+      if (fjord1 - (begins + (fjord - begins) * by)).abs() > 5.0 { abort("\{said}: the first from \{fjord} to \{fjord1}") }
+      desktop_audit::walk_on(t, 300)
+      clip_timeline_test_near(clip_timeline_test_clip(t, "Fjord").0, begins, tol=1.5)
+      clip_timeline_test_near(clip_timeline_test_ring(t).0, clip_timeline_test_x(30.0, long~) - desktop_tokens::clip_timeline_ring, tol=1.5)
+      assert_eq(clip_timeline_test_only(s, "trim ").length(), 1)
+      assert_eq(test_support_idle(t), 0)
+      t.dispose()
+    }
+  }
+}
+
+test "clip timeline: the film's first end drawn out as far as it goes stops there; what the app does not take goes back, as far as it was" {
+  for last in [false, true] {
+    let (s, t, _was, _now) = clip_timeline_test_held_out(if last { "Coast" } else { "Fjord" }, last, 0.3, 10)
+    s.takes.v = false
+    let _ = t.frames(400)
+    let all = clip_timeline_test_only(s, "trimming ")
+    if !last { assert_eq(all[all.length() - 1], "trimming a 0.000") }
+    t.release(if last { 1250.0 } else { 100.0 }, clip_timeline_test_track)
+    desktop_audit::walk_on(t, 300)
+    assert_eq(test_support_idle(t), 0)
+    let (a, b) = (clip_timeline_test_clip(t, "Fjord"), clip_timeline_test_clip(t, "Coast"))
+    clip_timeline_test_near(a.1 - a.0, b.1 - b.0, tol=1.0)
+    t.dispose()
+    // (called off under the hand, too)
+    let (s, t, _was, _now) = clip_timeline_test_held_out(if last { "Coast" } else { "Fjord" }, last, 0.3, 60)
+    let shorter : Array[TimelineClip] = []
+    for c in s.clips.untracked() {
+      shorter.push(TimelineClip::{ ..c, to: 80.0 })
+    }
+    s.clips.set(shorter)
+    desktop_audit::walk_on(t, 300)
+    assert_eq(test_support_idle(t), 0)
+    assert_eq(clip_timeline_test_only(s, "trim ").length(), 0)
+    t.dispose()
+  }
+}
+
+test "clip timeline: an end taken hold of beside the side of what is in sight cuts by as much as the hand goes, not on its own" {
+  let film = [TimelineClip::new("a", "Fjord", from=60.0, to=90.0, whole=600.0)]
+  let s = clip_timeline_test_of(film, at=0.0, chosen="a", zoom=0.5)
+  let t = clip_timeline_test_scene(s)
+  let y = clip_timeline_test_track
+  let (a, _) = clip_timeline_test_ring(t)
+  t.hold_drag(a + 7.0, y, a + 12.0, y, steps=2)
+  let was = clip_timeline_test_only(s, "trimming ")
+  let _ = t.frames(30)
+  assert_eq(clip_timeline_test_only(s, "trimming "), was)
+  t.release(a + 12.0, y)
+  t.dispose()
+}
+
+test "clip timeline: a picture come late takes the place of its grey, nothing laid out" {
+  let s = clip_timeline_test_of(clip_timeline_test_film())
+  let t = clip_timeline_test_scene(s)
+  let shapes = t.drawn_images().length()
+  assert_eq(shapes, 0)
+  t.add_image("clip-timeline-test", 160, 90)
+  let laid = test_support_laid(t, fn() { s.had.set("clip-timeline-test") })
+  assert_eq(test_support_most(laid), 0)
+  let was = t.drawn_images()
+  assert_true(was.length() > 8)
+  assert_eq(test_support_idle(t), 0)
+  // (and one that stood in for it is taken over by the right one, in every place; one of another shape, to be told apart)
+  t.add_image("clip-timeline-test-right", 90, 160)
+  let laid = test_support_laid(t, fn() { s.had.set("clip-timeline-test-right") })
+  assert_eq(test_support_most(laid), 0)
+  let now = t.drawn_images()
+  assert_eq(now.length(), was.length())
+  for i in 0..<now.length() {
+    assert_true(now[i] != was[i])
+  }
+  assert_eq(test_support_idle(t), 0)
+  t.dispose()
+}
+
+test "clip timeline: the keys: one stop for the ruler, one for the clips, one for each end; arrows go from clip to clip and carry with Alt" {
+  let s = clip_timeline_test_of(clip_timeline_test_film(), chosen="b")
+  let t = clip_timeline_test_scene(s)
+  let stops : Array[String] = []
+  for _i in 0..<4 {
+    t.key(ui::key_tab)
+    let on = clip_timeline_test_focus(t)
+    stops.push(on)
+    let _ = t.frames(1)
+    // (a clip and its ends ringed at their own bounds, the playhead's tag for its ruler: one ring each)
+    if on != "Playhead" { assert_eq(desktop_audit::focus_ring_faults(t), []) }
+    let rings = desktop_audit::focus_ring_nodes(t)
+    assert_eq(rings.length(), 1)
+  }
+  assert_eq(stops, ["Playhead", "Coast", "Start of Coast", "End of Coast"])
+  // (an end: a frame, with Shift a second)
+  t.key(ui::key_code_left)
+  assert_eq(clip_timeline_test_only(s, "trim "), ["trim b 4.000 17.967"])
+  t.key(ui::key_code_left, mods=ui::mod_shift_key)
+  assert_eq(clip_timeline_test_only(s, "trim ")[1], "trim b 4.000 16.967")
+  t.key(ui::key_tab, mods=ui::mod_shift_key)
+  t.key(ui::key_tab, mods=ui::mod_shift_key)
+  assert_eq(clip_timeline_test_focus(t), "Coast")
+  t.key(ui::key_code_right)
+  assert_eq(clip_timeline_test_focus(t), "Valley")
+  t.key(ui::key_enter)
+  assert_eq(s.chosen.untracked(), "c")
+  t.key(ui::key_code_end)
+  assert_eq(clip_timeline_test_focus(t), "Ridge")
+  t.key(ui::key_code_left, mods=ui::mod_alt)
+  assert_eq(clip_timeline_test_only(s, "move"), ["move d 2"])
+  desktop_audit::walk_on(t, 40)
+  assert_eq(clip_timeline_test_focus(t), "Ridge")
+  t.key(ui::key_code_home)
+  t.key(ui::key_code_left, mods=ui::mod_alt)
+  assert_eq(clip_timeline_test_only(s, "move").length(), 1)
+  t.key(ui::key_tab, mods=ui::mod_shift_key)
+  assert_eq(clip_timeline_test_focus(t), "Playhead")
+  s.told.v = []
+  t.key(ui::key_code_right)
+  t.key(ui::key_code_right, mods=ui::mod_shift_key)
+  t.key(ui::key_code_page_up)
+  t.key(ui::key_code_end)
+  t.key(ui::key_code_home)
+  assert_eq(clip_timeline_test_only(s, "seek").length(), 5)
+  assert_eq(s.told.v[0], "seek 5.033")
+  assert_eq(s.at.untracked(), 0.0)
+  t.dispose()
+}
+
+test "clip timeline: in a long film the keys go to clips that were not in sight, which are made and shown" {
+  let s = clip_timeline_test_of(clip_timeline_test_long(200), at=0.0, zoom=0.7)
+  let t = clip_timeline_test_scene(s)
+  t.key(ui::key_tab)
+  t.key(ui::key_tab)
+  assert_eq(clip_timeline_test_focus(t), "Take 1")
+  for i in 2..<9 {
+    t.key(ui::key_code_right)
+    desktop_audit::walk_on(t, 30)
+    assert_eq(clip_timeline_test_focus(t), "Take \{i}")
+    let (x, _) = clip_timeline_test_clip(t, "Take \{i}")
+    assert_true(x >= 90.0 && x < 1250.0)
+  }
+  t.key(ui::key_code_end)
+  desktop_audit::walk_on(t, 30)
+  assert_eq(clip_timeline_test_focus(t), "Take 200")
+  assert_true(clip_timeline_test_clip(t, "Take 200").0 < 1250.0)
+  t.dispose()
+}
+
+///| Whether what is drawn from `x0` to `x1` is in sight, its beginning at least where it is wider than that.
+fn clip_timeline_test_in_sight(x0 : Double, x1 : Double) -> Bool {
+  x0 >= 90.0 && (x1 <= 1257.0 || (x0 < 160.0 && x1 - x0 > 1000.0))
+}
+
+test "clip timeline: zoomed in, a clip carried by the keys stays in sight" {
+  for way in [1, -1] {
+    let s = clip_timeline_test_of(clip_timeline_test_long(60), at=0.0, zoom=0.6)
+    let t = clip_timeline_test_scene(s)
+    t.key(ui::key_tab)
+    t.key(ui::key_tab)
+    if way < 0 { t.key(ui::key_code_end) }
+    let name = if way < 0 { "Take 60" } else { "Take 1" }
+    desktop_audit::walk_on(t, 40)
+    for i in 0..<8 {
+      t.key(if way < 0 { ui::key_code_left } else { ui::key_code_right }, mods=ui::mod_alt)
+      desktop_audit::walk_on(t, 40)
+      let (x0, x1) = clip_timeline_test_clip(t, name)
+      if !clip_timeline_test_in_sight(x0, x1) { abort("\{name} carried \{i + 1}: \{x0} to \{x1}") }
+    }
+    assert_eq(clip_timeline_test_only(s, "move").length(), 8)
+    assert_eq(clip_timeline_test_focus(t), name)
+    t.dispose()
+  }
+}
+
+test "clip timeline: zoomed in, an end cut by the keys stays in sight" {
+  let film = [TimelineClip::new("a", "Fjord", from=60.0, to=66.0, whole=200.0), TimelineClip::new("b", "Coast", from=0.0, to=60.0)]
+  for last in [true, false] {
+    let s = clip_timeline_test_of(film, at=0.0, chosen="a", zoom=0.6)
+    let t = clip_timeline_test_scene(s)
+    for _i in 0..<(if last { 4 } else { 3 }) {
+      t.key(ui::key_tab)
+    }
+    let end = if last { "End of Fjord" } else { "Start of Fjord" }
+    assert_eq(clip_timeline_test_focus(t), end)
+    for i in 0..<5 {
+      t.key(if last { ui::key_code_page_up } else { ui::key_code_page_down })
+      desktop_audit::walk_on(t, 40)
+      guard t.drawn_by_name(end, role=view::Role::Slider) is Some(d) else { abort("no \{end}") }
+      if !clip_timeline_test_in_sight(d.x, d.x + d.w) { abort("\{end} cut \{i + 1}: \{d.x} to \{d.x + d.w}") }
+    }
+    t.dispose()
+  }
+}
+
+test "clip timeline: Tab goes to the clip chosen wherever it is, then to its ends, each brought into sight" {
+  let s = clip_timeline_test_of(clip_timeline_test_long(60), at=0.0, chosen="k30", zoom=0.6)
+  let t = clip_timeline_test_scene(s)
+  let stops : Array[String] = []
+  for i in 0..<4 {
+    t.key(ui::key_tab)
+    desktop_audit::walk_on(t, 40)
+    let on = clip_timeline_test_focus(t)
+    stops.push(on)
+    if i > 0 {
+      guard t.drawn_by_name(on, role=if i == 1 { view::Role::Button } else { view::Role::Slider }) is Some(d) else { abort("no \{on}") }
+      if !clip_timeline_test_in_sight(d.x, d.x + d.w) { abort("\{on}: \{d.x} to \{d.x + d.w}") }
+    }
+  }
+  assert_eq(stops, ["Playhead", "Take 31", "Start of Take 31", "End of Take 31"])
+  t.dispose()
+}
+
+test "clip timeline: a pinch and the wheel with its key zoom about the pointer, + and - too; the wheel alone does not" {
+  let s = clip_timeline_test_of(clip_timeline_test_film(), at=0.0)
+  let t = clip_timeline_test_scene(s)
+  let y = clip_timeline_test_track
+  let x0 = clip_timeline_test_x(23.0)
+  for _i in 0..<5 {
+    t.wheel_with(x0, y, 0.0, -20.0, ui::wheel_mod_cmd)
+  }
+  assert_true(s.zoom.untracked() > 0.1)
+  // (what is under the pointer stays there)
+  let _ = t.frames(2)
+  clip_timeline_test_near(clip_timeline_test_clip(t, "Valley").0, x0, tol=1.0)
+  let z = s.zoom.untracked()
+  t.wheel_with(x0, y, 0.0, -20.0, 0)
+  assert_eq(s.zoom.untracked(), z)
+  t.pinch_begin(x0, y)
+  t.pinch_to(x0, y, 1.5)
+  t.pinch_end(x0, y)
+  assert_true(s.zoom.untracked() > z)
+  let _ = t.frames(2)
+  clip_timeline_test_near(clip_timeline_test_clip(t, "Valley").0, x0, tol=1.0)
+  let z = s.zoom.untracked()
+  t.key(ui::key_tab)
+  t.key(ui::key_of_char('-'))
+  assert_true(s.zoom.untracked() < z)
+  t.key(ui::key_of_char('='))
+  clip_timeline_test_near(s.zoom.untracked(), z, tol=1.0e-6)
+  t.dispose()
+}
+
+test "clip timeline: made longer or shorter it keeps how wide a second is; zoomed out all the way it has all of it in sight" {
+  let s = clip_timeline_test_of(clip_timeline_test_film())
+  let t = clip_timeline_test_scene(s)
+  let more = clip_timeline_test_film()
+  for c in clip_timeline_test_long(8) {
+    more.push(c)
+  }
+  s.clips.set(more)
+  desktop_audit::walk_on(t, 40)
+  let (_, end) = clip_timeline_test_clip(t, "Take 8")
+  clip_timeline_test_near(end, clip_timeline_test_x(122.0, long=122.0), tol=3.0)
+  s.clips.set([])
+  desktop_audit::walk_on(t, 40)
+  assert_eq(t.all(view::Role::Button).length(), 0)
+  assert_eq(test_support_idle(t), 0)
+  s.clips.set(clip_timeline_test_film())
+  desktop_audit::walk_on(t, 40)
+  clip_timeline_test_near(clip_timeline_test_clip(t, "Valley").0, clip_timeline_test_x(23.0), tol=0.6)
+  t.dispose()
+}
+
+test "clip timeline: turned off it tells nothing, as the hand holds an end of it too" {
+  let s = clip_timeline_test_of(clip_timeline_test_film(), chosen="b")
+  let t = clip_timeline_test_scene(s)
+  let y = clip_timeline_test_track
+  let x = clip_timeline_test_x(23.0) - 5.0
+  t.hold_drag(x, y, x - 60.0, y, steps=3)
+  s.off.set(true)
+  let _ = t.frames(2)
+  t.hold_move(x - 90.0, y)
+  t.release(x - 90.0, y)
+  s.told.v = []
+  t.tap(clip_timeline_test_x(3.0), y)
+  t.tap(clip_timeline_test_x(3.0), clip_timeline_test_ruler)
+  t.drag(clip_timeline_test_x(3.0), y, clip_timeline_test_x(20.0), y)
+  t.key(ui::key_tab)
+  assert_eq(clip_timeline_test_told(s), [])
+  t.dispose()
+}
+
+test "clip timeline: with motion reduced a clip let go of is in its place at once" {
+  let s = clip_timeline_test_of(clip_timeline_test_film())
+  let t = clip_timeline_test_scene(s)
+  t.set_reduce_motion(true)
+  let y = clip_timeline_test_track
+  t.drag(clip_timeline_test_x(3.0), y, clip_timeline_test_x(16.0), y)
+  let _ = t.frames(1)
+  assert_eq(clip_timeline_test_only(s, "move"), ["move a 1"])
+  clip_timeline_test_near(clip_timeline_test_clip(t, "Fjord").0, clip_timeline_test_x(14.0), tol=0.6)
+  t.dispose()
+}
+
+test "clip timeline: its colours, corners and look turn with nothing laid out, then it rests" {
+  let preset = test_support_preset()
+  let s = clip_timeline_test_of(clip_timeline_test_film(), chosen="b")
+  let t = clip_timeline_test_scene(s, preset~)
+  let set = fn(f : (desktop_tokens::SuitePreset) -> desktop_tokens::SuitePreset) -> () -> Unit { fn() { preset.set(f(preset.get())) } }
+  test_support_composited(t, set(fn(p) { desktop_tokens::SuitePreset::{ ..p, accent: desktop_tokens::AccentColor::Violet } }), label="accent")
+  test_support_composited(t, set(fn(p) { desktop_tokens::SuitePreset::{ ..p, style: desktop_tokens::DesktopStyle::Sera } }), label="corners")
+  test_support_composited(t, set(fn(p) { p.with_dark(true) }), label="look")
+  t.dispose()
+}
+
+test "clip timeline: a clip's speed is read out, stands past the end of the one chosen, and is seen only where it is whole" {
+  let s = clip_timeline_test_of(clip_timeline_test_film())
+  let t = clip_timeline_test_scene(s)
+  let speed = fn() -> Option[view::Drawn] {
+    for d in t.drawn() {
+      if d.ground == desktop_tokens::clip_timeline_speed_ground && desktop_audit::seen_alpha(d) > 0.5 { return Some(d) }
+    }
+    None
+  }
+  assert_eq(desktop_audit::unheard_words(t), [])
+  let clip = clip_timeline_test_clip(t, "Valley")
+  let inset = desktop_tokens::clip_timeline_speed_inset
+  guard speed() is Some(at) else { abort("no speed") }
+  clip_timeline_test_near(at.x, clip.0 + inset, tol=0.6)
+  s.chosen.set("c")
+  t.frames(2)
+  guard speed() is Some(past) else { abort("no speed once chosen") }
+  clip_timeline_test_near(past.x, clip.0 + inset + desktop_tokens::clip_timeline_end_w, tol=0.6)
+  // (an hour before it: no room for its speed, chosen or not)
+  let long = clip_timeline_test_long(100)
+  long.push(TimelineClip::new("c", "Valley", from=0.0, to=13.5, whole=24.0, speed=1.5))
+  s.clips.set(long)
+  t.frames(60)
+  assert_true(speed() is None)
+  s.chosen.set("")
+  t.frames(2)
+  assert_true(speed() is None)
+  t.dispose()
+}
+
+test "clip timeline: a hundred clips in sight, one chosen, cut and carried tells that one alone" {
+  // (the Tester stops at a write heard by too many)
+  let s = clip_timeline_test_of(clip_timeline_test_long(100))
+  let t = clip_timeline_test_scene(s)
+  let y = clip_timeline_test_track
+  let at = fn(sec : Double) -> Double { clip_timeline_test_x(sec, long=1000.0) }
+  t.tap(at(505.0), y)
+  desktop_audit::walk_on(t, 30)
+  // (so short a clip has its ends stand outside it)
+  let end = at(510.0) + desktop_tokens::clip_timeline_end_w / 2.0
+  t.drag(end, y, end - 4.0, y)
+  desktop_audit::walk_on(t, 60)
+  assert_eq(clip_timeline_test_only(s, "trim k50").length(), 1)
+  s.chosen.set("k20")
+  desktop_audit::walk_on(t, 30)
+  let x = at(705.0)
+  t.hold_drag(x, y, x + 10.0, y, steps=2)
+  let _ = clip_timeline_test_move(t, x + 20.0, y)
+  for i in 1..<9 {
+    assert_eq(clip_timeline_test_move(t, x + 20.0 + i.to_double() * 6.0, y), 0)
+  }
+  t.release(x + 68.0, y)
+  desktop_audit::walk_on(t, 60)
+  assert_eq(clip_timeline_test_only(s, "choose"), ["choose k50", "choose k70"])
+  assert_true(clip_timeline_test_only(s, "move k70").length() == 1)
+  t.dispose()
+}
+
+test "clip timeline: one clip as wide as a wide window, cut in two, put in order, trimmed and played faster, tells few" {
+  // (the Tester stops at a write heard by too many)
+  let whole = TimelineClip::new("a", "Fjord", from=0.0, to=12.0, whole=12.0)
+  for w in [1440.0, 3840.0] {
+    let s = clip_timeline_test_of([whole], at=6.0, chosen="a")
+    let t = test_support_tester(test_support_preset(), fn(p) { clip_timeline_test_in(p, s) }, w~)
+    s.clips.set([TimelineClip::new("a", "Fjord", from=0.0, to=6.0, whole=12.0), TimelineClip::new("b", "Coast", from=6.0, to=12.0, whole=12.0)])
+    desktop_audit::walk_on(t, 60)
+    s.clips.set([TimelineClip::new("b", "Coast", from=6.0, to=12.0, whole=12.0), TimelineClip::new("a", "Fjord", from=0.0, to=6.0, whole=12.0)])
+    desktop_audit::walk_on(t, 60)
+    s.clips.set([whole])
+    desktop_audit::walk_on(t, 60)
+    let (x0, x1) = clip_timeline_test_clip(t, "Fjord")
+    let y = clip_timeline_test_track
+    let end = desktop_tokens::clip_timeline_end_w / 2.0
+    s.told.v = []
+    t.drag(x1 - end, y, x1 - end - 200.0, y)
+    desktop_audit::walk_on(t, 60)
+    t.drag(x0 + end, y, x0 + end + 200.0, y)
+    desktop_audit::walk_on(t, 60)
+    assert_eq(clip_timeline_test_only(s, "trim a").length(), 2)
+    s.clips.set([TimelineClip::new("a", "Fjord", from=1.0, to=11.0, whole=12.0, speed=2.0)])
+    desktop_audit::walk_on(t, 60)
+    t.dispose()
+  }
+}
+
+test "clip timeline: a clip taken out and put back before the next has closed up: that one turns back as it goes" {
+  // (the Tester stops at an edge that stops dead)
+  let part = fn(id : String, name : String, from : Double) -> TimelineClip { TimelineClip::new(id, name, from~, to=from + 4.0, whole=12.0) }
+  let all = [part("a", "Fjord", 0.0), part("b", "Coast", 4.0), part("c", "Valley", 8.0)]
+  for n in 1..<13 {
+    let s = clip_timeline_test_of(all, chosen="b")
+    let t = clip_timeline_test_scene(s)
+    let stood = clip_timeline_test_clip(t, "Valley")
+    s.clips.set([all[0], all[2]])
+    let _ = t.frames(n)
+    s.clips.set(all)
+    desktop_audit::walk_on(t, 60)
+    assert_eq(clip_timeline_test_clip(t, "Valley"), stood)
+    t.dispose()
+  }
+}
+
+test "clip timeline: a clip taken out, put back and taken out again, each before the next has closed up, turns back each time" {
+  // (each a doing of its own; the Tester stops at an edge that stops dead, jumps or shakes)
+  let part = fn(id : String, name : String, from : Double) -> TimelineClip { TimelineClip::new(id, name, from~, to=from + 4.0, whole=12.0) }
+  let all = [part("a", "Fjord", 0.0), part("b", "Coast", 4.0), part("c", "Valley", 8.0)]
+  for n in [4, 6, 9] {
+    for m in [4, 6, 9] {
+      let s = clip_timeline_test_of(all, chosen="b")
+      let t = test_support_tester(test_support_preset(), fn(p) { clip_timeline_test_in(p, s) }, w=1440.0)
+      t.by_hand(fn() { s.clips.set([all[0], all[2]]) })
+      let _ = t.frames(n)
+      t.by_hand(fn() { s.clips.set(all) })
+      let _ = t.frames(m)
+      t.by_hand(fn() { s.clips.set([all[0], all[2]]) })
+      desktop_audit::walk_on(t, 60)
+      assert_eq(t.all(view::Role::Button).length(), 2)
+      assert_eq(test_support_idle(t), 0)
+      t.dispose()
+    }
+  }
+}
+
+test "clip timeline: a cut taken back before the clips have closed up goes back as fast as it went" {
+  let film = clip_timeline_test_film()
+  let cut = film.copy()
+  cut[1] = TimelineClip::{ ..film[1], from: 8.0 }
+  for n in [1, 2] {
+    let s = clip_timeline_test_of(film, chosen="b")
+    let t = clip_timeline_test_scene(s)
+    let stood = clip_timeline_test_ring(t)
+    s.clips.set(cut)
+    let _ = t.frames(n)
+    let (_, was) = clip_timeline_test_ring(t)
+    assert_true(was < stood.1)
+    s.clips.set(film)
+    let _ = t.frames(1)
+    // (its end was going to the left: on that way still, before it turns)
+    let (_, now) = clip_timeline_test_ring(t)
+    if !(now < was) { abort("frame \{n}: from \{stood.1} at \{was}, then \{now}") }
+    desktop_audit::walk_on(t, 60)
+    let (x0, x1) = clip_timeline_test_ring(t)
+    clip_timeline_test_near(x0, stood.0, tol=0.01)
+    clip_timeline_test_near(x1, stood.1, tol=0.01)
+    t.dispose()
+  }
+}
+
+test "clip timeline: a time the playhead's tag reaches onto is put away, the others are drawn" {
+  let s = clip_timeline_test_of(clip_timeline_test_film(), at=20.5)
+  let t = clip_timeline_test_scene(s)
+  let times = fn() -> Array[String] {
+    let out : Array[String] = []
+    for d in t.drawn() {
+      if d.alpha > 0.0 && d.words.contains(":") { out.push(d.words) }
+    }
+    out
+  }
+  assert_eq(times(), ["00:00", "00:10", "00:30", "00:40", "00:20"])
+  s.at.set(25.0)
+  let _ = t.frames(1)
+  assert_eq(times(), ["00:00", "00:10", "00:20", "00:30", "00:40", "00:25"])
+  t.dispose()
+}

@@ -2,9 +2,9 @@
 that no manifest or lock file still references the retired mobile or component repository, and that
 every CI workflow and the playground's tools name one Pion compiler (`PION_SHA`).
 
-The tool packages (desktop_shots, desktop_bench, mobile_shots, mobile_films, mobile_bench, playground) are not
-workspace members: each has its own pion.toml and pion.lock. Moving the root's Invar rev without them leaves tools
-built against another Invar. Compared with the root, never with a written-down rev.
+The tool packages (desktop_shots, desktop_bench, mobile_shots, mobile_films, mobile_bench, playground,
+playground_window) are not workspace members: each has its own pion.toml and pion.lock. Moving the root's Invar rev
+without them leaves tools built against another Invar. Compared with the root, never with a written-down rev.
 
 usage: python3 scripts/check_invar_rev.py [--root DIR]
 """

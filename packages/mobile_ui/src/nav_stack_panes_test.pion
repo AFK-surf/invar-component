@@ -40,10 +40,11 @@ fn NavStackPanesTestApp::page(self : NavStackPanesTestApp, v : view::View, name 
     }
   })
   let actions = fn() { [BarAction::new("edit", icon="compose", label=fn() { "Edit \{name}" }, on_press=fn(_v) { self.did.push("edit \{name}") })] }
+  let scrolled = fn() { scroll.drawn_now() }
   if name == "Home" {
-    let _ = NavBar(v, title=fn() { name }, actions~)
+    let _ = NavBar(v, title=fn() { name }, scrolled~, actions~)
   } else {
-    let _ = NavBar(v, title=fn() { name }, back=fn() { let _ = self.stack.pop() }, actions~)
+    let _ = NavBar(v, title=fn() { name }, scrolled~, back=fn() { let _ = self.stack.pop() }, actions~)
   }
 }
 
@@ -316,8 +317,7 @@ test "nav stack: in two panes the system's bars have the first page's buttons, a
     mobile_audit::walk_on(t, 60)
     debug_assert(own() == with(["Edit Detail"]), "one again: \{own().join(",")}")
     mobile_audit::assert_mobile_native(t, label="two panes \{bars}")
-    // (a bar casts no shadow past its page, its last button's cut at the pane's side or the system's bars': all else is held)
-    t.assert_audit_with(ui::AuditPolicy::{ ..ui::AuditPolicy::default(), shadow_clip: false })
+    system_chrome_test_craft(t, "two panes \{bars}")
     if bars {
       mobile_audit::assert_system_chrome(t, label="two panes")
     } else {
@@ -370,29 +370,39 @@ test "nav stack: what a bar draws behind its title keeps to its page, one pane o
   }
 }
 
-test "nav stack: the canvas behind a row of buttons a page draws itself is whole as far as the row's foot, wherever the row starts" {
+test "nav stack: the canvas behind a row of buttons a page draws itself is whole as far as the row's foot, wherever the row starts, however far its page goes" {
   for bars in [true, false] {
     let app = NavStackPanesTestApp::new(bars~)
     let t = app.on("land")
     app.stack.push("detail", "Detail")
     mobile_audit::walk_on(t, 60)
-    let look = fn(when : String) {
+    guard app.scrolls.get("Detail") is Some(scroll) else { abort("no page") }
+    // (how long the right pane's ramp is, past the line where its canvas is whole: the row's foot)
+    let ramp = fn(when : String) -> Double {
       let (_, y, _, h) = t.all(view::Role::Button, label="Edit Detail")[0].rect
       debug_assert(!bars || y > 8.0, "\{when}: the row at the window's top")
-      let mut whole = false
+      let mut soft : Option[Double] = None
       let mut lines = ""
-      for f in t.drawn_fades() {
-        if f.6 > 0.0 {
-          whole = whole || (f.5 - f.6 - y - h).abs() < 0.51
+      let fades = t.drawn_fades()
+      let sc = t.scene()
+      for i, f in fades {
+        if f.6 > 0.0 && sc.inst[i * ui::inst_size].to_double() > 320.0 {
           lines = "\{lines} \{f.5 - f.6}"
+          if (f.5 - f.6 - y - h).abs() < 0.51 {
+            soft = Some(f.6)
+          }
         }
       }
-      debug_assert(whole, "\{bars} \{when}: the row's foot at \{y + h}, whole to\{lines}")
+      match soft {
+        Some(n) => n
+        None => abort("\{bars} \{when}: the row's foot at \{y + h}, whole to\{lines}")
+      }
     }
-    look("at rest")
+    let rest = ramp("at rest")
     t.wheel(600.0, 200.0, 300.0)
     mobile_audit::walk_on(t, 60)
-    look("scrolled")
+    let on = ramp("scrolled")
+    debug_assert(scroll.drawn_now() > 0.0 && on > rest, "\{bars}: \{scroll.drawn_now()} on, its ramp \{rest} to \{on}")
     t.dispose()
   }
 }
@@ -563,4 +573,381 @@ test "nav stack: the first page folded away is typed in on as it is back beside 
   turn("land")
   debug_assert(!field.focused() && app.built == 2, "typed in later")
   t.dispose()
+}
+
+///| A stack whose first page is all a finger does to one: a list that scrolls, a row that slides over its actions, a row of
+///| chips across, a row held; and what each did. `room`: how wide its panes are, `None` one page over another.
+struct NavStackHandsTestApp {
+  stack : nav::NavController[String]
+  room : signals::Signal[Option[(Double, Double)]]
+  list : view::Scroll
+  chips : view::Scroll
+  slides : SwipeHost
+  field : signals::Ref[ui::Field]
+  did : Array[String]
+}
+
+///| It on a device called `on`: a phone (`ios`, `android`), or one folded whose system draws the bars (`folded`). `panes`:
+///| whether it may stand in two.
+fn nav_stack_hands_test_on(on : String, panes : Bool) -> (NavStackHandsTestApp, ui::Tester) {
+  let app = NavStackHandsTestApp::{ stack: nav::NavController::new("home", "Home"), room: signals::signal(None), list: view::Scroll::list(), chips: view::Scroll::across(), slides: SwipeHost::new(), field: signals::ref_new(ui::Field::new()), did: [] }
+  let rows = fn(v : view::View, name : String) {
+    for i in 0..<30 {
+      let _ = NavRow(v, title=fn() { "\{name} \{i}" }, on_push=fn() {
+        app.did.push("\{name} \{i}")
+        app.stack.push("page\{app.stack.depth()}", "Page")
+      })
+    }
+  }
+  let root = fn(v : view::View) {
+    let _ = ScrollColumn(v, scroll=app.list, top=fn(c) { nav_bar_room(c) }, foot=fn(c) { mobile_tokens::foot_of(c) }, children=fn(col) {
+      let _ = SwipeRow(col, host=app.slides, trailing=fn() { [swipe_action(label="Archive", icon="archive", on_press=fn() { app.did.push("archive") })] }, children=fn(r) {
+        let _ = ListRow(r, title=fn() { "Slid" }, on_press=fn() { app.did.push("slid pressed") })
+      })
+      let _ = LeadingCheckRow(col, title=fn() { "Held" }, checked=fn() { false }, on_press=fn() { app.did.push("held pressed") }, on_hold=fn(_v) { app.did.push("held") })
+      let _ = ChipRow(col, label=fn() { "Filters" }, scroll=app.chips, children=fn(r) {
+        for i in 0..<12 {
+          let _ = Chip(r, label=fn() { "Chip \{i}" }, selected=fn() { false }, on_press=fn() { app.did.push("chip \{i}") })
+        }
+      })
+      rows(col, "Home")
+    })
+    let _ = NavBar(v, title=fn() { "Home" }, scrolled=fn() { app.list.drawn_now() })
+  }
+  let page = fn(v : view::View, _route : String) {
+    app.field.v = ui::Field::new()
+    let _ = ScrollColumn(v, top=fn(c) { nav_bar_room(c) }, foot=fn(c) { mobile_tokens::foot_of(c) }, children=fn(col) {
+      let _ = TextField(col, field=app.field.v, placeholder=fn() { "Find" })
+      rows(col, "Page")
+    })
+    let _ = NavBar(v, title=fn() { "Page" }, back=fn() { let _ = app.stack.pop() })
+    app.field.v.focus()
+  }
+  let folded = on == "folded"
+  let stacks = fn(p : view::View) {
+    if panes {
+      let room = fn() { match app.room.get() { Some(r) => Some(r); None => if folded { stack_panes_here(p) } else { None } } }
+      let _ = NavStack(p, nav=app.stack, root~, page~, panes=room, rest=fn(v) { let _ = Label(v, text=fn() { "Nothing open" }, style=mobile_tokens::TextStyle::Callout) })
+    } else {
+      let _ = NavStack(p, nav=app.stack, root~, page~)
+    }
+  }
+  let t = if folded {
+    system_chrome_test_on(system_chrome_test_pose("outer84"), fn(p) {
+      let host = SystemChromeHost::new()
+      ui::on_message(hostapi::system_channel, fn(json, _b) { let _ = host.said(json) })
+      let _ = SystemChrome(p, host~, places=fn() { [TabItem::new("Home", icon="home")] }, selected=fn() { 0 }, on_select=fn(_i) { () }, children=stacks)
+    })
+  } else {
+    let android = on == "android"
+    ui::Tester::tree(fn(top) {
+      let _ = top.box(fn(p) {
+        mobile_tokens::provide_theme(p, fn() { false })
+        mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+        mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+        let _ = p.fill()
+        stacks(p)
+      })
+    }, w=390.0, h=844.0, platform=if android { 2 } else { 1 })
+  }
+  mobile_audit::walk_on(t, 30)
+  (app, t)
+}
+
+///| Where `words` is drawn, to put a finger on.
+fn nav_stack_hands_test_at(t : ui::Tester, words : String) -> (Double, Double) {
+  match t.find(words) { Some(at) => at; None => abort("\{words}: not drawn") }
+}
+
+///| A finger down at (`x`, `y`) and by (`dx`, `dy`) in twelve steps, `during` told of each; not let go yet.
+fn nav_stack_hands_test_drag(t : ui::Tester, x : Double, y : Double, dx : Double, dy : Double, during~ : () -> Unit = fn() { () }) -> Unit {
+  t.touch(0, x, y)
+  for i in 1..<13 {
+    let _ = t.frame(ms=16.0)
+    let f = i.to_double() / 12.0
+    t.touch(1, x + dx * f, y + dy * f)
+    during()
+  }
+  let _ = t.frame(ms=16.0)
+}
+
+///| The devices a stack that may stand in two panes stands in one on.
+let nav_stack_hands_test_devices : Array[String] = ["ios", "android", "folded"]
+
+test "nav stack: a stack that may stand in two panes, in one: a wheel scrolls its first page" {
+  for on in nav_stack_hands_test_devices {
+    let (app, t) = nav_stack_hands_test_on(on, true)
+    t.wheel(200.0, 400.0, 300.0)
+    mobile_audit::walk_on(t, 60)
+    debug_assert(app.list.drawn_now() > 250.0, "\{on}: at \{app.list.drawn_now()}")
+    t.dispose()
+  }
+}
+
+test "nav stack: a stack that may stand in two panes, in one: a finger scrolls its first page, one to one" {
+  for on in nav_stack_hands_test_devices {
+    let (app, t) = nav_stack_hands_test_on(on, true)
+    let (_, was) = nav_stack_hands_test_at(t, "Home 6")
+    nav_stack_hands_test_drag(t, 200.0, 560.0, 0.0, -240.0)
+    let (_, now) = nav_stack_hands_test_at(t, "Home 6")
+    debug_assert(was - now > 220.0 && was - now <= 240.0, "\{on}: by \{was - now} of 240")
+    t.touch(2, 200.0, 320.0)
+    mobile_audit::walk_on(t, 60)
+    debug_assert(app.list.drawn_now() > 220.0 && app.did.length() == 0, "\{on}: at \{app.list.drawn_now()}, \{app.did.join(", ")}")
+    t.dispose()
+  }
+}
+
+test "nav stack: a stack that may stand in two panes, in one: a row of its first page is held" {
+  for on in nav_stack_hands_test_devices {
+    let (app, t) = nav_stack_hands_test_on(on, true)
+    let (x, y) = nav_stack_hands_test_at(t, "Held")
+    t.touch(0, x, y)
+    let _ = t.frames(60, ms=16.0)
+    t.touch(2, x, y)
+    mobile_audit::walk_on(t, 40)
+    debug_assert(app.did.join(", ") == "held", "\{on}: \{app.did.join(", ")}")
+    t.dispose()
+  }
+}
+
+test "nav stack: a stack that may stand in two panes, in one: a row of its first page slides over its actions, chips go across" {
+  for on in nav_stack_hands_test_devices {
+    let (app, t) = nav_stack_hands_test_on(on, true)
+    let (_, y) = nav_stack_hands_test_at(t, "Slid")
+    nav_stack_hands_test_drag(t, 300.0, y, -160.0, 0.0)
+    t.touch(2, 140.0, y)
+    mobile_audit::walk_on(t, 60)
+    debug_assert(app.slides.has_open(), "\{on}: the row is not open")
+    app.slides.close_all()
+    mobile_audit::walk_on(t, 60)
+    let (_, chips) = nav_stack_hands_test_at(t, "Chip 1")
+    nav_stack_hands_test_drag(t, 300.0, chips, -160.0, 0.0)
+    t.touch(2, 140.0, chips)
+    mobile_audit::walk_on(t, 60)
+    debug_assert(app.chips.drawn_now() > 140.0 && app.did.length() == 0, "\{on}: chips at \{app.chips.drawn_now()}, \{app.did.join(", ")}")
+    t.dispose()
+  }
+}
+
+test "nav stack: in one pane a stack that may stand in two is, to the pixel and to every finger, the one that may not" {
+  for on in nav_stack_hands_test_devices {
+    for reduced in [false, true] {
+      let told = fn(panes : Bool) -> Array[(String, String)] {
+        let (app, t) = nav_stack_hands_test_on(on, panes)
+        t.set_reduce_motion(reduced)
+        let out : Array[(String, String)] = []
+        let see = fn(what : String) {
+          out.push((what, "\{app.did.join(", ")}; \{app.stack.depth()} deep, at \{app.list.drawn_now()} \{app.chips.drawn_now()}, slid \{app.slides.has_open()}, typed in \{app.field.v.focused()}\n\{t.drawn_instances_text()}"))
+        }
+        let rests = fn(what : String) {
+          mobile_audit::walk_on(t, 90)
+          see(what)
+        }
+        see("at first")
+        t.wheel(200.0, 400.0, 200.0)
+        rests("a wheel")
+        t.wheel(200.0, 400.0, -400.0)
+        rests("a wheel back")
+        nav_stack_hands_test_drag(t, 200.0, 560.0, 0.0, -200.0, during=fn() { see("a finger up the list") })
+        t.touch(2, 200.0, 360.0)
+        for _i in 0..<6 {
+          let _ = t.frame(ms=16.0)
+          see("let go")
+        }
+        rests("at rest")
+        nav_stack_hands_test_drag(t, 200.0, 300.0, 0.0, 300.0)
+        t.touch(2, 200.0, 600.0)
+        rests("and back")
+        let (hx, hy) = nav_stack_hands_test_at(t, "Held")
+        t.touch(0, hx, hy)
+        for _i in 0..<50 {
+          let _ = t.frame(ms=16.0)
+        }
+        see("held")
+        t.touch(2, hx, hy)
+        rests("held and let go")
+        let (_, sy) = nav_stack_hands_test_at(t, "Slid")
+        nav_stack_hands_test_drag(t, 300.0, sy, -160.0, 0.0, during=fn() { see("a row slid") })
+        t.touch(2, 140.0, sy)
+        rests("a row open")
+        app.slides.close_all()
+        rests("a row shut")
+        // (from the screen's edge, with no page to go back from)
+        nav_stack_hands_test_drag(t, 5.0, 400.0, 240.0, 0.0, during=fn() { see("from the edge") })
+        t.touch(2, 245.0, 400.0)
+        rests("nothing to go back from")
+        // (a page pushed, seen on its way, and pressed on its way)
+        let (px, py) = nav_stack_hands_test_at(t, "Home 2")
+        t.tap(px, py)
+        for _i in 0..<8 {
+          let _ = t.frame(ms=16.0)
+          see("a page on its way in")
+        }
+        rests("a page in")
+        nav_stack_hands_test_drag(t, 200.0, 560.0, 0.0, -200.0)
+        t.touch(2, 200.0, 360.0)
+        rests("its list scrolled")
+        // (let go short of half, then past it, caught on its way out, and out)
+        nav_stack_hands_test_drag(t, 5.0, 400.0, 100.0, 0.0, during=fn() { see("a swipe back") })
+        let _ = t.frames(12, ms=16.0)
+        t.touch(2, 105.0, 400.0)
+        rests("and not")
+        nav_stack_hands_test_drag(t, 5.0, 400.0, 300.0, 0.0)
+        t.touch(2, 305.0, 400.0)
+        let _ = t.frame(ms=16.0)
+        see("on its way out")
+        t.touch(0, 340.0, 400.0)
+        let _ = t.frame(ms=16.0)
+        t.touch(1, 240.0, 400.0)
+        let _ = t.frame(ms=16.0)
+        see("caught")
+        t.touch(2, 240.0, 400.0)
+        rests("let go again")
+        if app.stack.depth() > 1 {
+          t.back()
+          for _i in 0..<8 {
+            let _ = t.frame(ms=16.0)
+            see("back")
+          }
+        }
+        // (a finger down as it is out, before anything is at rest)
+        nav_stack_hands_test_drag(t, 200.0, 560.0, 0.0, -200.0, during=fn() { see("a finger on its way out") })
+        t.touch(2, 200.0, 360.0)
+        rests("the first page again")
+        t.wheel(200.0, 400.0, 200.0)
+        rests("and it scrolls")
+        t.dispose()
+        out
+      }
+      let (with, without) = (told(true), told(false))
+      debug_assert(with.length() == without.length() && with.length() > 90, "\{on}: \{with.length()} looks for \{without.length()}")
+      for i in 0..<with.length() {
+        if with[i].1 == without[i].1 {
+          continue
+        }
+        let (a, b) = (with[i].1.split("\n"), without[i].1.split("\n"))
+        let mut k = 0
+        while k < a.length() && k < b.length() && a[k] == b[k] {
+          k = k + 1
+        }
+        panic("\{on}, reduced=\{reduced}, \{i} \{with[i].0}: \{a.length()} lines for \{b.length()}, first \{if k < a.length() { a[k] } else { "" }} for \{if k < b.length() { b[k] } else { "" }}")
+      }
+    }
+  }
+}
+
+test "nav stack: a finger on the first page goes on as the panes come and go under it; one on what stands beside it is let go" {
+  let two : Option[(Double, Double)] = Some((189.0, 200.0))
+  let (app, t) = nav_stack_hands_test_on("ios", true)
+  // (on the first page in one pane, then in two, then in one again: it scrolls it all along)
+  t.touch(0, 120.0, 600.0)
+  let mut y = 600.0
+  let mut was = 0.0
+  for room in [None, two, None] {
+    app.room.set(room)
+    for _i in 0..<6 {
+      let _ = t.frame(ms=16.0)
+      y = y - 10.0
+      t.touch(1, 120.0, y)
+    }
+    let _ = t.frame(ms=16.0)
+    debug_assert(app.list.drawn_now() > was + 40.0, "in \{if room is Some(_) { "two" } else { "one" }}: at \{app.list.drawn_now()} from \{was}")
+    was = app.list.drawn_now()
+  }
+  t.touch(2, 120.0, y)
+  mobile_audit::walk_on(t, 300)
+  // (on the right pane with nothing pushed, folded away under it: the rest of that finger is nobody's, the next is the list's)
+  // (at rest, and where it is as the panes come and go with no finger down)
+  app.room.set(two)
+  mobile_audit::walk_on(t, 60)
+  let at = app.list.drawn_now()
+  for room in [None, two] {
+    app.room.set(room)
+    mobile_audit::walk_on(t, 60)
+    debug_assert(app.list.drawn_now() == at, "not at rest: at \{app.list.drawn_now()} from \{at}")
+  }
+  t.touch(0, 300.0, 600.0)
+  let _ = t.frame(ms=16.0)
+  app.room.set(None)
+  let _ = t.frames(2, ms=16.0)
+  t.touch(1, 300.0, 560.0)
+  let _ = t.frame(ms=16.0)
+  t.touch(1, 300.0, 460.0)
+  let _ = t.frame(ms=16.0)
+  t.touch(2, 300.0, 460.0)
+  mobile_audit::walk_on(t, 60)
+  debug_assert(app.list.drawn_now() == at && app.stack.depth() == 1 && app.did.length() == 0, "the rest of it: at \{app.list.drawn_now()} from \{at}, \{app.did.join(", ")}")
+  nav_stack_hands_test_drag(t, 300.0, 600.0, 0.0, -100.0)
+  t.touch(2, 300.0, 500.0)
+  mobile_audit::walk_on(t, 60)
+  debug_assert(app.list.drawn_now() > at + 80.0, "the next: at \{app.list.drawn_now()} from \{at}")
+  // (a page on its way out in the right pane as it is folded away: the first page is the finger's at once)
+  app.room.set(two)
+  app.stack.push("page", "Page")
+  mobile_audit::walk_on(t, 60)
+  let _ = app.stack.pop()
+  let _ = t.frames(3, ms=16.0)
+  app.room.set(None)
+  let _ = t.frames(2, ms=16.0)
+  app.list.put(0.0)
+  let _ = t.frame(ms=16.0)
+  let from = app.list.drawn_now()
+  nav_stack_hands_test_drag(t, 300.0, 600.0, 0.0, -100.0)
+  t.touch(2, 300.0, 500.0)
+  mobile_audit::walk_on(t, 60)
+  debug_assert(app.list.drawn_now() > from + 80.0 && app.stack.depth() == 1, "out as it is folded: at \{app.list.drawn_now()} from \{from}")
+  t.dispose()
+}
+
+test "nav stack: where its first page is bare a finger and a wheel do no more to what is behind it than on a stack that may not stand in two" {
+  let out : Array[String] = []
+  let mut same = true
+  for on in ["ios", "android"] {
+    let told = fn(panes : Int) -> String {
+      let behind = view::Scroll::list()
+      let t = ui::Tester::tree(fn(top) {
+        let _ = top.box(fn(p) {
+          mobile_tokens::provide_theme(p, fn() { false })
+          mobile_tokens::provide_platform(p, if on == "android" { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+          let _ = p.fill()
+          let _ = p.box(fn(v) {
+            let _ = v.over(view::Live::Is(true)).over_at(view::Live::Is((Some(0.0), Some(0.0), Some(0.0), Some(0.0))))
+            let _ = ScrollColumn(v, scroll=behind, top=fn(_c) { 0.0 }, foot=fn(_c) { 0.0 }, children=fn(col) {
+              for i in 0..<40 {
+                let _ = NavRow(col, title=fn() { "Behind \{i}" }, on_push=fn() { () })
+              }
+            })
+          })
+          let _ = p.box(fn(v) {
+            let _ = v.over(view::Live::Is(true)).over_at(view::Live::Is((Some(0.0), Some(0.0), Some(0.0), Some(0.0))))
+            let stack = nav::NavController::new("home", "Home")
+            let root = fn(r : view::View) { let _ = Label(r, text=fn() { "Bare" }, style=mobile_tokens::TextStyle::Body) }
+            let page = fn(_v : view::View, _route : String) { () }
+            if panes == 0 {
+              let _ = NavStack(v, nav=stack, root~, page~)
+            } else {
+              let _ = NavStack(v, nav=stack, root~, page~, panes=fn() { if panes == 2 { Some((189.0, 200.0)) } else { None } })
+            }
+          })
+        })
+      }, w=390.0, h=844.0, platform=if on == "android" { 2 } else { 1 })
+      mobile_audit::walk_on(t, 10)
+      t.wheel(300.0, 400.0, 200.0)
+      mobile_audit::walk_on(t, 60)
+      let wheel = behind.drawn_now()
+      // (held still before it is let go: how far it is taken, with no fling after it)
+      nav_stack_hands_test_drag(t, 300.0, 600.0, 0.0, -200.0)
+      let _ = t.frames(20, ms=16.0)
+      t.touch(2, 300.0, 400.0)
+      mobile_audit::walk_on(t, 60)
+      let went = "a wheel \{wheel}, a finger \{behind.drawn_now()}"
+      t.dispose()
+      went
+    }
+    let (alone, one, two) = (told(0), told(1), told(2))
+    out.push("\{on}: alone \{alone}; in one pane \{one}; in two \{two}")
+    same = same && one == alone && two == alone
+  }
+  debug_assert(same, out.join("\n"))
 }

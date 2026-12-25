@@ -40,7 +40,7 @@ WORDS_FOLLOW_NOT_WORDS = {
     },
     "mobile": {
         # (what a thing is known by; where a piece of code stands)
-        "id", "loc", "AttachHost::choose.ids", "InlinePhotoGrid.chosen", "NavStack.nav", "MarkdownEditorHost::set_lang.lang",
+        "id", "loc", "AttachHost::choose.ids", "InlinePhotoGrid.chosen", "NavStack.nav", "WindowedList.place", "MarkdownEditorHost::set_lang.lang",
         "SystemChromeHost::said.payload",
         "StackedMenuHost::push.label",
         # (a glyph's name)

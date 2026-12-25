@@ -444,3 +444,163 @@ test "slider: a value that goes on by itself is followed evenly, a menu going aw
   }
   t.dispose()
 }
+
+///| A window holding one slider of `value` from `-50` to `50`, filled from `origin`.
+fn slider_test_signed(
+  value : signals::Signal[Double],
+  origin? : Double,
+  preset~ : signals::Signal[desktop_tokens::SuitePreset] = test_support_preset(),
+  disabled~ : () -> Bool = fn() { false },
+  look~ : desktop_tokens::SliderLook = desktop_tokens::SliderLook::Standard,
+  dir~ : TextDirection = TextDirection::Ltr,
+) -> ui::Tester {
+  test_support_tester(preset, fn(p) {
+    let _ = DirectionProvider(p, dir=fn() { dir }, children=fn(q) {
+      let _ = q.box(fn(col : view::View) -> Unit {
+        let _ = col.width(view::Live::Is(Some(316.0)))
+        let _ = Slider(col, value=fn() { value.get() }, on_change=fn(v) { value.set(v) }, min=-50.0, max=50.0, step=1.0, label=fn() { "Brightness" }, disabled~, look~, origin?=origin)
+      })
+    })
+  })
+}
+
+///| What is seen of the track's fill in `ink`: from where to where, each piece cut to what clips it.
+fn slider_test_filled(t : ui::Tester, ink : Int64) -> Array[(Double, Double)] {
+  guard ui::view_tree() is Some(tree) else { abort("no tree") }
+  let ds = t.drawn()
+  let out : Array[(Double, Double)] = []
+  for d in ds {
+    if d.h == desktop_tokens::slider_track_h && d.ground == ink && tree.view_of(d.id) is Some(v) {
+      let mut lo = d.x
+      let mut hi = d.x + d.w
+      let mut at = v.parent()
+      while at is Some(holder) {
+        for c in ds {
+          if c.id == holder.id() && c.clips {
+            lo = if c.x > lo { c.x } else { lo }
+            hi = if c.x + c.w < hi { c.x + c.w } else { hi }
+          }
+        }
+        at = holder.parent()
+      }
+      if hi - lo > 0.001 {
+        out.push((lo, hi))
+      }
+    }
+  }
+  out
+}
+
+///| The fill is one piece from the origin (`from`, in points across the window) to the knob's middle, whichever way, or
+///| none with the knob on it.
+fn slider_test_from(t : ui::Tester, ink : Int64, from : Double, label : String) -> Unit {
+  let k = slider_test_knob(t)
+  let mid = k.x + k.w / 2.0
+  let seen = slider_test_filled(t, ink)
+  if (mid - from).abs() < 0.01 {
+    debug_assert(seen.length() == 0, "\{label}: filled with the knob on the origin")
+    return
+  }
+  debug_assert(seen.length() == 1, "\{label}: \{seen.length()} pieces filled")
+  let (lo, hi) = seen[0]
+  let (a, b) = if mid > from { (from, mid) } else { (mid, from) }
+  // (its end at the origin square, however far it is filled)
+  debug_assert(test_support_count(t, fn(d) { d.h == desktop_tokens::slider_track_h && d.ground == ink && d.radius > 0.0 }) == 0, "\{label}: a round end")
+  debug_assert(test_support_near(lo, a) && test_support_near(hi, b), "\{label}: filled \{lo} … \{hi}, not \{a} … \{b}")
+}
+
+test "slider: filled from its origin to the knob, up or down, light and dark, read either way; on the origin nothing is" {
+  for dark in [false, true] {
+    for dir in [TextDirection::Ltr, TextDirection::Rtl] {
+      let preset = test_support_preset(dark~)
+      let ink = desktop_tokens::Theme::from_preset(preset.get()).accent
+      let value = signals::signal(20.0)
+      let t = slider_test_signed(value, origin=0.0, preset~, dir~)
+      let (x, _, w, _) = slider_test_rect(t)
+      for v in [20.0, -30.0, 0.0, 50.0, -50.0] {
+        if v != value.get() {
+          test_support_composited(t, fn() { value.set(v) }, label="to \{v}")
+        }
+        slider_test_from(t, ink, x + w / 2.0, "at \{v}")
+      }
+      t.dispose()
+    }
+  }
+}
+
+test "slider: dragged across its origin and back, on every frame one fill reaches the knob, nothing laid out; at rest nothing drawn" {
+  let value = signals::signal(12.0)
+  let t = slider_test_signed(value, origin=0.0)
+  let ink = desktop_tokens::Theme::light().accent
+  let (x, y, w, h) = slider_test_rect(t)
+  let mid = x + w / 2.0
+  let cy = y + h / 2.0
+  let x0 = mid + 36.0
+  t.touch(0, x0, cy)
+  for i in 0..<48 {
+    // (36 to the right of the origin, 36 to its left, and back, 3 points a frame)
+    let far = if i <= 24 { 36.0 - i.to_double() * 3.0 } else { -36.0 + (i - 24).to_double() * 3.0 }
+    assert_eq(slider_test_move_laid(t, mid + far, cy, n=1), 0)
+    slider_test_from(t, ink, mid, "frame \{i}")
+  }
+  t.touch(2, x0 - 3.0, cy)
+  desktop_audit::walk_on(t, 60)
+  assert_eq(test_support_idle(t), 0)
+  slider_test_from(t, ink, mid, "let go")
+  t.dispose()
+}
+
+test "slider: with motion reduced, a key takes the knob and its fill across the origin at once" {
+  ui::set_reduced_motion(Some(true))
+  let value = signals::signal(5.0)
+  let t = slider_test_signed(value, origin=0.0)
+  let (x, _, w, _) = slider_test_rect(t)
+  t.tab()
+  t.key(ui::key_code_page_down)
+  let _ = t.frame(ms=16.0)
+  assert_eq(value.get(), -5.0)
+  assert_true(test_support_near(slider_test_at(t), 0.45))
+  slider_test_from(t, desktop_tokens::Theme::light().accent, x + w / 2.0, "a page down")
+  t.dispose()
+  ui::set_reduced_motion(None)
+}
+
+test "slider: turned off, it is filled from its origin all the same, faded whole" {
+  let t = slider_test_signed(signals::signal(-20.0), origin=0.0, disabled=fn() { true })
+  let (x, _, w, _) = slider_test_rect(t)
+  let ink = desktop_tokens::Theme::light().accent
+  slider_test_from(t, ink, x + w / 2.0, "off")
+  for d in t.drawn() {
+    if d.ground == ink && d.h == desktop_tokens::slider_track_h {
+      assert_true(test_support_near(test_support_seen(d), desktop_tokens::press_off_alpha))
+    }
+  }
+  t.dispose()
+}
+
+test "slider: an origin at an end, past it or not a number, or on a scrubber, fills from the start as without one" {
+  let nan = 0.0 / 0.0
+  let inf = 1.0 / 0.0
+  let r = slider_range(-50.0, 50.0, 7.0)
+  // (where it is, though no step stands there)
+  assert_eq(r.origin(0.0), Some(0.5))
+  for o in [-50.0, 50.0, -80.0, 80.0, nan, inf, -inf] {
+    assert_eq(r.origin(o), None)
+  }
+  assert_eq(slider_range(5.0, 5.0, 1.0).origin(5.0), None)
+  let filled = fn(look : desktop_tokens::SliderLook, origin : Option[Double]) -> Array[(Double, Double)] {
+    let t = slider_test_signed(signals::signal(20.0), origin?=origin, look~)
+    let th = desktop_tokens::Theme::light()
+    let seen = slider_test_filled(t, match look { Standard => th.accent; Scrubber => look.rest_fill(th) })
+    t.dispose()
+    seen
+  }
+  for look in [desktop_tokens::SliderLook::Standard, desktop_tokens::SliderLook::Scrubber] {
+    let plain = filled(look, None)
+    assert_eq(plain.length(), 1)
+    for o in [-50.0, 50.0, -80.0, 80.0, nan, inf] {
+      assert_eq(filled(look, Some(o)), plain)
+    }
+    assert_eq(filled(look, Some(0.0)) == plain, look.knob_on_engage())
+  }
+}
