@@ -817,14 +817,16 @@ def test_guide_gate():
 
     look = check_guide.tool().look
     show, elsewhere = look.show, look.ELSEWHERE
+    today = {"`today`": "| the day it is: `guide state time`"}
     try:
         for tells, printed, codes in (
-            ({"Btn": "Button"}, "%s::%s(", []),
-            ({"Btn": "Buttonry, or v.size(w)", "Text": "desktop_ui::Bodies"}, "%s::%s(", ["GUIDE_NAME"] * 2),
-            ({}, "%s %s", ["GUIDE_NAME"]),
+            ({"Btn": "Button", **today}, "%s::%s(", []),
+            ({"Btn": "Button"}, "%s::%s(", ["GUIDE_NAME"]),
+            ({"Btn": "Buttonry, or v.size(w)", "Text": "desktop_ui::Bodies", **today}, "%s::%s(", ["GUIDE_NAME"] * 2),
+            (today, "%s %s", ["GUIDE_NAME"]),
         ):
             look.ELSEWHERE = tells
-            look.show = lambda name, half: (printed if name == "Button" else "%s::%s(") % (check_guide.HALVES[half], name)
+            look.show = lambda name, half, *_: (printed if name == "Button" else "%s::%s(") % (check_guide.HALVES[half], name)
             got = [code for code, _path, _words in check_guide.name_faults(None)]
             assert sorted(set(got)) == sorted(set(codes)) and len(got) >= len(codes), (tells, printed, got)
     finally:
