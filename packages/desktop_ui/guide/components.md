@@ -84,7 +84,7 @@ your own.
 | **`Avatar`** `AvatarGroup` | A person, a team: their picture or their letters; several, one over another. | Any picture (`Photo`). |
 | **`Table`** | A few rows and columns to read, or a control in each cell. | Sorting, picking, many rows (`DataTable`). |
 | **`TableHeader`** `TableBody` `TableFooter` `TableRow` `TableHead` `TableCell` `TableCaption` | What a `Table` is written of: a head of `TableHead`s, a body of rows, each of `TableCell`s. | Rows of a page (`Item`). |
-| **`DataTable`** | Data to work in: sorted, searched, picked from, any number of rows; its cells are words. | A few rows to read, or with controls in them (`Table`); rows opened by a press (a list, and the one beside it); one thing's facts (`DataList`). |
+| **`DataTable`** | Data to work in: sorted, searched, picked from (`on_select`), opened (`on_open`), any number of rows; its cells are words. | A few rows to read, or with controls in them (`Table`); things opened one after another (a list, and the one beside it); one thing's facts (`DataList`). |
 | **`DataList`** | The facts of one thing, a name and a value each, some to be copied. | What can be changed (`Field`). |
 | **`StatCard`** | One figure, its name and a word about it. | Its change over time (`MetricCard`). |
 | **`MetricCard`** | A figure, how much it changed (a share: 0.061 is 6.1%), and its line. | A figure alone (`StatCard`). |
