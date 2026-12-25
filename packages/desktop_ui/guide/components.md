@@ -108,7 +108,7 @@ your own.
 
 | Component | For | Not for |
 |---|---|---|
-| **`Combobox`** | One or several of a long list, found by typing: people, with a `detail` and a `lead`. What your server finds: `query=` to read what is typed, `filters=false`. | A short list (`Select`); words of one's own (`TokenField`). |
+| **`Combobox`** | One or several of a long list, found by typing: people, with a `detail` and a `lead`. What your server finds: `query=` to read what is typed, `filters=false`. `clear=true` where it may be none. | A short list (`Select`); words of one's own (`TokenField`). |
 | **`Slider`** | A value where the place says more than the figure: loudness, size. | An exact number (`NumberInput`); two ends (`RangeSlider`). |
 | **`Stepper`** | A small whole number, one more or one less. | A wide range (`NumberInput`). |
 | **`TimePicker`** | A time of day; `on_clear` where it may be none. | How long something takes (`NumberInput` with a unit). |

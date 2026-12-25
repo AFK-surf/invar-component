@@ -477,7 +477,6 @@ default (`SuitePreset::{ ..SuitePreset::default(), … }`), and neither is touch
 | `label`, `steps`, `back_label`, `next_label`, `finish_label` | `WizardStepper` |
 | `placeholder`, `style` | `entry_words` |
 | `entries` | `menu_rows` |
-| `look` | `select_list` |
 | `mid` | `tree_guide` |
 
 ### Desktop: fields
@@ -706,12 +705,13 @@ A change to a public name adds its row here, in the pull request that makes it.
 | an app with no theme provided, all its words in Inter from the first large figure made in it (`AmountDisplay`, `mobile_ui::NumberPad`, `desktop_ui::MetricCard` and the like) | words and figures stay in the system's face: call `provide_theme`, or `ui_face_ready()` of the tokens, to have both in Inter. The compiler says nothing of it |
 | `desktop_ui::{dropdown, Dropdown}` | none: the card the pickers open. `Popover` holds what you like, `Select` and `Combobox` a list, `Input(suggestions=)` and `TokenField(suggestions=)` what is meant by the words typed in them |
 | Desktop: a menu (`MenuButton`, `DropdownMenu`, `SplitButton`, `Menubar`, `ContextMenu`) opened as the mouse was let go | it opens as the button goes down, and one stroke chooses: held 200 ms or more, it is let go on a row. A finger opens it as it is let go, as before |
-| Desktop: a `DatePicker` and a `DateRangePicker` opened by a press alone | by the mouse's button going down, as a menu, and by ↓ and ↑. A day, a span or a time that may be none is taken away again with `on_clear` |
+| Desktop: `Select`, `NativeSelect`, `Combobox`, `DatePicker`, `DateRangePicker` opened as the mouse was let go, a date by a press alone | as a menu does, and a date by ↓ and ↑ too. What may be none is taken away again: `Combobox(clear=true)`, and `on_clear=` of a date, a span or a time |
+| `desktop_ui::picker_trigger_face(b, …)` | the library's own now; a control that opens a card of yours is a `Popover` with a `Button` in it |
 | Desktop: a menu's button, a popover's, a title of a `NavigationMenu` said to a screen reader nothing of what it opens | that it opens a menu or a card, and whether that is up: an app that added it with `says_over` takes it out |
 | `desktop_ui::{menu_rows, MenuPanel}` | none: what the menus are made of. `MenuButton`, `DropdownMenu`, `ContextMenu`, `Menubar` take the entries, `MenuList` lists them in a page |
 | `desktop_ui::MenuEntry::{ … }` written out | takes `closes: true`, or make it by `MenuEntry::item`, `check` and the like |
 | `desktop_ui::{combobox_filter, combobox_said, combobox_toggle, select_label_of, select_list}` | `desktop_ui::select_found(options, typed)`, the options themselves; for the others none: `Select` and `Combobox` call what is chosen as it was last seen, by its value where it never was among the options |
-| `desktop_ui::{SelectRow, SelectRowKind, SelectListLook, picker_trigger_face}` and the functions of a select's list (`select_rows`, `select_step` and the like) | none: what the pickers are made of |
+| `desktop_ui::{SelectRow, SelectRowKind, SelectListLook}` and the functions of a select's list (`select_rows`, `select_step` and the like) | none: what the pickers are made of |
 | A `Combobox` found an option by its `value` too | by what it says alone (`label`, `detail`, `group`) and by `SelectOption::new(keywords=)`: a code people type goes there |
 | `desktop_ui::SelectOption::{ … }` written out | takes `detail: ""` and `keywords: []`, or make it by `SelectOption::new` |
 | Desktop: a `Combobox` of several said "Osaka +1" in one run of words | the name, and " +1" in words of its own that are never cut: a test looks for each |
