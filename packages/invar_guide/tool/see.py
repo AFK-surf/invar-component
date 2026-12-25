@@ -8,7 +8,7 @@ from base import *
 BARS = 'system {"bars":{"top":%d,"bottom":%d,"left":0,"right":0}}'
 FIRST = {
     "desktop": [(1440, 900, "light", 0, ""), (1024, 700, "dark", 0, ""), (700, 480, "light", 0, "")],
-    "phone": [(390, 844, "light", 1, BARS % (59, 34)), (360, 740, "dark", 2, BARS % (28, 16)), (320, 568, "light", 1, "")],
+    "phone": [(390, 844, "light", 1, BARS % (59, 34)), (360, 740, "dark", 2, BARS % (28, 16)), (320, 568, "light", 1, BARS % (20, 0))],
 }
 THEN = {"desktop": [(1024, 700, "light", 0, ""), (1024, 700, "dark", 0, "")], "phone": FIRST["phone"][:2]}  # (those of quoted steps, in turn)
 WIDE, TALL = 2060, 1700  # (as much as can be looked at in one go without being made smaller)
