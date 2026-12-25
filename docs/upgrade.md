@@ -692,3 +692,4 @@ A change to a public name adds its row here, in the pull request that makes it.
 | Phone: `TextField(style=.InRow, label=…)` in a narrow well cut its label shorter once something was typed | the label stands as it is; the clear button takes its room of what is typed, which has 92 at least beside a long label (88 on Android) |
 | Desktop: the title of a `Dialog`, an `AlertDialog`, a `ShareDialog` was cut at the end of its line | it goes on under it, on as many lines as it takes |
 | Desktop: a `Form`'s foot said "1 field needs attention" of one field alone, and ⌘↩ whatever it held | the count from two fields on (one says so itself, under it); the keys only while a field in it keeps Return for a new line (`Textarea`) |
+| Desktop: a chart of nothing but noughts was drawn from −1 to 1 | from 0 to 1 |
