@@ -1,7 +1,7 @@
 """What stands in a house and lies in a box of tools."""
-from math import degrees, dist, sqrt
+from math import degrees, dist
 
-from icon_bodies import RING, SHIELD, carved, padlock
+from icon_bodies import RING, SHIELD, carved, padlock, spanner
 from icon_cut import AIR, apart, bar, box, cut, disc, ease, grow, join, mirror, pen, plates, poly, rails, ribbon, round_, shell, solid, turn
 from icon_geom import belt, circle_arc, circle_circle_intersect, circle_line_tangent, fillet_chain, gear_from_circles, line, polar, spin, valley
 from icon_parts import bend, curve, drop, engraved, half_down, wisp, yielding
@@ -10,15 +10,6 @@ from icon_parts import bend, curve, drop, engraved, half_down, wisp, yielding
 def cog(x, y, teeth, reach, turned):
     """A small gear. Its teeth are as deep and as wide at every size, or two of them would not mesh."""
     return solid(spin(gear_from_circles(x, y, teeth, reach, reach-1, .5, .75), turned, (x, y)))
-
-
-def spanner(x, y, head, grip, long, jaw, deep, tip=.75, neck=1.5):
-    """The one line of `wrench` in another size: its head at (x, y), its jaw to the upper right, its grip to the lower left."""
-    side = sqrt((head-tip)**2-(jaw+tip)**2), jaw+tip
-    fork = -sqrt((head+neck)**2-(grip+neck)**2)
-    wheels = [(0, 0, head), (fork, grip+neck, -neck), (-long, 0, grip), (fork, -grip-neck, -neck), (0, 0, head),
-              (side[0], -side[1], tip), (deep, 0, -jaw), (*side, tip)]
-    return solid(belt(*[(x+(u+v)*sqrt(.5), y+(v-u)*sqrt(.5), r) for u, v, r in wheels]))
 
 
 def small_love(x, y, r=1.25, side=8, tip=.75):
@@ -163,9 +154,9 @@ def draw_house(add):
     add('gears', 'square', *plates(0, cut(wheels[0], disc(*large, 2.25))), *plates(1, cut(wheels[1], disc(*little, 1))), pivots=[large, little],
         solid=(*plates(0, cut(wheels[0], disc(*large, 1.5))), *plates(1, cut(wheels[1], disc(*little, 1)))))
 
-    # The spanner lies in front and the driver runs on behind it.
-    key, haft = spanner(11.25, 4.75, 3.75, 2, 11.5, 1.5, 1.75), turn(box(6.25, 12, 9.75, 16.75, 1), -45)
-    shank, blade = ('L', 0, 0, spin([(8, 1.5), (8, 3.75)], -45)), turn(poly([(6.5, -.75), (9.5, -.75), (10, 2), (6, 2)], .5), -45)
+    # The spanner lies in front and the driver runs on behind it. Its tip is that of `screwdriver`: with a step to the shank it was a hammer.
+    key, haft = spanner(11.25, 4.75, 3.75, 2, 11.5, 1.5, .75, 40, 1.125, .75), turn(box(6.25, 12, 9.75, 16.75, 1), -45)
+    shank, blade = ('L', 0, 0, spin([(8, 1.5), (8, 3.75)], -45)), turn(poly([(6.5, -1.25), (9.5, -1.25), (8.75, 2.75), (7.25, 2.75)], [.5, .5, .25, .25]), -45)
     add('wrench-screwdriver', 'square', *shell(0, key), shank, *plates(0, haft, blade), solid=(*plates(0, key, haft), shank, *plates(0, blade)))
     can = poly([(1, 15), (3.5, 7.5), (9.5, 7.5), (12, 15)], [1.75, 1.5, 1.5, 1.75])
     spout = bend([(6.5, 8), (6.5, 4.75), (13.25, 1.75)], [0, 2.5, 0])

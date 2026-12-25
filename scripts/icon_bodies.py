@@ -184,6 +184,23 @@ def arrow(x, y, way, half=2.5, reach=2.5, part=1):
     return [('S', part, 0, [tail, polar(*tip, -.75, way)]), ('S', part, 0, arrowhead(tip, way, reach))]
 
 
+def spanner(x, y, head=5, grip=2.25, long=6.75*sqrt(2), neck=2, tip=1, open=42, deep=1, jaw=1):
+    """The one open-end spanner of the set, `wrench` as it is given: a round head about (x, y), a jaw to the upper right and a handle not half
+    as wide to the lower left, `long` from the middle of the head to that of its round end. The sides of the jaw point at the middle of the
+    head, so its tips are square ends. Between parallel sides they are hooks, and the white in them a needle."""
+    fork = -((head+neck)**2-(grip+neck)**2)**.5
+    wheels = [(0, 0, head), (fork, grip+neck, -neck), (-long, 0, grip), (fork, -grip-neck, -neck), (0, 0, head),
+              (*polar(0, 0, head-tip, -open), tip), (deep, 0, -jaw), (*polar(0, 0, head-tip, open), tip)]
+    return round_(*[(x+(u+v)*sqrt(.5), y+(v-u)*sqrt(.5), r) for u, v, r in wheels])
+
+
+def little_spanner(x, y, part=1):
+    """That spanner as a mark about its middle, and the middle of its head, about which it turns. A plate in both, as `little_heart`: drawn
+    with the pen, a handle and a hook were a twig."""
+    x, y = x+.7, y-.7
+    return plates(part, spanner(x, y, 2.25, 1, 3.75, 1, .5, 44, .75, .75)), (x, y)
+
+
 def dot(x, y, r=1, part=1):
     return [('K', part, 0, [(x, y), (r, 0)])]
 
