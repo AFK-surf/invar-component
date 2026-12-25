@@ -155,8 +155,8 @@ Everything a finger does, a keyboard and a screen reader do too, from the shared
   arrows a step, Page Up and Page Down a larger one, Home and End the ends; a screen reader's swipe up or down a step.
   In a row of places (a wheel, an index, a carousel: `adjustable_places`) down and right go to the one drawn after, up
   and left to the one before; standing on none, any key but End goes to the first. A carousel's way along is a stop
-  before its cards, and the card the keys come into is chosen. A picture that can be carried to another place
-  (`MediaPickerField(on_move)`) goes there the same way, saying the place it is at.
+  before its cards, and the card the keys come into is chosen. What can be carried to another place (a picture of a
+  `MediaPickerField(on_move)`, a row of a `ReorderList` by its grip) goes there the same way, saying the place it is at.
 - **Where the keys are is seen.** Once a key has brought the focus to a control a ring goes round what is seen of it, not
   the finger's reach: `focus_w` (2) wide, `focus_gap` (2) out, in the accent as far from the canvas as a mark must be
   (`focus_ink`), concentric with its corners (`a_focus_ring.pion`). Where one round it would be cut (a row that scrolls,
