@@ -24,6 +24,7 @@ ELSEWHERE = {
 AT_HAND = {"View", "Field", "Signal", "ReadSignal", "Ref", "Live", "Scroll", "Tree", "ViewRef", "NodeId", "Key"}  # (told of only where asked for by name)
 DECL = re.compile(r"^pub(?:\([a-z]+\))? (fn|enum|struct|let) ([A-Za-z_][\w:]*)", re.M)
 LONG = 120  # (an enum whose values take more is told on a line of its own)
+ROOM = 1  # (how many times the usual may be said of a name: more where one or two are asked for)
 
 
 def inside(s, at=0):
@@ -51,6 +52,7 @@ def short(t):
 
 def clip(s, most):
     """The first sentences of `s`, as far as they have room."""
+    most *= ROOM
     end = s.rfind(". ", 0, most) + 1
     return s if len(s) <= most else s[:end] if end > most * 0.4 else s[: s.rfind(" ", 0, most)] + " ..."
 
@@ -98,6 +100,10 @@ class Library:
         got = [x for x in self.at.get(tail, []) if x[0] == pkg] if pkg in DIRS else self.at.get(pkg + _ + tail) or self.at.get("View::" + name, [])
         return [Name(*x) for x in got[:3]]
 
+    def methods(self, name):
+        """What other types than the view do under the name `name`."""
+        return [Name(*x) for k in self.at if k.endswith("::" + name) for x in self.at[k]][:3]
+
     def type(self, t):
         return next((Name(p, m) for p, m in self.at.get(t, []) if m[1] != "fn"), None)
 
@@ -111,10 +117,11 @@ class Library:
 
     def arg(self, p):
         """A parameter as the caller writes it: every value of an enum, where they are short, with a star at what it is unsaid."""
-        e, by = self.type(p.type), "=" if p.mark else " : "
+        closure, t = re.match(r"(?:\w+ or )?(\(\) -> )?(.*)$", p.type).groups("")
+        e, by = self.type(t), "=" if p.mark else " : "
         given = re.sub(r"^fn\([^)]*\) \{ (.*) \}$", r"\1", p.given)
         if e and e.kind == "enum" and len("|".join(e.lines)) <= LONG:
-            return p.name + by + "|".join(v + "*" * (v == "." + given.split("::")[-1]) for v in e.lines)
+            return p.name + by + closure + "|".join(v + "*" * (v == "." + given.split("::")[-1]) for v in e.lines)
         return p.name + by + p.type + (f" ({given})" if given not in ('""', "()", "false", "[]", "") and len(given) < 24 else "")
 
     def called(self, n):
@@ -148,7 +155,7 @@ class Library:
             own = [m for k in self.at if k.split("_")[0] == first for m in self.find(k) if m.gives == t and t not in [p.type for p in m.params]]
         if not own:
             return [f"{n.pkg}::{t}::{{ {', '.join(n.lines)} }}".replace("pub ", "")]
-        full = [m for m in own if not m.method][:6] + [m for m in own if m.method and len(own) <= 12]
+        full = [m for m in own if not m.method][:6 * ROOM] + [m for m in own if m.method and len(own) <= 12 * ROOM]
         rest = " ".join("." * m.method + m.name.split("::")[-1] for m in own if m not in full)
         out = [f"{t}:"] + ["  " + line for m in full for line in self.called(m)] + ["  " + clip(rest, 1500)] * bool(rest)
         return out + [line for m in full for t in self.takes(m) for line in self.made(t, told)]
@@ -166,6 +173,14 @@ def rows(pkg):
     page = os.path.join(DIRS[pkg], "guide", "components.md")
     found = re.findall(r"^\| *([^-\s].*?) *\| *(.*?) *\|(?: *(.*?) *\|)?$(?!\n\|-)", read(page), re.M) if os.path.exists(page) else []
     return [[c.replace("`", "").replace("**", "") for c in row] for row in found]
+
+
+@lru_cache
+def chapters(half):
+    """The headings of the guide: each with its topic, and with the words under it."""
+    folders = (os.path.join(GUIDE, "guide"), os.path.join(DIRS[PACKAGES[half] + "_ui"], "guide"))
+    pages = [(f[:-3], read(os.path.join(d, f))) for d in folders if os.path.isdir(d) for f in sorted(os.listdir(d)) if f.endswith(".md")]
+    return [(head, words[:400], topic) for topic, s in pages if topic != "components" for head, words in re.findall(r"^## (.*)\n+((?:(?!## ).*\n?)*)", s, re.M)]
 
 
 def best(asked, said):
@@ -211,8 +226,9 @@ def sample(t):
 def show(name, half=None, told=None, brief=False):
     """All there is to say of `name`: its call, what it is for, a real call, and how what it takes is made. `brief`: its call."""
     out, told = [], set() if told is None else told
-    lib = library(half) if library(half).find(name) else library("invar")
-    for n in lib.find(name):
+    libs = library(half), library("invar")
+    lib, found = next(((x, got) for get in (Library.find, Library.methods) for x in libs if (got := get(x, name))), (libs[1], []))
+    for n in found:
         if n.kind != "fn":
             made, holds = lib.made(n.name, told), ", ".join(x[4:] for x in n.lines if x.startswith("pub "))
             holds = ["  holds: " + clip(holds, 1500)] * ("::{" not in "".join(made[:1]) and holds != "")
@@ -223,9 +239,11 @@ def show(name, half=None, told=None, brief=False):
             of = next((h for h, p in PACKAGES.items() if n.pkg.startswith(p + "_")), halves(half)[0])
             _, good, bad = next((r for r in rows(n.pkg) if n.name in re.findall(r"\w+", r[0])), ("", "", ""))
             meant = [f"  for: {clip(good, 260)}" + f"  Not for: {clip(bad, 200)}" * bool(bad)] * bool(good)
-            out += lib.called(n) + meant + ["  " + clip(n.doc, 320)] * bool(n.doc)
+            whose = n.name.partition("::")[0] if n.method and not n.name.startswith("View::") else ""
+            out += [f"of a {whose}:"] * bool(whose) + lib.called(n) + meant + ["  " + clip(n.doc, 320)] * bool(n.doc)
             made_up = ", ".join("v" if p.name == "parent" else p.name + "=" * bool(p.mark) + sample(p.type) * bool(p.mark) for p in n.params if p.needed)
-            out.append("  e.g. " + (example(n, of) or f"{n.pkg}::{n.name}({made_up})"))
+            real = example(n, of) or f"{n.pkg}::{n.name}({made_up})" * (not n.method)
+            out += ["  e.g. " + real] * bool(real)
             out += [line for t in lib.takes(n) for line in lib.made(t, told)]
     return "\n".join(out)
 
@@ -251,8 +269,11 @@ def look(a):
             print(f"{w}: " + (" ".join(n for n, _ in best(w, list(zip(names, words)))[:30]) or "no icon of that name or meaning: try another word"))
     elif a.words:
         got = best(" ".join(a.words), [r for h in hs for r in rows(PACKAGES[h] + "_ui")])[:8]
-        print("\n".join(f"{n}: {good}" + f"  Not for: {bad}" * bool(bad) for n, good, bad in got) or "nothing by those words: `guide components` has them all")
+        out = [f"{n}: {good}" + f"  Not for: {bad}" * bool(bad) for n, good, bad in got]
+        out += [f"`guide {topic}`: {head}" for head, _, topic in best(" ".join(a.words), [c for h in hs for c in chapters(h)])[:3]]
+        print("\n".join(out) or "nothing by those words: `guide components` has them all")
     else:
+        globals().update(ROOM=4 if len(a.names) < 3 else 1)
         out = [show(n, a.half, told) or f"{n}: there is none; " + (instead(n, "", a.half) or "`guide components` has them all") for n in a.names]
         text = "\n\n".join(out) or "look: name some, as in `look Button Dialog`. `guide components` says which there are, and what for"
         print(text if len(text) <= MOST else text[: text.rfind("\n", 0, MOST - 80)] + "\n(cut here: ask for fewer names at a time)")

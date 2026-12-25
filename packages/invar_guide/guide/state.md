@@ -3,14 +3,14 @@
 **One store.** `app_root` makes one struct, once, and hands it to every page: signals, and a `ui::Field` for what is typed, so a page is as it was left. What
 changes it is a function of the store, not code in a page: a check, an undo and a test have one place.
 
-**Worked out, not kept twice.** "3 left" is a function that reads the signals, called in the closure that shows it. Slow, and read in many places:
+**Worked out, not kept twice.** "3 left" is a function that reads the signals, called in the closure that shows it. Slow and read often:
 `signals::computed(fn(_was) { … })`, made once in the store. Which of hundreds of rows is chosen: `let on = v.selected(fn() { Some(chosen.get()) })` once, and
-`on(id)` in each row; more than 64 readers of one signal stop a test with FAN_OUT.
+`on(id)` in each row. A signal read in more than 64 places stops a test with FAN_OUT; what all read and seldom changes, as who is signed in, is a
+`signals::broadcast_signal(x)`.
 
 ## From a server
 
-In a browser, with this file as it stands (`hostapi` is not in your `pion.toml`? Copy the line of `view`, with that name in it twice). A program outside one cannot,
-and asks another way: `guide native`.
+In a browser this file does it as it stands (`hostapi` is not in your `pion.toml`? Copy the line of `view`, with that name in it twice). Elsewhere: `guide native`.
 
 ```pion
 import "hostapi"
@@ -58,7 +58,7 @@ fn Net::over(self : Net, id : Int, answer : Result[String, String]) -> Unit {
 }
 ```
 
-What comes goes into **one** signal that says which face shows: waiting, failed (why, "Try again"), nothing there, the list. The starter draws all four.
+What comes goes into **one** signal that says what shows: waiting, failed (why, "Try again"), nothing there, the list. The starter draws all four.
 JSON is read piece by piece; what is not as it should be is refused:
 
 ```pion
@@ -87,7 +87,7 @@ import "view"
 ///| What was kept under `name`, "" where nothing was: read it as the app starts.
 pub fn kept(name : String) -> String { hostapi::app_said(name) }
 
-///| Keeps `text` under `name`: `true` only where it was kept. Say "Saved" by this, or do not say it.
+///| Keeps `text` under `name`; `true` only where it was kept: say "Saved" by this alone.
 pub fn keep(name : String, text : String) -> Bool {
   hostapi::app_tell(name, text)
   kept(name) == text
@@ -107,7 +107,7 @@ pub fn keep_on(root : view::View, name : String, text : () -> String) -> Unit {
   tell(n, v) { try { localStorage.setItem(n, v) } catch { } } }</script>
 ```
 
-- In a program for a computer or a phone, its `main` (`guide native`); in `see` and in a test nobody, unless it says `t.set_app_said("halls", text)`.
+- Outside one, the program's `main` (`guide native`); in `see` and in a test nobody, unless it says `t.set_app_said("halls", text)`.
 
 ## Time
 
@@ -117,7 +117,7 @@ import "ui"
 
 ///| The day it is where the person is. In `see` and in a test always 21 September 2026.
 pub fn today() -> headless_core::CalDate {
-  let now = ui::wall_ms() // since 1970, UTC
+  let now = ui::wall_ms() // UTC
   headless_core::CalDate::from_epoch_days(((now + ui::utc_offset_min(now).to_double() * 60000.0) / 86400000.0).floor().to_int())
 }
 ```

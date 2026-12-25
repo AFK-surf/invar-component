@@ -36,12 +36,17 @@ def answer(p):
 
 def errors(told):
     """What the compiler found, short: each with its line and what it is called here; then how the components in it are called."""
+    # (from a line that cannot be read Pion goes on as if what it stands in were not there: all it says of names then follows from that)
+    unread = [d for d in told if d["code"] == "E_PARSE" and "top-level declaration" not in d["message"]]
+    unread = [d for i, d in enumerate(unread) if not i or (d["file"], d["line"]) != (unread[i - 1]["file"], unread[i - 1]["line"])]
+    told = unread or [d for d in told if d["code"] == "E_PARSE"][:1] or told
     # (what only follows from another would mislead: a type to be added, where a name is not known; a name out of a package that is not there)
     lost = {d["file"] for d in told if "unknown" in d["message"]}
     away = re.findall(r"imported package `(\w+)`", json.dumps(told))
     follows = lambda d: d["message"].startswith("cannot infer") and d["file"] in lost or re.search(rf"`(?:{'|'.join(away or '-')})::", d["message"])
     told = [d for d in told if not follows(d)]
-    out, named = [f"see: it does not compile, so nothing was drawn ({len(told)} errors)"], []
+    rest = ": what else is wrong Pion can tell once these lines are right" * (told[0]["code"] == "E_PARSE")
+    out, named = [f"see: it does not compile, so nothing was drawn ({len(told)} errors{rest})"], []
     for d in sorted(told, key=lambda d: (d["file"], d["line"]))[:40]:
         line, said, mend = d["line"], d["message"], re.sub("^check .*", "", d.get("fixit") or "")
         text = read(d["file"]) if os.path.exists(d["file"]) else ""
@@ -49,7 +54,9 @@ def errors(told):
         out += [where] * (where not in out)
         unknown = re.search(r"(?:unknown|undefined) [a-z ]+ `(?:([a-z]\w*)::)?(?:([A-Z]\w*)::)?(\w+)`(?: on type `(?:\w+::)*(\w+))?", said)
         pkg, of, word = (unknown[1], unknown[4] or unknown[2] or "", unknown[3]) if unknown else ("", "", "")
-        if "imported package" in said:
+        if d["code"] == "E_PARSE" and re.match(r"\s*let \{", text.split("\n")[line - 1]):
+            mend = "only a tuple comes apart in a `let`: read a struct's fields one by one"
+        elif "imported package" in said:
             other = re.match("desktop_|mobile_", word) and not word.startswith(PACKAGES[halves()[0]])
             mend = "" if other else pin(word, APP)
             mend = f"in pion.toml, under [dependencies]: {word} = {mend}" if mend else "neither Invar nor this app's half of the library has it"
@@ -107,26 +114,21 @@ class Scene:
         steps = [x.strip() for x in re.split(r"[;\n]", steps) if x.strip()]
         if steps and re.fullmatch(r"resize \d+ \d+", steps[0]):  # (the window is that big from the first)
             self.w, self.h = map(int, steps.pop(0).split()[1:])
+        sizes = [x.split()[1:] for x in steps if re.fullmatch(r"resize \d+ \d+", x)]
+        self.end = tuple(map(int, sizes[-1])) if sizes else (self.w, self.h)
         self.script = ["timeout 3000"] + [bars] * bool(bars) + [x for step in steps for x in (step, "wait 450")] + ["wait 700", "exit"]
         self.name = f"{self.w}x{self.h} {self.light}" + f": {self.steps}" * bool(self.steps)
 
-    def said(self):
-        """As see.pion reads it."""
-        return "|".join(map(str, [self.w, self.h, self.light, self.platform, self.picture])) + "\n" + "\n".join(self.script)
+    def said(self, drawn=False):
+        """As see.pion reads it. What is drawn on is as big as the window is in the end."""
+        first = [f"resize {self.w} {self.h}"] * (drawn and self.end != (self.w, self.h))
+        w, h = self.end if drawn else (self.w, self.h)
+        return "|".join(map(str, [w, h, self.light, self.platform, self.picture])) + "\n" + "\n".join(first + self.script)
 
     def failed(self):
         """Its script's line that could not be done, or none."""
         m = re.search(r"DRIVE FAIL line (\d+)", " ".join(self.told.get("stuck", [])))
         return int(m[1]) - 1 if m else None
-
-    def by_place(self):
-        """`tap WORDS` presses no words that lie under a part of their own control, as a select's do. A finger does: so there the
-        step names the place, which the answer holds. (To be taken out when Invar's runner looks at the control.)"""
-        stuck = " ".join(self.told.get("stuck", []))
-        m = re.search(r": tap =?(.*?): on screen but under .*?at (\d+),(\d+) a tree node taking presses [^\"]*holding \"([^\"]*)\"", stuck)
-        if m and m[1] in m[4]:
-            self.script[self.failed()] = f"tapxy {m[2]} {m[3]}"
-            return True
 
 
 def stage(folder, name, half):
@@ -135,7 +137,7 @@ def stage(folder, name, half):
     policy = "page_policy(" + "android=s.platform == 2" * (half == "phone") + ")"
     write(os.path.join(folder, "build", ".gitignore"), "*\n")
     own_c = re.findall(r'"([^"]+)"', "".join(re.findall(r"^allow_deps\s*=\s*\[([^\]]*)", read(os.path.join(folder, "pion.toml")), re.M)))
-    for part, own, needs in (("test", "see_test.pion", (side + "_audit", "ui", "view")), ("draw", "see_draw.pion", ("film", "host", "ui", "view"))):
+    for part, own, needs in (("test", "see_test.pion", (side + "_audit", "signals", "ui", "view")), ("draw", "see_draw.pion", ("film", "host", "ui", "view"))):
         pins = [f'{name} = {{ path = "../../.." }}'] + [f"{n} = {pin(n, os.path.join(at, part))}" for n in needs]
         write(os.path.join(at, part, "pion.toml"), f'[package]\nname = "see_{part}"\nversion = "0.1.0"\n\n'
               "[dependencies]\n" + "\n".join(pins) + "\n\n[render_thread]\nenabled = true\n" + ui.allowed(own_c))
@@ -146,19 +148,15 @@ def stage(folder, name, half):
 
 
 def check(at, scenes):
-    """Runs the test, and again where a step has to go by its place. Gives where the app stopped, and why."""
+    """Runs the test. Gives where the app stopped, and why."""
     said = os.path.join(at, "said.txt")
-    while True:
-        write(said, "")
-        ran = pion("test", os.path.join(at, "test"), SEE="\n\n".join(s.said() for s in scenes), SEE_SAID=said).communicate()[0]
-        for s in scenes:
-            s.told = {}
-        for line in read(said).splitlines():
-            k, kind, words = line.split("|", 2)
-            scenes[int(k)].told.setdefault(kind, []).append(words)
-        if not any([s.by_place() for s in scenes]):
-            why = ran.partition("output ---\n")[2].partition("\ntest result:")[0] or ran
-            return [f"{s.name}, {(s.told.get('presses') or ['as it opened'])[-1]}: {why[-1500:]}" for s in scenes if "done" not in s.told][:1]
+    write(said, "")
+    ran = pion("test", os.path.join(at, "test"), SEE="\n\n".join(s.said() for s in scenes), SEE_SAID=said).communicate()[0]
+    for line in read(said).splitlines():
+        k, kind, words = line.split("|", 2)
+        scenes[int(k)].told.setdefault(kind, []).append(words)
+    why = ran.partition("output ---\n")[2].partition("\ntest result:")[0] or ran
+    return [f"{s.name}, {(s.told.get('presses') or ['as it opened'])[-1]}: {why[-1500:]}" for s in scenes if "done" not in s.told][:1]
 
 
 def draw(at, scenes, exe):
@@ -171,17 +169,18 @@ def draw(at, scenes, exe):
         s.picture = os.path.join(folder, f"scene-{s.at}.png")
         if s.failed():  # (a run that did not get to its end is drawn as far as it came)
             s.script[s.failed():] = ["wait 700", "exit"]
-        if x and x + s.w > WIDE:
+        w, h = s.end
+        if x and x + w > WIDE:
             x, y, high = 0, y + high + 12, 0
-        if not sheets or y and y + s.h > TALL:
+        if not sheets or y and y + h > TALL:
             sheets.append([0, 0, []])
             x = y = high = 0
         sheet = sheets[-1]
-        sheet[2].append(f"{x}|{y}|{s.w}|{s.h}|{s.name.replace('|', '/')[: s.w // 8]}|{s.picture}")
-        sheet[0], sheet[1] = max(sheet[0], x + s.w), max(sheet[1], y + s.h + 24)
-        x, high = x + s.w + 12, max(high, s.h + 24)
+        sheet[2].append(f"{x}|{y}|{w}|{h}|{s.name.replace('|', '/')[: w // 8]}|{s.picture}")
+        sheet[0], sheet[1] = max(sheet[0], x + w), max(sheet[1], y + h + 24)
+        x, high = x + w + 12, max(high, h + 24)
     paths = [os.path.join(folder, f"see-{k + 1}.png") for k in range(len(sheets))]
-    env = dict(os.environ, SEE="\n\n".join(s.said() for s in scenes),
+    env = dict(os.environ, SEE="\n\n".join(s.said(drawn=True) for s in scenes),
                SHEETS="\n\n".join(f"{w}|{h}|light|0|{path}\n" + "\n".join(tiles) for path, (w, h, tiles) in zip(paths, sheets)))
     if sys.platform.startswith("linux") and not (env.get("DISPLAY") or env.get("WAYLAND_DISPLAY")):
         env.update(LIBGL_ALWAYS_SOFTWARE="1", GALLIUM_DRIVER="llvmpipe")
@@ -220,8 +219,9 @@ def report(scenes, wrong, stopped, pictures, blind, took):
     for s in scenes:
         where = f"scene {s.at}" if s.steps else s.name
         if "stuck" in s.told:
-            why, _, there = re.sub(r"DRIVE FAIL (line \d+: )?| after \d+ ms", "", " ".join(s.told["stuck"])).partition("on screen: ")
+            why, _, there = re.sub(r"DRIVE FAIL (line \d+: )?| after \d+ ms", "", " ".join(s.told["stuck"])).rpartition("on screen: ")
             quiet = " | ".join(n for n in dict.fromkeys(s.told.get("named", [])) if n not in there)
+            why = why.strip() + " (a tall window shows a long page whole: begin the run with `resize 1024 1600`)" * ("outside the window" in why)
             stuck.append(f"{where} ({s.steps[:80]}): {why}\n    on screen: {there[:700]}" + f"\n    buttons without words: {quiet[:300]}" * bool(quiet))
         faults = list(s.told.get("fault", []))
         for light in ("light", "dark"):  # (an icon or a state that is off may be faint; under 2 to 1 nobody sees it)

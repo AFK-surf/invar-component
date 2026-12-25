@@ -4,7 +4,7 @@
 |---|---|
 | a few rows on a page of other things | `Item`s in a `Section`: `overview_due` in the starter |
 | things opened one after another | a list, and the one chosen beside it: `ListPage` |
-| things compared by columns, sorted, several picked at once | `DataTable`, below |
+| words and figures compared by columns, sorted, several picked at once | `DataTable`, below |
 | a few rows and columns to read | a `Table` in a `Section`: `NoticesPage` |
 | things known by their picture | cards in `v.grid(…)` |
 | what goes from one state to the next | `KanbanBoard` |

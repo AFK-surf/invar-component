@@ -137,7 +137,7 @@ def compile_faults(out, of, runs):
     got = ask("check", "--include-tests", "--json")
     for d in got.get("diagnostics") or [{"file": out / "pion.toml", "line": 0, "message": str(got)[:2000]}] * (not got["ok"]):
         file = Path(d["file"])
-        page = of.get(file.relative_to(out).parts[0])
+        page = of.get(file.relative_to(out).parts[0]) if file.is_relative_to(out) else None  # (else one of the library's own)
         yield "GUIDE_BLOCK" if page else "GUIDE_NEW", page or file, f"{file.name}:{d['line']}: {d['message']}: {d.get('fixit')}"
     own = [x for n in of if list(out.glob(n + "/src/*_test.pion")) for x in ("-p", n)]
     got = ask("test", "--json", *own) if runs and got["ok"] else {"tests": [{"ok": True}]}

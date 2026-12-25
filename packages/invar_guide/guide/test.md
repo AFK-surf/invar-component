@@ -59,14 +59,15 @@ that fails. Not colours, places or sizes.
 
 ## The steps
 
-In `see "…"` they are parted by `;`, in a test by a new line. Words are found as they stand on screen: a part of them is enough, `=Save` is all of them. What shows no words is found by its
-whole name read out (where a step finds nothing, `see` lists them), a switch by `switch:` and its whole name, a field by `field:` and a part of what stands in it.
+In `see "…"` they are parted by `;`, in a test by a new line. Each quoted run begins with the app just opened. Words are found as they stand on screen: a part of them is enough, `=Save` is
+all of them. A field is found by its label, `tap =Name`; what shows no words by its whole name read out (where a step finds nothing, `see` lists them). What lies further down is not on
+screen: begin the run with a tall window, `resize 1024 1600`.
 
 | Step | What it does |
 |---|---|
 | `tap WORDS`, `tap1 WORDS` | presses the lowest that is on screen, the highest |
 | `tap switch:Sound`, `tap field:Ada` | the switch of a row "Sound"; the field in which "Ada" stands |
-| `type WORDS`, `clear`, `enter` | in the field that has the keys: `tap` it first |
+| `type WORDS`, `clear`, `enter` | in the field that has the keys: `tap =Name` first |
 | `key tab`, `key shift+tab`, `key esc`, `key down`, `key cmd+k` | a key |
 | `until WORDS`, `gone WORDS`, `untiln 3 WORDS` | waits till they are there, are gone, are there 3 times |
 | `field WORDS`, `empty` | waits till a field holds them; till the one with the keys holds nothing |

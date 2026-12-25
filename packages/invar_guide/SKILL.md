@@ -94,6 +94,7 @@ The compiler says nothing of these; `see` finds many, not all.
 
 What does not compile, and is written this way here: `label=fn() { "Save" }` (words and states are closures; icons, ids and sizes are not), `gap(8.0)`,
 `if a { b } else { c }`, `x.unwrap_or(y)`, `Seat::{ ..seat, name: "Bo" }`, `let f = fn(x : Int) { … }`, `let xs : Array[Seat] = []`,
+an `Option` as `icon?=icon` (for an argument without a default),
 `collections::arr_map(xs, f)`, `arr_filter`, `arr_find_first`, `arr_sort_by`. `look` prints these and Invar's own too: `look arr_sort_by scroll_y after`.
 What an array has by itself, as `index_of` and `truncate`: `pionc docs Array`. To search, in the app's folder: `pionc doc -p collections --filter arr_`,
 `-p ui`, `-p view`.
@@ -129,7 +130,7 @@ A box is a column. What it holds is as wide as the column, as tall as itself, an
 
 ## Before you call it finished
 
-Try each with `see "…"` and look:
+Try each with `see "…"` and look. Each quoted run opens the app anew, light and dark by turns; `resize 1024 1600` shows a long page whole.
 
 - [ ] each page with nothing in it, loading, failed, with 200 rows, with one very long name (change what `app_root` begins with, for a moment)
 - [ ] the narrowest and the widest window (`resize 700 700`; a phone: `resize 320 640`), in light and in dark

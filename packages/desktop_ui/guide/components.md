@@ -52,7 +52,7 @@ its subject. Is nothing here for it? `guide theme` makes a part of your own.
 | **`Switch`** | A setting that is on or off, and holds at once. | A box ticked in a form (`Checkbox`). |
 | **`Checkbox`** | Yes or no in a form; rows ticked in a list, some of them too (`mixed`). | A setting that holds at once (`Switch`). |
 | **`RadioGroup`** | One of two to six, all in view, a line said of each. | Short words (`Segmented`); more (`Select`). |
-| **`Segmented`** | One of two to five short words: a filter, a theme. | Other content under it (`Tabs`). |
+| **`Segmented`** | One of two to five short words: a filter, a theme. None of them yet: `selected` says `-1`. | Other content under it (`Tabs`). |
 | **`Select`** | One of a list that opens: a role, a country. | Fewer than five (`Segmented`, `RadioGroup`); searched (`Combobox`); acts (`MenuButton`). |
 | **`DatePicker`** `DateRangePicker` | A day, or a first and a last day, in a form. | A month that is always open (`Calendar`). |
 | **`SearchField`** | The search of a page or a list. | Every act of the app by typing (`CommandDialog`); a `DataTable`, which has its own. |
@@ -84,7 +84,7 @@ its subject. Is nothing here for it? `guide theme` makes a part of your own.
 | **`Avatar`** `AvatarGroup` | A person, a team: their picture or their letters; several, one over another. | Any picture (`Photo`). |
 | **`Table`** | A few rows and columns to read, or a control in each cell. | Sorting, picking, many rows (`DataTable`). |
 | **`TableHeader`** `TableBody` `TableFooter` `TableRow` `TableHead` `TableCell` `TableCaption` | What a `Table` is written of: a head of `TableHead`s, a body of rows, each of `TableCell`s. | Rows of a page (`Item`). |
-| **`DataTable`** | Data to work in: sorted, searched, picked from, any number of rows. | A few rows to read (`Table`); one thing's facts (`DataList`). |
+| **`DataTable`** | Data to work in: sorted, searched, picked from, any number of rows; its cells are words. | A few rows to read, or with controls in them (`Table`); rows opened by a press (a list, and the one beside it); one thing's facts (`DataList`). |
 | **`DataList`** | The facts of one thing, a name and a value each, some to be copied. | What can be changed (`Field`). |
 | **`StatCard`** | One figure, its name and a word about it. | Its change over time (`MetricCard`). |
 | **`MetricCard`** | A figure, how much it changed (a share: 0.061 is 6.1%), and its line. | A figure alone (`StatCard`). |
@@ -134,11 +134,11 @@ its subject. Is nothing here for it? `guide theme` makes a part of your own.
 
 | Component | For | Not for |
 |---|---|---|
-| **`FilterMenu`** | Many filters in groups, several ticked at once. | Two to five that exclude each other (`Segmented`). |
+| **`FilterMenu`** | Many filters in groups, several ticked at once, in a `Popover`. | Two to five that exclude each other (`Segmented`). |
 | **`FilterBar`** | The filters that hold now, each taken away by a press, and "Clear". | Choosing them (`FilterMenu`). |
 | **`ChoiceChips`** `Chip` `ChipRow` | One of a few in a row that breaks; a chip of your own, a row of them. | A state that is only shown (`Tag`). |
 | **`ScopeBar`** | Where a search looks, while one searches. | The app's places (`Sidebar`). |
-| **`SearchButton`** | Looks like a search field and opens the `CommandDialog`. | Typing in place (`SearchField`). |
+| **`SearchButton`** | Looks like a search field and opens the `CommandDialog`, from the `head` of the `Sidebar`. | Typing in place (`SearchField`). |
 | **`Command`** | What a `CommandDialog` holds, standing in a page or a panel of yours. | The whole window's (`CommandDialog`). |
 
 ## More that opens
@@ -178,7 +178,7 @@ its subject. Is nothing here for it? `guide theme` makes a part of your own.
 | **`TreeView`** | Things within things, opened and closed: folders, layers. | Places of the app (`Sidebar`). |
 | **`PeopleList`** | Very many people in rows, one or several chosen. | A few (`Item`). |
 | **`ReorderList`** `RerankList` | A list put in order by hand; the same with its places numbered. | Columns (`KanbanBoard`). |
-| **`KanbanBoard`** | Cards moved from one state to the next. | One list (`ReorderList`). |
+| **`KanbanBoard`** | Cards moved from one state to the next. | One list (`ReorderList`); things opened by a press: its cards are only moved. |
 | **`ProjectCard`** | A project: its picture, its people, how far it is. | Any other card (`Card`). |
 | **`Banner`** | A notice over the whole app. | A notice within a page (`Alert`). |
 | **`Callout`** | A remark in a text. | What went wrong (`Alert`). |
