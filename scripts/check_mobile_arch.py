@@ -380,7 +380,7 @@ def check_window_usage(root):
         (WINDOW_KEY_RE, WINDOW_KEY_WHITELIST, "WINDOW_KEY", "outside WINDOW_KEY_WHITELIST: a component's own keys are `on_focused_key`"),
         (POINTER_STILL_RE, frozenset(), "POINTER_STILL", "runs as the layout moves a thing under a still pointer: what the pointer chooses is `on_pointer_moved`"),
     ]
-    nav_bar = "hands the system the app's bars past `SystemChrome`: say them as its `places` and a page's `NavBar(actions=, back=)`"
+    nav_bar = "hands the system the app's bars past `SystemChrome`: say them as its `places` and a page's `NavBar(actions=, on_back=)`"
     faults = overlay_release_rows(root, "packages/mobile_ui/src")
     held_ui = rules + [(NAV_BAR_RE, NAV_BAR_ONE_PLACE, "NAV_BAR_ONE_PLACE", nav_bar)]
     # (`base.pion` is a component's file: a page of that name is let past nothing)

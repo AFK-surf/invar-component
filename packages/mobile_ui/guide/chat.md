@@ -1,6 +1,6 @@
 # A conversation with an agent
 
-What was said is a list of turns in the store; the page only shows it. It is a tab's first page, or a pushed one: then its `NavBar` has `back=`.
+What was said is a list of turns in the store; the page only shows it. It is a tab's first page, or pushed: then its `NavBar` has `on_back=`.
 
 ```pion
 ///| One turn. Its `id` stays while its words still come. `Coming`, and no words yet: it thinks.

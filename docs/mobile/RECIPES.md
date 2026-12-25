@@ -225,7 +225,7 @@ its screen out in what they leave. Three things to do:
   the window from side to side and from top to foot, with nothing beside it: where the bars stand is told of the window.
 - Give its host the messages of the system's channel, from the app's own handler of it. A channel has one handler, the last
   given: a screen that took it as it was built would take it from the app.
-- Say a page's buttons as data (`actions`, `back`), not `leading` / `trailing`: only what is said can be handed over. An
+- Say a page's buttons as data (`actions`, `on_back`), not `leading` / `trailing`: only what is said can be handed over. An
   app has one `NavBar` for every device, and never asks which one it is on.
 
 ```pion
@@ -268,7 +268,7 @@ pub fn MyWindow(parent : view::View, chrome~ : mobile_ui::SystemChromeHost) -> v
           ]
         })
       }, page=fn(v : view::View, _route : String) -> Unit {
-        let _ = mobile_ui::NavBar(v, title=fn() { "Morning run" }, back=fn() { let _ = pages.pop() })
+        let _ = mobile_ui::NavBar(v, title=fn() { "Morning run" }, on_back=fn() { let _ = pages.pop() })
       })
       let _ = mobile_ui::ContextMenu(app, host=menu)
     })
@@ -338,7 +338,7 @@ pub fn MyRuns(app : view::View, runs~ : nav::NavController[String]) -> view::Vie
     let _ = mobile_ui::NavBar(list, title=fn() { "Runs" })
   }, page=fn(v : view::View, name : String) -> Unit {
     // (its way back is not shown while it is the first beside the list: there is nothing in its pane to go back to)
-    let _ = mobile_ui::NavBar(v, title=fn() { name }, back=fn() { let _ = runs.pop() })
+    let _ = mobile_ui::NavBar(v, title=fn() { name }, on_back=fn() { let _ = runs.pop() })
   }, rest=fn(v : view::View) -> Unit {
     let _ = v.center()
     let _ = mobile_ui::Footnote(v, text=fn() { "Choose a run." })
