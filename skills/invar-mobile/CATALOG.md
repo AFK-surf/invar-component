@@ -266,7 +266,7 @@ Every screen uses these; the playground shows them only as part of other entries
 | Screen | `Screen(children~)`, `screen(v)` | The canvas, as big as its holder. |
 | App shell | `MobileShell(tabs~, selected~, on_select~, page~, presence~; action, backdrop)` | Tabs, each on its own kept scroll; the tab bar the look says (the floating capsule, or the docked bar, with or without names: `tab_bar_of(v)`); an optional action (`(icon, label, on_press)`: a circle beside the capsule, an accent disc at the docked bar's end). A page's room under its last row is the shell's (`shell_page_tail`: past the capsule and its soft edge, or past the docked bar). |
 | Page stack | `NavStack(nav~, root~, page~)` | Pushed pages over a `nav::NavController[String]`; edge swipe back on iOS, Back on Android. |
-| The one scroll | `ScrollColumn(top~, foot~, children~; scroll, gap)` | A screen's single vertical scroll, kept clear of bars by `top` / `foot`. |
+| The one scroll | `ScrollColumn(top~, foot~, children~; scroll, gap, top_edge, backdrop)` | A screen's single vertical scroll, kept clear of bars by `top` / `foot`; optional `top_edge` fades content past `safe_top`, optional `backdrop` draws behind the scroll and fades content via `page_goes_out`. |
 | Layer | `ScreenLayer(children~; shown, top, foot)` | A layer over the whole screen between its bars (each tab's bar, a greeting over an empty chat). |
 | Side inset | `PageInset(children~; side, above, below, least, centered, most)` | Lays what it holds in from the sides. `InsetSide`: `TextColumn` 20, `Chrome` 16, `WellInset` (`group_x`), `SheetSide`, `Flush`. |
 | Padding | `Padded(children~; x, y, top, bottom, centered)` | Padding by steps of the spacing ladder where no role fits. |
