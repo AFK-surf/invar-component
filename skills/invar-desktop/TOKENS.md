@@ -365,9 +365,9 @@ Two choices of the preset turn a field (`with_fields`, §10.2):
 ## 5 Type
 
 By default Inter Variable 4.1 (carried in the library, `wght` 100–900, optical size held at 14, `cv11` and `ss01` on)
-for words; its display end (`numeral_face`, after `numeral_face_ready()`) for figures standing alone and large; the host's
-monospaced face for code; the system's face for Chinese, Japanese and whatever Inter lacks. Given to the host once by
-`provide_theme` / `provide_suite` (`ui_face_ready`).
+for words; its display end (`numeral_face`) for figures standing alone and large; the host's monospaced face for code;
+the system's face for Chinese, Japanese and whatever Inter lacks. Both of the library's are given to the host at once, by
+the first `provide_theme` / `provide_suite` (`ui_face_ready`).
 
 A preset sets headings and running words apart (`heading`, `body`), each a `FontChoice`: `Inter`, `System` (the
 host's own), `Mono` (the host's monospaced), or `Brand`, the app's own face, given once before the first word is
