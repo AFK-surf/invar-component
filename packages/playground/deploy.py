@@ -55,7 +55,8 @@ BOOT_PLACES = [
     ('icons', 'Icons', len(icon_catalog.read(icon_catalog.LIST.read_text()).icons)),
     ('create', 'Create', None),
 ]
-BOOT_DESKTOP = 153
+# (as many Desktop components as the registry has: said once, in its test, which counts them)
+BOOT_DESKTOP = int(re.search(r'expected (\d+) Desktop components', (Path(__file__).resolve().parent / 'src' / 'playground_test.pion').read_text(encoding='utf-8')).group(1))
 MAX_DELTA_BASES = 5
 DELTA_KEEP_RATIO = 0.85
 
