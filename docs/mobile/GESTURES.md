@@ -178,12 +178,14 @@ Everything a finger does, a keyboard and a screen reader do too, from the shared
   action closes it, the focus back on the row. A screen reader has a button a side, named by its actions.
 
 A component hears its keys only while the focus is in it (`on_focused_key`): with the focus on what stands beside it, an
-arrow is not its.
+arrow is not its. A photograph over the whole window (`ImageViewer`) hears them wherever the focus is on it.
 
 ## Pinch
 
 Only where a control says it zooms (a photograph's viewer, `ImageViewer`, `1×` … `4×`): about the middle of the two fingers, held within its least
-and most zoom by a rubber band, springing back into them as the fingers lift.
+and most zoom by a rubber band, springing back into them as the fingers lift. A trackpad's pinch does the same;
+`+`, `-` and a screen reader's step draw it nearer and further about its middle (`viewer_zoom_by`), `0` whole again, and the
+arrows move it once it is larger than the screen.
 
 ## The system's Back
 

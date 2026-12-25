@@ -149,9 +149,9 @@ WINDOW_SIZE_WHITELIST = {
 }
 
 # A component's own keys are `View::on_focused_key`, its keys only while the focus is in it; `View::on_key` hears every
-# key of the window: an overlay's Escape and a showing tip's, no other.
+# key of the window: an overlay's Escape, a showing tip's and a photograph's that is over the whole window, no other.
 WINDOW_KEY_RE = re.compile(r"\.on_key(?:_first)?\s*\(")
-WINDOW_KEY_WHITELIST = {"base.pion", "tooltip.pion"}
+WINDOW_KEY_WHITELIST = {"base.pion", "tooltip.pion", "image_viewer.pion"}
 
 # A window has one keymap and `View::keymap` replaces the whole of it: it is the app's to say, in no file of ours.
 WINDOW_KEYMAP_RE = re.compile(r"\.keymap\s*\(")
