@@ -24,20 +24,13 @@ FIRST = [('desktop_ui', 'animated_glyph_svg')] + [('desktop_tokens', n) for n in
     'icon_motion', 'icon_duration', 'icon_period', 'icon_state_ms', 'icon_manners', 'IconManner', 'MotionFeel', 'icon_tail', 'icon_ray_seen')]
 # What a drawing of Invar's own set never comes to, and what the page tells instead.
 OTHERS = [f'{pack}_blob' for pack in ('phosphor', 'remix', 'lucide', 'tabler')]
-LEFT = {('desktop_ui', 'lift'), ('icons', 'icon_shapes'), ('invar_icons', 'invar_blob'), ('invar_icons', 'invar_index')} | {('desktop_icon_pack', n) for n in OTHERS}
+LEFT = {('desktop_ui', 'lift'), ('icons', 'icon_shapes'), ('invar_icons', 'icon_named')} | {('desktop_icon_pack', n) for n in OTHERS}
 INSTEAD = {
     'icons': '''pub fn icon_shapes(_name : String, _size : Double, _ink : Int64, weight~ : IconWeight = IconWeight::Regular) -> Array[paint::Shape] {
   let _ = weight
   []
 }''',
     'desktop_icon_pack': '\n\n'.join(f'fn {n}() -> String {{ "" }}' for n in OTHERS),
-    'invar_icons': '''pub struct InvarTold { mut index : String; mut blob : String }
-
-pub let invar_told : InvarTold = InvarTold::{ index: "", blob: "" }
-
-fn invar_index() -> String { invar_told.index }
-
-fn invar_blob() -> String { invar_told.blob }''',
 }
 START = re.compile(r'^(pub |fn |let |struct |enum |type |trait |impl |extern )')
 NAME = re.compile(r'^(?:pub )?(?:priv )?(?:let|fn|struct|enum|type|extern "C" fn)\s+(?:mut )?(?:([A-Za-z_]\w*)::)?([A-Za-z_]\w*)')
@@ -114,19 +107,114 @@ def package(folder, name, code, deps, dmath):
     (folder / name / 'pion.toml').write_text(f'[package]\nname = "{name}"\nversion = "0.1.0"\nlicense = "MIT"\n\n[dependencies]\n' + '\n'.join(said) + '\n')
 
 
+def parse_icon_meta():
+    source = (ROOT / 'packages/invar_icons/src/data.pion').read_text()
+    drawn_rows = {}
+    by_id = {}
+    for m in re.finditer(
+        r'^pub fn (\w+)\(\) -> Icon \{ icon_drawn\((\d+), "([a-z0-9-]+)", "(?:[^"\\]|\\.)*"(?:, mass=(\d+))?\) \}$',
+        source,
+        re.M,
+    ):
+        fn_name, id_s, name, mass_s = m.groups()
+        iid = int(id_s)
+        drawn_rows[fn_name] = iid
+        by_id[iid] = (iid, name, 0, int(mass_s) if mass_s is not None else -1, -1)
+    for m in re.finditer(
+        r'^pub fn (\w+)\(\) -> Icon \{ icon_solid\((\w+)\(\), (\d+), "([a-z0-9-]+)"\) \}$',
+        source,
+        re.M,
+    ):
+        _, base_fn, id_s, name = m.groups()
+        iid = int(id_s)
+        by_id[iid] = (iid, name, 1, -1, drawn_rows[base_fn])
+    max_id = max(by_id)
+    rows = [by_id.get(i) for i in range(max_id + 1)]
+    numbers_src = '\n'.join(
+        f'{r[0]}:{r[1]}:{r[2]}:{r[3]}:{r[4]}' if r else '' for r in rows
+    ) + '\n'
+    return rows, numbers_src
+
+
+def invar_icons_instead(rows):
+    by_len = {}
+    for r in rows:
+        if r is not None:
+            by_len.setdefault(len(r[1]), []).append(r)
+    arms = []
+    for length in sorted(by_len):
+        arms.append(f'    {length} => match name {{')
+        for iid, name, solid, mass, base_id in by_len[length]:
+            s_lit = 'true' if solid else 'false'
+            arms.append(f'      "{name}" => Some(site_make_icon({iid}, "{name}", {s_lit}, {mass}, {base_id}))')
+        arms.append('      _ => None')
+        arms.append('    }')
+    arms_code = '\n'.join(arms)
+    return f'''pub impl Eq for Icon {{
+  fn equal(a : Icon, b : Icon) -> Bool {{
+    a.id == b.id
+  }}
+}}
+
+pub struct InvarTold {{ mut index : String; mut blob : String }}
+
+pub let invar_told : InvarTold = InvarTold::{{ index: "", blob: "" }}
+
+pub fn invar_empty() -> Icon {{
+  Icon::{{ id: -1, name: "", rail: "", solid: false, mass: -1, base_id: -1 }}
+}}
+
+fn site_pos(id : Int) -> Int {{
+  let idx = invar_told.index
+  if id < 0 || id * 4 + 3 >= idx.length() {{ return -1 }}
+  let d0 = idx[id * 4] - 35
+  let d1 = idx[id * 4 + 1] - 35
+  let d2 = idx[id * 4 + 2] - 35
+  let hi = (idx[id * 4 + 3] - 35) / 2
+  ((hi * 89 + d0) * 7921 + d1 * 89 + d2) - 1
+}}
+
+fn site_rail(id : Int) -> String {{
+  let at = site_pos(id)
+  if at < 0 {{ return "" }}
+  let idx = invar_told.index
+  let blob = invar_told.blob
+  let n = idx.length() / 4
+  let mut end = blob.length()
+  for i in 0..<n {{
+    let p = site_pos(i)
+    if p > at && p < end {{ end = p }}
+  }}
+  blob.slice(at, end).to_string()
+}}
+
+fn site_make_icon(id : Int, name : String, solid : Bool, mass : Int, base_id : Int) -> Icon {{
+  Icon::{{ id, name, rail: site_rail(id), solid, mass, base_id }}
+}}
+
+pub fn icon_named(name : String) -> Option[Icon] {{
+  match name.length() {{
+{arms_code}
+    _ => None
+  }}
+}}'''
+
+
 def main():
     # (Pion keeps the packages it was asked for, or, before that, the whole of it)
     kept = [Path.home() / f'.cache/pion/git/{way}/{REV}' for way in ('sparse', 'checkouts')]
     invar = Path(os.environ.get('INVAR_ROOT') or next((p for p in kept if p.is_dir()), kept[0])) / 'packages'
     sources = {n: ROOT / f'packages/{n}/src' for n in OURS} | {n: invar / n / 'src' for n in INVARS}
     dmath = re.search(r'^dmath = (.*)$', (invar / 'paint/pion.toml').read_text(), re.M)[1]
+    rows, numbers_src = parse_icon_meta()
+    instead = dict(INSTEAD, invar_icons=invar_icons_instead(rows))
     taken = closure(*read(sources))
     catalog = (ROOT / 'packages/playground/src/icons_catalog.pion').read_text()
     line = catalog[catalog.index("///| An icon's motion on a line of time"):catalog.index("///| What an icon's motion is like")]
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         for name in sources:
-            code = '\n\n'.join([text for own, _, text, _ in taken if own == name] + [INSTEAD.get(name, '')])
+            code = '\n\n'.join([text for own, _, text, _ in taken if own == name] + [instead.get(name, '')])
             deps = [d for d in [*sources, 'dmath'] if d != name and re.search(rf'\b{d}::', code)]
             package(tmp, name, '\n'.join(f'import "{d}"' for d in deps) + '\n\n' + code + '\n', deps, dmath)
         package(tmp, 'site_motion', (HERE / 'motion.pion').read_text().replace('//@line@', line), ['desktop_tokens', 'desktop_ui', 'invar_icons'], dmath)
@@ -137,8 +225,7 @@ def main():
     packed = gzip.compress(wasm, 9, mtime=0)
     (HERE / 'motion.wasm.gz').write_bytes(packed)
     # The engine knows an icon by its number, and the page tells the drawings by number too: build.mjs holds the two alike.
-    numbers = (ROOT / 'packages/invar_icons/src/data.pion').read_text().split('fn invar_index()')[0]
-    (HERE / 'motion.numbers').write_text(hashlib.sha256(numbers.encode()).hexdigest() + '\n')
+    (HERE / 'motion.numbers').write_text(hashlib.sha256(numbers_src.encode()).hexdigest() + '\n')
     print(f'{len(taken)} declarations, {len(wasm)} bytes, {len(packed)} packed')
 
 

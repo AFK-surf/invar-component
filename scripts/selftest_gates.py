@@ -33,6 +33,7 @@ import contextlib
 import io
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -50,6 +51,7 @@ import check_cross_paradigm
 import check_doc_colors
 import check_doc_names
 import check_followed_size
+import check_icon_treeshake
 import check_motion_owned
 import check_invar_rev
 import check_playground_waits
@@ -1447,6 +1449,149 @@ def test_upgrade_puts_right():
         assert len(left) >= 12 and eye.read_text(encoding="utf-8") == before, (count, left, eye.read_text(encoding="utf-8"))
 
 
+def test_upgrade_icons_by_value():
+    """upgrade.py converts plain icon literals to `invar_icons::*()`, strips empty `""` optionals,
+    adds `import "invar_icons"` + `pion.toml` dep, is idempotent, and leaves dynamic/unknown strings untouched."""
+    repo_root = Path(SCRIPT_DIR).parent
+    icons_path = repo_root / "packages" / "invar_icons"
+    lib = (
+        'import "invar_icons"\n\n'
+        "pub struct Item {\n"
+        "  icon : Option[invar_icons::Icon]\n"
+        "}\n\n"
+        "pub fn glyph(name~ : invar_icons::Icon) -> Int { name.name.length() }\n"
+        "pub fn btn(icon? : invar_icons::Icon) -> Int { match icon { Some(ic) => ic.name.length(); None => 0 } }\n"
+        "pub fn dyn_icon(icon~ : () -> invar_icons::Icon) -> Int { icon().name.length() }\n"
+        "pub fn list_icons(icons~ : Array[invar_icons::Icon]) -> Int { icons.length() }\n"
+    )
+    old_app = (
+        'import "desktop_tokens"\n\n'
+        "fn demo(on : Bool, kind : String) -> Int {\n"
+        '  let a = desktop_tokens::glyph(name="home")\n'
+        '  let b = desktop_tokens::btn(icon="search") + desktop_tokens::btn(icon="")\n'
+        '  let c = desktop_tokens::Item::{ icon: Some("check") }\n'
+        '  let d = desktop_tokens::Item::{ icon: "" }\n'
+        '  let e = desktop_tokens::dyn_icon(icon=fn() { if on { "home" } else { "search" } })\n'
+        '  let f = desktop_tokens::list_icons(icons=["home", "check"])\n'
+        '  let g = desktop_tokens::btn(icon=match kind { "issue" => "circle"; "patch" => "git-pr"; _ => "layers" })\n'
+        "  let _ = (c, d)\n"
+        "  a + b + e + f + g\n"
+        "}\n"
+    )
+    with tempfile.TemporaryDirectory(prefix="upgrade_icons_") as td:
+        root = Path(td)
+        (root / "deps").mkdir()
+        os.symlink(icons_path, root / "deps" / "invar_icons")
+        write_tree(root, {
+            "pion.toml": (
+                '[package]\nname = "icon_app"\nversion = "0.1.0"\n\n'
+                "[dependencies]\n"
+                'desktop_tokens = { path = "deps/desktop_tokens" }\n'
+            ),
+            "deps/desktop_tokens/pion.toml": (
+                '[package]\nname = "desktop_tokens"\nversion = "0.1.0"\n\n'
+                "[dependencies]\n"
+                f'invar_icons = {{ path = "{icons_path}" }}\n'
+            ),
+            "deps/desktop_tokens/src/lib.pion": lib,
+            "src/app.pion": old_app,
+        })
+        lock = repo_root / "pion.lock"
+        if lock.is_file():
+            shutil.copy2(lock, root / "pion.lock")
+        # Dry run writes nothing
+        done_dry, _ = upgrade.upgrade(root, dry=True)
+        assert done_dry > 0 and (root / "src/app.pion").read_text(encoding="utf-8") == old_app
+        assert "invar_icons" not in (root / "pion.toml").read_text(encoding="utf-8")
+        # Full run fixes all literal sites, removes `icon=""`, adds import and manifest dep
+        done, left = upgrade.upgrade(root)
+        assert left == [] and done > 0, (done, left, (root / "src/app.pion").read_text(encoding="utf-8"))
+        after = (root / "src/app.pion").read_text(encoding="utf-8")
+        assert 'import "invar_icons"' in after, after
+        assert "invar_icons::home()" in after and "invar_icons::search()" in after and "invar_icons::check()" in after, after
+        assert '"issue" => invar_icons::circle()' in after, after
+        assert '"patch" => invar_icons::git_pr()' in after, after
+        assert '_ => invar_icons::layers()' in after, after
+        assert 'icon=""' not in after and "desktop_tokens::btn()" in after, after
+        assert "icon: None" in after, after
+        assert "invar_icons" in (root / "pion.toml").read_text(encoding="utf-8")
+        # Idempotent on second run
+        assert upgrade.upgrade(root) == (0, [])
+        # Dynamic & unknown strings are left untouched for the user
+        dyn_src = (
+            'import "desktop_tokens"\n\n'
+            "fn dyn_only(prefix : String) -> Int {\n"
+            '  desktop_tokens::glyph(name=prefix + "-up") + desktop_tokens::glyph(name="no-such-icon-xyz")\n'
+            "}\n"
+        )
+        (root / "src/app.pion").write_text(dyn_src, encoding="utf-8")
+        done_dyn, left_dyn = upgrade.upgrade(root)
+        assert done_dyn == 0 and len(left_dyn) == 2 and (root / "src/app.pion").read_text(encoding="utf-8") == dyn_src, (done_dyn, left_dyn)
+
+
+def test_icon_treeshake_gate():
+    """Static + content-level wasm32 3-icon tree-shaking RED/GREEN counterexamples."""
+    # 1. Static RED/GREEN
+    with tempfile.TemporaryDirectory(prefix="treeshake_static_") as td:
+        root = Path(td)
+        write_tree(root, {
+            "packages/desktop_tokens/src/ok.pion": (
+                '// invar_icons::icon_named("home")\n'
+                'pub let ctx : Box[invar_icons::InvarCache] = make()\n'
+                'pub fn good() -> invar_icons::Icon { invar_icons::home() }\n'
+            ),
+            "packages/desktop_ui/src/ok_test.pion": (
+                'let _ = invar_icons::icon_named("home")\n'
+                'let cached = invar_icons::home()\n'
+            ),
+        })
+        assert check_icon_treeshake.static_faults(str(root)) == []
+
+        # RED: icon_named in production file
+        write_tree(root, {
+            "packages/desktop_ui/src/bad_named.pion": 'pub fn f(s : String) { invar_icons::icon_named(s) }\n',
+        })
+        faults = check_icon_treeshake.static_faults(str(root))
+        assert len(faults) == 1 and "[ICON_FULL_TABLE]" in faults[0], faults
+        (root / "packages/desktop_ui/src/bad_named.pion").unlink()
+
+        # RED: top-level `let` calling invar_icons::<fn>()
+        write_tree(root, {
+            "packages/mobile_tokens/src/bad_let.pion": "pub let default_ic = invar_icons::home()\n",
+        })
+        faults = check_icon_treeshake.static_faults(str(root))
+        assert len(faults) == 1 and "[ICON_TOP_LEVEL_INIT]" in faults[0], faults
+        (root / "packages/mobile_tokens/src/bad_let.pion").unlink()
+
+        # RED: bulk icon fan-out in a single production file (>50 distinct calls)
+        bulk_lines = "\n".join(f"  let _ = invar_icons::ic_{i}()" for i in range(55))
+        write_tree(root, {
+            "packages/desktop_ui/src/bad_bulk.pion": f"pub fn bulk() {{\n{bulk_lines}\n}}\n",
+        })
+        faults = check_icon_treeshake.static_faults(str(root))
+        assert len(faults) == 1 and "[ICON_BULK_REF]" in faults[0], faults
+
+    # 2. Content-level wasm32 probe RED/GREEN against this repository
+    repo_root = str(Path(SCRIPT_DIR).parent)
+    faults_green, size_green = check_icon_treeshake.wasm_probe_faults(repo_root)
+    assert faults_green == [] and size_green > 0, (faults_green, size_green)
+
+    # RED 1: adding a 4th icon (`umbrella`) MUST be caught by payload content scan
+    faults_4th, _ = check_icon_treeshake.wasm_probe_faults(
+        repo_root, extra_body="total = total + draw_one(invar_icons::umbrella())"
+    )
+    assert len(faults_4th) == 1 and "[ICON_PROBE_LEAK]" in faults_4th[0] and "umbrella" in faults_4th[0], faults_4th
+
+    # RED 2: calling `icon_named` MUST be caught with >2000 leaked icons
+    faults_named, _ = check_icon_treeshake.wasm_probe_faults(
+        repo_root,
+        extra_body='match invar_icons::icon_named("umbrella") { Some(ic) => total = total + draw_one(ic); None => () }',
+    )
+    assert len(faults_named) == 1 and "[ICON_PROBE_LEAK]" in faults_named[0], faults_named
+    m_leaked = re.search(r"(\d+) unused icon\(s\) leaked", faults_named[0])
+    assert m_leaked and int(m_leaked.group(1)) > 2000, faults_named
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
@@ -1488,6 +1633,8 @@ def main():
         ("a size read where only what is followed may be (SIZE_NOT_FOLLOWED)", test_followed_size_gate),
         ("a node drawn by a motion of its own that does not say so (MOTION_NOT_OWNED)", test_motion_owned_gate),
         ("upgrade.py puts words and lists in functions where the compiler asks for one", test_upgrade_puts_right),
+        ("upgrade.py converts icon literals to invar_icons values, idempotent, dynamic strings untouched", test_upgrade_icons_by_value),
+        ("icon tree-shaking gate (ICON_FULL_TABLE, ICON_TOP_LEVEL_INIT, 3-icon wasm32 probe RED/GREEN)", test_icon_treeshake_gate),
         ("gates.sh --native-only runs the playground's own tests in every scope on macOS and no others, red where one is", test_gates_run_the_playground_tests),
         ("gates.sh --native-only builds, then tests, in main's two steps, on macOS with the whole workspace alone", test_gates_native_only_phases),
         ("gates.sh --native-only uses verified reach snapshots (PR read, main write, fail-closed)", test_gates_native_only_reach),
