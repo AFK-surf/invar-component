@@ -405,6 +405,22 @@ below hold in every face; the tracking column is Inter's own and is zero in any 
   keep their own weight in every look.
 - Tracking is a share of the size as drawn, so it survives Dynamic Type (`ui::font_scale`) and a subtree's own scale
   (`provide_type_scale(v, fn() { 0.92 })`, never under `t_min`). `tracking_at(size)` gives it for a size off the ladder.
+- Past `Title1` the line box and the tracking tighten as the words grow, up to `display_most` 60: 28 on 34, 35 on 42,
+  60 on 64, from −0.025 to −0.030 (`display_line(size)`, `display_tracking(size)`; `Label` and `Heading` take them by
+  themselves). What gives a paragraph's lines room leaves a headline's apart.
+- Lines that wrap: a heading style's and centred words' come out as long as one another (`balances`; CSS's
+  `text-wrap: balance`), so a title never leaves one word alone on its last line. Running words fill each line in turn,
+  but never end on one short word alone: one or two of the line above come down to it (CSS's `text-wrap: pretty`), on no more
+  lines. `Label(balance=, pretty=)` say otherwise; words still being written take `pretty=false`, or a word goes to and
+  fro. `MarkdownView` does all of it by itself, its headings balanced, and leaves what is written into it while it is
+  shown as it came. Break a title by hand (`\n`) only where the sense asks for it.
+- A line read well holds 45 to 80 letters, 25 to 40 in Chinese: words in a wide column take `measure_of(v, style)`
+  (`measure_read` 40 ems) as their `max_width`, `MarkdownView(measured=true)` for a document. Code, tables and rules
+  keep the whole column.
+- A heading belongs to what follows it, and room says so before size does: `MarkdownView` keeps 24 over a heading
+  (`md_block_gap` + `md_head_above`) and 8 under it (`md_head_below`), its running lines `md_line_gap` 2 taller than a
+  control's (Body 13 on 20). Lay out a page of your own the same way, about three times as much over a heading as under
+  it, and turn one thing for a level (size, weight or ink), not all three.
 - Laid out round words, a height or a width said in points grows with them: `style_line_of(v, style)` is how tall a line
   is drawn now (`running_line_of`: one of words that wrap, in the suite's leading), `row_grown(v, h, lines)` a row holding
   such lines, `column_grown(v, w)` a column of words. A `ui::field` of your own is told `field_size_of(v, style)` and

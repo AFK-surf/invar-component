@@ -126,7 +126,7 @@ path data; they reach local builds only via `INVAR_DESKTOP_ICONS=central bash sc
 
 ## CI
 
-One Linux job (`Linux x86_64`, `ci.yml`) runs every static gate and the affected workspace tests. Pull requests
+One Linux job (`Linux arm64`, `ci.yml`) runs every static gate and the affected workspace tests. Pull requests
 first narrow the scope by changed paths. Pion compares the tests in scope with a verified snapshot saved only on
 `main`. A missing or invalid snapshot, a new pin or a new toolchain runs every test in scope. The log reports
 selected and skipped counts separately. `main` runs every static gate and saves compiled objects before the tests. A

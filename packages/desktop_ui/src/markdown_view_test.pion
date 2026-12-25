@@ -272,3 +272,99 @@ test "markdown_view: a table written a letter at a time is one table from its ru
   let (head, few, many) = (words("Price"), words("$12.00"), words("$1,148.50"))
   debug_assert(test_support_near(head.x + head.w, many.x + many.w) && test_support_near(few.x + few.w, many.x + many.w), "lined up at their ends: \{head.x + head.w}, \{few.x + few.w}, \{many.x + many.w}")
 }
+
+test "markdown_view: what a heading heads stands a third as far under it as what came before stands over it, running lines on taller lines" {
+  let src = signals::signal("Before\n\n## Scope\n\nAfter\n\nLast")
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = MarkdownView(p, source=fn() { src.get() })
+  })
+  let under = fn(a : String, b : String) -> Double {
+    let x = test_support_words(t, a)
+    test_support_words(t, b).y - x.y - x.h
+  }
+  let body = desktop_tokens::TextStyle::Body
+  assert_true(test_support_near(under("Before", "Scope"), desktop_tokens::md_block_gap + desktop_tokens::md_head_above))
+  assert_true(test_support_near(under("Scope", "After"), desktop_tokens::md_head_below))
+  assert_true(test_support_near(under("After", "Last"), desktop_tokens::md_block_gap))
+  assert_true(test_support_near(test_support_words(t, "After").words_look.line, body.line() + desktop_tokens::md_line_gap))
+  assert_true(test_support_near(test_support_words(t, "Scope").words_look.line, desktop_tokens::TextStyle::Headline.line()))
+  // (the line over it is a heading no more: a block's room again)
+  src.set("Before\n\nScope\n\nAfter\n\nLast")
+  desktop_audit::walk_on(t, 10)
+  assert_true(test_support_near(under("Scope", "After"), desktop_tokens::md_block_gap))
+  assert_eq(test_support_idle(t), 0)
+}
+
+test "markdown_view: `measured` holds its words to a line that is read well in a wide column, growing with them; its code still takes all of it" {
+  let long = "Incoming reports start in Triage and active work rolls over when a cycle closes, so nothing anybody has written down is ever lost between one and the next, whoever is away."
+  let seen = fn(measured : Bool, grown : Double) -> (Double, Double) {
+    let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let v = MarkdownView(p, source=fn() { long + "\n\n```ts\nconst answer = 42\n```" }, measured~)
+      let _ = v.width(view::Live::Is(Some(1000.0)))
+      held.v = Some(v)
+    })
+    t.set_font_scale(grown)
+    desktop_audit::walk_on(t, 10)
+    let mut code = 0.0
+    for d in t.drawn() {
+      if d.ground != 0L && d.radius > 0.0 && d.w <= 1000.0 {
+        code = code.max(d.w)
+      }
+    }
+    assert_eq(test_support_idle(t), 0)
+    (test_support_words(t, long).w, code)
+  }
+  let most = desktop_tokens::measure_read * desktop_tokens::TextStyle::Body.size()
+  let plain = seen(false, 1.0)
+  debug_assert(plain.0 > most + 100.0, "as wide as the column: \{plain.0}")
+  let held = seen(true, 1.0)
+  debug_assert(held.0 <= most + 0.01 && held.0 > most * 0.8, "held to \{most}: \{held.0}")
+  debug_assert(held.1 == plain.1 && held.1 > 999.0, "the code takes all of it: \{held.1}, \{plain.1}")
+  let grown = seen(true, 1.2)
+  debug_assert(grown.0 > most * 1.15 && grown.0 < most * 1.25, "grown with the words: \{grown.0}")
+}
+
+///| How the words of a Markdown block (`words`) wrap: (`balance`, `pretty`).
+fn markdown_view_evens(t : ui::Tester, words : String) -> (Bool, Bool) {
+  let look = test_support_words(t, words).words_look
+  (look.balance, look.pretty)
+}
+
+test "markdown view: a heading's lines come out as long as one another, running words never end on one short word" {
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = MarkdownView(p, source=fn() { "# One of **them**\n\n### Three down\n\n#### Four down\n\nRunning *words*\n\n- An item\n\n> A quote\n\n| Head |\n|---|\n| Cell |" })
+  })
+  for words in ["One of them", "Three down", "Four down"] {
+    debug_assert(markdown_view_evens(t, words) == (true, false), words)
+  }
+  for words in ["Running words", "An item", "A quote", "Head", "Cell"] {
+    debug_assert(markdown_view_evens(t, words) == (false, true), words)
+  }
+}
+
+test "markdown view: what is written into it while it is shown fills its lines in turn, what stood before it as it was" {
+  let text = signals::signal("")
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = MarkdownView(p, source=fn() { text.get() })
+  })
+  // (all of it at once, once it is there: read, not written)
+  text.set("Said before\n\nThe answer")
+  t.frames(2)
+  assert_eq(markdown_view_evens(t, "The answer"), (false, true))
+  // (more after it: the block it goes on in, and all that come after)
+  text.set("Said before\n\nThe answer goes on")
+  t.frames(2)
+  assert_eq(markdown_view_evens(t, "Said before"), (false, true))
+  assert_eq(markdown_view_evens(t, "The answer goes on"), (false, false))
+  text.set("Said before\n\nThe answer goes on\n\n## And a heading\n\n| Head |\n|---|\n| Cell |")
+  t.frames(2)
+  assert_eq(markdown_view_evens(t, "The answer goes on"), (false, false))
+  assert_eq(markdown_view_evens(t, "And a heading"), (false, false))
+  assert_eq(markdown_view_evens(t, "Cell"), (false, false))
+  // (another text in its place)
+  text.set("Another one\n\n## With a heading")
+  t.frames(2)
+  assert_eq(markdown_view_evens(t, "Another one"), (false, true))
+  assert_eq(markdown_view_evens(t, "With a heading"), (true, false))
+}

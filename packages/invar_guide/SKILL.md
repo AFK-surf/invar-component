@@ -89,7 +89,7 @@ The compiler says nothing of these. `see` finds the first six; know the rest by 
 | `v.switch_by(fn() { seats.get() }, …)` | all is made anew at each change: what was typed and scrolled is gone | switch on few values: `is_empty()`, a page's name |
 | a signal made in a page | gone when the page is left | in the store |
 | a press made in `while` or `for i = 0; …` | sees `i` as the loop left it | `for i in 0..<n`, `for x in xs` |
-| `arr_sort_by` by the day alone | two of one day trade places at some later change | by day, then `id` |
+| `arr_sort_by` by the day alone | two of one day trade places at a later change | by day, then `id` |
 | `30 * 24 * 60 * 60 * 1000`; `done / all * 100` | an `Int` runs over: -1702967296; whole division: 0 | `30.0 * 86400000.0`; `done * 100 / all` |
 
 What does not compile, and is written this way here: `label=fn() { "Save" }` (words and states are closures; icons, ids and sizes are not), `gap(8.0)`,

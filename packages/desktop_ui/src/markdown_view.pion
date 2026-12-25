@@ -1,8 +1,8 @@
 ///| Rich text written in Markdown, read on a desktop (`MarkdownView`): a reply, a note, a pull request's description.
 ///| Read by `markdown_core` a block at a time; one block's change makes that block again alone.
 ///|
-///| Headings take a quiet ladder (Title2, Headline, Callout, then Body, `600`), a step more over what they head; the
-///| rest Body. A list's items stand `md_item_gap` apart; a bullet's dot or an item's number stands in a column of its own
+///| Headings take a quiet ladder (Title2, Headline, Callout, then Body, `600`), far closer to what they head than to what
+///| came before them; the rest Body, its lines `md_line_gap` taller than a control's. A list's items stand `md_item_gap` apart; a bullet's dot or an item's number stands in a column of its own
 ///| (`md_marker_w`), the item's lines
 ///| wrapping under its words, each level of a list a step further in (`md_step`); a task's box stands there instead, its
 ///| words in the tertiary ink with a line through them once it is done (pressed, where `on_task` is said, it is told
@@ -95,7 +95,8 @@ fn markdown_view_way(blocks : Array[(Int, MdBlock)]) -> Option[TextDirection] {
 ///| with it; a code block's head reads as the page.
 ///| `on_link`: told where a pressed link leads. `on_task`: told a task pressed (its place among the blocks) and whether
 ///| it is done now (none said: its box takes no press). `copy_text`, `on_copied`, `words`: its code blocks' copy
-///| buttons'.
+///| buttons'. `measured`: its words run no wider than words are read well (`desktop_tokens::measure_of`), however wide the
+///| column is; its code blocks and its tables still take all of it.
 #render_thread
 pub fn MarkdownView(
   parent : view::View,
@@ -105,6 +106,7 @@ pub fn MarkdownView(
   copy_text~ : (String, (Bool) -> Unit) -> Unit = ui::clipboard_set_then,
   on_copied? : (String) -> Unit,
   words~ : () -> CopyWords = fn() { words_here(parent).copy },
+  measured~ : Bool = false,
 ) -> view::View {
   parent.box(fn(col : view::View) -> Unit {
     let _ = col.min_width(view::Live::Is(Some(0.0))).gap(view::Live::By(fn() { desktop_tokens::theme(col).gap(desktop_tokens::md_block_gap) }))
@@ -116,6 +118,8 @@ pub fn MarkdownView(
       }
       out
     })
+    // (a block being written while it is shown fills its lines in turn, told to each of its words once, as that begins)
+    let writing = md_writing(col, source, fn() { blocks.get().length() })
     reads_as_written(col, fn() { markdown_view_way(blocks.get()) })
     col.each(fn() { blocks.get() }, fn(p : (Int, MdBlock)) -> String { markdown_view_key(p.0, p.1) }, fn(slot : view::View, p : signals::Signal[(Int, MdBlock)]) -> Unit {
       let first = p.untracked()
@@ -126,8 +130,27 @@ pub fn MarkdownView(
           let th = desktop_tokens::theme(slot)
           (0.0, th.gap(desktop_tokens::md_item_gap) - th.gap(desktop_tokens::md_block_gap), 0.0, 0.0)
         }))
+      } else if first.0 > 0 && !(first.1 is MdHeading(_, _)) {
+        // (what a heading heads stands close under it; followed: the line over it may turn into a heading as it is written)
+        let _ = slot.margin(view::Live::By(fn() {
+          let all = blocks.get()
+          let at = p.get().0
+          if at > 0 && at - 1 < all.length() && all[at - 1].1 is MdHeading(_, _) {
+            let th = desktop_tokens::theme(slot)
+            (0.0, th.gap(desktop_tokens::md_head_below) - th.gap(desktop_tokens::md_block_gap), 0.0, 0.0)
+          } else {
+            (0.0, 0.0, 0.0, 0.0)
+          }
+        }))
       }
-      markdown_view_block(slot, first.0, first.1, fn() { p.get().1 }, on_link, on_task, copy_text, on_copied, words)
+      let wide = match first.1 {
+        MdCode(_, _) | MdTable(_, _, _) | MdRule => true
+        _ => false
+      }
+      if measured && !wide {
+        let _ = slot.max_width(view::Live::By(fn() { Some(desktop_tokens::measure_of(slot, desktop_tokens::TextStyle::Body)) }))
+      }
+      markdown_view_block(slot, first.0, first.1, fn() { p.get().1 }, fn() { first.0 < writing.get() }, on_link, on_task, copy_text, on_copied, words)
       if first.1 is MdCode(_, _) {
         // (its head is no part of the writing)
         reads_as_page(slot, parent)
@@ -138,12 +161,19 @@ pub fn MarkdownView(
   })
 }
 
-///| One block in `slot` (`now`, followed: its words as they change).
+///| How much taller than its style's own box a line of its running words is in `v` now (followed; grown with the words).
+fn markdown_view_line_gap(v : view::View) -> Double {
+  desktop_tokens::theme(v).gap(desktop_tokens::md_line_gap) * desktop_tokens::type_scale_of(v)
+}
+
+///| One block in `slot` (`now`, followed: its words as they change; `evens`, followed: whether its lines are evened,
+///| `md_text`).
 fn markdown_view_block(
   slot : view::View,
   at : Int,
   first : MdBlock,
   now : () -> MdBlock,
+  evens : () -> Bool,
   on_link : Option[(String) -> Unit],
   on_task : Option[(Int, Bool) -> Unit],
   copy_text : (String, (Bool) -> Unit) -> Unit,
@@ -170,7 +200,7 @@ fn markdown_view_block(
       } else {
         runs
       }
-    }, style~, ink_by~, on_link?=on_link)
+    }, style~, ink_by~, on_link?=on_link, leading=fn() { if heading { 0.0 } else { markdown_view_line_gap(v) } }, heading~, evens~)
     if first is MdTask(_, _, _) && on_task is Some(_) {
       let _ = t.hides(view::Live::By(fn() {
         if on_link is Some(_) {
@@ -193,7 +223,7 @@ fn markdown_view_block(
     let _ = slot.box(fn(m : view::View) -> Unit {
       let _ = m
       .width(view::Live::By(fn() { Some(desktop_tokens::column_grown(m, desktop_tokens::md_marker_w)) }))
-      .height(view::Live::By(fn() { Some(desktop_tokens::style_line_of(m, desktop_tokens::TextStyle::Body)) }))
+      .height(view::Live::By(fn() { Some(desktop_tokens::style_line_of(m, desktop_tokens::TextStyle::Body) + markdown_view_line_gap(m)) }))
       .shrink(view::Live::Is(0.0))
       .row(view::Live::Is(true))
       .lines_up(view::Live::Is(Some(view::Along::Middle)))
@@ -268,12 +298,12 @@ fn markdown_view_block(
       }, numbers=false, copy_text~, on_copied?=on_copied, words~)
     }
     MdRule => { let _ = Separator(slot, tone=SeparatorTone::Rule) }
-    MdTable(_, _, _) => markdown_view_table(slot, now, on_link)
+    MdTable(_, _, _) => markdown_view_table(slot, now, evens, on_link)
   }
 }
 
 ///| A table in `slot` (see the file's head): its head's cells, then its rows', a hairline under each row but the last.
-fn markdown_view_table(slot : view::View, now : () -> MdBlock, on_link : Option[(String) -> Unit]) -> Unit {
+fn markdown_view_table(slot : view::View, now : () -> MdBlock, evens : () -> Bool, on_link : Option[(String) -> Unit]) -> Unit {
   let parts = fn() -> (Array[Array[MdSpan]], Array[MdAlign], Array[Array[Array[MdSpan]]]) {
     match now() {
       MdTable(h, a, r) => (h, a, r)
@@ -326,6 +356,7 @@ fn markdown_view_table(slot : view::View, now : () -> MdBlock, on_link : Option[
                 style=if head { desktop_tokens::md_table_head_style } else { desktop_tokens::TextStyle::Body },
                 ink=if head { Ink::Secondary } else { Ink::Primary },
                 on_link?=on_link,
+                evens=md_evens_kept(evens),
               )
             })
           })

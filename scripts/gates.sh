@@ -338,13 +338,11 @@ task_mobile_tools() {
 # runs in its own parallel batch-2 task because it dominates static check wall time.
 task_static_fast() {
   check_glass_and_blur
-  python3 scripts/check_hygiene.py ${hygiene[@]+"${hygiene[@]}"}
   python3 scripts/check_layers.py --scope all
   python3 scripts/check_color.py
   python3 scripts/check_real_components.py
   python3 scripts/check_playground_waits.py
   python3 scripts/check_showcase.py
-  python3 scripts/check_doc_names.py
 }
 
 # The guide for app authors, the two apps it begins with and the commands of `ui.py`. Where none of them nor a script is
@@ -508,6 +506,8 @@ spawn_task "guide" task_guide
 spawn_task "selftest_desktop" python3 scripts/selftest_gates.py --suite desktop
 spawn_task "icon_ir" python3 scripts/check_icon_ir.py --strict ${hygiene[@]+"${hygiene[@]}"}
 spawn_task "static_fast" task_static_fast
+spawn_task "hygiene" python3 scripts/check_hygiene.py ${hygiene[@]+"${hygiene[@]}"}
+spawn_task "doc_names" python3 scripts/check_doc_names.py
 spawn_task "selftest_unified" python3 scripts/selftest_gates.py --suite unified
 spawn_task "arch_desktop" python3 scripts/check_arch.py --scope all --part desktop
 spawn_task "selftest_mobile" python3 scripts/selftest_gates.py --suite mobile

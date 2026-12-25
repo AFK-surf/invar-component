@@ -32,6 +32,7 @@ its subject. Is nothing here for it? `guide theme` makes a part of your own. (Th
 | **`SectionHeader`** `SectionFooter` | The name over a group, a + or "See all" at its end; what is to be known under it. | A page's title (`NavPage`). |
 | **`PageInset`** | One thing alone, kept off the page's sides: words, a button, a field. | Rows, groups and strips: they keep off by themselves. |
 | **`Gap`** | The room between two parts of a page. | Rows of one group. |
+| **`PageGround`** | A tint or a glow behind a page, from side to side; behind each tab's in `MobileShell(backdrop=)`. | A card's own ground (`Surface`). |
 
 ## Rows
 

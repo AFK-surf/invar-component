@@ -34,9 +34,10 @@ fn a_md_reach(b : (Double, Double, Double, Double), least : Double) -> (Double, 
   (x - gw, y - gh, w + 2.0 * gw, h + 2.0 * gh)
 }
 
-///| How `md_text` sets its words in `style`, a line as tall as at `scale` of the size of words.
-fn a_md_look(style : mobile_tokens::TextStyle, scale : Double, wrap : Bool, tabular : Bool) -> view::WordsLook {
-  view::WordsLook::of(style.size(), weight=style.weight(), line=mobile_tokens::type_told(style.line() * scale, scale), wrap~, tabular=if tabular { Some(true) } else { None })
+///| How `md_text` sets its words in `style`, a line as tall as at `scale` of the size of words, `room` over its style's own.
+fn a_md_look(style : mobile_tokens::TextStyle, scale : Double, wrap : Bool, tabular : Bool, room? : Double, balance~ : Bool = false, pretty~ : Bool = false) -> view::WordsLook {
+  let line = style.line() + room.unwrap_or(0.0)
+  view::WordsLook::of(style.size(), weight=style.weight(), line=mobile_tokens::type_told(line * scale, scale), wrap~, tracking=view::Spacing::Ems(if wrap { style.tracking() } else { 0.0 }), tabular=if tabular { Some(true) } else { None }, balance~, pretty~)
 }
 
 ///| How `md_text`'s pieces are drawn in `ink` where `v` stands (followed).
@@ -61,6 +62,10 @@ fn a_md_track(v : view::View, runs : Array[text::Run], style : mobile_tokens::Te
 ///| `v` made a paragraph of `runs` (followed) in `style` and `ink` (`weight`: every piece's weight where a piece says none
 ///| bolder: a heading's `600`), said to a screen reader as `said`; with `on_link`, its links pressed. `code`: in the code
 ///| face whole (a code block's words, kept on their lines: never wrapped). `tabular`: its figures one width (a table's).
+///| `room`: how much taller each of its lines is than its style's own, half of it over the words and half under them.
+///| `heading`: its lines, where it wraps, come out as long as one another; running words' last is never one short word alone.
+///| `evens` (followed): whether they are so; not while its words are still being written (`md_writing`), which would send
+///| a word to and fro between two lines: they fill each line in turn.
 pub fn md_text(
   v : view::View,
   runs~ : () -> Array[text::Run],
@@ -69,10 +74,16 @@ pub fn md_text(
   on_link? : (String) -> Unit,
   code~ : Bool = false,
   tabular~ : Bool = false,
+  room~ : Double = 0.0,
+  heading~ : Bool = false,
+  evens~ : () -> Bool = fn() { true },
 ) -> view::View {
-  let look = fn(scale : Double) -> view::WordsLook { a_md_look(style, scale, !code, tabular) }
-  let _ = v.words_runs(view::Live::By(runs), look=look(1.0))
-  let _ = v.words_look(view::Live::By(fn() { look(mobile_tokens::type_scale()) }))
+  let look = fn(scale : Double, even : Bool) -> view::WordsLook {
+    let even = even && !code
+    a_md_look(style, scale, !code, tabular, room~, balance=even && heading, pretty=even && !heading)
+  }
+  let _ = v.words_runs(view::Live::By(runs), look=look(1.0, signals::untracked(evens)))
+  let _ = v.words_look(view::Live::By(fn() { look(mobile_tokens::type_scale(), evens()) }))
   let _ = v.ink(view::Live::By(fn() { ink_of(mobile_tokens::theme(v), ink) }))
   let _ = v.runs_look(view::Live::By(fn() { a_md_set(v, ink, code) }))
   // (a line of code, never wrapped, keeps its height: only words that wrap are a row's to make narrower)
@@ -82,7 +93,7 @@ pub fn md_text(
       // (its box reaching past its first and last lines to a finger's reach about them, as much taken back outside it:
       // laid out where it was, its links' reaches inside it)
       let out = fn() {
-        let line = style.line() * mobile_tokens::type_scale()
+        let line = (style.line() + room) * mobile_tokens::type_scale()
         let reach = hit_of(v)
         if reach > line { (reach - line) / 2.0 } else { 0.0 }
       }
@@ -93,6 +104,34 @@ pub fn md_text(
   }
   v
 }
+
+///| The first of the blocks of `source` (followed; `many`, how many it has now) that is being written while it is shown:
+///| the last there was as more came after its words, and all past it; `md_settled`, none of them. Said by `col`, which
+///| shows them. What was written so stays as it was laid out once it is all there; another text in its place is not.
+pub fn md_writing(col : view::View, source : () -> String, many : () -> Int) -> signals::Signal[Int] {
+  let from = signals::signal(md_settled)
+  from.set_broadcast(true)
+  let was = signals::ref_new(signals::untracked(fn() { (source(), many()) }))
+  col.reacts(fn() { (source(), many()) }, at_start=false, fn(now : (String, Int)) {
+    let (words, blocks) = was.v
+    was.v = now
+    if words != "" && blocks > 0 && now.0.starts_with(words) {
+      if from.untracked() == md_settled && now.0 != words { from.set(blocks - 1) }
+    } else if now.0 != words {
+      from.set(md_settled)
+    }
+  })
+  from
+}
+
+///| `evens` for one of many that stand under each other (a table's cells), asked as it is made: evened then, it stays so,
+///| and is not laid out again as more is written under it; made while it was being written, it goes on with it.
+pub fn md_evens_kept(evens : () -> Bool) -> () -> Bool {
+  if signals::untracked(evens) { fn() { true } } else { evens }
+}
+
+///| Past every block there may be (`md_writing`: none is being written).
+let md_settled : Int = 0x3FFFFFFF
 
 ///| `v`'s links pressed (see the file's head).
 fn a_md_pressed(v : view::View, runs : () -> Array[text::Run], on_link : (String) -> Unit) -> Unit {

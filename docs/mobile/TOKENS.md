@@ -351,19 +351,19 @@ Apple's HIG text styles, the titles a step quieter than Apple's. Dynamic Type sc
 alike. The styles, sizes, weights and the 12pt floor are Layer A. The face is the look's (Layer B): the default sets
 everything in Inter (the library's own face on every host; Chinese and Japanese in the system's).
 
-| `TextStyle` | Size / line | Weight | Used for |
-|---|---|---|---|
-| `Display` | 68 / 76 | 700 | a hero figure standing alone (`AmountDisplay`), never words to read |
-| `LargeTitle` | 30 / 36 | 600 | `Title(level=0)`: the largest words on a screen |
-| `Title1` | 24 / 30 | 600 | a page's large title (`TitleMode::Large`) |
-| `Title2` | 21 / 27 | 600 | a metric's number |
-| `Title3` | 19 / 24 | 600 | a dialog's, an alert's and an empty state's title |
-| `Headline` | 17 / 22 | 600 | a bar's and a sheet's title, a large button |
-| `Body` | 17 / 22 | 400 | input, a list row's title (`row_title_style`), a menu item, a message |
-| `Callout` | 16 / 21 | 400 | a card's body, a banner's title and text |
-| `Subheadline` | 15 / 20 | 400 | a chip, a toast, a small button |
-| `Footnote` | 13 / 18 | 400 | a section's head, a second line (`row_sub_style`) |
-| `Caption1` | 12 / 16 | 400 | a bar's subtitle, a tag |
+| `TextStyle` | Size / line | Tracking (em) | Weight | Used for |
+|---|---|---|---|---|
+| `Display` | 68 / 76 | −0.030 | 700 | a hero figure standing alone (`AmountDisplay`), never words to read |
+| `LargeTitle` | 30 / 36 | −0.026 | 600 | `Title(level=0)`: the largest words on a screen |
+| `Title1` | 24 / 30 | −0.025 | 600 | a page's large title (`TitleMode::Large`) |
+| `Title2` | 21 / 27 | −0.022 | 600 | a metric's number |
+| `Title3` | 19 / 24 | −0.018 | 600 | a dialog's, an alert's and an empty state's title |
+| `Headline` | 17 / 22 | 0 | 600 | a bar's and a sheet's title, a large button |
+| `Body` | 17 / 22 | 0 | 400 | input, a list row's title (`row_title_style`), a menu item, a message |
+| `Callout` | 16 / 21 | 0 | 400 | a card's body, a banner's title and text |
+| `Subheadline` | 15 / 20 | 0 | 400 | a chip, a toast, a small button |
+| `Footnote` | 13 / 18 | 0 | 400 | a section's head, a second line (`row_sub_style`) |
+| `Caption1` | 12 / 16 | 0 | 400 | a bar's subtitle, a tag |
 
 - **Weights by name only**: `w_regular` 400, `w_medium` 500, `w_semibold` 600, `w_bold` 700; by role `w_commit` 600
   (what a control that commits says), `w_choice` 500 (a chip, a segment, a tab), `w_section` 500. `w_black` 900 is
@@ -373,6 +373,18 @@ everything in Inter (the library's own face on every host; Chinese and Japanese 
   `Title1` 700; `Black` those three 900. A button's words are 700 in both heavier looks. It turns only a `Label`
   whose weight is not said (`weight`, `weight_by`), `AmountDisplay`'s figures and `Button`'s words; `Title2` and
   under keep theirs. Words are set again once as it turns, then still.
+- **Tracking** is Inter's own (`TextStyle::tracking`), a share of the size: a title's letters stand closer the larger they
+  are, everything from `Headline` down as the face sets them. In a look's own face, the numeral face and the code face
+  there is none. `AmountDisplay` sets its figures apart by itself (`amount_tracking_em`).
+- **Lines that wrap**: a title's, a `Headline`'s and centred words' come out as long as one another (`balances`; CSS's
+  `text-wrap: balance`), so a large title or an empty state never leaves one word alone on its last line. Running words
+  fill each line in turn, but never end on one short word alone: one or two of the line above come down to it (CSS's
+  `text-wrap: pretty`), on no more lines. `Label(balance=, pretty=)` say otherwise; words still being written take
+  `pretty=false`, or a word goes to and fro. `MarkdownView` does all of it by itself, its headings balanced, and leaves
+  what is written into it while it is shown as it came.
+- **A document's rhythm** (`MarkdownView`): 24 over a heading (`md_block_gap` + `md_head_gap`), 8 under it
+  (`md_head_below`), running lines `md_line_gap` 2 taller than a row's (Body 17 on 24). Lay out a page of your own the same
+  way: about three times as much over a heading as under it, and one thing turned for a level (size, weight or ink), not all three.
 - **Nothing a person reads is under 12pt** (`t_min`; `mobile_audit` holds every drawn word to it).
 - **Numbers in a column are tabular**: `Label(tabular=true)` (amounts, counters, timers, a chart's rules). A count in
   a badge is not (it stands in no column). Large figures alone are set in the numeral face (`AmountDisplay`,
