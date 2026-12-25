@@ -200,6 +200,15 @@ fn sonner_rest(all : Array[SonnerToast], heights : Array[(String, Double)], n : 
   }
 }
 
+///| How far all of `all` reach from the stack's edge, spread.
+fn sonner_extent(all : Array[SonnerToast], heights : Array[(String, Double)], gap : Double) -> Double {
+  let mut d = 0.0
+  for i, t in all {
+    d = d + sonner_height(heights, sonner_key(t)) + (if i > 0 { gap } else { 0.0 })
+  }
+  d
+}
+
 ///| Whether every height `sonner_rest` reads for toast `n` is known (each laid out once): till then its place waits, so
 ///| one said in front of it never sends it off to a place worked out from a height of nothing and back.
 fn sonner_rest_known(all : Array[SonnerToast], heights : Array[(String, Double)], n : Int) -> Bool {
@@ -236,8 +245,34 @@ pub fn Sonner(
     let room = signals::signal((0.0, 0.0))
     let _ = base_sized(layer, fn(w, h) { room.set((w, h)) })
     let heights : signals::Signal[Array[(String, Double)]] = signals::signal([])
-    let pointed = signals::signal(0)
-    let spread = fn() { expand() || pointed.get() > 0 }
+    // (what holds every toast and, while they are spread, the room they stand in: the pointer over any of it spreads them)
+    let stack : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let spread = fn() {
+      expand() || match stack.v {
+        Some(s) => s.pointed_in()
+        None => false
+      }
+    }
+    let wide = fn() -> Double {
+      let (w, _) = room.get()
+      let most = w - 2.0 * desktop_tokens::sonner_inset
+      if most < desktop_tokens::toast_w { if most > 0.0 { most } else { desktop_tokens::toast_w } } else { desktop_tokens::toast_w }
+    }
+    // (where a toast stands across the window, at the stack's edge)
+    let seat = fn() {
+      let (w, _) = room.get()
+      let inset = desktop_tokens::sonner_inset
+      let x = match position {
+        TopStart | BottomStart => Some(inset)
+        TopCenter | BottomCenter => Some((w - wide()) / 2.0)
+        TopEnd | BottomEnd => None
+      }
+      let right = match position {
+        TopEnd | BottomEnd => Some(inset)
+        _ => None
+      }
+      if foot { (None, right, Some(inset), x) } else { (Some(inset), right, None, x) }
+    }
     // (each toast's place along the stack by its key: one said after another sets out as fast as that one goes)
     let places : signals::Ref[Array[(String, motion::NodeWay)]] = signals::ref_new([])
     let place_of = fn(id : String) -> Option[motion::NodeWay] {
@@ -251,14 +286,16 @@ pub fn Sonner(
     let gone = fn(id : String) { host.goes(fn(t) { sonner_key(t) == id }) }
     // A toaster counts a toast's time from when it was given first, and one that says it stays otherwise ends that much
     // later. So one said again says it stays as much longer as its time has been counted already.
-    // (`counted`: a clock that stands while the pointer holds them all, as the toaster's does)
+    // (`counted`: a clock that stands while one of them holds them all, as the toaster's does: `held`, how many have the
+    // pointer over them or the focus in them; the room between them holds nothing)
+    let held = signals::signal(0)
     let stood = signals::ref_new((0.0, -1.0))
     let counted = fn() -> Double {
       let (before, since) = stood.v
       let now = layer.cause_at()
       now - before - (if since >= 0.0 { now - since } else { 0.0 })
     }
-    layer.reacts(fn() { pointed.get() > 0 }, fn(on : Bool) -> Unit {
+    layer.reacts(fn() { held.get() > 0 }, fn(on : Bool) -> Unit {
       let (before, since) = stood.v
       let now = layer.cause_at()
       stood.v = if on { (before, now) } else { (before + (if since >= 0.0 { now - since } else { 0.0 }), -1.0) }
@@ -277,7 +314,25 @@ pub fn Sonner(
       sonner_key,
       fn(t : SonnerToast) -> (String, String) { ((t.spec.title)(), (t.spec.description)()) },
       stays,
-      fn(region : view::View) -> Unit { let _ = region.over(view::Live::Is(true)).points(view::Live::Is(false)) },
+      fn(region : view::View) -> Unit {
+        let _ = region.over(view::Live::Is(true)).points(view::Live::Is(false))
+        stack.v = Some(region)
+        // (under the toasts, as far as they stand spread: one closed leaves the pointer over nothing till the next has
+        // come to it, and the stack would gather and spread again on the way. As tall as the window whatever it holds,
+        // the pointer taken in that part alone: a toast come or gone lays nothing out for it)
+        let _ = region.box(fn(room_of : view::View) -> Unit {
+          let _ = room_of
+          .over(view::Live::Is(true))
+          .over_logical(view::Live::By(seat))
+          .width(view::Live::By(fn() { Some(wide()) }))
+          .height(view::Live::By(fn() { Some(room.get().1) }))
+          .takes(fn(w : Double, h : Double, _t : Double) -> Array[(Double, Double, Double, Double)] {
+            let far = sonner_extent(host.toasts.get(), heights.get(), desktop_tokens::theme(room_of).gap(desktop_tokens::sonner_gap))
+            if foot { [(0.0, h - far, w, h)] } else { [(0.0, 0.0, w, far)] }
+          })
+          .points(view::Live::By(spread))
+        })
+      },
       fn(b : view::View, item : headless::ToastItem[SonnerToast]) -> Unit {
         let id = signals::untracked(fn() { sonner_key(item.toast()) })
         let pos = motion::NodeWay::new(0.0)
@@ -289,27 +344,9 @@ pub fn Sonner(
         let leaving = signals::ref_new(false)
         let last_n = signals::ref_new(0)
         let tall = fn() { sonner_height(signals::untracked(fn() { heights.get() }), id) }
-        let wide = fn() -> Double {
-          let (w, _) = room.get()
-          let most = w - 2.0 * desktop_tokens::sonner_inset
-          if most < desktop_tokens::toast_w { if most > 0.0 { most } else { desktop_tokens::toast_w } } else { desktop_tokens::toast_w }
-        }
         let _ = b
         .over(view::Live::Is(true))
-        .over_logical(view::Live::By(fn() {
-          let (w, _) = room.get()
-          let inset = desktop_tokens::sonner_inset
-          let x = match position {
-            TopStart | BottomStart => Some(inset)
-            TopCenter | BottomCenter => Some((w - wide()) / 2.0)
-            TopEnd | BottomEnd => None
-          }
-          let right = match position {
-            TopEnd | BottomEnd => Some(inset)
-            _ => None
-          }
-          if foot { (None, right, Some(inset), x) } else { (Some(inset), right, None, x) }
-        }))
+        .over_logical(view::Live::By(seat))
         .width(view::Live::By(fn() { Some(wide()) }))
         let _ = base_sized(b, fn(_w, h) {
           let now = signals::untracked(fn() { heights.get() })
@@ -324,18 +361,18 @@ pub fn Sonner(
             heights.set(out)
           }
         })
-        // (the pointer over any toast spreads them all; let go with it)
-        let over = signals::ref_new(false)
-        b.reacts(fn() { b.pointed_in() }, fn(p : Bool) -> Unit {
-          if p != over.v {
-            over.v = p
-            pointed.set(pointed.untracked() + (if p { 1 } else { -1 }))
+        // (let go with it)
+        let holds = signals::ref_new(false)
+        b.reacts(fn() { b.pointed_in() || b.focus_within() }, fn(on : Bool) -> Unit {
+          if on != holds.v {
+            holds.v = on
+            held.set(held.untracked() + (if on { 1 } else { -1 }))
           }
         })
         let _ = b.owns(fn() {
-          if over.v {
-            over.v = false
-            pointed.set(pointed.untracked() - 1)
+          if holds.v {
+            holds.v = false
+            held.set(held.untracked() - 1)
           }
           given.remove(id)
           let kept : Array[(String, motion::NodeWay)] = []
