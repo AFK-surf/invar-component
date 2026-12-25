@@ -17,6 +17,9 @@
 ///| landed, and `on_move(from, to)` is told. Every row stands at its place by a way of its own (never laid out again
 ///| for a move), so a new order said while rows are still on their way takes them on from where they are.
 ///|
+///| With the keys on a row's grip, or by a screen reader's step up or down on it, the row goes to another place as one let
+///| go there does (`adjustable_places_on`): it says the place it has, keeps the keys and stays in sight.
+///|
 ///| Rows come and go as `items` says: the well's foot, what holds the well and what stands beside it go with the rows
 ///| that make way, a row put in seen as its place opens, one taken out gone before its place closes, several under one
 ///| another one after another, so their room is never bare of them all. All of them stand on the well's own ground, so
@@ -276,6 +279,11 @@ fn list_reorder_in(
     }
     let held : signals::Ref[Option[String]] = ui::ref_new(None)
     let held_key : signals::Signal[Option[String]] = signals::signal(None)
+    // (the one last put elsewhere by a key or a reader's step, made still as the list goes after it: unmade, it would lose
+    // them)
+    let put_key : signals::Signal[Option[String]] = signals::signal(None)
+    // (from where to where that was, and when: a row made as the list goes after it is on the way of those that made way)
+    let put_from : signals::Ref[Option[(Int, Int, Double)]] = ui::ref_new(None)
     // (the row held, as each row asks whether it is the one: told to that row alone, not to every row of a long list)
     let lifting : signals::Keyed[String] = signals::keyed()
     let hold = fn(k : Option[String]) {
@@ -345,21 +353,13 @@ fn list_reorder_in(
       let lo = if lo0 < 0 { 0 } else if lo0 > n { n } else { lo0 }
       let hi = if hi0 < lo { lo } else if hi0 > n { n } else { hi0 }
       let out : Array[String] = []
-      let hk = held_key.get()
-      let mut has_held = false
-      for i = lo; i < hi; i = i + 1 {
-        let k = arr[i]
-        if hk == Some(k) {
-          has_held = true
-        }
-        out.push(k)
+      for i in lo..<hi {
+        out.push(arr[i])
       }
-      match hk {
-        Some(k) if !has_held =>
-        if index_of(k) >= 0 {
+      for kept in [held_key.get(), put_key.get()] {
+        if kept is Some(k) && index_of(k) >= 0 && !out.contains(k) {
           out.push(k)
         }
-        _ => ()
       }
       out
     }
@@ -403,6 +403,31 @@ fn list_reorder_in(
       match (w.scroll_holding(), ui::view_tree()) {
         (Some(s), Some(tr)) => s.at(tr)
         _ => 0.0
+      }
+    }
+    // (what is seen of what `s` scrolls, down the window, clear of what covers it and of the status bar and the home
+    // indicator: a finger can hold a row there, not on the indicator; nothing scrolling it, a zone nothing reaches)
+    let clear_of = fn(s : view::Scroll) -> (Double, Double) {
+      match s.shown_by() {
+        Some(sv) => {
+          let (_, sy, _, sh) = sv.rect()
+          let (top, foot) = signals::untracked(fn() {
+            (mobile_tokens::safe_top(w), sv.window_h() - mobile_tokens::safe_bottom(w))
+          })
+          (list_reorder_max_of(sy + s.top_covered(), top), list_reorder_min_of(sy + sh - s.foot_covered_now(), foot))
+        }
+        None => (-1.0e9, 1.0e9)
+      }
+    }
+    // (scrolled as little as brings the place `i` into sight)
+    let bring = fn(i : Int) {
+      if w.scroll_holding() is Some(s) {
+        let (lo, hi) = clear_of(s)
+        let x = scrolled()
+        let top = x + w.rect().1 + i.to_double() * rh - lo
+        if across_into_sight(top, top + rh, x, hi - lo, s.most(), 0.0) is Some(to) {
+          s.spring_to(to)
+        }
       }
     }
     let edge_stop = fn() {
@@ -694,6 +719,13 @@ fn list_reorder_in(
       let key = item.untracked()
       let title = list_reorder_title(key)
       let way = motion::NodeWay::new(slot_for(key))
+      if put_from.v is Some((f, to, at)) && row.cause_at() < at + mobile_tokens::m_reorder.duration(0.0, 1.0, 0.0) {
+        let i = index_of(key)
+        let was = if f <= i && i < to { i + 1 } else if to < i && i <= f { i - 1 } else { i }
+        if was != i && held.v is None {
+          mobile_tokens::put_way_at(way, row, was.to_double(), i.to_double(), mobile_tokens::m_reorder, at, reach=rh, tint=0.0, gives=false)
+        }
+      }
       let lifted = fn() { lifting.has(key) }
       let lift = mobile_tokens::way_on(row, lifted, spec=mobile_tokens::m_press)
       // (whether it is over the others: held and till it is set down where it goes, or on its way past them in an order
@@ -807,21 +839,10 @@ fn list_reorder_in(
         way.put(p)
         let v = match w.scroll_holding() {
           Some(s) if !signals::untracked(ui::reduced_motion) => {
-            // (what is seen of what scrolls, clear of what covers it and of the status bar and the home indicator: a
-            // finger can hold a row there, not on the indicator; nothing scrolling it, a zone nothing reaches)
             let (lo, hi) = match edge_zone.v {
               Some(z) => z
               None => {
-                let z = match s.shown_by() {
-                  Some(sv) => {
-                    let (_, sy, _, sh) = sv.rect()
-                    let (top, foot) = signals::untracked(fn() {
-                      (mobile_tokens::safe_top(w), sv.window_h() - mobile_tokens::safe_bottom(w))
-                    })
-                    (list_reorder_max_of(sy + s.top_covered(), top), list_reorder_min_of(sy + sh - s.foot_covered_now(), foot))
-                  }
-                  None => (-1.0e9, 1.0e9)
-                }
+                let z = clear_of(s)
                 edge_zone.v = Some(z)
                 z
               }
@@ -876,8 +897,24 @@ fn list_reorder_in(
           }
         }
       }
-      // (let go: into its place on `m_reorder` from where it is drawn, as fast as the finger went (`vy`, points a ms) as far
-      // as it lands without passing its place (`move_handoff`), a tick, the move told)
+      // (from `f` into the place `to` on `m_reorder` from where it is drawn, going `velocity` rows a second: a tick, the
+      // move told; what a finger letting go, a key and a reader's step all do)
+      let land = fn(f : Int, to : Int, velocity : Option[Double]) {
+        passes.v = true
+        mobile_tokens::go_way(way, row, to.to_double(), mobile_tokens::m_reorder, reach=rh, tint=0.0, velocity?=velocity, marks_turn=true)
+        if to != f {
+          order.set(reorder_moved(order.untracked(), f, to))
+        }
+        hold(None)
+        pressed_long.v = false
+        sync_slots()
+        mobile_tokens::haptic_select()
+        if to != f {
+          on_move(f, to)
+        }
+      }
+      // (let go: into its place from where it is drawn, as fast as the finger went (`vy`, points a ms) as far as it
+      // lands without passing its place (`move_handoff`))
       let drop = fn(vy : Double) {
         edge_stop()
         let f = index_of(key)
@@ -893,17 +930,7 @@ fn list_reorder_in(
         pos.v = p
         let to = reorder_landing_by(p, at.v, last)
         at.v = to
-        mobile_tokens::go_way(way, row, to.to_double(), mobile_tokens::m_reorder, reach=rh, tint=0.0, velocity=mobile_tokens::move_handoff(vy * 1000.0 / rh, to.to_double() - p, response=mobile_tokens::reorder_response), marks_turn=true)
-        if to != f {
-          order.set(reorder_moved(order.untracked(), f, to))
-        }
-        hold(None)
-        pressed_long.v = false
-        sync_slots()
-        mobile_tokens::haptic_select()
-        if to != f {
-          on_move(f, to)
-        }
+        land(f, to, Some(mobile_tokens::move_handoff(vy * 1000.0 / rh, to.to_double() - p, response=mobile_tokens::reorder_response)))
       }
       // (called off, or a long press let go unmoved: back where it was taken from, nothing told)
       let fall_back = fn() {
@@ -958,7 +985,21 @@ fn list_reorder_in(
           Some(f) => Some(list_count_kind(fn() { f(title) }))
           None => None
         },
-        on_made=fn(g) { grip_of.v = Some(g) },
+        on_made=fn(g) {
+          grip_of.v = Some(g)
+          let count = fn() { order.get().length() }
+          let off = pressable_off_in(g, fn() { false })
+          let place = fn() { index_map.get().get(key).unwrap_or(-1) }
+          adjustable_places_on(g, count~, at=place, go=fn(to) {
+            let f = index_of(key)
+            if f >= 0 {
+              put_key.set(Some(key))
+              put_from.v = Some((f, to, row.cause_at()))
+              land(f, to, None)
+              bring(to)
+            }
+          }, said=fn(i) { (words_here(g).common.out_of)((i + 1).to_string(), count().to_string()) }, able=fn() { !off() && count() > 1 && held_key.get() is None })
+        },
       )
       let lead = match icon {
         Some(f) => Leading::Glyph(f(title), Ink::Primary)
