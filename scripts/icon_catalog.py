@@ -1,5 +1,5 @@
 """Reads scripts/invar_icons.txt, the one list of the set: names, categories, order and search words."""
-from collections import namedtuple
+from collections import Counter, defaultdict, namedtuple
 from pathlib import Path
 import re
 import textwrap
@@ -12,6 +12,10 @@ SOLID = '-filled'
 WORDS_LEAST = 3
 # A page that shows an icon keeps two lines for them, of so many letters.
 WORDS_LINE = 28
+# So many icons share a first word before it says where such an icon belongs (`currency-`, `chat-`, `car-`).
+FAMILY_LEAST = 4
+# And so many new ones may stand in a category where no other of their family does: a `window-sash` belongs with the house.
+STRAY_MOST = 8
 
 # `solid`: the filled drawing can be asked for by a name of its own.
 Icon = namedtuple('Icon', 'name group solid words')
@@ -74,3 +78,17 @@ def wordy(icons):
 def gone(icons, before):
     """Names an app may be asking for that the list no longer has."""
     return sorted(set(names(before)) - set(names(icons)))
+
+
+def strayed(icons, before):
+    """New icons put into a category in which none of their family stood before, where they are too many to have been
+    meant: rows added at the end of the list all fall into its last category. By category."""
+    first = lambda i: i.name.split('-')[0]
+    old = {i.name for i in before}
+    family = Counter(map(first, before))
+    stood = {(first(i), i.group) for i in before}
+    out = defaultdict(list)
+    for i in icons:
+        if i.name not in old and family[first(i)] >= FAMILY_LEAST and (first(i), i.group) not in stood:
+            out[i.group].append(i.name)
+    return {group: found for group, found in out.items() if len(found) > STRAY_MOST}

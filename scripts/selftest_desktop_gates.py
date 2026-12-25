@@ -1001,6 +1001,12 @@ def test_icon_list():
         said=' '.join(check_icon_ir.listed(now,catalog=[rows[0]._replace(words=[word]*4)]))
         assert room != (f'{rows[0].name}: its search words take more than two lines' in said), said
     assert 'lemon-pie: a public name' in ' '.join(check_icon_ir.listed(now,icons('[Food] lemon-pie\nlemon-pie')))
+    # Rows added at the end of the list are all in its last category. A few that are meant there are let be.
+    fruit,wear='[Food] lemon\n'+''.join(f'lemon{n}\n' for n in ('','-pie','-tea','-ice')),'[Clothes] cap\ncap\n'
+    new=lambda many: ''.join(f'lemon-{n}\n' for n in range(many))
+    late=lambda text: ' '.join(check_icon_ir.listed(now,icons(fruit+wear),icons(text)))
+    assert '[Clothes]: 9 new icons stand here' in late(fruit+wear+new(9))
+    assert 'stand here' not in late(fruit+wear+new(8)) and 'stand here' not in late(fruit+new(9)+wear)
 
 
 def test_icon_craft():

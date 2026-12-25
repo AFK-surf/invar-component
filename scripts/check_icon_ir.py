@@ -61,6 +61,9 @@ def listed(browsing, before=None, catalog=icons.CATALOG):
         yield f"{name}: its search words take more than two lines of {icon_catalog.WORDS_LINE} letters, keep those a person types"
     for name in icon_catalog.gone(catalog, before or []):
         yield f"{name}: a public name is never taken out or renamed, give it search words instead"
+    for group, found in icon_catalog.strayed(catalog, before or []).items():
+        yield (f"[{group}]: {len(found)} new icons stand here and their families elsewhere, put each beside its nearest relative: "
+               + ", ".join(found[:5]) + ", ...")
 
 
 def list_at(base):
