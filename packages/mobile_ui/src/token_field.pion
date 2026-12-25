@@ -51,12 +51,39 @@ fn token_field_key(s : String) -> String {
   headless_core::ascii_lower(s.trim(" \t\n"))
 }
 
-///| A token's capsule in `cell`: `text`, marked as `lit` shows (`0` the pill on the well, `1` the accent with its words
-///| white), `trailing` put at its end (its `×`, given that end).
-fn token_field_capsule(cell : view::View, text : () -> String, lit : () -> Double, trailing : (view::View, GlyphEnd) -> Unit) -> Unit {
+///| A token's rest and marked paints for `tone`: `Neutral` keeps the existing pill-on-well / chosen look; any other
+///| tone paints a soft tinted capsule (`Emphasis::Tinted`) at rest and a solid semantic capsule (`Emphasis::Solid`) when
+///| marked for deletion.
+fn token_field_paints(
+  cell : view::View,
+  th : mobile_tokens::Theme,
+  tone : mobile_tokens::Tone,
+) -> (Int64, Int64, Int64, Int64, Int64, Int64) {
+  if tone == mobile_tokens::Tone::Neutral {
+    let rest_fill = surface_fill_on(th, SurfaceKind::Pill, surface_on(cell))
+    (rest_fill, th.chosen, th.ink, th.on_chosen, th.ink2, th.on_chosen)
+  } else {
+    let under = surface_fill_here(cell)
+    let rest = mobile_tokens::control_paint(th, mobile_tokens::ButtonStyle::new(tone, mobile_tokens::Emphasis::Tinted), under)
+    let marked = mobile_tokens::control_paint(th, mobile_tokens::ButtonStyle::new(tone, mobile_tokens::Emphasis::Solid), under)
+    (rest.ground, marked.ground, rest.ink, marked.ink, rest.ink, marked.ink)
+  }
+}
+
+///| A token's capsule in `cell`: `text`, marked as `lit` shows (`0` the pill on the well or soft tinted semantic ground,
+///| `1` the accent or solid semantic fill with contrasting words), `trailing` put at its end (its `×`, given that end).
+fn token_field_capsule(
+  cell : view::View,
+  text : () -> String,
+  lit : () -> Double,
+  tone : () -> mobile_tokens::Tone,
+  max_token_width : Option[Double],
+  trailing : (view::View, GlyphEnd) -> Unit,
+) -> Unit {
   let _ = Surface(cell, kind=SurfaceKind::Pill, radius=SurfaceRadius::Capsule, fill_by=fn() {
     let th = mobile_tokens::theme(cell)
-    mobile_tokens::lerp_color(surface_fill_on(th, SurfaceKind::Pill, surface_on(cell)), th.chosen, lit())
+    let (rest_fill, marked_fill, _, _, _, _) = token_field_paints(cell, th, tone())
+    mobile_tokens::lerp_color(rest_fill, marked_fill, lit())
   }, children=fn(cap : view::View) -> Unit {
     let end = glyph_end(cap, Some(invar_icons::close()), mobile_tokens::token_x, .Medium, mobile_tokens::token_pad_start)
     let _ = cap
@@ -67,19 +94,26 @@ fn token_field_capsule(cell : view::View, text : () -> String, lit : () -> Doubl
     .padding(view::Live::Is((mobile_tokens::token_pad_start, 0.0, end.side(), 0.0)))
     .gap(view::Live::Is(mobile_tokens::token_x_gap))
     .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    if max_token_width is Some(mw) {
+      let _ = cap.max_width(view::Live::Is(Some(mw)))
+    }
     let _ = Label(cap, text~, style=mobile_tokens::TextStyle::Subheadline, weight=mobile_tokens::w_medium, lines=Lines::One, ink_by=fn() {
       let th = mobile_tokens::theme(cap)
-      mobile_tokens::lerp_color(th.ink, th.on_chosen, lit())
+      let (_, _, rest_ink, marked_ink, _, _) = token_field_paints(cap, th, tone())
+      mobile_tokens::lerp_color(rest_ink, marked_ink, lit())
     }, trim=true)
+    .shrink(view::Live::Is(1.0))
+    .min_width(view::Live::Is(Some(0.0)))
     trailing(cap, end)
   })
 }
 
 ///| The `×` at a token's `end`, in `cap`, lit as `lit` shows.
-fn token_field_x(cap : view::View, end : GlyphEnd, lit : () -> Double) -> Unit {
+fn token_field_x(cap : view::View, end : GlyphEnd, lit : () -> Double, tone : () -> mobile_tokens::Tone) -> Unit {
   end.holds(Glyph(cap, name=invar_icons::close(), size=mobile_tokens::token_x, ink_by=fn() {
     let th = mobile_tokens::theme(cap)
-    mobile_tokens::lerp_color(th.ink2, th.on_chosen, lit())
+    let (_, _, _, _, rest_glyph, marked_glyph) = token_field_paints(cap, th, tone())
+    mobile_tokens::lerp_color(rest_glyph, marked_glyph, lit())
   }, optical=true))
 }
 
@@ -160,7 +194,10 @@ fn token_field_flip(b : view::View, wrap : view::View, all : signals::Ref[Array[
 ///| A token field over `field` (what is being typed), the tokens `tokens` (followed, each told from another without
 ///| case), `on_add` told a token given (Return or a comma), `on_remove` one taken away (its `×`, or two backspaces with
 ///| nothing typed). `placeholder` shows while it holds neither tokens nor words; `label` is what a screen reader calls
-///| it, and `remove_label` the `×` of a token (said with its words: "Remove Lin Park").
+///| it, and `remove_label` the `×` of a token (said with its words: "Remove Lin Park"). `single_line` keeps tokens on
+///| one horizontally scrollable line (disables the sibling FLIP reflow animation); `max_token_width` caps each capsule's
+///| width (truncating its label cleanly without crowding `×`); `token_tone` chooses a semantic `mobile_tokens::Tone` per
+///| token (`Neutral` by default).
 #render_thread
 pub fn TokenField(
   parent : view::View,
@@ -171,14 +208,24 @@ pub fn TokenField(
   placeholder~ : () -> String,
   label~ : () -> String,
   disabled~ : () -> Bool = fn() { false },
+  single_line~ : Bool = false,
+  max_token_width? : Double,
+  token_tone? : (String) -> mobile_tokens::Tone,
 ) -> view::View {
   let off = pressable_off_in(parent, disabled)
+  let tone_of = fn(word : String) -> mobile_tokens::Tone {
+    match token_tone {
+      Some(f) => f(word)
+      None => mobile_tokens::Tone::Neutral
+    }
+  }
   // (the token a backspace marked: the next takes it away)
   let marked : signals::Signal[Option[String]] = signals::signal(None)
-  // (tokens taken away, drawn where they were as they go: an id, their words, where in the field, how wide, how lit)
-  let ghosts : signals::Signal[Array[(Int, String, Double, Double, Double, Double, Double)]] = signals::signal([])
+  // (tokens taken away, drawn where they were as they go: an id, their words, where in the wrap, how wide, how lit, how seen, their tone)
+  let ghosts : signals::Signal[Array[(Int, String, Double, Double, Double, Double, Double, mobile_tokens::Tone)]] = signals::signal([])
   let ghost_n = signals::ref_new(0)
   let cells : signals::Ref[Array[(String, view::View, motion::NodeWay, String, motion::NodeWay)]] = signals::ref_new([])
+  let wrap_of : signals::Ref[Option[view::View]] = signals::ref_new(None)
   // (the tokens' keys seen so far: one not among them comes in grown and faded, the first ones stand at rest)
   let known : signals::Ref[Array[String]] = signals::ref_new([])
   for t in signals::untracked(tokens) {
@@ -233,18 +280,19 @@ pub fn TokenField(
     if signals::untracked(off) {
       return
     }
-    // (drawn where it was as it goes, the rest making their way at once)
+    // (drawn where it was as it goes, relative to `wrap` so scrolled single-line fields keep ghosts aligned)
     for c in cells.v {
       if c.0 == key {
-        match box_of.v {
-          Some(b) => {
-            let (bx, by, _, _) = b.rect()
+        match wrap_of.v {
+          Some(w_holder) => {
+            let (wx, wy, _, _) = w_holder.rect()
             let (x, y, w, _) = c.1.rect()
             ghost_n.v = ghost_n.v + 1
             let lit = c.2.value_at(c.1.drawn_at())
             let seen = c.4.value_at(c.1.drawn_at())
+            let gtone = signals::untracked(fn() { tone_of(c.3) })
             let now = signals::untracked(fn() { ghosts.get() }).copy()
-            now.push((ghost_n.v, c.3, x - bx, y - by, w, lit, seen))
+            now.push((ghost_n.v, c.3, x - wx, y - wy, w, lit, seen, gtone))
             ghosts.set(now)
           }
           None => ()
@@ -283,192 +331,249 @@ pub fn TokenField(
     .clips(view::Live::Is(true))
     .min_height(view::Live::Is(Some(mobile_tokens::field_h)))
     .group_alpha(view::Live::By(fn() { if disabled() { mobile_tokens::press_off_alpha } else { 1.0 } }))
-    let _ = b.box(fn(wrap : view::View) -> Unit {
-      let inset = mobile_tokens::token_inset
-      let _ = wrap
-      .row(view::Live::Is(true))
-      .wraps(view::Live::Is(Some(mobile_tokens::token_gap)))
-      .gap(view::Live::Is(mobile_tokens::token_gap))
-      .padding(view::Live::Is((inset, inset, inset, inset)))
-      .lines_up(view::Live::Is(Some(view::Along::Middle)))
-      .shrink(view::Live::Is(0.0))
-      // (before the tokens' change is laid out: where everything stood)
-      wrap.reacts(fn() { tokens().join("\n") }, fn(_now : String) -> Unit {
-        ride_under()
-        token_field_flip(b, wrap, slides, grow)
-      }, at_start=false)
-      // (what was taken away, going out where it was drawn: under the tokens, so one making its way to its place
-      // covers it, their words never read through one another)
-      wrap.each(fn() { ghosts.get() }, fn(g : (Int, String, Double, Double, Double, Double, Double)) -> Int { g.0 }, at_once=true, fn(
-        cell : view::View,
-        g : signals::Signal[(Int, String, Double, Double, Double, Double, Double)],
-      ) -> Unit {
-        let (id, words, x, y, w, lit, seen) = signals::untracked(fn() { g.get() })
-        let _ = cell
-        .over(view::Live::Is(true), edges=(Some(x), Some(y), None, None))
-        .width(view::Live::Is(Some(w)))
-        .presses(view::Live::Is(false))
-        .hides(view::Live::Is(true))
-        let shown = motion::NodeWay::new(seen)
-        let _ = cell.box(fn(pop : view::View) -> Unit {
-          m_field_pops(pop, shown, shown)
-          token_field_capsule(pop, fn() { words }, fn() { lit }, fn(cap : view::View, end : GlyphEnd) -> Unit {
-            let _ = cap.box(fn(xb : view::View) -> Unit {
-              let _ = xb.fixed(mobile_tokens::token_x, mobile_tokens::token_x)
-              token_field_x(xb, end, fn() { lit })
-            })
-          })
-        })
-        mobile_tokens::go_way(
-          shown,
-          cell,
-          0.0,
-          mobile_tokens::m_choose_now(),
-          reach=(1.0 - mobile_tokens::pop_from_scale) * w / 2.0,
-          tint=1.0,
-          reduced_fade_ms=motion::reduced_fade,
-        )
-        let stop = cell.at_moment(shown.end(), fn() {
-          let kept : Array[(Int, String, Double, Double, Double, Double, Double)] = []
-          for o in signals::untracked(fn() { ghosts.get() }) {
-            if o.0 != id {
-              kept.push(o)
+    let build_wrap = fn(holder : view::View, row_scroll : Option[view::Scroll]) -> Unit {
+      let _ = holder.box(fn(wrap : view::View) -> Unit {
+        wrap_of.v = Some(wrap)
+        let inset = mobile_tokens::token_inset
+        let _ = wrap
+        .row(view::Live::Is(true))
+        .wraps(if single_line { view::Live::Is(None) } else { view::Live::Is(Some(mobile_tokens::token_gap)) })
+        .gap(view::Live::Is(mobile_tokens::token_gap))
+        .padding(view::Live::Is((inset, inset, inset, inset)))
+        .lines_up(view::Live::Is(Some(view::Along::Middle)))
+        .shrink(view::Live::Is(0.0))
+        if single_line {
+          let prev_n = signals::ref_new(signals::untracked(fn() { tokens().length() }))
+          wrap.reacts(fn() { tokens().length() }, fn(n : Int) -> Unit {
+            let grew = n > prev_n.v
+            prev_n.v = n
+            if grew {
+              match row_scroll {
+                Some(sc) => signals::after_flush(fn() { if wrap.alive() { sc.put(1.0e6) } })
+                None => ()
+              }
             }
-          }
-          ghosts.set(kept)
-        })
-        let _ = cell.owns(fn() {
-          stop()
-          shown.stop()
-        })
-      })
-      wrap.each(tokens, fn(t : String) -> String { token_field_key(t) }, at_once=true, fn(cell : view::View, t : signals::Signal[String]) -> Unit {
-        let key = token_field_key(signals::untracked(fn() { t.get() }))
-        let _ = cell.shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
-        token_field_slide(cell, slides)
-        let lit = mobile_tokens::way_on(cell, fn() { marked.get() == Some(key) }, tint=1.0)
-        // (given after the field was made: grown and faded in where it is laid out)
-        let fresh = !known.v.contains(key)
-        if fresh {
-          known.v.push(key)
+          }, at_start=false)
+        } else {
+          // (before the tokens' change is laid out: where everything stood)
+          wrap.reacts(fn() { tokens().join("\n") }, fn(_now : String) -> Unit {
+            ride_under()
+            token_field_flip(b, wrap, slides, grow)
+          }, at_start=false)
         }
-        let shown = motion::NodeWay::new(if fresh { 0.0 } else { 1.0 })
-        cells.v.push((key, cell, lit, signals::untracked(fn() { t.get() }), shown))
-        let _ = cell.owns(fn() {
-          let kept : Array[(String, view::View, motion::NodeWay, String, motion::NodeWay)] = []
-          for c in cells.v {
-            if c.0 != key {
-              kept.push(c)
-            }
+        // (what was taken away, going out where it was drawn: under the tokens, so one making its way to its place
+        // covers it, their words never read through one another)
+        wrap.each(fn() { ghosts.get() }, fn(g : (Int, String, Double, Double, Double, Double, Double, mobile_tokens::Tone)) -> Int { g.0 }, at_once=true, fn(
+          cell : view::View,
+          g : signals::Signal[(Int, String, Double, Double, Double, Double, Double, mobile_tokens::Tone)],
+        ) -> Unit {
+          let (id, words, x, y, w, lit, seen, gtone) = signals::untracked(fn() { g.get() })
+          let gw = match max_token_width {
+            Some(mw) if w > mw => mw
+            _ => w
           }
-          cells.v = kept
-          let still : Array[String] = []
-          for k in known.v {
-            if k != key {
-              still.push(k)
+          let _ = cell
+          .over(view::Live::Is(true), edges=(Some(x), Some(y), None, None))
+          .width(view::Live::Is(Some(gw)))
+          .presses(view::Live::Is(false))
+          .hides(view::Live::Is(true))
+          let shown = motion::NodeWay::new(seen)
+          let _ = cell.box(fn(pop : view::View) -> Unit {
+            if max_token_width is Some(mw) {
+              let _ = pop.max_width(view::Live::Is(Some(mw)))
             }
-          }
-          known.v = still
-        })
-        let _ = cell.box(fn(pop : view::View) -> Unit {
-          let _ = pop.shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
-          m_field_pops(pop, shown, shown)
-          token_field_capsule(pop, fn() { t.get() }, fn() { lit.shown(pop) }, fn(cap : view::View, end : GlyphEnd) -> Unit {
-            let x = Pressable(cap, label=fn() { (words_here(cap).common.remove_named)(t.get()) }, on_press=fn() { remove(key) }, disabled~, children=fn(xb : view::View) -> Unit {
-              let _ = xb.center()
-              token_field_x(xb, end, fn() { lit.shown(xb) })
+            m_field_pops(pop, shown, shown)
+            token_field_capsule(pop, fn() { words }, fn() { lit }, fn() { gtone }, max_token_width, fn(cap : view::View, end : GlyphEnd) -> Unit {
+              let _ = cap.box(fn(xb : view::View) -> Unit {
+                let _ = xb.fixed(mobile_tokens::token_x, mobile_tokens::token_x)
+                token_field_x(xb, end, fn() { lit }, fn() { gtone })
+              })
             })
-            pressable_extend(x, visual=mobile_tokens::token_x)
-            let _ = x.shrink(view::Live::Is(0.0))
           })
-        })
-        if fresh {
           mobile_tokens::go_way(
             shown,
             cell,
-            1.0,
+            0.0,
             mobile_tokens::m_choose_now(),
-            reach=(1.0 - mobile_tokens::pop_from_scale) * mobile_tokens::token_h * 2.0,
+            reach=(1.0 - mobile_tokens::pop_from_scale) * gw / 2.0,
             tint=1.0,
             reduced_fade_ms=motion::reduced_fade,
           )
-        }
-      })
-      // (the words being typed: what is left of the last line, or a line of their own)
-      let _ = wrap.box(fn(input : view::View) -> Unit {
-        token_field_slide(input, slides)
-        let _ = input
-        .grow(view::Live::Is(1.0))
-        .shrink(view::Live::Is(1.0))
-        .basis(view::Live::Is(Some(mobile_tokens::token_input_min)))
-        .min_width(view::Live::Is(Some(mobile_tokens::token_input_min)))
-        .min_height(view::Live::Is(Some(mobile_tokens::token_h)))
-        .padding(view::Live::Is((mobile_tokens::field_pad_x - inset, 0.0, mobile_tokens::field_pad_x - inset, 0.0)))
-        .row(view::Live::Is(true))
-        .lines_up(view::Live::Is(Some(view::Along::Middle)))
-        let style = mobile_tokens::TextStyle::Body
-        let f = ui::field(
-          input,
-          field,
-          disabled=off,
-          placeholder_by=fn() { if tokens().length() == 0 { placeholder() } else { "" } },
-          size_by=fn() { field_type_size(style) },
-          line_by=fn() { field_type_line(style) },
-          min_lines=1,
-          max_lines=1,
-          enter_sends=true,
-          submitted=fn(words : String) {
-            if give(words) {
-              field.set("")
-            }
-          },
-          label_by=label,
-          colors_by=fn() {
-            let th = mobile_tokens::theme(input)
-            (ink_of(th, Ink::Primary), ink_of(th, Ink::Tertiary), ink_of(th, Ink::Accent))
-          },
-        )
-        let _ = gives_way(f)
-        .on_focused_key_first(fn(k : view::Key) -> Bool {
-          if k.code != ui::key_code_backspace || signals::untracked(off) || field.text() != "" {
-            return false
-          }
-          let ts = signals::untracked(tokens)
-          if ts.length() == 0 {
-            return false
-          }
-          match signals::untracked(fn() { marked.get() }) {
-            Some(key) => remove(key)
-            None => marked.set(Some(token_field_key(ts[ts.length() - 1])))
-          }
-          true
-        })
-        f.reacts(off, fn(now : Bool) -> Unit { if now { marked.set(None) } }, at_start=true)
-        // (a comma typed or pasted gives up what stands before it; typing or leaving lets a mark go)
-        f.reacts(fn() { field.text() }, fn(s : String) -> Unit {
-          if s != "" {
-            marked.set(None)
-          }
-          let (parts, rest) = token_field_parts(s)
-          if parts.length() > 0 {
-            let mut kept = rest
-            for p in parts {
-              if !give(p) && p.trim(" \t\n") != "" {
-                // (refused: left typed, to be changed)
-                kept = p + rest
-                break
+          let stop = cell.at_moment(shown.end(), fn() {
+            let kept : Array[(Int, String, Double, Double, Double, Double, Double, mobile_tokens::Tone)] = []
+            for o in signals::untracked(fn() { ghosts.get() }) {
+              if o.0 != id {
+                kept.push(o)
               }
             }
-            field.set(kept)
+            ghosts.set(kept)
+          })
+          let _ = cell.owns(fn() {
+            stop()
+            shown.stop()
+          })
+        })
+        wrap.each(tokens, fn(t : String) -> String { token_field_key(t) }, at_once=true, fn(cell : view::View, t : signals::Signal[String]) -> Unit {
+          let initial = signals::untracked(fn() { t.get() })
+          let key = token_field_key(initial)
+          let _ = cell.shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+          if max_token_width is Some(mw) {
+            let _ = cell.max_width(view::Live::Is(Some(mw)))
           }
-        }, at_start=false)
-        f.reacts(fn() { field.focused() }, fn(on : Bool) -> Unit {
-          if !on {
-            marked.set(None)
+          if !single_line {
+            token_field_slide(cell, slides)
           }
-        }, at_start=false)
+          let lit = mobile_tokens::way_on(cell, fn() { marked.get() == Some(key) }, tint=1.0)
+          // (given after the field was made: grown and faded in where it is laid out)
+          let fresh = !known.v.contains(key)
+          if fresh {
+            known.v.push(key)
+          }
+          let shown = motion::NodeWay::new(if fresh { 0.0 } else { 1.0 })
+          cells.v.push((key, cell, lit, initial, shown))
+          let _ = cell.owns(fn() {
+            let kept : Array[(String, view::View, motion::NodeWay, String, motion::NodeWay)] = []
+            for c in cells.v {
+              if c.0 != key {
+                kept.push(c)
+              }
+            }
+            cells.v = kept
+            let still : Array[String] = []
+            for k in known.v {
+              if k != key {
+                still.push(k)
+              }
+            }
+            known.v = still
+          })
+          let _ = cell.box(fn(pop : view::View) -> Unit {
+            let _ = pop.shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+            if max_token_width is Some(mw) {
+              let _ = pop.max_width(view::Live::Is(Some(mw)))
+            }
+            m_field_pops(pop, shown, shown)
+            token_field_capsule(pop, fn() { t.get() }, fn() { lit.shown(pop) }, fn() { tone_of(t.get()) }, max_token_width, fn(cap : view::View, end : GlyphEnd) -> Unit {
+              let x = Pressable(cap, label=fn() { (words_here(cap).common.remove_named)(t.get()) }, on_press=fn() { remove(key) }, disabled~, children=fn(xb : view::View) -> Unit {
+                let _ = xb.center()
+                token_field_x(xb, end, fn() { lit.shown(xb) }, fn() { tone_of(t.get()) })
+              })
+              pressable_extend(x, visual=mobile_tokens::token_x)
+              let _ = x.shrink(view::Live::Is(0.0))
+            })
+          })
+          if fresh {
+            mobile_tokens::go_way(
+              shown,
+              cell,
+              1.0,
+              mobile_tokens::m_choose_now(),
+              reach=(1.0 - mobile_tokens::pop_from_scale) * mobile_tokens::token_h * 2.0,
+              tint=1.0,
+              reduced_fade_ms=motion::reduced_fade,
+            )
+          }
+        })
+        // (the words being typed: what is left of the last line, or a line of their own)
+        let _ = wrap.box(fn(input : view::View) -> Unit {
+          if !single_line {
+            token_field_slide(input, slides)
+          }
+          let _ = input
+          .grow(view::Live::Is(1.0))
+          .shrink(view::Live::Is(1.0))
+          .basis(view::Live::Is(Some(mobile_tokens::token_input_min)))
+          .min_width(view::Live::Is(Some(mobile_tokens::token_input_min)))
+          .min_height(view::Live::Is(Some(mobile_tokens::token_h)))
+          .padding(view::Live::Is((mobile_tokens::field_pad_x - inset, 0.0, mobile_tokens::field_pad_x - inset, 0.0)))
+          .row(view::Live::Is(true))
+          .lines_up(view::Live::Is(Some(view::Along::Middle)))
+          let style = mobile_tokens::TextStyle::Body
+          let f = ui::field(
+            input,
+            field,
+            disabled=off,
+            placeholder_by=fn() { if tokens().length() == 0 { placeholder() } else { "" } },
+            size_by=fn() { field_type_size(style) },
+            line_by=fn() { field_type_line(style) },
+            min_lines=1,
+            max_lines=1,
+            enter_sends=true,
+            submitted=fn(words : String) {
+              if give(words) {
+                field.set("")
+              }
+            },
+            label_by=label,
+            colors_by=fn() {
+              let th = mobile_tokens::theme(input)
+              (ink_of(th, Ink::Primary), ink_of(th, Ink::Tertiary), ink_of(th, Ink::Accent))
+            },
+          )
+          let _ = gives_way(f)
+          .on_focused_key_first(fn(k : view::Key) -> Bool {
+            if k.code != ui::key_code_backspace || signals::untracked(off) || field.text() != "" {
+              return false
+            }
+            let ts = signals::untracked(tokens)
+            if ts.length() == 0 {
+              return false
+            }
+            match signals::untracked(fn() { marked.get() }) {
+              Some(key) => remove(key)
+              None => {
+                marked.set(Some(token_field_key(ts[ts.length() - 1])))
+                if single_line {
+                  match row_scroll {
+                    Some(sc) => signals::after_flush(fn() { if f.alive() { sc.put(1.0e6) } })
+                    None => ()
+                  }
+                }
+              }
+            }
+            true
+          })
+          f.reacts(off, fn(now : Bool) -> Unit { if now { marked.set(None) } }, at_start=true)
+          // (a comma typed or pasted gives up what stands before it; typing or leaving lets a mark go)
+          f.reacts(fn() { field.text() }, fn(s : String) -> Unit {
+            if s != "" {
+              marked.set(None)
+            }
+            let (parts, rest) = token_field_parts(s)
+            if parts.length() > 0 {
+              let mut kept = rest
+              for p in parts {
+                if !give(p) && p.trim(" \t\n") != "" {
+                  // (refused: left typed, to be changed)
+                  kept = p + rest
+                  break
+                }
+              }
+              field.set(kept)
+            }
+          }, at_start=false)
+          f.reacts(fn() { field.focused() }, fn(on : Bool) -> Unit {
+            if !on {
+              marked.set(None)
+            } else if single_line {
+              match row_scroll {
+                Some(sc) => signals::after_flush(fn() { if f.alive() { sc.put(1.0e6) } })
+                None => ()
+              }
+            }
+          }, at_start=false)
+        })
       })
-    })
+    }
+    if single_line {
+      let sc = view::Scroll::across()
+      let vp = ui::scroll_row(b, scroll=sc, fill=false, bar=false, fn(row : view::View) -> Unit {
+        build_wrap(row, Some(sc))
+      })
+      let _ = vp.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+    } else {
+      build_wrap(b, None)
+    }
   })
   v
 }
