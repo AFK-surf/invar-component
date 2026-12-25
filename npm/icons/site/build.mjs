@@ -144,6 +144,8 @@ const actsFile = `${sent("acts", acts)};self.sent.numbers="${numbers}"`;
 // (each file is asked for by what is in it, so that none is kept from the version before)
 const version = (text) => `?v=${createHash("sha256").update(text).digest("hex").slice(0, 10)}`;
 const gsapFile = (await build({ entryPoints: [new URL("gsap.js", here).pathname], bundle: true, format: "iife", target: "es2022", charset: "utf8", minify: true, legalComments: "eof", write: false })).outputFiles[0].text;
+// (what the first screen shows after its first icon)
+const turnsFile = `(self.sent??={}).turns=${JSON.stringify(Object.fromEntries(turns.slice(1).map((name) => [name, motion(name, 48, plain)])))}`;
 const script = await build({
   entryPoints: [new URL("app.js", here).pathname],
   bundle: true,
@@ -152,7 +154,7 @@ const script = await build({
   charset: "utf8",
   minify: true,
   write: false,
-  define: { FEW: JSON.stringify(few), READY: JSON.stringify(Object.fromEntries(turns.map((name) => [name, motion(name, 48, plain)]))), FILES: JSON.stringify({ set: version(setFile), acts: version(actsFile), gsap: version(gsapFile) }) },
+  define: { FEW: JSON.stringify(few), READY: JSON.stringify({ [turns[0]]: motion(turns[0], 48, plain) }), FILES: JSON.stringify({ set: version(setFile), acts: version(actsFile), gsap: version(gsapFile), turns: version(turnsFile) }) },
 });
 
 const lang = await transform(read("lang.js").toString(), {
@@ -174,6 +176,7 @@ const files = {
   "set.js": setFile,
   "acts.js": actsFile,
   "gsap.js": gsapFile,
+  "turns.js": turnsFile,
   ...spokenFiles,
   "og.png": picture,
   "inter.woff2": read("InterVariable.woff2"),
