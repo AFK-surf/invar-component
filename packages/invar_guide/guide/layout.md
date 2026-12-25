@@ -4,7 +4,7 @@ The table on the page has the words; this is how they work together. The library
 out by hand only what stands between them.
 
 **A column gives its width, a row its height.** In a column a thing is as wide as the column and as tall as what it holds; in a row it is as tall
-as the row and as wide as what it holds. `fill()` takes what the others leave, and alone gives way where room is short:
+as the row and as wide as what it holds. `fill()` takes what the others leave. Where room is short it gives way, and so does a line of words; nothing else shrinks:
 
 ```pion
 import "view"

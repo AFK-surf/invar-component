@@ -2,12 +2,14 @@
 """The guide for app authors is true: what its pages name is there, their code compiles and runs, and `ui.py` does and finds what they say of it.
 
   GUIDE_TWICE    `packages/invar_guide` and `skills/invar-ui` hold a SKILL.md or a ui.py that is not the other's
+  GUIDE_COPY     code on a page of the browser's topic that is not the starter's own, letter for letter
   GUIDE_FRONT    the head of a skill's page that a strict reader of YAML refuses, or that says too much
   GUIDE_SIZE     a page longer than people read, or than `ui.py guide` prints
   GUIDE_TOPIC    a topic that is named and not there, there and not named, or in one half and not in the other
   GUIDE_COMMAND  a command that `ui.py` does not take as it is written
   GUIDE_LINK     a link that leads nowhere, or in the guide to what does not come with it
   GUIDE_NAME     a name that `look` tells of and that is not there; a public component whose call it does not print
+  GUIDE_ASK      a need in a person's words (`scripts/guide_asks.txt`) for which `look --for` does not name the component that is meant
   GUIDE_BLOCK    code that does not compile with what its half has, or a test on a page or beside it that fails
   GUIDE_NEW      an app as `ui.py new` makes it, or what `ui.py see` puts beside it, does not compile or has a fault
   GUIDE_RED      a planted fault (`scripts/guide_red`) that `ui.py see` does not name, or one it names that is not there
@@ -78,6 +80,14 @@ def page_faults(root):
                 yield "GUIDE_COMMAND", path, f"`{said}`: `ui.py` does not take that"
 
 
+def copy_faults(root):
+    """What an app takes from the page is what the starter runs with: each piece of `web` whose name one of the starter's files has too."""
+    path, there = root / "packages/invar_guide/guide/web.md", "\n".join(p.read_text("utf-8") for p in (root / "packages/desktop_ui/start/src").glob("*.pion") if not p.stem.endswith("_test"))
+    for piece in re.findall(r"^(?:pub )?fn (\w+)(.*?\}\n)(?=\n|\Z)", "\n".join(b for _, b in FENCE.findall(path.read_text("utf-8"))), re.M | re.S):
+        if f"fn {piece[0]}(" in there and "".join(piece) not in there:
+            yield "GUIDE_COPY", path, f"{piece[0]} is not as in the desktop's starter: make the two alike"
+
+
 def link_faults(root):
     """From file to file, and to this repository on GitHub. The guide's own are all of the second kind: it is printed, and `docs/` is not there."""
     own = {p for _, _, p in pages(root)}
@@ -100,6 +110,19 @@ def name_faults(root):
         for name, ((of, m), *_) in look.library(half).at.items():
             if of == pkg and m[1] == "fn" and re.fullmatch(r"[A-Z]\w*", name) and f"{pkg}::{name}(" not in look.show(name, half):
                 yield "GUIDE_NAME", Path(look.__file__), f"`look {name}` does not print how {pkg}::{name} is called"
+
+
+def ask_faults(root):
+    path, half = root / "scripts/guide_asks.txt", ""
+    for line in path.read_text("utf-8").splitlines():
+        if line.startswith("["):
+            half = line.strip("[]")
+        elif line and line[0] != "#":
+            asked, _, meant = line.partition(" = ")
+            said = tool().look.fits(asked, half)
+            first = [x.split("  Not for:")[0] for x in said[:3]]
+            if not (said and said[0].startswith("There is no") if meant == "none" else set(meant.split()) & set(re.findall(r"\w+", " ".join(first)))):
+                yield "GUIDE_ASK", path, f"{half}: `look --for {asked}` should say {meant}, and says first: " + " / ".join(x[:60] for x in first)
 
 
 def packages_of(root, out):
@@ -187,7 +210,7 @@ def code_faults(root, runs):
 
 def main():
     began, count = time.time(), 0
-    for rule in (skill_faults, page_faults, link_faults, name_faults, functools.partial(code_faults, runs="--types" not in sys.argv)):
+    for rule in (skill_faults, page_faults, copy_faults, link_faults, name_faults, ask_faults, functools.partial(code_faults, runs="--types" not in sys.argv)):
         for code, path, words in rule(ROOT):
             print(f"check_guide: {code} {os.path.relpath(path, ROOT)}: {words}", flush=True)
             count += 1

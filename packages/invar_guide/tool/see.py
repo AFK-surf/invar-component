@@ -13,11 +13,14 @@ FIRST = {
 THEN = {"desktop": [(1024, 700, "light", 0, ""), (1024, 700, "dark", 0, "")], "phone": FIRST["phone"][:2]}  # (those of quoted steps, in turn)
 WIDE, TALL = 2060, 1700  # (as much as can be looked at in one go without being made smaller)
 # What compiles and does something else than it seems to. Neither the compiler, nor `lint`, nor a page that runs says anything of it.
+CHANGES = r"(?:push|insert|remove|extend|pop|clear|sort\w*|reverse|truncate|swap)\("  # (what an array does to itself)
 WRONG = [
     (r'"(?:[^"\\\n]|\\.)*?(?:\\\(\w|\$\{\w)', 'this is shown as it is written: a value in a text is `"\\{name}"`'),
     (r"\bif let [a-z]\w* =", "always true, `None` too: `if found is Some(x) {`"),
-    (r"\blet (\w+) = ([\w.]+)\.(?:get|untracked)\(\)\s*?[;\n](?:(?!\n\}).){0,900}?\b\1(?:\.\w+)*\.(?:push|insert|remove|extend|pop|clear)\("
+    (r"\blet (\w+) = ([\w.]+)\.(?:get|untracked)\(\)\s*?[;\n](?:(?!\n\}).){0,900}?\b\1(?:\.\w+)*\." + CHANGES +
      r"(?:(?!\n\}).){0,900}?\b\2\.set\(\1\)", "the array that the signal holds is changed and set again, which is no change: begin with `.get().copy()`"),
+    (r"\.update\(fn\((\w+)\) \{(?:(?!copy\(\)|\n\}).){0,400}?\b\1(?:\.\w+)*\." + CHANGES, "the array that the signal holds is changed and given back, which is no change: "
+     "change a `.copy()` of it, and give that"),
 ]
 
 
@@ -64,9 +67,12 @@ def errors(told):
         elif word and "argument" not in said:
             mend = look.instead(f"{pkg}::{word}" if pkg else word, of) or mend or look.instead(of)
         elif "mismatch" in said:
-            mend = f"wants {look.short(d['expected'])}, got {look.short(d['found'])}"
+            other = look.instead("View::padding") * ("::padding`" in said)
+            mend = f"wants {look.short(d['expected'])}, got {look.short(d['found'])}" + f"; {other}" * bool(other)
+        elif none := re.search(r"struct `(?:\w+::)*(\w+)` has no field `(\w+)`", said):
+            mend = look.instead(none[2], none[1])
         out.append(f"    {said}" + f"  -> {mend}" * bool(mend))
-        named += re.findall(r"(?:in call to|enum|struct) `(?:\w+::)*([A-Z]\w+)`", said)
+        named += re.findall(r"(?:in call to|enum|struct) `(?!ui::)(?:\w+::)*([A-Z]\w+)`", said)
     return "\n".join(out + [""] + [look.show(n, brief=True) for n in list(dict.fromkeys(named))[:6]])[:MOST]
 
 

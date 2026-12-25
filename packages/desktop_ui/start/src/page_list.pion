@@ -1,7 +1,9 @@
 ///| The equipment: a list, and the one chosen beside it; in a narrow window the one opened stands in the list's place.
 
+import "collections"
 import "desktop_tokens"
 import "desktop_ui"
+import "headless_core"
 import "signals"
 import "view"
 
@@ -11,47 +13,73 @@ pub let list_w : Double = 340.0
 ///| The page's width under which the list and the one chosen no longer fit beside each other.
 let list_folds : Double = 680.0
 
+///| The least it can be pulled to: under it a name has no room beside its day.
+let list_least : Double = 280.0
+
 pub fn ListPage(page : view::View, store : Store) -> Unit {
+  page.reacts(fn() { store.to_show() }, fn(id) { store.chosen.set(id) })
+  page.reacts(fn() { (store.search.text(), store.filter.get()) }, at_start=false, fn(_now) {
+    // (`PickList` gives the keys to the row that is picked: who types, or goes along the filter, has them back)
+    let (has, visible) = page.tree.focused_now()
+    store.sift()
+    signals::after_flush(fn() { page.tree.focus_to(has, visible~) })
+  })
+  // (the row the keys are at while the list stands alone: there they move along it and open nothing)
+  let at = signals::signal(0)
   page.switch_by(fn() { store.load.get() is Ready && !store.kits.get().is_empty() }, fn(v, there) {
     v.fill()
     if !there {
-      return desktop_ui::Page(v, title=fn() { "Equipment" }, children=fn(column) { Loaded(column, store, children=fn(_v) { () }) }) |> ignore
+      return desktop_ui::Page(v, title=fn() { "Equipment" }, children=fn(column) { Loaded(column, store, waits=list_waits, children=fn(_v) { () }) }) |> ignore
     }
     // (`fill()` on what `by_room` returns: it is what gives the list a height to scroll in)
     v.by_room(fn(v, room) {
-      // (nothing where both fit beside each other; where they do not, whether one is opened)
-      v.switch_by(fn() { if room.width() >= list_folds { None } else { Some(store.opened.get()) } }, fn(v, opened) {
+      v.reacts(fn() { room.width() >= list_folds }, fn(fits) { store.beside.set(fits) })
+      v.switch_by(fn() { store.beside.get() }, fn(v, beside) {
         v.fill()
-        match opened {
-          None => desktop_ui::SplitView(v, width=store.list_w, sidebar=fn(v) { list_column(v, store) }, detail=fn(v) { KitPage(v, store) }) |> ignore
-          Some(false) => list_column(v, store)
-          Some(true) => KitPage(v, store, back=true)
+        if beside {
+          let list = fn(v : view::View) { list_column(v, store, store.chosen, beside=true) }
+          return desktop_ui::SplitView(v, width=store.list_w, default_width=list_w, least=list_least, sidebar=list, detail=fn(v) { KitPage(v, store) }) |> ignore
         }
+        v.switch_by(fn() { store.chosen.get() != 0 }, fn(v, opened) {
+          v.fill()
+          if opened { KitPage(v, store) } else { list_column(v, store, at) }
+        })
       })
     }).fill()
   })
 }
 
-///| What there is to choose from: the search and the filter stay, the rows go under them.
-fn list_column(v : view::View, store : Store) -> Unit {
+fn list_waits(column : view::View) -> Unit {
+  column.box(fn(list) {
+    list.max_w(list_w)
+    WaitingRows(list, 10)
+  })
+}
+
+///| What there is to choose from: the search and the filter stay, the rows go under them. `picked`: the row the keys are at;
+///| `beside`: its page stands beside the list, and it is drawn so.
+fn list_column(v : view::View, store : Store, picked : signals::Signal[Int], beside~ : Bool = false) -> Unit {
   let add = fn(end : view::View) { desktop_ui::Button(end, label=fn() { "Add" }, icon="plus", kind=.Outline, on_press=fn() { ask_kit(store, None) }) |> ignore }
+  let filter = fn() { collections::arr_search_by(filters, fn(f) { f.0 == store.filter.get() }).unwrap_or(0) }
   desktop_ui::Page(v, title=fn() { "Equipment" }, actions=add, width=.EdgeToEdge, fills=true, gap=desktop_tokens::sp_12, children=fn(column) {
-    desktop_ui::SearchField(column, field=store.search, placeholder=fn() { "Name, number or person" })
+    desktop_ui::SearchField(column, field=store.search, placeholder=fn() { "Name, number or person" }, on_submit=fn(_s) { store.open_first() })
     desktop_ui::Segmented(
       column,
       label=fn() { "Show" },
-      labels=fn() { ["All", "In", "Out", "Late"] },
-      selected=fn() { store.filter.get() },
-      on_select=fn(i) { store.filter.set(i) },
+      labels=fn() { collections::arr_map(filters, fn(f) { f.1 }) },
+      selected=filter,
+      on_select=fn(i) { store.filter.set(filters[i].0) },
       fill=true,
     )
     column.switch_by(fn() { store.shown().is_empty() }, fn(v, nothing) {
       if nothing {
+        // (only who searched is told that nothing was found: that nothing is late is no failure)
+        let searched = fn() { store.search.text().trim() != "" }
         desktop_ui::EmptyState(
           v,
-          glyph="search",
-          title=fn() { "Nothing found" },
-          description=fn() { "Try a name, a number or a person." },
+          glyph="package",
+          title=fn() { if searched() { "Nothing found" } else { "Nothing is " + headless_core::ascii_lower(filters[filter()].1) } },
+          description=fn() { if searched() { "Try a name, a number or a person." } else { "" } },
           secondary=desktop_ui::NoticeAction::new(fn() { "Show everything" }, fn() { store.show_all() }),
         ) |> ignore
       } else {
@@ -60,9 +88,9 @@ fn list_column(v : view::View, store : Store) -> Unit {
           label=fn() { "Equipment" },
           items=fn() { store.shown() },
           key=fn(k) { k.id },
-          picked=store.chosen,
+          picked~,
           scroll=store.list_at,
-          row=fn(v, kit, picked) { list_row(v, store, kit, picked) },
+          row=fn(v, kit, is_picked) { list_row(v, store, kit, fn() { beside && is_picked() }) },
         )
       }
     })
@@ -74,23 +102,11 @@ fn list_row(v : view::View, store : Store, kit : () -> Kit, picked : () -> Bool)
   desktop_ui::Item(
     v,
     title=fn() { kit().name },
-    subtitle=fn() { if kit().loan is None { kit().shelf } else { store.holder(kit()).name } },
+    subtitle=fn() { if kit().loan() is None { kit().shelf } else { store.holder(kit()).name } },
     lead=.LeadTile(kind_icon(signals::untracked(kit).kind)),
     one_line=true,
     trailing=fn(end) { KitDue(end, kit~) },
     selected=picked,
     on_press=fn() { store.open(id) },
   )
-}
-
-///| When a thing is due: in red once it is late, nothing while it is in.
-pub fn KitDue(parent : view::View, kit~ : () -> Kit) -> Unit {
-  let said = fn() { match kit().loan { Some(l) => due_words(l.due); None => "" } }
-  parent.switch_by(fn() { kit().late() }, contents=true, fn(v, late) {
-    if late {
-      desktop_ui::Tag(v, text=said, tone=fn() { .Danger })
-    } else {
-      desktop_ui::Footnote(v, text=said, lines=.NoCut)
-    }
-  })
 }

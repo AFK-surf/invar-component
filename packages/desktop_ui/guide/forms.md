@@ -77,7 +77,7 @@ pub fn ask_name(dialog : desktop_ui::DialogHost, was : String, save~ : (String, 
   dialog.show(title=fn() { "Rename" }, body=fn(v) {
     desktop_ui::Field(v, label=fn() { "Name" }, required=true, error=fn() { refused.get() }, children=fn(c) { desktop_ui::Input(c, field=name) })
   }, actions=[
-    desktop_ui::DialogAction::new(fn() { "Cancel" }, on_press=fn() { () }),
+    desktop_ui::DialogAction::cancel(),
     desktop_ui::DialogAction::new(fn() { "Rename" }, kind=.Primary, loading=fn() { saving.get() }, on_press=send),
   ])
 }

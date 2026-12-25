@@ -1,60 +1,59 @@
 ///| One piece of equipment: who has it, what it is, and what can be done with it.
 
+import "collections"
 import "desktop_ui"
 import "signals"
 import "view"
 
-///| The one chosen, or a word where none is: made anew for another, so its page begins at the top. `back`: it stands in
-///| the list's place, with the way back over it.
-pub fn KitPage(page : view::View, store : Store, back~ : Bool = false) -> Unit {
+///| The one chosen, nothing where none is: made anew for another, so its page begins at the top.
+pub fn KitPage(page : view::View, store : Store) -> Unit {
   page.switch_by(fn() { store.chosen.get() }, fn(v, id) {
     v.fill()
-    match signals::untracked(fn() { store.kit(id) }) {
-      // (`was`: what is drawn for the moment in which it leaves, once it is deleted)
-      Some(was) => kit_page(v, store, fn() { store.kit(id).unwrap_or(was) }, back)
-      None =>
-      desktop_ui::EmptyState(v, glyph="package", title=fn() { "Nothing chosen" }, description=fn() { "Choose something from the list to see who has it." }) |> ignore
-    }
+    // (`was`: what is drawn for the moment in which it leaves, once it is deleted)
+    if signals::untracked(fn() { store.kit(id) }) is Some(was) { kit_page(v, store, fn() { store.kit(id).unwrap_or(was) }) }
   })
 }
 
-fn kit_page(v : view::View, store : Store, kit : () -> Kit, back : Bool) -> Unit {
+fn kit_page(v : view::View, store : Store, kit : () -> Kit) -> Unit {
+  // (in the list's place, with the way back over it)
   let way_back = fn(bar : view::View) {
-    desktop_ui::Button(bar, label=fn() { "Equipment" }, icon="chevron-left", kind=.Ghost, flush=.Start, on_press=fn() { store.opened.set(false) }) |> ignore
+    desktop_ui::Button(bar, label=fn() { "Equipment" }, icon="chevron-left", kind=.Ghost, flush=.Start, on_press=fn() { store.chosen.set(0) }) |> ignore
   }
   desktop_ui::Page(
     v,
     width=.Settings,
-    bar?=if back { Some(way_back) } else { None },
+    bar?=if store.beside.untracked() { None } else { Some(way_back) },
     title=fn() { kit().name },
     description=fn() { "\{kit().kind}, \{kit().number}" },
     actions=fn(end) { kit_acts(end, store, kit) },
     children=fn(column) {
       desktop_ui::Section(column, children=fn(group) {
         kit_now(group, store, kit)
+        group.show(fn() { kit().shelf != "" }, at_once=true, contents=true, fn(v) { desktop_ui::Item(v, title=fn() { "Place" }, value=fn() { kit().shelf }) })
         group.show(fn() { kit().note != "" }, at_once=true, contents=true, fn(v) {
           desktop_ui::Item(v, title=fn() { "Note" }, subtitle=fn() { kit().note })
         })
       })
       desktop_ui::Section(column, title=fn() { "Lent before" }, children=fn(group) {
-        group.each(fn() { kit().past }, fn(l) { l.from.to_epoch_days() }, fn(row, loan) {
+        let past = fn() { collections::arr_filter(kit().loans, fn(l) { l.back is Some(_) }) }
+        group.each(past, fn(l) { l.id }, fn(row, loan) {
           let who = fn() { store.person(loan.get().who) }
           desktop_ui::Item(
             row,
             title=fn() { who().name },
             lead=.LeadCustom(fn(v) { PersonFace(v, who) }),
-            value=fn() { "\{day_words(loan.get().from)} to \{day_words(loan.get().due)}" },
+            value=fn() { "\{day_words(loan.get().from)} to \{day_words(loan.get().back.unwrap_or(loan.get().due))}" },
           )
         })
-        group.show(fn() { kit().past.is_empty() }, at_once=true, contents=true, fn(v) { desktop_ui::Item(v, title=fn() { "Not lent yet" }) })
+        group.show(fn() { past().is_empty() }, at_once=true, contents=true, fn(v) { desktop_ui::Item(v, title=fn() { "Not lent yet" }) })
       })
     },
   )
 }
 
-///| Who has it and since when, or where it is kept.
+///| Who has it, since when, and the button that takes it back; or that it is in.
 fn kit_now(group : view::View, store : Store, kit : () -> Kit) -> Unit {
-  group.switch_by(fn() { kit().loan }, contents=true, fn(v, loan) {
+  group.switch_by(fn() { kit().loan() }, contents=true, fn(v, loan) {
     match loan {
       Some(l) =>
       desktop_ui::Item(
@@ -62,12 +61,15 @@ fn kit_now(group : view::View, store : Store, kit : () -> Kit) -> Unit {
         title=fn() { store.person(l.who).name },
         subtitle=fn() { "Since \{day_words(l.from)}" },
         lead=.LeadCustom(fn(v) { PersonFace(v, fn() { store.person(l.who) }) }),
-        trailing=fn(end) { KitDue(end, kit~) },
+        trailing=fn(end) {
+          KitDue(end, kit~)
+          ReturnButton(end, kit~, on_press=fn() { store.take_back(signals::untracked(kit)) })
+        },
       )
       None =>
       desktop_ui::Item(
         v,
-        title=fn() { if kit().shelf == "" { "In" } else { kit().shelf } },
+        title=fn() { "In" },
         subtitle=fn() { "Ready to be lent" },
         lead=.LeadTile(kind_icon(signals::untracked(kit).kind)),
       )
@@ -75,19 +77,35 @@ fn kit_now(group : view::View, store : Store, kit : () -> Kit) -> Unit {
   })
 }
 
-///| The one thing one would do with it now, and the rest in a menu.
+///| "Lend" while it is in, and the rest in a menu. (Taking it back stands on the row of who has it.)
 fn kit_acts(end : view::View, store : Store, kit : () -> Kit) -> Unit {
   let now = fn() { signals::untracked(kit) }
-  desktop_ui::Button(end, label=fn() { if kit().loan is None { "Lend" } else { "Mark returned" } }, on_press=fn() {
-    if now().loan is None { ask_loan(store, now()) } else { store.take_back(now()) }
-  })
+  end.show(fn() { kit().loan() is None }, at_once=true, contents=true, fn(v) { desktop_ui::Button(v, label=fn() { "Lend" }, on_press=fn() { ask_loan(store, now()) }) })
   desktop_ui::MenuButton(end, label=fn() { "More" }, kind=.Outline, along=.End, entries=fn() {
     let menu = [desktop_ui::MenuEntry::item("Edit…", icon="pencil", on_press=fn() { ask_kit(store, Some(now())) })]
-    if kit().loan is Some(_) {
+    if kit().loan() is Some(_) {
       menu.push(desktop_ui::MenuEntry::item("Change the loan…", icon="calendar", on_press=fn() { ask_loan(store, now()) }))
     }
     menu.push(desktop_ui::MenuEntry::rule())
     menu.push(desktop_ui::MenuEntry::item("Delete", icon="trash", destructive=true, on_press=fn() { store.remove(now()) }))
     menu
   })
+}
+
+///| When a thing is due: in red once it is late, nothing while it is in.
+pub fn KitDue(parent : view::View, kit~ : () -> Kit) -> Unit {
+  let said = fn() { match kit().loan() { Some(l) => due_words(l.due); None => "" } }
+  parent.switch_by(fn() { kit().passes(.Late) }, contents=true, fn(v, late) {
+    if late {
+      desktop_ui::Tag(v, text=said, tone=fn() { .Danger })
+    } else {
+      desktop_ui::Footnote(v, text=said, lines=.NoCut)
+    }
+  })
+}
+
+///| Takes a thing back. Several stand under one another, so what is read out says of which.
+pub fn ReturnButton(parent : view::View, kit~ : () -> Kit, on_press~ : () -> Unit) -> Unit {
+  let label = fn() { if kit().loan() is None { "Returned" } else { "Mark returned" } }
+  desktop_ui::Button(parent, label~, said_by=fn() { if kit().loan() is None { "\{kit().name} returned" } else { "Mark \{kit().name} returned" } }, kind=.Outline, size=.S, on_press~) |> ignore
 }

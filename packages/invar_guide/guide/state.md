@@ -5,8 +5,9 @@ changes it is a function of the store, not code in a page: a check, an undo and 
 
 **Worked out, not kept twice.** "3 left" is a function that reads the signals, called in the closure that shows it. Slow and read often:
 `signals::computed(fn(_was) { … })`, made once in the store. Which of hundreds of rows is chosen: `let on = v.selected(fn() { Some(chosen.get()) })` once, and
-`on(id)` in each row. A signal read in more than 64 places stops a test with FAN_OUT; what all read and seldom changes, as who is signed in, is a
-`signals::broadcast_signal(x)`.
+`on(id)` in each row. What every row asks (who I am, what I may, whether a save is running) is one `signals::broadcast_signal(x)`, or a
+`signals::broadcast_computed(fn(_was) { … })` made of others: read by 64 rows and more, any other signal stops a test with FAN_OUT as it changes, and a
+`computed` too, though what it says stays the same.
 
 ## From a server
 
@@ -62,6 +63,7 @@ What comes goes into **one** signal that says what shows: waiting, failed (why, 
 JSON is read piece by piece; what is not as it should be is refused:
 
 ```pion
+import "collections"
 import "hostapi"
 
 ///| The names in `[{"name": "North"}, …]`; `None` where `text` is something else.
@@ -74,42 +76,29 @@ pub fn names_in(text : String) -> Option[Array[String]] {
   }
   Some(names)
 }
+
+///| The same back again, to be sent or kept.
+pub fn names_out(names : Array[String]) -> String {
+  hostapi::json_stringify(.JArray(collections::arr_map(names, fn(name) {
+    let of : Map[String, hostapi::JsonValue] = Map::new()
+    of.set("name", .JString(name))
+    hostapi::JsonValue::JObject(of)
+  })))
+}
 ```
 
 ## Kept past the end
 
-Invar keeps nothing itself; it asks what the app runs in to do it.
+What is to be there the next time (a look, a draft, the last hall) is kept under a name: `kept(name)` as the app begins, `keep(name, text)`, or `keep_on(root, name, fn() { … })`
+once in `app_root`. The desktop's starter has the three in `src/kept.pion`; `guide web` prints them.
 
-```pion
-import "hostapi"
-import "view"
-
-///| What was kept under `name`, "" where nothing was: read it as the app starts.
-pub fn kept(name : String) -> String { hostapi::app_said(name) }
-
-///| Keeps `text` under `name`; `true` only where it was kept: say "Saved" by this alone.
-pub fn keep(name : String, text : String) -> Bool {
-  hostapi::app_tell(name, text)
-  kept(name) == text
-}
-
-///| Keeps what `text` says, each time it changes. Once, in `app_root`.
-pub fn keep_on(root : view::View, name : String, text : () -> String) -> Unit {
-  root.reacts(text, fn(now) { keep(name, now) |> ignore }, at_start=false)
-}
-```
-
-- In a browser, a page of yours does: `web/web/index.html`, a copy of Invar's (`~/.cache/pion/git/checkouts/REV/web/index.html`, REV the `rev` of `view` in `pion.toml`;
-  again when that moves) with this after its `<script defer src="./host.js"></script>`:
-
-```html
-<script type="module">__mbhost.appCalls = { said(n) { try { return localStorage.getItem(n) ?? "" } catch { return "" } },
-  tell(n, v) { try { localStorage.setItem(n, v) } catch { } } }</script>
-```
-
-- Outside one, the program's `main` (`guide native`); in `see` and in a test nobody, unless it says `t.set_app_said("halls", text)`.
+- **A browser** does it by itself in what `ui.py web` builds; **any other program** needs a `main` of its own that does: `guide native`.
+- Say "Saved" only where `keep` gives `true`. In `see` and in a test nobody keeps anything: a test says what was kept, `t.set_app_said(name, "2")`, before it reads it.
+- It holds a text: a list goes in and out as JSON, as above.
 
 ## Time
+
+What day it is: `desktop_ui::calendar_today()`. `mobile_ui` has no such function; there it is this one:
 
 ```pion
 import "headless_core"

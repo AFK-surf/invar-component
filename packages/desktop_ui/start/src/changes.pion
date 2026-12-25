@@ -1,71 +1,18 @@
-///| What changes the equipment. Each says what it did, and what takes something away can be taken back.
+///| What changes what the app knows. Each says what it did, and what takes something away can be taken back.
 
 import "collections"
 import "desktop_ui"
 import "headless_core"
 import "signals"
 
-///| `kits` by name, whatever case it is written in.
-pub fn by_name(kits : Array[Kit]) -> Array[Kit] {
-  collections::arr_sort_by(kits, fn(a, b) {
-    let (x, y) = (headless_core::ascii_lower(a.name), headless_core::ascii_lower(b.name))
-    if x < y { -1 } else if x == y { 0 } else { 1 }
-  })
-  kits
-}
-
-///| Puts `kit` in the place of the one with its `id`, or beside the others where there is none.
-fn Store::put(self : Store, kit : Kit) -> Unit {
-  let others = collections::arr_filter(self.kits.untracked(), fn(k) { k.id != kit.id })
-  others.push(kit)
-  self.kits.set(by_name(others))
-}
-
-///| Changes a thing: whatever is done to one goes through here.
-pub fn Store::change(self : Store, was : Kit, now : Kit, said : String) -> Unit {
-  self.put(now)
-  self.tell(said, undo=fn() { self.put(was) })
-}
-
-pub fn Store::take_back(self : Store, kit : Kit) -> Unit {
-  guard kit.loan is Some(l) else { return }
-  let past = [Loan::{ ..l, due: desktop_ui::calendar_today() }]
-  past.extend(kit.past)
-  self.change(kit, Kit::{ ..kit, loan: None, past }, "\{kit.name} is back")
-}
-
-///| A thing nothing is known of yet, under the next number.
-pub fn Store::blank(self : Store) -> Kit {
-  let id = collections::arr_fold(self.kits.untracked(), 0, fn(most, k) { if k.id > most { k.id } else { most } }) + 1
-  Kit::{ id, name: "", kind: "", number: "FS-\{100 + id}", shelf: "", note: "", loan: None, past: [] }
-}
-
-///| Adds a thing and shows it, whatever was searched for.
-pub fn Store::add(self : Store, kit : Kit) -> Unit {
-  self.put(kit)
-  self.show_all()
-  self.open(kit.id)
-  self.tell("\{kit.name} added")
-}
-
-pub fn Store::show_all(self : Store) -> Unit {
-  self.search.set("")
-  self.filter.set(0)
-}
-
-///| Takes a thing away; the one after it in the list is chosen in its place, or the one before (of one that a search
-///| hides, the first in sight).
-pub fn Store::remove(self : Store, kit : Kit) -> Unit {
-  let list = signals::untracked(fn() { self.shown() })
-  let at = collections::arr_search_by(list, fn(k) { k.id == kit.id }).unwrap_or(-1)
-  let next = if at + 1 < list.length() { list[at + 1].id } else if at > 0 { list[at - 1].id } else { 0 }
-  self.kits.set(collections::arr_filter(self.kits.untracked(), fn(k) { k.id != kit.id }))
-  self.chosen.set(next)
-  self.opened.set(false)
-  self.tell("\{kit.name} deleted", undo=fn() {
-    self.put(kit)
-    self.chosen.set(kit.id)
-  })
+///| Makes `now` out of what `of` holds and says so, with Undo: `back` makes the old out of what stands by then, so it takes
+///| back this and nothing done since. Where nothing would be another, nothing is said.
+pub fn Store::change[T : Eq](self : Store, of : signals::Signal[T], said : String, now~ : (T) -> T, back~ : (T) -> T) -> Unit {
+  let was = of.untracked()
+  let next = now(was)
+  if next == was { return }
+  of.set(next)
+  self.tell(said, undo=fn() { of.update(back) })
 }
 
 ///| Says what was done, with the way back where `undo` is one. Only the last thing done can be undone, so what is said of
@@ -76,4 +23,85 @@ pub fn Store::tell(self : Store, said : String, undo? : () -> Unit) -> Unit {
     None => None
   }
   self.notices.show(fn() { said }, id="done", kind=.Success, action?=action) |> ignore
+}
+
+///| `change` for the one thing with this `id`.
+pub fn Store::change_kit(self : Store, id : Int, said : String, now~ : (Kit) -> Kit, back~ : (Kit) -> Kit) -> Unit {
+  let one = fn(f : (Kit) -> Kit) { fn(kits : Array[Kit]) { by_name(collections::arr_map(kits, fn(k) { if k.id == id { f(k) } else { k } })) } }
+  self.change(self.kits, said, now=one(now), back=one(back))
+}
+
+///| `loan` in the place of the one with its `id`, or as the newest.
+fn Store::change_loan(self : Store, kit : Kit, loan : Loan, said : String) -> Unit {
+  let one = fn(newest : Array[Loan]) {
+    fn(k : Kit) {
+      let loans = newest.copy()
+      loans.extend(collections::arr_filter(k.loans, fn(l) { l.id != loan.id }))
+      Kit::{ ..k, loans }
+    }
+  }
+  self.change_kit(kit.id, said, now=one([loan]), back=one(collections::arr_filter(kit.loans, fn(l) { l.id == loan.id })))
+}
+
+///| Lends `kit`; where it is out already, changes who has it and till when.
+pub fn Store::lend(self : Store, kit : Kit, who : String, due : headless_core::CalDate) -> Unit {
+  let new = Loan::{ id: kit.loans.length() + 1, who, from: desktop_ui::calendar_today(), due, back: None }
+  let loan = match kit.loan() { Some(l) => Loan::{ ..l, who, due }; None => new }
+  let name = signals::untracked(fn() { self.person(who).name })
+  self.change_loan(kit, loan, "\{kit.name} is with \{name} until \{day_words(due)}")
+}
+
+pub fn Store::take_back(self : Store, kit : Kit) -> Unit {
+  if kit.loan() is Some(l) { self.change_loan(kit, Loan::{ ..l, back: Some(desktop_ui::calendar_today()) }, "\{kit.name} is back") }
+}
+
+///| A thing nothing is known of yet, under the next number.
+pub fn Store::blank(self : Store) -> Kit {
+  let id = collections::arr_fold(self.kits.untracked(), 0, fn(most, k) { if k.id > most { k.id } else { most } }) + 1
+  Kit::{ id, name: "", kind: "", number: "FS-\{100 + id}", shelf: "", note: "", loans: [] }
+}
+
+///| Adds a thing and shows it, whatever was searched for.
+pub fn Store::add(self : Store, kit : Kit) -> Unit {
+  self.put(kit)
+  self.show_all()
+  self.open(kit.id)
+  self.tell("\{kit.name} added")
+}
+
+fn Store::put(self : Store, kit : Kit) -> Unit {
+  let kits = self.kits.untracked().copy()
+  kits.push(kit)
+  self.kits.set(by_name(kits))
+}
+
+pub fn Store::show_all(self : Store) -> Unit {
+  self.search.set("")
+  self.filter.set(.All)
+}
+
+///| Takes a thing away; the one after it in the list is chosen in its place, or the one before (of one that a search
+///| hides, the first in sight).
+pub fn Store::remove(self : Store, kit : Kit) -> Unit {
+  let list = signals::untracked(fn() { self.shown() })
+  let at = collections::arr_search_by(list, fn(k) { k.id == kit.id }).unwrap_or(-1)
+  let next = if at + 1 < list.length() { list[at + 1].id } else if at > 0 { list[at - 1].id } else { 0 }
+  self.kits.set(collections::arr_filter(self.kits.untracked(), fn(k) { k.id != kit.id }))
+  self.chosen.set(if self.beside.untracked() { next } else { 0 })
+  self.tell("\{kit.name} deleted", undo=fn() {
+    self.put(kit)
+    self.chosen.set(kit.id)
+  })
+}
+
+///| `kits` by name.
+pub fn by_name(kits : Array[Kit]) -> Array[Kit] {
+  let keyed = collections::arr_map(kits, fn(k) { (sort_key(k.name), k) })
+  collections::arr_sort_by(keyed, fn(a, b) { if a.0 < b.0 { -1 } else if a.0 == b.0 { a.1.id - b.1.id } else { 1 } })
+  collections::arr_map(keyed, fn(k) { k.1 })
+}
+
+///| A name as it is sorted: in small letters, and how long a number is before the number, so that 9 comes before 10.
+fn sort_key(name : String) -> String {
+  collections::arr_map(headless_core::ascii_lower(name).split(" "), fn(word) { if word.to_int() is Some(_) { "\{word.length()} \{word}" } else { word.to_string() } }).join(" ")
 }

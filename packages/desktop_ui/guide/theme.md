@@ -8,8 +8,12 @@ else:
 ///| The app's look, given to `desktop_tokens::provide_suite` in `app_root`. What it reads is followed: a dark evening, a setting of yours.
 pub fn app_look() -> desktop_tokens::SuitePreset {
   desktop_tokens::SuitePreset::{
-    ..desktop_tokens::SuitePreset::default().with_brand(0x0F766EFFL).with_cta(.Accent).with_dark(ui::system_dark()),
+    ..desktop_tokens::SuitePreset::default(),
+    dark: ui::system_dark(),
+    brand: Some(0x0F766EFFL),
+    cta: .Accent,
     base: .Stone,
+    neutral: .Paper,
     radius_override: .Large,
   }
 }
@@ -17,20 +21,22 @@ pub fn app_look() -> desktop_tokens::SuitePreset {
 
 | They say | You turn |
 |---|---|
-| "our colour is …" | `with_brand(0xRRGGBBFFL)`, the one colour an app writes: its dark and its washes are worked out of it. The main button in it too: `with_cta(.Accent)` |
-| warm, cool | `base:` `.Stone`, `.Olive`, `.Taupe` warm; `.Zinc`, `.Mist` cool. More of it: `neutral:` `.Soft`, `.Paper` |
-| dense; roomy | `density:` `.Compact`, `.Comfortable` |
+| "our colour is …" | `brand: Some(0xRRGGBBFFL)`, the one colour an app writes: its dark and its washes are worked out of it. The main button in it too: `cta: .Accent` |
+| warm; cool | `base: .Stone` with `neutral: .Paper`; `base: .Mist` with `neutral: .Paper`. Without `neutral:` hardly anyone sees it in the light |
+| dense; roomy | `density:` `.Compact`, `.Comfortable`: controls, fields and tables follow it, an `Item` keeps its height. One table alone: `Table(density=.Compact)` |
 | square; round | `radius_override:` `.None`, `.Small`, `.Medium`, `.Large`. Buttons as capsules: `control_shape: .Capsule` |
 | flat; no lines; strong lines | `finish: .Flat`; `edge:` `.None`, `.Line`, `.Bold` |
 | calm, playful, no motion | `feel:` `.Restrained`, `.Lively`, `.Instant` |
 | easier to read | `contrast: .High` |
-| a dark side bar, or one in the brand's colour | not the look: `Sidebar(look=.Inverted)`, `.Branded` |
+| a side bar in the brand's colour | not the look: `Sidebar(look=.Branded)` |
+| a dark side bar | a look of its own round the `Sidebar`, below. `Sidebar(look=.Inverted)` is the other way round from the page: light at night |
 | a button in a colour of its own | not the look: `style=desktop_tokens::ButtonStyle::new(.Danger, .Outline)` on it |
 
 `look SuitePreset` lists the rest. Then `see` every page again, light and dark.
 
 - **Light and dark** are the person's to choose: a setting with System, Light and Dark, read in `app_over`; so in the starter, on its Profile page.
-- **One part in another look**, a dark panel or a dense table: `desktop_tokens::provide_look(v, fn(look) { look.inverted() })`, before `v` holds anything.
+- **One part in another look**, as a panel that is always dark: `desktop_tokens::provide_look(v, fn(look) { look.with_dark(true) })`, before `v` holds anything. Round a `Sidebar`: a box of its own, and `.fill()` on the
+  `Sidebar`, or it is as tall as its places alone.
 - **Another language**: `desktop_ui::provide_words(root, fn() { desktop_ui::Words::zh() })` for what the library says by itself. English is what it starts with.
 
 ## A part of your own

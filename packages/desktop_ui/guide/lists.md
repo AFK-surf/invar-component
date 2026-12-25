@@ -16,9 +16,12 @@
 Take `page_list.pion` and `pick_list.pion` as they are, and write your own row (`list_row`) and page (`KitPage`).
 
 - **What outlives the page is in the store**: the search, the filter, the one chosen, how far it was scrolled. One comes back to it as it was left.
-- **`Store::shown` alone says what is listed.** Each word typed may stand anywhere: in the name, the number, the person.
-- **Four faces besides the list**: it is on its way, it did not come, nothing is there yet (`Loaded`); nothing was found: that one stands under the search, which stays, with the way
-  out, "Show everything".
+- **`Store::shown` alone says what is listed.** Each word typed may stand anywhere: in the name, the number, the person. Sorted by what several share, a day, it goes on by what never
+  changes, the `id`: else rows change places under the pointer.
+- **`Store::chosen` alone says which thing is shown**, 0 where none is: the list, the page and the browser's address (`guide web`) read it. A press, a key, a filter or a search moves it, to the first
+  that is left (`Store::sift`); an act on the thing does not, though it leave the list: its page stays, and says what became of it.
+- **Faces besides the list**: it is on its way, it did not come, nothing is there yet (`Loaded`). A filter that lets nothing through says so in its words, "Nothing is late"; only a search says
+  "Nothing found". Both stand under the search, with the way out, "Show everything".
 - **`PickList`** makes the rows in sight only, stops Tab once, and lets ↑ ↓ Home and End pick.
 - **When one goes, its neighbour is chosen**, and Undo brings it back: `Store::remove`. One just added is shown, whatever was searched for: `Store::add`.
 - A filter is a `Segmented` for two to five that exclude each other; for more, or several at once, `FilterMenu` and `FilterBar`.
@@ -26,7 +29,7 @@ Take `page_list.pion` and `pick_list.pion` as they are, and write your own row (
 ## Hundreds of rows and more
 
 `v.each` makes every row. With more than fifty out of sight `see` and a test stop: UNVIRTUALIZED_SCROLL_EACH. `PickList` and `DataTable` make what is in sight; for rows of another kind
-`v.scrolls_window(…)`, as `pick_list.pion` writes it. A row reads its own thing (`v.keyed_by`), and whether it is chosen (`v.selected`), never the whole list: else each change tells them
+`v.scrolls_window(…)`, as `pick_list.pion` writes it (what the fault names, `list_uniform` and its like, is simpler and does less). A row reads its own thing (`v.keyed_by`), and whether it is chosen (`v.selected`), never the whole list: else each change tells them
 all, and a test stops with FAN_OUT.
 
 ## A table to work in

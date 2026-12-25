@@ -8,7 +8,11 @@ USAGE = """ui.py new DIR --desktop|--phone    an app that runs, with pages to ch
        ui.py look NAME ...                how components are called; look --for "pick a date", look --icon save
        ui.py see ["tap New; type X" ...]  compiles, checks and draws the app, and once more after each quoted run of steps
        ui.py web                          the browser build, in dist/
-       ui.py guide [TOPIC]                the guide that fits this version"""
+       ui.py guide [TOPIC [PART]]         the guide that fits this version"""
+
+# Invar keeps nothing itself, it asks the page to: what `hostapi::app_tell(name, text)` says stays in this browser, for `app_said(name)`.
+KEEPS = """<script type="module">__mbhost.appCalls = { said(n) { try { return localStorage.getItem(n) ?? "" } catch { return "" } },
+  tell(n, v) { try { localStorage.setItem(n, v) } catch { } } }</script>"""
 
 
 def web(a):
@@ -29,6 +33,9 @@ def web(a):
     got = json.loads(r.stdout) if r.stdout.startswith("{") else {}
     if not got.get("ok"):
         fail("web: " + (got.get("error") or r.stdout + r.stderr)[-3000:])
+    page = read(os.path.join(out, "index.html"))
+    if "appCalls" not in page:  # (a page of the app's own, in web/web/, may have its own way)
+        write(os.path.join(out, "index.html"), page.replace("</head>", KEEPS + "</head>", 1))
     print(f"web: {out} ({got['raw_bytes'] / 1e6:.1f} MB). To see it: python3 -m http.server -d {out} 8000")
 
 
@@ -44,6 +51,15 @@ def guide(a):
     if not page:
         fail(f"guide: no topic is called {a.topic}. {last}")
     text, room = re.sub(r"\A---\n.*?\n---\n", "", read(page), flags=re.S).strip(), MOST - len(last) - 2
+    first, *parts = re.split(r"^## ", text, flags=re.M)
+    head = lambda part: part.partition("\n")[0]
+    if a.part:
+        text = "\n".join("## " + p for p in parts if look.stems(" ".join(a.part)) <= look.stems(head(p))).strip()
+        text = text or fail(f"guide {a.topic}: none of its parts is called that. They are: " + "; ".join(map(head, parts)))
+    elif len(text) > room and a.topic == "components":  # (what is told of each is told a part at a time)
+        names = lambda part: ", ".join(n for cell in re.findall(r"^\| *(\*\*.*?) *\|", part, re.M) for n in re.findall(r"`(\w+)`", cell))
+        text = f"{first}What each is for: `guide components {head(parts[1]).split()[0].lower()}`, or another word of a part's name. The parts:\n\n"
+        text += "\n".join(f"- {head(p)}: {names(p)}" for p in parts)
     if len(text) > room:
         text = text[: text.rfind("\n", 0, room - 300)] + f"\n\n(the rest is in {page})"
     print(f"{text}\n\n{last}")
@@ -63,6 +79,7 @@ def parser():
     of["look"].add_argument("--icon", nargs="*")
     of["see"].add_argument("steps", nargs="*")
     of["guide"].add_argument("topic", nargs="?")
+    of["guide"].add_argument("part", nargs="*")
     return p
 
 

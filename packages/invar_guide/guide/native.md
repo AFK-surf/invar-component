@@ -35,7 +35,7 @@ fn kept_at(name : String) -> String { hostapi::data_root() + "/" + name }
 fn main(world : World) -> Int {
   host::install()
   hostapi::window_setup(700.0, 500.0, 1200.0, 800.0) // the window's smallest size, and its first
-  // What the app keeps (`keep`, in `guide state`) goes into files.
+  // What the app keeps (`keep`, in `guide web`) goes into files.
   let here = hostapi::host()
   here.app_said = fn(name) { if fs_read_if_exists(world, kept_at(name)) is Ok(Some(text)) { text } else { "" } }
   here.app_tell = fn(name, text) {

@@ -1,7 +1,7 @@
 # Which component for which need
 
-`look NAME …` prints how each is called, `look --for "words"` searches all of this page. First what nearly every app is made of, then the rest by
-its subject. Is nothing here for it? `guide theme` makes a part of your own.
+`look NAME …` prints how each is called, `look --for "words"` finds one by what you would call it. Is nothing here for it? `guide theme` makes a part of
+your own.
 
 | You have | Take |
 |---|---|
@@ -11,7 +11,7 @@ its subject. Is nothing here for it? `guide theme` makes a part of your own.
 | on or off | it holds at once: `Switch`; part of a form, or several ticked: `Checkbox`; a button that stays pressed: `Toggle` |
 | a number | typed: `NumberInput`; one more or one less: `Stepper`; felt more than read: `Slider` |
 | other views | a place in the app: `Sidebar`; another face of the same thing: `Tabs`; the same rows, fewer of them: `Segmented` |
-| something to ask | up to six things: `Dialog`; more, or the page must stay in view: `Sheet`; "are you sure?", where there is no Undo: `AlertDialog` |
+| something to ask | up to six things: `Dialog`; more, or the page must stay in view: `Sheet`; before what cannot be taken back: `AlertDialog` |
 | several acts | behind one button: `MenuButton`; one usual, others beside it: `SplitButton`; on a row: `Item`'s `actions`. Choosing a value is no act: `Select` |
 | something to say | it is done: `Sonner`; it stands till it is mended: `Alert`; it holds for the whole app: `Banner`; what a glyph means: `Tooltip` |
 | nothing to show | none yet, none found: `EmptyState`; on its way: `SkeletonTable` and its like, in a small place `Spinner`; it failed: `Alert` |
@@ -39,7 +39,7 @@ its subject. Is nothing here for it? `guide theme` makes a part of your own.
 |---|---|---|
 | **`Button`** | An act in words. Without `on_press` it sends the `Form` it stands in. | A glyph alone (`IconButton`); a word within a text (`Link`). |
 | **`IconButton`** | An act that is known by its glyph, in a `Tooltip` that says its name. | A page's main act (`Button`). |
-| **`MenuButton`** | A button that opens a menu: "More", a role, a way to sort. | A value in a form (`Select`). |
+| **`MenuButton`** | A button that opens a menu of acts: "More". | A value one chooses, as a role or a way to sort (`Select`). |
 | **`SplitButton`** | The usual act, and a menu of other ways to do it. | Acts of the same weight (`ButtonGroup`). |
 
 ## What one chooses, types, picks
@@ -53,7 +53,7 @@ its subject. Is nothing here for it? `guide theme` makes a part of your own.
 | **`Checkbox`** | Yes or no in a form; rows ticked in a list, some of them too (`mixed`). | A setting that holds at once (`Switch`). |
 | **`RadioGroup`** | One of two to six, all in view, a line said of each. | Short words (`Segmented`); more (`Select`). |
 | **`Segmented`** | One of two to five short words: a filter, a theme. None of them yet: `selected` says `-1`. | Other content under it (`Tabs`). |
-| **`Select`** | One of a list that opens: a role, a country. | Fewer than five (`Segmented`, `RadioGroup`); searched (`Combobox`); acts (`MenuButton`). |
+| **`Select`** | One of a list that opens: a role on its row, a country. | Fewer than five with room to stand open (`Segmented`, `RadioGroup`); searched (`Combobox`); acts (`MenuButton`). |
 | **`DatePicker`** `DateRangePicker` | A day, or a first and a last day, in a form. | A month that is always open (`Calendar`). |
 | **`SearchField`** | The search of a page or a list. | Every act of the app by typing (`CommandDialog`); a `DataTable`, which has its own. |
 | **`ImageWell`** | A picture one changes by pressing it: a face, a logo. | Files put to something (`MediaPickerField`). |
@@ -64,7 +64,7 @@ its subject. Is nothing here for it? `guide theme` makes a part of your own.
 | Component | For | Not for |
 |---|---|---|
 | **`Dialog`** | A short task: something added, renamed, asked for. | A long one (`Sheet`); a warning (`AlertDialog`). |
-| **`AlertDialog`** | "Are you sure?", before what cannot be undone. | What can be undone: do it, and offer Undo (`Sonner`). |
+| **`AlertDialog`** | The question before what cannot be taken back. | What can be: do it, and offer Undo (`Sonner`). |
 | **`Sheet`** | A longer task at the side, the page still in view: details, filters, a form. | Two answers (`Dialog`). |
 | **`CommandDialog`** | Every act and place of the app, found by typing; ⌘K opens it. | The search of a list (`SearchField`). |
 | **`Tooltip`** | What a glyph does, and its keys, as the pointer rests on it. | What one must know to use it: say it in view. |

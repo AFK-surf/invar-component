@@ -27,17 +27,17 @@ python3 ui.py guide forms               # more on one subject: they stand at the
 ```
 
 `ui.py` lies beside this page, and `new` puts a copy in the app. From then on run that one, in the app's folder: it fits the version the
-app is pinned to. An app without it: `new` there, with no name. **The first run compiles everything**, 75 s of work and longer on a busy
-machine: allow the command ten minutes. If it was cut off, `see` in the app's folder goes on. Later runs need some ten seconds.
+app is pinned to. An app without it: `new` there, no name. **The first run compiles everything**, 75 s of work and longer on a busy
+machine: allow the command ten minutes. If it was cut off, `see` in the app's folder goes on. Later runs need ten seconds.
 
 ## The order of work
 
 1. `new`. Open its pictures; read `src/app.pion`, the store, and the page nearest to yours. Pages are written like that here.
-2. Write your pages down: the one main act of each, and what it shows with nothing in it, while it loads, when it fails, with far too much.
+2. Write your pages down: the one main act of each, and what it shows in every state.
 3. `guide components` says which component is for what. Then `look` at those you will use, ten in a call.
 4. The state first, with every act that changes it, made once in `app_root`. Then a file for each page. Delete what is left of the sample.
-5. `see`, **open the pictures**, mend what it says and what you see. Then again with the steps a person would take, for each act and each
-   state, till it says `no faults` and you would show the pictures to anyone.
+5. `see`, **open the pictures**, mend what it says and what you see. Then again with the steps a person would take, till it says `no faults`
+   and you would show them to anyone.
 
 ## How it runs
 
@@ -70,38 +70,37 @@ pub fn seat_page(page : view::View, seats : signals::Signal[Array[Seat]]) -> Uni
 }
 ```
 
-This is Invar alone, to show how it runs. In an app the button, the rows and the empty page are the library's: they bring looks, keys and
+This is Invar alone. In an app the button, the rows and the empty page are the library's: they bring looks, keys and
 names read out.
 
 ## What compiles and is wrong
 
-The compiler says nothing of these; `see` finds many, not all.
+The compiler says nothing of these. `see` finds the first six; know the rest by heart.
 
 | You write | What happens | Write |
 |---|---|---|
 | `let n = seats.get()` and `n` in a closure; `if open.get() { … }`, `for s in seats.get() { … }` round boxes | read once, never again | read in the closure; `v.show`, `v.each`, `v.switch_by`. Meant once: `.untracked()` |
-| `seats.get().push(x)`, `.sort()`, and `update(fn(was) { was.push(x); was })` | the same array: nothing is told | `copy()` first, then `set` |
-| two rows with one key | one is lost | the thing's own id |
-| `v.switch_by(fn() { seats.get() }, …)` | all is made anew at each change: what was typed and scrolled is gone | switch on few values: `is_empty()`, a page's name |
-| a signal made in a page | gone when the page is left | in the store |
+| `let all = seats.get()`, `all.push(x)`, `set(all)`; `update(fn(was) { was.sort(); was })` | the same array: nothing is told | `copy()` first, then `set` |
 | `on_press=fn() { save }` | nothing | `save`, or `fn() { save() }` |
 | `if let x = found { … }`; `match day { today => … }` | always runs; matches every day | `if found is Some(x)`; `if day == today` |
 | `"\(n)"`, `"${n}"` | shown as they stand | `"\{n}"` |
-| `30 * 24 * 60 * 60 * 1000`; `done / all * 100` | an `Int` runs over: -1702967296; whole division: 0 | `30.0 * 86400000.0`; `done * 100 / all` |
 | a line that begins with `- b` | a statement of its own | the `-` at the end of the line before |
-| a press made in `while` or `for i = 0; …` | sees the last `i` | `for i in 0..<n`, `for x in xs` |
 | `let mut n = 0`, changed by a press | nothing on the page follows | a signal |
+| two rows with one key | one is lost | the thing's own id |
+| `v.switch_by(fn() { seats.get() }, …)` | all is made anew at each change: what was typed and scrolled is gone | switch on few values: `is_empty()`, a page's name |
+| a signal made in a page | gone when the page is left | in the store |
+| a press made in `while` or `for i = 0; …` | sees `i` as the loop left it | `for i in 0..<n`, `for x in xs` |
+| `30 * 24 * 60 * 60 * 1000`; `done / all * 100` | an `Int` runs over: -1702967296; whole division: 0 | `30.0 * 86400000.0`; `done * 100 / all` |
 
 What does not compile, and is written this way here: `label=fn() { "Save" }` (words and states are closures; icons, ids and sizes are not), `gap(8.0)`,
 `if a { b } else { c }`, `x.unwrap_or(y)`, `Seat::{ ..seat, name: "Bo" }`, `let f = fn(x : Int) { … }`, `let xs : Array[Seat] = []`,
 an `Option` as `icon?=icon` (for an argument without a default),
-`collections::arr_map(xs, f)`, `arr_filter`, `arr_find_first`, `arr_sort_by`. `look` prints these and Invar's own too: `look arr_sort_by scroll_y after`.
-What an array has by itself, as `index_of` and `truncate`: `pionc docs Array`. To search, in the app's folder: `pionc doc -p collections --filter arr_`,
-`-p ui`, `-p view`.
+`collections::arr_map(xs, f)`, `arr_filter`, `arr_find_first`, `arr_sort_by`. `look` prints these too: `look arr_sort_by`.
+What an array has by itself: `pionc docs Array`. To search, in the app's folder: `pionc doc -p collections --filter arr_`.
 
 ## Layout
 
-A box is a column. What it holds is as wide as the column, as tall as itself, and never shrinks.
+A box is a column. What it holds is as wide as the column and as tall as itself, and does not shrink; only a line of words does.
 
 | You want | You write |
 |---|---|
@@ -120,32 +119,33 @@ A box is a column. What it holds is as wide as the column, as tall as itself, an
 
 - **One main act** in a view, strong and named by what it does. The others are quiet.
 - **The looks are the library's.** What holds rows gives them their room and lines: put them into its groups and lists, never pad or rule them.
-  Colours, type and corners come from the theme: a number of yours is wrong in the dark.
+  Colours, type and corners come from the theme.
 - **A setting holds as it is changed**; there is no Save. What must be checked is a form: sent once, it stays open and keeps what was typed until it is right.
-- **Press the thing itself**: the row, the picture, the name. Not a "Change" beside it.
-- **Every state**: nothing yet (what comes here, and the act that begins it), nothing found, loading, failed (why, and Try again).
+- **Press the thing itself**: the row, the picture, the name. No "Change" beside it.
+- **Every state**: nothing yet (and the act that begins it), nothing found, loading, failed (why, and Try again).
 - **Say it once.** No heading that repeats the title, no line that explains what is plain. Words a person would use: "3 days late".
 - **Nothing dead, nothing untrue.** Each control does something; "Saved" only where it is; what was typed is there on coming back.
-- **Undo rather than ask.** Ask only before what cannot be undone.
+- **What can be taken back is done at once and offers Undo; what cannot is asked first,** and then it is done and not offered back.
 
 ## Before you call it finished
 
-Try each with `see "…"` and look. Each quoted run opens the app anew, light and dark by turns; `resize 1024 1600` shows a long page whole.
+Each with `see "…"`: a quoted run opens the app anew, light and dark by turns; `resize 1024 1600` shows a long page whole.
 
-- [ ] each page with nothing in it, loading, failed, with 200 rows, with one very long name (change what `app_root` begins with, for a moment)
+- [ ] each page with nothing in it, loading, failed, with 200 rows, with one very long name (change what `app_root` begins with)
 - [ ] the narrowest and the widest window (`resize 700 700`; a phone: `resize 320 640`), in light and in dark
 - [ ] each form sent empty, sent wrong, sent right; each delete, and its undo
 - [ ] by keyboard, in a window: `key tab` everywhere, `key enter`, `key esc`; on a phone: `back`
 - [ ] leave a page half typed and come back; press every button, row and link once
+- [ ] in a browser: a reload on each page, Back, Forward
 
 ## More
 
 `python3 ui.py guide SUBJECT`. The same for both halves:
 
-- `layout` boxes that share, scroll and turn; `state` the store, a server, what is kept, time; `pictures` in the app, fetched, chosen, dropped
-- `test` a test that walks the app, and every step; `native` macOS, Windows, Linux, iPhone, Android
+- `layout` boxes that share, scroll and turn; `state` the store, a server, what outlives it, time; `pictures` in the app, fetched, chosen, dropped
+- `web` the address, Back, what is kept; `test` a test that walks the app, and every step; `native` macOS, Windows, Linux, iPhone, Android
 
-Of the half your app uses:
+Of the half your app uses (its code leaves out the imports: you are told them):
 
 - `components` which one is for what; `pages` whole pages; `forms` checks and errors; `lists` long, chosen in, searched
 - `overlays` what opens over a page; `theme` brand, dark, density; `chat` a conversation with an agent

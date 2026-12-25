@@ -34,7 +34,8 @@ a number cannot. No greeting, no doors to places that stand in the sidebar.
 | a picture, and "Change picture" beside it | `ImageWell`: one presses the picture |
 | an address one types over | the address as words, "Change email", and a dialog that checks the new one: `ask_email` |
 | three lists of switches for one set of notices | one table: a row for what is told, a column for how: `NoticesPage` |
-| a red "Remove" on every person | in the menu of their role, last, and asked first: `member_row`, `ask_out` |
+| a role in a menu, among acts | a role is a value one chooses: a `Select` on the row |
+| a red "Remove" on every person | last in the menu at the end of their row, and done at once, with Undo: `member_row` |
 | "Delete" among the rest | a group of its own at the foot, and the name typed out: `ask_end` |
 | a line of explanation under every label | only where the label leaves a question open |
 

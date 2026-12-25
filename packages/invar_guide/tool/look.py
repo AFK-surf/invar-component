@@ -10,18 +10,48 @@ DIRS["collections"] = DIRS.get("ordered_collections", DIRS["collections"])  # (w
 # What others call it, and what it is here. (The gate looks up what stands on the right; a name that the app's half has not is left out.)
 ELSEWHERE = {
     "map": "collections::arr_map(items, f)", "filter": "collections::arr_filter(items, f)", "find": "collections::arr_find_first(items, f), an option",
-    "any some": "collections::arr_any(items, f)", "all every": "collections::arr_all(items, f)", "append": "items.push(one), items.extend(more)",
-    "sort_by sorted": "collections::arr_sort_by_key(copy, fn(it) { it.name }), in place", "to_lower to_lowercase": "headless_core::ascii_lower(text)",
+    "any, some": "collections::arr_any(items, f)", "all, every": "collections::arr_all(items, f)", "append": "items.push(one), items.extend(more)",
+    "sort_by, sorted": "collections::arr_sort_by_key(copy, fn(it) { it.name }), in place", "to_lower, to_lowercase": "headless_core::ascii_lower(text)",
     "substring": "text.slice(from, to).to_string(), in bytes", "parse_int": "text.to_int(), an option", "unwrap": "it.unwrap_or(another), or match",
-    "println print": 'ui::log("...")', "useState": "signals::signal(first)", "useEffect": "v.reacts(fn() { it.get() }, fn(now) { ... })", "flex": "v.fill()",
-    "on_click on_tap": "on_press", "align": "v.align_items(.Middle)", "justify_content": "v.justify(.Between)", "spacing": "v.gap(8.0)",
+    "Field::get, Field::value": "field.text(), what is typed in it, followed", "println, print": 'ui::log("...")', "localStorage, sessionStorage, cookie": "kept, keep, keep_on: `guide web`", "Router, useRouter, Route": "address_kept: `guide web`", "now, Date": "the day it is: `guide state`, its last part",
+    "useState": "signals::signal(first)", "useEffect": "v.reacts(fn() { it.get() }, fn(now) { ... })", "flex": "v.fill()",
+    "on_click, on_tap": "on_press", "align": "v.align_items(.Middle)", "justify_content": "v.justify(.Between)", "spacing": "v.gap(8.0)", "View::padding": "v.pad(16.0), v.pad_xy(24.0, 16.0)",
     "opacity": "v.alpha(0.5)", "color": "v.ink(colour)", "absolute": "v.over_xy(x, y)", "HStack": "v.row(true)", "VStack": "a box is a column",
     "Box": "v.box(fn(v) { ... })", "ForEach": "v.each(items, key, row)", "Text": "Body, Title, Caption", "NavigationStack": "NavStack", "TabView": "TabBar",
-    "List": "ListRow, WellGroup, Item", "Group": "Section, WellGroup", "Divider": "Separator", "Modal": "Dialog, Sheet", "Loader": "Spinner, Skeleton",
-    "Toast Snackbar": "ToastOverlay, Sonner", "Dropdown": "DropdownMenu, Select, ContextMenu", "Picker": "Select, SelectField, DatePicker",
-    "TextInput": "Input, TextField", "TextEditor": "Textarea, TextArea",
+    "List": "ListRow, WellGroup, Item", "Group": "Section, WellGroup", "Divider": "Separator", "TextInput": "Input, TextField", "TextEditor": "Textarea, TextArea",
+    # (what a person calls it: these `look --for` reads too. The first is the one meant)
+    "modal, popup": "Dialog, Sheet, Popover, Alert", "bottom sheet, action sheet, side panel, slide over": "Sheet, Drawer, ConfirmationDialog",
+    "confirm, are you sure, delete": "AlertDialog, ConfirmationDialog", "toast, snackbar, flash message, saved message": "Sonner, ToastOverlay",
+    "loader, loading": "Skeleton, SkeletonCard, Spinner", "dropdown, picker, country": "Select, SelectField, DropdownMenu, PopUpButton", "date picker": "DatePicker, DateSheet",
+    "time picker, time of day": "TimePicker, TimeSheet", "fold, accordion, collapse": "DisclosureGroup, Accordion, Collapsible", "email address, url": "Input, TextField",
+    "overflow menu, three dots, kebab": "MenuButton, ContextMenu", "autocomplete, typeahead, multiselect, choose several, tag people": "Combobox, SelectField",
+    "tag input, chip input": "TokenField", "text area, multiline": "Textarea, TextArea", "radio": "RadioGroup, RadioRow", "toggle, on off": "Switch, Toggle",
+    "one time code, verification code, otp, pin code": "InputOTP, OTPField", "quantity, plus minus, counter": "Stepper", "upload, attach": "MediaPickerField, Dropzone",
+    "profile picture, change photo": "ImageWell, Avatar, MediaPickerField", "money, currency, price": "AmountField", "price range": "RangeSlider",
+    "log in, login, sign in, sign up": "Form, TextField, PasswordField", "checkout, multi step": "WizardStepper", "pricing plan": "RadioCards",
+    "error message, validation": "Field, FieldGroup, InlineNotice, Alert, Banner", "warning": "Alert, Banner", "notification bell, unread count": "Badge",
+    "status label, status pill": "Tag, StatusPill", "onboarding, tour, welcome, get started, first step": "SetupGuide, Walkthrough, FeaturePromo", "avatar stack, facepile": "AvatarGroup, AvatarStack",
+    "long list, thousands of rows, many rows, infinite scroll, virtual list": "WindowedList, DataTable", "swipe to delete": "SwipeRow",
+    "donut": "PieChart, ShareChart", "sparkline, line chart": "TrendLine, LineChart", "bar chart": "BarChart, MonthBars", "message box": "ChatComposer, Composer, AgentComposer",
+    "delivery, order status": "Timeline", "pages of results, page numbers": "Pagination", "hint": "Tooltip", "kpi, dashboard number": "StatCard, MetricCard, Metric, StatStrip", "gallery": "CoverGrid, ImageViewer", "full screen photo, lightbox, zoom": "ImageViewer", "slideshow": "Carousel, SnapCarousel",
+    "account menu, user menu, sign out": "ProfileMenu, MenuButton, DestructiveRow", "hamburger": "SideDrawer, Sidebar", "floating button": "FAB",
+    "bottom navigation": "TabBar", "back button": "Breadcrumb, NavBar", "hotkey, keyboard shortcut": "Shortcut", "rich text, wysiwyg": "MarkdownEditor",
+    "activity, timeline, what happened, audit log, event log": "ActivityItem, Timeline", "event, agenda, schedule, week view": "AgendaDay", "qr": "QrCode",
+    "signature, draw, sketch": "SketchPad, SketchDrawer",
 }
-AT_HAND = {"View", "Field", "Signal", "ReadSignal", "Ref", "Live", "Scroll", "Tree", "ViewRef", "NodeId", "Key"}  # (told of only where asked for by name)
+# What a half has nothing for, in a person's words, and what one makes it of. (Told where no part of that half that `ELSEWHERE` names fits as well.)
+NONE = {
+    "activity, timeline, what happened, audit log, event log": "A `Section` for each day, an `Item` for each thing that happened, the newest first",
+    "event, agenda, schedule, week view": "`Calendar` has days alone. A `Section` for each day with an `Item` for each event reads best; a month is a `v.grid(…)` seven wide",
+    "map, location": "A picture of the place in a box (`guide pictures`), and a press on it that opens a map: `ui::open_url`",
+    "qr, barcode": "Its picture, made elsewhere, in a box (`guide pictures`)", "signature, draw, sketch": "A box that follows the pointer: `v.on_drag`",
+    "phone number": "One line of text, and a check that says how to write it: `guide forms`", "street address, postal address": "A field for each of its lines: `guide forms`",
+    "scatter, heatmap, heat map, candlestick, gantt, funnel": "A chart of your own: `guide theme`, \"A part of your own\"",
+    "spreadsheet, editable table": "A table with a field in each cell; hundreds of rows of them are too many",
+    "browser, back button of the browser, browser address, deep link, share a link, stay after reload, permalink, browser history": "The address keeps where one is: `guide web`", "remember, keep a draft, keep a setting": "`keep` and `kept`: `guide web`",
+    "pdf, web page, embed": "A link that opens it: `ui::open_url`",
+}
+AT_HAND = ("View", "Field", "Signal", "ReadSignal", "Ref", "Live", "Scroll", "Tree", "ViewRef", "NodeId", "Key")  # (told of only where asked for by name)
 DECL = re.compile(r"^pub(?:\([a-z]+\))? (fn|enum|struct|let) ([A-Za-z_][\w:]*)", re.M)
 LONG = 120  # (an enum whose values take more is told on a line of its own)
 ROOM = 1  # (how many times the usual may be said of a name: more where one or two are asked for)
@@ -100,8 +130,12 @@ class Library:
         got = [x for x in self.at.get(tail, []) if x[0] == pkg] if pkg in DIRS else self.at.get(pkg + _ + tail) or self.at.get("View::" + name, [])
         return [Name(*x) for x in got[:3]]
 
+    def at_hand(self, name):
+        """What a field, a signal and what else an app has in its hands do under the name `name`."""
+        return [n for of in AT_HAND for n in self.find(f"{of}::{name}")]
+
     def methods(self, name):
-        """What other types than the view do under the name `name`."""
+        """What any other type does under that name."""
         return [Name(*x) for k in self.at if k.endswith("::" + name) for x in self.at[k]][:3]
 
     def type(self, t):
@@ -183,13 +217,31 @@ def chapters(half):
     return [(head, words[:400], topic) for topic, s in pages if topic != "components" for head, words in re.findall(r"^## (.*)\n+((?:(?!## ).*\n?)*)", s, re.M)]
 
 
-def best(asked, said):
+def stems(s):
+    """What the words of `s` begin with, but for those that say nothing: so "Files" is found by "file"."""
+    return {re.sub("(ing|ed|es|s|e)$", "", w.lower())[:5] for w in re.findall(r"[A-Z]?[a-z0-9]+", s)} - set("a an and for from i is it my of or that the with".split())
+
+
+def best(asked, said, more=lambda row: 0):
     """The rows of `said` that fit `asked`, best first: a word that few have counts for more, and one in the first cell twice."""
-    stems = lambda s: {re.sub("(ing|ed|es|s|e)$", "", w.lower())[:5] for w in re.findall(r"[A-Z]?[a-z0-9]+", s)}
     held = [(stems(r[0]), stems(r[1]), r) for r in said]
     rare = {w: 1 / max(1, sum(w in a | b for a, b, _ in held)) for w in stems(asked)}
-    score = lambda x: sum(rare[w] * (2 * (w in x[0]) + (w in x[1])) for w in rare)
+    score = lambda x: sum(rare[w] * (2 * (w in x[0]) + (w in x[1])) for w in rare) + more(x[2])
     return [x[2] for x in sorted(held, key=score, reverse=True) if score(x)]
+
+
+def fits(asked, half):
+    """What `look --for` says: what this half has nothing for, then its components that fit `asked`, by what the guide says of them and by what others call them."""
+    words, there = stems(asked), library(half).at
+    called = lambda names: [(here, len(w) / len(words)) for said, here in names.items() for w in map(stems, said.split(", ")) if w and w <= words]
+    meant = {}  # (each component by how much of what was asked is a name of it; of several under one name the first is meant)
+    for here, share in called(ELSEWHERE):
+        for at, n in enumerate(n for n in here.split(", ") if n in there):
+            meant[n] = max(meant.get(n, 0), 3 * share - at / 4)
+    lines = [f"There is no component for that. {here}." for here, share in sorted(called(NONE), key=lambda x: -x[1])[:1] if 3 * share > max(meant.values(), default=0)]
+    got = best(asked, rows(PACKAGES[half] + "_ui"), lambda r: max(meant.get(n, 0) for n in re.findall(r"\w+", r[0])))
+    lines += [f"{n}: {good}" + f"  Not for: {bad}" * bool(bad) for n, good, bad in got[:8]]
+    return lines + [f"`guide {topic}`: {head}" for head, _, topic in best(asked, chapters(half))[:3]]
 
 
 @lru_cache
@@ -227,7 +279,7 @@ def show(name, half=None, told=None, brief=False):
     """All there is to say of `name`: its call, what it is for, a real call, and how what it takes is made. `brief`: its call."""
     out, told = [], set() if told is None else told
     libs = library(half), library("invar")
-    lib, found = next(((x, got) for get in (Library.find, Library.methods) for x in libs if (got := get(x, name))), (libs[1], []))
+    lib, found = next(((x, got) for get in (Library.find, Library.at_hand, Library.methods) for x in libs if (got := get(x, name))), (libs[1], []))
     for n in found:
         if n.kind != "fn":
             made, holds = lib.made(n.name, told), ", ".join(x[4:] for x in n.lines if x.startswith("pub "))
@@ -252,7 +304,8 @@ def instead(name, of="", half=None):
     """For a name that is not there: what it is here, where others call it so; else the names near it (of the type `of`)."""
     *_, over, name = "", *name.replace(".", "::").split("::")
     of = of or over * over[:1].isupper()
-    said = next((here for words, here in ELSEWHERE.items() if name in words.split() and (of != "Option" or name == "unwrap")), "")
+    called = {w.lower(): here for words, here in ELSEWHERE.items() for w in words.split(", ")}
+    said = called.get(f"{of}::{name}".lower()) or called.get(name.lower(), "") * (of != "Option" or name == "unwrap")
     here = ", ".join(x for x in said.split(", ") if not re.fullmatch(r"[A-Z]\w+", x) or x in library(half).at)
     # (what an array does elsewhere by a method, `collections` does by a function: `arr_fold`, `opt_map`)
     by = ("", "collections") if of in ("Array", "Option") else (of, over if over in DIRS else "")
@@ -268,9 +321,7 @@ def look(a):
         for w in a.icon:
             print(f"{w}: " + (" ".join(n for n, _ in best(w, list(zip(names, words)))[:30]) or "no icon of that name or meaning: try another word"))
     elif a.words:
-        got = best(" ".join(a.words), [r for h in hs for r in rows(PACKAGES[h] + "_ui")])[:8]
-        out = [f"{n}: {good}" + f"  Not for: {bad}" * bool(bad) for n, good, bad in got]
-        out += [f"`guide {topic}`: {head}" for head, _, topic in best(" ".join(a.words), [c for h in hs for c in chapters(h)])[:3]]
+        out = [line for h in hs for line in fits(" ".join(a.words), h)]
         print("\n".join(out) or "nothing by those words: `guide components` has them all")
     else:
         globals().update(ROOM=4 if len(a.names) < 3 else 1)
