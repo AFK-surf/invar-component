@@ -282,6 +282,9 @@ under a regular sheet blurred, no bend, drawn once and at rest after) is a subtr
   in it. Its name is its title, its second line its `description`, its count or what is chosen in it its `value`, given to
   `Pressable` (or `pressable_says_more` for a menu's row), never joined into the name; a group's or a menu's own words for
   it keep them. `desktop_audit::unheard_words` finds what is shown and not said, over the whole catalog.
+- What is drawn as a glyph alone says its name to the eye too, in the window's one tip (`tip_names`, `tooltip.pion`); only
+  the marks everybody knows on the very control they are a part of (a chip's ×, a number's − and +, a row's chevron) say
+  none. `tooltip_test.pion` holds every row of `m_words_follow_test.pion` to it.
 - What every row has again (its check box, its actions) says which row's it is (`TableWords::act_on_row`). What the keys
   pick up says so, and its place as it goes, as its own value (`TableWords::picked_up`).
 - A side is a start or an end (`padding_logical`, `margin_logical`, `over_logical`: top, end, bottom, start), never a left

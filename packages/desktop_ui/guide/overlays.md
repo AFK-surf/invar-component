@@ -2,7 +2,7 @@
 
 | It is for | Component | What closes it |
 |---|---|---|
-| what a glyph does, and its keys | `Tooltip` | the pointer leaves, a press, Escape |
+| a control's keys, or more than its name (a glyph's comes by itself) | `Tooltip` | the pointer leaves, a press, Escape |
 | more about a name or a link | `HoverCard` | the pointer leaves, a press outside, Escape |
 | a few controls beside a button | `Popover` | a press outside, Escape |
 | acts on a thing | `MenuButton`, `ContextMenu` | a choice, a press outside, Escape |

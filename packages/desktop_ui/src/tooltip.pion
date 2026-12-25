@@ -2,9 +2,9 @@
 ///| `headless::TooltipGroup`: of a group of controls (the window's unless one is handed, `tooltip_window_group`) one tip
 ///| shows at a time, and as the pointer goes on from one control to its neighbour while a tip shows, the neighbour's
 ///| shows at once, whole in its own place from its first frame (no delay, no way between), never two of them, never a
-///| gap between. The pointer leaving, a press anywhere, Escape, its control disabled or let go: it closes at once. A press
-///| calls off the one still waited for too, and none is shown again till the pointer has left the control and come back;
-///| nor for a control that comes from under something (a menu closed over it) under a pointer that stays still.
+///| gap between. The pointer leaving, a press anywhere or by the keys, Escape, its control disabled or let go: it closes
+///| at once. A press calls off the one still waited for too, and none is shown again till the pointer has left the control
+///| and come back; nor for a control that comes from under something (a menu closed over it) under a pointer that stays still.
 ///|
 ///| It stands `tooltip_gap` off its control on `side` (above unless said), on its middle, kept `float_edge` inside the
 ///| window: where that side has not the room (a control at the window's top) it stands on the other (`View::beside`).
@@ -12,11 +12,15 @@
 ///| longer words wrapping), of liquid glass where its subtree is drawn of it, solid everywhere else. It takes no press
 ///| and no pointer (`points(false)`): what is under it is pointed at and pressed through it.
 ///|
-///| It is made as it shows and let go once it has faded out (`float_host`), so a pointer going over a row of controls makes
-///| none, and at rest there is no node of it: it grows out of the side it stands off its control and fades in, a
+///| It is made as it shows and let go once it has faded out, so a pointer going over a row of controls makes
+///| none, and at rest there is no node of it; one tip speaks for every control of the window told to it (`TipLine`), so
+///| however many there are, one node's worth is followed of each. It grows out of the side it stands off its control and fades in, a
 ///| little nearer it at first (`tooltip_rise`), and goes back the same way (`FloatWays`); all of it scaled, moved and
 ///| faded on the compositor (`laid == 0` after the frame it shows on), nothing drawn at rest (`idle == 0`). Shown again on its way out it goes on from where it is drawn. With motion reduced it
 ///| only fades, in place.
+///|
+///| A control drawn as a glyph alone (`IconButton`, a `Toggle` or a toolbar's item with no words) says what it is called
+///| in one by itself (`tip_names`): a `Tooltip` round it is for more than its name, or for its shortcut's caps.
 
 import "desktop_tokens"
 import "headless"
@@ -47,8 +51,6 @@ fn tooltip_root(v : view::View) -> view::View {
 pub struct TipGroup {
   shown : signals::Signal[Option[Int]]
   tips : headless::TooltipGroup[Int]
-  ///| The control pressed last, till the pointer has left it: none of its tip.
-  hushed : signals::Signal[Option[Int]]
 }
 
 ///| A group of tooltips of its own, each opening `delay_ms` after the pointer comes onto its control
@@ -58,65 +60,12 @@ pub fn TipGroup::new(delay_ms~ : Double = desktop_tokens::tooltip_delay_ms) -> T
   TipGroup::{
     shown,
     tips: headless::TooltipGroup::new(fn() { shown.get() }, fn(k) { shown.set(k) }, open_delay_ms=delay_ms),
-    hushed: signals::signal(None),
   }
 }
 
 ///| Whether the tip of `key` shows now (followed).
 fn TipGroup::is_open(self : TipGroup, key : Int) -> Bool {
   self.shown.get() == Some(key)
-}
-
-///| The pointer's own moves in a window: how many there were, when the last was and where to. A control that a menu, a
-///| page or a scroll uncovers under a pointer that stays still is not one it came to (`POINTER_STILL`).
-///|
-///| It, `TipGroup`'s `hushed` and `TipLine::over` stand in for what `headless::TooltipGroup::trigger(within=true)` does not
-///| do: a press on what its node holds is a press on it, and it opens as the pointer moves onto it alone. Once it does,
-///| they go, and `trigger` is told nothing of `hovered`.
-struct TipHand {
-  moves : signals::Signal[Int]
-  at : signals::Ref[(Double, Double)]
-  when : signals::Ref[Double]
-}
-
-///|
-let tooltip_hand_key : view::Lent[TipHand] = view::Lent::new()
-
-///| The hand of `v`'s window.
-fn tooltip_hand(v : view::View) -> TipHand {
-  let root = tooltip_root(v)
-  match root.lent(tooltip_hand_key) {
-    Some(h) => h
-    None => {
-      let h = TipHand::{ moves: signals::signal(0), at: signals::ref_new(root.tree.pointer_said()), when: signals::ref_new(-1.0) }
-      let seen = signals::ref_new(h.at.v)
-      let n = signals::ref_new(0)
-      root.reacts(fn() {
-        root.pointer_piece(fn(_x : Double, _y : Double) -> Int {
-          let now = root.tree.pointer_said()
-          if now != seen.v {
-            seen.v = now
-            n.v = n.v + 1
-          }
-          n.v
-        })
-      }, at_start=false, fn(_n : Int) {
-        let now = root.tree.pointer_said()
-        if now != h.at.v {
-          h.at.v = now
-          h.when.v = root.cause_at()
-          h.moves.set(h.moves.untracked() + 1)
-        }
-      })
-      let _ = root.lends(tooltip_hand_key, h)
-      h
-    }
-  }
-}
-
-///| Whether what is done now on `v` is done by the pointer moving.
-fn TipHand::moving(self : TipHand, v : view::View) -> Bool {
-  self.at.v != v.tree.pointer_said() || self.when.v == v.cause_at()
 }
 
 ///|
@@ -159,45 +108,103 @@ pub fn Tooltip(
     None => text
   }
   parent.box(fn(wrap : view::View) -> Unit {
+    let of = tip_of(wrap, words, side~, keys?=keys)
     children(wrap)
-    let g = match group {
-      Some(g) => g
-      None => tooltip_window_group(wrap)
+    let line = match (group, layer) {
+      (None, None) => tooltip_window_line(wrap)
+      _ => {
+        let g = match group {
+          Some(g) => g
+          None => tooltip_window_group(wrap)
+        }
+        tip_line(wrap, g, layer)
+      }
     }
-    tip_line(wrap, g, side, layer, keys?=keys).tells(wrap, words, disabled~)
+    line.tells(of, disabled~)
   })
 }
 
-///| What a tip says of one control: its key in the group, the control, its words.
+///| `v`, a control drawn as a glyph alone, called `words` (followed): its name said in a tip on `side` of it as the
+///| pointer rests on it or the keyboard's focus comes to it, as a `Tooltip` round it would say it: what a glyph stands
+///| for is not to be found out by pressing it. None while it takes no press, and none in a `Tooltip`, which speaks for it.
+///| The marks everybody knows on the very control they are a part of say none: the × of a chip, a field or a file, a
+///| number's − and +, a row's chevron.
+fn tip_names(v : view::View, words : () -> String, side~ : TooltipSide = TooltipSide::Above) -> Unit {
+  match v.lent(tip_of_key) {
+    Some(round) if !round.names => ()
+    _ => tooltip_window_line(v).tells(tip_of(v, words, side~, names=true))
+  }
+}
+
+///| What a tip says of one control: its key in the group, the control, its words, the side of the control it stands on,
+///| the caps after its words, and whether they are only what the control is called (read out with it, never as the tip's too).
 struct TipOf {
   key : Int
   node : view::View
   words : () -> String
+  side : TooltipSide
+  keys : Option[() -> Array[String]]
+  names : Bool
 }
 
-///| One tip for any number of controls (a control's own, `Tooltip`; the one of all a sidebar's rail holds): the one
-///| pointed at says its words beside it. However many they are, one card is made (`tip_line`), and each is told to it
-///| (`TipLine::tells`).
+///| Lent by a control a tip speaks of to all it holds: a `Tooltip` speaks for what is in it, which says none of its own
+///| (`tip_names`), and a press on that is a press on the control (`TipLine::pointed`).
+let tip_of_key : view::Lent[TipOf] = view::Lent::new()
+
+///| What a tip is to say of `node`, known from now on to what is made in it (`TipOf`).
+fn tip_of(node : view::View, words : () -> String, side~ : TooltipSide, keys? : () -> Array[String], names~ : Bool = false) -> TipOf {
+  let of = TipOf::{ key: view::next_phys_id(), node, words, side, keys, names }
+  let _ = node.lends(tip_of_key, of)
+  of
+}
+
+///| One tip for any number of controls, wherever they are (`TipLine::tells`): the one pointed at says its words beside it.
+///| However many they are, one card is made, as it shows (`tip_line`). The window's own (`tooltip_window_line`) speaks for
+///| every control but those of a group or a layer of their own.
 struct TipLine {
+  owner : view::View
   group : TipGroup
   told : Map[Int, TipOf]
   ///| The one it says now, or said last (as it goes).
   at : signals::Signal[Option[TipOf]]
-  ///| The one the pointer is in the box of (`over`): a press asks it alone, however many are told.
-  on : signals::Ref[Option[Int]]
+  ///| The one pressed last, till the pointer has left it: it says nothing of that.
+  hushed : signals::Signal[Option[TipOf]]
   ways : FloatWays
 }
 
-///| The tip of the controls told to it, for as long as `owner` lives, on `side` of each, made in `layer` (else in a
-///| layer of its own over the whole window), one of what `g` shows at a time; `keys`: caps after its words.
-fn tip_line(owner : view::View, g : TipGroup, side : TooltipSide, layer : Option[FloatLayer], keys? : () -> Array[String]) -> TipLine {
+///|
+let tooltip_line_key : view::Lent[TipLine] = view::Lent::new()
+
+///| The one tip of `v`'s window, for whatever control of it is told to it.
+fn tooltip_window_line(v : view::View) -> TipLine {
+  let root = tooltip_root(v)
+  match root.lent(tooltip_line_key) {
+    Some(line) => line
+    None => {
+      let line = tip_line(root, tooltip_window_group(root), None)
+      let _ = root.lends(tooltip_line_key, line)
+      line
+    }
+  }
+}
+
+///| The tip of the controls told to it, for as long as `owner` lives, made in `layer` (else in a layer of its own over the
+///| whole window), one of what `g` shows at a time.
+fn tip_line(owner : view::View, g : TipGroup, layer : Option[FloatLayer]) -> TipLine {
   let ways = FloatWays::new()
-  let line = TipLine::{ group: g, told: Map::new(), at: signals::signal_ref(None), on: signals::ref_new(None), ways }
+  let line = TipLine::{ owner, group: g, told: Map::new(), at: signals::signal_ref(None), hushed: signals::signal_ref(None), ways }
   let reach = float_reach(ways, desktop_tokens::tooltip_max_w)
   let shown = fn() -> Option[Int] {
     match g.shown.get() {
       Some(k) if line.told.contains(k) => Some(k)
       _ => None
+    }
+  }
+  // (it comes and goes with the feel of the control it is of)
+  let mover = fn() -> view::View {
+    match line.at.untracked() {
+      Some(of) if of.node.alive() => of.node
+      _ => owner
     }
   }
   owner.reacts(shown, at_start=false, fn(now : Option[Int]) {
@@ -208,85 +215,93 @@ fn tip_line(owner : view::View, g : TipGroup, side : TooltipSide, layer : Option
           // (the pointer gone on from a neighbour's tip: this one whole in its place from its first frame, no way)
           ways.whole()
         } else {
-          ways.come(owner, reach~)
+          ways.come(mover(), reach~)
         }
       }
       // (handed over to a neighbour, which shows at once: gone at once, never two)
-      None => if g.shown.untracked() is Some(_) { ways.gone() } else { ways.go(owner, reach~) }
+      None => if g.shown.untracked() is Some(_) { ways.gone() } else { ways.go(mover(), reach~) }
     }
   })
-  // (a press anywhere closes it, and calls off the one still waited for; on its own control, or on what that holds, it
-  // comes no more till the pointer has left it)
+  // (a press anywhere closes it, and calls off the one still waited for. Of the control pressed, or of what holds that,
+  // none comes till the pointer has left it: out of its box, whatever is over it there, the menu it opened. A
+  // `headless::TooltipGroup` by itself takes a control covered for one left, and misses a press that is over by the time
+  // it looks.)
   owner.reacts(fn() { owner.window_downs() }, at_start=false, fn(_n : Int) {
     g.tips.dismiss()
-    if line.on.v is Some(_) {
-      g.hushed.set(line.on.v)
-    }
+    line.hushed.set(line.pointed())
   })
-  // (left: the pointer out of its box, whatever is over it there: the menu it opened)
   owner.reacts(fn() {
-    match g.hushed.get() {
-      Some(k) => match line.told.get(k) {
-        Some(of) => !of.node.pointer_within()
-        None => false
-      }
+    match line.hushed.get() {
+      Some(of) => !of.node.pointer_within()
       None => false
     }
-  }, at_start=false, fn(left : Bool) { if left { g.hushed.set(None) } })
+  }, at_start=false, fn(left : Bool) { if left { line.hushed.set(None) } })
   let _ = owner.owns(fn() { ways.stop() })
-  float_host(owner, layer, shows=fn() { shown() is Some(_) || ways.goes(owner) }, keeps=false, fn(slot : view::View, _comes : Bool) -> Unit {
-    // (Escape while it shows is the tip's, asked before what is under it and the app's keys; said on the tip's own node,
-    // never on a control's or the window's, which keep the one handler they have; once however many are told to it)
-    let _ = slot.on_key_first(fn(k : view::Key) -> Bool {
-      if k.code == ui::key_escape && k.mods == 0 && signals::untracked(shown) is Some(_) {
-        g.tips.dismiss()
-        true
-      } else {
-        false
+  // (a card for the control it speaks of, a new one for the next: each drawn as its control is, over all that is there
+  // as it comes)
+  let _ = owner.box(fn(host : view::View) -> Unit {
+    let _ = host.over(view::Live::Is(true)).points(view::Live::Is(false))
+    host.each(fn() -> Array[Int] {
+      match (shown(), line.at.get()) {
+        (Some(k), _) => [k]
+        (None, Some(of)) if ways.goes(owner) => [of.key]
+        _ => []
       }
-    })
-    // (going, it says what it said: a press closes it, and may be what turns the words)
-    let said = signals::computed(fn(was : Option[String]) -> String {
-      match (was, line.at.get()) {
-        (Some(w), Some(_)) if ways.out.get() => w
-        (_, Some(of)) => (of.words)()
-        (_, None) => ""
-      }
-    })
-    let words = fn() { said.get() }
-    let _ = headless::tooltip_bubble(slot, words, fn(b : view::View) {
-      tooltip_card(b, fn() {
-        match line.at.get() {
-          Some(of) => of.node
-          None => owner
+    }, fn(k : Int) { k }, fn(slot : view::View, k : signals::Signal[Int]) -> Unit {
+      let _ = slot.over(view::Live::Is(true)).points(view::Live::Is(false))
+      if line.told.get(k.untracked()) is Some(of) {
+        overlay_look(slot, of.node)
+        let card = fn(at : view::View) { tip_card(at, line, of, fn() { shown() is Some(_) }) }
+        match layer {
+          Some(l) => l.holds(slot, card)
+          None => overlay_layer(slot, card)
         }
-      }, words, keys, side, fn() { shown() is Some(_) }, ways)
-    })
+      }
+    }, at_once=true)
   })
   line
 }
 
-///| `node` told to the tip: pointed at (or what it holds), or the keyboard's focus on it, the tip says `words` beside
-///| it, unless `disabled` (followed) or there are none. Let go of with `node`.
-fn TipLine::tells(
-  self : TipLine,
-  node : view::View,
-  words : () -> String,
-  disabled~ : () -> Bool,
-) -> Unit {
-  let of = TipOf::{ key: view::next_phys_id(), node, words }
-  self.told.set(of.key, of)
-  if self.at.untracked() is None {
-    self.at.set(Some(of))
-  }
-  self.group.tips.trigger(node, of.key, within=true, disabled=fn() { disabled() || words() == "" }, hovered=self.over(of))
-  let _ = node.owns(fn() {
-    self.told.remove(of.key)
-    if self.on.v == Some(of.key) {
-      self.on.v = None
+///| The card of `line`'s tip of the control `of`, in `slot`, while it is `open` (followed) and on its way out.
+fn tip_card(slot : view::View, line : TipLine, of : TipOf, open : () -> Bool) -> Unit {
+  // (Escape while it shows is the tip's, asked before what is under it and the app's keys; Return and Space press the
+  // control, which closes it as the pointer's press does, and go on to it. Said on the tip's own node, never on a
+  // control's or the window's, which keep the one handler they have)
+  let _ = slot.on_key_first(fn(k : view::Key) -> Bool {
+    let away = k.code == ui::key_escape && k.mods == 0
+    if (away || k.code == ui::key_enter || k.code == ui::key_space) && signals::untracked(open) {
+      line.group.tips.dismiss()
+      away
+    } else {
+      false
     }
+  })
+  // (going, it says what it said: a press closes it, and may be what turns the words)
+  let said = signals::computed(fn(was : Option[String]) -> String {
+    match was {
+      Some(w) if line.ways.out.get() => w
+      _ => (of.words)()
+    }
+  })
+  let words = fn() { said.get() }
+  let _ = headless::tooltip_bubble(slot, words, fn(b : view::View) {
+    tooltip_card(b, of.node, words, of.keys, of.side, fn() { !of.names && open() }, line.ways)
+  })
+}
+
+///| `of`'s control told to the tip: pointed at (or what it holds), or the keyboard's focus on it, the tip says its words
+///| beside it, unless `disabled` (followed) or there are none. Let go of with the control.
+fn TipLine::tells(self : TipLine, of : TipOf, disabled~ : () -> Bool = fn() { false }) -> Unit {
+  self.told.set(of.key, of)
+  let over = fn() { of.node.pointed_by_move(within=true) && !self.hushes(of) }
+  self.group.tips.trigger(of.node, of.key, within=true, disabled=fn() { disabled() || (of.words)() == "" }, hovered=over)
+  let _ = of.node.owns(fn() {
+    self.told.remove(of.key)
     if self.group.shown.untracked() == Some(of.key) {
       self.group.shown.set(None)
+    }
+    if self.hushed.untracked() is Some(now) && now.key == of.key {
+      self.hushed.set(None)
     }
     if self.at.untracked() is Some(now) && now.key == of.key {
       self.ways.gone()
@@ -295,43 +310,40 @@ fn TipLine::tells(
   })
 }
 
-///| Whether the pointer is on `of`'s control (followed), come there by its own moving, and has left it since it was pressed.
-fn TipLine::over(self : TipLine, of : TipOf) -> () -> Bool {
-  let hand = tooltip_hand(of.node)
-  // (while it is over it: how many moves there had been as it was uncovered under a still pointer, `-1` where that came)
-  let since : signals::Ref[Option[Int]] = signals::ref_new(None)
-  fn() {
-    if !of.node.pointed_in() {
-      since.v = None
-      if self.on.v == Some(of.key) {
-        self.on.v = None
-      }
-      return false
-    }
-    self.on.v = Some(of.key)
-    let n = match since.v {
-      Some(n) => n
-      None => {
-        let n = if hand.moving(of.node) { -1 } else { hand.moves.untracked() }
-        since.v = Some(n)
-        n
-      }
-    }
-    self.group.hushed.get() != Some(of.key) && (n < 0 || hand.moves.get() > n)
+///| Whether it says nothing of `of`'s control for now, pressed as it is (followed).
+fn TipLine::hushes(self : TipLine, of : TipOf) -> Bool {
+  match self.hushed.get() {
+    Some(now) => now.key == of.key
+    None => false
   }
 }
 
-///| The card of a tip of `trigger` (followed) saying `words`, a cap for each of `keys` after them, beside it on `side` where it has the room, drawn as `ways` say.
+///| What it says of the control the pointer is on now, if it is told of one there.
+fn TipLine::pointed(self : TipLine) -> Option[TipOf] {
+  let tree = self.owner.tree
+  match tree.pointed_now() {
+    Some(id) => match tree.view_of(id) {
+      Some(at) => match at.lent(tip_of_key) {
+        Some(of) if self.told.contains(of.key) => Some(of)
+        _ => None
+      }
+      None => None
+    }
+    None => None
+  }
+}
+
+///| `b` made the card of a tip of `trigger` saying `words`, a cap for each of `keys` after them, beside it on `side` where it has the room, drawn as `ways` say.
 fn tooltip_card(
   b : view::View,
-  trigger : () -> view::View,
+  trigger : view::View,
   words : () -> String,
   keys : Option[() -> Array[String]],
   side : TooltipSide,
   open : () -> Bool,
   ways : FloatWays,
 ) -> Unit {
-  let _ = float_beside(b, anchor=fn() { trigger().id() }, ways~, side=match side {
+  let _ = float_beside(b, anchor=fn() { trigger.id() }, ways~, side=match side {
     Above => view::Side::Top
     Below => view::Side::Bottom
     After => view::Side::Right
@@ -342,7 +354,7 @@ fn tooltip_card(
   let stop = b.on_layout(fn(_x : Double, _y : Double, _w : Double, _h : Double) {
     // (as both are drawn: its control may be drawn smaller than it is)
     let (x, y, w, h) = b.rect()
-    let (ax, ay, aw, ah) = signals::untracked(trigger).rect()
+    let (ax, ay, aw, ah) = trigger.rect()
     under.set(if side == TooltipSide::After { x + w / 2.0 > ax + aw / 2.0 } else { y + h / 2.0 > ay + ah / 2.0 })
   })
   let _ = b.owns(stop)

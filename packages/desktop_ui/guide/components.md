@@ -13,7 +13,7 @@ your own.
 | other views | a place in the app: `Sidebar`; another face of the same thing: `Tabs`; the same rows, fewer of them: `Segmented` |
 | something to ask | up to six things: `Dialog`; more, or the page must stay in view: `Sheet`; before what cannot be taken back: `AlertDialog` |
 | several acts | behind one button: `MenuButton`; one usual, others beside it: `SplitButton`; on a row: `Item`'s `actions`. Choosing a value is no act: `Select` |
-| something to say | it is done: `Sonner`; it stands till it is mended: `Alert`; it holds for the whole app: `Banner`; what a glyph means: `Tooltip` |
+| something to say | it is done: `Sonner`; it stands till it is mended: `Alert`; it holds for the whole app: `Banner`; a control's keys, or more than its name: `Tooltip` |
 | nothing to show | none yet, none found: `EmptyState`; on its way: `SkeletonTable` and its like, in a small place `Spinner`; it failed: `Alert` |
 | a figure | alone: `StatCard`; and how it changed: `MetricCard`; of a limit: `UsageMeter`; of work under way: `ProgressBar` |
 | rows and columns | to read: `Table`; to sort, search and pick from: `DataTable` |
@@ -38,7 +38,7 @@ your own.
 | Component | For | Not for |
 |---|---|---|
 | **`Button`** | An act in words. Without `on_press` it sends the `Form` it stands in. | A glyph alone (`IconButton`); a word within a text (`Link`). |
-| **`IconButton`** | An act that is known by its glyph, in a `Tooltip` that says its name. | A page's main act (`Button`). |
+| **`IconButton`** | An act that is known by its glyph. Its `label` comes in a tip by itself. | A page's main act (`Button`). |
 | **`MenuButton`** | A button that opens a menu of acts: "More". | A value one chooses, as a role or a way to sort (`Select`). |
 | **`SplitButton`** | The usual act, and a menu of other ways to do it. | Acts of the same weight (`ButtonGroup`). |
 
@@ -67,7 +67,7 @@ your own.
 | **`AlertDialog`** | The question before what cannot be taken back. | What can be: do it, and offer Undo (`Sonner`). |
 | **`Sheet`** | A longer task at the side, the page still in view: details, filters, a form. | Two answers (`Dialog`). |
 | **`CommandDialog`** | Every act and place of the app, found by typing; ⌘K opens it. | The search of a list (`SearchField`). |
-| **`Tooltip`** | What a glyph does, and its keys, as the pointer rests on it. | What one must know to use it: say it in view. |
+| **`Tooltip`** | A control's keys, or more than its name, as the pointer rests on it. A glyph alone says its name without one. | What one must know to use it: say it in view. |
 | **`Sonner`** | "It is done", for a moment, with Undo; one in the app, told through its host. | What must be answered (`AlertDialog`); a field that is wrong (`Field`). |
 
 ## What shows
