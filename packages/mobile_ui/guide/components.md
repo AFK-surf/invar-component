@@ -145,7 +145,7 @@ its subject. Is nothing here for it? `guide theme` makes a part of your own. (Th
 | **`EditMenu`** | Copy, paste and their like over what a finger holds. | Other acts (`ContextMenu`). |
 | **`StackedMenu`** | A menu whose parts open as cards over their row. | One step (`ContextMenu`). |
 | **`Tooltip`** | What a control does, under a pointer: for a browser and a computer. | What one has to know: a finger never hovers. |
-| **`Pressable`** | Anything of your own that is pressed as one: a card, a picture. | A `Button`, a row. |
+| **`Pressable`** | Anything of your own that is pressed as one: a card, a picture. One that holds a control (a More) says `holds=true`, and hides the words its `label` says (`.hides(…)`). | A `Button`, a row. |
 
 ## More that is typed, chosen, picked
 
