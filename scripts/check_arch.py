@@ -9,7 +9,8 @@ held to alike is here, once: the system is read in one file of each, `platform.p
 other `ui::platform` or `ui::keys_system` in tokens, components or pages; a component asks `platform_now`), and no byte
 of a word is taken for a letter of it (`BYTE_AS_CHAR`: a `String` counts bytes of UTF-8, so in a component
 `code_unit_at(i).unsafe_to_char()` and `.slice(0, 1)` break every letter past ASCII). Markdown editors translate field offsets (UTF-16)
-to document positions (bytes) at the field boundary (`FIELD_PLACE`).
+to document positions (bytes) at the field boundary (`FIELD_PLACE`). A function made in a counting loop
+(`for i = 0; …; …`) does not read its counter (`LOOP_COUNTER`): all of them would see the last.
 
 usage: python3 scripts/check_arch.py [--scope all|desktop|mobile] [--part all|desktop|mobile] [--root DIR]
 """
@@ -88,6 +89,28 @@ def field_place_faults(root, side):
     return faults
 
 
+COUNTED_RE = re.compile(r"\bfor (\w+) = [^;{}]*;[^;]*;[^{]*\{")
+CLOSURE_RE = re.compile(r"\bfn\s*\([^)]*\)[^{]*\{")
+
+
+def loop_counter_faults(root, side):
+    faults = []
+    for pkg in (f"{side}_tokens", f"{side}_ui", f"{side}_pages"):
+        for name, rel, path in d_arch.cl.sources(f"packages/{pkg}/src", root=root):
+            stripped = d_arch.cl.read_stripped(path)
+            for m in COUNTED_RE.finditer(stripped):
+                body = d_arch._balanced_block(stripped, m.end() - 1)
+                for f in CLOSURE_RE.finditer(body):
+                    if re.search(rf"(?<![\w.]){m.group(1)}\b", d_arch._balanced_block(body, f.end() - 1)):
+                        lineno = stripped[: m.start()].count("\n") + 1
+                        faults.append(
+                            f"[LOOP_COUNTER] {rel}:{lineno}: a function made in this loop reads its counter `{m.group(1)}`, which is past the last by the "
+                            f"time it is called: `for {m.group(1)} in 0..<n`, whose every round has its own"
+                        )
+                        break
+    return faults
+
+
 def check_arch(root=ROOT, scope="all", part="all"):
     rc = 0
     if part == "all":
@@ -106,7 +129,7 @@ def check_arch(root=ROOT, scope="all", part="all"):
             rc = 1
     for side in ("desktop", "mobile"):
         if part in ("all", side) and scope in ("all", side):
-            for f in platform_read_faults(root, side) + byte_as_char_faults(root, side) + field_place_faults(root, side):
+            for f in platform_read_faults(root, side) + byte_as_char_faults(root, side) + field_place_faults(root, side) + loop_counter_faults(root, side):
                 print("check_arch: " + f)
                 rc = 1
     return rc

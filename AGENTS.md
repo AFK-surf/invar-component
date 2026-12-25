@@ -77,6 +77,8 @@ This extra run stays out of routine PR checks and CI.
 - A node takes one `drawn_off` and one `ground_drawn`, the last bound: one a component binds itself says so with
   `motion_owns(v)` (its ground alone: `placed=false`), or what moves round a card takes its place
   (`scripts/check_motion_owned.py`: `MOTION_NOT_OWNED`). A shift that only adds to where a node is drawn is `moved_by`.
+- What makes things in a loop writes `for i in 0..<n`: in `for i = 0; …; …` every function made reads the last `i`
+  (`LOOP_COUNTER`).
 - Anything pressable has a name (`headless::button`, or `.says(...)`).
 - Non-public top-level names carry their file's prefix, so files in one package never clash.
 

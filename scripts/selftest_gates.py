@@ -248,6 +248,22 @@ def test_byte_as_char_gate():
             assert len(check_arch.byte_as_char_faults(str(root), "mobile")) == n, "an editor also needs whole letters"
 
 
+def test_loop_counter_gate():
+    for side in ("desktop", "mobile"):
+        rel = f"packages/{side}_ui/src/rows.pion"
+        for body, n in (
+            ("for i in 0..<n { r.box(fn(b) { told(fn() { i }) }) }", 0),
+            ("for i = 0; i < n; i = i + 1 { total = total + sizes[i] }\n  r.box(fn(b) { told(fn() { i }) })", 0),
+            ("for i = 0; i < n; i = i + 1 { r.box(fn(b) { let _ = b.id.i }) }", 0),
+            ("for i = 0; i < n; i = i + 1 { r.box(fn(b) -> Unit { told(fn() { i }) }) }", 1),
+            ("while on() { for c = first; c < first + n; c = c + 1 { r.box(fn(b) { b.words(names[c]) }) } }", 1),
+        ):
+            with tempfile.TemporaryDirectory() as td:
+                write_tree(Path(td), {rel: "fn rows(r : view::View, n : Int) -> Unit {\n  " + body + "\n}\n"})
+                faults = check_arch.loop_counter_faults(td, side)
+                assert len(faults) == n and all(f"[LOOP_COUNTER] {rel}:2:" in f for f in faults), f"expected {n} of {body!r}:\n{faults}"
+
+
 def test_field_place_gate():
     own = (
         "fn markdown_editor_place(f : ui::Field, at : Int) -> Int {\n  text::utf8_to_utf16_offset(f.text(), at)\n}\n"
@@ -1368,6 +1384,7 @@ def main():
         ("cross-paradigm isolation (DEP_CROSS_PARADIGM, aliases, transitive bridge, no-.git)", test_cross_paradigm_gate),
         ("the system read in one file of each library (PLATFORM_READ)", test_platform_read_gate),
         ("a byte of a word taken for a letter of it (BYTE_AS_CHAR)", test_byte_as_char_gate),
+        ("a function made in a counting loop reads its counter (LOOP_COUNTER)", test_loop_counter_gate),
         ("a Markdown editor's places turned into a field's in one place (FIELD_PLACE)", test_field_place_gate),
         ("unified hygiene merge history (legacy tip, refs/pull/N/merge RED, iconists RED)", test_unified_hygiene_merge_history),
         ("invar_rev forbids retired repositories (with and without .git)", test_invar_rev_forbids_retired_repos),
