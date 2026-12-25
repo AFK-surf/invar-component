@@ -14,6 +14,7 @@
                  or says that there is none where there is one
   GUIDE_BLOCK    code that does not compile with what its half has, or a test on a page or beside it that fails
   GUIDE_NEW      an app as `ui.py new` makes it, or what `ui.py see` puts beside it, does not compile or has a fault
+  GUIDE_WALK     a page of such an app, not only its first, on which `ui.py see` finds a fault, or that a person does not come to
   GUIDE_RED      a planted fault (`scripts/guide_red`) that `ui.py see` does not name, or one it names that is not there
 
 usage: python3 scripts/check_guide.py [--types]   (which compiles all and runs nothing: for a change that leaves all this alone)
@@ -25,6 +26,13 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "target/guide"
 HALVES = {"desktop": "desktop_ui", "phone": "mobile_ui"}
 APPS = {"desktop": "my-app", "phone": "my-phone"}
+# (every page of both new apps, as a person comes to it, in the windows that a page has to bear: `new` looks at the first alone)
+PLACES = ["Equipment", "Profile", "Notifications", "Members", "General"]
+WALKS = {
+    "desktop": [f"tap ={p}" for p in PLACES] + [f"resize 700 480;tap Open the sidebar;tap ={p}" for p in PLACES] + ["resize 1200 800;tap =Equipment"],
+    "phone": ["until Cordless drill;tap =Cordless drill", "until Cordless drill;tap Lend something", "tap =Returned", "tap =Settings", "tap =Settings;tap =Ada Moreau"]
+    + ["until Cordless drill;resize 1024 768;tap =Cordless drill", "resize 1024 768;tap =Settings", "resize 320 568;tap =Settings"],
+}
 HERE = "https://github.com/AFK-surf/invar-ui/blob/main/"
 FENCE = re.compile(r"^```(\w*)[^\n]*\n(.*?)^```", re.M | re.S)
 # (long words folded under `>-`, or a line of plain ones: of YAML's other ways a strict reader refuses some)
@@ -116,6 +124,10 @@ def name_faults(root):
             for t in re.findall(r"`guide (\w+)", way * (not there)):
                 if t not in {topic for *_, topic in look.chapters(half)}:
                     yield "GUIDE_NAME", Path(look.__file__), f"for {other} it sends to `guide {t}`, which the {half}'s guide has not"
+    with contextlib.redirect_stdout(io.StringIO()) as told:  # (the command itself, as one types it: two that are there, and one that means something else to others)
+        look.look(tool().main.parser().parse_args(["look", "--desktop", "Button", "Dialog", "today"]))
+    if not all(w in told.getvalue() for w in ("desktop_ui::Button(", "desktop_ui::Dialog(", "`guide state time`")):
+        yield "GUIDE_NAME", Path(look.__file__), "`look Button Dialog today` does not tell of all three"
     for half, pkg in HALVES.items():
         for name, ((of, m), *_) in look.library(half).at.items():
             if of == pkg and m[1] == "fn" and re.fullmatch(r"[A-Z]\w*", name) and f"{pkg}::{name}(" not in look.show(name, half):
@@ -215,6 +227,10 @@ def code_faults(root, runs):
         if ("see: no faults" if runs else "new: ") not in said:
             yield "GUIDE_NEW", root / "packages" / HALVES[half] / "start", said[-3000:]
         tool().see.stage(str(OUT / APPS[half]), APPS[half].replace("-", "_"), half)
+    for half, asked in [(h, ui(OUT / APPS[h], "see", *WALKS[h])) for h in APPS] * runs:
+        said = asked.communicate()[0]
+        if "see: no faults" not in said:
+            yield "GUIDE_WALK", root / "packages" / HALVES[half] / "start", said[-3000:]
     yield from compile_faults(OUT, of, runs)
     for path, asked in [(p, planted(p)) for p in sorted((ROOT / "scripts/guide_red").glob("*.pion")) * runs]:
         yield from red_faults(path, asked.communicate()[0])

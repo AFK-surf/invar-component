@@ -6,6 +6,7 @@ import re
 from functools import lru_cache
 
 CHANGES = r"builtin::(?:Array|Map)::(?:push|insert|remove|extend|pop|clear|sort\w*|reverse|truncate|swap|set)$"  # (what such a thing does to itself)
+SORTS = r"(?:ordered_)?collections::arr_sort\w*$"  # (what does it to the array that it is given first)
 SIGNAL = r"signals::\w+::"
 
 
@@ -104,8 +105,11 @@ def target(call):
 def held(f):
     """An array that a signal holds, changed where it is and given back to the signal: that has the same one as before, and tells nobody."""
     for c in f.calls:
-        name = re.fullmatch(r"([a-z_]\w*)(?:\.\w+)*\s*", f.code[c["start_byte"]: c.get("op_byte", 0)])
-        b = name and re.match(CHANGES, target(c)) and f.means(name[1], c["start_byte"])
+        if re.match(SORTS, target(c)):
+            name = re.compile(r"[^(]*\(\s*([a-z_]\w*)(?:\.\w+)*\s*[,)]").match(f.code, c["start_byte"])
+        else:
+            name = re.match(CHANGES, target(c)) and re.fullmatch(r"([a-z_]\w*)(?:\.\w+)*\s*", f.code[c["start_byte"]: c.get("op_byte", 0)])
+        b = name and f.means(name[1], c["start_byte"])
         if not b:
             continue
         same = lambda at: f.means(name[1], at) is b

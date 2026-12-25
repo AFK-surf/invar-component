@@ -52,8 +52,8 @@ The four are the app's own:
 | a list, and a page for each | `all`, `walk/7` | shows the one or the other |
 
 - **The address says what is on the screen**: one signal says which thing is shown; the page, the list and `now` read it. A search or a filter is no address.
-- **A step is another page.** Beside their list `equipment/7` and `equipment/8` are one page, and Back leaves it; a thing that was deleted is the list's: `Store::page_at`.
-- What is open over the page goes as the address changes under it: `go` closes the dialog.
+- **A step is another page.** Beside their list `equipment/7` and `equipment/8` are one page, and Back leaves it; a thing that is gone counts as its list, so leaving it is no step: `Store::page_at`.
+- `go` closes what is open over the page.
 - Say an `id`, no name: letters and figures alone come back as they went.
 - **The app begins before its data is there**: go to the thing all the same, and look for it once the list has come: `Store::to_show`.
 

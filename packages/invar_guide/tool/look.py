@@ -368,7 +368,7 @@ def look(a):
         globals().update(ROOM=4 if len(a.names) < 3 else 1)
         out = [show(n, a.half, seen) or f"{n}: there is none; " + (instead(n, "", a.half) or "`guide components` has them all") for n in a.names]
         # (a name may be there and be something else than what one knows by it: `today` is a day of the calendar's)
-        also = [f"`{n}`" in ", ".join(ELSEWHERE).split(", ") and called(n, hs[0]) for n in a.names]
-        out = [f"{n}: what others call so is here: {', '.join(y)}\n" * (bool(y) and ": there is none; " not in x) + x for n, x, y in zip(a.names, out, also)]
+        also = [called(n, hs[0]) if f"`{n}`" in ", ".join(ELSEWHERE).split(", ") else [] for n in a.names]
+        out = [f"{n}: what others call so is here: {', '.join(y)}\n" * (y != [] and ": there is none; " not in x) + x for n, x, y in zip(a.names, out, also)]
         text = "\n\n".join(out) or "look: name some, as in `look Button Dialog`. `guide components` says which there are, and what for"
         print(text if len(text) <= MOST else text[: text.rfind("\n", 0, MOST - 80)] + "\n(cut here: ask for fewer names at a time)")
