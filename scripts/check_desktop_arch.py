@@ -33,9 +33,9 @@ Reuses `scripts/check_layers.py`'s comment/string stripper and its layer names (
      (`CURSOR_ON_STATIC`); the focus goes into an overlay and back by `headless::overlay` alone, never handed over in an
      overlay's file (`OVERLAY_FOCUS`); the window's keymap is the app's: no component calls `View::keymap`, which
      replaces the whole of it (`WINDOW_KEYMAP`); what the pointer chooses is `on_pointer_moved`, never a reaction to
-     `pointed()`, true too for what is scrolled under a pointer that stays still (`POINTER_STILL`); what takes a value and
-     leaves its name to the `Field` round it (`label?`) is tried in one with every other: named, described, wrong and
-     pressed with it (`FIELD_CONTROL`), and what may be off (`disabled~`) by its own say and by that of the form round it
+     `pointed()`, true too for what is scrolled under a pointer that stays still (`POINTER_STILL`); what takes a value
+     leaves its name to the `Field` round it (`label?`, never a name by default) and is tried in one with every other:
+     named, described, wrong and pressed with it (`FIELD_CONTROL`), and what may be off (`disabled~`) by its own say and by that of the form round it
      (`OFF_CONTROL`): each is in the list of the test that tries them all.
   8. Optical & multi-line alignment said once (`OPTICAL_LOCAL_FN`, `OPTICAL_LITERAL_DX`, `OPTICAL_DISC_MISSING`: a
      directional or asymmetric glyph alone in a disc or a square says its `optical=` decision, `OPTICAL_AUTO_STACKED`:
@@ -750,14 +750,17 @@ def check_window_keymap(root):
 COMPONENT_RE = re.compile(r"^pub fn ([A-Z]\w*)\s*(\()", re.M)
 IN_A_VIEW_RE = re.compile(r"\(\s*\w+\s*:\s*view::View\b")
 MAY_BE_NAMED_RE = re.compile(r"\blabel\?\s*:")
-TAKES_VALUE_RE = re.compile(r"\b(?:on_change|on_select|field)~\s*:")
+TAKES_VALUE_RE = re.compile(r"\b(?:on_change|on_select|on_files|field)~\s*:")
+# A value's control with a name of its own by default: the field round it would not name it.
+NAMES_ITSELF_RE = re.compile(r"\blabel~\s*:\s*\(\)\s*->\s*String\s*=")
+CHANGES_VALUE_RE = re.compile(r"\bon_change~\s*:")
+# What is several controls, each named by itself.
+NAMES_ITSELF = {"AmountPair", "PollComposer", "ScheduleSend"}
 MAY_BE_OFF_RE = re.compile(r"\bdisabled~\s*:")
 # What says `disabled` and is no control of its own, by name.
 OFF_NO_CONTROL = {
-    "ContextMenu",  # a right click on what the app put there: `context_menu_test.pion`
     "Field",  # what holds controls: every one of them is tried in a field and in a form that are off
     "FieldFrame",  # a box, no press of its own
-    "FieldLabel",  # words
     "Form",
     "ImageWell",  # what it does it asks the system for: `image_well_test.pion`
     "Tooltip",  # whether its tip shows
@@ -782,6 +785,11 @@ def check_control_tried(root):
             if not IN_A_VIEW_RE.match(said):
                 continue
             at = f"{rel}:{_line_at(stripped, m.start())}: `{name}`"
+            if NAMES_ITSELF_RE.search(said) and CHANGES_VALUE_RE.search(said) and name not in NAMES_ITSELF:
+                faults.append(
+                    f"[FIELD_CONTROL] {at} has a name of its own where its caller says none, so the `Field` round it does not name it; "
+                    f"say `label? : () -> String` and `field_name_of(parent, label, otherwise=…)`"
+                )
             if MAY_BE_NAMED_RE.search(said) and TAKES_VALUE_RE.search(said) and name not in named:
                 faults.append(
                     f"[FIELD_CONTROL] {at} may be given no `label` and is tried in no `Field`; put it in `field_test_controls` "

@@ -648,6 +648,14 @@ let _ = desktop_ui::Button(p, label=fn() { "a, b" }, on_press=fn() { go(x=1) }, 
                 check_doc_names.read.cache_clear()
                 left, _ = check_doc_names.faults_of(td, list(files), {doc: {"their_word"}})
                 assert not left and "; )" not in (Path(td) / doc).read_text(), f"--write left {left}"
+    # (what a library tells whoever uses it, in its strings: never a name that is in some string alone)
+    for told, want in (("`Button(label=…)`, `sink_of`", None), ("`KnobRow`", "DOC_WORD"), ("`Button(tint=…)`", "DOC_ARG "), ("`Kind::Gone`", "DOC_NAME")):
+        for rel in ("packages/desktop_ui/src/told.pion", "packages/desktop_audit/src/told.pion"):
+            with tempfile.TemporaryDirectory() as td:
+                files = {"packages/desktop_ui/src/button.pion": code, rel: f'// `old_word`\nfn t() -> String {{ "say {told}" }}\n'}
+                write_tree(Path(td), files)
+                found, _ = check_doc_names.faults_of(td, list(files), {})
+                assert any(want in f for f in found) if want else not found, f"told {told}: expected {want}, got {found}"
 
 
 def test_real_components_gate():

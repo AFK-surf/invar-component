@@ -553,6 +553,7 @@ def test_motion_and_curves():
         ("WINDOW_KEYMAP", "packages/desktop_ui/src/tip.pion", "pub fn T(v : Int, m : Int) -> Int {\n  v\n  .keymap (m)\n}\n"),
         ("FIELD_CONTROL", "packages/desktop_ui/src/knob.pion", "pub fn Knob(v : view::View, label? : () -> String, on_change~ : (Int) -> Unit) -> view::View { v }\n"),
         ("FIELD_CONTROL", "packages/desktop_ui/src/knob.pion", "// Knob(v)\npub fn Knob(\n  v : view::View,\n  label? : () -> String,\n  field~ : ui::Field,\n) -> view::View {\n  field_control(v)\n  v\n}\n"),
+        ("FIELD_CONTROL", "packages/desktop_ui/src/knob.pion", "pub fn Knob(\n  v : view::View,\n  on_change~ : (Int) -> Unit,\n  label~ : () -> String = fn() { words_here(v).form.knob },\n) -> view::View { v }\n"),
         ("OFF_CONTROL", "packages/desktop_ui/src/knob.pion", "pub fn Knob(v : view::View, label~ : () -> String, disabled~ : () -> Bool = fn() { false }) -> view::View { v }\n"),
         ("POINTER_STILL", "packages/desktop_ui/src/rows.pion", "pub fn R(r : Int, s : Int) -> Unit { r.reacts(fn() { r.pointed() }, at_start=false, fn(now : Bool) { if now { s.set(1) } }) }\n"),
         ("POINTER_STILL", "packages/desktop_ui/src/rows.pion", "pub fn R(r : Int, s : Int) -> Unit {\n  r\n  .reacts (fn() { pressable_hovered(r) }, fn(over) { if over && s.on() { show(s) } })\n}\n"),

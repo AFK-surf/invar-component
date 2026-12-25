@@ -309,7 +309,7 @@ pub fn MemberForm(parent : view::View, on_send~ : (String, String, String) -> Un
     let _ = desktop_ui::Field(body, label=fn() { "Name" }, required=true, children=fn(slot) {
       let _ = desktop_ui::Input(slot, field=name)
     })
-    let _ = desktop_ui::Field(body, label=fn() { "Email" }, required=true, description=fn() { "The invitation goes here." }, check=fn() {
+    let _ = desktop_ui::Field(body, label=fn() { "Email" }, required=true, description=fn() { "The invitation goes here." }, validate=fn() {
       if mail.text().contains("@") { None } else { Some("Enter an address like lin@example.com.") }
     }, children=fn(slot) {
       let _ = desktop_ui::Input(slot, field=mail, placeholder=fn() { "lin@example.com" })
@@ -326,7 +326,7 @@ What makes this right:
 - Every control stands in a `Field`, and nothing is told twice: the control is named, described, drawn wrong and off as
   its field says (`label`, `description`, `error`, `disabled`, `required`). A control on its own is told with its own
   `label=`, `invalid=` and `disabled=`.
-- The form checks itself as it is sent: a `required` field with nothing in it and a `check` that says something each say so
+- The form checks itself as it is sent: a `required` field with nothing in it and a `validate` that says something each say so
   under their control, the first has the keys, the foot counts them, and `on_submit` is not told. Nothing is wrong while a
   person types their first letter. There is no "tried" to keep, no guard in `on_submit`, no button turned off till all is
   filled in.
@@ -335,7 +335,7 @@ What makes this right:
 - One way to send: the foot's button with no `on_press`, Return wherever nothing else has a use for it, `⌘Return` anywhere in
   the form. The commit comes last, as the main call to action (`Ink`); Cancel before it (`Outline`).
 - In a `Dialog`, a `Sheet` or a `Drawer` there is no `Form` to send: put the `Field`s in it, and its `Primary` answer sends
-  them the same way.
+  them the same way. So does a `WizardStepper`'s `Next` with those of its step (`validate` is for what no field holds).
 - While it is being sent: `loading=` on that button, and `disabled=` on the `Form`, which turns off all it holds, once. Cancel,
   at the foot, stays.
 - Two fields side by side: a `row` with a gap round them. A text field takes the room there is, a `Select` is as wide as its

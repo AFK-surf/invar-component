@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Doc names gate: what the docs say of the libraries is in the code, under that name, taking those arguments.
 
-Reads the public declarations of every package and lays each tracked `.md` beside them. It compiles nothing.
+Reads the public declarations of every package and lays each tracked `.md` beside them, and what the libraries and their
+audits tell whoever uses them (`TELLS`: the names in backquotes in their strings, a fault's words). It compiles nothing.
 
   DOC_NAME      `package::Name` or `Type::Member` that is not there, in a block or in the prose
   DOC_ARG       a call that gives a public function an argument it does not take
@@ -36,6 +37,7 @@ MEMBER = re.compile(r"^  (?:pub +)?(?:mut +)?([A-Za-z_]\w*)", re.M)
 METHOD = re.compile(r"^(?:pub )?fn ([A-Z]\w*)::(\w+)", re.M)
 CASE = re.compile(r"^  ([A-Z][^\n]*)", re.M)
 STRING = re.compile(r'"(?:\\.|[^"\\\n])*"')
+STRING_OR_COMMENT = re.compile(r'"((?:\\.|[^"\\\n])*)"|//[^\n]*')
 
 
 class Fn:
@@ -167,6 +169,7 @@ ENUM = re.compile(r"\| `([\w:]+)` \| ([^|\n]*?) \|\n")
 SIDES = ("desktop", "mobile", "")
 CODE = (".pion", ".py", ".sh", ".toml", ".yml", ".mjs", ".cjs")
 NOT_OURS = {"THIRD_PARTY_NOTICES.md"}
+TELLS = re.compile(r"packages/\w+_(?:ui|audit)/src/(?!\w*_test\.pion)\w+\.pion")
 WHOLE = {"skills/invar-desktop/CATALOG.md": "desktop_ui", "docs/mobile/CATALOG.md": "mobile_ui"}
 HAPTICS = {
     "UISelectionFeedbackGenerator", "UIImpactFeedbackGenerator", "UINotificationFeedbackGenerator",
@@ -201,6 +204,8 @@ class Docs:
         self.pkgs, self.faults, self.read = packages(root), [], 0
         self.paths = {f[i:] for f in files for i in [0] + [m.end() for m in re.finditer("/", f)]}
         words = {side: set() for side in SIDES}
+        # (what stands in the code itself, and not in a string of it alone)
+        self.coded = {side: set() for side in SIDES}
         for f in files:
             if not f.endswith(CODE) or f.startswith("scripts/") and os.path.basename(f) == os.path.basename(__file__):
                 continue
@@ -211,6 +216,9 @@ class Docs:
                 here = set(re.findall(r"^(?:fn|let) (\w+)", text, re.M)) | set(re.findall(r'build_define\("(\w+)"\)', text))
             else:
                 here = set(re.findall(r"\w+", re.sub(r"//[^\n]*", "", text) if f.endswith(".pion") else text))
+                if f.endswith(".pion"):
+                    for side in {side_of(f), ""}:
+                        self.coded[side].update(re.findall(r"\w+", blank(text)))
             here.add(os.path.basename(f).split(".")[0])
             for side in SIDES:
                 if side_of(f) in ("", side) or side == "":
@@ -344,6 +352,20 @@ class Docs:
             if m.group().lstrip("./") not in self.paths and m.group() not in self.elsewhere:
                 self.fault("DOC_FILE", base + m.start(), f"no file `{m.group()}`")
 
+    def look_over_told(self, rel):
+        """What a source tells its reader in its strings."""
+        self.rel, self.text, self.edits = rel, read(os.path.join(self.root, rel)), []
+        coded = self.coded[side_of(rel)]
+        for s in STRING_OR_COMMENT.finditer(self.text):
+            for m in SPAN.finditer(s.group(1) or ""):
+                self.read += 1
+                span, at = m.group(2), s.start(1) + m.start(2)
+                self.names(span, at)
+                self.calls(span, at, False)
+                for w in WORD.finditer(span):
+                    if w.group() not in coded:
+                        self.fault("DOC_WORD", at + w.start(), f"`{w.group()}` is nowhere in the code")
+
     def look_over(self, rel):
         path = os.path.join(self.root, rel)
         self.rel, self.text, self.edits = rel, read(path), []
@@ -386,13 +408,15 @@ def in_order(said, there, part=False):
 
 
 def faults_of(root, files, elsewhere=None, write=False):
-    """Every fault of the `.md` files among `files`, and how many names in backquotes were read."""
+    """Every fault of the docs among `files` and of what the libraries tell, and how many names in backquotes were read."""
     elsewhere = ELSEWHERE if elsewhere is None else elsewhere
     docs = Docs(root, files, set(), write)
     for rel in files:
         if rel.endswith(".md") and rel not in NOT_OURS:
             docs.elsewhere = elsewhere.get("", set()) | elsewhere.get(rel, set())
             docs.look_over(rel)
+        elif TELLS.fullmatch(rel):
+            docs.look_over_told(rel)
     return docs.faults, docs.read
 
 

@@ -572,7 +572,7 @@ inside the box.
 | A player's bar (`media.pion`) | `AudioPlayer` at most 744 wide, corner 12, its bar 44 tall, 12 in and 10 from top and foot; over a picture 40 tall, 8 from top and foot; 12 between controls; under 388 wide 10 in, 4 between and no speed; controls 24 square (speed 48 wide), corner 6, glyph 20 (the download's 18), off at 45%; tips after 300 ms; times Footnote in the monospaced face, 36 wide |
 | A player's timeline, volume, speeds | track 6 in a line 24 tall, at least 64 long (24 under 324 wide), knob 3 × 22, 5 s an arrow; volume card 32 × 96, corner 8, 8 off its button, slider 80 long, track 4, knob 8; speeds 0.25 to 2 in a menu 128 wide; a download that came or began is shown 1590 ms |
 | Check box, radio | 16 square (corner 4) / 16 round, 1pt rim, mark 12 / dot 6, 8 to the label |
-| Table | head 32 in Footnote 500 tertiary, rows 36 in Body, cells 12 in, hairline between rows; `DataTable` body 10 rows tall, 4 rows overscan |
+| Table | head 32 in Footnote 500 tertiary, rows 36 in Body and a hairline under each past that, cells 12 in; `DataTable` body 10 rows tall, 4 rows overscan |
 | List row (`Item`) | at least 36 tall, 8 in, glyph 16, hover actions 14; people rows 48 |
 | Card, well | corner 12, padding 16, 12 between head, body and foot; well rows 12 in, 8 over and under, at least 40 |
 | Toast | 360 wide, padding 12, corner 8, stays 4000 ms; stack 24 off the corner, 3 showing, 12 peeking, each 0.05 smaller |

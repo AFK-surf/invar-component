@@ -22,13 +22,15 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
 
 - Dependencies only point down: tokens import no `desktop_ui`; atoms read tokens; nothing imports Invar's `lg` or `glass`.
 - A control that a `Field` may name (`label?`) is called by `field_name_of`, makes itself that field's by `field_control` on
-  the node that says what it is (`FIELD_CONTROL`), and says its own width once, by `natural_w` on what it returns. What
-  draws an edge of its own reads `field_invalid_here`. What lays rows says so (`row_holds`), and neither a field nor a row is
-  told to what opens over the page: no component asks which other one holds it.
-- Whether a control is off is asked once, first of all: `let disabled = pressable_off(parent, disabled)`, its own say or that
-  of what holds it. All it does, says and draws goes by that value; it fades itself once, by `pressable_off_alpha`. What
-  holds controls and is off says it to them: `pressable_goes_off` where it is off as one picture (a field, a row, a month's
-  days), `pressable_tells_off` where each control in it is (a form).
+  the node that says what it is (`FIELD_CONTROL`), and, where it takes the width of what it stands in, says once how wide it is
+  in a row, by `natural_w` on what it returns. What draws an edge of its own reads `field_invalid_here`. What lays rows says so
+  (`row_holds`), and neither a field nor a row is told to what opens over the page: a component asks what place it stands in
+  (`row_set_of`, `RowPlace`, `field_state_ctx`), never which other one holds it.
+- Every control asks once, first of all, whether it is off: `let disabled = pressable_off(parent, disabled)`, its own say or
+  that of what holds it. All it does, says and draws goes by that value, whatever the atoms it is made of ask for themselves
+  (each stands alone too); it fades itself once, by `pressable_off_alpha`. What holds controls and is off says it to them:
+  `pressable_goes_off` where it is off as one picture (a field, a row, a month's days), `pressable_tells_off` where each
+  control in it is (a form).
 - Invar icons follow the craft standard and motion vocabulary in `docs/invar-icons-spec.md`: shapes cut from true circles
   on one ladder of radii, tangent joints, a real silhouette, full and shared corners, flowing lines, few marks, no crumbs.
   A new icon moves only as the thing it shows moves in life (`icon_gesture`, on the beats of `icon_beat`); otherwise it
@@ -208,8 +210,8 @@ under a regular sheet blurred, no bend, drawn once and at rest after) is a subtr
   what `headless` makes doing so by itself; as `ui::field` does; one of a group gives them to the one beside
   it): never a component's own reading of `focused()`. `disabled` never says that a thing is not seen: that
   is `shown`, or its holder's `View::presses`, and lets go of them. Targets are at least `hit` (24pt).
-- What takes `disabled` hands it to all it holds that can be pressed or written in, and says itself off: it takes a row in
-  `turned_off_test.pion`, which holds each to telling nothing, being no stop of Tab and being read out off.
+- What takes `disabled` takes a row in `turned_off_test.pion`, which holds each, off by itself and by its form, to telling
+  nothing, being no stop of Tab and being read out off.
 - Hover and press are two steps, both from `a_pressable.pion` (`pressable_wash`, `pressable_lift`, `pressable_lit`), never
   `pointed() || press_shown()` written by hand. What is chosen and cannot be chosen again (a radio, a tab, a list's row)
   shows neither.

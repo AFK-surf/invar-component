@@ -15,11 +15,12 @@ each other (`scripts/check_cross_paradigm.py`, zero waivers). Only `packages/pla
 
 ## Packages
 
-### Shared (1 package)
+### Shared (2 packages)
 
 | Package | What it holds |
 |---|---|
 | `packages/invar_icons` | [Invar's own icons](docs/invar-icons-spec.md), the default of Desktop and of Mobile: the drawings and what draws them at any size and in any style, from a work tool's to a game's ([styles](skills/invar-icons/STYLES.md)). It imports neither paradigm |
+| `packages/invar_audit` | What a drawn page of either side is held to alike (`page_faults`), and how what is seen of it is told; `desktop_audit` and `mobile_audit` each add their own. It imports neither paradigm |
 
 ### Desktop (6 packages)
 

@@ -10,9 +10,11 @@ It houses two strictly isolated UI paradigms and a shared interactive playground
 - **Mobile** (`packages/mobile_{tokens,icon_pack,ui,audit,pages,shots,films,bench}`): detailed iOS/Android HIG, gesture,
   motion, preset, and audit rules live in [`packages/mobile_ui/AGENTS.md`](packages/mobile_ui/AGENTS.md) and
   [`docs/mobile/`](docs/mobile/CATALOG.md).
-- **Shared** (`packages/invar_icons`): Invar's own icons, drawn by the rules of
+- **Shared** (`packages/invar_{icons,audit}`). `packages/invar_icons`: Invar's own icons, drawn by the rules of
   [`docs/invar-icons-spec.md`](docs/invar-icons-spec.md). Both paradigms draw from it; it imports neither. How one is added,
-  moved, styled and reviewed: [`skills/invar-icons`](skills/invar-icons/SKILL.md).
+  moved, styled and reviewed: [`skills/invar-icons`](skills/invar-icons/SKILL.md). `packages/invar_audit`: what a drawn
+  page of either side is held to alike, and what of it is seen; it imports neither, and each side's own audit adds what is
+  its own (its words, its rules). A rule of both sides goes there, never into the two audits one by one.
 - **Playground** (`packages/playground`): the sole package allowed to depend on both `desktop_*` and `mobile_*`.
 
 ## Paradigm isolation (zero waivers)
@@ -33,9 +35,10 @@ It houses two strictly isolated UI paradigms and a shared interactive playground
   four-layer direction and atom-only painting (`scripts/check_layers.py`), architecture and design-language gates
   (`scripts/check_arch.py`), one OKLCH palette (`scripts/check_color.py`), every colour and `Lc` the docs quote worked out from
   the code (`scripts/check_doc_colors.py`; after a colour changes, `--write` puts the new figures in), every
-  public name and argument the docs say held to the declarations (`scripts/check_doc_names.py`; after a signature or an enum
-  changes, `--write` puts it right in the catalogs, and a new component takes its row there; a public name gone or turned
-  takes its row at the end of [`docs/upgrade.md`](docs/upgrade.md)), no control drawn by
+  public name and argument the docs say, or a library or an audit tells whoever uses it, held to the declarations
+  (`scripts/check_doc_names.py`; after a signature or an enum changes, `--write` puts it right in the catalogs, and a new
+  component takes its row there; a public name gone or turned takes its row at the end of
+  [`docs/upgrade.md`](docs/upgrade.md)), no control drawn by
   hand in the playground (`scripts/check_real_components.py`, whose list `scripts/playground_hand_drawn.txt` only shrinks),
   no playground test that waits by drawing every frame (`scripts/check_playground_waits.py`),
   showcase reach (`scripts/check_showcase.py`), hygiene (`scripts/check_hygiene.py`),

@@ -1,0 +1,280 @@
+///| What of a drawn page is seen, as every audit of either side asks it: grounds and lines, what a scroller moves, how
+///| opaque a thing is with all that holds it, words cut short and words said twice, letters clear of their disc, and a glyph
+///| there is none of.
+
+import "invar_icons"
+import "ui"
+import "view"
+
+///| How opaque `d` is seen: its own alpha times every group opacity over it.
+pub fn seen_alpha(d : view::Drawn) -> Double {
+  guard ui::view_tree() is Some(tree) else { return d.alpha }
+  let mut a = d.alpha
+  // (asked of every node that holds it: one faded for good is bound to nothing that changes)
+  let mut at = tree.view_of(d.id)
+  while at is Some(v) {
+    if tree.holds(v.id(), d.id) { a = a * tree.group_alpha_of(v.id()) }
+    at = v.parent()
+  }
+  a
+}
+
+///| Whether the node `id` is held by a scroll that scrolls across (`across`) or up and down (`!across`).
+pub fn align_scrolls(tree : view::Tree, id : view::NodeId, across : Bool) -> Bool {
+  if !tree.is_scroller(id) {
+    return false
+  }
+  match tree.view_of(id) {
+    Some(v) =>
+    match v.scroll_holding(across=true) {
+      Some(sc) =>
+      match sc.shown_by() {
+        Some(host) => if host.id() == id { across } else { !across }
+        None => !across
+      }
+      None => !across
+    }
+    None => !across
+  }
+}
+
+///| A ground's own alpha as it is seen (its ink's alpha by the node's).
+pub fn align_ground_alpha(d : view::Drawn) -> Double {
+  (d.ground & 0xFFL).to_int().to_double() / 255.0 * d.alpha
+}
+
+///| Whether `d` draws a ground of its own (a box with a fill, or a glass of its own over a clear fill).
+pub fn align_is_ground(d : view::Drawn) -> Bool {
+  d.w > 0.5 && d.h > 0.5 && d.words.length() == 0 && d.image is None && (align_ground_alpha(d) > 0.01 || (d.glass is Some(_) && d.alpha > 0.01))
+}
+
+///| Whether `d` is a line drawn between things: a ground of a seen fill (not a glass) a pixel or so thin.
+pub fn align_is_rule(d : view::Drawn) -> Bool {
+  align_is_ground(d) && align_ground_alpha(d) > 0.01 && ((d.h <= 1.01 && d.w >= 8.0) || (d.w <= 1.01 && d.h >= 8.0))
+}
+
+///| As much of the line `d` as is seen: what all that holds it leaves of it across, and up and down what is no scroller
+///| does (what one has moved out of sight is still there). None of the line under the last of some rows, cut away by what
+///| holds them.
+pub fn align_rule_seen(tree : view::Tree, drawn : Array[view::Drawn], d : view::Drawn) -> Option[view::Drawn] {
+  let (left, _, right, _) = tree.draw_clip_bounds(d.id)
+  let x = d.x.max(left)
+  let w = (d.x + d.w).min(right) - x
+  let mut y = d.y
+  let mut foot = d.y + d.h
+  for c in drawn {
+    if c.clips && c.clips_way != 2 && !tree.is_scroller(c.id) && tree.holds(c.id, d.id) {
+      y = y.max(c.y)
+      foot = foot.min(c.y + c.h)
+    }
+  }
+  if w <= 0.0 || foot <= y { None } else { Some(view::Drawn::{ ..d, x, y, w, h: foot - y }) }
+}
+
+///| The scrolls drawn in the frame drawn last: each node that scrolls, and whether it scrolls across.
+pub fn align_scrollers(tree : view::Tree, drawn : Array[view::Drawn]) -> Array[(view::NodeId, Bool)] {
+  let out : Array[(view::NodeId, Bool)] = []
+  for d in drawn {
+    if tree.is_scroller(d.id) {
+      out.push((d.id, align_scrolls(tree, d.id, true)))
+    }
+  }
+  out
+}
+
+///| Whether what holds `inner` scrolls `across` (or up and down) between `outer` and it.
+pub fn align_scrolled(
+  tree : view::Tree,
+  scrollers : Array[(view::NodeId, Bool)],
+  outer : Option[view::NodeId],
+  inner : view::NodeId,
+  across : Bool,
+) -> Bool {
+  for s in scrollers {
+    if s.1 != across || s.0 == inner || !tree.holds(s.0, inner) {
+      continue
+    }
+    match outer {
+      Some(o) => if s.0 == o || tree.holds(o, s.0) { return true }
+      None => return true
+    }
+  }
+  false
+}
+
+///| Whether the words reading `s` are drawn cut short (an ellipsis or lines left off), or not drawn
+///| at all.
+pub fn words_cut(t : ui::Tester, s : String) -> Bool {
+  match ui::view_tree() {
+    Some(tree) => {
+      for d in t.drawn() {
+        if d.words == s {
+          match tree.view_of(d.id) {
+            Some(v) => return v.words_cut_now()
+            None => ()
+          }
+        }
+      }
+    }
+    None => ()
+  }
+  true
+}
+
+///| Every run of words drawn cut short now (an ellipsis, lines left off), each once, in the order drawn: read them
+///| against the picture. No fault of themselves: a long name in a list is cut on purpose; a heading, a button's word or
+///| what went wrong never is.
+pub fn cut_words(t : ui::Tester) -> Array[String] {
+  let out : Array[String] = []
+  match ui::view_tree() {
+    Some(tree) => {
+      for d in t.drawn() {
+        if d.words != "" && seen_alpha(d) > 0.01 && !out.contains(d.words) {
+          match tree.view_of(d.id) {
+            Some(v) if v.words_cut_now() => out.push(d.words)
+            _ => ()
+          }
+        }
+      }
+    }
+    None => ()
+  }
+  out
+}
+
+///| Painted text beside a control that already says those words. Skip the control's own caption, headings, text whose
+///| exact node or an ancestor is hidden from what is read out, and what scrolls on its own: a label goes where its
+///| control goes, so a list's row and the same words over the page beside the list are two things.
+pub fn duplicate_control_labels(t : ui::Tester) -> Array[String] {
+  guard ui::view_tree() is Some(tree) else { return [] }
+  let named : Map[String, Array[view::SaidNode]] = Map::new()
+  for node in tree.said_order() {
+    if node.allowed && !node.hidden && node.said is Some(said) && heard_label_control(said.role) {
+      for text in [said.label, said.value, said.description] {
+        let words = text.trim().to_string()
+        if words != "" {
+          match named.get(words) {
+            Some(nodes) => nodes.push(node)
+            None => named.set(words, [node])
+          }
+        }
+      }
+    }
+  }
+  let faults : Array[String] = []
+  for d in t.drawn() {
+    let words = d.words.trim().to_string()
+    guard d.alpha > 0.05 && named.get(words) is Some(controls) && tree.reads_out(d.id) else { continue }
+    guard tree.view_of(d.id) is Some(label) else { continue }
+    if tree.said_of(d.id) is Some(said) && said.role == view::Role::Heading { continue }
+    let mut own_caption = false
+    for control in controls {
+      if control.id == d.id || tree.holds(control.id, d.id) {
+        own_caption = true
+        break
+      }
+    }
+    if own_caption { continue }
+    let parents = heard_label_ancestors(tree, label)
+    let scroller = heard_label_scroller(label)
+    for control in controls {
+      let (x, y, w, h) = control.rect
+      let across = d.x < x + w && x < d.x + d.w
+      let alongside = d.y < y + h && y < d.y + d.h
+      let next_line = d.y < y + h + d.h && y < d.y + 2.0 * d.h
+      guard (alongside || (across && next_line)) && tree.view_of(control.id) is Some(v) else { continue }
+      guard heard_label_scroller(v) == scroller else { continue }
+      let mut shared = false
+      for id in heard_label_ancestors(tree, v, past=words) {
+        if parents.contains(id) {
+          shared = true
+          break
+        }
+      }
+      if shared {
+        faults.push(words)
+        break
+      }
+    }
+  }
+  faults
+}
+
+///| Layout boxes up to the nearest named or semantic container, including that container; `past`: on through what is called
+///| by those words alone (a control's own group, `Group "Tags"` round `TextField "Tags"`).
+fn heard_label_ancestors(tree : view::Tree, node : view::View, past? : String) -> Array[view::NodeId] {
+  let parents : Array[view::NodeId] = []
+  let mut above = node.parent()
+  while above is Some(parent) {
+    let id = parent.id()
+    parents.push(id)
+    if tree.said_of(id) is Some(said) && past != Some(said.label) { break }
+    above = parent.parent()
+  }
+  parents
+}
+
+///| Which scroller moves `node` up and down with what stands round it (its number); none where nothing does.
+fn heard_label_scroller(node : view::View) -> Option[Int] {
+  if node.parent() is Some(above) && above.scroll_holding() is Some(scroll) { Some(scroll.serial()) } else { None }
+}
+
+///| Whether this role owns a control name, rather than a heading for a collection of content.
+fn heard_label_control(role : view::Role) -> Bool {
+  match role {
+    Button | Link | Checkbox | Switch | Radio | RadioGroup | Slider | TextField | ProgressBar |
+    Combobox | Tab | MenuItem | MenuItemCheckbox | MenuItemRadio | Option => true
+    _ => false
+  }
+}
+
+///| Letters in the middle of a disc of their own (an avatar's initials) that stand clear of its round as they are drawn.
+///| Their box is as tall as a line, so its corners come nearer the round than any letter does.
+pub fn disc_letters(drawn : Array[view::Drawn]) -> Array[String] {
+  let out : Array[String] = []
+  for i, d in drawn {
+    if d.words == "" || d.words.length() > 6 || out.contains(d.words) {
+      continue
+    }
+    let (x, y) = (d.x + d.w / 2.0, d.y + d.h / 2.0)
+    let mut at = i - 1
+    while at >= 0 {
+      let g = drawn[at]
+      if g.words == "" && g.ground != 0L && x >= g.x && x <= g.x + g.w && y >= g.y && y <= g.y + g.h {
+        let r = g.w / 2.0
+        if (g.w - g.h).abs() < 0.5 && g.radius >= r - 0.5 {
+          // (a capital is 0.74 of its size tall)
+          let across = (x - g.x - r).abs() + d.w / 2.0
+          let down = (y - g.y - r).abs() + d.words_look.size * 0.37
+          if (across * across + down * down).sqrt() <= r - 1.0 {
+            out.push(d.words)
+          }
+        }
+        break
+      }
+      at = at - 1
+    }
+  }
+  out
+}
+
+///| The glyphs of `drawn` asked for by a name no icon has, each said with the names near it. `asked`: that name, of a glyph
+///| (`""` where an icon has it), as each side keeps it (`glyph_unknown_ctx`).
+pub fn unknown_icons(drawn : Array[view::Drawn], asked~ : (view::View) -> String) -> Array[String] {
+  let out : Array[String] = []
+  guard ui::view_tree() is Some(tree) else { return out }
+  for d in drawn {
+    // (a glyph is a square; one with no picture draws nothing in it)
+    if d.words != "" || d.shapes.length() > 0 || d.w <= 0.0 || (d.w - d.h).abs() > 0.01 {
+      continue
+    }
+    guard tree.view_of(d.id) is Some(v) else { continue }
+    let name = asked(v)
+    if name != "" {
+      let near = invar_icons::invar_near(name)
+      let meant = if near.length() > 0 { "; near it: \{near.join(", ")}" } else { "" }
+      out.push("\"\{name}\" at (\{d.x}, \{d.y}) \{d.w}×\{d.h}: no icon has that name, so nothing is drawn\{meant}")
+    }
+  }
+  out
+}
