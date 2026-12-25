@@ -296,7 +296,7 @@ pub fn MyLongChat(parent : view::View, messages : signals::Signal[Array[MyMessag
         // (a row is taken again for another message: which side it is on is followed, as its words are)
         for mine in [true, false] {
           r.show(fn() { my_message(messages, key()).mine == mine }, fn(b : view::View) -> Unit {
-            let side = if mine { mobile_ui::MessageSide::Mine } else { mobile_ui::MessageSide::Theirs }
+            let side = if mine { mobile_ui::MessageSide::Outgoing } else { mobile_ui::MessageSide::Incoming }
             let _ = mobile_ui::MessageBubble(b, text=fn() { my_message(messages, key()).text }, side~)
           }, at_once=true)
         }
