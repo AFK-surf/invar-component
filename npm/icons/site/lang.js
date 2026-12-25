@@ -37,7 +37,7 @@
     if (window.wanted !== to) return false;
     now = to;
     // (each part says its own language, so that none is laid out for the change of another)
-    const parts = [...document.querySelectorAll("body > :is(a, header, aside, footer, p), main > *")];
+    const parts = [...document.querySelectorAll("body > :is(a, header, nav, footer, p), main > *")];
     const seen = parts.map((part) => part.getBoundingClientRect()).map((r) => r.bottom > 0 && r.top < innerHeight);
     parts.forEach((part, i) => seen[i] && say(part));
     parts.forEach((part, i) => seen[i] || later(() => now === to && say(part)));

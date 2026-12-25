@@ -241,9 +241,10 @@ const come = new IntersectionObserver((all) => {
 }, { rootMargin: "900px" });
 for (const id of Object.keys(parts)) come.observe($(id));
 
-const tongue = select($("lang"), {
+const tongues = ["lang", "tongue"].map((id) => select($(id), {
   draw: (name, size) => see.draw(name, size),
   onChange: async (to) => {
+    for (const one of tongues) one.value = to;
     try {
       localStorage.setItem("invar-icons-lang", to);
     } catch {}
@@ -253,7 +254,8 @@ const tongue = select($("lang"), {
     heard();
     later(heard);
   },
-});
-tongue.value = wanted;
+}));
+for (const one of tongues) one.value = wanted;
+$("menu").addEventListener("click", (e) => e.target.closest("a") && $("menu").hidePopover());
 dock();
 document.documentElement.dataset.ready = "";

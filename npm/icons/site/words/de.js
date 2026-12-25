@@ -88,7 +88,7 @@ export const ui = {
   "What if an icon is missing?": "Und wenn ein Icon fehlt?",
   "Open an issue on GitHub and say what it should mean.": "Öffne ein Issue auf GitHub und sag, was es bedeuten soll.",
   "Open an issue": "Issue öffnen",
-  "On this page": "Auf dieser Seite", "Sentence": "Satz", "Examples": "Beispiele", "Styles": "Stile", "Get the icons": "Icons holen", "Source": "Quellcode", "MIT licensed": "MIT-Lizenz",
+  "Get the icons": "Icons holen", "Source": "Quellcode", "MIT licensed": "MIT-Lizenz",
   "Copied": "Kopiert", "Could not copy": "Kopieren nicht möglich",
   "The icons could not be loaded. Reload the page, or see them on GitHub.": "Die Icons konnten nicht geladen werden. Lade die Seite neu oder sieh sie dir auf GitHub an.",
 };
