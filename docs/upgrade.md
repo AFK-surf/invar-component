@@ -707,3 +707,5 @@ A change to a public name adds its row here, in the pull request that makes it.
 | `desktop_ui::{dropdown, Dropdown}` | none: the card the pickers open. `Popover` holds what you like, `Select` and `Combobox` a list, `Input(suggestions=)` and `TokenField(suggestions=)` what is meant by the words typed in them |
 | Desktop: a menu (`MenuButton`, `DropdownMenu`, `SplitButton`, `Menubar`, `ContextMenu`) opened as the mouse was let go | it opens as the button goes down, and one stroke chooses: held 200 ms or more, it is let go on a row. A finger opens it as it is let go, as before |
 | Desktop: a menu's button, a popover's, a title of a `NavigationMenu` said to a screen reader nothing of what it opens | that it opens a menu or a card, and whether that is up: an app that added it with `says_over` takes it out |
+| `desktop_ui::{menu_rows, MenuPanel}` | none: what the menus are made of. `MenuButton`, `DropdownMenu`, `ContextMenu`, `Menubar` take the entries, `MenuList` lists them in a page |
+| `desktop_ui::MenuEntry::{ … }` written out | takes `closes: true`, or make it by `MenuEntry::item`, `check` and the like |
