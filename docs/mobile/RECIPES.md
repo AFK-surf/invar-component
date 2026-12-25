@@ -4,6 +4,7 @@ Common screens put together from public components only, as the example pages in
 recipe is a short, complete piece of code and points at the page that does the same in full. They assume
 
 ```pion
+import "invar_icons"
 import "mobile_tokens"
 import "mobile_ui"
 import "nav"
@@ -84,7 +85,7 @@ pub fn MyIssues(parent : view::View) -> view::View {
         })
       })
       let _ = mobile_ui::NavBar(v, title=fn() { "Sync streaks across devices" }, subtitle=fn() { id }, mode=mobile_ui::TitleMode::Large, scrolled=fn() { sc.drawn_now() }, scroll=fn() { Some(sc) }, room~, leading=fn(l) {
-        let _ = mobile_ui::IconButton(l, icon="chevron-left", label=fn() { "Back" }, on_press=fn() { let _ = stack.pop() })
+        let _ = mobile_ui::IconButton(l, icon=invar_icons::chevron_left(), label=fn() { "Back" }, on_press=fn() { let _ = stack.pop() })
       })
     })
   })
@@ -108,7 +109,7 @@ fn my_customize(root : view::View, sheet : mobile_ui::SheetHost, presence : mobi
   }, content=fn(c : view::View) -> Unit {
     let _ = mobile_ui::SheetGroups(c, children=fn(w : view::View) -> Unit {
       let _ = mobile_ui::WellGroup(w, label=fn() { "Display" }, children=fn(g : view::View) -> Unit {
-        let _ = mobile_ui::WellRow(g, title=fn() { "Show sub-issues" }, icon="git-branch", trailing=fn(e : view::View) -> Unit {
+        let _ = mobile_ui::WellRow(g, title=fn() { "Show sub-issues" }, icon=invar_icons::git_branch(), trailing=fn(e : view::View) -> Unit {
           let _ = mobile_ui::Toggle(e, label=fn() { "Show sub-issues" }, on=fn() { sub_issues.get() }, on_change=fn(v) { sub_issues.set(v) })
         })
       })
@@ -142,8 +143,8 @@ fn my_thread(root : view::View, col : view::View) -> Unit {
   })
   let _ = mobile_ui::MessageBubble(col, text=fn() { "Plan a day in Lisbon" }, on_long_press=fn(v : view::View) {
     menu.show(v, fn() { [
-      mobile_ui::MenuItem::new("Copy", on_press=fn() { () }, icon="copy"),
-      mobile_ui::MenuItem::new("Delete", on_press=fn() { () }, icon="trash", destructive=true, section=true),
+      mobile_ui::MenuItem::new("Copy", on_press=fn() { () }, icon=invar_icons::copy()),
+      mobile_ui::MenuItem::new("Delete", on_press=fn() { () }, icon=invar_icons::trash(), destructive=true, section=true),
     ] }, long_press=true)
   })
   let _ = mobile_ui::ContextMenu(root, host=menu)
@@ -166,7 +167,7 @@ fn my_sidebar(w : view::View, order : signals::Signal[Array[String]]) -> Unit {
   let _ = mobile_ui::ReorderList(
     w,
     items=fn() { order.get() },
-    icon=fn(name) { if name == "Inbox" { "inbox" } else { "star" } },
+    icon=fn(name) { if name == "Inbox" { invar_icons::inbox() } else { invar_icons::star() } },
     badge=fn(name) { if name == "Inbox" { "3" } else { "" } },
     on_move=fn(from, to) { order.set(mobile_ui::reorder_moved(order.untracked(), from, to)) },
     label=fn() { "Sidebar" },
@@ -243,8 +244,8 @@ pub fn MyWindow(parent : view::View, chrome~ : mobile_ui::SystemChromeHost) -> v
     let unread = signals::signal(true)
     let tabs = fn() {
       [
-        mobile_ui::TabItem::new("Today", icon="home"),
-        mobile_ui::TabItem::new("Inbox", icon="bell", badge=fn() { if unread.get() { mobile_ui::BadgeKind::Dot } else { mobile_ui::BadgeKind::NoBadge } }),
+        mobile_ui::TabItem::new("Today", icon=invar_icons::home()),
+        mobile_ui::TabItem::new("Inbox", icon=invar_icons::bell(), badge=fn() { if unread.get() { mobile_ui::BadgeKind::Dot } else { mobile_ui::BadgeKind::NoBadge } }),
       ]
     }
     // (the system's places are there over a pushed page too: going to another leaves it. A press on the place on screen is
@@ -262,7 +263,7 @@ pub fn MyWindow(parent : view::View, chrome~ : mobile_ui::SystemChromeHost) -> v
         // (its own button in the system's bar hands `on_press` where it stands, so the menu opens out of it)
         let _ = mobile_ui::NavBar(base, title=fn() { "Today" }, mode=mobile_ui::TitleMode::Large, actions=fn() {
           [
-            mobile_ui::BarAction::new("more", icon="more-horizontal", label=fn() { "More" }, on_press=fn(from : view::View) {
+            mobile_ui::BarAction::new("more", icon=invar_icons::more_horizontal(), label=fn() { "More" }, on_press=fn(from : view::View) {
               menu.show(from, fn() { [mobile_ui::MenuItem::new("Mark all read", on_press=fn() { unread.set(false) })] })
             }),
           ]

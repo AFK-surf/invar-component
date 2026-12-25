@@ -15,6 +15,7 @@ All blocks assume a package with `[render_thread] enabled = true` and these impo
 
 ```pion frag
 import "headless_core"
+import "invar_icons"
 import "mobile_tokens"
 import "mobile_ui"
 import "nav"
@@ -113,15 +114,15 @@ pub fn MyApp(parent : view::View) -> view::View {
       let _ = mobile_ui::MobileShell(
         base,
         tabs=fn() { [
-          mobile_ui::TabItem::new("Home", icon="home"),
-          mobile_ui::TabItem::new("Inbox", icon="inbox", badge=fn() { mobile_ui::BadgeKind::Count("3") }),
-          mobile_ui::TabItem::new("Settings", icon="settings"),
+          mobile_ui::TabItem::new("Home", icon=invar_icons::home()),
+          mobile_ui::TabItem::new("Inbox", icon=invar_icons::inbox(), badge=fn() { mobile_ui::BadgeKind::Count("3") }),
+          mobile_ui::TabItem::new("Settings", icon=invar_icons::settings()),
         ] },
         selected=fn() { tab.get() },
         on_select=fn(i) { tab.set(i) },
         presence~,
         // (the action circle beside the tab capsule: the app's one main action, here a task in a sheet)
-        action=("plus", fn() { "New reminder" }, fn() { sheet.open() }),
+        action=(invar_icons::plus(), fn() { "New reminder" }, fn() { sheet.open() }),
         page=fn(col : view::View, i : Int) -> Unit {
           scrolls[i].find(col)
           // (the room the large title takes; the shell's column already clears the status bar)
@@ -191,7 +192,7 @@ fn my_pushed_page(v : view::View, stack : nav::NavController[String], title : St
     })
   })
   let _ = mobile_ui::NavBar(v, title=fn() { title }, mode=mobile_ui::TitleMode::Large, scrolled=fn() { sc.drawn_now() }, scroll=fn() { Some(sc) }, room~, leading=fn(l : view::View) -> Unit {
-    let _ = mobile_ui::IconButton(l, icon="chevron-left", label=fn() { "Back" }, on_press=fn() { let _ = stack.pop() })
+    let _ = mobile_ui::IconButton(l, icon=invar_icons::chevron_left(), label=fn() { "Back" }, on_press=fn() { let _ = stack.pop() })
   })
 }
 ```
@@ -224,7 +225,7 @@ fn my_edit_sheet(root : view::View, sheet : mobile_ui::SheetHost, presence : mob
     let _ = mobile_ui::SheetGroups(c, children=fn(w : view::View) -> Unit {
       let _ = mobile_ui::WellGroup(w, label=fn() { "Reminder" }, children=fn(g : view::View) -> Unit {
         let _ = mobile_ui::TextField(g, field=name, placeholder=fn() { "Name" }, label=fn() { "Name" }, style=mobile_ui::FieldStyle::InRow)
-        let _ = mobile_ui::WellRow(g, title=fn() { "Notify me" }, icon="bell", trailing=fn(e : view::View) -> Unit {
+        let _ = mobile_ui::WellRow(g, title=fn() { "Notify me" }, icon=invar_icons::bell(), trailing=fn(e : view::View) -> Unit {
           let _ = mobile_ui::Toggle(e, label=fn() { "Notify me" }, on=fn() { notify.get() }, on_change=fn(now) { notify.set(now) })
         })
         let _ = mobile_ui::MenuRow(g, title=fn() { "Repeat" }, value=fn() { repeats[repeat.get()] }, on_open=fn(row : view::View) {
@@ -303,8 +304,8 @@ pub fn MyInbox(parent : view::View) -> view::View {
           r,
           host=swipes,
           label=fn() { "Conversation \{key()}" },
-          leading=fn() { [mobile_ui::swipe_action(label="Pin", icon="bookmark", tone=mobile_ui::SwipeActionTone::SwipePositive, on_press=fn() { toast.show(mobile_ui::ToastKind::Note, fn() { "Pinned" }) })] },
-          trailing=fn() { [mobile_ui::swipe_action(label="Archive", icon="archive", tone=mobile_ui::SwipeActionTone::SwipeAccent, on_press=fn() {
+          leading=fn() { [mobile_ui::swipe_action(label="Pin", icon=invar_icons::bookmark(), tone=mobile_ui::SwipeActionTone::SwipePositive, on_press=fn() { toast.show(mobile_ui::ToastKind::Note, fn() { "Pinned" }) })] },
+          trailing=fn() { [mobile_ui::swipe_action(label="Archive", icon=invar_icons::archive(), tone=mobile_ui::SwipeActionTone::SwipeAccent, on_press=fn() {
             let gone = signals::untracked(key)
             ids.set(my_without(ids.untracked(), gone))
             toast.show(mobile_ui::ToastKind::Success, fn() { "Archived" })
@@ -365,8 +366,8 @@ fn my_menus(root : view::View, col : view::View) -> Unit {
     let _ = mobile_ui::Gap(d, step=mobile_tokens::Spacing::Xl)
     let _ = mobile_ui::ContextMenuTrigger(d, host=menu, label=fn() { "Note" }, items=fn() {
       [
-        mobile_ui::MenuItem::new("Copy", on_press=fn() { () }, icon="copy"),
-        mobile_ui::MenuItem::new("Delete", on_press=fn() { () }, icon="trash", destructive=true, section=true),
+        mobile_ui::MenuItem::new("Copy", on_press=fn() { () }, icon=invar_icons::copy()),
+        mobile_ui::MenuItem::new("Delete", on_press=fn() { () }, icon=invar_icons::trash(), destructive=true, section=true),
       ]
     }, children=fn(c : view::View) -> Unit {
       let _ = mobile_ui::Banner(c, title=fn() { "Hold me" }, text=fn() { "A context menu opens out of this card." })
@@ -436,7 +437,7 @@ pub fn MyDot(parent : view::View, label~ : String, on_press~ : () -> Unit) -> vi
       mobile_ui::pressable_sink_of(disc, by=hit)
       mobile_ui::pressable_wash(disc, by=hit, feel=mobile_ui::PressFeel::Wash(mobile_ui::SurfaceKind::Pill))
       let _ = disc.fixed(d, d).center().points(view::Live::Is(false))
-      let _ = mobile_ui::Glyph(disc, name="plus", size=mobile_tokens::g_16, optical=true)
+      let _ = mobile_ui::Glyph(disc, name=invar_icons::plus(), size=mobile_tokens::g_16, optical=true)
     })
   })
 }

@@ -91,6 +91,7 @@ fn main() -> Int {
 
 import "desktop_tokens"
 import "desktop_ui"
+import "invar_icons"
 import "signals"
 import "view"
 
@@ -98,11 +99,11 @@ import "view"
 fn shell_groups() -> Array[desktop_ui::SidebarGroup] {
   [
     desktop_ui::SidebarGroup::new("", items=[
-      desktop_ui::SidebarItem::new("inbox", "Inbox", icon="inbox", badge="12"),
-      desktop_ui::SidebarItem::new("drafts", "Drafts", icon="file-text"),
+      desktop_ui::SidebarItem::new("inbox", "Inbox", icon=invar_icons::inbox(), badge="12"),
+      desktop_ui::SidebarItem::new("drafts", "Drafts", icon=invar_icons::file_text()),
     ]),
     desktop_ui::SidebarGroup::new("Projects", items=[
-      desktop_ui::SidebarItem::new("launch", "Launch plan", icon="folder", items=[
+      desktop_ui::SidebarItem::new("launch", "Launch plan", icon=invar_icons::folder(), items=[
         desktop_ui::SidebarItem::new("launch-brief", "Brief"),
       ]),
     ], folds=true),
@@ -113,9 +114,9 @@ fn shell_groups() -> Array[desktop_ui::SidebarGroup] {
 fn shell_commands() -> Array[desktop_ui::CommandItem] {
   let cmd = [desktop_tokens::KeyMod::Command]
   [
-    desktop_ui::CommandItem::new("new", "New Draft", group="Create", glyph="file-plus", mods=cmd, shortcut="N"),
-    desktop_ui::CommandItem::new("inbox", "Go to Inbox", group="Navigate", glyph="inbox", keywords=["mail"]),
-    desktop_ui::CommandItem::new("dark", "Toggle Dark Mode", group="View", glyph="moon"),
+    desktop_ui::CommandItem::new("new", "New Draft", group="Create", glyph=invar_icons::file_plus(), mods=cmd, shortcut="N"),
+    desktop_ui::CommandItem::new("inbox", "Go to Inbox", group="Navigate", glyph=invar_icons::inbox(), keywords=["mail"]),
+    desktop_ui::CommandItem::new("dark", "Toggle Dark Mode", group="View", glyph=invar_icons::moon()),
   ]
 }
 
@@ -196,6 +197,7 @@ What makes this right:
 
 import "desktop_tokens"
 import "desktop_ui"
+import "invar_icons"
 import "signals"
 import "ui"
 import "view"
@@ -240,7 +242,7 @@ pub fn MemberForm(parent : view::View, on_save~ : (String, String, String) -> Un
         let _ = desktop_ui::Input(slot, field=name, label=fn() { "Name" }, placeholder=fn() { "Lin Wu" }, on_change=fn(s) { name_now.set(s) })
       })
       let _ = desktop_ui::Field(g, label=fn() { "Email" }, required=true, description=fn() { "Invitations go here." }, field=mail, error=mail_error, children=fn(slot) {
-        let _ = desktop_ui::Input(slot, field=mail, label=fn() { "Email" }, placeholder=fn() { "lin@example.com" }, leading="mail", clear=true, on_change=fn(s) { mail_now.set(s) })
+        let _ = desktop_ui::Input(slot, field=mail, label=fn() { "Email" }, placeholder=fn() { "lin@example.com" }, leading=invar_icons::mail(), clear=true, on_change=fn(s) { mail_now.set(s) })
       })
     })
     let _ = desktop_ui::FieldGroup(body, title=fn() { "Access" }, children=fn(g) {
@@ -288,6 +290,7 @@ What makes this right:
 
 import "desktop_tokens"
 import "desktop_ui"
+import "invar_icons"
 import "signals"
 import "ui"
 import "view"
@@ -306,7 +309,7 @@ pub fn ProjectActions(parent : view::View, on_delete~ : () -> Unit) -> view::Vie
   let entries = fn() -> Array[desktop_ui::MenuEntry] {
     [
       desktop_ui::MenuEntry::header("Project"),
-      desktop_ui::MenuEntry::item("Rename…", icon="pencil", mods=[desktop_tokens::KeyMod::Command], key="R", on_press=fn() {
+      desktop_ui::MenuEntry::item("Rename…", icon=invar_icons::pencil(), mods=[desktop_tokens::KeyMod::Command], key="R", on_press=fn() {
         rename.show(title=fn() { "Rename project" }, message=fn() { "Links to it keep working." }, actions=[
           desktop_ui::DialogAction::new(fn() { "Cancel" }, on_press=fn() { () }),
           desktop_ui::DialogAction::new(fn() { "Rename" }, on_press=fn() { () }, kind=desktop_ui::DialogActionKind::Primary),
@@ -316,7 +319,7 @@ pub fn ProjectActions(parent : view::View, on_delete~ : () -> Unit) -> view::Vie
       }),
       desktop_ui::MenuEntry::check("Show completed", checked=fn() { done.get() }, on_toggle=fn(v) { done.set(v) }),
       desktop_ui::MenuEntry::rule(),
-      desktop_ui::MenuEntry::item("Delete…", icon="trash", destructive=true, on_press=fn() {
+      desktop_ui::MenuEntry::item("Delete…", icon=invar_icons::trash(), destructive=true, on_press=fn() {
         confirm.show(title=fn() { "Delete “Launch plan”?" }, message=fn() { "Its 24 files go for good. This can’t be undone." }, confirm_label=fn() { "Delete project" }, on_confirm=on_delete)
       }),
     ]
@@ -328,16 +331,16 @@ pub fn ProjectActions(parent : view::View, on_delete~ : () -> Unit) -> view::Vie
     .gap(view::Live::By(fn() { desktop_tokens::theme(row).gap(desktop_tokens::sp_8) }))
     // (a tip per control of one group: the next one's shows at once as the pointer goes along the row)
     let _ = desktop_ui::Tooltip(row, text=fn() { "Filters" }, group=tips, children=fn(w) {
-      let _ = desktop_ui::IconButton(w, icon="filter", label=fn() { "Filters" }, on_press=fn() { filters.open() })
+      let _ = desktop_ui::IconButton(w, icon=invar_icons::filter(), label=fn() { "Filters" }, on_press=fn() { filters.open() })
     })
     let _ = desktop_ui::Popover(row, open=view_open, label=fn() { "View options" }, trigger=fn(t) {
-      let _ = desktop_ui::Button(t, label=fn() { "View" }, on_press=fn() { view_open.set(!view_open.get()) }, kind=desktop_ui::ButtonKind::Outline, icon="sliders")
+      let _ = desktop_ui::Button(t, label=fn() { "View" }, on_press=fn() { view_open.set(!view_open.get()) }, kind=desktop_ui::ButtonKind::Outline, icon=invar_icons::sliders())
     }, content=fn(card) {
       let _ = desktop_ui::Switch(card, label=fn() { "Show completed" }, on=fn() { done.get() }, on_change=fn(v) { done.set(v) })
     })
     let _ = desktop_ui::DropdownMenu(row, label=fn() { "More actions" }, entries~, feel=desktop_ui::PressFeel::RowWash, along=view::Along::End, trigger=fn(t) {
       let _ = t.fixed(desktop_tokens::mark_28, desktop_tokens::mark_28).center()
-      let _ = desktop_ui::Glyph(t, name="more-horizontal", ink=desktop_ui::Ink::Secondary)
+      let _ = desktop_ui::Glyph(t, name=invar_icons::more_horizontal(), ink=desktop_ui::Ink::Secondary)
     })
     // (the modal layers: one of each for the page, opened from anywhere through its host)
     let _ = desktop_ui::Sheet(row, host=filters, title=fn() { "Filters" }, description=fn() { "Narrow the board down." }, actions=[
@@ -407,6 +410,7 @@ What the library does for you, and what you must not undo:
 
 import "desktop_tokens"
 import "desktop_ui"
+import "invar_icons"
 import "signals"
 import "view"
 
@@ -450,7 +454,7 @@ pub fn InvoicesPage(parent : view::View, rows~ : Array[Invoice], weekly~ : () ->
     let _ = page.box(fn(cards : view::View) -> Unit {
       let _ = cards.row(view::Live::Is(true)).gap(gap(desktop_tokens::sp_12))
       let _ = desktop_ui::MetricCard(cards, label=fn() { "Billed" }, value=total, trend=weekly, format=money, change=fn() { 0.124 }, caption=fn() { "vs last week" })
-      let _ = desktop_ui::StatCard(cards, label=fn() { "Open invoices" }, value=fn() { rows.length().to_double() }, glyph="file-text")
+      let _ = desktop_ui::StatCard(cards, label=fn() { "Open invoices" }, value=fn() { rows.length().to_double() }, glyph=invar_icons::file_text())
     })
     let _ = desktop_ui::ChartContainer(page, title=fn() { "Billed by week" }, description=fn() { "Last eight weeks" }, children=fn(body) {
       let _ = desktop_ui::BarChart(body, data=fn() { [desktop_ui::chart_data("billed", weekly(), label="Billed")] }, categories=fn() { ["W1", "W2", "W3", "W4", "W5", "W6", "W7", "W8"] }, format=money)
@@ -463,7 +467,7 @@ pub fn InvoicesPage(parent : view::View, rows~ : Array[Invoice], weekly~ : () ->
       row_id=fn(i) { rows[i].id },
       selected=fn() { chosen.get() },
       on_select=fn(ids) { chosen.set(ids) },
-      actions=[desktop_ui::DataTableAction::new("download", fn() { "Download" }, on_press=fn(_i) { () })],
+      actions=[desktop_ui::DataTableAction::new(invar_icons::download(), fn() { "Download" }, on_press=fn(_i) { () })],
       page_size=20,
       placeholder=fn() { "Filter invoices" },
     )
@@ -497,6 +501,7 @@ What makes this right:
 
 import "desktop_tokens"
 import "desktop_ui"
+import "invar_icons"
 import "signals"
 import "ui"
 import "view"
@@ -524,7 +529,7 @@ pub fn AgentChat(
   let field = ui::Field::new()
   let mode = signals::signal(0)
   let scroller = desktop_ui::MessageScrollerHost::new()
-  let modes = [desktop_ui::ComposerMode::new("doc-checklist", "Plan"), desktop_ui::ComposerMode::new("code", "Build")]
+  let modes = [desktop_ui::ComposerMode::new(invar_icons::doc_checklist(), "Plan"), desktop_ui::ComposerMode::new(invar_icons::code(), "Build")]
   let turn_of = fn(key : String) -> Option[Turn] {
     for t in turns() {
       if t.key == key {

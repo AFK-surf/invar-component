@@ -235,7 +235,7 @@ pub fn MySkillPage(parent : view::View) -> view::View {
       let _ = mobile_ui::ToggleRow(col, title=fn() { "Haptics" }, on=fn() { haptics.get() }, on_change=fn(now) { haptics.set(now) })
       let _ = mobile_ui::Gap(col, step=mobile_tokens::Spacing::X3l)
       let _ = mobile_ui::WellGroup(col, label=fn() { "Account" }, children=fn(g : view::View) -> Unit {
-        let _ = mobile_ui::WellRow(g, title=fn() { "Notifications" }, icon="bell", on_press=fn() { () })
+        let _ = mobile_ui::WellRow(g, title=fn() { "Notifications" }, icon=invar_icons::bell(), on_press=fn() { () })
       })
     })
     // 2. bars and floats, after the column: they lie over it

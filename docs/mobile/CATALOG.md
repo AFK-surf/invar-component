@@ -292,7 +292,7 @@ pub fn MyLongChat(parent : view::View, messages : signals::Signal[Array[MyMessag
       short_at_end=true,
       top=fn(v : view::View) -> Double { mobile_ui::nav_bar_room(v) },
       foot=tail,
-      empty=fn(e : view::View) -> Unit { let _ = mobile_ui::EmptyState(e, icon="chat", title=fn() { "Say hello" }) },
+      empty=fn(e : view::View) -> Unit { let _ = mobile_ui::EmptyState(e, icon=invar_icons::chat(), title=fn() { "Say hello" }) },
       row=fn(r : view::View, key : () -> String) -> Unit {
         let _ = mobile_ui::Spacer(r, h=fn() { mobile_tokens::sp_12 })
         // (a row is taken again for another message: which side it is on is followed, as its words are)
@@ -310,7 +310,7 @@ pub fn MyLongChat(parent : view::View, messages : signals::Signal[Array[MyMessag
     // goes down behind it)
     let _ = mobile_ui::ScreenLayer(root, children=fn(l : view::View) -> Unit {
       mobile_tokens::provide_safe_area(l, 0.0, signals::untracked(fn() { mobile_tokens::foot_of(root) }) + mobile_tokens::composer_h)
-      let _ = mobile_ui::FAB(l, icon="arrow-down", label=fn() { "Back to newest" }, kind=mobile_ui::FabKind::Floating, hidden=fn() { sc.follows_now() }, on_press=fn() { place.to_end(glide=true) })
+      let _ = mobile_ui::FAB(l, icon=invar_icons::arrow_down(), label=fn() { "Back to newest" }, kind=mobile_ui::FabKind::Floating, hidden=fn() { sc.follows_now() }, on_press=fn() { place.to_end(glide=true) })
     })
     let _ = mobile_ui::Composer(root, field=ui::Field::new(), on_add=fn() { () }, on_send=fn(s : String) {
       on_send(s)
