@@ -707,4 +707,4 @@ A change to a public name adds its row here, in the pull request that makes it.
 | Desktop: a `DataTable` with no `on_select` had check boxes all the same, and a press on a row did nothing that was seen | rows are chosen only where `on_select` is given: without it no check boxes, and the foot says how many rows there are. One that only drew a choice of the app's (`selected`) and wants the boxes says `on_select` |
 | Desktop: a `DataTable`'s row opened by an action called "Open", by hand | `on_open=`: Return, a second press at once, and one press where rows are not chosen. A press on a row now takes the keys there; Shift with a press or an arrow chooses all on the way, Command-A all, and Escape, while any is chosen, none: in a dialog the first Escape lets go of them, the second closes it |
 | Desktop: another page, order or search of a `DataTable` left its rows scrolled where they were | from the first row |
-| `desktop_ui::TableWords` written out whole | with `rows` too: how many rows there are, in words |
+| `desktop_ui::TableWords` written out whole | with `rows` (how many rows there are, in words) and `no_rows` too |
