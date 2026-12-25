@@ -1,0 +1,159 @@
+///| A carousel (organism): slides one wide side by side, one shown, its track sliding on `m_slide` from where it is drawn;
+///| dots under it say which is shown and go to their slide, quiet round buttons at their ends to the one before and
+///| after (none before the first, none after the last), never over what a slide says; `←` `→` with the keyboard's
+///| focus in it.
+
+import "desktop_tokens"
+import "headless"
+import "invar_icons"
+import "motion"
+import "signals"
+import "view"
+
+///| A carousel of `count` (followed) slides in `parent`'s width, `slide(v, i)` building the `i`th, the one `index` says shown;
+///| `label` what a screen reader calls it; `arrows`: its side buttons drawn (else its holder steps it). Its track slides on `m_slide`, laying nothing out.
+#render_thread
+pub fn Carousel(
+  parent : view::View,
+  count~ : () -> Int,
+  index~ : signals::Signal[Int],
+  slide~ : (view::View, Int) -> Unit,
+  label~ : () -> String = fn() { words_here(parent).media.carousel },
+  arrows~ : Bool = true,
+) -> view::View {
+  let many = signals::computed(fn(_was : Option[Int]) -> Int { count() })
+  let count = fn() { many.get() }
+  let way = motion::NodeWay::new(signals::untracked(fn() { index.get() }).to_double())
+  parent.box(fn(c : view::View) -> Unit {
+    let _ = c
+    .fills_across(view::Live::Is(true))
+    .shrink(view::Live::Is(0.0))
+    .gap(view::Live::Is(desktop_tokens::carousel_dots_above))
+    .says(view::Live::By(fn() { Some(view::said(view::Role::Group, label=label(), value=(words_here(c).common.out_of)((index.get() + 1).to_string(), count().to_string()))) }))
+    let step = fn(to : Int) {
+      if to >= 0 && to < signals::untracked(count) {
+        index.set(to)
+      }
+    }
+    // (its laid width asked for while building, so the very first step already knows how far a slide goes)
+    let _ = signals::untracked(fn() { c.laid_size_told() })
+    c.reacts(fn() { index.get() }, at_start=false, fn(i : Int) {
+      desktop_tokens::go_way(way, c, i.to_double(), desktop_tokens::m_slide, reach=match c.laid_size_told() { Some((w, _)) => w; None => 0.0 }, tint=0.0, marks_turn=true)
+    })
+    let _ = c.on_focused_key(fn(k : view::Key) -> Bool {
+      if k.mods != 0 {
+        return false
+      }
+      let along = direction_step(c, k.code)
+      if along != 0 {
+        step(signals::untracked(fn() { index.get() }) + along)
+      }
+      along != 0
+    })
+    let _ = c.box(fn(viewport : view::View) -> Unit {
+      let _ = viewport.fills_across(view::Live::Is(true)).clips(view::Live::Is(true))
+      let _ = viewport.box(fn(track : view::View) -> Unit {
+        let _ = track.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+        let _ = slid_along(track, way, fn(w : Double, t : Double) -> Double { -way.value_at(t) * w })
+        track.each(fn() { carousel_places(count()) }, fn(i : Int) -> Int { i }, at_once=true, contents=true, fn(slot : view::View, i : signals::Signal[Int]) -> Unit {
+          let at = i.untracked()
+          let _ = slot.box(fn(s : view::View) -> Unit {
+            let _ = s
+            .width_share(view::Live::Is(1.0))
+            .shrink(view::Live::Is(0.0))
+            .clips(view::Live::Is(true))
+            .hides(view::Live::By(fn() { index.get() != at }))
+            slide(s, at)
+          })
+        })
+      })
+    })
+    // (its dots: which is shown, each going to its slide)
+    let _ = c.box(fn(dots : view::View) -> Unit {
+      let _ = dots
+      .row(view::Live::Is(true))
+      .lies_along(view::Live::Is(view::Lies::Middle))
+      .lines_up(view::Live::Is(Some(view::Along::Middle)))
+      .gap(view::Live::Is(desktop_tokens::carousel_dot_gap))
+      // (the one before and after, at the dots' ends: never over what a slide says)
+      let side = fn(icon : invar_icons::Icon, name : (MediaWords) -> String, able : () -> Bool, by : Int) {
+        if arrows {
+          let _ = IconButton(dots, icon~, label=fn() { name(words_here(dots).media) }, on_press=fn() { step(signals::untracked(fn() { index.get() }) + by) }, kind=IconButtonKind::Ghost, size=IconButtonSize::Compact, shape=IconButtonShape::Round, disabled=fn() { !able() })
+        }
+      }
+      side(invar_icons::chevron_left(), fn(w) { w.previous_slide }, fn() { index.get() > 0 }, -1)
+      carousel_dots(dots, count, index, step)
+      side(invar_icons::chevron_right(), fn(w) { w.next_slide }, fn() { index.get() < count() - 1 }, 1)
+    })
+  })
+}
+
+///| Which of `count` dots a point `x` along their strip is nearest to, `pad` the room before the first; from the other
+///| end where `rtl`.
+fn carousel_dot_at(x : Double, count : Int, pad : Double) -> Int {
+  let pitch = desktop_tokens::carousel_dot + desktop_tokens::carousel_dot_gap
+  let i = ((x - pad + desktop_tokens::carousel_dot_gap / 2.0) / pitch).floor().to_int()
+  if i < 0 { 0 } else if i >= count { count - 1 } else { i }
+}
+
+///| The places of `count` slides, the first first.
+fn carousel_places(count : Int) -> Array[Int] {
+  let out : Array[Int] = []
+  for i in 0..<count {
+    out.push(i)
+  }
+  out
+}
+
+///| A carousel's `count` (followed) dots in `row`: radios in one group, each read out as its slide of how many (`one_of`: one stop of Tab,
+///| the arrow keys, Home and End going between them). Dots this close have no room for a target each: a press goes to
+///| the slide of the dot nearest it, as the system's page control does, that dot lit under the pointer and whole while held. The group
+///| reaches `hit` tall about them and half the gap past the first and the last, never over the arrow beside it; laid out
+///| as its dots alone.
+fn carousel_dots(row : view::View, count : () -> Int, index : signals::Signal[Int], go : (Int) -> Unit) -> Unit {
+  let d = desktop_tokens::carousel_dot
+  let gap = desktop_tokens::carousel_dot_gap
+  let wide = fn() { count().to_double() * (d + gap) - gap }
+  let _ = row.box(fn(strip : view::View) -> Unit {
+    let near = signals::signal(-1)
+    let find = fn() -> Int {
+      match strip.pointer_here() {
+        Some((x, _)) => signals::untracked(fn() { carousel_dot_at(span_from_start(strip, x, 0.0, wide() + gap), count(), gap / 2.0) })
+        None => -1
+      }
+    }
+    let _ = pressable(strip, label=fn() { words_here(strip).media.slides }, on_press=fn() {
+      let i = find()
+      if i >= 0 {
+        go(i)
+      }
+    }, feel=PressFeel::None)
+    let _ = strip.on_pointer_moved(fn() { near.set(find()) })
+    let over = (hit_of(strip) - d) / 2.0
+    let _ = strip
+    .row(view::Live::Is(true))
+    .center()
+    .gap(view::Live::Is(gap))
+    .width(view::Live::By(fn() { Some(wide() + gap) }))
+    .height(view::Live::Is(Some(d + 2.0 * over)))
+    .margin(view::Live::Is((-gap / 2.0, -over, -gap / 2.0, -over)))
+    .shrink(view::Live::Is(0.0))
+    .focusable(view::Live::Is(false))
+    one_of(strip, label=fn() { words_here(strip).media.slides }, selected=fn() { index.get() }, on_select=go, axis=headless::GroupAxis::Horizontal, children=fn(group) {
+      strip.each(fn() { carousel_places(count()) }, fn(i : Int) -> Int { i }, at_once=true, contents=true, fn(slot : view::View, i : signals::Signal[Int]) -> Unit {
+        let at = i.untracked()
+        let _ = slot.box(fn(dot : view::View) -> Unit {
+          let shown = desktop_tokens::way_on(dot, fn() { index.get() == at }, spec=desktop_tokens::m_choose, tint=1.0)
+          let _ = carousel_dot(dot, shown=fn() {
+            let lit = if pressable_held(dot) { 1.0 } else if near.get() == at || dot.pointed() { pressable_lit(strip) } else { 0.0 }
+            let on = shown.shown(dot)
+            if lit > on { lit } else { on }
+          })
+          one_of_item(group, dot, at, label=fn() { (words_here(dot).media.slide_of)(at + 1, count()) })
+          // (a control's arrow over it, as over the strip round it)
+          let _ = focus_ring_on(dot, by=dot).cursor(view::Live::Is(Some(pressable_cursor(false, true))))
+        })
+      })
+    })
+  })
+}

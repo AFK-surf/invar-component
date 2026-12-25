@@ -1,0 +1,161 @@
+import "desktop_audit"
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| A carousel `wide` points wide of `count` slides (three), its index in `index`.
+fn carousel_test_scene(index : signals::Signal[Int], count~ : () -> Int = fn() { 3 }, wide~ : Double = 480.0) -> ui::Tester {
+  test_support_tester(test_support_preset(), fn(p) {
+    let _ = p.box(fn(holder : view::View) -> Unit {
+      let _ = holder.width(view::Live::Is(Some(wide)))
+      let _ = Carousel(holder, count~, index~, slide=fn(s, i) {
+        let _ = s.height(view::Live::Is(Some(200.0)))
+        let _ = Body(s, text=fn() { "Slide \{i + 1} title" })
+      })
+    })
+  })
+}
+
+test "carousel: the side buttons and the dots go between slides, the track sliding on the compositor; none before the first" {
+  let index = signals::signal(0)
+  let t = carousel_test_scene(index)
+  surfaces_support_check(t.all(view::Role::Button, label="Previous slide")[0].disabled, "none before the first")
+  let x0 = test_support_words(t, "Slide 2 title").x
+  let _ = surfaces_support_composited(t, fn() { t.click(view::Role::Button, label="Next slide") }, label="next", exempt=0)
+  surfaces_support_check(index.get() == 1, "the second")
+  let x1 = test_support_words(t, "Slide 2 title").x
+  surfaces_support_check(test_support_near(x0 - x1, 480.0, tol=0.5), "slid one across: \{x0 - x1}")
+  let (dx, dy, dw, dh) = t.get(view::Role::RadioGroup, label="Slides").rect
+  t.tap(dx + dw - 2.0, dy + dh / 2.0)
+  desktop_audit::walk_on(t, 60)
+  surfaces_support_check(index.get() == 2 && t.all(view::Role::Button, label="Next slide")[0].disabled, "the last by its dot")
+  assert_eq(test_support_idle(t), 0)
+  t.dispose()
+}
+
+test "carousel: sent back on its way, the track slows and turns once at the speed it had, never stopped dead" {
+  // (sent back while fast, and as many frames in as the Tester's judge of steady motion took its turn for a stop)
+  for wait in [12, 38, 40, 52] {
+    let index = signals::signal(0)
+    let t = carousel_test_scene(index, wide=1100.0)
+    let period = 1000.0 / 240.0
+    t.set_frame_period(period)
+    let mut was = test_support_words(t, "Slide 1 title").x
+    let mut step = 0.0
+    let mut turns = 0
+    let mut most = 0.0
+    index.set(2)
+    for i in 0..<(wait + 60) {
+      if i == wait { index.set(1) }
+      t.frame(ms=period)
+      let now = test_support_words(t, "Slide 1 title").x
+      let go = now - was
+      if i >= wait {
+        if go * step < 0.0 { turns = turns + 1 }
+        if (go - step).abs() > most { most = (go - step).abs() }
+      }
+      was = now
+      step = go
+    }
+    // (12.5: the spring's own pull a slide away; a speed dropped as it is sent back is far more)
+    surfaces_support_check(turns == 1 && most < 12.5, "sent back after \{wait} frames: turned \{turns} times, its step \{most} other at most from a frame to the next")
+    t.dispose()
+  }
+}
+
+test "carousel: slides that come and go: a dot each, one more to go on to, the one shown left as it is" {
+  let (index, n, reads) = (signals::signal(2), signals::signal(3), signals::ref_new(0))
+  let t = carousel_test_scene(index, count=fn() {
+    reads.v = reads.v + 1
+    n.get()
+  })
+  let shown = test_support_words(t, "Slide 3 title")
+  let next = fn() { t.all(view::Role::Button, label="Next slide")[0].disabled }
+  surfaces_support_check(next(), "none after the last")
+  reads.v = 0
+  n.set(5)
+  desktop_audit::walk_on(t, 30)
+  surfaces_support_check(reads.v == 1, "how many asked once a change: \{reads.v}")
+  let now = test_support_words(t, "Slide 3 title")
+  surfaces_support_check(now.id == shown.id && test_support_near(now.x, shown.x), "the one shown as it was")
+  surfaces_support_check(!next() && t.all(view::Role::Radio).length() == 5, "a dot each: \{t.all(view::Role::Radio).length()}")
+  n.set(3)
+  desktop_audit::walk_on(t, 30)
+  surfaces_support_check(next() && t.all(view::Role::Radio).length() == 3 && t.find("Slide 4 title") is None, "two gone")
+  t.dispose()
+}
+
+test "carousel: its dots are one target 24pt tall, clear of the arrows; a press goes to the slide of the dot nearest it, the arrow keys go between them" {
+  let index = signals::signal(0)
+  let t = carousel_test_scene(index)
+  let strip = t.get(view::Role::RadioGroup, label="Slides")
+  let (x, y, w, h) = strip.rect
+  surfaces_support_check(w >= desktop_audit::min_target() && h >= desktop_audit::min_target(), "a pointer's least: \{w}×\{h}")
+  // (radios, one stop of Tab: the arrows go between them)
+  for _i in 0..<4 {
+    if t.focused() is Some(f) && f.role == view::Role::Radio { break }
+    t.tab()
+  }
+  surfaces_support_check(t.focused() is Some(f) && f.label == "Slide 1 of 3", "the dots take the keys")
+  t.key(ui::key_code_right)
+  desktop_audit::walk_on(t, 60)
+  surfaces_support_check(index.get() == 1, "an arrow goes to the next: \{index.get()}")
+  // (nothing pressed lies over anything else pressed)
+  let (px, _, pw, _) = t.all(view::Role::Button, label="Previous slide")[0].rect
+  let (nx, _, _, _) = t.all(view::Role::Button, label="Next slide")[0].rect
+  surfaces_support_check(px + pw <= x + 0.01 && x + w <= nx + 0.01, "clear of the arrows: \{px + pw}, \{x} … \{x + w}, \{nx}")
+  // (each dot by a press on it or up to half the gap beside it, above it and below)
+  let dots : Array[view::Drawn] = []
+  for d in t.drawn() {
+    if test_support_near(d.w, desktop_tokens::carousel_dot) && test_support_near(d.h, desktop_tokens::carousel_dot) {
+      dots.push(d)
+    }
+  }
+  assert_eq(dots.length(), 3)
+  // (one not shown lit under the pointer, over it and over the strip above it)
+  for up in [0.0, desktop_tokens::carousel_dot] {
+    t.leave()
+    desktop_audit::walk_on(t, 20)
+    let rest = t.frame_hash()
+    t.move_to(dots[2].x + dots[2].w / 2.0, dots[2].y + dots[2].h / 2.0 - up)
+    desktop_audit::walk_on(t, 20)
+    surfaces_support_check(t.frame_hash() != rest && t.cursor() == view::Cursor::Arrow, "lit \{up} over it")
+  }
+  // (held, a step more)
+  let (hx, hy) = (dots[2].x + dots[2].w / 2.0, dots[2].y + dots[2].h / 2.0)
+  t.move_to(hx, hy)
+  desktop_audit::walk_on(t, 20)
+  let lit = t.frame_hash()
+  t.touch(0, hx, hy)
+  desktop_audit::walk_on(t, 20)
+  surfaces_support_check(t.frame_hash() != lit, "held is a step past pointed at")
+  t.touch(2, x - 60.0, hy + 60.0)
+  desktop_audit::walk_on(t, 20)
+  let reach = desktop_tokens::carousel_dot_gap / 2.0 - 0.5
+  for i, d in dots {
+    for at in [d.x - reach, d.x + d.w / 2.0, d.x + d.w + reach] {
+      for down in [y + 1.0, y + h - 1.0] {
+        index.set((i + 1) % 3)
+        desktop_audit::walk_on(t, 60)
+        t.tap(at, down)
+        desktop_audit::walk_on(t, 60)
+        surfaces_support_check(index.get() == i, "dot \{i} pressed at \{at}, \{down}: \{index.get()}")
+      }
+    }
+  }
+  t.dispose()
+}
+
+test "carousel: the very first step glides rather than jumps, its track part way across mid-step" {
+  let index = signals::signal(0)
+  let t = carousel_test_scene(index)
+  let x0 = test_support_words(t, "Slide 2 title").x
+  t.click(view::Role::Button, label="Next slide")
+  let _ = t.frames(3, ms=16.0)
+  let mid = test_support_words(t, "Slide 2 title").x
+  surfaces_support_check(mid < x0 - 1.0 && mid > x0 - 480.0 + 1.0, "part way across on the first step: \{x0 - mid} of 480")
+  desktop_audit::walk_on(t, 60)
+  surfaces_support_check(test_support_near(x0 - test_support_words(t, "Slide 2 title").x, 480.0, tol=0.5), "arrives one across")
+  t.dispose()
+}
