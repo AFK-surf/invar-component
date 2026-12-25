@@ -18,8 +18,8 @@ earlier, and Back closes the last first: so the sheets, then menu, question, ale
 is read out as the one thing there is. So no `over`, no shade, no height of your own. A sheet's height you choose: `detents=[.Large]` for a form, `fit=fn() { true }` for a few rows,
 nothing said for what one also reads half open.
 
-**Undo, or ask?** What can be brought back is done at once and told with Undo: `Store::remove`. What cannot, or touches other people, is asked first, and the question says what goes:
-`me_leave`. What was typed in a sheet that is swept away is still there, and asked about: `LoanSheet`.
+**Undo, or ask?** What can be brought back is done at once and told with Undo: `Store::remove`; for good in the toast's `on_gone=`. What cannot, or touches other people, is asked first, and the question says what goes:
+`me_leave`. What is half typed: `closes=` on the `Sheet` or the `NavPage`, asked as one leaves it by any way; ask your question there and say `false`.
 
 **Words.** The title is the act or the question; the answer repeats its verb, "Delete", never "OK" or "Yes". In a menu, seven at most; what deletes stands last, red, under a rule. A
 toast says what was done in one line and is gone in seconds: what one has to know stays in the page (`Banner`, the field).
@@ -41,13 +41,13 @@ pub fn FolderRow(v : view::View, menu~ : mobile_ui::MenuHost, alert~ : mobile_ui
   })
 }
 
-///| One word asked for. Left empty, the old name stays.
+///| One word asked for. While there is none, Rename is off.
 fn folder_rename(alert : mobile_ui::AlertHost, name : signals::Signal[String]) -> Unit {
   let typed = ui::Field::new(text=name.untracked())
   alert.show(title=fn() { "Rename" }, field=mobile_ui::AlertField::new(typed, placeholder=fn() { "Name" }), actions=fn() {
     [
       mobile_ui::AlertAction::new("Cancel", style=.AlertCancel, on_press=fn() { () }),
-      mobile_ui::AlertAction::new("Rename", preferred=true, on_press=fn() { if typed.text().trim() != "" { name.set(typed.text().trim()) } }),
+      mobile_ui::AlertAction::new("Rename", preferred=true, disabled=fn() { typed.text().trim() == "" }, on_press=fn() { name.set(typed.text().trim()) }),
     ]
   })
 }

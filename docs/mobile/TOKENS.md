@@ -541,7 +541,7 @@ phone is `Android`). Never the look: Android is not drawn as Material.
 | Slider | track 6, knob 38 × 24 (1.32× held) | `slider_track_h`, `slider_knob_w/h` |
 | FAB | 56 disc, glyph 24, 16 from the edge | `fab_d` |
 | Toolbar | buttons 44, main disc 52, 12 apart, at most 3 a side | `toolbar_primary_d` |
-| Toast | at least 48, at most 360 wide; stays 2400 ms, 5000 with an action | `toast_min_h`, `toast_max_w`; `toast_ms`, `toast_act_ms` |
+| Toast | at least 48, at most 360 wide; stays 2400 ms, 5000 with an action, at most 4000 once another waits (10000 with a screen reader); 3 wait | `toast_min_h`, `toast_max_w`; `toast_ms`, `toast_act_ms`, `toast_waited_ms`, `toast_waited_read_ms`, `toast_waits` |
 | Dialog / alert | at most 360 wide, 24 in, answers `Button` `L` | `dialog_most_w`, `dialog_pad` |
 | Sheet | at most 414 wide; grabber 36 × 5, 6 under its top | `sheet_most_w`, `grabber_w/h` |
 | Popover / tooltip | 300 wide, arrow 24 × 11 / 240 wide, line 32 | `popover_w`, `tooltip_max_w` |

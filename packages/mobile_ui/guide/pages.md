@@ -24,7 +24,7 @@ Keep the starter's frame, and put your pages into it, each written like the one 
   box round a box.
 - **In a wide window**, a tablet's or a browser's, `AppFrame` shows a page beside the list it was opened from. Write for a phone, and look at yours there once: `resize 1024 768`.
 
-**Back** works by itself, by the edge and by Android's: what lies on top goes first, then the pushed page, then the tab. What else it should close says `v.takes_back(…)`.
+**Back** works by itself, by the edge and by Android's: what lies on top goes first, then the pushed page, then the tab. What else it should close says `v.takes_back(…)`; a page with something half typed in it says `closes=` (`guide overlays`).
 
 ## Settings
 

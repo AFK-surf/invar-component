@@ -149,9 +149,9 @@ WINDOW_SIZE_WHITELIST = {
 }
 
 # A component's own keys are `View::on_focused_key`, its keys only while the focus is in it; `View::on_key` hears every
-# key of the window: an overlay's Escape and a showing tip's, no other.
+# key of the window: an overlay's Escape, a showing tip's and a stack's way back a page, no other.
 WINDOW_KEY_RE = re.compile(r"\.on_key(?:_first)?\s*\(")
-WINDOW_KEY_WHITELIST = {"base.pion", "tooltip.pion"}
+WINDOW_KEY_WHITELIST = {"base.pion", "nav_stack.pion", "tooltip.pion"}
 
 # A window has one keymap and `View::keymap` replaces the whole of it: it is the app's to say, in no file of ours.
 WINDOW_KEYMAP_RE = re.compile(r"\.keymap\s*\(")
@@ -816,6 +816,9 @@ def check_radius_static(root):
 
 # What can be turned off and has no row in `turned_off_test.pion`: why not.
 TURNED_OFF_NO_ROW = {
+    "AlertAction::new": "one answer of an alert, its others and its × on: held in alert_test.pion",
+    "DialogAction::new": "one choice of a confirmation, its others and its × on: held in dialog_test.pion",
+    "SheetHead": "its ✓ alone, its × on: held in icon_button_test.pion",
     "slider_hand": "a finger's hand on a track another control made: held through Slider, RangeSlider and the colour tracks",
     "Tooltip": "turns off the tip alone, never what it stands on: held in tooltip_test.pion",
 }
