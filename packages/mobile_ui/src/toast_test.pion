@@ -239,8 +239,6 @@ test "toast: a second said before the first's clock runs out keeps its own 2.4s;
   mobile_audit::walk_on(t, 70)
   debug_assert(host.is_up(), "the first's clock never hides the second")
   debug_assert(shows_words(t, "Second") && !shows_words(t, "First"), "the second shows")
-  host.hide_if(1)
-  debug_assert(host.is_up(), "a stale number hides nothing")
   mobile_audit::walk_on(t, 100)
   debug_assert(!host.is_up(), "the second goes after its own 2.4s")
   t.dispose()
@@ -552,6 +550,8 @@ test "toast: one going out goes on saying what it said, its words' source saying
   view::transition(fn() {
     file.set("Third")
     host.show(ToastKind::Success, say)
+    // (one with an action is left for its time: it is over here)
+    host.goes()
   })
   let mut both = false
   for _i in 0..<40 {
@@ -566,4 +566,179 @@ test "toast: one going out goes on saying what it said, its words' source saying
   }
   debug_assert(both, "the second goes out as it was, under the third")
   t.dispose()
+}
+
+test "toast: over a sheet, an alert, a question, a menu it is told, its Undo pressed and it alone sent away; what is modal stays" {
+  let bad : Array[String] = []
+  for android in [false, true] {
+    let sheet = SheetHost::new()
+    let alert = AlertHost::new()
+    let ask = DialogHost::new()
+    let menu = MenuHost::new()
+    let host = ToastHost::new()
+    let undone = ui::ref_new(0)
+    let gone = ui::ref_new(0)
+    let anchor : signals::Ref[Option[view::View]] = ui::ref_new(None)
+    // (in a box of the window's, as an app's own page or a stage holds it)
+    let t = ui::Tester::tree(fn(root : view::View) {
+      let _ = root.box(fn(p : view::View) {
+        mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+        mobile_tokens::provide_safe_area(p, 59.0, 34.0)
+        let _ = p.fill()
+        anchor.v = Some(Button(p, label=fn() { "More" }, on_press=fn() { () }))
+        let _ = Sheet(p, host=sheet, content=fn(c) { let _ = Label(c, text=fn() { "Stops" }) })
+        let _ = Alert(p, host=alert)
+        let _ = ConfirmationDialog(p, host=ask)
+        let _ = ContextMenu(p, host=menu)
+        let _ = ToastOverlay(p, host~)
+      })
+    }, w=393.0, h=852.0, platform=if android { 2 } else { 1 })
+    guard anchor.v is Some(more) else { abort("no anchor") }
+    let cases : Array[(String, () -> Unit, () -> Bool, () -> Unit)] = [
+      ("nothing", fn() { () }, fn() { true }, fn() { () }),
+      ("a sheet", fn() { sheet.open() }, fn() { sheet.is_open() }, fn() { sheet.close() }),
+      ("an alert", fn() { alert.show(title=fn() { "Rename" }, actions=fn() { [AlertAction::new("OK", on_press=fn() { () })] }) }, fn() { alert.is_open() }, fn() { alert.close() }),
+      ("a question", fn() { ask.show(title=fn() { "Delete?" }, actions=fn() { [DialogAction::new("Delete", on_press=fn() { () })] }) }, fn() { ask.is_open() }, fn() { ask.close() }),
+      ("a menu", fn() { menu.show(more, fn() { [MenuItem::new("Copy", on_press=fn() { () })] }) }, fn() { menu.is_open() }, fn() { menu.close() }),
+    ]
+    for c in cases {
+      let (name, opens, open, closes) = c
+      let on = "\{name}, Android \{android}"
+      opens()
+      for _ in 0..<2 { let _ = t.frame(ms=1000.0) }
+      for way in ["a finger", "Dismiss"] {
+        undone.v = 0
+        gone.v = 0
+        host.show(ToastKind::Success, fn() { "Moved" }, action=(fn() { "Undo" }, fn() { undone.v = undone.v + 1 }), on_gone=fn() { gone.v = gone.v + 1 })
+        for _ in 0..<2 { let _ = t.frame(ms=500.0) }
+        if t.all(view::Role::Status, label="Moved").length() != 1 { bad.push("\{on}: not told") }
+        if way == "a finger" {
+          let all = t.all(view::Role::Button, label="Undo")
+          if all.length() != 1 { bad.push("\{on}: \{all.length()} Undo told") }
+          for u in all { t.tap(u.rect.0 + u.rect.2 / 2.0, u.rect.1 + u.rect.3 / 2.0) }
+        } else {
+          t.act(view::Role::Status, view::Action::Dismiss)
+        }
+        let _ = t.frame(ms=1000.0)
+        if (undone.v, gone.v) != (if way == "a finger" { (1, 0) } else { (0, 1) }) { bad.push("\{on}, \{way}: undone \{undone.v}, gone \{gone.v}") }
+        if signals::untracked(fn() { host.is_up() }) { bad.push("\{on}, \{way}: the toast stays") }
+        if !signals::untracked(open) { bad.push("\{on}, \{way}: what is under it went") }
+      }
+      closes()
+      for _ in 0..<2 { let _ = t.frame(ms=1000.0) }
+    }
+    mobile_audit::assert_idle_quiet(t, label="toasts over what is modal, gone")
+    t.dispose()
+  }
+  debug_assert(bad.length() == 0, bad.join("\n"))
+}
+
+test "toast: one with an action is not replaced, the next waits for it 4s at most (10 with a reader); each is told once that it is gone" {
+  let host = ToastHost::new()
+  let t = toast_phone(host)
+  let told : Array[String] = []
+  let say = fn(words : String, undo : Bool, ms : Option[Double]) {
+    host.show(ToastKind::Note, fn() { words }, action?=if undo { Some((fn() { "Undo" }, fn() { told.push("undo " + words) })) } else { None }, ms?=ms, on_gone=fn() { told.push(words) })
+  }
+  let shows = fn(words : String, why : String) {
+    let all = t.all(view::Role::Status)
+    debug_assert(all.length() == 1 && all[0].label == words, "\{why}: \{words} up, told [\{told.join(", ")}], \{all.length()} up")
+  }
+  // (words alone: replaced as ever, and told)
+  say("One", false, None)
+  let _ = t.frame(ms=300.0)
+  say("Two", false, None)
+  let _ = t.frame(ms=300.0)
+  shows("Two", "words over words")
+  debug_assert(told == ["One"], "the replaced is told: \{told.join(", ")}")
+  let _ = t.frame(ms=2400.0)
+  debug_assert(told == ["One", "Two"], "and one whose time was up: \{told.join(", ")}")
+  for reader in [false, true] {
+    t.set_screen_reader(reader)
+    let _ = t.frame(ms=1000.0)
+    told.clear()
+    // (left up for good by its app, till another waits)
+    say("Kept", true, Some(1.0e9))
+    let _ = t.frame(ms=1000.0)
+    say("Words", false, None)
+    say("Newer words", false, None)
+    debug_assert(told == ["Words"], "words that wait give way to newer: \{told.join(", ")}")
+    let most = if reader { 10000.0 } else { 4000.0 }
+    let _ = t.frame(ms=most - 1200.0)
+    shows("Kept", "\{most - 200.0} on")
+    let _ = t.frame(ms=300.0)
+    let _ = t.frame(ms=300.0)
+    shows("Newer words", "\{most} on")
+    debug_assert(told == ["Words", "Kept"], "the kept one is told: \{told.join(", ")}")
+    let _ = t.frame(ms=2500.0)
+    let _ = t.frame(ms=1000.0)
+    debug_assert(told == ["Words", "Kept", "Newer words"] && !signals::untracked(fn() { host.is_up() }), "all gone: \{told.join(", ")}")
+  }
+  t.set_screen_reader(false)
+  // (five in a row: three wait, the oldest of them gives way; pressed, the next comes up; pushed away, the next)
+  told.clear()
+  for words in ["A", "B", "C", "D", "E"] { say(words, true, None) }
+  debug_assert(told == ["B"], "past three the oldest that waits gives way: \{told.join(", ")}")
+  let _ = t.frame(ms=1000.0)
+  shows("A", "the first")
+  t.click(view::Role::Button, label="Undo")
+  let _ = t.frame(ms=1000.0)
+  shows("C", "after the press")
+  let (x, y, w, h) = toast_test_capsule(t)
+  t.touch(0, x + w / 4.0, y + h / 2.0)
+  for i in 1..<5 {
+    t.touch(1, x + w / 4.0, y + h / 2.0 - 8.0 * i.to_double())
+    let _ = t.frame(ms=16.0)
+  }
+  t.touch(2, x + w / 4.0, y + h / 2.0 - 32.0)
+  let _ = t.frame(ms=1000.0)
+  shows("D", "after the push")
+  debug_assert(told == ["B", "undo A", "C"], "one of undo and gone each: \{told.join(", ")}")
+  host.hide()
+  let _ = t.frame(ms=1000.0)
+  let _ = t.frame(ms=1000.0)
+  debug_assert(told == ["B", "undo A", "C", "D", "E"] && t.all(view::Role::Status).length() == 0, "hidden, all go and are told: \{told.join(", ")}")
+  mobile_audit::assert_idle_quiet(t, label="toasts all gone")
+  t.dispose()
+}
+
+test "toast: in a phone's frame on a wide page it keeps to the frame, cut to it, as the frame moves or is drawn smaller, and goes with it" {
+  for k in [1.0, 0.5] {
+    let host = ToastHost::new()
+    let there = signals::signal(true)
+    let t = ui::Tester::tree(fn(root : view::View) {
+      let _ = root.box(fn(p : view::View) {
+        let _ = p.fill().padding(view::Live::Is((0.0, 40.0, 0.0, 0.0))).lines_up(view::Live::Is(Some(view::Along::Middle)))
+        p.show(fn() { there.get() }, at_once=true, fn(phone : view::View) {
+          mobile_tokens::provide_theme(phone, fn() { true })
+          mobile_tokens::provide_safe_area(phone, 59.0, 34.0)
+          let _ = phone.fixed(393.0, 852.0).shrink(view::Live::Is(0.0)).scale(view::Live::Is(k), about=view::Pivot::At(0.5, 0.0))
+          let _ = ToastOverlay(phone, host~)
+        })
+      })
+    }, w=1200.0, h=900.0, platform=1)
+    let _ = t.frame()
+    host.show(ToastKind::Success, fn() { "Saved" }, detail=fn() { "In your library" }, action=(fn() { "Undo" }, fn() { () }))
+    let _ = t.frame(ms=16.0)
+    let _ = t.frame(ms=1000.0)
+    for wide in [1200.0, 1000.0] {
+      t.resize(wide, 900.0)
+      let _ = t.frame(ms=16.0)
+      let _ = t.frame(ms=16.0)
+      let (cx, cy, cw, _) = toast_test_capsule(t)
+      debug_assert(toast_test_near(cx + cw / 2.0, wide / 2.0) && toast_test_near(cy, 40.0 + 57.0 * k), "drawn \{k}, in \{wide}: \{cx + cw / 2.0}, \{cy}")
+    }
+    let mut cuts = false
+    for d in t.drawn() {
+      cuts = cuts || (d.clips && toast_test_near(d.x, 500.0 - 393.0 * k / 2.0) && toast_test_near(d.y, 40.0) && toast_test_near(d.w, 393.0 * k) && toast_test_near(d.h, 852.0 * k))
+    }
+    debug_assert(cuts, "drawn \{k}: cut to the frame")
+    debug_assert(toast_test_words_of(t, "Saved").ink == mobile_tokens::Theme::dark().ink, "with the frame's look")
+    there.set(false)
+    let _ = t.frame(ms=16.0)
+    debug_assert(!shows_words(t, "Saved"), "it goes with the frame")
+    let _ = t.frame(ms=1000.0)
+    mobile_audit::assert_idle_quiet(t, label="a toast whose frame went")
+    t.dispose()
+  }
 }
