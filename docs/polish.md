@@ -63,8 +63,9 @@ runs it whole.
 ## How a change is judged
 
 1. **The eye before the rule.** What reads as one thing stands as one. A ring's figure and the words under it are in its
-   middle together: the figure was once centred alone, by the book, and it was plainly wrong. Where a guide and the picture
-   part, the picture holds.
+   middle together: the figure was once centred alone, by the book, and it was plainly wrong. So were the letters of faces
+   that lie over one another, moved to the middle of what is left to see of each: a letter stands in the middle of its disc.
+   Where a guide and the picture part, the picture holds.
 2. **One thing to a page.** A stage shows its component as it is used, once. A second specimen whose purpose is not plain at
    a glance goes; a state is come to by the component's own controls.
 3. **The ground by case.** What draws a surface of its own stands on the quiet grey; what is fills, words or lines, on the
@@ -202,6 +203,7 @@ Each was seen; none is only suspected. The first list is worth the most: one men
 
 ## Left as it is, on purpose
 
+- In a stack of faces each lies over the end of the letter before it: that letter stays in the middle of its own disc.
 - A capsule with a glyph has less room at the glyph's end than at the words' (`capsule_sides`).
 - A cover grid's rows stand further apart than its columns: a caption belongs to its picture.
 - The light that runs over "Slide to unlock" and "Slide to confirm".
