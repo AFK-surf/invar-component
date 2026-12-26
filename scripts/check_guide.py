@@ -234,6 +234,9 @@ def code_faults(root, runs):
     write(OUT / "pionc", f'#!/bin/sh\ncase "$1" in {"build" if runs else "[!f]*"}) echo "gtk4: not here"; exit 1;; esac\nexec "{tool().look.PIONC}" "$@"\n')
     (OUT / "pionc").chmod(0o755)
     of = packages_of(root, OUT)
+    # (each half's library read once, before all that needs it: many who start at once with nothing kept each read it for themselves)
+    for asked in [tool().see.pion("check", "--include-tests", "--json", root / "packages" / p / "start") for p in HALVES.values()]:
+        asked.communicate()
     for half, asked in [(h, ui(OUT, "new", APPS[h], "--" + h)) for h in APPS]:
         said = asked.communicate()[0]
         if ("see: no faults" if runs else "new: ") not in said:
