@@ -1,16 +1,17 @@
 # invar.style (`website/`)
 
-[invar.style](https://invar.style) is itself an Invar app: pure Pion compiled to wasm32 and drawn with WebGPU (WebGL2 where
-there is none), the same retained GPU pipeline as the native hosts. No DOM widgets: the HTML only loads the app. It lives
-here, beside Invar UI, because every control on it is one of `packages/desktop_ui`.
+[invar.style](https://invar.style) is itself an Invar app: pure Pion compiled to wasm32 and drawn with WebGPU (WebGL2
+where there is none), the same retained GPU pipeline as the native hosts. No DOM widgets: the HTML shows the first
+screen until the app has drawn it, and loads the app. It lives here, beside Invar UI, because every control on it is one
+of `packages/desktop_ui`.
 
 ## Layout
-- `website/app/`: the site (`invar_site_app`). One white page, two columns: the mark, the ways on and each section's name
-  in the first, its matter in the next. White space alone sets the sections apart. No glass and no shader, so that a slow
-  machine draws it as easily as a fast one. What moves: the title and the wall come in once the page is seen, and a look
-  chosen opens over the wall in a circle from the row pressed, with nothing laid out again; none of it under reduced
-  motion. Its `ui::Tester` suite audits the page from 320 to 1920 wide in both languages, presses everything there is to
-  press, and checks that the page rests.
+- `website/app/`: the site (`invar_site_app`). One white page, two columns: the mark, the ways on and each section's
+  name in the first, its matter in the next. White space alone sets the sections apart. No glass and no shader, so that
+  a slow machine draws it as easily as a fast one. Nothing comes in as it opens. What moves: a look chosen opens over
+  the wall in a circle from the row pressed, with nothing laid out again; not under reduced motion. Its `ui::Tester`
+  suite audits the page from 320 to 1920 wide in both languages, presses everything there is to press, and checks that
+  the page rests.
   - `main.pion`: the entry; `site.pion`: the page's state and its parts in order; `places.pion`: the nodes by name, the
     glide of a link and `?at=`; `look.pion`: the five looks, each one `SuitePreset`, and the turn between them;
     `wall.pion`: the first screen's cards; `sections.pion`: what follows it; `media.pion`: pictures asked for only as they
@@ -19,10 +20,23 @@ here, beside Invar UI, because every control on it is one of `packages/desktop_u
   (FNV-1a, `name.<8 hex>.ext`), writes `_headers` (`/assets/*` immutable for a year, the page `no-cache`), fills the
   loader in and copies the Studio and the licences beside it.
 - `website/web/index.html`: the loader. The app's `.wasm` is fetched by the head's first script and compiled as it
-  streams; the host script is deferred, the page's face and the runtime modules preloaded; white from the first paint, a
-  mark and a thin bar only after 180 ms. It answers the app's `hostapi::env("asset:<name>")` with each picture's hashed
-  name and `site:pion` / `site:studio` with the links (never from the address).
-- `website/web/assets/`: fonts, the favicon, the shipped apps' pictures.
+  streams; the host script is deferred, the page's face and the runtime modules preloaded. It holds the first screen in
+  HTML (below). It answers the app's `hostapi::env("asset:<name>")` with each picture's hashed name and `site:pion` /
+  `site:studio` with the links (never from the address).
+- `website/web/assets/`: fonts, the favicon, the shipped apps' pictures; `first/`: the wall's.
+- `website/pack.mjs`, `website/worker.mjs`, `website/wrangler.jsonc`: the app's `.wasm` packed once as small as Brotli
+  goes, and the Worker that sends it so; every other file goes out without it.
+
+## The first screen
+The page shows its first screen before the app is there: the words in HTML, where the app sets them, and the wall as a
+picture, at the drawn width nearest the window's. The app's first frame takes its place. What changes in the app's first
+screen changes there too (`web/index.html`, `#first`): `check_page.mjs` holds the words to the app's, `check_site.mjs`
+their places, in both languages. A wall that changed is drawn again from the built site, which is then built once more:
+```sh
+node website/e2e/draw_first.mjs target/website
+```
+`?wall=` opens without it. Its language and its way in answer before the app is there: the app starts from the address they
+leave.
 
 ## Build
 ```sh
@@ -46,6 +60,7 @@ down, Tab and the page keys stay that page's. It is told `{ invar: "drawn" }` on
 ```sh
 node website/e2e/check_site.mjs target/website
 ```
+`wrangler deploy` in `website/` then sends `target/website`.
 
 ## Faces
 The components are in Invar UI's own Inter, which the app carries. The page's own words have two faces of their own, 7 (text)
