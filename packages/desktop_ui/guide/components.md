@@ -53,7 +53,7 @@ your own.
 | **`Switch`** | A setting that is on or off, and holds at once. | A box ticked in a form (`Checkbox`). |
 | **`Checkbox`** | Yes or no in a form; rows ticked in a list, some of them too (`mixed`). | A setting that holds at once (`Switch`). |
 | **`RadioGroup`** | One of two to six, all in view, a line said of each. | Short words (`Segmented`); more (`Select`). |
-| **`Segmented`** | One of two to five short words: a filter, a theme. One is always chosen: the first, where `selected` says none. | Other content under it (`Tabs`); a question not answered yet (`RadioGroup`, `ToggleGroup(single=true)`). |
+| **`Segmented`** | One of two to five short words: a filter, a theme. `selected` of `-1` (or out of range) leaves none chosen, with no knob. | Other content under it (`Tabs`); a question not answered yet (`RadioGroup`, `ToggleGroup(single=true)`). |
 | **`Select`** | One of a list that opens: a role on its row, a country. | Fewer than five with room to stand open (`Segmented`, `RadioGroup`); searched (`Combobox`); acts (`MenuButton`). |
 | **`DatePicker`** `DateRangePicker` | A day, or a first and a last day, in a form; `on_clear` where it may be none. | A month that is always open (`Calendar`). |
 | **`SearchField`** | The search of a page or a list; `shortcut=true` where ⌘K is its key. | Every act of the app by typing (`CommandDialog`); a `DataTable`, which has its own. |
