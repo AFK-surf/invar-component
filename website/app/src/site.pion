@@ -1,0 +1,528 @@
+// The page: a light sheet in one face on two columns: the index in the first (the mark, the ways on, each section's
+// name), what is said in the second. White space alone sets the sections apart. The first screen holds what Invar is beside a wall of components at work (`wall.pion`). Everything is the tree's own: words, pictures and controls are drawn by the same retained GPU pipeline as an app's.
+
+import "desktop_tokens"
+import "desktop_ui"
+import "invar_icons"
+import "motion"
+import "paint"
+import "signals"
+import "text"
+import "ui"
+import "view"
+
+// ── Tokens ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+pub let paper : Int64 = 0xFFFFFFFFL
+pub let ink : Int64 = 0x141414FFL
+pub let ink_2 : Int64 = 0x666666FFL
+pub let hairline : Int64 = 0x00000024L
+pub let well : Int64 = 0xF3F3F3FFL
+pub let none : Int64 = 0x00000000L
+
+// The faces of the page's own words, each in a slot the host's loader fills (`website/web/index.html`): what is read, and
+// what the title is set in. What the wall shows is in the library's own face.
+pub let face_page : Int = 7
+let face_display : Int = 11
+
+///|
+/// How words are set, one step for each thing said: size and line (points), tracking (`em`).
+pub enum Type {
+  Title(Double)
+  Body
+  Row
+  Small
+}
+
+fn Type::look(self : Type) -> (Double, Double, Double) {
+  match self {
+    Type::Title(s) => (s, (s * 1.16).round(), -0.03)
+    Type::Body => (17.0, 27.0, -0.011)
+    Type::Row => (15.0, 22.0, -0.007)
+    Type::Small => (13.0, 19.0, -0.002)
+  }
+}
+
+// The widths the page reflows at: the wall beside the words, a section's name beside what it says.
+pub let split_min : Double = 1000.0
+pub let roomy_min : Double = 720.0
+
+// How many sections stand under the first screen, each made a moment after the one before it.
+pub let made_all : Int = 6
+
+// Where a section's top comes to rest as the page goes to it.
+pub let anchor_top : Double = 48.0
+
+///|
+/// What the page is given: its language at start, its links, where its media is, and whether motion is reduced.
+pub struct SiteConfig {
+  pub zh : Bool
+  pub pion_url : String
+  pub studio_url : String
+  pub media : (String) -> String
+  pub reduce_motion : () -> Bool
+  // whether the page has been uncovered and seen: its opening sets out then
+  pub seen : () -> Bool
+  // whether what is under the first screen is made a section at a time after it (the browser's start), or at once (tests)
+  pub staged : Bool
+  // where the page opens (its address's `?at=apps|start`), or ""
+  pub start_at : String
+}
+
+///|
+/// The page's state, shared by its parts.
+pub struct Site {
+  pub cfg : SiteConfig
+  pub zh : signals::Signal[Bool]
+  pub scroll : view::Scroll
+  pub root : view::View
+  // whether the wall stands beside the words, and whether a section's name stands beside what it says: read all over
+  // the page and told only as the window crosses them
+  pub split : signals::Computed[Bool]
+  pub roomy : signals::Computed[Bool]
+  // each part's node by its name (see `Site::node`)
+  pub anchors : Array[(String, view::View)]
+  // the pictures asked for so far, in order
+  pub asked : Array[String]
+  pub glide : signals::Ref[Option[(Double, Double, Double)]]
+  pub glides : signals::Ref[Int]
+  pub made : signals::Signal[Int]
+  // where the page goes once all of it is made: a part's name, whether it glides, where the page was when it was asked
+  pub pending : signals::Ref[Option[(String, Bool, Double)]]
+  // the look the wall wears, and the shipped app shown
+  pub look : signals::Signal[Int]
+  pub app : signals::Signal[Int]
+  // how much of the page shows as its language turns
+  pub turning : motion::Eased
+  // counts the presses that turn it: only the last one's turn is carried out
+  pub turns : signals::Ref[Int]
+  // whether the page is built: what is made anew after its opening (a window past a breakpoint) just stands there
+  pub built : signals::Ref[Bool]
+}
+
+///|
+/// `en` or `zh` as the page's language is now.
+pub fn Site::tr(self : Site, en : String, zh : String) -> () -> String {
+  let z = self.zh
+  fn() { if z.get() { zh } else { en } }
+}
+
+///|
+/// A picture's URL by its plain name (hashed by the build).
+pub fn Site::media(self : Site, name : String) -> String {
+  (self.cfg.media)(name)
+}
+
+///|
+pub fn Site::open(_self : Site, url : String) -> Unit {
+  ui::open_url(url) |> ignore
+}
+
+///|
+/// Turns the page's language: what is written goes and comes back in the other one, in place. Pressed again before it
+/// has gone, it comes back as it was.
+pub fn Site::turn_language(self : Site) -> Unit {
+  if (self.cfg.reduce_motion)() {
+    self.zh.toggle()
+    return
+  }
+  self.turns.v = self.turns.v + 1
+  let mine = self.turns.v
+  // (odd while a turn is on its way out)
+  if mine % 2 == 0 {
+    self.turning.go(self.root, 1.0, 320.0, ease=ui::Ease::Out)
+    return
+  }
+  self.turning.go(self.root, 0.0, 140.0, ease=ui::Ease::Out)
+  self.root.at_moment(self.root.cause_at() + 150.0, fn() {
+    if self.turns.v == mine {
+      self.turns.v = 0
+      self.zh.toggle()
+      self.turning.go(self.root, 1.0, 320.0, ease=ui::Ease::Out)
+    }
+  })
+}
+
+///|
+/// The page's own margin at its sides, as a reader made once (what a reactive closure reads).
+pub fn Site::sides(self : Site) -> () -> Double {
+  let roomy = self.roomy
+  fn() { if roomy.get() { 48.0 } else { 20.0 } }
+}
+
+///|
+/// Where the second column starts in a window `w` wide: the wall's left edge and, under it, what every section says.
+pub fn second(w : Double) -> Double {
+  if w < split_min {
+    240.0
+  } else {
+    let x = w * 0.34
+    if x < 416.0 { 416.0 } else if x > 820.0 { 820.0 } else { x }
+  }
+}
+
+// ── Words, rules and links ─────────────────────────────────────────────────────────────────────────────────────
+
+///|
+/// Words `s` set as `kind`, in a box of their own. Only Latin is tracked: Chinese keeps its own spacing.
+pub fn words(
+  site : Site,
+  parent : view::View,
+  kind : Type,
+  s : () -> String,
+  color~ : () -> Int64 = fn() { ink },
+  one_line~ : Bool = false,
+  weight~ : Int = 400,
+  tabular~ : Bool = false,
+) -> view::View {
+  let (size, line, _) = kind.look()
+  parent.box(fn(t : view::View) {
+    faced(t, kind)
+    t.words(s, look=view::WordsLook::of(size, weight=weight, line=line, wrap=!one_line, max_lines=if one_line { 1 } else { 0 }, tabular=if tabular { Some(true) } else { None }))
+    dress(site, t, kind, one_line, weight, tabular)
+    t.ink(color)
+  })
+}
+
+///|
+/// The size, line and tracking words of `kind` are set in, for the language now read. Said after the words
+/// themselves, which bring a look of their own.
+fn dress(site : Site, t : view::View, kind : Type, one_line : Bool, weight : Int, tabular : Bool) -> Unit {
+  let (size, line, em) = kind.look()
+  let zh = site.zh
+  t.words_look(fn() {
+    view::WordsLook::of(
+      size,
+      weight=weight,
+      line=if zh.get() && !one_line && kind is Type::Body { line + 3.0 } else { line },
+      wrap=!one_line,
+      max_lines=if one_line { 1 } else { 0 },
+      tracking=view::Spacing::Ems(if zh.get() { 0.0 } else { em }),
+      tabular=if tabular { Some(true) } else { None },
+    )
+  })
+}
+
+///|
+/// The face words of `kind` are set in. Said before the words, which follow the face said over them only if one is by then.
+fn faced(t : view::View, kind : Type) -> Unit {
+  t.words_face(Some(if kind is Type::Title(_) { face_display } else { face_page })) |> ignore
+}
+
+///|
+/// One paragraph in two inks: what it claims (`said`) in black, and what follows (`more`) in gray.
+pub fn claim(site : Site, parent : view::View, kind : Type, said : () -> String, more : () -> String) -> view::View {
+  let (size, line, _) = kind.look()
+  parent.box(fn(t : view::View) {
+    faced(t, kind)
+    t.words_runs(fn() {
+      let (a, b) = (said(), more())
+      [text::Run::{ ..text::plain(if site.zh.get() { a } else { a + " " }), color: ink }, text::Run::{ ..text::plain(b), color: ink_2 }]
+    }, look=view::WordsLook::of(size, weight=400, line=line, wrap=true, max_lines=0))
+    dress(site, t, kind, false, 400, false)
+  })
+}
+
+///|
+/// How far something has come in: 0 till `v` is on the screen, then to 1 once, `delay` later, over `ms`; 1 from the
+/// start where motion is reduced.
+pub fn arrives(site : Site, v : view::View, ms : Double, delay~ : Double = 0.0, ease~ : ui::Ease = ease_come) -> motion::Eased {
+  let k = motion::Eased::new(0.0)
+  if signals::untracked(site.cfg.reduce_motion) {
+    k.put(1.0)
+    return k
+  }
+  let near = on_screen(v)
+  let went = signals::ref_new(false)
+  let seen = site.cfg.seen
+  v.reacts(fn() { near.get() && seen() }, fn(on : Bool) {
+    if on && !went.v {
+      went.v = true
+      k.go(v, 1.0, ms, ease=ease, delay=delay)
+    }
+  })
+  k
+}
+
+///|
+/// A hairline across.
+pub fn rule(parent : view::View) -> Unit {
+  desktop_ui::Separator(parent) |> ignore
+}
+
+///|
+/// `v` in Invar UI's own look, its words in the page's face: for the controls the page itself is worked with.
+pub fn page_dressed(site : Site, v : view::View) -> Unit {
+  dressed(site, v, fn() { desktop_tokens::SuitePreset::default() }, face=face_page)
+}
+
+///|
+/// Words that go somewhere, a hairline under them: under the pointer it is wiped away and drawn again. `arrow`: a
+/// chevron after them.
+pub fn link(site : Site, parent : view::View, key : String, label : () -> String, press : () -> Unit, kind~ : Type = Type::Row, arrow~ : Bool = false) -> view::View {
+  let line = kind.look().1
+  let b = desktop_ui::Pressable(parent, label=label, on_press=press, feel=desktop_ui::PressFeel::None, role=view::Role::Link, children=fn(b : view::View) {
+    b.row(true).height(Some(if line + 8.0 < 36.0 { 36.0 } else { line + 8.0 })).lines_up(Some(view::Along::Middle)).gap(6.0).shrink(0.0)
+    let k = motion::Eased::new(1.0)
+    b.reacts(fn() { b.pointed_in() }, fn(on : Bool) {
+      if on && !(site.cfg.reduce_motion)() {
+        k.put(0.0)
+        k.go(b, 1.0, 520.0, ease=ease_page)
+      }
+    }, at_start=false)
+    b.box(fn(w : view::View) {
+      w.shrink(0.0).points(false)
+      words(site, w, kind, label, one_line=true)
+      let wide = signals::signal(0.0)
+      w.on_layout(fn(_x : Double, _y : Double, ww : Double, _h : Double) { if wide.untracked() != ww { wide.set(ww) } })
+      w.box(fn(u : view::View) {
+        u.over(true, edges=(Some(0.0), None, Some(0.0), Some(0.0))).height(Some(1.0)).points(false)
+        let shown = shown_by(k, u)
+        u.rects(fn() {
+          let full = wide.get()
+          let t = shown()
+          if t < 0.5 {
+            // (leaves by its end)
+            let x = full * t * 2.0
+            [paint::rect(x, 0.0, full - x, 1.0, color=ink)]
+          } else {
+            // (comes from its start)
+            [paint::rect(0.0, 0.0, full * (t * 2.0 - 1.0), 1.0, color=ink)]
+          }
+        })
+      })
+    })
+    if arrow {
+      let on = motion::hover_fade(b, fn() { b.pointed_in() && !(site.cfg.reduce_motion)() }, duration_ms=220.0)
+      b.box(fn(c : view::View) {
+        c.shrink(0.0).points(false).offset(fn() { (4.0 * on(), 0.0) })
+        desktop_ui::Glyph(c, name=invar_icons::chevron_right(), ink_by=fn() { ink }) |> ignore
+      })
+    }
+  })
+  site.anchor(key, b)
+  b
+}
+
+// ── The page ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+///|
+/// The whole site in `root`. Its state given back (tests read it).
+pub fn build_site(root : view::View, cfg : SiteConfig) -> Site {
+  let site = Site::{
+    cfg,
+    zh: signals::broadcast_signal(cfg.zh),
+    scroll: view::Scroll::list(),
+    root,
+    split: signals::broadcast_computed(fn(_was) { root.window_w() >= split_min }),
+    roomy: signals::broadcast_computed(fn(_was) { root.window_w() >= roomy_min }),
+    anchors: [],
+    asked: [],
+    glide: signals::ref_new(None),
+    glides: signals::ref_new(0),
+    made: signals::signal(if cfg.staged { 0 } else { made_all }),
+    pending: signals::ref_new(match cfg.start_at {
+      "apps" => Some(("apps", false, 0.0))
+      // (the old page's name for the way in)
+      "start" | "handoff" => Some(("start", false, 0.0))
+      _ => None
+    }),
+    look: signals::signal(0),
+    app: signals::signal(0),
+    turning: motion::Eased::new(1.0),
+    turns: signals::ref_new(0),
+    built: signals::ref_new(false),
+  }
+  // (the page's faces as they were drawn: the hosts' own alternates are off)
+  for face in [face_page, face_display] {
+    ui::face_set_features(face, Some([]))
+  }
+  root.ground(paper)
+  ui::scroll_box(root, fn(body : view::View) {
+    site.anchor("body", body)
+    let turned = shown_by(site.turning, body)
+    body.width_share(1.0).group_alpha(fn() { turned() })
+    body.show(fn() { !site.split.get() }, fn(at : view::View) { top_line(site, at) }, at_once=true, contents=true)
+    hero(site, body)
+    let made = site.made
+    let parts : Array[(Site, view::View) -> Unit] = [what, apps, platforms, libraries, start, asked]
+    body.box(fn(rest : view::View) {
+      let (roomy, side) = (site.roomy, site.sides())
+      page_dressed(site, rest)
+      let apart = fn() -> Double { if roomy.get() { 144.0 } else { 88.0 } }
+      rest.width_share(1.0).padding(fn() { (side(), apart(), side(), 0.0) }).gap(apart)
+      for i in 0..<parts.length() {
+        rest.show(fn() { made.get() > i }, fn(slot : view::View) {
+          slot.width_share(1.0)
+          parts[i](site, slot)
+        }, at_once=true)
+      }
+      foot(site, rest)
+    })
+    if cfg.staged {
+      body.at_moment(body.cause_at() + 48.0, fn() { site.make_next(body) })
+    }
+  }, scroll=site.scroll)
+  site.built.v = true
+  site
+}
+
+///|
+/// Makes the next part of a staged page, and the ones after it a moment apart.
+fn Site::make_next(self : Site, body : view::View) -> Unit {
+  self.made.set(self.made.untracked() + 1)
+  if self.made.untracked() < made_all {
+    body.at_moment(body.cause_at() + 32.0, fn() { self.make_next(body) })
+  } else {
+    self.settle_pending(body)
+  }
+}
+
+///|
+/// A way on, by name: gray under the pointer.
+fn nav(site : Site, at : view::View, key : String, label : () -> String, press : () -> Unit, tall~ : () -> Double = fn() { 36.0 }) -> Unit {
+  let b = desktop_ui::Pressable(at, label=label, on_press=press, feel=desktop_ui::PressFeel::None, role=view::Role::Link, children=fn(b : view::View) {
+    b.row(true).height(fn() { Some(tall()) }).lines_up(Some(view::Along::Middle)).lies_along(view::Lies::Start).shrink(0.0)
+    let over = motion::hover_fade(b, fn() { b.pointed_in() }, duration_ms=160.0)
+    words(site, b, Type::Row, label, one_line=true, color=fn() { mix(ink, ink_2, over()) }) |> ignore
+  })
+  site.anchor(key, b)
+}
+
+///|
+/// The top line of a narrow window: the mark, and the ways on.
+fn top_line(site : Site, doc : view::View) -> Unit {
+  doc.box(fn(bar : view::View) {
+    let (roomy, side) = (site.roomy, site.sides())
+    page_dressed(site, bar)
+    bar.width_share(1.0).row(true).lines_up(Some(view::Along::Middle)).height(Some(80.0)).shrink(0.0).padding(fn() { (side(), 0.0, side(), 0.0) }).gap(fn() { if roomy.get() { 28.0 } else { 20.0 } })
+    bar.box(fn(name : view::View) {
+      name.row(true).grow(1.0)
+      mark(name, 24.0)
+    })
+    bar.show(fn() { site.roomy.get() }, fn(more : view::View) {
+      nav(site, more, "nav:components", site.tr("Components", "组件"), fn() { site.open(url_ui) })
+      nav(site, more, "nav:pion", fn() { "Pion" }, fn() { site.open(site.cfg.pion_url) })
+    }, at_once=true, contents=true)
+    nav(site, bar, "nav:github", fn() { "GitHub" }, fn() { site.open(url_repo) })
+    nav(site, bar, "lang", site.tr("中文", "English"), fn() { site.turn_language() })
+  })
+}
+
+///|
+/// The same in the first column of a wide one: the mark and the language on a line, the ways on under them.
+fn index(site : Site, col : view::View) -> Unit {
+  col.box(fn(top : view::View) {
+    top.width_share(1.0).row(true).lines_up(Some(view::Along::Middle)).height(Some(24.0))
+    top.box(fn(m : view::View) {
+      m.row(true).grow(1.0)
+      mark(m, 24.0)
+    })
+    nav(site, top, "lang", site.tr("中文", "English"), fn() { site.turn_language() })
+  })
+  // (a finger's row is a finger high)
+  let tall = fn() { if ui::pointing() is ui::Pointing::Mouse { 28.0 } else { 44.0 } }
+  col.box(fn(list : view::View) {
+    list.padding((0.0, 28.0, 0.0, 0.0)).lines_up(Some(view::Along::Start))
+    nav(site, list, "nav:pion", fn() { "Pion" }, fn() { site.open(site.cfg.pion_url) }, tall~)
+    nav(site, list, "nav:github", fn() { "GitHub" }, fn() { site.open(url_repo) }, tall~)
+    nav(site, list, "nav:components", site.tr("Components", "组件"), fn() { site.open(url_ui) }, tall~)
+  })
+}
+
+pub let url_repo : String = "https://github.com/AFK-surf/invar"
+pub let url_ui : String = "https://afk-surf.github.io/invar-ui/"
+
+///|
+/// The title's size in a window `w` wide.
+pub fn title_size(w : Double) -> Double {
+  if w >= 1680.0 { 46.0 } else if w >= 1280.0 { 36.0 } else if w >= split_min { 32.0 } else if w >= roomy_min { 42.0 } else { 31.0 }
+}
+
+///|
+/// What Invar is, and the wall: side by side where there is room, the wall running out of the window's right edge.
+fn hero(site : Site, doc : view::View) -> Unit {
+  let root = site.root
+  doc.box(fn(h : view::View) {
+    site.anchor("hero", h)
+    h.width_share(1.0).row(fn() { site.split.get() }).gap(fn() { if site.split.get() { 0.0 } else { 48.0 } })
+    h.box(fn(col : view::View) {
+      page_dressed(site, col)
+      col.shrink(0.0).width(fn() { if site.split.get() { Some(second(root.window_w())) } else { None } })
+      let (roomy, split, side) = (site.roomy, site.split, site.sides())
+      col.padding(fn() { (side(), if split.get() { 32.0 } else if roomy.get() { 48.0 } else { 32.0 }, if split.get() { 40.0 } else { side() }, if split.get() { 27.0 } else { 0.0 }) })
+      col.show(fn() { split.get() }, fn(at : view::View) { index(site, at) }, at_once=true, contents=true)
+      title(site, col)
+      let k = motion::Eased::new(0.0)
+      opens_with(site, col, k, 900.0, 220.0)
+      col.box(fn(under : view::View) {
+        under.max_width(Some(460.0)).padding((0.0, 24.0, 0.0, 0.0)).gap(16.0).lines_up(Some(view::Along::Start))
+        let shown = shown_by(k, under)
+        under.offset(fn() { (0.0, 14.0 * (1.0 - shown())) }).group_alpha(fn() { shown() })
+        words(
+          site, under, Type::Body,
+          site.tr(
+            "Invar is a framework for building apps. It draws every pixel on the GPU itself, so one codebase looks and feels the same on six platforms.",
+            "Invar 是一套做应用的界面框架。每个像素都由它自己在 GPU 上绘制，所以同一份代码在六个平台上样子一致，手感也一致。",
+          ),
+          color=fn() { ink_2 },
+        ) |> ignore
+        link(site, under, "go:start", site.tr("Get started", "开始使用"), fn() { site.go_to("start") }, kind=Type::Body, arrow=true) |> ignore
+      })
+      col.box(fn(room : view::View) { room.grow(1.0).points(false) })
+      look_list(site, col, k)
+    })
+    wall(site, h)
+  })
+}
+
+///|
+/// Sets `k` out for 1 as the page is first seen, `delay` later; at once where motion is reduced or the page has opened.
+pub fn opens_with(site : Site, v : view::View, k : motion::Eased, ms : Double, delay : Double) -> Unit {
+  if signals::untracked(site.cfg.reduce_motion) || (site.built.v && signals::untracked(site.cfg.seen)) {
+    k.put(1.0)
+    return
+  }
+  let went = signals::ref_new(false)
+  v.reacts(site.cfg.seen, fn(on : Bool) {
+    if on && !went.v {
+      went.v = true
+      k.go(v, 1.0, ms, ease=ease_come, delay=delay)
+    }
+  })
+}
+
+///|
+/// The title, settling as the page opens.
+fn title(site : Site, col : view::View) -> Unit {
+  let root = site.root
+  col.box(fn(t : view::View) {
+    site.anchor("title", t)
+    let said = site.tr("Interfaces in Pion", "用 Pion 写界面")
+    t.says(fn() { Some(view::said(view::Role::Heading, label=said())) })
+    t.padding(fn() { (0.0, if site.split.get() { 64.0 } else { 0.0 }, 0.0, 0.0) })
+    let k = motion::Eased::new(0.0)
+    opens_with(site, t, k, 900.0, 0.0)
+    let shown = shown_by(k, t)
+    t.offset(fn() { (0.0, 18.0 * (1.0 - shown())) }).group_alpha(fn() { shown() })
+    t.pick(fn() { title_size(root.window_w()) }, fn(set : view::View, size : Double) { site.anchor("title:words", words(site, set, Type::Title(size), said)) }, at_once=true)
+  })
+}
+
+///|
+/// The looks the wall can be put in, one to a ruled row, the one it wears ticked.
+fn look_list(site : Site, col : view::View, k : motion::Eased) -> Unit {
+  col.box(fn(list : view::View) {
+    let shown = shown_by(k, list)
+    list.padding(fn() { (0.0, if site.roomy.get() { 56.0 } else { 40.0 }, 0.0, 0.0) }).group_alpha(fn() { shown() }).offset(fn() { (0.0, 14.0 * (1.0 - shown())) })
+    list.box(fn(h : view::View) {
+      h.padding((0.0, 0.0, 0.0, 14.0))
+      words(site, h, Type::Row, site.tr("Same components, another look", "同一套组件，换一种风格"), one_line=true) |> ignore
+    })
+    let items : Array[desktop_ui::ChoiceListItem] = []
+    for l in looks {
+      items.push(desktop_ui::ChoiceListItem::new(site.tr(l.name, l.zh), detail=site.tr(l.words, l.words_zh)))
+    }
+    desktop_ui::ChoiceList(list, label=site.tr("Look", "风格"), items=fn() { items }, selected=fn() { site.look.get() }, on_select=fn(i : Int) { site.look.set(i) }, on_row=fn(i : Int, b : view::View) { site.anchor("look:\{i}", b) }) |> ignore
+  })
+}

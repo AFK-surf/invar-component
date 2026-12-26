@@ -55,11 +55,11 @@ def check_invar_rev(root=None):
     pinned = next(iter(root_revs))
 
     faults = []
-    manifests = [root / "pion.toml"] + sorted((root / "packages").glob("*/pion.toml"))
+    manifests = [root / "pion.toml"] + sorted((root / "packages").glob("*/pion.toml")) + sorted((root / "website").glob("**/pion.toml"))
     root_lock = root / "pion.lock"
     if not root_lock.exists():
         faults.append("pion.lock: missing root lock file")
-    locks = [p for p in [root_lock] + sorted((root / "packages").glob("*/pion.lock")) if p.exists()]
+    locks = [p for p in [root_lock] + sorted((root / "packages").glob("*/pion.lock")) + sorted((root / "website").glob("**/pion.lock")) if p.exists()]
     for path in manifests:
         text = path.read_text(encoding="utf-8")
         if retired := RETIRED_REPO_RE.search(text):
@@ -83,7 +83,7 @@ def check_invar_rev(root=None):
             if rev != pinned or ref != f"rev:{pinned}":
                 faults.append(f"{path.relative_to(root)}: {name} locked at rev {rev} ({ref}), the root's {pinned}")
     # (a tool package with a manifest of its own and no lock of its own: built against whatever resolves then)
-    for path in sorted((root / "packages").glob("*/pion.toml")):
+    for path in sorted((root / "packages").glob("*/pion.toml")) + sorted((root / "website").glob("**/pion.toml")):
         try:
             has_invar = bool(manifest_revs(path, root))
         except ValueError:

@@ -364,7 +364,11 @@ SOFTWARE.
 ## 5. Bundled Fonts (SIL Open Font License 1.1)
 
 - **Inter**: `packages/desktop_tokens/fonts/OFL-Inter.txt`, `packages/mobile_tokens/fonts/OFL-Inter.txt`,
-  `packages/playground/fonts/OFL-Inter.txt`
+  `packages/playground/fonts/OFL-Inter.txt`, `website/web/assets/OFL-Inter.txt`
 - **Newsreader, Geist Mono, Plus Jakarta Sans, Space Grotesk, Nunito, Bricolage Grotesque** (subsets, from
   <https://github.com/google/fonts>): `packages/playground/assets/faces/OFL-*.txt`
   - Copyright 2016 The Inter Project Authors (<https://github.com/rsms/inter>), SIL Open Font License 1.1.
+- **JetBrains Mono 2.211** (a subset, from <https://github.com/JetBrains/JetBrainsMono>; how it was made:
+  [`website/README.md`](website/README.md)): `website/web/assets/OFL-JetBrainsMono.txt`
+  - Copyright 2020 The JetBrains Mono Project Authors (<https://github.com/JetBrains/JetBrainsMono>), SIL Open Font
+    License 1.1.

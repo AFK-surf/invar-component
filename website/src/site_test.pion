@@ -1,0 +1,148 @@
+test "parse_site_args_defaults" {
+  match parse_site_args(["invar_site"]) {
+    Ok(a) => {
+      debug_assert(a.out_dir == "website/dist")
+      debug_assert(a.app_dir == "" && a.wasm == "" && a.studio_dir == "")
+      debug_assert(a.pion_url == "https://pion.run")
+      debug_assert(a.studio_url == "https://github.com/AFK-surf/invar")
+      debug_assert(a.src_dir == "website")
+      debug_assert(!a.shell_only)
+    }
+    Err(e) => panic("unexpected err: " + e)
+  }
+}
+
+test "parse_site_args_app_dir_and_studio" {
+  match parse_site_args(["invar_site", "out/site", "--app-dir", "out/app", "--studio-dir", "out/studio", "--pion-url", "https://pion.run/", "--invar-root", "../invar"]) {
+    Ok(a) => {
+      debug_assert(a.out_dir == "out/site")
+      debug_assert(a.wasm == "out/app/invar_site_app.wasm")
+      debug_assert(a.studio_url == "./studio/" && a.invar_root == "../invar")
+      debug_assert(a.pion_url == "https://pion.run/")
+    }
+    Err(e) => panic("unexpected err: " + e)
+  }
+  match parse_site_args(["invar_site", "--app-dir", "a", "--app-wasm", "x.wasm", "--studio-url", "https://s.example/"]) {
+    Ok(a) => debug_assert(a.wasm == "x.wasm" && a.studio_url == "https://s.example/")
+    Err(e) => panic(e)
+  }
+}
+
+test "parse_site_args_errors" {
+  debug_assert(parse_site_args(["invar_site", "--wasm"]) is Err(_))
+  debug_assert(parse_site_args(["invar_site", "--bogus"]) is Err(_))
+  debug_assert(parse_site_args(["invar_site", "a", "b"]) is Err(_))
+}
+
+test "content_names" {
+  debug_assert(fnv1a_32_hex("".to_bytes()) == "811c9dc5")
+  debug_assert(fnv1a_32_hex("a".to_bytes()) == "e40c292c")
+  debug_assert(hashed_name("host.js", "0011aabb") == "host.0011aabb.js")
+  debug_assert(hashed_name("pion_wasm_rt_web.min.mjs", "0011aabb") == "pion_wasm_rt_web.min.0011aabb.mjs")
+  debug_assert(hashed_name("noext", "0011aabb") == "noext.0011aabb")
+}
+
+test "valid_public_urls" {
+  debug_assert(is_valid_public_url("https://pion.run"))
+  debug_assert(is_valid_public_url("./studio/"))
+  debug_assert(!is_valid_public_url("http://example.com"))
+  debug_assert(!is_valid_public_url("//evil.example"))
+  debug_assert(!is_valid_public_url("https://a\"b"))
+  debug_assert(!is_valid_public_url("https://localhost/x"))
+}
+
+test "render_index_html_fills_every_placeholder" {
+  let tpl = "<link href=\"./assets/__WASM_FILE__\"><script src=\"./assets/__HOST_JS__\"></script><script>A=__ASSET_MAP__</script>"
+  let map = render_asset_map([("a.webp", "a.1.webp")], "https://pion.run", "./studio/")
+  match render_index_html(tpl, [("__WASM_FILE__", "app.1.wasm"), ("__HOST_JS__", "host.2.js")], map, "https://pion.run", "./studio/") {
+    Ok(h) => {
+      debug_assert(h.contains("./assets/app.1.wasm") && h.contains("./assets/host.2.js"))
+      debug_assert(h.contains("\"asset:a.webp\":\"a.1.webp\"") && h.contains("\"site:pion\":\"https://pion.run\""))
+    }
+    Err(e) => panic(e)
+  }
+  debug_assert(render_index_html(tpl, [], map, "https://pion.run", "./studio/") is Err(_))
+  debug_assert(render_index_html("x\u{00b7}y", [], "{}", "https://pion.run", "./studio/") is Err(_))
+  debug_assert(render_index_html("x", [], "{}", "javascript:alert(1)", "./studio/") is Err(_))
+}
+
+test "json_string_escapes" {
+  debug_assert(json_string("a\"b\\c<d\n") == "\"a\\\"b\\\\c\\u003cd\\u000a\"")
+}
+
+test "headers_cache_forever_but_the_page" {
+  let h = render_headers()
+  debug_assert(h.contains("/assets/*\n  Cache-Control: public, max-age=31536000, immutable"))
+  debug_assert(h.contains("/index.html\n  Cache-Control: no-cache"))
+  debug_assert(h.contains("/*.wasm\n  Content-Type: application/wasm"))
+}
+
+// Cloudflare's `_headers` path match: `*` matches any run of characters, `/` included.
+fn splat_match(pat : String, i : Int, path : String, j : Int) -> Bool {
+  if i == pat.length() {
+    return j == path.length()
+  }
+  if pat.code_unit_at(i) == 42 {
+    let mut k = j
+    while k <= path.length() {
+      if splat_match(pat, i + 1, path, k) {
+        return true
+      }
+      k = k + 1
+    }
+    return false
+  }
+  j < path.length() && pat.code_unit_at(i) == path.code_unit_at(j) && splat_match(pat, i + 1, path, j + 1)
+}
+
+// The headers a path gets: every matching rule's (name, value), in order, as Cloudflare joins them.
+fn headers_for(h : String, path : String) -> Array[(String, String)] {
+  let got : Array[(String, String)] = []
+  let mut on = false
+  for line in h.split("\n") {
+    if line.starts_with("/") {
+      on = splat_match(line, 0, path, 0)
+    } else if on && line.starts_with("  ") {
+      let mut c = 2
+      while c < line.length() && line.code_unit_at(c) != 58 {
+        c = c + 1
+      }
+      debug_assert(c + 2 <= line.length())
+      got.push((line.slice(2, c), line.slice(c + 2, line.length())))
+    }
+  }
+  got
+}
+
+fn content_types(h : String, path : String) -> Array[String] {
+  let out : Array[String] = []
+  for kv in headers_for(h, path) {
+    if kv.0 == "Content-Type" {
+      out.push(kv.1)
+    }
+  }
+  out
+}
+
+test "headers_set_each_header_once_per_path" {
+  let h = render_headers()
+  for path in ["/assets/invar_site_app.12345678.wasm", "/studio/lg_web.wasm", "/studio/index.html", "/assets/inter.1a2b3c4d.woff2", "/", "/index.html"] {
+    let got = headers_for(h, path)
+    for a in 0..got.length() {
+      for b in (a + 1)..got.length() {
+        debug_assert(got[a].0 != got[b].0)
+      }
+    }
+  }
+  for path in ["/assets/invar_site_app.12345678.wasm", "/studio/lg_web.wasm"] {
+    debug_assert(content_types(h, path) == ["application/wasm"])
+  }
+  debug_assert(content_types(h, "/index.html").length() == 0)
+}
+
+test "media_list_is_the_apps" {
+  debug_assert(site_media_files().length() == 10)
+  for m in site_media_files() {
+    debug_assert(m.ends_with(".webp") || m.ends_with(".mp4"))
+  }
+}
