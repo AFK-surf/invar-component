@@ -6,6 +6,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 
 const [distArg, srcArg] = process.argv.slice(2);
 if (!distArg) {
@@ -39,10 +40,13 @@ else {
 // (FNV-1a 32-bit of the bytes, as the bundler names them)
 const fnv = (b) => { let h = 0x811c9dc5; for (const x of b) h = Math.imul(h ^ x, 16777619) >>> 0; return h.toString(16).padStart(8, '0'); };
 for (const f of fs.readdirSync(path.join(dist, 'assets'))) {
-  const m = f.match(/\.([0-9a-f]{8})\.[a-z0-9]+$/);
-  if (!m) fail(`assets/ holds a file that is not content-named: ${f}`);
+  const m = f.match(/\.([0-9a-f]{8})\.[a-z0-9]+(?:\.br)?$/);
+  // (`pack.mjs`: the .wasm again, packed, under the name of what it unpacks to)
+  if (m && f.endsWith('.br')) { if (fnv(zlib.brotliDecompressSync(fs.readFileSync(path.join(dist, 'assets', f)))) !== m[1]) fail(`assets/${f} does not unpack to the file it is named after`); }
+  else if (!m) fail(`assets/ holds a file that is not content-named: ${f}`);
   else if (fnv(fs.readFileSync(path.join(dist, 'assets', f))) !== m[1]) fail(`assets/${f}: its name's hash is not its content's`);
 }
+for (const f of fs.readdirSync(path.join(dist, 'assets'))) if (f.endsWith('.wasm') && !fs.existsSync(path.join(dist, 'assets', `${f}.br`))) fail(`assets/${f} is not packed (website/pack.mjs)`);
 // every picture and clip the app asks for by name is in the map (the list the bundler copies, read from its source)
 const bundler = fs.readFileSync(path.join(src, 'src', 'main.pion'), 'utf8');
 const mediaBlock = bundler.slice(bundler.indexOf('pub fn site_media_files'), bundler.indexOf('pub fn studio_bundle_files'));
@@ -52,6 +56,18 @@ if (map) {
   const m = JSON.parse(map[1]);
   for (const name of media) if (!m[`asset:${name}`]) fail(`asset map lacks ${name}`);
 }
+
+// the page's first screen, until the app has drawn it: the wall's pictures there, the looks named as the app names them
+const walls = html.match(/P=\{(\d+:\["[^\n]*?"\])\}/);
+const wallFiles = walls ? [...walls[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]) : [];
+if (wallFiles.length < 2) fail('the page has no pictures of the wall');
+for (const f of wallFiles) if (!fs.existsSync(path.join(dist, 'assets', f))) fail(`the page names a missing picture of the wall: ${f}`);
+const lookWords = [...fs.readFileSync(path.join(src, 'app', 'src', 'look.pion'), 'utf8').matchAll(/Look::\{ name: "(.*?)", zh: "(.*?)", words: "(.*?)", words_zh: "(.*?)"/g)].flatMap((m) => m.slice(1));
+if (lookWords.length < 8) fail(`look.pion reads as only ${lookWords.length} words`);
+const site = fs.readFileSync(path.join(src, 'app', 'src', 'site.pion'), 'utf8');
+const firstWords = [...html.slice(html.indexOf('<div id="first">'), html.indexOf('<div id="wall">')).matchAll(/<[bi]>(.*?)<\/[bi]>/g)].map((m) => m[1]);
+for (const w of lookWords) if (!firstWords.includes(w)) fail(`the page's first screen lacks a look's words: ${w}`);
+for (const w of firstWords) if (!lookWords.includes(w) && !site.includes(`"${w}"`)) fail(`the page's first screen says what the app does not: ${w}`);
 
 // 2. caching: assets/ immutable for a year, the page revalidated, .wasm typed
 const block = (pat) => { const i = headers.indexOf(`${pat}\n`); return i < 0 ? '' : headers.slice(i).split('\n\n')[0]; };
