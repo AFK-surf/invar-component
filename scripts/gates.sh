@@ -349,8 +349,8 @@ task_static_fast() {
 # so that what a change to a component breaks in them shows.
 task_guide_types() { PIONC="$compiler" python3 scripts/check_guide.py --types; }
 
-# And all of it run, in its place, where one of them or a script is what changed; `scripts/release_tests.sh` does so before
-# a pin is raised. Once the tests are built, beside them: what it makes is of the same library, and begun beside that build
+# And all of it run, in its place, where one of them, its check or this script is what changed; `scripts/release_tests.sh`
+# does so before a pin is raised. It is a minute of four cores, so a drawing's script asks for none of it. Once the tests are built, beside them: what it makes is of the same library, and begun beside that build
 # each would make it for itself.
 task_guide() { PIONC="$compiler" python3 scripts/check_guide.py; }
 
@@ -358,7 +358,8 @@ guide_changed() {
   local base="$changed_from"
   if [ -z "$base" ] && [ -n "$ci_phase" ]; then base="HEAD^"; fi
   [ -z "$base" ] || ! base="$(git merge-base "$base" HEAD 2> /dev/null)" ||
-    ! git diff --quiet "$base" -- packages/invar_guide skills/invar-ui packages/{desktop,mobile}_ui/{guide,start} scripts
+    ! git diff --quiet "$base" -- packages/invar_guide skills/invar-ui packages/{desktop,mobile}_ui/{guide,start} \
+      scripts/{check_guide.py,gates.sh} 'scripts/guide_*'
 }
 
 # On its own: with a cold compiler cache it builds the tokens (seconds), so it runs beside the script gates.

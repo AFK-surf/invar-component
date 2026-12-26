@@ -33,7 +33,7 @@ Runs:
      - `gates.sh`: the playground's own tests run in every scope of `--native-only` on macOS, once and alone, and
        a red one there is RED; elsewhere they are said to be skipped
      - `gates.sh`: `--scope` / `--changed-from` CLI validation + `derive_scope` (including `--no-renames` cross-paradigm `git mv`);
-       the guide's code is run where the guide, a starter or a script changed, and only compiled elsewhere
+       the guide's code is run where the guide, a starter or what checks them changed, and only compiled elsewhere
 """
 import argparse
 import contextlib
@@ -604,9 +604,11 @@ def test_gates_scope_cli_and_derive_scope():
         ("packages/invar_guide/guide/state.md", "# State\n", "desktop"),
         ("skills/invar-ui/SKILL.md", "# Screens\n", "desktop"),
         ("docs/upgrade.md", "# Upgrade\n", "all"),
+        ("scripts/icon_shards/shard_x.py", "x\n", "all"),
     ]
-    # (when all of the guide is run and not its types alone: where it, an app people begin with or a script is what changed)
-    whole = {"packages/invar_guide/guide/state.md", "skills/invar-ui/SKILL.md", "packages/desktop_ui/start/src/app.pion", "packages/mobile_ui/guide/lists.md", "scripts/x.py"}
+    # (when all of the guide is run and not its types alone: where it, an app people begin with or what checks them is what
+    # changed; an icon's drawing is a script too, and nothing of the guide)
+    whole = {"packages/invar_guide/guide/state.md", "skills/invar-ui/SKILL.md", "packages/desktop_ui/start/src/app.pion", "packages/mobile_ui/guide/lists.md", "scripts/check_guide.py", "scripts/guide_red/x.pion"}
     for path, content, want in cases + [(p, "x\n", None) for p in sorted(whole)]:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
