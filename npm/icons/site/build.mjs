@@ -136,7 +136,7 @@ const parts = {
 };
 let page = read("index.html")
   .toString()
-  .replace("<!--faces-->", () => suisse.filter(([file]) => !file.includes("Book")).map(([file]) => `<link rel="preload" as="font" type="font/woff2" crossorigin href="${file}">`).join("\n")) // (the two of the first screen)
+  .replace("<!--faces-->", () => suisse.map(([file]) => `<link rel="preload" as="font" type="font/woff2" crossorigin href="${file}">`).join("\n"))
   .replace("<!--licences-->", () => `<script type="text/plain" id="licences">\nInvar Icons: ${read("../LICENSE")}\nThe code face of this page:\n${licences}</script>`);
 for (const [name, text] of Object.entries(parts)) page = page.replace(`/*${name}*/`, () => text);
 const byName = new Map(icons.map((icon, i) => [icon.name, { ...icon, group: catalog.iconGroupOf[i], words: catalog.iconWords[i] }]));
