@@ -102,6 +102,7 @@ from icon_shards import (
     shard_zzzd_badges_parcels,
     shard_zzze_borders_tables,
     shard_zzzf_curves_maths,
+    shard_zzzw_systems,
 )
 
 SHARDS = (
@@ -189,6 +190,7 @@ SHARDS = (
     shard_zzzd_badges_parcels,
     shard_zzze_borders_tables,
     shard_zzzf_curves_maths,
+    shard_zzzw_systems,
 )
 
 # Objects stand where the eye finds their middle; the generator seats them. The signs

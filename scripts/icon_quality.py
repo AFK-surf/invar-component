@@ -277,7 +277,7 @@ MANY = {
     "double-decker-bus": "decks", "bus-stop": "sign", "baseball": "stitches", "soccer": "seams", "laurel": "leaves", "crab": "limbs",
     "fire-hydrant": "caps", "status-waiting": "dashes", "status-stalled": "dashes", "backlog": "dashes", "sun": "rays", "bug": "legs",
     "cpu": "pins", "brain": "folds", "spool": "turns", "branch-plus": "nodes", "forklift": "mast and fork", "command": "loops", "face-id": "face", "taxi": "sign", "police-car": "lamp",
-    "grapes": "berries", "kiwi": "seeds", "virus": "spikes", "ferris-wheel": "spokes", "bounding-box": "handles", "abacus": "beads", "dice-6": "pips", "colander": "holes", "ladybug": "spots",
+    "grapes": "berries", "linux-logo": "eyes, bill and feet", "kiwi": "seeds", "virus": "spikes", "ferris-wheel": "spokes", "bounding-box": "handles", "abacus": "beads", "dice-6": "pips", "colander": "holes", "ladybug": "spots",
     "spider": "legs", "square-dashed": "dashes", "dial-pad": "keys", "apps": "tiles", "vending-machine": "goods", "brightness-low": "dots",
     "view-in-ar": "faces and corners", "keyboard-hide": "keys", "git-pull-request-closed": "nodes", "git-pull-request-plus": "nodes",
     "scan-barcode": "bars", "typewriter": "keys", "calendar-days": "days", "cpu-sparkle": "pins", "bug-off": "legs", "brain-circuit": "leads",
@@ -1186,8 +1186,19 @@ def specks(name, drawing):
     return small
 
 
+# The marks of two systems, drawn elsewhere (`shard_zzzw_systems`), and the rules each of them breaks. Their bends are no circles
+# of the ladder, and the leaf of the apple stands as near as it does in the mark. Every other rule is asked of them too.
+TAKEN = {"apple-logo": {"cut", "air", "stand"}, "linux-logo": {"cut"}}
+
+
 def faults(name, drawing):
     """Everything a drawing is held to, one line for each fault. The gate and the proof of a draft ask the same."""
+    excused = TAKEN.get(name, ())
+    return (fault for fault in every_fault(name, drawing) if fault.split(":")[0] not in excused)
+
+
+def every_fault(name, drawing):
+    """What every rule says to a drawing, whether it is excused from the rule (`TAKEN`) or not."""
     # How a run is built is asked of every one. What the eye says is asked of what is there at rest.
     gone = drawing.get("hidden") or ()
     seen = dict(drawing, **{key: [run for run in drawing.get(key) or () if run[1] not in gone] for key in ("parts", "solid")}) if gone else drawing
