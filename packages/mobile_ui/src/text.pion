@@ -175,11 +175,11 @@ fn label_lines_h(style : mobile_tokens::TextStyle) -> Double {
   style.line() * mobile_tokens::type_scale() * n.to_double()
 }
 
-///| Space above and below words that can take a second line inside a row with a minimum height.
+///| Space above and below words that can take a second line inside a row with a minimum height (`margin_logical`: `(top, end, bottom, start)`).
 fn label_room(after~ : Double = 0.0) -> view::Live[(Double, Double, Double, Double)] {
   view::Live::By(fn() {
     let y = if label_lines() is One { 0.0 } else { mobile_tokens::row_title_pad_least }
-    (0.0, y, after, y)
+    (y, after, y, 0.0)
   })
 }
 
@@ -723,6 +723,8 @@ pub fn Glyph(
   let (odx, ody) = if optical { glyph_optical_offset(name, size, weight) } else { (0.0, 0.0) }
   let dx = dx + odx
   let dy = dy + ody
+  let mirrors = mobile_tokens::glyph_mirrors(name)
+  let rtl_own = mobile_tokens::glyph_rtl_own(name) is Some(_)
   parent.box(loc=loc, fn(g : view::View) -> Unit {
     let _ = g
     .width(view::Live::Is(Some(size)))
@@ -730,20 +732,72 @@ pub fn Glyph(
     .shrink(view::Live::Is(0.0))
     .points(view::Live::Is(false))
     if dx != 0.0 || dy != 0.0 {
-      let _ = g.margin(view::Live::Is((dx, dy, -dx, -dy)))
+      if mirrors {
+        let _ = g.margin(view::Live::By(fn() {
+          let mx = if base_runs_rtl(g) { -dx } else { dx }
+          (mx, dy, -mx, -dy)
+        }))
+      } else {
+        let _ = g.margin(view::Live::Is((dx, dy, -dx, -dy)))
+      }
+    }
+    let turned = match turn {
+      Some(f) => Some(fn() { if mirrors && base_runs_rtl(g) { -f() } else { f() } })
+      None => None
     }
     // (as the library `style` draws it, and centred as that has it: its margin stands, so a library turned lays nothing out)
     let made = fn(style : mobile_tokens::MobileIcons) -> () -> Array[paint::Shape] {
       let (style, lean) = if turn is Some(_) { text_upright(style) } else { (style, 0.0) }
+      let style_lean = match style {
+        Invar(variant) => variant.look().lean
+        _ => 0.0
+      }
       let put = fn(draw : () -> Array[paint::Shape], icon : invar_icons::Icon, style : mobile_tokens::MobileIcons) -> () -> Array[paint::Shape] {
         let (sx, sy) = if optical { glyph_optical_offset(icon, size, weight, style~) } else { (odx, ody) }
-        match turn {
+        match turned {
           // (what leans leans once it is turned: drawn anew as it turns, and nothing else is)
           Some(f) if lean != 0.0 => {
             let shapes = base_kept(draw)
-            fn() { icon_morph_moved(invar_icons::invar_leant_turned(shapes(), size, lean, f()), sx - odx, sy - ody) }
+            let rtl_shapes = base_kept(fn() {
+              match mobile_tokens::glyph_rtl_own(icon) {
+                Some(alt) => glyph_shapes_in(style, alt, size, weight)
+                None => text_mirrored(shapes(), size)
+              }
+            })
+            let rtl_offset = base_kept(fn() {
+              match mobile_tokens::glyph_rtl_own(icon) {
+                Some(alt) => {
+                  let (ax, ay) = if optical { glyph_optical_offset(alt, size, weight, style~) } else { (odx, ody) }
+                  (ax - odx, ay - ody)
+                }
+                None => (if mirrors { -(sx - odx) } else { sx - odx }, sy - ody)
+              }
+            })
+            fn() {
+              let use_rtl = (mirrors || rtl_own) && base_runs_rtl(g)
+              let base = if use_rtl { rtl_shapes() } else { shapes() }
+              let sh = invar_icons::invar_leant_turned(base, size, lean, f())
+              let (mx, my) = if use_rtl { rtl_offset() } else { (sx - odx, sy - ody) }
+              icon_morph_moved(sh, mx, my)
+            }
           }
-          _ => base_kept(fn() { icon_morph_moved(draw(), sx - odx, sy - ody) })
+          _ => {
+            let ltr = base_kept(fn() { icon_morph_moved(draw(), sx - odx, sy - ody) })
+            if !mirrors && !rtl_own {
+              ltr
+            } else {
+              let rtl = base_kept(fn() {
+                match mobile_tokens::glyph_rtl_own(icon) {
+                  Some(alt) => {
+                    let (ax, ay) = if optical { glyph_optical_offset(alt, size, weight, style~) } else { (odx, ody) }
+                    icon_morph_moved(glyph_shapes_in(style, alt, size, weight), ax - odx, ay - ody)
+                  }
+                  None => text_mirrored(ltr(), size, lean=style_lean)
+                }
+              })
+              fn() { if base_runs_rtl(g) { rtl() } else { ltr() } }
+            }
+          }
         }
       }
       match filled {
@@ -758,13 +812,13 @@ pub fn Glyph(
     }
     let drawn : view::Live[Array[paint::Shape]] = if mobile_tokens::icons_said(g) {
       text_shapes_by_style(g, made)
-    } else if filled is Some(_) {
+    } else if filled is Some(_) || mirrors || rtl_own {
       view::Live::By(made(mobile_tokens::MobileIcons::invar()))
     } else {
       view::Live::Is(glyph_shapes(name, size, weight))
     }
     text_in_ink(g, drawn, match ink_by { Some(f) => f; None => fn() { ink_on(g, ink) } })
-    match turn {
+    match turned {
       Some(f) => { let _ = g.turn(view::Live::By(f)) }
       None => ()
     }
@@ -936,14 +990,62 @@ fn text_shapes_by_style(v : view::View, make : (mobile_tokens::MobileIcons) -> (
   view::Live::By(fn() { (kept.get())() })
 }
 
+///| `shapes`, drawn in a square `size` across, seen in a mirror: every point as far from its right as it was from its left.
+///| What leans (`lean`, as they were drawn with) leans the same way after it.
+fn text_mirrored(shapes : Array[paint::Shape], size : Double, lean~ : Double = 0.0) -> Array[paint::Shape] {
+  let out : Array[paint::Shape] = []
+  for sh in shapes {
+    let outlines : Array[(Array[Double], Bool)] = []
+    for o in sh.outlines {
+      let (pts, closed) = o
+      let seen : Array[Double] = []
+      let mut i = 0
+      while i + 1 < pts.length() {
+        seen.push(size - pts[i] - 2.0 * lean * (pts[i + 1] - 0.5 * size))
+        seen.push(pts[i + 1])
+        i = i + 2
+      }
+      outlines.push((seen, closed))
+    }
+    out.push(paint::Shape::{ ..sh, outlines: outlines })
+  }
+  out
+}
+
 ///| `icon`'s shapes where `v` stands: as the library its look says draws them (`mobile_tokens::icon_style`, followed),
-///| worked out once and for all where no look says one.
+///| mirrored or swapped for right to left where the glyph points along the reading, worked out once and for all where no look says one.
 pub fn glyph_shapes_here(v : view::View, icon : invar_icons::Icon, size : Double, weight : icons::IconWeight) -> view::Live[Array[paint::Shape]] {
+  let mirrors = mobile_tokens::glyph_mirrors(icon)
+  let rtl_own = mobile_tokens::glyph_rtl_own(icon) is Some(_)
   if mobile_tokens::icons_said(v) {
     text_shapes_by_style(v, fn(style : mobile_tokens::MobileIcons) -> () -> Array[paint::Shape] {
       let own = glyph_shapes_in(style, icon, size, weight)
-      fn() { own }
+      if !mirrors && !rtl_own {
+        return fn() { own }
+      }
+      let rtl_shapes = base_kept(fn() {
+        match mobile_tokens::glyph_rtl_own(icon) {
+          Some(alt) => glyph_shapes_in(style, alt, size, weight)
+          None => {
+            let lean = match style {
+              Invar(variant) => variant.look().lean
+              _ => 0.0
+            }
+            text_mirrored(own, size, lean~)
+          }
+        }
+      })
+      fn() { if base_runs_rtl(v) { rtl_shapes() } else { own } }
     })
+  } else if mirrors || rtl_own {
+    let own = glyph_shapes(icon, size, weight)
+    let rtl_shapes = base_kept(fn() {
+      match mobile_tokens::glyph_rtl_own(icon) {
+        Some(alt) => glyph_shapes(alt, size, weight)
+        None => text_mirrored(own, size)
+      }
+    })
+    view::Live::By(fn() { if base_runs_rtl(v) { rtl_shapes() } else { own } })
   } else {
     view::Live::Is(glyph_shapes(icon, size, weight))
   }
