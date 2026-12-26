@@ -1,0 +1,140 @@
+///| What is asked before something is added, changed or lent.
+
+import "collections"
+import "desktop_tokens"
+import "desktop_ui"
+import "invar_icons"
+import "signals"
+import "ui"
+import "view"
+
+///| The kinds of equipment there are, each with its glyph.
+pub let kinds : Array[(String, invar_icons::Icon)] = [
+  ("Camera", invar_icons::camera()),
+  ("Lens", invar_icons::aperture()),
+  ("Sound", invar_icons::mic()),
+  ("Light", invar_icons::light_bulb()),
+  ("Support", invar_icons::tripod()),
+  ("Screen", invar_icons::monitor()),
+  ("Computer", invar_icons::laptop()),
+]
+
+pub fn kind_options() -> Array[desktop_ui::SelectOption] {
+  collections::arr_map(kinds, fn(k) { desktop_ui::SelectOption::new(k.0, k.0, icon=k.1) })
+}
+
+pub fn kind_icon(kind : String) -> invar_icons::Icon {
+  match collections::arr_find_first(kinds, fn(k) { k.0 == kind }) {
+    Some((_, icon)) => icon
+    None => invar_icons::package()
+  }
+}
+
+///| What is typed of a thing, `of` as it stood when that began.
+pub struct KitDraft {
+  of : Kit
+  name : ui::Field
+  number : ui::Field
+  shelf : ui::Field
+  note : ui::Field
+  kind : signals::Signal[String]
+}
+
+///| What was typed of `kit` and not sent, else a new beginning. The store keeps it, so that a dialog put away by a slip opens
+///| as it was left.
+fn Store::draft_of(self : Store, kit : Kit) -> KitDraft {
+  let of = Kit::{ ..kit, loans: [] } // (lent or returned meanwhile, it is the same still)
+  if self.draft is Some(draft) && draft.of == of { return draft }
+  let field = fn(text : String) { ui::Field::new(text~) }
+  let draft = KitDraft::{ of, name: field(kit.name), number: field(kit.number), shelf: field(kit.shelf), note: field(kit.note), kind: signals::signal(kit.kind) }
+  self.draft = Some(draft)
+  draft
+}
+
+///| Asks what a thing is: `kit` as it stands, or a new one where there is none. The dialog's main answer sends its
+///| fields: while a required one is empty, or a `validate` says something, it stays and says so.
+pub fn ask_kit(store : Store, kit : Option[Kit]) -> Unit {
+  let was = kit.unwrap_or(store.blank())
+  let draft = store.draft_of(was)
+  let taken = fn() -> Option[String] {
+    match collections::arr_find_first(store.kits.get(), fn(k) { k.id != was.id && k.number == draft.number.text().trim() }) {
+      Some(k) => Some("\{k.name} has this number.")
+      None => None
+    }
+  }
+  let send = fn() {
+    store.draft = None
+    let now = Kit::{ ..was, name: draft.name.text().trim(), kind: draft.kind.untracked(), number: draft.number.text().trim(), shelf: draft.shelf.text().trim(), note: draft.note.text().trim() }
+    if kit is None { return store.add(now) }
+    // (its loans are no matter of this dialog: they stay as they stand)
+    store.change_kit(was.id, "\{now.name} changed", now=fn(k) { Kit::{ ..now, loans: k.loans } }, back=fn(k) { Kit::{ ..was, loans: k.loans } })
+  }
+  store.dialog.show(
+    title=fn() { if kit is None { "Add equipment" } else { "Edit \{was.name}" } },
+    body=fn(v) {
+      desktop_ui::Form(v, children=fn(form) {
+        desktop_ui::Field(form, label=fn() { "Name" }, required=true, children=fn(c) { desktop_ui::Input(c, field=draft.name, placeholder=fn() { "Camera C" }) })
+        // (two short ones share a line; where they do not fit, the second goes under)
+        form.box(fn(pair) {
+          pair.row(true).wrap_on(line_gap=desktop_tokens::sp_16).gap(desktop_tokens::sp_16)
+          // (a star only where one can leave it empty)
+          desktop_ui::Field(pair, label=fn() { "Kind" }, required=kit is None, children=fn(c) {
+            desktop_ui::Select(
+              c,
+              placeholder=fn() { "Choose a kind" },
+              options=kind_options,
+              value=fn() { if draft.kind.get() == "" { None } else { Some(draft.kind.get()) } },
+              on_change=fn(k) { draft.kind.set(k) },
+            )
+          }).grow(1.0).basis(Some(180.0))
+          desktop_ui::Field(pair, label=fn() { "Number" }, required=true, description=fn() { "Write it on the thing itself." }, validate=taken, children=fn(c) {
+            desktop_ui::Input(c, field=draft.number)
+          }).grow(1.0).basis(Some(180.0))
+        })
+        desktop_ui::Field(form, label=fn() { "Place" }, children=fn(c) { desktop_ui::Input(c, field=draft.shelf, placeholder=fn() { "Shelf A1" }) })
+        desktop_ui::Field(form, label=fn() { "Note" }, children=fn(c) { desktop_ui::Textarea(c, field=draft.note, rows=2, placeholder=fn() { "What goes with it, what to mind" }) })
+      })
+    },
+    actions=[
+      desktop_ui::DialogAction::cancel(on_press=fn() { store.draft = None }),
+      desktop_ui::DialogAction::new(fn() { if kit is None { "Add" } else { "Save" } }, kind=.Primary, on_press=send),
+    ],
+  )
+}
+
+///| Asks who takes `kit` and till when; where it is out already, both as they stand.
+pub fn ask_loan(store : Store, kit : Kit) -> Unit {
+  let today = desktop_ui::calendar_today()
+  let has = match kit.loan() { Some(l) => Some(l.who); None => None }
+  let who = signals::signal(has)
+  let due = signals::signal(match kit.loan() { Some(l) => l.due; None => today.add_days(7) })
+  store.dialog.show(
+    title=fn() { if has is None { "Lend \{kit.name}" } else { "Change the loan" } },
+    body=fn(v) {
+      desktop_ui::Form(v, children=fn(form) {
+        desktop_ui::Field(form, label=fn() { "Borrower" }, required=has is None, children=fn(c) {
+          desktop_ui::Select(
+            c,
+            placeholder=fn() { "Choose a person" },
+            options=fn() {
+              // (who has it stands among them, though they may have left the team)
+              let some = collections::arr_filter(store.people.get(), fn(p) { p.standing is Here || Some(p.id) == has })
+              collections::arr_map(some, fn(p) { desktop_ui::SelectOption::new(p.id, p.name) })
+            },
+            value=fn() { who.get() },
+            on_change=fn(id) { who.set(Some(id)) },
+          )
+        })
+        desktop_ui::Field(form, label=fn() { "Due back" }, children=fn(c) {
+          desktop_ui::DatePicker(c, value=fn() { Some(due.get()) }, on_change=fn(d) { due.set(d) }, min_date=today)
+        })
+      })
+    },
+    actions=[
+      desktop_ui::DialogAction::cancel(),
+      desktop_ui::DialogAction::new(fn() { if has is None { "Lend" } else { "Save" } }, kind=.Primary, on_press=fn() {
+        if who.untracked() is Some(id) { store.lend(kit, id, due.untracked()) }
+      }),
+    ],
+  )
+}

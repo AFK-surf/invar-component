@@ -1,0 +1,210 @@
+///| Tests of a Markdown text read into its blocks as it grows (`markdown_read.pion`).
+
+///| What was asked of a reader: its blocks, and which of its last table's rows are not the very ones it had.
+struct MarkdownReadTest {
+  mut blocks : Int
+  mut rows : Int
+  mut had : Array[Array[Array[MdSpan]]]
+}
+
+///| Nothing asked yet.
+fn markdown_read_test_none() -> MarkdownReadTest {
+  MarkdownReadTest::{ blocks: 0, rows: 0, had: [] }
+}
+
+///| A table's cells in words.
+fn markdown_read_test_cells(cells : Array[Array[MdSpan]]) -> String {
+  let out : Array[String] = []
+  for c in cells {
+    let runs : Array[String] = []
+    for s in c {
+      runs.push("\{s.text}\{s.bold}\{s.italic}\{s.strike}\{s.code}\{s.link}")
+    }
+    out.push(runs.join("+"))
+  }
+  out.join("&")
+}
+
+///| A reader whose blocks are told in words, all that they are told by, and what it is asked counted.
+fn markdown_read_test_reader(asked : MarkdownReadTest, going~ : Bool = false) -> (String) -> Array[String] {
+  markdown_reader(
+    block=fn(i : Int, p : MarkdownLinesPart) -> String {
+      asked.blocks = asked.blocks + 1
+      let what = match p {
+        PartBlank => "blank"
+        PartHeading(k, s) => "h\{k} \{s}"
+        PartPara(l) => "p " + l.join("/")
+        PartItem(d, l) => "b\{d} " + l.join("/")
+        PartNumbered(v, d, at, l) => "n\{v} \{d} \{at} " + l.join("/")
+        PartQuote(l) => "q " + l.join("/")
+        PartCode(lang, code) => "c\{lang} " + code
+        PartRule(s) => "r " + s
+        PartTable(l) => "t " + l.join("/")
+      }
+      "\{i} \{what}"
+    },
+    table=fn(i : Int, head : Array[Array[MdSpan]], aligns : Array[MdAlign], rows : Array[Array[Array[MdSpan]]], written : String) -> String {
+      asked.blocks = asked.blocks + 1
+      let out = [markdown_read_test_cells(head)]
+      for a in aligns {
+        out.push(match a { MdLeft => "l"; MdCenter => "c"; MdRight => "r" })
+      }
+      for k, r in rows {
+        if k >= asked.had.length() || !physical_equal(r, asked.had[k]) {
+          asked.rows = asked.rows + 1
+        }
+        out.push(markdown_read_test_cells(r))
+      }
+      asked.had = rows
+      "\{i} T " + out.join("/") + "=" + written
+    },
+    going~,
+  )
+}
+
+///|
+fn markdown_read_test_whole(text : String) -> Array[String] {
+  markdown_read_test_reader(markdown_read_test_none())(text)
+}
+
+///| Lines that open, close and go on with every kind of block, and what only looks like one.
+let markdown_read_test_lines : Array[String] = [
+  "# Head", "#", "words of a paragraph", "and more", "", "  ", "| a | b |", "|---|:-:|", "|---|:", "| 1 | 2 |", "| 1", "```pion", "```", "````",
+  "let x = 1", "``` a`", "> quote", ">", "> | a |", "- item", "-", "  - [x] done", "1. one", "12)", "---", "***", "**bold", "\\", "中文，", "ends in two  ",
+  "a\r", "\tin",
+]
+
+///|
+test "markdown_read: a text's blocks are what reading it whole gives, wherever it grows, is cut or is changed" {
+  let mut seed = 7
+  let next = fn(n : Int) -> Int {
+    seed = (seed * 1103 + 12345) % 1048573
+    seed / 7 % n
+  }
+  let mut was = ""
+  let read = markdown_read_test_reader(markdown_read_test_none())
+  let holds = fn(text : String) {
+    let now = read(text)
+    let whole = markdown_read_test_whole(text)
+    debug_assert(now == whole, "read on:\n\{now.join("\n")}\nwhole:\n\{whole.join("\n")}\nof\n\{text}")
+  }
+  for round in 0..<60 {
+    let end = if round % 5 == 4 { "\r\n" } else { "\n" }
+    let lines : Array[String] = []
+    for _i in 0..<(3 + next(12)) {
+      lines.push(markdown_read_test_lines[next(markdown_read_test_lines.length())])
+    }
+    let text = lines.join(end)
+    // (from what the last left, as the next in its place, a letter at a time)
+    for i in 0..=text.length() {
+      holds(text.slice(0, i).to_string())
+    }
+    // (a line of it another, one put in, one taken out)
+    for _i in 0..<6 {
+      let other = lines.copy()
+      let at = next(other.length())
+      match next(3) {
+        0 => other[at] = markdown_read_test_lines[next(markdown_read_test_lines.length())]
+        1 => other.insert(at, markdown_read_test_lines[next(markdown_read_test_lines.length())])
+        _ => { let _ = other.remove(at) }
+      }
+      holds(other.join(end))
+      holds(text)
+    }
+    // (cut short, and gone on with by what came before it)
+    holds(text.slice(0, next(text.length() + 1)).to_string())
+    holds(was + end + text)
+    was = text
+  }
+}
+
+///|
+test "markdown_read: three letters more read one block, one row or one line, after ten and after a thousand" {
+  let asks = fn(before : String, more : String) -> (Int, Int) {
+    let asked = markdown_read_test_none()
+    let read = markdown_read_test_reader(asked)
+    let was = read(before)
+    let had = was.copy()
+    asked.blocks = 0
+    asked.rows = 0
+    let now = read(before + more)
+    for i in 0..<(was.length() - 2) {
+      debug_assert(physical_equal(was[i], now[i]), "block \{i} is made again")
+    }
+    debug_assert(was == had, "what was given before is another")
+    (asked.blocks, asked.rows)
+  }
+  let long = fn(n : Int) -> String { lines_read_test_times("# Part\n\nWords of it.\n- one\n- two\n", n) }
+  for n in [10, 1000] {
+    debug_assert(asks(long(n) + "\nand", " so") == (1, 0), "a paragraph after \{n}")
+    debug_assert(asks(long(n) + "\n| a | b |\n|---|---|\n" + lines_read_test_times("| 1 | 2 |\n", n) + "| 3", " | ") == (1, 1), "a table of \{n} rows")
+    debug_assert(asks(long(n) + "\n```\n" + lines_read_test_times("let x = 1\n", n) + "let", " y ") == (1, 0), "code of \{n} lines")
+  }
+}
+
+///|
+test "markdown_read: Markdown put together of all that can stand in it is read on as it is read whole, a letter or a few at a time, taken back or said otherwise" {
+  let pieces = [
+    "a", "b", "c d", "中文", "字。", "한", "*", "**", "_", "~~", "`", "[a](b)", "\\", "\\\n", " ", "  ", "  \n", "    ", "\t", "\n", "\n", "\n", "\n\n", "\n- ",
+    "\n  - ", "\n+ [x] ", "- ", "[ ] ", "\n> ", "\n>", "> ", "\n1. ", "2) ", "\n# ", "#", "-", "+", "|", "\n|a|b\\|\n|-|:-:|\n", "\n|", "\n```\n", "```",
+    "\n````\n", "\r\n", "\r", ":", "|-", "\n---\n",
+  ]
+  let mut r = 29
+  let next = fn(n : Int) -> Int {
+    r = (r * 1103 + 12345) % 1000003
+    r / 7 % n
+  }
+  let any = fn() {
+    let src = StringBuilder::new()
+    for _p in 0..<(2 + next(26)) {
+      src.write_string(pieces[next(pieces.length())])
+    }
+    src.to_string()
+  }
+  let mut was = ""
+  let read = markdown_read_test_reader(markdown_read_test_none())
+  let holds = fn(text : String) {
+    let now = read(text)
+    let whole = markdown_read_test_whole(text)
+    debug_assert(now == whole, "after\n\{was}\nread on:\n\{now.join("\n")}\nwhole:\n\{whole.join("\n")}\nof\n\{text}")
+    was = text
+  }
+  let mut other = ""
+  for _round in 0..<400 {
+    let text = any()
+    for step in [1, 7] {
+      holds("")
+      let mut n = 0
+      while n < text.length() {
+        n = (n + step).min(text.length())
+        holds(text.slice(0, n).to_string())
+      }
+    }
+    // (another in its place, its head gone, its end taken back)
+    for t in [other, other + text, text, text + other, text] {
+      holds(t)
+    }
+    other = text
+  }
+}
+
+///|
+test "markdown_read: code being written never grows a line that its closing fence takes away again" {
+  // (read on as it grows, as it is while it is written)
+  let read = markdown_read_test_reader(markdown_read_test_none(), going=true)
+  let whole = "```ts\none\n\ntwo\n```"
+  let mut was = ""
+  for n in 6..=whole.length() {
+    let said = read(whole.slice(0, n).to_string())[0]
+    debug_assert("0 cts one\n\ntwo".starts_with(said) && said.starts_with(was), "\{n} letters: \{said}")
+    was = said
+  }
+  debug_assert(was == "0 cts one\n\ntwo", was)
+  // (closed, all of it; what follows a block, and backticks in it, are as written)
+  for case in [("```\na\n```\n``", "0 c a"), ("```\na\n\n```", "0 c a\n"), ("```\na\n\n```\n", "0 c a\n"), ("```\na\n``\nb", "0 c a\n``\nb"), ("```\na", "0 c a"), ("```\n", "0 c ")] {
+    let said = markdown_read_test_reader(markdown_read_test_none(), going=true)(case.0)[0]
+    debug_assert(said == case.1, "\{case.0}: \{said}")
+  }
+  // (a text that is all there is told as it is written)
+  debug_assert(markdown_read_test_whole("```\na\n``")[0] == "0 c a\n``", "all there")
+}

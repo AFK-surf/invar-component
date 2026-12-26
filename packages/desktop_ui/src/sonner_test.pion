@@ -159,12 +159,20 @@ test "sonner: each goes by itself after its time; the pointer over the stack hol
   desktop_audit::walk_on(t, 40)
   assert_eq(sonner_test_cards(t).length(), 0)
   assert_eq(test_support_idle(t), 0)
-  // (unheld: `toast_ms` by default)
-  let _ = host.show(fn() { "Bravo" })
-  let _ = t.frames(((desktop_tokens::toast_ms - 200.0) / 16.0).to_int(), ms=16.0)
+  // (unheld: `toast_ms` by default, longer with something to press in it, till it is said anew where it is loading)
+  let undo : Option[NoticeAction] = Some(NoticeAction::new(fn() { "Undo" }, fn() { () }))
+  for case in [("Bravo", ToastKind::Plain, None, desktop_tokens::toast_ms), ("Charlie", ToastKind::Success, undo, desktop_tokens::toast_act_ms)] {
+    let (title, kind, action, stays) = case
+    let _ = host.show(fn() { title }, kind~, action?=action)
+    let _ = t.frames(((stays - 200.0) / 16.0).to_int(), ms=16.0)
+    assert_eq(host.all().length(), 1)
+    desktop_audit::walk_on(t, 40)
+    assert_eq(host.all().length(), 0)
+  }
+  let id = host.show(fn() { "Sending" }, kind=ToastKind::Loading, action?=undo)
+  let _ = t.frames((desktop_tokens::toast_act_ms * 2.0 / 16.0).to_int(), ms=16.0)
   assert_eq(host.all().length(), 1)
-  desktop_audit::walk_on(t, 40)
-  assert_eq(host.all().length(), 0)
+  host.dismiss(id)
 }
 
 test "sonner: closed by its ×, the front goes out from where it is drawn and those behind close up, nothing jumping, nothing laid out on the way" {
@@ -174,9 +182,10 @@ test "sonner: closed by its ×, the front goes out from where it is drawn and th
   let front = sonner_test_cards(t)[2]
   let x = front.x + front.w - desktop_tokens::toast_pad - desktop_tokens::notice_close_step.metrics().h / 2.0 + desktop_tokens::notice_close_step.metrics().glyph_room()
   let title = test_support_words(t, "Charlie")
-  // (the pointer there spreads them: let them land, then press the ×)
+  // (the pointer there spreads them: let them land, the ×'s name put away, then press it)
   t.move_to(x, title.y + title.h / 2.0)
   desktop_audit::walk_on(t, 40)
+  test_support_untipped(t)
   let title2 = test_support_words(t, "Charlie")
   t.tap(x, title2.y + title2.h / 2.0)
   assert_eq(host.all().length(), 2)
@@ -263,6 +272,91 @@ test "sonner: said again by its id, the same toast says it in its place (work do
   assert_eq(test_support_idle(t), 0)
 }
 
+test "sonner: said again by its id, it stays its whole time from then: a second word for the same act, a work done at last, one the pointer held" {
+  let host = SonnerHost::new()
+  let t = sonner_test_window(host)
+  let up = fn(ms : Double) -> Bool {
+    let _ = t.frames((ms / 16.0).to_int(), ms=16.0)
+    host.all().length() == 1
+  }
+  let say = fn(words : String) { host.show(fn() { words }, id="done", ms=1000.0) |> ignore }
+  say("One gone")
+  assert_true(up(700.0))
+  say("Two gone")
+  assert_true(up(900.0))
+  assert_true(!up(200.0))
+  // (the very same words too)
+  let same = fn() { "Saved" }
+  let _ = host.show(same, id="done", ms=1000.0)
+  assert_true(up(700.0))
+  let _ = host.show(same, id="done", ms=1000.0)
+  assert_true(up(900.0))
+  assert_true(!up(200.0))
+  // (at work for longer than a word stays)
+  let _ = host.show(fn() { "Uploading" }, kind=ToastKind::Loading, id="up")
+  assert_true(up(3000.0))
+  let _ = host.show(fn() { "Uploaded" }, kind=ToastKind::Success, id="up", ms=1000.0)
+  assert_true(up(900.0))
+  assert_true(!up(200.0))
+  // (held by the pointer for a while: what it held is not given again)
+  say("One gone")
+  assert_true(up(400.0))
+  let card = sonner_test_cards(t)[0]
+  t.move_to(card.x + card.w / 2.0, card.y + card.h / 2.0)
+  assert_true(up(3000.0))
+  t.move_to(4.0, 4.0)
+  assert_true(up(200.0))
+  say("Two gone")
+  assert_true(up(900.0))
+  assert_true(!up(200.0))
+  // (and by the keys' focus on its action)
+  let undo = NoticeAction::new(fn() { "Undo" }, fn() { () })
+  let say = fn(words : String) { host.show(fn() { words }, action=undo, id="done", ms=1000.0) |> ignore }
+  say("One gone")
+  assert_true(up(400.0))
+  t.tab()
+  assert_true(test_support_focus(t).contains("Undo"))
+  assert_true(up(3000.0))
+  t.tap(4.0, 4.0)
+  assert_true(up(200.0))
+  say("Two gone")
+  assert_true(up(900.0))
+  assert_true(!up(200.0))
+}
+
+test "sonner: said again by its id as it goes out, it comes back to its place and its action is pressed again" {
+  let undone = signals::signal(0)
+  let undo = NoticeAction::new(fn() { "Undo" }, fn() { undone.set(undone.untracked() + 1) })
+  for thrown in [false, true] {
+    let host = SonnerHost::new()
+    let t = sonner_test_window(host)
+    let say = fn(name : String) { host.show(fn() { name }, action=undo, id="done") |> ignore }
+    undone.set(0)
+    say("One gone")
+    desktop_audit::walk_on(t, 40)
+    let at = sonner_test_cards(t)[0]
+    if thrown {
+      t.drag(at.x + 40.0, at.y + at.h / 2.0, at.x + 40.0 + at.w, at.y + at.h / 2.0, steps=6)
+    } else {
+      t.click(view::Role::Button, label="Undo")
+    }
+    let _ = t.frames(3, ms=16.0)
+    assert_eq(host.all().length(), 0)
+    say("Two gone")
+    desktop_audit::walk_on(t, 60)
+    let back = sonner_test_cards(t)
+    assert_eq(back.length(), 1)
+    sonner_test_at(back[0].x, at.x, "thrown \{thrown}: where it stands across")
+    sonner_test_at(back[0].y, at.y, "thrown \{thrown}: where it stands down")
+    assert_true(sonner_test_y(t, "Two gone") > 0.0)
+    t.click(view::Role::Button, label="Undo")
+    desktop_audit::walk_on(t, 60)
+    assert_eq(undone.untracked(), if thrown { 1 } else { 2 })
+    assert_eq(sonner_test_cards(t).length(), 0)
+    t.dispose()
+  }
+}
+
 test "sonner: drawn away to the right it goes; let go short it comes back" {
   let host = SonnerHost::new()
   let t = sonner_test_window(host)
@@ -330,34 +424,23 @@ test "sonner: spread, the pointer crossing the gap between two toasts keeps it s
   assert_eq(host.all().length(), 0)
 }
 
-test "sonner: gathered, the keyboard reaches only the front toast's controls, never one faded behind it" {
+test "sonner: gathered, the keyboard comes to the front toast first, never to one faded behind it; there it spreads them, and each is reached" {
   let host = SonnerHost::new()
+  let ran = signals::ref_new(0)
   let t = sonner_test_window(host)
   for name in ["Alpha", "Bravo", "Charlie"] {
-    let _ = host.show(fn() { name }, action=NoticeAction::new(fn() { "Open " + name }, fn() { () }), ms=60000.0)
-    desktop_audit::walk_on(t, 30)
+    sonner_test_say(host, name, ran)
   }
-  t.move_to(4.0, 4.0)
-  desktop_audit::walk_on(t, 30)
+  desktop_audit::walk_on(t, 40)
   let reached : Array[String] = []
-  for _i in 0..<8 {
+  for _i in 0..<6 {
     t.tab()
     let _ = t.frames(3, ms=16.0)
-    match t.focused() {
-      Some(n) => reached.push(n.describe())
-      None => ()
-    }
+    reached.push(test_support_focus(t))
   }
-  let mut front = false
-  for r in reached {
-    if r.contains("Open Alpha") || r.contains("Open Bravo") {
-      abort("a control behind the front took the focus: \{r}")
-    }
-    if r.contains("Open Charlie") {
-      front = true
-    }
-  }
-  assert_true(front)
+  assert_true(reached[0].contains("Open Charlie"))
+  let all = reached.join(" ")
+  assert_true(all.contains("Open Alpha") && all.contains("Open Bravo"))
 }
 
 ///| `title` is said by the id `one`, staying `ms`.
@@ -374,6 +457,17 @@ fn sonner_test_stands(host : SonnerHost, t : ui::Tester, title : String, at : Do
   host.dismiss("one")
   let _ = t.frames(8, ms=16.0)
   assert_true(sonner_test_y(t, title) > at + 4.0)
+}
+
+///| The card of the toast that says `title`.
+fn sonner_test_card_of(t : ui::Tester, title : String) -> view::Drawn {
+  let words = test_support_words(t, title)
+  for d in sonner_test_cards(t) {
+    if d.w <= desktop_tokens::toast_w && d.x <= words.x && d.x + d.w >= words.x && d.y <= words.y && d.y + d.h >= words.y {
+      return d
+    }
+  }
+  abort("no card round \{title}")
 }
 
 ///| Where the × of the front toast is, `title` its words.
@@ -467,4 +561,223 @@ test "sonner: an action that says its own toast again leaves the new one standin
   t.tap(retry.x + retry.w / 2.0, retry.y + retry.h / 2.0)
   desktop_audit::walk_on(t, 60)
   sonner_test_stands(host, t, "Retrying", at)
+}
+
+///| A window whose page has two buttons, a scroller and, in a little box in it that clips, the stack of `host`.
+fn sonner_test_page(host : SonnerHost, over : (view::View) -> Unit) -> ui::Tester {
+  test_support_tester(test_support_preset(), fn(p) {
+    let _ = Button(p, label=fn() { "First" }, on_press=fn() { () })
+    let _ = Button(p, label=fn() { "Second" }, on_press=fn() { () })
+    let _ = p.box(fn(area : view::View) -> Unit {
+      let _ = area.height(view::Live::Is(Some(200.0)))
+      let _ = ScrollArea(area, children=fn(page) {
+        let _ = page.box(fn(b : view::View) -> Unit {
+          let _ = b.width(view::Live::Is(Some(300.0))).height(view::Live::Is(Some(400.0))).clips(view::Live::Is(true))
+          let _ = Sonner(b, host~)
+        })
+      })
+    })
+    over(p)
+  })
+}
+
+///| A toast called `name` said, an action in it that counts in `ran`.
+fn sonner_test_say(host : SonnerHost, name : String, ran : signals::Ref[Int]) -> Unit {
+  let _ = host.show(fn() { name }, action=NoticeAction::new(fn() { "Open " + name }, fn() { ran.v = ran.v + 1 }), ms=60000.0)
+}
+
+test "sonner: wherever it is put, it stands in its window's corner; over whatever is modal it is read, its × says its name over it, and its action runs with that left up" {
+  let host = SonnerHost::new()
+  let ran = signals::ref_new(0)
+  let dialog = DialogHost::new()
+  let alert = AlertDialogHost::new()
+  let sheet = SheetHost::new()
+  let palette = signals::signal(false)
+  let inside = fn(v : view::View) -> Unit { let _ = Button(v, label=fn() { "Inside" }, on_press=fn() { () }) }
+  let t = sonner_test_page(host, fn(p) {
+    let _ = Dialog(p, host=dialog)
+    let _ = AlertDialog(p, host=alert)
+    let _ = Sheet(p, host=sheet, title=fn() { "Sheet" }, children=inside)
+    let _ = CommandDialog(p, open=palette, items=fn() { [CommandItem::new("one", "One")] }, on_select=fn(_k) { () })
+  })
+  for case in [
+    ("dialog", "Dialog", fn() { dialog.show(title=fn() { "Rename" }, actions=[DialogAction::new(fn() { "Done" }, on_press=fn() { () })]) }, fn() { dialog.close() }),
+    ("alert", "AlertDialog", fn() { alert.show(title=fn() { "Delete it?" }, confirm_label=fn() { "Delete" }, on_confirm=fn() { () }) }, fn() { alert.close() }),
+    ("sheet", "Dialog", fn() { sheet.open() }, fn() { sheet.close() }),
+    ("palette", "Dialog", fn() { palette.set(true) }, fn() { palette.set(false) }),
+  ] {
+    let (what, role, open, close) = case
+    ran.v = 0
+    open()
+    desktop_audit::walk_on(t, 8)
+    let keys = test_support_focus(t)
+    sonner_test_say(host, "Alpha", ran)
+    desktop_audit::walk_on(t, 30)
+    let card = sonner_test_card_of(t, "Alpha")
+    sonner_test_at(card.x + card.w, 1280.0 - desktop_tokens::sonner_inset, "\{what}: its end")
+    sonner_test_at(card.y + card.h, 800.0 - desktop_tokens::sonner_inset, "\{what}: its foot")
+    assert_eq(test_support_focus(t), keys)
+    let read = fn(words : String) -> Bool {
+      for n in t.semantics() {
+        if (n.label == words || n.role.to_string() == words) && !n.hidden {
+          return true
+        }
+      }
+      false
+    }
+    debug_assert(read("Alpha"), "\{what}: the toast is not read")
+    let act = test_support_words(t, "Open Alpha")
+    t.tap(act.x + act.w / 2.0, act.y + act.h / 2.0)
+    desktop_audit::walk_on(t, 8)
+    debug_assert(ran.v == 1 && host.all().is_empty(), "\{what}: its action did not run")
+    debug_assert(read(role), "\{what}: put away by the toast")
+    close()
+  }
+  // (a tip is over what it speaks of: that of a toast's × over the toasts, which are over all else)
+  sonner_test_say(host, "Alpha", ran)
+  sonner_test_say(host, "Bravo", ran)
+  desktop_audit::walk_on(t, 40)
+  let (x, y) = sonner_test_close(t, "Bravo")
+  t.move_to(x, y)
+  desktop_audit::walk_on(t, 80)
+  let order : Array[String] = []
+  for d in t.drawn() {
+    if d.words == "Alpha" || d.words == "Bravo" || d.words == "Close" {
+      order.push(d.words)
+    }
+  }
+  assert_eq(order.join(" "), "Alpha Bravo Close")
+}
+
+test "sonner: F6 brings the keys to the newest toast, all of them spread, and back; as the one that has them goes they go to the next, and after the last back; Escape closes it alone" {
+  let host = SonnerHost::new()
+  let ran = signals::ref_new(0)
+  let dialog = DialogHost::new()
+  let ask = fn() { dialog.show(title=fn() { "Rename" }, actions=[DialogAction::new(fn() { "Done" }, on_press=fn() { () })]) }
+  let apps = signals::ref_new(0)
+  let t = sonner_test_page(host, fn(p) {
+    let _ = p.on_key(fn(k : view::Key) -> Bool {
+      if k.code == ui::key_code_f6 {
+        apps.v = apps.v + 1
+      }
+      false
+    })
+    let _ = Dialog(p, host=dialog)
+  })
+  let told : Array[String] = []
+  // (what is done, and then how many there are and what has the keys)
+  let then = fn(what : String) {
+    desktop_audit::walk_on(t, 12)
+    let said = test_support_focus(t).split("\"")
+    told.push("\{what}: \{host.all().length()} \{if said.length() > 1 { said[1].to_string() } else { "none" }}")
+  }
+  let key = fn(what : String, code : Int) {
+    t.key(code)
+    then(what)
+  }
+  let back_tab = fn() { t.key(ui::key_tab, mods=ui::mod_shift_key) }
+  let three = fn() {
+    for name in ["Alpha", "Bravo", "Charlie"] {
+      sonner_test_say(host, name, ran)
+    }
+    desktop_audit::walk_on(t, 30)
+  }
+  let apart = fn() -> Double { sonner_test_y(t, "Charlie") - sonner_test_y(t, "Bravo") }
+  key("tab", ui::key_tab)
+  // (with none, the key is the app's)
+  key("F6, none", ui::key_code_f6)
+  assert_eq(apps.v, 1)
+  three()
+  key("F6", ui::key_code_f6)
+  desktop_audit::walk_on(t, 20)
+  assert_true(apart() > sonner_test_card_of(t, "Charlie").h)
+  key("Escape", ui::key_escape)
+  key("Return", ui::key_enter)
+  assert_eq(ran.v, 1)
+  key("Escape", ui::key_escape)
+  // (there and back, by whichever of them they went to meanwhile)
+  three()
+  key("F6", ui::key_code_f6)
+  back_tab()
+  then("Shift Tab")
+  key("F6", ui::key_code_f6)
+  desktop_audit::walk_on(t, 20)
+  assert_true(apart() < 20.0)
+  // (come to them by Tab, past the page's scroller, on to the next alike)
+  key("tab", ui::key_tab)
+  key("tab", ui::key_tab)
+  key("tab", ui::key_tab)
+  key("Return", ui::key_enter)
+  // (gone on from them, the keys stay where they went as a toast goes)
+  key("tab", ui::key_tab)
+  key("tab", ui::key_tab)
+  host.dismiss_all()
+  then("dismissed")
+  // (over a dialog, which stays up; one the app takes away)
+  ask()
+  three()
+  key("F6", ui::key_code_f6)
+  host.dismiss(host.all()[2].id)
+  then("dismissed")
+  key("Escape", ui::key_escape)
+  key("Escape", ui::key_escape)
+  key("Escape", ui::key_escape)
+  // (what an action opens has the keys, not the next toast; they go back past both)
+  three()
+  let _ = host.show(fn() { "Delta" }, action=NoticeAction::new(fn() { "Edit" }, ask), ms=60000.0)
+  key("F6", ui::key_code_f6)
+  key("Return", ui::key_enter)
+  key("Escape", ui::key_escape)
+  let expected = [
+    "tab: 0 First",
+    "F6, none: 0 First",
+    "F6: 3 Open Charlie",
+    "Escape: 2 Open Bravo",
+    "Return: 1 Open Alpha",
+    "Escape: 0 First",
+    "F6: 3 Open Charlie",
+    "Shift Tab: 3 Close",
+    "F6: 3 First",
+    "tab: 3 Second",
+    "tab: 3 Scrollable content",
+    "tab: 3 Open Charlie",
+    "Return: 2 Open Bravo",
+    "tab: 2 Close",
+    "tab: 2 First",
+    "dismissed: 0 First",
+    "F6: 3 Open Charlie",
+    "dismissed: 2 Open Bravo",
+    "Escape: 1 Open Alpha",
+    "Escape: 0 Done",
+    "Escape: 0 First",
+    "F6: 4 Edit",
+    "Return: 3 Done",
+    "Escape: 3 First",
+  ]
+  debug_assert(told.join("\n") == expected.join("\n"), told.join("\n"))
+  // (spread and gathered by the keys as by the pointer: nothing laid out on the way)
+  test_support_composited(t, fn() { t.key(ui::key_code_f6) }, label="F6 there")
+  test_support_composited(t, fn() { t.key(ui::key_code_f6) }, label="F6 back")
+}
+
+test "sonner: `foot` keeps the stack clear of what stands on the window's foot, gathered and spread, and follows it; one at the top takes no notice" {
+  for case in [(SonnerPosition::BottomEnd, true), (SonnerPosition::TopEnd, false)] {
+    let (position, moves) = case
+    let foot = signals::signal(0.0)
+    let host = SonnerHost::new(key="sonner-foot")
+    let t = test_support_tester(test_support_preset(), fn(p) { let _ = Sonner(p, host~, position~, foot=fn() { foot.get() }) })
+    for title in ["One", "Two"] {
+      let _ = host.show(fn() { title }, ms=desktop_tokens::toast_ms_forever)
+      desktop_audit::walk_on(t, 60)
+    }
+    let was = sonner_test_y(t, "Two")
+    foot.set(56.0)
+    desktop_audit::walk_on(t, 60)
+    sonner_test_at(sonner_test_y(t, "Two"), if moves { was - 56.0 } else { was }, "gathered")
+    let two = test_support_words(t, "Two")
+    t.move_to(two.x + 4.0, two.y + 4.0)
+    desktop_audit::walk_on(t, 60)
+    sonner_test_at(sonner_test_y(t, "Two"), if moves { was - 56.0 } else { was }, "spread")
+    t.dispose()
+  }
 }

@@ -1,5 +1,6 @@
 ///| Rich text written in Markdown, read on a desktop (`MarkdownView`): a reply, a note, a pull request's description.
-///| Read by `markdown_core` a block at a time; one block's change makes that block again alone.
+///| Read by `markdown_core` a block at a time; one block's change makes that block again alone, and only the blocks near
+///| what shows are there (`rows_near`), a table's rows too: a long text costs what a page of it does.
 ///|
 ///| Headings take a quiet ladder (Title2, Headline, Callout, then Body, `600`), far closer to what they head than to what
 ///| came before them; the rest Body, its lines `md_line_gap` taller than a control's. A list's items stand `md_item_gap` apart; a bullet's dot or an item's number stands in a column of its own
@@ -14,13 +15,14 @@
 ///| a look switched lays nothing out.
 
 import "desktop_tokens"
+import "invar_long"
 import "signals"
 import "text"
 import "ui"
 import "view"
 
 ///| `spans` as pieces of words to set: bold `600` (`700` over a heading's `600`), italic, struck, code, links.
-fn markdown_view_runs(spans : Array[MdSpan], heading : Bool) -> Array[text::Run] {
+fn markdown_view_runs(spans : Array[invar_long::MdSpan], heading : Bool) -> Array[text::Run] {
   let out : Array[text::Run] = []
   for s in spans {
     let weight = if s.bold {
@@ -43,25 +45,116 @@ fn markdown_view_item(b : MdBlock) -> Bool {
   }
 }
 
-///| A block's key: where it stands and what it is, so a block keeps its node while its words change.
-fn markdown_view_key(at : Int, b : MdBlock) -> String {
-  let kind = match b {
-    MdHeading(l, _) => "h\{l}"
-    MdPara(_) => "p"
-    MdBullet(d, _) => "b\{d}"
-    MdNumbered(_, d, _) => "n\{d}"
-    MdTask(_, d, _) => "t\{d}"
-    MdQuote(_) => "q"
-    MdCode(_, _) => "c"
-    MdRule => "r"
-    // (a column more or less is another table; lined up otherwise, or a row longer, the same)
-    MdTable(h, _, _) => "T\{h.length()}"
+///| A block of the text: where it is among them, what it is, and what is over it.
+#derive(Eq)
+struct MarkdownViewRow {
+  at : Int
+  block : MdBlock
+  under : MarkdownViewUnder
+}
+
+///| What stands over a block, as far as that says how far under it the block stands.
+#derive(Eq)
+enum MarkdownViewUnder {
+  UnderNone
+  UnderHeading
+  UnderItem
+  UnderOther
+}
+
+///| `blocks` as they are read, each with what is over it.
+fn markdown_view_rows(blocks : Array[(Int, MdBlock)]) -> Array[MarkdownViewRow] {
+  let out : Array[MarkdownViewRow] = []
+  let mut under = UnderNone
+  for b in blocks {
+    let (at, block) = b
+    out.push(MarkdownViewRow::{ at, block, under })
+    under = if block is MdHeading(_, _) { UnderHeading } else if markdown_view_item(block) { UnderItem } else { UnderOther }
   }
-  "\{at}:\{kind}"
+  out
+}
+
+///| A block's key: where it stands and what it is, so a block keeps its node while its words change.
+fn markdown_view_key(row : MarkdownViewRow) -> Int {
+  let kind = match row.block {
+    MdPara(_) => 0
+    MdQuote(_) => 1
+    MdCode(_, _) => 2
+    MdRule => 3
+    MdHeading(level, _) => 4 + level
+    MdBullet(depth, _) => 16 + 4 * depth
+    MdNumbered(_, depth, _) => 17 + 4 * depth
+    MdTask(_, depth, _) => 18 + 4 * depth
+    // (a column more or less is another table; lined up otherwise, or a row longer, the same)
+    MdTable(head, _, _) => 19 + 4 * head.length()
+  }
+  row.at * 1024 + kind.min(1023)
+}
+
+///| How far `row` stands under what is over it, in `v` (followed).
+fn markdown_view_over(v : view::View, row : MarkdownViewRow) -> Double {
+  let gap = fn(step : Double) -> Double { desktop_tokens::theme(v).gap(step) }
+  if row.under is UnderNone { return 0.0 }
+  if row.block is MdHeading(_, _) { return gap(desktop_tokens::md_block_gap) + gap(desktop_tokens::md_head_above) }
+  match row.under {
+    // (what a heading heads stands close under it)
+    UnderHeading => gap(desktop_tokens::md_head_below)
+    // (an item right after an item stands closer to it than blocks stand apart: a list reads as one)
+    UnderItem if markdown_view_item(row.block) => gap(desktop_tokens::md_item_gap)
+    _ => gap(desktop_tokens::md_block_gap)
+  }
+}
+
+///| About how tall `spans` are in `style`, `gap` between two lines, in a room `room` wide in `v`.
+fn markdown_view_words_tall(v : view::View, spans : Array[invar_long::MdSpan], style : desktop_tokens::TextStyle, gap : Double, room : Double) -> Double {
+  invar_long::lines_near(spans, size=desktop_tokens::style_size_of(v, style), room~) *
+  (desktop_tokens::style_line_of(v, style) + gap)
+}
+
+///| About how tall a row of a table's `cells` is in `style`, the table `room` wide in `v`.
+fn markdown_view_cells_tall(v : view::View, cells : Array[Array[invar_long::MdSpan]], style : desktop_tokens::TextStyle, room : Double) -> Double {
+  let th = desktop_tokens::theme(v)
+  let each = room / cells.length().max(1).to_double() - 2.0 * th.gap(desktop_tokens::md_cell_pad_x)
+  let mut most = desktop_tokens::style_line_of(v, style)
+  for spans in cells { most = most.max(markdown_view_words_tall(v, spans, style, 0.0, each)) }
+  most + 2.0 * th.gap(desktop_tokens::md_cell_pad_y)
+}
+
+///| About how tall a block of `code` is in `v`: its head, and its lines as a `CodeBlock` sets them.
+fn markdown_view_code_tall(v : view::View, code : String) -> Double {
+  let line = desktop_tokens::style_line_of(v, desktop_tokens::code_style) + 2.0 * desktop_tokens::code_line_lead
+  row_now(v, desktop_tokens::code_head_h) + desktop_tokens::rule_w + 2.0 * desktop_tokens::theme(v).gap(desktop_tokens::code_pad_y) + code.split("\n").length().to_double() * line
+}
+
+///| About how tall a block is in `v`, `wide` wide (followed; `measured`: `MarkdownView`'s), what it stands under with it.
+fn markdown_view_tall(v : view::View, wide : Double, measured : Bool) -> (MarkdownViewRow) -> Double {
+  let th = desktop_tokens::theme(v)
+  let body = desktop_tokens::TextStyle::Body
+  let gap = markdown_view_line_gap(v)
+  let room = if measured { wide.min(desktop_tokens::measure_of(v, body)) } else { wide }
+  let mark = desktop_tokens::column_grown(v, desktop_tokens::md_marker_w)
+  fn(row : MarkdownViewRow) -> Double {
+    let words = fn(spans : Array[invar_long::MdSpan], start : Double) -> Double { markdown_view_words_tall(v, spans, body, gap, room - start) }
+    let item = fn(spans : Array[invar_long::MdSpan], depth : Int) -> Double { words(spans, mark + desktop_tokens::md_step * depth.to_double()) }
+    markdown_view_over(v, row) +
+    match row.block {
+      MdHeading(level, spans) => markdown_view_words_tall(v, spans, markdown_heading_style(level), 0.0, room)
+      MdPara(spans) => words(spans, 0.0)
+      MdBullet(depth, spans) | MdNumbered(_, depth, spans) | MdTask(_, depth, spans) => item(spans, depth)
+      MdQuote(spans) => words(spans, desktop_tokens::md_quote_bar_w + th.gap(desktop_tokens::md_quote_gap))
+      MdCode(_, code) => markdown_view_code_tall(v, code)
+      MdRule => desktop_tokens::rule_w
+      MdTable(head, _, rows) => {
+        let mut tall = markdown_view_cells_tall(v, head, desktop_tokens::md_table_head_style, wide)
+        for cells in rows { tall = tall + desktop_tokens::rule_w + markdown_view_cells_tall(v, cells, body, wide) }
+        tall
+      }
+    }
+  }
 }
 
 ///| The way the first of `spans` that has one reads (`direction_of_words`), code apart; `None` where none has.
-fn markdown_view_spans_way(spans : Array[MdSpan]) -> Option[TextDirection] {
+fn markdown_view_spans_way(spans : Array[invar_long::MdSpan]) -> Option[TextDirection] {
   for s in spans {
     if !s.code {
       let way = direction_of_words(s.text)
@@ -72,10 +165,10 @@ fn markdown_view_spans_way(spans : Array[MdSpan]) -> Option[TextDirection] {
 }
 
 ///| Which way `blocks` are written: as the first of their words that has a way, code apart (a block of it, or among words).
-fn markdown_view_way(blocks : Array[(MdBlock, Array[String])]) -> Option[TextDirection] {
+fn markdown_view_way(blocks : Array[(Int, MdBlock)]) -> Option[TextDirection] {
   let of = markdown_view_spans_way
   for b in blocks {
-    let way = match b.0 {
+    let way = match b.1 {
       MdHeading(_, s) | MdPara(s) | MdBullet(_, s) | MdNumbered(_, _, s) | MdTask(_, _, s) | MdQuote(s) => of(s)
       MdCode(_, _) | MdRule => None
       MdTable(head, _, rows) => {
@@ -93,7 +186,7 @@ fn markdown_view_way(blocks : Array[(MdBlock, Array[String])]) -> Option[TextDir
 ///| `source` (followed) read as Markdown and shown block under block, as wide as its column (see the file's head).
 ///| All of it runs the one way it is written (`reads_as_written`), its bullets, numbers, a quote's bar and a table's columns
 ///| with it; a code block's head reads as the page.
-///| `on_link`: told where a pressed link leads. `on_task`: told a task pressed (its place among the blocks) and whether
+///| `on_link`: told where a pressed link leads (unsaid, it opens the web's and mail's, no other). `on_task`: told a task pressed (its place among the blocks) and whether
 ///| it is done now (none said: its box takes no press). `copy_text`, `on_copied`, `words`: its code blocks' copy
 ///| buttons'. `measured`: its words run no wider than words are read well (`desktop_tokens::measure_of`), however wide the
 ///| column is; its code blocks and its tables still take all of it.
@@ -108,55 +201,44 @@ pub fn MarkdownView(
   words~ : () -> CopyWords = fn() { words_here(parent).copy },
   measured~ : Bool = false,
 ) -> view::View {
+  let on_link = Some(on_link.unwrap_or(fn(to : String) -> Unit { let _ = words_opens(to) }))
   parent.box(fn(col : view::View) -> Unit {
-    let _ = col.min_width(view::Live::Is(Some(0.0))).gap(view::Live::By(fn() { desktop_tokens::theme(col).gap(desktop_tokens::md_block_gap) }))
-    // (the blocks read once per change of the words, each kept by its place and what it is)
-    let read = signals::computed_ref(fn(was) { markdown_lines_pieces(was, source(), markdown_core_read) })
-    // (each with its place, and how far it stands under the one over it, said anew as either is another kind of block: an
-    // item close to an item, so a list reads as one, and what a heading heads close to that)
-    let blocks = fn() -> Array[(Int, MdBlock, Double)] {
-      let all = read.get().made
-      let out : Array[(Int, MdBlock, Double)] = []
-      for i, b in all {
-        let far = if i == 0 {
-          desktop_tokens::md_block_gap
-        } else if markdown_view_item(b.0) && markdown_view_item(all[i - 1].0) {
-          desktop_tokens::md_item_gap
-        } else if all[i - 1].0 is MdHeading(_, _) {
-          desktop_tokens::md_head_below
-        } else {
-          desktop_tokens::md_block_gap
-        }
-        out.push((i, b.0, far))
-      }
-      out
-    }
+    let _ = words_read(col).min_width(view::Live::Is(Some(0.0)))
+    // (the blocks read once per change of the words, each kept by its place and what it is; one that stands as it did is the
+    // very one it was)
+    let read = markdown_core_reader(going=true)
+    let blocks = signals::computed_ref(fn(_) { read(source()) })
     // (a block being written while it is shown fills its lines in turn, told to each of its words once, as that begins)
-    let writing = md_writing(col, source, fn() { read.get().made.length() })
-    reads_as_written(col, fn() { markdown_view_way(read.get().made) })
-    col.each(blocks, fn(p : (Int, MdBlock, Double)) -> String { markdown_view_key(p.0, p.1) }, fn(slot : view::View, p : signals::Signal[(Int, MdBlock, Double)]) -> Unit {
-      let first = p.untracked()
-      if first.0 > 0 && !(first.1 is MdHeading(_, _)) {
-        let _ = slot.margin(view::Live::By(fn() {
-          let th = desktop_tokens::theme(slot)
-          (0.0, th.gap(p.get().2) - th.gap(desktop_tokens::md_block_gap), 0.0, 0.0)
-        }))
-      }
-      let wide = match first.1 {
-        MdCode(_, _) | MdTable(_, _, _) | MdRule => true
+    let writing = md_writing(col, source, fn() { blocks.get().length() })
+    reads_as_written(col, fn() { markdown_view_way(blocks.get()) })
+    let wide = invar_long::laid_wide(col)
+    let stops = fn(row : MarkdownViewRow) -> Bool {
+      match row.block {
+        MdCode(_, _) => true
+        MdTask(_, _, _) => on_task is Some(_)
         _ => false
       }
-      if measured && !wide {
-        let _ = slot.max_width(view::Live::By(fn() { Some(desktop_tokens::measure_of(slot, desktop_tokens::TextStyle::Body)) }))
-      }
-      markdown_view_block(slot, first.0, first.1, fn() { p.get().1 }, fn() { first.0 < writing.get() }, on_link, on_task, copy_text, on_copied, words)
-      if first.1 is MdCode(_, _) {
-        // (its head is no part of the writing)
-        reads_as_page(slot, parent)
-      }
-      // (whatever it is, as tall as that where the room is short, never drawn under the next)
-      let _ = slot.shrink(view::Live::Is(0.0))
-    }, at_once=true)
+    }
+    invar_long::rows_near(col, fn() { markdown_view_rows(blocks.get()) }, markdown_view_key, tall=fn() { markdown_view_tall(col, wide(), measured) }, stops~, fn(slot : view::View, row : signals::Signal[MarkdownViewRow]) -> Unit {
+      let first = row.untracked()
+      let _ = slot.padding(view::Live::By(fn() { (0.0, markdown_view_over(slot, row.get()), 0.0, 0.0) }))
+      let _ = slot.box(fn(v : view::View) -> Unit {
+        let wide = match first.block {
+          MdCode(_, _) | MdTable(_, _, _) | MdRule => true
+          _ => false
+        }
+        if measured && !wide {
+          let _ = v.max_width(view::Live::By(fn() { Some(desktop_tokens::measure_of(v, desktop_tokens::TextStyle::Body)) }))
+        }
+        markdown_view_block(v, first.at, first.block, fn() { row.get().block }, fn() { first.at < writing.get() }, on_link, on_task, copy_text, on_copied, words)
+        if first.block is MdCode(_, _) {
+          // (its head is no part of the writing)
+          reads_as_page(v, parent)
+        }
+        // (whatever it is, as tall as that where the room is short, never drawn under the next)
+        let _ = v.shrink(view::Live::Is(0.0))
+      })
+    })
   })
 }
 
@@ -179,7 +261,7 @@ fn markdown_view_block(
   on_copied : Option[(String) -> Unit],
   words : () -> CopyWords,
 ) -> Unit {
-  let spans = fn() -> Array[MdSpan] {
+  let spans = fn() -> Array[invar_long::MdSpan] {
     match now() {
       MdHeading(_, s) | MdPara(s) | MdBullet(_, s) | MdNumbered(_, _, s) | MdTask(_, _, s) | MdQuote(s) => s
       _ => []
@@ -234,12 +316,7 @@ fn markdown_view_block(
     })
   }
   match first {
-    MdHeading(level, _) => {
-      if at > 0 {
-        let _ = slot.margin(view::Live::By(fn() { (0.0, desktop_tokens::theme(slot).gap(desktop_tokens::md_head_above), 0.0, 0.0) }))
-      }
-      para(slot, markdown_heading_style(level), Ink::Primary, true, never)
-    }
+    MdHeading(level, _) => para(slot, markdown_heading_style(level), Ink::Primary, true, never)
     MdPara(_) => para(slot, desktop_tokens::TextStyle::Body, Ink::Primary, false, never)
     MdBullet(depth, _) =>
     item(depth, fn(m) {
@@ -303,7 +380,7 @@ fn markdown_view_block(
 
 ///| A table in `slot` (see the file's head): its head's cells, then its rows', a hairline under each row but the last.
 fn markdown_view_table(slot : view::View, now : () -> MdBlock, evens : () -> Bool, on_link : Option[(String) -> Unit]) -> Unit {
-  let parts = fn() -> (Array[Array[MdSpan]], Array[MdAlign], Array[Array[Array[MdSpan]]]) {
+  let parts = fn() -> (Array[Array[invar_long::MdSpan]], Array[invar_long::MdAlign], Array[Array[Array[invar_long::MdSpan]]]) {
     match now() {
       MdTable(h, a, r) => (h, a, r)
       _ => ([], [], [])
@@ -314,8 +391,8 @@ fn markdown_view_table(slot : view::View, now : () -> MdBlock, evens : () -> Boo
     // (what every cell follows is told to them only as it is another: words written in one row wake no cell of the rest)
     let aligns = signals::signal(signals::untracked(parts).1)
     aligns.set_broadcast(true)
-    t.reacts(fn() { parts().1 }, at_start=false, fn(now : Array[MdAlign]) { aligns.set(now) })
-    let row = fn(at : view::View, cells : () -> Array[Array[MdSpan]], head : Bool) {
+    t.reacts(fn() { parts().1 }, at_start=false, fn(now : Array[invar_long::MdAlign]) { aligns.set(now) })
+    let row = fn(at : view::View, cells : () -> Array[Array[invar_long::MdSpan]], head : Bool) {
       let _ = at.box(fn(r : view::View) -> Unit {
         let _ = r.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Start)))
         let n = aligns.untracked().length()
@@ -328,7 +405,7 @@ fn markdown_view_table(slot : view::View, now : () -> MdBlock, evens : () -> Boo
             .row(view::Live::Is(true))
             .lies_along(view::Live::By(fn() {
               let aligns = aligns.get()
-              match if c < aligns.length() { aligns[c] } else { MdLeft } {
+              match if c < aligns.length() { aligns[c] } else { .MdLeft } {
                 MdLeft => view::Lies::Start
                 MdCenter => view::Lies::Middle
                 MdRight => view::Lies::End
@@ -338,7 +415,7 @@ fn markdown_view_table(slot : view::View, now : () -> MdBlock, evens : () -> Boo
               let th = desktop_tokens::theme(cell)
               (th.gap(desktop_tokens::md_cell_pad_x), th.gap(desktop_tokens::md_cell_pad_y), th.gap(desktop_tokens::md_cell_pad_x), th.gap(desktop_tokens::md_cell_pad_y))
             }))
-            let spans = fn() -> Array[MdSpan] {
+            let spans = fn() -> Array[invar_long::MdSpan] {
               let all = cells()
               if c < all.length() { all[c] } else { [] }
             }
@@ -367,15 +444,24 @@ fn markdown_view_table(slot : view::View, now : () -> MdBlock, evens : () -> Boo
       })
     }
     row(t, fn() { parts().0 }, true)
-    t.each(fn() {
-      let out : Array[(Int, Array[Array[MdSpan]])] = []
-      for i, cells in parts().2 {
-        out.push((i, cells))
-      }
-      out
-    }, fn(r : (Int, Array[Array[MdSpan]])) -> Int { r.0 }, fn(v : view::View, r : signals::Signal[(Int, Array[Array[MdSpan]])]) -> Unit {
-      let _ = Separator(v, tone=SeparatorTone::Hair)
-      row(v, fn() { r.get().1 }, false)
-    }, at_once=true)
+    let _ = t.box(fn(body : view::View) -> Unit {
+      let _ = body.shrink(view::Live::Is(0.0))
+      let across = invar_long::laid_wide(body)
+      invar_long::rows_near(body, fn() {
+        let out : Array[(Int, Array[Array[invar_long::MdSpan]])] = []
+        for i, cells in parts().2 {
+          out.push((i, cells))
+        }
+        out
+      }, fn(r : (Int, Array[Array[invar_long::MdSpan]])) -> Int { r.0 }, tall=fn() {
+        let wide = across()
+        fn(r : (Int, Array[Array[invar_long::MdSpan]])) -> Double {
+          desktop_tokens::rule_w + markdown_view_cells_tall(body, r.1, desktop_tokens::TextStyle::Body, wide)
+        }
+      }, fn(v : view::View, r : signals::Signal[(Int, Array[Array[invar_long::MdSpan]])]) -> Unit {
+        let _ = Separator(v, tone=SeparatorTone::Hair)
+        row(v, fn() { r.get().1 }, false)
+      })
+    })
   })
 }

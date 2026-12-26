@@ -91,6 +91,8 @@ pub fn time_format(t : TimeOfDay, hour12~ : Bool = false, words~ : PickerWords =
 ///| 12-hour clock's hour then), or the half of the day as `words` say it, before the figures or after. Spaces round it are
 ///| let be.
 pub fn time_parse(s : String, words~ : PickerWords = PickerWords::en()) -> Option[TimeOfDay] {
+  // (as a Chinese keyboard writes them, or with the narrow space a system puts before `PM`)
+  let s = number_ours(s).replace("：", ":")
   match time_picker_figures(s) {
     Some(t) => Some(t)
     None => {
@@ -440,7 +442,8 @@ fn time_picker_wheels(
 }
 
 ///| A time picker called `label`: `value` the time picked (followed), `on_change` told the time typed or turned to;
-///| `hour12` a 12-hour clock; `step` the minutes a step (`↑` / `↓` onto its grid and a wheel's row alike, as
+///| `on_clear`, for a time that may be none, told as it is taken away again (its words cleared, by hand or by a clear disc
+///| after them); `hour12` a 12-hour clock; `step` the minutes a step (`↑` / `↓` onto its grid and a wheel's row alike, as
 ///| `time_picker_step` allows it); `wheels` the clock opening the wheels' card (none: typed alone); `placeholder` shown
 ///| where no time is; `disabled` (followed; its `Field`'s or `Form`'s too, `field_state_ctx`: the field fades it then).
 ///| Said wrong by its `Field`, its face's hairline is the danger red. `open`, where given, says whether its card is
@@ -448,9 +451,10 @@ fn time_picker_wheels(
 #render_thread
 pub fn TimePicker(
   parent : view::View,
-  label~ : () -> String,
+  label? : () -> String,
   value~ : () -> Option[TimeOfDay],
   on_change~ : (TimeOfDay) -> Unit,
+  on_clear? : () -> Unit,
   hour12~ : Bool = false,
   step~ : Int = 1,
   wheels~ : Bool = true,
@@ -459,6 +463,7 @@ pub fn TimePicker(
   open? : signals::Signal[Bool],
   field? : ui::Field,
 ) -> view::View {
+  let label = field_name_of(parent, label)
   let open = open.unwrap_or(signals::signal(false))
   let field = field.unwrap_or(ui::Field::new())
   let hint = said_or(placeholder, fn() { if hour12 { "--:-- --" } else { "--:--" } })
@@ -469,98 +474,79 @@ pub fn TimePicker(
     }
   }
   let step = time_picker_step(step)
-  // (faded by its own say alone: off by its field or form, the field fades it whole)
-  let own_off = disabled
-  let disabled = field_disabled_here(parent, disabled)
-  // (read again as a time is handed on, typed, stepped or turned to: nothing told once it is off)
-  let on_change = fn(t : TimeOfDay) {
+  let disabled = pressable_off(parent, disabled)
+  let fixed = field_read_only(parent)
+  // (read again as a wheel is turned: nothing told once it is off)
+  let turned = fn(t : TimeOfDay) {
     if !signals::untracked(disabled) {
       on_change(t)
     }
   }
-  parent.box(fn(root : view::View) -> Unit {
-    let _ = root.min_width(view::Live::Is(Some(desktop_tokens::picker_min_w)))
+  natural_w(parent.box(fn(root : view::View) -> Unit {
     // (turned off while its wheels are open: closed at once, so they take no press and no key from then; opened by its
     // caller's `open` while it is off, closed again)
     root.reacts(disabled, fn(off : Bool) -> Unit { if off && open.untracked() { open.set(false) } }, at_start=false)
     root.reacts(fn() { open.get() }, fn(on : Bool) -> Unit { if on && signals::untracked(disabled) { open.set(false) } }, at_start=false)
-    // (the words put back to the time picked as it or the language changes, and as what was typed reads as no time)
-    let put_back = fn() {
-      let want = signals::untracked(fn() { said(value()) })
-      if signals::untracked(fn() { field.text() }) != want {
-        field.set(want)
-      }
-    }
-    put_back()
-    root.reacts(fn() {
-      let v = value()
-      (v, said(v))
-    }, fn(_v : (Option[TimeOfDay], String)) -> Unit { put_back() }, at_start=false)
-    let commit = fn() {
-      match signals::untracked(fn() { time_parse(field.text(), words=words_here(root).pickers) }) {
-        Some(t) => if signals::untracked(value) != Some(t) { on_change(t) } else { put_back() }
-        None => put_back()
-      }
-    }
-    // (a key's step: an hour with `Shift`, else onto the next row of the wheel that way)
-    let nudge = fn(up : Bool, hour : Bool) {
-      let t = match signals::untracked(value) {
-        Some(t) => t
-        None => TimeOfDay::new(0, 0)
-      }
-      on_change(if hour { t.add_minutes(if up { 60 } else { -60 }) } else { time_picker_stepped(t, up, step) })
-    }
+    let shows = fn() { said(value()) }
+    field.set(signals::untracked(shows))
     let _ = root.box(fn(f : view::View) -> Unit {
+      // (what is typed read as it is given up: a time; emptied, none where it may be, else the one it was)
+      let entry = entry_value(f, field, disabled, shows, fn(typed : String) -> Option[String] {
+        let words = signals::untracked(fn() { words_here(root).pickers })
+        match time_parse(typed, words~) {
+          Some(t) => {
+            if signals::untracked(value) != Some(t) { on_change(t) }
+            None
+          }
+          None if typed.trim(" ") == "" => {
+            if on_clear is Some(clear) && signals::untracked(value) is Some(_) { clear() }
+            None
+          }
+          None => Some(words.time_wrong)
+        }
+      })
+      // (a key's step, one typed given up first: an hour with `Shift`, else onto the next row of the wheel that way)
+      let nudge = fn(up : Bool, hour : Bool) {
+        (entry.give_up)()
+        let t = signals::untracked(value).unwrap_or(TimeOfDay::new(0, 0))
+        on_change(if hour { t.add_minutes(if up { 60 } else { -60 }) } else { time_picker_stepped(t, up, step) })
+      }
       // (a field with a clock at its end: its edge deepens with the keys in it, as every field's)
-      let _ = field_frame(f, focused=fn() { field.focused() }, disabled~, radius=SurfaceRadius::FieldAt(desktop_tokens::picker_step))
+      let _ = field_frame(f, focused=fn() { field.focused() }, invalid=fn() { entry.wrong.get() is Some(_) }, disabled~, radius=SurfaceRadius::FieldAt(desktop_tokens::picker_step))
       let _ = control_laid(f, desktop_tokens::picker_step, sides=fn(m) { (0.0, desktop_tokens::control_inset, 0.0, m.pad) }, gap=true)
       .row(view::Live::Is(true))
       .lines_up(view::Live::Is(Some(view::Along::Middle)))
-      .group_alpha(view::Live::By(fn() { if own_off() { desktop_tokens::press_off_alpha } else { 1.0 } }))
-      let _ = f.words_face(view::Live::By(fn() { Some(desktop_tokens::theme(f).face_of(control_at(f, desktop_tokens::picker_step).words)) }))
-      let words = ui::field(
-        f,
-        field,
-        disabled~,
-        placeholder_by=hint,
-        size_by=fn() { desktop_tokens::field_size_of(f, control_at(f, desktop_tokens::picker_step).words) },
-        line_by=fn() { desktop_tokens::field_line_of(f, control_at(f, desktop_tokens::picker_step).words) },
-        weight_by=fn() { desktop_tokens::field_weight_of(f) },
-        colors_by=fn() {
-          let th = desktop_tokens::theme(f)
-          (ink_of(th, Ink::Primary), ink_of(th, Ink::Tertiary), ink_of(th, Ink::Accent))
-        },
-        submitted=fn(_s) { commit() },
-        label_by=label,
-      )
-      let _ = gives_way(words)
-      .on_focused_key_first(fn(k : view::Key) -> Bool {
-        if signals::untracked(disabled) {
+      .group_alpha(view::Live::By(pressable_off_alpha(f, disabled)))
+      let _ = entry_words(f, field, label~, placeholder=hint, style=control_words(f, desktop_tokens::picker_step), disabled~, value=entry, empty=fn() { value() is None }, keys=fn(k : view::Key) -> Bool {
+        let shift = k.mods == ui::mod_shift_key
+        let up = k.code == ui::key_code_up
+        if !up && k.code != ui::key_code_down || k.mods != 0 && !shift {
           return false
         }
-        let shift = k.mods == ui::mod_shift_key
-        if k.code == ui::key_code_up && (k.mods == 0 || shift) {
-          nudge(true, shift)
-          true
-        } else if k.code == ui::key_code_down && (k.mods == 0 || shift) {
-          nudge(false, shift)
-          true
-        } else {
-          false
-        }
+        nudge(up, shift)
+        true
       })
-      // (given up as the keys leave it, or as it is turned off with them in it: read, or put back)
-      words.reacts(fn() { field.focused() && !disabled() }, fn(on : Bool) -> Unit { if !on { commit() } }, at_start=false)
+      if on_clear is Some(_) {
+        let _ = f.box(fn(slot : view::View) -> Unit {
+          clear_disc(slot, fn() { !disabled() && !fixed() && field.text() != "" }, fn() { words_here(slot).common.clear }, fn() {
+            field.set("")
+            (entry.give_up)()
+            field.focus()
+          })
+        })
+      }
       if wheels {
         // (whether the wheels are at rest out of sight: from the end of the card's way out till it opens again)
         let rest = signals::signal(!open.untracked())
-        let clock = Pressable(f, label=fn() { (words_here(f).pickers.choose)(label()) }, on_press=fn() {
+        let chooses = fn() { (words_here(f).pickers.choose)(label()) }
+        let clock = Pressable(f, label=chooses, on_press=fn() {
           if open.untracked() {
             open.set(false)
           } else if !signals::untracked(disabled) {
             view::transition(fn() { open.set(true) })
           }
-        }, feel=PressFeel::None, disabled~, children=fn(b : view::View) -> Unit {
+        }, feel=PressFeel::None, disabled=fn() { disabled() || fixed() }, children=fn(b : view::View) -> Unit {
+          tip_names(b, chooses)
           let face = control_inner_seen(b, desktop_tokens::picker_step)
           pressable_wash(face, by=b, feel=PressFeel::RowWash, radius=SurfaceRadius::InField(desktop_tokens::picker_step))
           // (the grey of the calendar in a date beside it: up a step, part of the way as it is pointed at, all of it as it
@@ -570,9 +556,7 @@ pub fn TimePicker(
           let up = pressable_lift(face, by=b, tint=fn() { select_glyph_tint(face) }, also=fn() { !disabled() && (open.get() || typing()) })
           let _ = Glyph(face, name=invar_icons::clock(), size_by=control_glyph(f, desktop_tokens::picker_step), ink_by=menu_glyph_ink(face, rest=Ink::Tertiary, lit_ink=Ink::Secondary, lit=up))
         })
-        let _ = clock.says_over(fn(s : view::Said) -> view::Said {
-          view::Said::{ ..s, haspopup: Some(view::SaidPopup::Dialog), expanded: Some(open.get()) }
-        })
+        pressable_opens(clock, view::SaidPopup::Dialog, fn() { open.get() })
         let d = dropdown(
           f,
           open=fn() { open.get() },
@@ -594,7 +578,7 @@ pub fn TimePicker(
           takes=fn(s : view::Said) { s.role == view::Role::Slider },
           focus_back=fn() { clock },
           body=fn(card : view::View) -> Unit {
-            time_picker_wheels(card, fn() { value().unwrap_or(TimeOfDay::new(0, 0)) }, on_change, hour12, step, fn() { rest.get() })
+            time_picker_wheels(card, fn() { value().unwrap_or(TimeOfDay::new(0, 0)) }, turned, hour12, step, fn() { rest.get() })
           },
         )
         let resting : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
@@ -615,5 +599,5 @@ pub fn TimePicker(
         }, at_start=false)
       }
     })
-  })
+  }), w=desktop_tokens::row_figure_w, least=desktop_tokens::picker_min_w)
 }

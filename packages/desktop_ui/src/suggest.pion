@@ -1,0 +1,144 @@
+///| What a field suggests as it is typed in (`Input`, `TokenField`): a list under it (`choices.pion`) in the pickers' card,
+///| the keys left in the field. It comes as a person types, or by `↓`, while there is anything to suggest, and goes with the last
+///| word taken out, the keys leaving the field, a press beside it and `Escape` (that alone: what the field stands in stays).
+///| In an `Input` none of it is lit until `↓` or the pointer goes to one, so Return does what it does in any field; lit, Return
+///| takes it. In a `TokenField` the one meant by what is typed is lit by itself.
+
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| A field's suggestions: whether they are `asked` for, whether any are there (`open`), the list, what takes one.
+struct Suggests {
+  asked : signals::Signal[Bool]
+  open : () -> Bool
+  choices : Choices
+  field : ui::Field
+  choose : (Int) -> Unit
+  begins : Bool
+}
+
+///| The suggestions of `field`, called `label`, in `frame`, its box: what `finds` answers to the words in it (followed), `take`
+///| told the one chosen; none while it is `off` or there to be read alone. `begins`: the one meant by
+///| what is typed (`Suggests::lights`) is lit, so Return takes it (a comma gives the words up as they stand; Escape first, and
+///| Return does).
+fn suggests(frame : view::View, field : ui::Field, label : () -> String, finds : (String) -> Array[SelectOption], off : () -> Bool, take : (SelectOption) -> Unit, begins~ : Bool = false) -> Suggests {
+  let fixed = field_read_only(frame)
+  let off = fn() { off() || fixed() }
+  let asked = signals::signal(false)
+  let found = frame.memo(fn() { if asked.get() { finds(field.text()) } else { [] } })
+  let open = fn() { found().length() > 0 }
+  // (on its way out it holds what it held)
+  let held = signals::computed_ref(fn(was : Option[Array[SelectOption]]) { if open() { found() } else { was.unwrap_or([]) } }, loc="suggestions")
+  let _ = frame.owns(fn() { held.dispose() })
+  // (never over its field: as much as there is room for over it or under it)
+  let window = base_kept(fn() { base_overlay_size(frame.tree.root(), held=frame) })
+  let room = fn() {
+    let _ = open()
+    let (_, y, _, h) = frame.placed_window_now()
+    y.max(window()().1 - y - h) - desktop_tokens::dropdown_gap - desktop_tokens::dropdown_edge - 2.0 * desktop_tokens::dropdown_pad
+  }
+  let c = choices(frame, fn() { held.get() }, room~, unlit=true)
+  let away = fn() { asked.set(false) }
+  let choose = fn(i : Int) {
+    if c.at(i) is Some(o) && !signals::untracked(off) {
+      take(o)
+      away()
+    }
+  }
+  // (where the keys are is followed while they are asked for alone: a page may hold any number of fields)
+  frame.reacts(fn() { !asked.get() || field.focused() && !off() }, fn(on : Bool) -> Unit { if !on { away() } }, at_start=false)
+  frame.reacts(fn() { suggests_blank(field) }, fn(none : Bool) -> Unit { if none { away() } }, at_start=false)
+  let descendant : signals::Signal[Option[view::NodeId]] = signals::signal(None)
+  let widths = SelectWidths::new()
+  let d = dropdown(frame, open~, dismiss=away, label~, fit_anchor=true, takes_keys=false, sides=0.0, resizes=true, holds=fn() { select_list_w(frame, widths, (c.rows)(), (c.look)(), 0.0, desktop_tokens::dropdown_max_w) }, body=fn(card : view::View) -> Unit {
+    let _ = c.list(card, chosen=fn() { [] }, choose~, ticks=false, descendant~)
+  })
+  let _ = frame.lends_combobox_scope(view::ComboboxScope::{
+    active: fn() { true },
+    expanded: open,
+    controls: fn() { if open() && d.card() is Some(card) { Some(card.id()) } else { None } },
+    active_descendant: fn() { if open() { descendant.get() } else { None } },
+  })
+  let s = Suggests::{ asked, open, choices: c, field, choose, begins }
+  // (as they come, a server's late ones too)
+  frame.reacts(c.rows, fn(_rs) { if c.active.untracked() < 0 { s.lights() } }, at_start=false)
+  s
+}
+
+///| A person's edit of the field: suggested anew, none lit.
+fn Suggests::typed(self : Suggests) -> Unit {
+  self.choices.active.set(-1)
+  self.asked.set(!suggests_blank(self.field))
+  self.lights()
+}
+
+///| The one meant lit, wherever it stands among them (`begins`): what is typed is all of its label, else a word of its label
+///| begins so, else a word of what else it is found by does.
+fn Suggests::lights(self : Suggests) -> Unit {
+  guard self.begins && signals::untracked(self.open) else { return }
+  let typed = in_small(signals::untracked(fn() { self.field.text() }).trim(" \t\n").to_string())
+  guard typed != "" else { return }
+  let mut meant = -1
+  let mut best = 3
+  for i in 0..<signals::untracked(self.choices.rows).length() {
+    guard self.choices.at(i) is Some(one) else { continue }
+    let label = in_small(one.label)
+    let rank = if label == typed { 0 } else if suggests_begins(label, typed) { 1 } else if suggests_begins(in_small(choices_said(one)), typed) { 2 } else { 3 }
+    if rank < best {
+      meant = i
+      best = rank
+    }
+  }
+  if meant < 0 { return }
+  // (a row of those there are now, not of those before)
+  self.choices.was.v = signals::untracked(self.choices.rows)
+  self.choices.active.set(meant)
+  self.choices.in_sight(0.0)
+}
+
+///| A press in the field while nothing is typed: all there is to choose from, none lit.
+fn Suggests::pressed(self : Suggests) -> Unit {
+  if signals::untracked(fn() { suggests_blank(self.field) }) {
+    self.choices.active.set(-1)
+    self.asked.set(true)
+  }
+}
+
+///| Key `k` before the field's own: whether it was the list's.
+fn Suggests::key(self : Suggests, k : view::Key) -> Bool {
+  if k.mods != 0 || signals::untracked(fn() { self.field.composing() }) {
+    return false
+  }
+  if !signals::untracked(self.open) {
+    if k.code == ui::key_code_down {
+      self.asked.set(true)
+      self.choices.start()
+    }
+    return signals::untracked(self.open)
+  }
+  if k.code == ui::key_escape {
+    self.asked.set(false)
+    true
+  } else if k.code == ui::key_code_enter {
+    let lit = self.choices.active.untracked()
+    let taken = self.choices.at(lit) is Some(_)
+    (self.choose)(lit)
+    // (none lit, the words are given up as they stand, and nothing more is suggested for them)
+    self.asked.set(false)
+    taken
+  } else {
+    self.choices.walks(k)
+  }
+}
+
+///| Whether nothing but blanks is in `field` (followed).
+fn suggests_blank(field : ui::Field) -> Bool {
+  field.text().trim(" \t\n") == ""
+}
+
+///| Whether a word of `said` begins as `typed` does (all of it: "ada p" is "Ada Park"), both in small letters.
+fn suggests_begins(said : String, typed : String) -> Bool {
+  said.starts_with(typed) || said.contains(" \{typed}")
+}

@@ -21,6 +21,7 @@
 ///| and gap follows the suite's density. While `disabled` it draws at `press_off_alpha` and takes no focus, typing,
 ///| Backspace or `×`.
 
+import "collections"
 import "headless_core"
 import "desktop_tokens"
 import "invar_icons"
@@ -52,7 +53,7 @@ pub fn token_field_parts(s : String) -> (Array[String], String) {
 
 ///| How a token is told from another: its words without the spaces at either end, case let go.
 fn token_field_key(s : String) -> String {
-  headless_core::ascii_lower(s.trim(" \t\n"))
+  in_small(s.trim(" \t\n").to_string())
 }
 
 ///| Whether `code` is a key's that takes a token away.
@@ -94,13 +95,14 @@ fn token_field_paints(
 ///| `trailing` put at its end (its `×`).
 fn token_field_capsule(
   cell : view::View,
+  step : desktop_tokens::ControlStep,
   text : () -> String,
   lit : () -> Double,
   tone : () -> desktop_tokens::Tone,
   max_token_width : Option[Double],
   trailing : (view::View) -> Unit,
 ) -> Unit {
-  let _ = Surface(cell, kind=SurfaceKind::Pill, radius_by=fn() { desktop_tokens::token_field_token_corner(desktop_tokens::theme(cell)) }, fill_by=fn() {
+  let _ = Surface(cell, kind=SurfaceKind::Pill, radius_by=fn() { desktop_tokens::token_field_token_corner(desktop_tokens::theme(cell), step) }, fill_by=fn() {
     let th = desktop_tokens::theme(cell)
     let (rest_fill, marked_fill, _, _, _, _) = token_field_paints(cell, th, tone())
     desktop_tokens::lerp_color(rest_fill, marked_fill, lit())
@@ -108,7 +110,7 @@ fn token_field_capsule(
     chip_rim(cap)
     let _ = cap
     .row(view::Live::Is(true))
-    .height(view::Live::By(fn() { Some(control_at(cap, desktop_tokens::token_field_step).inner()) }))
+    .height(view::Live::By(fn() { Some(control_at(cap, step).inner()) }))
     .shrink(view::Live::Is(1.0))
     .min_width(view::Live::Is(Some(0.0)))
     .padding_logical(view::Live::By(fn() {
@@ -153,7 +155,10 @@ fn token_field_x(holder : view::View, lit : () -> Double, tone : () -> desktop_t
 ///| of a wrapping field with vertical scrolling (ignored when `single_line` is `true`); `single_line` keeps tokens on
 ///| one horizontally scrollable line; enabling `single_line` or `max_height` disables the sibling FLIP reflow animation.
 ///| `max_token_width` caps each capsule's width (truncating its label cleanly without crowding `×`); `token_tone` chooses
-///| a semantic `desktop_tokens::Tone` per token (`Neutral` by default).
+///| a semantic `desktop_tokens::Tone` per token (`Neutral` by default). `size`: its height, its tokens' and its type. `suggestions`: as `Input`'s, but
+///| for those it holds already; the one taken is a token by its `label`. All `suggestions("")` answers show as it is pressed
+///| with nothing typed; as one types, the one called so, else the first that begins so, is lit and Return takes it: a comma gives the words up as they
+///| stand (own words beside those there are).
 #render_thread
 pub fn TokenField(
   parent : view::View,
@@ -162,15 +167,22 @@ pub fn TokenField(
   on_remove~ : (String) -> Unit,
   field~ : ui::Field,
   placeholder~ : () -> String,
-  label~ : () -> String,
+  label? : () -> String,
   remove_label~ : () -> String = fn() { words_here(parent).common.remove },
+  size~ : desktop_tokens::FieldSize = desktop_tokens::FieldSize::M,
+  suggestions? : (String) -> Array[SelectOption],
   disabled~ : () -> Bool = fn() { false },
   max_height? : Double,
   single_line~ : Bool = false,
   max_token_width? : Double,
   token_tone? : (String) -> desktop_tokens::Tone,
 ) -> view::View {
+  let step_at = size.step()
+  let label = field_name_of(parent, label)
+  let disabled = pressable_off(parent, disabled)
   let able = fn() { !disabled() }
+  let fixed = field_read_only(parent)
+  let bare = row_bare(parent)
   let tone_of = fn(word : String) -> desktop_tokens::Tone {
     match token_tone {
       Some(f) => f(word)
@@ -194,7 +206,7 @@ pub fn TokenField(
   // (words given up as a token: told whether they were taken)
   let give = fn(words : String) -> Bool {
     let w = words.trim(" \t\n")
-    if w == "" || signals::untracked(disabled) {
+    if w == "" {
       return false
     }
     if has(w) {
@@ -219,15 +231,25 @@ pub fn TokenField(
     }
     view::transition(fn() { on_remove(given) })
   }
-  parent.box(fn(b : view::View) -> Unit {
-    let _ = field_frame(b, focused=fn() { field.focused() }, disabled~, radius=SurfaceRadius::FieldAt(desktop_tokens::token_field_step))
+  natural_w(parent.box(fn(b : view::View) -> Unit {
+    // (what is typed as it is left or sent is a token too, never lost; left as it is typed where it is one already)
+    let given_up = entry_gives_up(b, field, disabled, fn() { "" }, give)
+    let _ = field_frame(b, focused=fn() { field.focused() }, disabled~, radius=SurfaceRadius::FieldAt(step_at))
+    // (those it holds already left out)
+    let list = match suggestions {
+      Some(finds) => Some(suggests(b, field, label, fn(typed : String) {
+        let held = token_field_keys(tokens())
+        collections::arr_filter(finds(typed), fn(o : SelectOption) { !held.contains(token_field_key(o.label)) })
+      }, disabled, fn(o : SelectOption) { if give(o.label) { field.set("") } }, begins=true))
+      None => None
+    }
     // (what it holds cut where its ground is drawn: a line coming in shows as the ground grows to it)
     let _ = b
     .fills_across(view::Live::Is(true))
     .shrink(view::Live::Is(0.0))
     .clips(view::Live::Is(true))
-    .min_height(control_h(b, desktop_tokens::token_field_step))
-    .group_alpha(view::Live::By(fn() { if disabled() { desktop_tokens::press_off_alpha } else { 1.0 } }))
+    .min_height(control_h(b, step_at))
+    .group_alpha(view::Live::By(pressable_off_alpha(b, disabled)))
     said_group(b, label)
     let _ = b.says_over(fn(s : view::Said) -> view::Said { if disabled() { view::Said::{ ..s, disabled: Some(true), actions: [] } } else { s } })
     // (a press anywhere in it off its input and a `×`: the keys to the input, never away from it)
@@ -237,6 +259,7 @@ pub fn TokenField(
         if !field.focused() {
           field.focus()
         }
+        if list is Some(l) { l.pressed() }
       }
     }).cursor(view::Live::By(fn() { if disabled() { None } else { Some(view::Cursor::IBeam) } }))
     if !single_line {
@@ -254,7 +277,8 @@ pub fn TokenField(
         .row(view::Live::Is(true))
         .wraps(if single_line { view::Live::Is(None) } else { view::Live::By(fn() { Some(gap()) }) })
         .gap(view::Live::By(gap))
-        .padding(view::Live::By(fn() { (inset(), inset(), inset(), inset()) }))
+        // (a value's tokens stand where any other value's words do)
+        .padding_logical(view::Live::By(fn() { (inset(), inset(), inset(), if bare { control_at(wrap, desktop_tokens::ControlStep::M).pad } else { inset() }) }))
         .lines_up(view::Live::Is(Some(view::Along::Middle)))
         .shrink(view::Live::Is(0.0))
         let target_scroll = match row_scroll {
@@ -313,8 +337,8 @@ pub fn TokenField(
               let _ = pop.max_width(view::Live::Is(Some(mw)))
             }
             reshape_pops(cell, pop)
-            token_field_capsule(pop, fn() { t.get() }, fn() { lit.shown(pop) }, fn() { tone_of(t.get()) }, max_token_width, fn(cap : view::View) -> Unit {
-              let x = Pressable(cap, label=fn() { "\{remove_label()} \{t.get()}" }, on_press=fn() { remove(key) }, feel=PressFeel::None, haptic=Haptic::Tap, disabled~, children=fn(
+            token_field_capsule(pop, step_at, fn() { t.get() }, fn() { lit.shown(pop) }, fn() { tone_of(t.get()) }, max_token_width, fn(cap : view::View) -> Unit {
+              let x = Pressable(cap, label=fn() { "\{remove_label()} \{t.get()}" }, on_press=fn() { remove(key) }, feel=PressFeel::None, haptic=Haptic::Tap, disabled=fn() { disabled() || fixed() }, children=fn(
                 xb : view::View,
               ) -> Unit {
                 let _ = xb.center()
@@ -342,34 +366,22 @@ pub fn TokenField(
           .shrink(view::Live::Is(1.0))
           .basis(view::Live::Is(Some(desktop_tokens::token_field_input_min)))
           .min_width(view::Live::Is(Some(desktop_tokens::token_field_input_min)))
-          .min_height(view::Live::By(fn() { Some(control_at(input, desktop_tokens::token_field_step).inner()) }))
-          .padding(view::Live::By(fn() { (pad(), 0.0, pad(), 0.0) }))
+          .min_height(view::Live::By(fn() { Some(control_at(input, step_at).inner()) }))
+          .padding_logical(view::Live::By(fn() { (0.0, pad(), 0.0, if bare { 0.0 } else { pad() }) }))
           .row(view::Live::Is(true))
           .lines_up(view::Live::Is(Some(view::Along::Middle)))
-          let style = desktop_tokens::TextStyle::Body
-          let _ = input.words_face(view::Live::By(fn() { Some(desktop_tokens::theme(input).face_of(style)) }))
-          let f = ui::field(
-            input,
-            field,
-            disabled~,
-            placeholder_by=fn() { if tokens().length() == 0 { placeholder() } else { "" } },
-            size_by=fn() { desktop_tokens::field_size_of(input, style) },
-            line_by=fn() { desktop_tokens::field_line_of(input, style) },
-            weight_by=fn() { desktop_tokens::field_weight_of(input) },
-            min_lines=1,
-            max_lines=1,
-            enter_sends=true,
-            submitted=fn(words : String) {
-              if give(words) {
-                field.set("")
-              }
-            },
-            label_by=label,
-            colors_by=fn() { (ink_on(input, Ink::Primary), ink_on(input, Ink::Tertiary), desktop_tokens::theme(input).accent) },
-          )
+          let f = entry_words(input, field, label~, placeholder=fn() { if tokens().length() == 0 { placeholder() } else { "" } }, style=fn() { step_at.metrics().words }, as_written=true, disabled~, changed=fn(_now : String) { if list is Some(l) { l.typed() } }, submitted=fn(words : String) {
+            if words.trim(" \t\n") != "" {
+              given_up()
+            } else {
+              let _ = field_return(input)
+            }
+          }, empty=fn() { tokens().length() == 0 }, untold=fn() { field.focused() && field.text().trim(" \t\n") != "" })
           let kept = taken_row_kept(f, token_field_takes)
-          let _ = gives_way(f)
+          // (pressed while nothing is typed: what there is to choose from)
+          if list is Some(l) { f.reacts(fn() { f.pressed() }, fn(down : Bool) -> Unit { if down { l.pressed() } }, at_start=false) }
           // (the mark said to who hears the field as the one the keys are at)
+          let _ = f
           .says_over(fn(s : view::Said) -> view::Said {
             match marked.get() {
               Some(m) => view::Said::{ ..s, active_descendant: closes.v.get(m) }
@@ -380,8 +392,16 @@ pub fn TokenField(
             let takes = k.mods == 0 && token_field_takes(k.code)
             // (a key kept down marks or takes one, never one after another)
             let again = kept(k)
-            if signals::untracked(fn() { disabled() || field.composing() }) {
+            if signals::untracked(fn() { disabled() || fixed() || field.composing() }) {
               return false
+            }
+            if list is Some(l) && l.key(k) {
+              return true
+            }
+            // (⌘Return sends whatever is typed: Return alone makes a token of it first)
+            if k.mods != 0 && field_sends(input, k) {
+              given_up()
+              return field_return(input)
             }
             let ts = token_field_keys(signals::untracked(tokens))
             let n = ts.length()
@@ -498,5 +518,5 @@ pub fn TokenField(
     if !single_line && max_height is None {
       reshape_turns(b, fn() { tokens().join("\n") }, inside=fn() { [] }, lines=fn() { [wrap] }, spec=desktop_tokens::m_token_field_move)
     }
-  })
+  }), w=desktop_tokens::row_field_w, line=true)
 }

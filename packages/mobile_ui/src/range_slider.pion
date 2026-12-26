@@ -9,24 +9,26 @@
 ///| apart by the way the finger then goes (right: the most, left: the least), so two knobs at one end always come
 ///| apart; a press that turns into the page's scroll puts it back. A knob never passes the other: it stops `min_gap`
 ///| short of it, and at either end of the track, where a tick is felt once as it gets there. Let go, it stays where the
-///| finger left it (on a `step`, it settles on the nearest). The knob a finger has, and only that one, rises above the
+///| finger left it (on a `step`, it settles on the nearest, its stops dots on the track as `Slider`'s are). The knob a finger has, and only that one, rises above the
 ///| other (`View::drawn_over_in`) and expands via the shared `SliderKnob` primitive (`m_slider_lift_in` /
 ///| `m_slider_lift_out` + velocity jelly stretch, clear refractive lens under `SurfaceMaterial::LiquidGlass`, elevated
 ///| solid capsule under `SurfaceMaterial::Solid`; unscaled under Reduce Motion).
 ///| Knobs and fill are moved by the host alone (nothing laid out): the fill is the accent slid along under a window
-///| that slides with the least knob. To the keyboard and a screen reader it is two sliders (`headless::range_slider`),
-///| the least and the most, each its own stop: the arrows a `step` (a hundredth of the range where it has none), Page
-///| Up and Page Down ten, Home and End as far as it may go; a screen reader a `step`, or a tenth of the range.
+///| that slides with the least knob. To the keyboard and a screen reader it is two sliders, the least and the most, each its
+///| own stop: the arrows a `step` (a hundredth of the range where it has none), Page Up and Page Down ten, Home and End
+///| as far as it may go; a screen reader a tenth of the range, or whole steps enough to make a twentieth.
 
-import "headless"
 import "mobile_tokens"
 import "motion"
 import "signals"
 import "view"
 
 ///| A range slider called `label` (said, not drawn) from `low` to `high`, both within `min … max`, `on_change` told
-///| each new pair (each on the nearest `step` from `min` when given), the two never nearer than `min_gap`. `low_label`
-///| and `high_label`: what a screen reader calls each knob. While `disabled`, it draws at `press_off_alpha`, takes no
+///| each new pair (each on the nearest `step` from `min` when given), the two never nearer than `min_gap`, and `on_end`
+///| the last of them as the finger lets go, or a key or a screen reader has moved one (a search made once). `min_by` and
+///| `max_by` in place of `min` and `max` where an end comes later or moves (the prices of what was found). `format`:
+///| what a screen reader is told of a value (`"$120"`); without it the number, on `0 … 1` a per cent. `low_label` and
+///| `high_label`: what a screen reader calls each knob. While `disabled`, it draws at `press_off_alpha`, takes no
 ///| tap, drag, key or step action, hands gestures back to enclosing scrollers, and still follows external changes.
 #render_thread
 pub fn RangeSlider(
@@ -34,63 +36,87 @@ pub fn RangeSlider(
   low~ : () -> Double,
   high~ : () -> Double,
   on_change~ : (Double, Double) -> Unit,
+  on_end? : (Double, Double) -> Unit,
   min~ : Double = 0.0,
   max~ : Double = 1.0,
+  min_by? : () -> Double,
+  max_by? : () -> Double,
   step? : Double,
+  format? : (Double) -> String,
   min_gap~ : Double = 0.0,
   label~ : () -> String,
   low_label~ : () -> String = fn() { words_here(parent).form.least },
   high_label~ : () -> String = fn() { words_here(parent).form.most },
   disabled~ : () -> Bool = fn() { false },
 ) -> view::View {
+  let disabled = pressable_followed(parent, disabled)
+  let scale = scale_of(min, max, min_by, max_by, step, format)
+  let off = pressable_off_in(parent, disabled)
   // (an end that is no number is its bound: nothing told from it is one that is not)
-  let low = fn() { let v = low(); if across_finite(v) { v } else { min } }
-  let high = fn() { let v = high(); if across_finite(v) { v } else { max } }
-  let snap = step.unwrap_or(0.0)
-  let span = if max > min { max - min } else { 1.0 }
-  let gap_u = slider_hand_unit(min_gap / span)
-  let lo_part = fn() { slider_hand_unit((low() - min) / span) }
-  let hi_part = fn() {
-    let h = slider_hand_unit((high() - min) / span)
-    let l = lo_part()
-    if h < l { l } else { h }
+  let now = fn() -> (Double, Double) {
+    let (lo, hi) = (scale.ends)()
+    let (l, h) = (low(), high())
+    (scale.held(if across_finite(l) { l } else { lo }), scale.held(if across_finite(h) { h } else { hi }))
   }
+  let parts = fn() -> (Double, Double) {
+    let (lo, hi) = (scale.ends)()
+    let (l, h) = (low(), high())
+    let l = scale.part(if across_finite(l) { l } else { lo })
+    (l, scale.part(if across_finite(h) { h } else { hi }).max(l))
+  }
+  let part = fn(i : Int) -> Double { if i == 0 { parts().0 } else { parts().1 } }
   let knob = mobile_tokens::slider_knob_w
   let r = knob / 2.0
-  let value_of = fn(p : Double) { headless::slider_snap(min + slider_hand_unit(p) * span, min, max, snap) }
-  let now = fn() { (headless::slider_snap(low(), min, max, snap), headless::slider_snap(high(), min, max, snap)) }
-  let off = pressable_off_in(parent, disabled)
-  // (a pair said: a stop, an end or the other knob, felt as one gets to it)
-  let tell = fn(l : Double, h : Double) {
-    if signals::untracked(off) {
+  // (`x` for one knob: on a step, `min_gap` short of the other, which gives no way)
+  let kept = fn(i : Int, x : Double) -> Double {
+    let (lo, hi) = (scale.ends)()
+    let (l, h) = now()
+    let v = scale.held(x)
+    let steps = fn(y : Double) -> Double { if scale.step > 0.0 { (y - lo) / scale.step } else { 0.0 } }
+    if i == 0 {
+      let most = h - min_gap
+      if v <= most {
+        v
+      } else if scale.step > 0.0 {
+        (lo + (steps(most) + 1.0e-9).floor() * scale.step).max(lo)
+      } else {
+        most.max(lo)
+      }
+    } else {
+      let least = l + min_gap
+      if v >= least {
+        v
+      } else if scale.step > 0.0 {
+        (lo + (steps(least) - 1.0e-9).ceil() * scale.step).min(hi)
+      } else {
+        least.min(hi)
+      }
+    }
+  }
+  // (told and not yet over: what `on_end` is told)
+  let last : signals::Ref[Option[(Double, Double)]] = signals::ref_new(None)
+  let over = fn() {
+    if last.v is Some((l, h)) {
+      last.v = None
+      if on_end is Some(f) {
+        f(l, h)
+      }
+    }
+  }
+  let put = fn(i : Int, x : Double) {
+    let (l0, h0) = signals::untracked(now)
+    let v = signals::untracked(fn() { kept(i, x) })
+    let (l, h) = if i == 0 { (v, h0) } else { (l0, v) }
+    if (l == l0 && h == h0) || signals::untracked(off) {
       return
     }
-    let (l0, h0) = signals::untracked(now)
-    let near = h - l <= min_gap
-    if (l != l0 && (l == min || near)) || (h != h0 && (h == max || near)) {
+    // (a stop, an end or the other knob, felt as one gets to it)
+    let (lo, hi) = signals::untracked(scale.ends)
+    if h - l <= min_gap || (l != l0 && l == lo) || (h != h0 && h == hi) {
       mobile_tokens::haptic_select()
     }
+    last.v = Some((l, h))
     on_change(l, h)
-  }
-  // (kept apart by `min_gap`, the knob that moved giving way to the other)
-  let put = fn(which : Int, p : Double) {
-    let (l0, h0) = signals::untracked(now)
-    let v = value_of(p)
-    let (l, h) = if which == 0 {
-      (if v > h0 - min_gap { if h0 - min_gap > min { h0 - min_gap } else { min } } else { v }, h0)
-    } else {
-      (l0, if v < l0 + min_gap { if l0 + min_gap < max { l0 + min_gap } else { max } } else { v })
-    }
-    if l != l0 || h != h0 {
-      tell(l, h)
-    }
-  }
-  let said = fn(v : Double) -> String {
-    if snap >= 1.0 && snap == snap.round() && min == min.round() {
-      v.round().to_int().to_string()
-    } else {
-      "\{(slider_hand_unit((v - min) / span) * 100.0).round().to_int()}%"
-    }
   }
   parent.box(fn(row : view::View) -> Unit {
     let hit = hit_of(row)
@@ -100,67 +126,69 @@ pub fn RangeSlider(
     .lines_up(view::Live::Is(Some(view::Along::Middle)))
     .group_alpha(view::Live::By(fn() { if disabled() { mobile_tokens::press_off_alpha } else { 1.0 } }))
     // (where each knob stands, `0 … 1`: the fill and the knob follow them)
-    let ways = [motion::NodeWay::new(signals::untracked(lo_part)), motion::NodeWay::new(signals::untracked(hi_part))]
+    let ways = [motion::NodeWay::new(signals::untracked(fn() { part(0) })), motion::NodeWay::new(signals::untracked(fn() { part(1) }))]
     // (each knob expands under the finger that has it, the other left as it is; the active knob paints on top)
     let knobs = [slider_knob_new(), slider_knob_new()]
     let active_knob = signals::signal(-1)
     let able = fn() { !off() }
-    let track = headless::range_slider(
-      row,
-      label,
-      now,
-      min=min,
-      max=max,
-      step=snap,
-      tell,
-      min_gap=min_gap,
-      disabled=off,
-      value_text=said,
-      fn(s : view::View, both : headless::RangeSlider) -> Unit {
-        pressable_follow_able(s, able)
-        let _ = gives_way(s).height(view::Live::Is(Some(hit))).center()
-        slider_track_range(s, ways[0], ways[1], r)
-        for i in 0..<2 {
-          let way = ways[i]
-          let name = if i == 0 { low_label } else { high_label }
-          // (a pin as wide as the knob's travel slid by its way: its end is the knob's middle; the active knob paints
-          // on top of the resting one when they approach)
-          let _ = s.box(fn(pin : view::View) -> Unit {
-            let _ = pin
-            .over(view::Live::Is(true), edges=(Some(r), Some(0.0), Some(r), Some(0.0)))
-            .drawn_over_in(s, view::Live::By(fn() { active_knob.get() == i }))
-            let _ = mobile_tokens::moved_by_way(pin, way, fn(w : Double, _h : Double, t : Double) -> (Double, Double) {
-              ((way.value_at(t) - 1.0) * w, 0.0)
-            })
-            // (the knob's own reach, a finger's square on its middle: said as one of the two sliders, its keys its
-            // own; a finger on it is the track's to tell)
-            let thumb = both.thumb(pin, if i == 0 { headless::RangeThumb::Low } else { headless::RangeThumb::High }, fn() { "\{label()} \{name()}" }, fn(reach : view::View, _t : headless::RangeThumbState) -> Unit {
-              let _ = reach.over(view::Live::Is(true), edges=(None, Some(0.0), Some(-hit / 2.0), None)).fixed(hit, hit).center()
-              pressable_follow_able(reach, able)
-              focus_ring_on(knobs[i].view(reach), by=reach, along=s)
-            })
-            let _ = thumb
-            .points(view::Live::Is(false))
-            .focusable(view::Live::By(able), keys=0, keeps=true)
-            .on_step(fn(by : Int) {
-              if !signals::untracked(off) {
-                let unit = if snap > 0.0 { snap / span } else { 0.1 }
-                put(i, signals::untracked(if i == 0 { lo_part } else { hi_part }) + by.to_double() * unit)
-              }
-            })
+    let track = row.box(fn(s : view::View) -> Unit {
+      pressable_follow_able(s, able)
+      let _ = gives_way(s)
+      .height(view::Live::Is(Some(hit)))
+      .center()
+      .presses(view::Live::By(able), keeps=true)
+      .says(view::Live::By(fn() { Some(view::said(view::Role::Group, label=label(), disabled=off())) }))
+      slider_track_range(s, ways[0], ways[1], r)
+      slider_marks(s, scale, r, fn(p) {
+        let (l, h) = parts()
+        p >= l - 1.0e-9 && p <= h + 1.0e-9
+      })
+      for i in 0..<2 {
+        let way = ways[i]
+        let name = if i == 0 { low_label } else { high_label }
+        // (a pin as wide as the knob's travel slid by its way: its end is the knob's middle; the active knob paints
+        // on top of the resting one when they approach)
+        let _ = s.box(fn(pin : view::View) -> Unit {
+          let _ = pin
+          .over(view::Live::Is(true), edges=(Some(r), Some(0.0), Some(r), Some(0.0)))
+          .drawn_over_in(s, view::Live::By(fn() { active_knob.get() == i }))
+          let _ = mobile_tokens::moved_by_way(pin, way, fn(w : Double, _h : Double, t : Double) -> (Double, Double) {
+            ((way.value_at(t) - 1.0) * w, 0.0)
           })
-        }
-      },
-    )
-    slider_hand(
+          // (the knob's own reach, a finger's square on its middle: said as one of the two sliders, its keys its
+          // own; a finger on it is the track's to tell)
+          let thumb = adjustable_on(
+            pin,
+            scale,
+            label=fn() { "\{label()} \{name()}" },
+            value=fn() { if i == 0 { now().0 } else { now().1 } },
+            change=fn(x) {
+              put(i, x)
+              over()
+            },
+            leap=fn() { scale.leap() },
+            hold=fn(x) { kept(i, x) },
+            disabled=off,
+            fn(reach : view::View) -> Unit {
+              let _ = reach.over(view::Live::Is(true), edges=(None, Some(0.0), Some(-hit / 2.0), None)).fixed(hit, hit).center()
+              focus_ring_on(knobs[i].view(reach), by=reach, along=s)
+            },
+          )
+          let _ = thumb.points(view::Live::Is(false))
+        })
+      }
+    })
+    slider_hand_ends(
       track,
       ways=ways,
       knob=knob,
-      part=fn(i) { if i == 0 { lo_part() } else { hi_part() } },
-      put=put,
+      part=part,
+      put=fn(i, p) { put(i, signals::untracked(fn() { scale.at(p) })) },
       limits=fn(i) {
-        let (l, h) = signals::untracked(fn() { (lo_part(), hi_part()) })
-        if i == 0 { (0.0, slider_hand_unit(h - gap_u)) } else { (slider_hand_unit(l + gap_u), 1.0) }
+        let (l, h) = signals::untracked(parts)
+        let (lo, hi) = signals::untracked(scale.ends)
+        let gap = if hi > lo { min_gap / (hi - lo) } else { 0.0 }
+        if i == 0 { (0.0, slider_hand_unit(h - gap)) } else { (slider_hand_unit(l + gap), 1.0) }
       },
       hold=fn(i, on) {
         if on && active_knob.untracked() != i {
@@ -169,6 +197,7 @@ pub fn RangeSlider(
         knobs[i].hold(on)
       },
       speed=fn(i, v) { knobs[i].drag_speed(v) },
+      ended=over,
       disabled=off,
     )
     let _ = track.owns(fn() {

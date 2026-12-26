@@ -1,0 +1,86 @@
+///| A Markdown text read into its blocks as it grows (`markdown_reader`).
+///|
+///| A block is told by its own lines and by the one or two after it, never by one before it: so with those as they were
+///| it is the very block it was, and only what stands past them is read again. A table's rows and code's lines are each
+///| told by itself: of a long one only those that are otherwise are read again. A letter more so costs the block it
+///| stands in (a row or a line of a table or of code), wherever in the text and however long that is.
+
+///| A piece of the text as it was read: its first line, the line after it, how many lines told what it is
+///| (`markdown_lines_part`), how many blocks stand before it, and of a table the cells of its head and of its rows.
+struct MarkdownReadPart {
+  from : Int
+  to : Int
+  told : Int
+  over : Int
+  rows : Option[Array[Array[Array[MdSpan]]]]
+  code : Bool
+}
+
+///| Whether `line`, the last of a text, may go on to a fence: nothing in it, or a backtick or two.
+fn markdown_read_begun(line : String) -> Bool {
+  let l = markdown_lines_trim(line)
+  l.length() < 3 && markdown_lines_leads(l, 96) == l.length()
+}
+
+///| What reads a text into its blocks, keeping what it read for the next: told a text, all of its blocks in order, those
+///| that stand as they did the very ones they were. `block`: what a piece that is no table is shown as, told how many
+///| blocks stand before it. `table`: a table, told how many blocks stand before it, its head's cells, how each column lines
+///| up, its rows' cells (as many of each as its head has, however far its rule or a row is written), and its lines as they
+///| are written. `going`: the text may still be on its way, and code with no fence at its end is told without a last line of
+///| nothing or a backtick or two, which may be that fence begun: no line of it comes and goes again.
+pub fn[B] markdown_reader(
+  block~ : (Int, MarkdownLinesPart) -> B,
+  table~ : (Int, Array[Array[MdSpan]], Array[MdAlign], Array[Array[Array[MdSpan]]], String) -> B,
+  going~ : Bool = false,
+) -> (String) -> Array[B] {
+  let read = LinesRead::new()
+  let parts : Array[MarkdownReadPart] = []
+  let blocks : Array[B] = []
+  fn(text : String) -> Array[B] {
+    let kept = read.read(text)
+    // (the pieces told by a line that is otherwise: the first of them is read again from where it starts)
+    let mut was : Option[MarkdownReadPart] = None
+    while parts.length() > 0 && parts[parts.length() - 1].told > kept {
+      was = parts.pop()
+    }
+    let mut i = match was {
+      Some(p) => {
+        blocks.truncate(p.over)
+        p.from
+      }
+      None => if parts.length() > 0 { parts[parts.length() - 1].to } else { 0 }
+    }
+    while i < read.lines.length() {
+      // (a table whose head stands, or code whose fence does: its lines before the first that is otherwise)
+      let (on, stood) = match was {
+        Some(p) if p.from == i && (p.code || p.rows is Some(_)) => (kept.min(p.to), p.rows.unwrap_or([]))
+        _ => (0, [])
+      }
+      let (part, to, told) = markdown_lines_part(read, i, on)
+      let over = blocks.length()
+      let mut rows : Option[Array[Array[Array[MdSpan]]]] = None
+      match part {
+        PartBlank => ()
+        PartTable(lines) => {
+          // (its head first, then its rows)
+          let head = if on > i { stood[0] } else { markdown_words_row(lines[0]) }
+          let n = head.length()
+          let under : Array[Array[Array[MdSpan]]] = []
+          for k in 2..<lines.length() {
+            under.push(if i + k < on { stood[k - 1] } else { markdown_words_filled(markdown_words_row(lines[k]), n, []) })
+          }
+          let all = [head]
+          all.extend(under)
+          rows = Some(all)
+          blocks.push(table(over, head, markdown_words_filled(markdown_words_aligns(lines[1]), n, MdLeft), under, read.said(i, to)))
+        }
+        PartCode(lang, _) if going && told > to && to > i + 1 && markdown_read_begun(read.lines[to - 1]) =>
+        blocks.push(block(over, PartCode(lang, read.said(i + 1, to - 1))))
+        _ => blocks.push(block(over, part))
+      }
+      parts.push(MarkdownReadPart::{ from: i, to, told, over, rows, code: part is PartCode(_, _) })
+      i = to
+    }
+    blocks.copy()
+  }
+}

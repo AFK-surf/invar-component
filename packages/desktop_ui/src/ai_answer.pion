@@ -12,6 +12,7 @@
 
 import "desktop_tokens"
 import "invar_icons"
+import "invar_long"
 import "motion"
 import "signals"
 import "ui"
@@ -83,8 +84,8 @@ fn AnswerStream::of(text : String) -> AnswerStream {
 }
 
 ///| Its words said to be `text`; while more comes (`streaming`) there is a paragraph for them before the first. What only
-///| goes on comes in; said otherwise it is there at once.
-fn AnswerStream::says(self : AnswerStream, text : String, streaming : Bool) -> Unit {
+///| goes on comes in, from the moment `at`; said otherwise it is there at once.
+fn AnswerStream::says(self : AnswerStream, text : String, streaming : Bool, at~ : Double = 0.0) -> Unit {
   let grows = text.starts_with(self.text)
   // (words that only go on are cut from where the last paragraph begins: those before it are what they are)
   let before = if grows && self.paras.length() > 0 { self.paras.length() - 1 } else { 0 }
@@ -92,14 +93,14 @@ fn AnswerStream::says(self : AnswerStream, text : String, streaming : Bool) -> U
   self.text = text
   let now = a_answer_paragraphs(text, self.last_at)
   if now.is_empty() && streaming { now.push((self.last_at, self.last_at)) }
-  for i, at in now {
-    let words = text.slice(at.0, at.1)
+  for i, span in now {
+    let words = text.slice(span.0, span.1)
     if before + i >= self.paras.length() {
-      self.paras.push(a_answer_para(words, grows))
+      self.paras.push(a_answer_para(words, grows, at~))
     } else {
-      self.paras[before + i].says(words)
+      self.paras[before + i].says(words, at~)
     }
-    self.last_at = at.0
+    self.last_at = span.0
   }
   while self.paras.length() > before + now.length() {
     let _ = self.paras.pop()
@@ -188,25 +189,28 @@ pub fn ResponseStream(parent : view::View, text~ : () -> String, streaming~ : ()
   let s = AnswerStream::of(signals::untracked(text))
   s.says(s.text, signals::untracked(streaming))
   parent.box(fn(run : view::View) -> Unit {
+    let gap = fn() { desktop_tokens::theme(run).gap(desktop_tokens::answer_para_gap) }
     let _ = run
     .fills_across(view::Live::Is(true))
     .shrink(view::Live::Is(0.0))
-    .gap(view::Live::By(fn() { desktop_tokens::theme(run).gap(desktop_tokens::answer_para_gap) }))
     .says(view::Live::By(fn() { Some(view::said(view::Role::Text, label="\{label()}: \{text()}")) }))
     reads_as_written(run, fn() { direction_of_words(text()) })
-    run.reacts(fn() { (text(), streaming()) }, at_start=false, fn(now : (String, Bool)) -> Unit { s.says(now.0, now.1) })
+    run.reacts(fn() { (text(), streaming()) }, at_start=false, fn(now : (String, Bool)) -> Unit { s.says(now.0, now.1, at=run.cause_at()) })
     let all = fn() {
       let out : Array[Int] = []
       for i in 0..<s.many.get() { out.push(i) }
       out
     }
-    run.each(all, fn(i : Int) -> Int { i }, at_once=true, fn(slot : view::View, i : signals::Signal[Int]) -> Unit {
+    let wide = invar_long::laid_wide(run)
+    // (the last is there wherever it stands: its caret goes on as it does in sight)
+    invar_long::rows_near(run, all, fn(i : Int) -> Int { i }, tall=fn() {
+      let tall = a_answer_tall(run, wide())
+      fn(i : Int) -> Double { tall(s.paras[i].text) }
+    }, gap~, holds=fn() { [s.many.get() - 1] }, fn(slot : view::View, i : signals::Signal[Int]) -> Unit {
       let at = signals::untracked(fn() { i.get() })
       let para = s.paras[at]
       a_answer_paragraph(slot, fn(v) { para.runs(v, fn() { ink_on(v, Ink::Primary) }) }, fn(p, words) {
-        para.node = Some(words)
-        for f in para.fades { a_answer_goes(f, words) }
-        let _ = words.owns(fn() { para.stops() })
+        para.stands(words)
         p.show(fn() { streaming() && s.many.get() == at + 1 }, at_once=true, fn(c : view::View) -> Unit { ai_answer_caret(c, s, at, p, words) })
       })
     })
@@ -224,6 +228,18 @@ fn ai_answer_cited(parts : Array[AnswerPart], wide : (Int) -> Double) -> Array[A
   let mut room = ""
   let mut ends = false
   let mut cited = false
+  // (how wide each number is, asked once)
+  let wides : Map[Int, Double] = Map::new()
+  let wide = fn(n : Int) -> Double {
+    match wides.get(n) {
+      Some(w) => w
+      None => {
+        let w = wide(n)
+        wides.set(n, w)
+        w
+      }
+    }
+  }
   for p in parts {
     match p {
       Cite(n) => {
@@ -235,10 +251,13 @@ fn ai_answer_cited(parts : Array[AnswerPart], wide : (Int) -> Double) -> Array[A
         let mut i = 0
         while i < w.length() {
           let (c, size) = a_answer_char(w, i)
+          let mut to = i + size
           if a_answer_space(c) {
             if c == 0x0A { ends = true }
-            room = room + w.slice(i, i + size)
+            room = room + w.slice(i, to)
           } else {
+            // (a word at once)
+            while to < w.length() && !a_answer_space(w.code_unit_at(to).to_int()) { to = to + 1 }
             if ends && (units > 0 || !cites.is_empty()) {
               out.push(AnswerCited::{ text: words.to_string(), cites })
               words = StringBuilder::new()
@@ -252,10 +271,10 @@ fn ai_answer_cited(parts : Array[AnswerPart], wide : (Int) -> Double) -> Array[A
             room = ""
             ends = false
             cited = false
-            words.write_string(w.slice(i, i + size))
-            units = units + (if c >= 0x10000 { 2 } else { 1 })
+            words.write_string(w.slice(i, to))
+            units = units + a_answer_units(w.slice(i, to).to_string())
           }
-          i = i + size
+          i = to
         }
       }
     }
@@ -380,10 +399,7 @@ pub fn CitedAnswer(
     .gap(view::Live::By(fn() { desktop_tokens::theme(col).gap(desktop_tokens::answer_gap) }))
     said_group(col, label)
     let _ = col.box(fn(run : view::View) -> Unit {
-      let _ = run
-      .fills_across(view::Live::Is(true))
-      .shrink(view::Live::Is(0.0))
-      .gap(view::Live::By(fn() { desktop_tokens::theme(run).gap(desktop_tokens::answer_para_gap) }))
+      let _ = run.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
       reads_as_written(run, fn() {
         for p in pieces() {
           if p is Words(w) {
@@ -394,7 +410,16 @@ pub fn CitedAnswer(
         None
       })
       let paras = follow_once(fn() { ai_answer_cited(pieces(), fn(n) { ai_answer_cite_w(run, n) }) })
-      follow_eq(run, paras, fn(i : Int, _p : AnswerCited) -> String { i.to_string() }, fn(slot, para, _at) {
+      let wide = invar_long::laid_wide(run)
+      invar_long::rows_near(run, fn() {
+        let out : Array[(Int, AnswerCited)] = []
+        for i, p in paras() { out.push((i, p)) }
+        out
+      }, fn(p : (Int, AnswerCited)) -> Int { p.0 }, tall=fn() {
+        let tall = a_answer_tall(run, wide())
+        fn(p : (Int, AnswerCited)) -> Double { tall(p.1.text) }
+      }, gap=fn() { desktop_tokens::theme(run).gap(desktop_tokens::answer_para_gap) }, stops=fn(p : (Int, AnswerCited)) -> Bool { !p.1.cites.is_empty() }, fn(slot : view::View, p : signals::Signal[(Int, AnswerCited)]) -> Unit {
+        let para = fn() { p.get().1 }
         a_answer_paragraph(slot, fn(v) { para().runs(v) }, fn(p, words) {
           let spots = a_answer_spots()
           // (which words the places are of)

@@ -1,6 +1,7 @@
 ///| One visual language on two systems: what differs is how a person goes back, where the system's bars stand and
 ///| what a press feels like, never how a control looks.
 
+import "signals"
 import "ui"
 import "ui_context"
 import "view"
@@ -44,65 +45,188 @@ pub fn edge_swipe_back(v : view::View) -> Bool {
   platform_ctx.untracked(v) == MobilePlatform::Ios
 }
 
-///| The safe area a subtree keeps clear of: the system's bars as the host says them (`ui::system_bars`, edge to edge;
-///| `0` offscreen and in a Tester), unless `provide_safe_area` says otherwise for it (a picture or a test playing a
-///| phone with a status bar and a home indicator).
-pub let safe_area_ctx : ui_context::Context[Option[(Double, Double)]] = ui_context::Context::new(fn() { None })
+///| What the system's bars lie over: the window, or a box that plays one (`provide_safe_area`: a phone drawn in a page) or
+///| has a bar of the app's across its foot (`provide_foot_cover`). `at`: where that box is laid out (its left, top, right
+///| and foot), once it is; `over`: how far in the bars reach from each of its edges. Both followed. `id`: the box that plays
+///| a window, `None` in the window itself.
+struct CoverHost {
+  id : Option[view::NodeId]
+  at : () -> Option[(Double, Double, Double, Double)]
+  over : () -> (Double, Double, Double, Double)
+}
 
-///| Insets are local to the box playing the phone, which can be scaled or inset in a window.
-let safe_area_host_ctx : ui_context::Context[Option[view::NodeId]] = ui_context::Context::new(fn() { None })
+///| What is covered of the box a subtree stands in (`provide_cover`), and of what the bars lie over. `None`: nothing said
+///| yet, all of the window's.
+let cover_ctx : ui_context::Context[Option[(CoverHost, () -> (Double, Double, Double, Double))]] = ui_context::Context::new(fn() { None })
 
-///| The view that supplied the insets, or the system window when absent.
+///| The least a page keeps clear at its top where no status bar is over it: in a browser, and on a phone lying on its
+///| side, which has none. What floats at a page's top (a bar's round buttons, a toast) would touch the window's edge.
+let platform_top_least : Double = sp_12
+
+///| The tallest a window is that is a phone's lying on its side.
+let platform_on_side_h : Double = 500.0
+
+///| Whether `v`'s window is a phone's lying on its side (followed): no tablet's, and none that folds open.
+fn platform_on_side(v : view::View) -> Bool {
+  let os = ui::platform()
+  (os == 1 || os == 2) && v.window_h() < platform_on_side_h && v.window_w() > v.window_h()
+}
+
+///| How far the system's bars reach in over `v`'s window, as the host says them (`ui::system_bars`, edge to edge; `0`
+///| offscreen and in a Tester).
+fn cover_window(v : view::View) -> (Double, Double, Double, Double) {
+  let bars = ui::system_bars()
+  let least = if bars.top < platform_top_least && (ui::platform() == 4 || platform_on_side(v)) { platform_top_least } else { bars.top }
+  (bars.left, least, bars.right, bars.bottom)
+}
+
+///| What is covered round `v` now: as said for it, else of all its window.
+fn cover_here(v : view::View) -> (CoverHost, () -> (Double, Double, Double, Double)) {
+  match cover_ctx.untracked(v) {
+    Some(said) => said
+    None => {
+      let over = fn() { cover_window(v) }
+      (CoverHost::{ id: None, at: fn() { let (w, h) = (v.window_w(), v.window_h()); if w > 0.0 && h > 0.0 { Some((0.0, 0.0, w, h)) } else { None } }, over }, over)
+    }
+  }
+}
+
+///| Where `v` is laid out in its window (its left, top, right and foot, by its layout alone: a page sliding in, or what is
+///| drawn smaller, is where it belongs all along), followed; `None` before it is. One with no box of its own (what a `show`
+///| with `contents` makes) stands where what lays it out does.
+fn cover_place(v : view::View) -> () -> Option[(Double, Double, Double, Double)] {
+  let at : signals::Signal[Option[(Double, Double, Double, Double)]] = signals::signal(None)
+  let read = fn(b : view::View) {
+    if b.tree.laid_origin(b.id()) is Some((x, y)) {
+      let (w, h) = b.laid_size()
+      at.set(Some((x, y, x + w, y + h)))
+    }
+  }
+  // (what it holds says which it is, once there is any)
+  let round : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let _ = v.on_layout(fn(_x : Double, _y : Double, _w : Double, _h : Double) {
+    if round.v is None {
+      let kids = v.kids()
+      let b = if kids.length() > 0 { kids[0].box_holder().unwrap_or(v) } else { v }
+      round.v = Some(b)
+      if b.id() != v.id() {
+        let _ = v.owns(b.on_layout(fn(_x : Double, _y : Double, _w : Double, _h : Double) { read(b) }))
+      }
+    }
+    if round.v is Some(b) { read(b) }
+  })
+  fn() { at.get() }
+}
+
+///| How much of an edge a bar `reach` in from it covers of a box `off` in from that edge: a box out past it is covered as
+///| one that comes to it.
+fn cover_left(reach : Double, off : Double) -> Double {
+  (reach - off.max(0.0)).max(0.0)
+}
+
+///| How much of `v` itself is covered, in from its own four edges (followed), worked out from where it is laid out. The one
+///| place that knows: a box that stands clear of a bar has nothing of it to keep clear of, one half under it only that half,
+///| nobody saying so. In a scroll of another's nothing: that keeps its first and its last row clear itself. `port`: what shows
+///| `v`, where a scroll moves `v` in it.
+fn cover_of(v : view::View, port : view::View, place : () -> Option[(Double, Double, Double, Double)]) -> () -> (Double, Double, Double, Double) {
+  let (host, round) = cover_here(v)
+  let holds = fn(across : Bool) { port.parent() is Some(p) && p.scroll_holding(across~) is Some(_) }
+  let down = holds(false)
+  let across = holds(true)
+  let now = signals::broadcast_computed(fn(_was : Option[(Double, Double, Double, Double)]) -> (Double, Double, Double, Double) {
+    // (before it is laid out: as what it stands in)
+    let (l, t, r, b) = match (place(), (host.at)()) {
+      (Some((x0, y0, x1, y1)), Some((hx0, hy0, hx1, hy1))) => {
+        let (l, t, r, b) = (host.over)()
+        (cover_left(l, x0 - hx0), cover_left(t, y0 - hy0), cover_left(r, hx1 - x1), cover_left(b, hy1 - y1))
+      }
+      _ => round()
+    }
+    (if across { 0.0 } else { l }, if down { 0.0 } else { t }, if across { 0.0 } else { r }, if down { 0.0 } else { b })
+  })
+  fn() { now.get() }
+}
+
+///| `v`'s subtree keeps clear of what covers `v` itself (`safe_top`, `safe_bottom`, `safe_left`, `safe_right`, `foot_of`),
+///| wherever `v` stands: under a strip, in a sheet's card, one of two halves. Every page, its column and its bars say it of
+///| themselves; an app says it of a box it lays its own page in. `port`: what shows `v`, where `v` is the column a scroll
+///| moves. Call it before `v` holds anything.
+pub fn provide_cover(v : view::View, port? : view::View) -> Unit {
+  let (host, _) = cover_here(v)
+  let port = port.unwrap_or(v)
+  let mine = cover_of(v, port, cover_place(port))
+  cover_ctx.provide_is(v, Some((host, mine)))
+}
+
+///| `v`'s subtree has a bar of the app's across `v`'s foot, which covers `reach` of it (followed, the system's bar under it
+///| counted in; `0`: none now): a page in it keeps its last row clear of that bar by itself. Its other edges are as they are
+///| (`provide_cover`). Call it before `v` holds anything.
+pub fn provide_foot_cover(v : view::View, reach : () -> Double) -> Unit {
+  let place = cover_place(v)
+  let mine = cover_of(v, v, place)
+  cover_host(v, cover_here(v).0.id, place, fn() {
+    let (l, t, r, _) = mine()
+    (l, t, r, reach())
+  })
+}
+
+///| `v`, laid out at `at`, is what the bars lie over, `over` of it; `id`: the box that plays its window.
+fn cover_host(v : view::View, id : Option[view::NodeId], at : () -> Option[(Double, Double, Double, Double)], over : () -> (Double, Double, Double, Double)) -> Unit {
+  cover_ctx.provide_is(v, Some((CoverHost::{ id, at, over }, over)))
+}
+
+///| `v` plays a window whose bars reach in over it by `top`, `bottom`, `left` and `right`, whatever the host says: a phone
+///| in a picture, a test or a page. Call it before `v` holds anything.
+pub fn provide_safe_area(v : view::View, top : Double, bottom : Double, left~ : Double = 0.0, right~ : Double = 0.0) -> Unit {
+  cover_host(v, Some(v.id()), cover_place(v), fn() { (left, top, right, bottom) })
+}
+
+///| The box that plays `v`'s window where one was said (`provide_safe_area`): what is measured from it is in its own points,
+///| scaled or inset in the window as it may be.
 pub fn safe_area_host(v : view::View) -> Option[view::NodeId] {
-  safe_area_host_ctx.get(v)
+  match cover_ctx.get(v) {
+    Some((host, _)) => host.id
+    None => None
+  }
 }
 
-///| `v`'s subtree keeps `top` and `bottom` clear, whatever the host says (call before `v` holds anything).
-pub fn provide_safe_area(v : view::View, top : Double, bottom : Double) -> Unit {
-  safe_area_ctx.provide_is(v, Some((top, bottom)))
-  safe_area_host_ctx.provide_is(v, Some(v.id()))
+///| How far the bars reach in over that box, or the window: from its left, its top, its right and its foot (followed). For
+///| what stands over a page and is placed in its window (a tip, a menu); a page asks what covers itself (`safe_top`).
+pub fn safe_area(v : view::View) -> (Double, Double, Double, Double) {
+  match cover_ctx.get(v) {
+    Some((host, _)) => (host.over)()
+    None => cover_window(v)
+  }
 }
 
-///| How far the status bar reaches over `v`'s window (followed).
+///| What is covered of what `v` stands in, followed.
+fn cover_now(v : view::View) -> (Double, Double, Double, Double) {
+  match cover_ctx.get(v) {
+    Some((_, mine)) => mine()
+    None => cover_window(v)
+  }
+}
+
+///| How far the status bar reaches over the page `v` is in (followed); in a browser, which says none, and on a phone lying
+///| on its side, `12pt` at least, so what floats at a page's top never touches the window's edge.
 pub fn safe_top(v : view::View) -> Double {
-  match safe_area_ctx.get(v) {
-    Some((t, _)) => t
-    None => ui::system_bars().top
-  }
+  cover_now(v).1
 }
 
-///| How far the home indicator (or Android's navigation bar) reaches up over `v`'s window (followed).
+///| How far the home indicator (or Android's navigation bar) reaches up over the page `v` is in (followed).
 pub fn safe_bottom(v : view::View) -> Double {
-  match safe_area_ctx.get(v) {
-    Some((_, b)) => b
-    None => ui::system_bars().bottom
-  }
+  cover_now(v).3
 }
 
-///| How far in from its left and its right a subtree keeps clear of the system's bars: as the host says them, unless
-///| `provide_safe_sides` says otherwise for it (`(0, 0)` under a box that has made room for them already). Apart from
-///| `safe_area_ctx`: only a device whose system lays bars out down a side has any.
-pub let safe_sides_ctx : ui_context::Context[Option[(Double, Double)]] = ui_context::Context::new(fn() { None })
-
-///| `v`'s subtree keeps `left` and `right` clear, whatever the host says (call before `v` holds anything).
-pub fn provide_safe_sides(v : view::View, left : Double, right : Double) -> Unit {
-  safe_sides_ctx.provide_is(v, Some((left, right)))
-}
-
-///| How far the system's bars reach in over `v`'s window from its left (followed).
+///| How far what the system has at the window's left (a phone on its side: its camera, Android's buttons) reaches in over
+///| the page `v` is in (followed).
 pub fn safe_left(v : view::View) -> Double {
-  match safe_sides_ctx.get(v) {
-    Some((l, _)) => l
-    None => ui::system_bars().left
-  }
+  cover_now(v).0
 }
 
-///| How far the system's bars reach in over `v`'s window from its right (followed).
+///| How far what the system has at the window's right reaches in over the page `v` is in (followed).
 pub fn safe_right(v : view::View) -> Double {
-  match safe_sides_ctx.get(v) {
-    Some((_, r)) => r
-    None => ui::system_bars().right
-  }
+  cover_now(v).2
 }
 
 ///| Whether what lies across the foot of `v`'s window is a bar of the system's own with the app's controls in it

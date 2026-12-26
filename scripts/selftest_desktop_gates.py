@@ -604,6 +604,10 @@ def test_motion_and_curves():
         ("OVERLAY_FOCUS", "packages/desktop_ui/src/card.pion", "pub fn C(v : Int, f : Int) -> Unit { base_overlay_modal(v)\n f.focus() }\n"),
         ("WINDOW_KEYMAP", "packages/desktop_ui/src/tip.pion", "pub fn T(v : Int, m : Int) -> Int { v.keymap(m) }\n"),
         ("WINDOW_KEYMAP", "packages/desktop_ui/src/tip.pion", "pub fn T(v : Int, m : Int) -> Int {\n  v\n  .keymap (m)\n}\n"),
+        ("FIELD_CONTROL", "packages/desktop_ui/src/knob.pion", "pub fn Knob(v : view::View, label? : () -> String, on_change~ : (Int) -> Unit) -> view::View { v }\n"),
+        ("FIELD_CONTROL", "packages/desktop_ui/src/knob.pion", "// Knob(v)\npub fn Knob(\n  v : view::View,\n  label? : () -> String,\n  field~ : ui::Field,\n) -> view::View {\n  field_control(v)\n  v\n}\n"),
+        ("FIELD_CONTROL", "packages/desktop_ui/src/knob.pion", "pub fn Knob(\n  v : view::View,\n  on_change~ : (Int) -> Unit,\n  label~ : () -> String = fn() { words_here(v).form.knob },\n) -> view::View { v }\n"),
+        ("OFF_CONTROL", "packages/desktop_ui/src/knob.pion", "pub fn Knob(v : view::View, label~ : () -> String, disabled~ : () -> Bool = fn() { false }) -> view::View { v }\n"),
         ("POINTER_STILL", "packages/desktop_ui/src/rows.pion", "pub fn R(r : Int, s : Int) -> Unit { r.reacts(fn() { r.pointed() }, at_start=false, fn(now : Bool) { if now { s.set(1) } }) }\n"),
         ("POINTER_STILL", "packages/desktop_ui/src/rows.pion", "pub fn R(r : Int, s : Int) -> Unit {\n  r\n  .reacts (fn() { pressable_hovered(r) }, fn(over) { if over && s.on() { show(s) } })\n}\n"),
         ("ONE_DIRECTION", "packages/desktop_ui/src/text.pion", "pub fn C(v : Int, x : Double) -> Double { if v.dir_is_rtl() { -x } else { x } }\n"),
@@ -663,6 +667,18 @@ def test_motion_and_curves():
         write_tree(root, files)
         rc, out = run_arch(root)
         assert rc == 0, f"expected a comment and on_key_first to pass:\n{out}"
+        files["packages/desktop_ui/src/knob.pion"] = (
+            "pub fn Knob(v : view::View, label? : () -> String, on_change~ : (Int) -> Unit, disabled~ : () -> Bool = off) -> view::View { v }\n"
+            "pub fn Named(v : view::View, label~ : () -> String, on_change~ : (Int) -> Unit) -> view::View { v }\n"
+            "pub fn Shown(v : view::View, label? : () -> String) -> view::View { v }\n"
+            "pub fn Tooltip(v : view::View, disabled~ : () -> Bool = off) -> view::View { v }\n"
+            "pub fn knob_item(label~ : String, disabled~ : () -> Bool = off) -> Int { 1 }\n"
+        )
+        files["packages/desktop_ui/src/field_test.pion"] = "fn field_test_controls() -> Array[Int] {\n  [one(fn(f) { let _ = Knob(f) })]\n}\n"
+        files["packages/desktop_ui/src/turned_off_test.pion"] = "fn turned_off_slid() -> Array[Int] {\n  [one(fn(p, off, tell) { let _ = Knob(p, disabled=off) })]\n}\n"
+        write_tree(root, files)
+        rc, out = run_arch(root)
+        assert rc == 0, f"expected one tried in both lists, one named by its caller, one of no value and a tip to pass:\n{out}"
         files["packages/desktop_ui/src/rows.pion"] = (
             "// r.reacts(fn() { r.pointed() }, fn(now) { s.set(1) })\n"
             "pub fn R(r : Int, s : Int) -> Unit {\n"

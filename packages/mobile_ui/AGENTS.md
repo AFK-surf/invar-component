@@ -1,3 +1,7 @@
+> **Writing an app with this package? This page is not for you.** In the app's own folder run `new` of the `ui.py` that lies in the package beside this one:
+> `python3 …/packages/invar_guide/ui.py new`. It puts a `ui.py` into the app and leaves its pages alone; `python3 ui.py guide` is then the guide that fits the
+> version the app is pinned to. What follows is for those who change the library itself.
+
 # Working in invar-ui (Mobile)
 
 Rules for anyone (person or agent) changing this repository. Keep them true in what you change.
@@ -24,7 +28,7 @@ The rules below are of two kinds; tell them apart before changing anything.
   `SurfaceRadius::Key` and in a tactile look its lip, `pressable_key_lip` / `key_stands`; a switch, a slider's knob, an
   avatar and the floating tab bar with the round button beside it stay round); a finger followed `1:1` and its speed
   handed to the spring; every way interruptible, nothing laid out on a frame of motion or of a look switched
-  (`laid == 0`), zero frames at rest; the four layers; tokens before values. No preset moves any of it, and there is no
+  (`tree_laid == 0`), zero frames at rest; the four layers; tokens before values. No preset moves any of it, and there is no
   free `EdgeStyle` (`MobileEdge::Subtle` and `Crisp` are two fixed lines worked out of the well), no density shift, no `Instant` motion and no general `Card` on mobile.
 - **Layer B, the look (a default, then a product's).** The library's own look (white paper, the blue accent, pure
   greys, soft solid shadows, Inter Variable, the native springs) is `MobilePreset::default()`, and `Theme::from_preset` of it is
@@ -94,7 +98,8 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
   not fit a phone 320 wide wraps (`View::wraps`), or goes past its screen.
 - Text: HIG text styles only, weights 400 / 500 / 600 / 700 (a `DisplayWeight::Black` look's display figure and two
   largest titles `900`), nothing under 12pt. The host grows words itself (Dynamic Type), so a node of words is told its
-  line through `type_told` (a field through `field_type.pion`), never what is drawn, which would grow twice.
+  size and line by `words_told` (a field too), never what is drawn, which would grow twice; what is laid out round words
+  asks `style_size_of` / `style_line_of`, never a style's measure times `type_scale()` (`TYPE_BY_HAND`).
 - Corners are concentric: inner radius = outer radius - inset.
 - Corners are drawn in the look (`scripts/check_arch.py`: `RADIUS_STATIC`, `RADIUS_CAPSULE_AS_R`): a role corner
   (`r_xs` … `r_l`, or a token said as one) is set through a `SurfaceRadius` or `surface_corner_by` (`Theme::corner`,
@@ -149,9 +154,11 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
   (`description`), a count or what is chosen its value (`value`), said to `pressable`, `menu_item` or a row, never joined into the
   name (`mobile_audit::told_faults` fails any left out). Two controls on one screen never have one name. One thing is told
   once (`mobile_audit::told_twice`): what a group says of itself is hidden where it is drawn, or the group says nothing.
+  A control stands beside what is read as one thing (a button, a picture, a slider, a toast), laid over it, never in it: on an
+  iPhone nobody comes to it there (`told_faults` too). A target that holds one, or what its caller draws, says `holds=true`.
   A component's own keys are `on_focused_key` (its keys only while the focus is in it); `on_key` is the whole
-  window's (`scripts/check_mobile_arch.py`: `WINDOW_KEY`): an overlay's Escape (`base.pion`) and a showing tip's
-  (`tooltip.pion`), no other. The window's keymap is the app's: `View::keymap`
+  window's (`scripts/check_mobile_arch.py`: `WINDOW_KEY`): an overlay's Escape (`base.pion`), a showing tip's
+  (`tooltip.pion`) and a stack's way back a page (`nav_stack.pion`), no other. The window's keymap is the app's: `View::keymap`
   replaces all of it, so no component calls it (`WINDOW_KEYMAP`). What a pointer chooses is `on_pointer_moved`, never a
   reaction to `pointed()`, true too for what is scrolled under a pointer that stays still (`POINTER_STILL`).
   What opens over a screen says where the focus goes as it opens (`OverlayFocus`:
@@ -172,14 +179,17 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
 ## Motion rules (hard)
 
 - Frame budget: a 240Hz display's frame, `4.167ms` (`mobile_tokens::frame_budget_ms`). A component's work on a frame
-  of its motion or a gesture fits in it with room to spare; nothing on such a frame lays out (`laid == 0`), nothing
+  of its motion or a gesture fits in it with room to spare; nothing on such a frame lays out (`tree_laid == 0`), nothing
   grows with how much data it holds (windowed, not walked), and nothing is stepped by a clock slower than it. Motion
   tests run at 120Hz and 240Hz where the rate could show.
+- What opens over a page and holds what the library knows before it is asked for (a sheet's days, the reactions) is laid
+  out once ahead in the quiet and let go of: `sheet_rehearsed`, `dialog_rehearsed`. Its words are measured by then, and
+  the first opening costs what the next ones do. Nothing of it stays in the page.
 
 Every new or reworked component ships these with its first version, its tests in the same commit, never added later:
 
 - Continuity: what slides (a chosen capsule or ring, a disclosure, a value or progress, an overlay coming or going)
-  moves on a spring on the compositor (`laid == 0` on its frames, `idle_2s == 0` at rest), never a cut and never a
+  moves on a spring on the compositor (`tree_laid == 0` on its frames, `idle_2s == 0` at rest), never a cut and never a
   fade out here and in there instead of travelling. Interrupted (closed while opening, opened while closing, tapped
   back and forth, the window or keyboard changing, its anchor gone, unmounted) it goes on from where it is drawn, as
   fast; Reduce Motion fades. Its tests cover each that applies.

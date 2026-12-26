@@ -483,8 +483,8 @@ let accordion_test_top_tol : Double = 0.05
 ///| press's, may lay out): each of `still` (the top of a row over the fold, read each frame) never drawn off where it
 ///| stood by more than `accordion_test_top_tol`, so the fold opens from its top down and never up; `under` (what stands
 ///| under the fold, read each frame) going from where it stood to where it comes a little each frame, never back, never
-///| at its end on its first frame; nothing laid out after its press; then nothing drawn at rest. Where `under` ends.
-fn accordion_test_topdown(t : ui::Tester, during : () -> Unit, still~ : Array[() -> Double], under~ : () -> Double, label~ : String, exempt~ : Int = 1) -> Double {
+///| at its end on its first frame; nothing laid out after its press (`held`: but on one frame, as `nav_support_once` has it); then nothing drawn at rest. Where `under` ends.
+fn accordion_test_topdown(t : ui::Tester, during : () -> Unit, still~ : Array[() -> Double], under~ : () -> Double, label~ : String, exempt~ : Int = 1, held~ : Bool = false) -> Double {
   t.set_frame_period(1000.0 / 240.0)
   let still0 : Array[Double] = []
   for s in still {
@@ -506,7 +506,12 @@ fn accordion_test_topdown(t : ui::Tester, during : () -> Unit, still~ : Array[()
     }
   }
   debug_assert(laid.length() >= 8, "\{label}: too few frames drawn: \{test_support_say(laid)}")
+  let mut held = held
   for i = exempt; i < laid.length(); i = i + 1 {
+    if laid[i] != 0 && held {
+      held = false
+      continue
+    }
     debug_assert(laid[i] == 0, "\{label}: laid out on a frame of its way: \{test_support_say(laid)}")
   }
   let end = unders[unders.length() - 1]
@@ -612,6 +617,39 @@ test "accordion: a page's questions (Prose) stand on its own sides in Headline, 
   assert_eq(test_support_idle(t), 0)
 }
 
+test "accordion, collapsible and disclosure group: a title longer than its line goes on under it, the head as tall as it takes; one line is as tall as ever" {
+  let long = "What happens to the files I shared with the design team when I leave the workspace"
+  let shut = fn() { false }
+  let held = fn(c : view::View) { let _ = Body(c, text=fn() { "Answer" }) }
+  let preset = test_support_preset()
+  let one = signals::ref_new(0.0)
+  let t = test_support_tester(preset, fn(p) {
+    let _ = p.box(fn(col : view::View) -> Unit {
+      let _ = col.width(view::Live::Is(Some(260.0))).reacts(fn() { row_now(col, desktop_tokens::fold_head_h) }, fn(h) { one.v = h })
+      let _ = Accordion(col, items=fn() { [AccordionItem::new("a", "One line"), AccordionItem::new("b", long + "?")] }, open=fn() { [] }, on_change=fn(_) { () }, content=fn(c, _id) { held(c) })
+      let _ = Collapsible(col, title=fn() { long }, open=shut, on_toggle=fn(_) { () }, children=held)
+      let _ = DisclosureGroup(col, title=fn() { long + "." }, open=shut, on_toggle=fn(_) { () }, children=held)
+      let _ = WellGroup(col, children=fn(w) { let _ = Collapsible(w, title=fn() { long + "!" }, open=shut, on_toggle=fn(_) { () }, children=held) })
+    })
+  })
+  for title in [long + "?", long, long + ".", long + "!"] {
+    let head = t.get(view::Role::Button, label=title).rect
+    let words = test_support_words(t, title)
+    debug_assert(head.3 > desktop_tokens::fold_head_h + 10.0 && words.y >= head.1 + 4.0 && words.y + words.h <= head.1 + head.3 - 4.0, "\{title}: head \{head.1} \{head.3}, words \{words.y} \{words.h}")
+  }
+  let off : Array[String] = []
+  for style in desktop_tokens::desktop_styles {
+    for density in [desktop_tokens::Density::Compact, desktop_tokens::Density::Standard] {
+      preset.set(desktop_tokens::SuitePreset::{ ..preset.get(), style, density })
+      desktop_audit::walk_on(t, 60)
+      let h = t.get(view::Role::Button, label="One line").rect.3
+      if !test_support_near(h, one.v) { off.push("\{style.name()}: \{h}, a row \{one.v}") }
+    }
+  }
+  debug_assert(off.is_empty(), off.join("\n"))
+  t.dispose()
+}
+
 test "accordion: a head's chevron ends on the line its words and its sections end on, open or closed never past it" {
   for said in [[], ["a"]] {
     let t = accordion_test_scene(signals::signal(said))
@@ -638,6 +676,76 @@ test "accordion: a head's chevron ends on the line its words and its sections en
     debug_assert(test_support_near(down, end, tol=0.05), "\{said.length()} open: pointing down \{end - down} short of its end")
     debug_assert(on <= end + 0.05, "\{said.length()} open: pointing on \{on - end} past its end")
     debug_assert(test_support_near(turn, if said.is_empty() { 0.0 } else { desktop_tokens::fold_quarter }, tol=0.001), "\{said.length()} open: turned \{turn}")
+    t.dispose()
+  }
+}
+
+test "accordion: in what is sent, a field that is wrong opens the section it is folded away in and has the keys, whether that was ever open or not" {
+  for look in ["accordion", "collapsible", "disclosure"] {
+    for opened in [false, true] {
+      let sent = signals::ref_new(0)
+      let open : signals::Signal[Array[String]] = signals::signal([])
+      let port = ui::Field::new()
+      let t = test_support_tester(test_support_preset(), fn(p) {
+        let _ = Form(p, on_submit=fn() { sent.v = sent.v + 1 }, footer=fn(b) { let _ = Button(b, label=fn() { "Save" }) }, children=fn(f) {
+          let holds = fn(v : view::View) -> Unit { let _ = Field(v, label=fn() { "Port" }, required=true, children=fn(c) { let _ = Input(c, field=port) }) }
+          let is_open = fn() { open.get().length() > 0 }
+          let turn = fn(on : Bool) { open.set(if on { ["b"] } else { [] }) }
+          match look {
+            "accordion" => { let _ = Accordion(f, items=fn() { [AccordionItem::new("a", "Basics"), AccordionItem::new("b", "Advanced")] }, open=fn() { open.get() }, on_change=fn(x) { open.set(x) }, content=fn(v, k) { if k == "b" { holds(v) } }) }
+            "collapsible" => { let _ = Collapsible(f, title=fn() { "Advanced" }, open=is_open, on_toggle=turn, children=holds) }
+            _ => { let _ = DisclosureGroup(f, title=fn() { "Advanced" }, open=is_open, on_toggle=turn, children=holds) }
+          }
+        })
+      })
+      if opened {
+        for _i in 0..<2 {
+          t.click(view::Role::Button, label="Advanced")
+          desktop_audit::walk_on(t, 60)
+        }
+      }
+      t.click(view::Role::Button, label="Save")
+      desktop_audit::walk_on(t, 60)
+      debug_assert(sent.v == 0 && open.get().contains("b") && port.focused() && t.all(view::Role::Alert, label="This is required.").length() == 1, "\{look}, opened before \{opened}: sent \{sent.v}, the keys on \{t.focus_said()}")
+      // (right, and folded away again: sent, and left so)
+      t.type_text("80")
+      t.click(view::Role::Button, label="Advanced")
+      desktop_audit::walk_on(t, 60)
+      t.click(view::Role::Button, label="Save")
+      desktop_audit::walk_on(t, 60)
+      debug_assert(sent.v == 1 && open.get().length() == 0, "\{look}, opened before \{opened}: right, sent \{sent.v}")
+      t.dispose()
+    }
+  }
+}
+
+///|
+test "collapsible and disclosure group: what one says at its head's end stands there in words or as drawn, read out with its title, and the head is as tall with it as without" {
+  let (open, done) = (signals::signal(false), signals::signal(""))
+  let make : Array[(view::View) -> Unit] = [
+    fn(p) { let _ = Collapsible(p, title=fn() { "Run the tests" }, open=fn() { open.get() }, on_toggle=fn(on) { open.set(on) }, value=fn() { done.get() }, children=fn(c) { let _ = Body(c, text=fn() { "Inside" }) }) },
+    fn(p) { let _ = DisclosureGroup(p, title=fn() { "Run the tests" }, open=fn() { open.get() }, on_toggle=fn(on) { open.set(on) }, value=fn() { done.get() }, children=fn(c) { let _ = Body(c, text=fn() { "Inside" }) }) },
+    fn(p) { let _ = Collapsible(p, title=fn() { "Run the tests" }, open=fn() { open.get() }, on_toggle=fn(on) { open.set(on) }, value=fn() { done.get() }, trailing=fn(at) { let _ = Caption(at, text=fn() { done.get() }) }, children=fn(c) { let _ = Body(c, text=fn() { "Inside" }) }) },
+  ]
+  for i, one in make {
+    done.set("")
+    open.set(false)
+    let t = test_support_tester(test_support_preset(), one, w=400.0)
+    let head = t.get(view::Role::Button, label="Run the tests").rect
+    debug_assert(t.get(view::Role::Button, label="Run the tests").value == "", "\{i}: nothing to say yet")
+    done.set("3 of 5")
+    desktop_audit::walk_on(t, 10)
+    let now = t.get(view::Role::Button, label="Run the tests")
+    debug_assert(now.value == "3 of 5", "\{i}: read out with it: \{now.value}")
+    debug_assert(now.rect == head, "\{i}: the head as it was")
+    let words = test_support_words(t, "3 of 5")
+    debug_assert(words.x > head.0 + head.2 / 2.0 && test_support_near(words.y + words.h / 2.0, head.1 + head.3 / 2.0, tol=1.0), "\{i}: at its end, on its middle: \{words.x}, \{words.y}")
+    // (a press there opens it as one on the title does)
+    t.tap(words.x + words.w / 2.0, words.y + words.h / 2.0)
+    desktop_audit::walk_on(t, 60)
+    debug_assert(open.get(), "\{i}: opened")
+    let faults = desktop_audit::page_faults(t)
+    debug_assert(faults.length() == 0, faults.join("\n"))
     t.dispose()
   }
 }

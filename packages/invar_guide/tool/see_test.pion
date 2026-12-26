@@ -1,0 +1,428 @@
+///| Writes what is wrong in each scene into the file `SEE_SAID`, a line each: `SCENE|KIND|WHERE|WORDS`. It needs no screen.
+
+import "APP" as app
+import "SIDE_audit" as audit
+import "collections"
+import "headless_core"
+import "invar_audit"
+import "signals"
+import "ui"
+import "view"
+
+///| What the library does alone, within its parts: such a fault is told where a box of the app's own has it, and else kept to the library's own gate.
+let finish : Array[String] = ["align: ", "corner: ", "first line: ", "glass drawn: ", "hover: ", "shadow: ", "small target: ", "small words: "]
+
+///| Where the app's own code made the node `id`, or asked for the component that it is in (`lines.py`): the line, and whether the node is the app's own.
+fn made(tree : view::Tree, id : view::NodeId) -> (String, Bool) {
+  for k, step in tree.sources_of(id) {
+    if step.made != "" { return (step.made, k == 0) }
+    if step.made_for != "" { return (step.made_for, false) }
+  }
+  ("", false)
+}
+
+///| Whether the app itself chose the colour of what the node `id` draws.
+fn own_ink(tree : view::Tree, id : view::NodeId) -> Bool {
+  let steps = tree.sources_of(id)
+  steps.length() > 0 && (steps[0].made != "" || collections::arr_any(steps[0].said, fn(one) { let (what, line) = one; what == "Ink" && line != "" }))
+}
+
+///| What a fault tells of, as drawn: by the words that it quotes, else by the place that it says (`at (12, 30)`, `at 12,30`).
+fn told_of(t : ui::Tester, fault : String) -> Array[view::Drawn] {
+  let quoted = fault.replace("「", "\"").replace("」", "\"").split("\"")
+  let out : Array[view::Drawn] = []
+  let drawn = t.drawn()
+  if quoted.length() > 2 {
+    for d in drawn { if d.words == quoted[1] { out.push(d) } }
+  }
+  if !out.is_empty() { return out }
+  for part in fault.split(" at ") {
+    let numbers = part.replace("(", "").replace(",", " ").replace(")", " ").split(" ")
+    guard numbers[0].to_double() is Some(x) else { continue }
+    let mut y = -1.0
+    for k, n in numbers { if k > 0 && y < 0.0 && n != "" { y = n.to_double().unwrap_or(0.0) } }
+    for d in drawn { if (d.x - x).abs() <= 1.0 && (d.y - y).abs() <= 1.0 { return [d] } }
+  }
+  out
+}
+
+///| Whether what is typed now goes into something: not where nothing has the keys, or a button.
+fn takes_words(t : ui::Tester) -> Bool {
+  match t.focused() {
+    Some(n) => ![view::Role::Button, view::Role::Link, view::Role::Tab, view::Role::Switch, view::Role::Checkbox, view::Role::Radio, view::Role::MenuItem].contains(n.role)
+    None => false
+  }
+}
+
+///| What `step` does, and to which words: `hold 600 Milk` is `hold 600 ` and `Milk`. Of a step that looks for no words, "".
+fn parted(step : String) -> (String, String) {
+  let word = step.split(" ")[0].to_string()
+  let numbers = if ["tap", "tap1", "hover", "rightclick", "until"].contains(word) { 0 } else if word == "hold" { 1 } else if word == "dragon" { 3 } else { return (step, "") }
+  let mut at = word.length() + 1
+  let all = step.split(" ")
+  for k in 0..<numbers { at = at + (if k + 1 < all.length() { all[k + 1].length() + 1 } else { 0 }) }
+  if at >= step.length() { (step, "") } else { (step.slice(0, at).to_string(), step.slice(at, step.length()).to_string()) }
+}
+
+///| Something that `words` may mean: how a step names it, and where it is.
+struct Meant {
+  name : String
+  id : view::NodeId
+  x : Double
+  y : Double
+  own : Bool // (by the words that are drawn, not by what is read out)
+}
+
+///| Whether the node `id` shows at (x, y): not cut away there by what it scrolls in, and nothing drawn over it (`topmost_at` knows no such cut).
+fn on_top(tree : view::Tree, id : view::NodeId, x : Double, y : Double) -> Bool {
+  let drawn_at = fn(of : view::NodeId) {
+    let (left, top, right, foot) = tree.draw_clip_bounds(of)
+    x >= left && x <= right && y >= top && y <= foot
+  }
+  drawn_at(id) && (match tree.topmost_at(x, y) {
+    Some(top) => tree.holds(top, id) || tree.holds(id, top) || !drawn_at(top)
+    None => true
+  })
+}
+
+///| (what stands between two steps where `ui.py` parts them, or parts what is told, is in no name that a step can say)
+fn sayable(name : String) -> Bool { name != "" && !name.contains(";") && !name.contains("\n") && !name.contains("|") }
+
+///| All that `words` is a part of, wherever it is: `=Save` is met by what is called so, and by what begins so where nothing is.
+fn meant(t : ui::Tester, tree : view::Tree, words : String) -> Array[Meant] {
+  let mut part = words
+  for mark in ["=", "field:", "switch:"] { if part.starts_with(mark) { part = part.slice(mark.length(), part.length()).to_string() } }
+  let out : Array[Meant] = []
+  if part == "" { return out }
+  for d in t.drawn() {
+    if invar_audit::seen_alpha(d) < 0.01 || d.bones != 0L { continue }
+    let label = tree.said_label(d.id)
+    let own = d.words.contains(part)
+    let name = if own { if words.starts_with("=") { "=" + d.words } else { part } } else if label.contains(part) { "=" + label } else { "" }
+    if sayable(name) && d.w > 0.0 { out.push(Meant::{ name, id: d.id, x: d.x + d.w / 2.0, y: d.y + d.h / 2.0, own }) }
+  }
+  if collections::arr_any(out, fn(m) { m.name == words }) { collections::arr_filter(out, fn(m) { m.name == words }) } else { out }
+}
+
+fn inside(t : ui::Tester, m : Meant) -> Bool { m.x >= 0.0 && m.y >= 0.0 && m.x <= t.size().0 && m.y <= t.size().1 }
+
+fn passes(t : ui::Tester, step : String) -> Bool { t.drive("timeout 100\n" + step).contains("DRIVE PASS") }
+
+///| The wheel that brings `m` to the middle of the window, in what holds it; "" where that does not scroll.
+fn wheel_to(t : ui::Tester, tree : view::Tree, id : view::NodeId, by : Double, across : Bool) -> String {
+  guard tree.view_of(id) is Some(v) && v.scroll_holding(across~) is Some(scroll) else { return "" }
+  let seen = t.drawn()
+  for near in seen {
+    // (the wheel is turned over words, which are in sight themselves and stand nowhere else)
+    guard near.words.length() > 2 && sayable(near.words) && on_top(tree, near.id, near.x + near.w / 2.0, near.y + near.h / 2.0) else { continue }
+    guard tree.view_of(near.id) is Some(n) && n.scroll_holding(across~) is Some(s) && s.serial() == scroll.serial() else { continue }
+    if collections::arr_filter(seen, fn(d) { d.words == near.words }).length() > 1 { continue }
+    let turn = "\{if across { "wheelxat" } else { "wheelat" }} \{by.round().to_int()} =\{near.words}"
+    if passes(t, turn) { return turn }
+  }
+  ""
+}
+
+///| How a person would go on where the step `step` found nothing: scroll to it, press what is called so in full, press the
+///| only field before typing. Each has been tried here; none where there is no such way.
+fn way(t : ui::Tester, step : String) -> Array[String] {
+  guard ui::view_tree() is Some(tree) else { return [] }
+  if step == "clear" || step.starts_with("type ") {
+    let fields = collections::arr_filter(t.all(view::Role::TextField), fn(n) { !n.hidden && !n.disabled && sayable(n.label) })
+    let first = if fields.length() == 1 { "tap =\{fields[0].label}" } else { "" }
+    return if first != "" && passes(t, first) { [first, step] } else { [] }
+  }
+  let (head, words) = parted(step)
+  if words == "" { return [] }
+  let only = head == "until "
+  let mut all = meant(t, tree, words)
+  let there = collections::arr_filter(all, fn(m) { inside(t, m) && on_top(tree, m.id, m.x, m.y) })
+  // (`tap` takes the lowest, `tap1` the highest, as it does of words)
+  collections::arr_sort_by_key(there, fn(m) { if head == "tap1 " { m.y } else { -m.y } })
+  let names : Array[String] = []
+  for m in there { if !names.contains(m.name) { names.push(m.name) } }
+  // (`=Delete` is not "Delete all" where there are others of that beginning; and what is waited for so is that alone)
+  if !words.starts_with("=") || names.contains(words) || names.length() == 1 && !only {
+    for k, name in names { if k < 6 && name != words && passes(t, head + name) { return [head + name] } }
+  }
+  // (a sidebar folded to its icons: the words are cut away, and the icon of that name is pressed)
+  if head == "tap " && passes(t, "tap_unique " + words) { return ["tap_unique " + words] }
+  // (a field's example, and what else `drive` knows by itself: those words without the mark before them)
+  let plain = words.split(":")[words.split(":").length() - 1].replace("=", "")
+  if there.is_empty() && plain != words && !only && passes(t, head + plain) { return [head + plain] }
+  if words.starts_with("=") && !collections::arr_any(all, fn(m) { m.name == words }) { return [] }
+  let first : Array[String] = []
+  if all.is_empty() && !only {
+    // (of a long list only the rows near what shows are made: further down, a window at a time)
+    for d in t.drawn() {
+      if first.length() > 0 { break }
+      guard d.words != "" && tree.view_of(d.id) is Some(v) && v.scroll_holding() is Some(scroll) && scroll.most() > scroll.drawn_now() + 8.0 && on_top(tree, d.id, d.x + d.w / 2.0, d.y + d.h / 2.0) else { continue }
+      for _turn in 0..<12 {
+        let turn = wheel_to(t, tree, d.id, t.size().1 * 0.7, false)
+        if turn == "" { break }
+        first.push(turn)
+        t.drive("wait 300") |> ignore
+        all = meant(t, tree, words)
+        if !all.is_empty() || scroll.drawn_now() >= scroll.most() - 1.0 { break }
+      }
+      break
+    }
+    if all.is_empty() { return [] }
+    if passes(t, step) { return joined(first, [step]) }
+  }
+  // (to the middle of what shows of the list, which begins under what stands over it)
+  let off = fn(m : Meant) -> Double {
+    let (_, top, _, foot) = tree.draw_clip_bounds(m.id)
+    m.y - (top.max(0.0) + foot.min(t.size().1)) / 2.0
+  }
+  collections::arr_sort_by_key(all, fn(m) { off(m).abs() })
+  for k, m in all {
+    if k >= 4 { break }
+    let aside = m.x < 0.0 || m.x > t.size().0
+    let turn = wheel_to(t, tree, m.id, if aside { m.x - t.size().0 / 2.0 } else { off(m) }, aside)
+    if turn == "" { continue }
+    t.drive("wait 450") |> ignore
+    let last = if words == m.name || m.own { step } else { head + m.name }
+    if passes(t, last) { return joined(first, [turn, last]) }
+  }
+  []
+}
+
+fn joined(a : Array[String], b : Array[String]) -> Array[String] {
+  let out = a.copy()
+  out.extend(b)
+  out
+}
+
+fn first_of(a : Array[String], many : Int) -> Array[String] {
+  let out = a.copy()
+  out.truncate(many)
+  out
+}
+
+///| How much of `words` stands in `name`: the share of its pieces of three bytes, which is a letter of Chinese, or three of English.
+fn alike(words : String, name : String) -> Double {
+  let (words, name) = (headless_core::ascii_lower(words), headless_core::ascii_lower(name))
+  let many = words.length() - 2
+  let mut met = 0
+  for k in 0..<many { if name.contains(words.slice(k, k + 3).to_string()) { met = met + 1 } }
+  if many < 1 { 0.0 } else { met.to_double() / many.to_double() }
+}
+
+///| What is in sight that is most like what `step` looks for, where none is met.
+fn near_names(t : ui::Tester, tree : view::Tree, step : String) -> Array[String] {
+  let said = parted(step).1.split(":")
+  let said = said[said.length() - 1].replace("=", "")
+  let names : Array[String] = []
+  for d in t.drawn() {
+    if d.x + d.w / 2.0 > t.size().0 || d.y + d.h / 2.0 > t.size().1 || !on_top(tree, d.id, d.x + d.w / 2.0, d.y + d.h / 2.0) { continue }
+    let label = tree.said_label(d.id)
+    for name in [if label != "" { "=" + label } else { "" }, d.words] { if sayable(name) && !names.contains(name) { names.push(name) } }
+  }
+  let near = collections::arr_filter(names, fn(n) { alike(said, n) > 0.3 && !(n.starts_with("=") && names.contains(n.slice(1, n.length()).to_string())) })
+  collections::arr_sort_by_key(near, fn(n) { -alike(said, n) })
+  first_of(near, 3)
+}
+
+///| The words in sight: in the window, with nothing drawn over them; and the names of what is pressed there and shows none.
+fn in_sight(t : ui::Tester, tree : view::Tree) -> (Array[String], Array[String]) {
+  let words : Array[String] = []
+  let names : Array[String] = []
+  for d in t.drawn() {
+    let (x, y) = (d.x + d.w / 2.0, d.y + d.h / 2.0)
+    if x < 0.0 || y < 0.0 || x > t.size().0 || y > t.size().1 || invar_audit::seen_alpha(d) < 0.05 || !on_top(tree, d.id, x, y) { continue }
+    if d.words != "" && !words.contains(d.words) { words.push(d.words) }
+    let label = tree.said_label(d.id)
+    if label != "" && tree.press_or_drag_of(d.id) && !names.contains(label) { names.push(label) }
+  }
+  (words, collections::arr_filter(names, fn(n) { !words.contains(n) }))
+}
+
+///| Where a `tapxy` goes that nothing there is pressed by, and what is the nearest that is; "" where something is, or may be.
+fn beside(t : ui::Tester, step : String) -> String {
+  guard step.starts_with("tapxy ") && ui::view_tree() is Some(tree) else { return "" }
+  let at = step.split(" ")
+  guard at.length() == 3 && at[1].to_double() is Some(x) && at[2].to_double() is Some(y) && tree.target_at(x, y) is Nothing else { return "" }
+  let mut near = ""
+  let mut least = 64.0
+  for d in t.drawn() {
+    let far = (d.x - x).max(x - d.x - d.w).max((d.y - y).max(y - d.y - d.h))
+    let name = if tree.said_label(d.id) != "" { tree.said_label(d.id) } else { d.words }
+    if far < least && name != "" && tree.press_or_drag_of(d.id) && on_top(tree, d.id, d.x + d.w / 2.0, d.y + d.h / 2.0) {
+      near = "; \{far.round()} away is `=\{name}`"
+      least = far
+    }
+  }
+  "`\{step}` met nothing that is pressed" + near
+}
+
+///| Where `tap WORDS` goes to words that nothing is pressed by, and something else of those words is: said with its name; else "".
+fn idle(t : ui::Tester, step : String) -> String {
+  let (head, words) = parted(step)
+  guard (head == "tap " || head == "tap1 ") && ui::view_tree() is Some(tree) else { return "" }
+  let there = collections::arr_filter(meant(t, tree, words), fn(m) { inside(t, m) && on_top(tree, m.id, m.x, m.y) })
+  collections::arr_sort_by_key(there, fn(m) { if head == "tap1 " { m.y } else { -m.y } })
+  if there.is_empty() || !(tree.target_at(there[0].x, there[0].y) is Nothing) { return "" }
+  for m in there {
+    if !(tree.target_at(m.x, m.y) is Nothing) {
+      let label = tree.said_label(m.id)
+      let drawn = collections::arr_find_first(t.drawn(), fn(d) { d.id == m.id })
+      let name = if label != "" { label } else if drawn is Some(d) { d.words } else { m.name }
+      return "`\{step}` met nothing that is pressed, only words; `tap =\{name}` is"
+    }
+  }
+  ""
+}
+
+///| What is said on the way of a step that did something else than one may think.
+fn aside(t : ui::Tester, step : String, said : Array[String]) -> String {
+  for line in said {
+    if line.contains("DRIVE note: tap ") && line.contains(" places: ") {
+      return "`\{step}` was met in \{line.split(" in ")[line.split(" in ").length() - 1].split(" (")[0]}: `tap1` takes the highest, `tapxy` any"
+    }
+  }
+  ""
+}
+
+///| The app in a test's window, its steps taken: and of one that could not be, which it was, which part of it, and why. What would stop a test of
+///| Invar's own parts here is told in the end, with the rest; `crowd` of each change that more than 64 places are told of, and where it is written.
+fn opened(s : Scene, steps : Array[Array[String]], crowd : (String, Int) -> Unit, notes? : Array[String]) -> (ui::Tester, Option[(Int, Int, String)]) {
+  let t = ui::Tester::tree(fn(root) { app::app_root(root) }, w=s.w, h=s.h, dark=s.dark, platform=s.platform, corners_held=false, words_over_held=false, words_beside_held=false, unseen_press_held=false, unnamed_press_held=false, untracked_read_held=false, effect_in_view_held=false, fanout_limit=0, scroll_each_limit=0)
+  // (nor is each frame that Invar draws in part drawn whole again to hold the two alike, nor judged for how what moves goes: its own to
+  // mind. And the frames between two steps are as many as the picture's, 30 a second)
+  t.check_looks(false)
+  t.motion_unjudged(true)
+  t.set_frame_period(1000.0 / 30.0)
+  signals::fanout_limit.v = 64
+  signals::on_fanout.v = Some(fn(at, many) { crowd(at.unwrap_or(""), many) })
+  let mut most = ""
+  for k, step in steps {
+    for j, one in step {
+      if one.starts_with("timeout ") { most = one + "\n" }
+      if j > 0 { t.drive("wait 450") |> ignore }
+      let nowhere = (one.starts_with("type ") || one == "clear") && !takes_words(t)
+      let missed = beside(t, one) + idle(t, one)
+      if notes is Some(notes) && missed != "" { notes.push(missed) }
+      let said = t.drive(most + one, max=30000)
+      if nowhere { return (t, Some((k, j, "\{one}: no field has the keys, so what is typed goes nowhere: `tap =NAME` of the field first, or `until` for what comes with it"))) }
+      if !said.contains("DRIVE PASS") { return (t, Some((k, j, said.join(" ").replace("\n", " ")))) }
+      if missed == "" && notes is Some(notes) && aside(t, one, said) is note && note != "" { notes.push(note) }
+    }
+  }
+  (t, None)
+}
+
+///| The app opened, and at each step that finds nothing opened anew with the way that a person would go there. `went`: which steps were so taken.
+fn walked(s : Scene, crowd : (String, Int) -> Unit, went : Array[(Int, String)], notes : Array[String]) -> (ui::Tester, Array[Array[String]], Option[(Int, Int, String)]) {
+  let steps = collections::arr_map(s.steps.split("\n"), fn(x) { [x.to_string()] })
+  let mut at = -1 // (the step that a way is looked for, what was found there first, and how often a way was tried)
+  let mut first = (-1, 0, "")
+  let mut tries = 0
+  while true {
+    notes.clear()
+    let (t, stuck) = opened(s, steps, crowd, notes~)
+    guard stuck is Some(now) else { return (t, steps, None) }
+    if now.0 != at {
+      at = now.0
+      first = now
+      tries = 0
+    }
+    let found = if tries < 4 { way(t, steps[at][now.1]) } else { [] }
+    t.dispose()
+    tries = tries + 1
+    if went.length() > 0 && went[went.length() - 1].0 == at { went.pop() |> ignore }
+    if found.is_empty() { break }
+    steps[at] = joined(first_of(steps[at], now.1), found)
+    went.push((at, steps[at].join("; ")))
+  }
+  // (what is told of the page is told of it as it was when the step found nothing)
+  steps[at] = [s.steps.split("\n")[at].to_string()]
+  notes.clear()
+  let (t, _) = opened(s, steps, crowd, notes~)
+  (t, steps, Some(first))
+}
+
+fn looked_at(w : World, k : Int) -> Unit {
+  let scenes = scenes(env_get(w, "SEE").unwrap_or(""))
+  if k >= scenes.length() { return }
+  let s = scenes[k]
+  // (as in an app that runs: what the library finds wrong is told, and the app goes on. Each scene tells all it meets: a fault is said once
+  // in a run, and an earlier scene may have met it)
+  let faults = view::faults_enter()
+  let file = env_get(w, "SEE_SAID").unwrap_or("")
+  let say = fn(kind : String, line : String, words : String) { fs_append(w, file, "\{k}|\{kind}|\{line}|" + words.replace("\n", " ") + "\n") |> ignore }
+  let doing = signals::ref_new("the steps are taken")
+  let crowd = fn(line : String, many : Int) {
+    if doing.v != "" { say("fault", line, "a signal that changes as \{doing.v} is read in \{many} places, and each is asked again; 64 stop a test. What all of them show or work from is a `signals::broadcast_signal(x)`; which one of many rows is chosen, each asks by `on(id)` (`v.selected`): `guide state`") }
+    doing.v = ""
+  }
+  let tells = Some(fn(words : String) { say("fault", "", words) })
+  view::fault_told.v = tells
+  let went : Array[(Int, String)] = []
+  let notes : Array[String] = []
+  let (t, steps, stuck) = walked(s, crowd, went, notes)
+  for one in went { say("went", "\{one.0}", one.1) }
+  for note in notes { if note.contains("met nothing") { say("note", "", note) } }
+  view::fault_told.v = None
+  t.check_looks(true) // (what is asked below of inks is read from frames drawn so)
+  t.frame()
+  say("open", "", "")
+  let shown = t.words()
+  // (each fault with the lines of the app it tells of)
+  let all = fn(kind : String, faults : Array[String]) {
+    guard ui::view_tree() is Some(tree) else { return }
+    for fault in faults {
+      let lines : Array[String] = []
+      let mut mine = false
+      let mut ink = false
+      for d in told_of(t, fault) {
+        let (line, own) = made(tree, d.id)
+        if line != "" && !lines.contains(line) { lines.push(line) }
+        mine = mine || own
+        ink = ink || own_ink(tree, d.id)
+      }
+      let mut library = false
+      for f in finish { library = library || fault.starts_with(f) }
+      if !library || mine { say(if ink && kind != "fault" { kind + " own" } else { kind }, lines.join(", "), fault) }
+    }
+  }
+  if stuck is Some((k, j, why)) && ui::view_tree() is Some(tree) {
+    say("stuck", "\{k}", why)
+    let (words, names) = in_sight(t, tree)
+    say("sight", "", words.join(" | "))
+    if !names.is_empty() { say("named", "", names.join(" | ")) }
+    let near = if meant(t, tree, parted(steps[k][j]).1).is_empty() { near_names(t, tree, steps[k][j]) } else { [] }
+    if !near.is_empty() { say("hint", "", "the nearest in sight: " + collections::arr_map(near, fn(n) { "`\{n}`" }).join(", ")) }
+    if !notes.is_empty() { say("hint", "", "before it " + notes[notes.length() - 1]) }
+  }
+  all("fault", collections::arr_map(invar_audit::cut_titles(t), fn(title) { "title cut: \"\{title}\" is what the page is about, and is not read whole: `Title(…, lines=.Wrap)` in the page; the page's own `title`, in its bar, is for what is short" }))
+  let policy = ui::AuditPolicy::{ ..audit::POLICY, unnamed_press: true, untracked_read: true, effect_in_view: true }
+  for found in [t.audit_with(policy), t.words_beside_faults(), t.scroll_each_faults()] { all("fault", found) }
+  for dark in [s.dark, !s.dark] {
+    t.set_dark(dark)
+    audit::walk_on(t, 60)
+    all(if dark { "dark" } else { "light" }, t.contrast_faults())
+  }
+  // (where each control stands in the code, for what is told of it when this window is gone)
+  let where_ : Map[String, String] = Map::new()
+  if ui::view_tree() is Some(tree) {
+    for d in t.drawn() { if tree.said_label(d.id) is label && label != "" && !where_.contains(label) { where_.set(label, made(tree, d.id).0) } }
+  }
+  t.dispose()
+  if stuck is None {
+    // (for each press the app is walked through again: hardly waiting after each step, where that leads to the same page)
+    view::fault_told.v = tells
+    say("presses", "", "as its steps were taken fast")
+    let brisk = collections::arr_map(steps, fn(step) { if step.length() == 1 && step[0] == "wait 450" { ["wait 70"] } else { step } })
+    let (b, _) = opened(s, brisk, crowd)
+    let way = if b.words() == shown { brisk } else { steps }
+    b.dispose()
+    let dead = audit::dead_presses(fn() { opened(s, way, crowd).0 }, did=fn() { app::see_did.many }, before=fn(name) {
+      say("presses", "", "as \"\{name}\" was pressed")
+      if doing.v != "" { doing.v = "\"\{name}\" is pressed" }
+    })
+    for fault in dead { say("fault", where_.get(fault.split("\"")[1]).unwrap_or(""), fault) }
+  }
+  faults.exit() |> ignore
+  say("done", "", "")
+}

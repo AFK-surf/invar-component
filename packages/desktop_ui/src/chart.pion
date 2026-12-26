@@ -861,13 +861,16 @@ pub fn ChartTooltip(
         Some(p) => top.set(0.0 - p.placed_window_now().1)
         None => ()
       }
-      let to = place(h)
-      if signals::untracked(fn() { seen.shown(tip) }) < desktop_tokens::press_seen_least {
-        // (coming in: where it is to be at once, faded in there)
-        at_x.put(to)
-      } else if signals::untracked(fn() { at_x.target() }) != to {
-        desktop_tokens::go_way(at_x, tip, to, desktop_tokens::m_move, reach=signals::untracked(room_w), tint=0.0, marks_turn=true)
-      }
+      // (as wide as it comes out for that point)
+      base_after_change(tip, fn() {
+        let to = place(h)
+        if signals::untracked(fn() { seen.shown(tip) }) < desktop_tokens::press_seen_least {
+          // (coming in: where it is to be at once, faded in there)
+          at_x.put(to)
+        } else if signals::untracked(fn() { at_x.target() }) != to {
+          desktop_tokens::go_way(at_x, tip, to, desktop_tokens::m_move, reach=signals::untracked(room_w), tint=0.0, marks_turn=true)
+        }
+      })
     }, at_start=false)
     let _ = tip
     .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), None, None))
@@ -1173,13 +1176,63 @@ fn chart_names_read(names : Array[ChartName]) -> Array[String] {
   out
 }
 
-///| How wide the widest of `names` is, each as wide as `wide` says, `0` of none.
+///| How wide the widest of `names` is, each as wide as `wide` says, `0` of none. Of a run's names (days, hours) many differ
+///| in their figures alone (`chart_name_shape`): where every figure is as wide as the next they are as wide as one another,
+///| and one of them is asked for.
 fn chart_widest(names : Array[String], wide : (String) -> Double) -> Double {
-  let mut most = 0.0
+  let ones : Array[String] = []
+  let shapes : Map[String, Bool] = Map::new()
   for name in names {
+    let shape = chart_name_shape(name)
+    if !shapes.contains(shape) {
+      shapes.set(shape, true)
+      ones.push(name)
+    }
+  }
+  // (asked of the figures themselves, for the font is the app's to give; not of so few names that it asks for more)
+  let mut even = ones.length() + 10 < names.length()
+  if even {
+    let figure = wide("0")
+    for i in 1..<10 {
+      even = even && wide("\{i}") == figure
+    }
+  }
+  let mut most = 0.0
+  for name in if even { ones } else { names } {
     most = cc_max(most, wide(name))
   }
   most
+}
+
+///| `name` with a nought for each of its figures, but of a number that a Latin letter stands against: there a font may draw
+///| other marks for some (`1x1`).
+fn chart_name_shape(name : String) -> String {
+  let figure = fn(i : Int) -> Bool { i < name.length() && name.code_unit_at(i).to_int() >= 48 && name.code_unit_at(i).to_int() <= 57 }
+  let letter = fn(i : Int) -> Bool {
+    i >= 0 && i < name.length() && {
+      let small = name.code_unit_at(i).to_int() | 32
+      small >= 97 && small <= 122
+    }
+  }
+  let out = StringBuilder::new()
+  let mut i = 0
+  while i < name.length() {
+    let from = i
+    while figure(i) {
+      i = i + 1
+    }
+    if i > from && !letter(from - 1) && !letter(i) {
+      for _figure in from..<i {
+        out.write_string("0")
+      }
+    } else {
+      while i == from || (i < name.length() && !figure(i)) {
+        i = i + 1
+      }
+      out.write_string(name.slice(from, i).to_string())
+    }
+  }
+  out.to_string()
 }
 
 ///| The names round a plot (`names`, followed), made in `holder` by `make`. As others come, those there fade where they
@@ -1246,15 +1299,17 @@ fn chart_names_under(
           (room.width(), fit(names(), room.width(), widest()))
         })
         chart_names_each(line, fn() { fitted.get().1.0 }, fn(slot, name) {
+          // (asked for only where the widest of them would be cut or go past an end: where that has room, so has each)
           let whole = slot.memo(fn() -> Double { steady_width(slot, name().text, style) })
           let most = slot.memo(fn() -> Double {
             let most = fitted.get().1.1
-            if whole() > most { most - desktop_tokens::sp_4 } else { most }
+            if widest() > most && whole() > most { most - desktop_tokens::sp_4 } else { most }
           })
           let along = slot.memo(fn() -> view::Along {
-            let (room, half) = (fitted.get().0, cc_min(whole(), most()) * 0.5)
+            let room = fitted.get().0
             let x = name().at * room
-            if x < half { view::Along::Start } else if room - x < half { view::Along::End } else { view::Along::Middle }
+            let clear = fn(w : Double) -> Bool { cc_min(x, room - x) >= cc_min(w, most()) * 0.5 }
+            if clear(widest()) || clear(whole()) { view::Along::Middle } else if x < room - x { view::Along::Start } else { view::Along::End }
           })
           let _ = slot
           .over(view::Live::Is(true))
@@ -1302,19 +1357,23 @@ fn chart_names_beside(
     })
     holder.laid_before_moves()
     holder.reacts(names, fn(_now) {
-      if !base_stood(holder) {
-        return
-      }
-      let by = holder.placed_window_now().2 - holder.laid_window_now().2
-      if by == 0.0 {
-        return
-      }
-      if signals::untracked(fn() { ui::reduced_motion() }) {
-        lead.put(0.0)
-        return
-      }
       let t = holder.cause_at()
-      desktop_tokens::make_way_from(lead, holder, lead.value_at(t) + by, chart_morph_spring(), t)
+      // (measured once the change is told whole: laid out in the middle of it, what else in the window goes with the same
+      // change, a table's row, would be asked once more for what is gone)
+      signals::after_flush(fn() {
+        if !holder.alive() || !base_stood(holder) {
+          return
+        }
+        let by = holder.placed_window_now().2 - holder.laid_window_now().2
+        if by == 0.0 {
+          return
+        }
+        if signals::untracked(fn() { ui::reduced_motion() }) {
+          lead.put(0.0)
+          return
+        }
+        desktop_tokens::make_way_from(lead, holder, lead.value_at(t) + by, chart_morph_spring(), t)
+      })
     }, at_start=false)
     let _ = desktop_tokens::moved_by_way(holder, lead, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) { (lead.value_at(t), 0.0) })
     let _ = holder.owns(fn() { lead.stop() })
@@ -1583,7 +1642,9 @@ pub fn BarChart(
 ///| `height` tall, `categories` named under its points (as many as have room, one even step apart, the last always),
 ///| its values named down its start, its legend under them where `legend` and it holds more than one series
 ///| (`chart_over_legend`: on top of `height`, as the names are), a tooltip telling of the points under the pointer. Its
-///| plot ends on its box's own edge, the room of a point's mark past it, as `BarChart` says.
+///| plot ends on its box's own edge, the room of a point's mark past it, as `BarChart` says. Its values begin near the least
+///| of them, for what is read by its ups and downs (a price, a temperature); `from_zero`: at nought, for amounts (money taken,
+///| visits), whose heights are compared.
 #render_thread
 pub fn LineChart(
   parent : view::View,
@@ -1594,13 +1655,14 @@ pub fn LineChart(
   tooltip~ : Bool = true,
   legend~ : Bool = true,
   axis~ : Bool = true,
+  from_zero~ : Bool = false,
   format~ : FigureFormat = figure_format(),
   label~ : () -> String = fn() { words_here(parent).chart.line },
   on_select~ : (ChartHover) -> Unit = fn(_) { () },
 ) -> view::View {
   let data = follow_once(data)
   let tones = chart_series_tones_by(data)
-  let spec = fn() { chart_spec(ChartKind::Line, series=chart_atom_series(data(), curve~)) }
+  let spec = fn() { chart_spec(ChartKind::Line, series=chart_atom_series(data(), curve~), domain_min?=if from_zero { Some(0.0) } else { None }) }
   chart_over_legend(parent, data, legend, fn(col) {
     chart_plot(col, spec, data, tones, height, tooltip, categories, if axis { 3 } else { 0 }, format, None, label, true, on_select)
   })

@@ -171,6 +171,12 @@ fn keeps_whole(v : view::View) -> view::View {
   v.shrink(view::Live::Is(0.0)).max_width(view::Live::Is(None), within=true)
 }
 
+///| `v`, one in words of several controls that stand in a row as one (segments, joined buttons), all of which `keeps_whole`
+///| holds: where that has less room than they ask for, its words are cut, down to the least a press needs (`hit_of`).
+fn cuts_among(v : view::View) -> view::View {
+  v.shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(hit_of(v))))
+}
+
 ///| The least a target of `v` is across and down: a pointer's on the system `v` plays, or a finger's where its subtree
 ///| is pressed with one (`desktop_tokens::provide_reach`).
 pub fn hit_of(v : view::View) -> Double {
@@ -204,6 +210,14 @@ fn base_overlay_room_live(layer : view::View) -> (Double, Double, Double, Double
 ///| away). Else it has nowhere to go from. (`View::was_placed` says no more than that it once was.)
 fn base_stood(v : view::View) -> Bool {
   v.was_placed() && !v.shown_nowhere()
+}
+
+///| `does`, once the change being told is told whole and what it takes away is let go of; at once where none is told, and
+///| not at all where `v` went with it. What a change asks of where things are laid out now (`View::laid_window_now`,
+///| `laid_place_now`, `laid_size`) it asks here: each lays the whole window out there and then, and in the middle of a
+///| change that asks a list for a row that is gone, or what a `show` is about to take away for what it showed.
+fn base_after_change(v : view::View, does : () -> Unit) -> Unit {
+  signals::after_flush(fn() { if v.alive() { does() } })
 }
 
 ///| How big `v` was last placed (across, down: its own terms): for how long a way across it takes, asked as a change is
@@ -299,43 +313,32 @@ fn base_once_made[T : Eq](v : view::View, by : () -> T) -> () -> T {
   fn() { said.get() }
 }
 
-///| Where the page stands in a window's stack of layers: in none (`View::stacked`'s `-1`), what the first layer of the
-///| window is put over.
-let base_layer_page : Int = -1
-
-///| The last place given in each window's stack of layers (`View::stacked`), and how many layers of the window hold
-///| one now, by window: what the next layer made or raised is put over.
+///| The last place given in each window's stack of layers (`View::stacked`; the page is in none, `-1`), and how many
+///| layers of the window hold one now, by window: what the next layer made or raised is put over.
 let base_layer_book : Map[String, (Int, Int)] = Map::new()
 
-///| Each overlay layer's place in its window's stack of layers, by its key among the nodes of every window.
-let base_layer_places : Map[NodeKey, signals::Signal[Int]] = Map::new()
-
 ///| `layer` (one the window's root holds: a dialog's, a sheet's, a menu's, a dropdown's) put in the window's stack of
-///| layers over the page (in none, `-1`) and over every layer given a place before it, so what is made inside an overlay
-///| (a select, a menu or a popover in a dialog) floats over it; raised over all of them again as a modal surface in it
-///| comes up (`base_overlay_modal`), so a dialog asked for from inside a popover or a menu is over them, never under.
-///| One rank for every layer of the window, never a static stack of kinds (dialogs under menus) that a nested one turns
-///| upside down. `least`: the lowest place it takes (a modal surface's, `modal_stack`). Let go with it. `layer`.
-fn base_layer_stacked(layer : view::View, least~ : Int = base_layer_page + 1) -> view::View {
+///| layers over the page and over every layer given a place before it, so what is made inside an overlay (a select, a
+///| menu or a popover in a dialog) floats over it; raised over all of them again as a modal surface in it comes up
+///| (`base_overlay_modal`), so a dialog asked for from inside a popover or a menu is over them, never under. One rank for
+///| every layer of the window, never a static stack of kinds (dialogs under menus) that a nested one turns upside down.
+///| Let go with it. `layer`.
+fn base_layer_stacked(layer : view::View) -> view::View {
   let w = "\{layer.tree_id()}"
-  let k = node_key(layer)
-  let (last, held) = base_layer_book.get(w).unwrap_or((base_layer_page, 0))
-  let at = if last + 1 > least { last + 1 } else { least }
-  base_layer_book.set(w, (at, held + 1))
-  let place = signals::signal(at)
-  base_layer_places.set(k, place)
+  let (last, held) = base_layer_book.get(w).unwrap_or((-1, 0))
+  base_layer_book.set(w, (last + 1, held + 1))
   let _ = layer.owns(fn() {
-    base_layer_places.remove(k)
     match base_layer_book.get(w) {
       Some((l, n)) => if n <= 1 { base_layer_book.remove(w) } else { base_layer_book.set(w, (l, n - 1)) }
       None => ()
     }
   })
-  layer.stacked(view::Live::By(fn() { place.get() }))
+  layer.stacked(view::Live::Is(last + 1))
 }
 
 ///| The layer `v` is in (what of its window's root holds it, put in the stack by `base_layer_stacked`) raised over every
-///| other layer of the window; nothing where it is the topmost already (its place said again lays it out again).
+///| other layer of the window; nothing where it is the topmost already (its place said again lays it out again). Said at
+///| once, not followed: a layer that opens is given the keys as that change is done, and has none while one is over it.
 fn base_layer_raise(v : view::View) -> Unit {
   let mut at = v
   while !at.tree.root_holds(at.id()) {
@@ -344,19 +347,14 @@ fn base_layer_raise(v : view::View) -> Unit {
       None => return
     }
   }
-  match base_layer_places.get(node_key(at)) {
-    Some(place) => {
-      let w = "\{at.tree_id()}"
-      match base_layer_book.get(w) {
-        Some((last, held)) =>
-        if place.untracked() < last {
-          base_layer_book.set(w, (last + 1, held))
-          place.set(last + 1)
-        }
-        None => ()
-      }
+  let w = "\{at.tree_id()}"
+  let place = at.tree.stack_of(at.id())
+  match base_layer_book.get(w) {
+    Some((last, held)) if place >= 0 && place < last => {
+      base_layer_book.set(w, (last + 1, held))
+      let _ = at.stacked(view::Live::Is(last + 1))
     }
-    None => ()
+    _ => ()
   }
 }
 
@@ -370,10 +368,10 @@ fn base_mirror_dir(layer : view::View, anchor : view::View) -> Unit {
 ///| `to` (a layer over the window, or a box in one) and all it comes to hold drawn as `from` is: its theme, icon style,
 ///| icon variant (stroke, corners, fill), optical strength, material, motion's feel, scale of words, their face where
 ///| they say none of their own, the round of its corners, its direction, and the system and the reach it is used with;
-///| each followed, but the corners, read as it is made. How a thing looks alone, never what box it is in (a field's
-///| state, the surface it stands on, a row, a resizable pane): those are asked of what holds a thing on the screen. A
-///| new `provide_*` that says how a subtree looks is added here and to `overlay_layer_test.pion`. Before `to` holds
-///| anything.
+///| each followed, but the corners, read as it is made; and what `from` is typed as a part of, a field's card with it.
+///| Never what box it is in (a field's state, the surface it stands on, a row, a resizable pane): those are asked of what
+///| holds a thing on the screen. A new `provide_*` that says how a subtree looks is added here and to
+///| `overlay_layer_test.pion`. Before `to` holds anything.
 fn overlay_look(to : view::View, from : view::View) -> Unit {
   desktop_tokens::theme_ctx.provide_by(to, fn() { desktop_tokens::theme(from) })
   desktop_tokens::provide_icons_of(to, from)
@@ -388,6 +386,7 @@ fn overlay_look(to : view::View, from : view::View) -> Unit {
     let _ = to.circular_corners(true)
   }
   base_mirror_dir(to, from)
+  entry_typed_ctx.provide_by(to, fn() { entry_typed_ctx.get(from) })
   // (a page whose words are picked with the pointer: what is read in what opens over it is too, on its own)
   if text_page_picked(from) {
     ui::words_picked(to)
@@ -441,12 +440,11 @@ fn OverlayOwner::hold(self : OverlayOwner, card : view::View, mine : Int, asked~
 
 ///| The one layer every overlay is drawn in, made by `make`: over the whole window, held by the window's root, so nothing
 ///| that clips what holds `anchor` cuts it; drawn as `anchor` is (`overlay_look`) and let go with it. It stands in the
-///| window's one stack of layers over every layer made before it (`base_layer_stacked`; `least`: the lowest place it
-///| takes, a modal surface's `modal_stack`) and takes no press itself.
-pub fn overlay_layer(anchor : view::View, make : (view::View) -> Unit, least~ : Int = base_layer_page + 1) -> Unit {
+///| window's one stack of layers over every layer made before it (`base_layer_stacked`) and takes no press itself.
+pub fn overlay_layer(anchor : view::View, make : (view::View) -> Unit) -> Unit {
   let _ = anchor.tree.root().box(fn(layer : view::View) -> Unit {
     overlay_look(layer, anchor)
-    let _ = base_layer_stacked(layer.over(view::Live::Is(true)), least~).points(view::Live::Is(false))
+    let _ = base_layer_stacked(layer.over(view::Live::Is(true))).points(view::Live::Is(false))
     let _ = layer.lives_with(anchor)
     make(layer)
   })
@@ -464,8 +462,9 @@ pub fn overlay_layer(anchor : view::View, make : (view::View) -> Unit, least~ : 
 ///| says not, as it opens only from what takes presses (the topmost layer's or the page's, made after that layer came
 ///| up) and opening it lays nothing out. `stack`: told the overlay it is in its window's stack, for a key handler asked
 ///| before what holds the focus (`View::on_key_first`) to hand `Escape` to the stack (`headless::Overlay::escape`)
-///| rather than close it itself. `focuses`: the keyboard's focus goes to the first control in it as it turns active, and
-///| back to what had it on the frame it turns off (none said: its caller says where, on the same `active`).
+///| rather than close it itself. `focuses`: the keyboard's focus goes to the first control in it as it turns active (the
+///| first that says what `first_takes` holds, where given: `dialog_takes_first`), and back to what had it on the frame it
+///| turns off (none said: its caller says where, on the same `active`).
 fn base_overlay_modal(
   v : view::View,
   active : () -> Bool,
@@ -473,6 +472,7 @@ fn base_overlay_modal(
   raises~ : Bool = true,
   stack? : signals::Ref[Option[headless::Overlay]],
   focuses~ : Bool = true,
+  first_takes? : (view::Said) -> Bool,
 ) -> view::View {
   if raises && signals::untracked(active) {
     base_layer_raise(v)
@@ -490,9 +490,43 @@ fn base_overlay_modal(
     inert=fn() { !active() },
     dismiss_on_outside=false,
     auto_focus=focuses,
+    first_takes?=first_takes,
     return_focus=focuses,
     in_node=true,
   )
+}
+
+///| What a press beside a surface built in `v` does: `away`, but not once words were typed into the surface. It puts away
+///| what one looks into and throws away nothing one wrote: the surface's own ×, its `Cancel` and Escape still do.
+fn overlay_beside(v : view::View, away : () -> Unit) -> () -> Unit {
+  let came : signals::Ref[Array[(view::NodeId, String)]] = signals::ref_new([])
+  let _ = v.after_layout(fn() { came.v = overlay_typed(v) })
+  fn() {
+    for now in overlay_typed(v) {
+      let mut had = ""
+      for was in came.v {
+        if was.0 == now.0 {
+          had = was.1
+        }
+      }
+      if now.1 != had {
+        return
+      }
+    }
+    away()
+  }
+}
+
+///| Everything one types into in `v`, with the words in it now.
+fn overlay_typed(v : view::View) -> Array[(view::NodeId, String)] {
+  let out : Array[(view::NodeId, String)] = []
+  if v.tree.said_of(v.id()) is Some(said) && said.actions.contains(view::Action::SetText("")) {
+    out.push((v.id(), said.value))
+  }
+  for kid in v.kids() {
+    out.extend(overlay_typed(kid))
+  }
+  out
 }
 
 ///| How big `v` is laid out, unscaled, followed: told as a layout makes it otherwise, and read on a frame of a motion

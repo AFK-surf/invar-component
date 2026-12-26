@@ -544,6 +544,8 @@ def test_window_key_gate():
     assert rc == 1 and "WINDOW_KEY" in out and "swipe_row.pion:2" in out, f"expected a component's own on_key to fail:\n{out}"
     rc, out = arch("swipe_row.pion", own.replace("on_key", "on_key_first"))
     assert rc == 1 and "WINDOW_KEY" in out, f"expected on_key_first to fail:\n{out}"
+    rc, out = arch("swipe_row.pion", own.replace("on_key", "on_key_removable"))
+    assert rc == 1 and "WINDOW_KEY" in out, f"expected on_key_removable to fail:\n{out}"
     rc, out = arch("swipe_row.pion", "// r.on_key(f)\n" + own.replace("on_key", "on_focused_key"))
     assert rc == 0, f"expected on_focused_key and a comment to pass:\n{out}"
     rc, out = arch("number_pad.pion", "pub fn NumberPad(v : view::View, on_key : (Int) -> Unit) -> view::View { on_key(1)\n v }\n")
@@ -608,7 +610,7 @@ def test_turned_off_gate():
             return run_arch(root)
 
     dial = 'import "view"\npub fn Dial(p : view::View, disabled~ : () -> Bool = fn() { false }) -> view::View { p }\n'
-    rest = 'import "view"\npub fn slider_hand(p : view::View, disabled~ : () -> Bool) -> Unit { () }\npub fn Tooltip(p : view::View, disabled~ : () -> Bool) -> Unit { () }\n'
+    rest = 'import "view"\npub fn slider_hand(p : view::View, disabled~ : () -> Bool) -> Unit { () }\npub fn Tooltip(p : view::View, disabled~ : () -> Bool) -> Unit { () }\npub fn PullToRefresh(p : view::View, disabled~ : () -> Bool) -> Unit { () }\npub fn SelectOption::new(disabled~ : Bool) -> Unit { () }\npub fn AlertAction::new(disabled~ : () -> Bool) -> Unit { () }\npub fn DialogAction::new(disabled~ : () -> Bool) -> Unit { () }\npub fn SheetHead(p : view::View, confirm_disabled~ : () -> Bool) -> Unit { () }\n'
     rc, out = arch({"dial.pion": dial, "rest.pion": rest})
     assert rc == 1 and "[TURNED_OFF_ROW]" in out and "dial.pion:2: `Dial`" in out, f"expected a control of no row to fail by name:\n{out}"
     rc, out = arch({"dial.pion": dial, "rest.pion": rest, "turned_off_test.pion": 'test "t" { let _ = "Dial(p)" } // Dial(p)\n'})
@@ -640,6 +642,7 @@ def test_design_ladder_gates():
             "packages/mobile_ui/src/widget.pion",
             "pub fn W(v : view::View) -> Unit { let _ = IconButton(v, icon=\"x\", label=\"X\", on_press=fn() { () }, size=36.0, glyph=18.0) }\n",
         ),
+        "TYPE_BY_HAND": ("packages/mobile_ui/src/widget.pion", "pub fn w_line() -> Double { mobile_tokens::TextStyle::Body.line() * mobile_tokens::type_scale() }\n"),
         "WEIGHT_LITERAL": ("packages/mobile_ui/src/widget.pion", "pub fn W(v : view::View) -> Unit { let _ = Label(v, text=fn() { \"a\" }, weight=500) }\n"),
     }
     for code, (path, body) in red.items():

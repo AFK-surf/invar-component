@@ -184,10 +184,11 @@ pub fn swipe_tabs_banded(raw : Double, last : Int, w : Double) -> Double {
   motion::rubber_band_clamped(raw * w, 0.0, last.to_double() * w, w, coeff=mobile_tokens::rubber_band) / w
 }
 
-///| Swipe tabs over `parent`'s room: `tabs` the tabs' names (followed), `page` building page `i` (its own vertical
-///| scroll, if any: a `ScrollColumn`), `selected` the chosen tab (followed) and `on_select` told of a tab pressed
-///| or a page swiped to (a selection tick with it). `label`: what a screen reader calls the row. `scrolls`: the
-///| tab row scrolls across, each tab as wide as its words. `disabled`: no swipe, no press.
+///| Swipe tabs over `parent`'s room (a `NavPage(scrolls=false)`, a tab of a `MobileShell`: the row then stands clear of what is over
+///| it, and the page in sight is what the bar and the tab go by): `tabs` the tabs' names (followed), `page` building page `i` (its own
+///| vertical scroll, if any: a `ScrollColumn`, a `WindowedList`), `selected` the chosen tab (followed; the first where it says none,
+///| `-1`) and `on_select` told of a tab pressed or a page swiped to (a selection tick with it). `label`: what a screen reader calls
+///| the row. `scrolls`: the tab row scrolls across, each tab as wide as its words. `disabled`: no swipe, no press.
 #render_thread
 pub fn SwipeTabs(
   parent : view::View,
@@ -199,9 +200,15 @@ pub fn SwipeTabs(
   scrolls~ : Bool = false,
   disabled~ : () -> Bool = fn() { false },
 ) -> view::View {
+  let disabled = pressable_followed(parent, disabled)
+  let told = selected
+  let selected = chips_chosen(told)
   let tabs = follow_once(tabs)
   let n = fn() { signals::untracked(tabs).length() }
   let last = fn() { if n() > 0 { n() - 1 } else { 0 } }
+  swipe_tabs_held(scroll_column_ctx.untracked(parent) != Some(parent.id()))
+  let under = page_here(parent)
+  let (_, foot) = page_room(parent)
   parent.box(fn(b : view::View) -> Unit {
     let _ = b.fill()
     let start = swipe_tabs_clamp_i(signals::untracked(selected), last())
@@ -297,7 +304,7 @@ pub fn SwipeTabs(
     }
     let choose = fn(i : Int) -> Unit {
       // (every tab taken away under a finger: none to choose)
-      if i < n() && i != signals::untracked(selected) {
+      if i < n() && i != signals::untracked(told) {
         mobile_tokens::haptic_select()
         on_select(i)
       }
@@ -429,11 +436,11 @@ pub fn SwipeTabs(
       }
     }
     // (the tab row)
-    let _ = b.box(fn(head : view::View) -> Unit {
+    let names = b.box(fn(head : view::View) -> Unit {
       let _ = head
       .fills_across(view::Live::Is(true))
       .shrink(view::Live::Is(0.0))
-      .padding(view::Live::Is((0.0, 0.0, 0.0, mobile_tokens::swipe_tabs_gap)))
+      .padding(view::Live::By(fn() { (0.0, if under is Some(p) { (p.top)() } else { 0.0 }, 0.0, mobile_tokens::swipe_tabs_gap) }))
       let sc = view::Scroll::across()
       let bar_w = signals::signal(0.0)
       let vp = ui::scroll_row(head, scroll=sc, fill=false, bar=false, fn(row : view::View) -> Unit {
@@ -455,8 +462,11 @@ pub fn SwipeTabs(
     // (the pages)
     let _ = b.box(fn(pager : view::View) -> Unit {
       let _ = gives_way(pager).clip()
-      let _ = base_sized(pager, fn(w, _h) {
+      let _ = base_sized(pager, fn(w, h) {
         if w > 1.0 {
+          // (none, and what holds it as tall as its tabs alone: that is as tall as what is in it. A window left low by the
+          // keys is lower than them)
+          swipe_tabs_held(h >= 1.0 || b.laid_size().1 < names.laid_size().1)
           page_w.v = w
         }
       })
@@ -497,6 +507,8 @@ pub fn SwipeTabs(
           })
           pv.show(fn() { mounted.get() }, fn(content : view::View) -> Unit {
             let _ = content.fill()
+            page_seen_while(content, fn() { selected() == idx })
+            let _ = page_provide(content, top=fn() { 0.0 }, foot~, edge?=if under is Some(p) { p.edge } else { None }, scrolls?=if under is Some(p) { Some(p.scrolls) } else { None }, soft=under is None)
             let _ = TabPage(content, at=idx, selected~, label=name, children=fn(panel : view::View) -> Unit { page(panel, idx) })
           }, at_once=true)
         })
@@ -566,7 +578,7 @@ fn swipe_tabs_row(
   let side = if fill { mobile_tokens::swipe_tabs_pad_least } else { mobile_tokens::swipe_tabs_pad_x }
   let widths = fn(reach : Double) -> Array[Double] {
     let style = mobile_tokens::TextStyle::Body
-    let size = style.size() * mobile_tokens::type_scale()
+    let size = mobile_tokens::style_size_of(holder, style)
     let most = strip_item_most(holder)
     let names = tabs()
     let desired_face = mobile_tokens::face_here(holder, style.is_heading()).unwrap_or(0)
@@ -649,7 +661,7 @@ fn swipe_tabs_row(
     })
     follow_words(row, tabs, fn(slot, name, idx) {
       let off = pressable_off_in(slot, disabled)
-      let _ = rg.item(slot, fn() { idx }, name, disabled=off, fn(it : view::View, _ri : headless::RadioItem) -> Unit {
+      let tab = rg.item(slot, fn() { idx }, name, disabled=off, fn(it : view::View, _ri : headless::RadioItem) -> Unit {
         pressable_made(it, off)
         let _ = it.height(view::Live::Is(Some(reach))).center().padding(view::Live::Is((side, 0.0, side, 0.0)))
         if fill {
@@ -666,7 +678,13 @@ fn swipe_tabs_row(
           mobile_tokens::lerp_color(th.ink2, th.ink, chips_covered(follow_size(starts, idx), follow_size(ws, idx), x, w).max(pressed.shown(it)))
         }, trim=true)
       })
+      let _ = tab.on_press(fn() { choose(idx) })
     })
   })
   fn() { (out.v)() }
+}
+
+///| Whoever writes the app told, in a debug build, where the pages were given no height (`held` false).
+fn swipe_tabs_held(held : Bool) -> Unit {
+  debug_assert(held, "SwipeTabs has no height of its own: its pages fill what holds it, and end there. In a NavPage say scrolls=false, and have each page a ScrollColumn or a WindowedList")
 }

@@ -2,7 +2,8 @@
 ///|
 ///| `QuestionCard`: an agent's questions in a raised card (`qcard_r`, a hairline, at most `qcard_w` wide) standing on
 ///| its foot (over the composer): its head the step it is on (`‹ 1 of 3 ›`) and a quiet `×`; under it the question
-///| (Callout) close over its answers, each led by its number on a key cap. A press on an answer tells it (`on_answer`). Going from one
+///| (Callout) close over its answers, each led by its number on a key cap. A press on an answer, or its number typed while the keys are in the card, tells it
+///| (`on_answer`); the one given stands on a quiet grey, is read out as chosen, and has the keys first as one goes back to it. Going from one
 ///| question to another the two cross over one another (`step_crossfade_flow`): the next laid out at once and faded in
 ///| from the first frame over the one it leaves, so the card is never seen empty between them; the card goes to the next's
 ///| height from the one it had, its head riding its top, and what stands over it and under it with its top and its foot
@@ -29,16 +30,17 @@ import "signals"
 import "ui"
 import "view"
 
-///| One question: what is asked and the answers offered.
+///| One question: what is asked, the answers offered, and the place of the one given (`None`: none yet).
 #derive(Eq)
 pub struct Question {
   pub title : String
   pub options : Array[String]
+  pub answer : Option[Int]
 }
 
 ///|
-pub fn Question::new(title : String, options~ : Array[String]) -> Question {
-  Question::{ title, options }
+pub fn Question::new(title : String, options~ : Array[String], answer? : Int) -> Question {
+  Question::{ title, options, answer }
 }
 
 ///| `v` a raised card (its hairline) that goes to the height it comes to as `by` turns (followed: what makes it as tall as
@@ -58,12 +60,14 @@ fn question_card_frame[T : Eq](v : view::View, by : () -> T) -> Unit {
   reshape_turns(v, base_once_made(v, by), spec=desktop_tokens::m_qcard_grow, closes=desktop_tokens::m_qcard_shrink)
 }
 
-///| An answer's row: its number `n` on a key cap, its words (followed); a neutral wash under it under the pointer; pressed, `go`.
-fn question_card_row(parent : view::View, n : Int, words : () -> String, go : () -> Unit) -> view::View {
-  Pressable(parent, label=words, on_press=go, feel=PressFeel::RowWash, haptic=Haptic::Select, radius_by=question_card_corner(parent), children=fn(face : view::View) -> Unit {
+///| An answer's row: its number `n` on a key cap, its words (followed); a neutral wash under it under the pointer, the grey
+///| of a quiet choice on the one `given` (followed); pressed, `go`.
+fn question_card_row(parent : view::View, n : Int, words : () -> String, given : () -> Bool, go : () -> Unit) -> view::View {
+  Pressable(parent, label=words, on_press=go, feel=PressFeel::None, haptic=Haptic::Select, radius_by=question_card_corner(parent), children=fn(face : view::View) -> Unit {
     question_card_lay(face)
+    let _ = selection_fill(face, selected=given, radius=SurfaceRadius::Concentric(desktop_tokens::qcard_r, desktop_tokens::qcard_pad - desktop_tokens::qcard_row_pad), instant=true, by=face)
     let _ = Kbd(face, keys=[n.to_string()])
-    let _ = Label(face, text=words, lines=Lines::One)
+    question_card_words(face, words)
   })
 }
 
@@ -72,17 +76,31 @@ fn question_card_corner(v : view::View) -> () -> Double {
   fn() { desktop_tokens::concentric(desktop_tokens::theme(v).corner(desktop_tokens::qcard_r), desktop_tokens::qcard_pad - desktop_tokens::qcard_row_pad) }
 }
 
-///| `face` laid out as an answer's row: its mark where the card's words start, its wash reaching out past them.
+///| `face` laid out as an answer's row, as tall as its words' lines ask: its mark where the card's words start, its wash reaching out past them.
 fn question_card_lay(face : view::View) -> Unit {
   let x = desktop_tokens::qcard_row_pad
   let _ = face
   .row(view::Live::Is(true))
   .fills_across(view::Live::Is(true))
-  .height(row_h(face, desktop_tokens::qcard_row_h))
-  .lines_up(view::Live::Is(Some(view::Along::Middle)))
+  .min_height(row_h(face, desktop_tokens::qcard_row_h))
+  .lines_up_first_line(view::Live::Is(true))
   .gap(view::Live::Is(x))
   .margin(view::Live::Is((-x, 0.0, -x, 0.0)))
   .padding(view::Live::Is((x, 0.0, x, 0.0)))
+}
+
+///| An answer's words in its row `face`, after its mark: one line on the row's middle, the mark on the first of several.
+fn question_card_words(face : view::View, words : () -> String) -> Unit {
+  let _ = gives_way(Label(face, text=words, lines=Lines::Wrap)).margin(view::Live::By(fn() {
+    let y = (row_now(face, desktop_tokens::qcard_row_h) - desktop_tokens::style_line_of(face, desktop_tokens::TextStyle::Body)) / 2.0
+    let y = if y > desktop_tokens::qcard_row_pad_y { y } else { desktop_tokens::qcard_row_pad_y }
+    (0.0, y, 0.0, y)
+  }))
+}
+
+///| Whether the key of `code` is an answer's number, `1 … 9`.
+fn question_card_figure(code : Int) -> Bool {
+  code >= ui::key_of_char('1') && code <= ui::key_of_char('9')
 }
 
 ///| `row` the first answer of question `i`, kept in `firsts` while its `pane` lives.
@@ -121,26 +139,26 @@ pub fn QuestionCard(
   // (with no question, nothing of it: neither its room nor the gap before it)
   let build = fn(c : view::View) -> Unit {
     question_card_frame(c, fn() { (now(), asked()) })
-    let _ = c.says(view::Live::By(fn() { Some(view::said(view::Role::Group, label=(words_here(c).guide.question_of)(now() + 1, n()))) }))
-    // (an answer pressed onto another question goes with its own: the keys on it go to the first answer of the question it
-    // went to, once that is made, never to nothing)
-    let answered = fn(by : view::View) {
-      if !signals::untracked(fn() { by.focused() }) {
-        return
-      }
-      let visible = signals::untracked(fn() { by.focus_shown() })
-      let from = signals::untracked(now)
-      let _ = c.at_moment(c.cause_at(), fn() {
-        let to = signals::untracked(now)
-        if to == from {
-          return
-        }
-        for f in firsts.v {
-          if f.0 == to && f.1.alive() {
-            let _ = f.1.ask_focus(visible~)
+    // (called by its question; which one it is, after)
+    let _ = c.says(view::Live::By(fn() { Some(view::said(view::Role::Group, label=asked()[now()].title, description=(words_here(c).guide.question_of)(now() + 1, n()))) }))
+    // (answer `j` of question `i`. An answer goes with its own question: the keys on one go to the first answer of the
+    // question it went to, once that is made, never to nothing)
+    let answer = fn(answers : view::View, i : Int, j : Int) {
+      if signals::untracked(fn() { answers.focus_within() }) {
+        let visible = signals::untracked(fn() { answers.focus_shown_within() })
+        let _ = c.at_moment(c.cause_at(), fn() {
+          let to = signals::untracked(now)
+          if to == i {
+            return
           }
-        }
-      }, later=true)
+          for f in firsts.v {
+            if f.0 == to && f.1.alive() {
+              let _ = f.1.ask_focus(visible~)
+            }
+          }
+        }, later=true)
+      }
+      on_answer(i, j)
     }
     // (its head: the step at its start, the quiet × at its end)
     let _ = c.box(fn(h : view::View) -> Unit {
@@ -158,6 +176,16 @@ pub fn QuestionCard(
     })
     // (the questions crossing over one another, the card's height going on with them)
     let _ = c.box(fn(area : view::View) -> Unit {
+      let kept = taken_row_kept(c, question_card_figure)
+      let _ = c.on_key(fn(k : view::Key) -> Bool {
+        let i = signals::untracked(now)
+        let j = k.code - ui::key_of_char('1')
+        // (one kept down answers one question, never the next with it)
+        let again = kept(k)
+        guard k.mods == 0 && question_card_figure(k.code) && j < signals::untracked(asked)[i].options.length() else { return false }
+        if !again { answer(area, i, j) }
+        true
+      })
       step_crossfade_flow(area, bleed=desktop_tokens::qcard_row_pad, now=fn() { now().to_string() }, ground=SurfaceKind::Raised, pane=fn(
         pane : view::View,
         key : String,
@@ -188,17 +216,12 @@ pub fn QuestionCard(
           let _ = rows.fills_across(view::Live::Is(true)).gap(view::Live::Is(desktop_tokens::qcard_row_gap))
           let keys = one_of_column(rows)
           follow_words(rows, fn() { q().options }, fn(slot, o, j) {
-            let made : signals::Ref[Option[view::View]] = signals::ref_new(None)
-            let row = question_card_row(slot, j + 1, o, fn() {
-              match made.v {
-                Some(row) => answered(row)
-                None => ()
-              }
-              on_answer(qi, j)
+            let row = question_card_row(slot, j + 1, o, fn() { q().answer == Some(j) }, fn() { answer(area, qi, j) }).says_over(fn(s : view::Said) -> view::Said {
+              if q().answer is Some(given) { view::Said::{ ..s, pressed: Some(given == j) } } else { s }
             })
-            made.v = Some(row)
-            keys.add(row)
-            if j == 0 {
+            keys.add(row, preferred=fn() { q().answer == Some(j) })
+            let first = signals::untracked(q)
+            if j == (if first.answer is Some(given) && given >= 0 && given < first.options.length() { given } else { 0 }) {
               question_card_first(firsts, slot, qi, row)
             }
           })
@@ -257,7 +280,7 @@ pub fn OptionFormCard(
                 let _ = radio_mark(mark, chosen=on, by=face)
               }
             })
-            let _ = Label(face, text=o, lines=Lines::One)
+            question_card_words(face, o)
           })
           item(row, i, o)
         })
@@ -430,35 +453,39 @@ pub fn InspectorCard(
 }
 
 ///| A mood chosen on a pad (see the file's head): `value` (followed) where the knob stands, how pleasant across and how
-///| much energy up, each `0 … 1`; `on_change` told where a press, a drag or a key moves it. `labels`: the words at its
-///| ends (low energy, high energy, unpleasant, pleasant). `disabled` (followed): faded, taking nothing.
+///| much energy up, each `0 … 1`; `on_change` told where a press, a drag or a key moves it. `label`: what it is a choice
+///| of, else its field's (`Field`). `labels`: the words at its ends (low energy, high energy, unpleasant, pleasant).
+///| `disabled` (followed): faded, taking nothing.
 #render_thread
 pub fn MoodPad(
   parent : view::View,
   value~ : () -> (Double, Double),
   on_change~ : ((Double, Double)) -> Unit,
-  label~ : () -> String = fn() { words_here(parent).guide.mood },
+  label? : () -> String,
   labels~ : () -> (String, String, String, String) = fn() {
     let w = words_here(parent).guide
     (w.low_energy, w.high_energy, w.unpleasant, w.pleasant)
   },
   disabled~ : () -> Bool = fn() { false },
 ) -> view::View {
+  let disabled = pressable_off(parent, disabled)
+  let label = field_name_of(parent, label, otherwise=fn() { words_here(parent).guide.mood })
   let low = fn() { labels().0 }
   let high = fn() { labels().1 }
   let bad = fn() { labels().2 }
   let good = fn() { labels().3 }
   let d = desktop_tokens::mood_knob_d
   let percent = fn(x : Double) { (x * 100.0).round().to_int() }
-  parent.box(fn(holder : view::View) -> Unit {
-    let _ = holder.fills_across(view::Live::Is(true)).max_width(view::Live::Is(Some(desktop_tokens::mood_w))).shrink(view::Live::Is(0.0))
+  natural_w(parent.box(fn(holder : view::View) -> Unit {
+    let _ = holder.fills_across(view::Live::Is(true)).max_width(view::Live::Is(Some(desktop_tokens::mood_w)))
     let held = signals::signal(false)
     let _ = slide_plane(holder, label~, value~, on_change~, said=fn(x, y) { "\{percent(x)}% \{good()}, \{percent(y)}% \{high()}" }, knob=d, inset=d / 2.0, held~, disabled~, look=fn(p, wx, wy) {
+      field_control(p, label, off=disabled)
       let _ = surface(p, SurfaceKind::Well, radius=SurfaceRadius::R(desktop_tokens::r_l))
       let _ = p
       .fills_across(view::Live::Is(true))
       .height(view::Live::Is(Some(desktop_tokens::mood_h)))
-      .group_alpha(view::Live::By(fn() { if disabled() { desktop_tokens::press_off_alpha } else { 1.0 } }))
+      .group_alpha(view::Live::By(pressable_off_alpha(p, disabled)))
       // (the cross through its middle, and its ends' words)
       let _ = p.box(fn(across : view::View) -> Unit {
         let _ = across.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0))).center().points(view::Live::Is(false))
@@ -516,5 +543,5 @@ pub fn MoodPad(
         let _ = slid_along(k, wx, fn(_w : Double, t : Double) -> Double { wx.value_at(t) * (size_followed(p).0 - d) }, down=fn(_h : Double, t : Double) -> Double { -wy.value_at(t) * (size_followed(p).1 - d) }, also=[wy])
       })
     })
-  })
+  }), w=desktop_tokens::mood_w)
 }

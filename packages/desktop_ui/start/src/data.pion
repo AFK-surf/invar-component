@@ -1,0 +1,273 @@
+///| What the app knows, and all that can be done to it. Nothing here draws: a page reads the `Store` and calls it.
+
+import "collections"
+import "desktop_ui"
+import "headless_core"
+import "signals"
+import "ui"
+import "view"
+
+///| Who has a thing (a person's `id`), since when, the day it is due, and the day it came back.
+#derive(Eq)
+pub struct Loan {
+  id : Int
+  who : String
+  from : headless_core::CalDate
+  due : headless_core::CalDate
+  back : Option[headless_core::CalDate]
+}
+
+///| One thing that is lent; `loans`: the newest first. `#derive(Eq)`: a signal compares, and draws nothing again for an equal value.
+#derive(Eq)
+pub struct Kit {
+  id : Int
+  name : String
+  kind : String
+  number : String
+  shelf : String
+  note : String
+  loans : Array[Loan]
+}
+
+///| Which things the list shows.
+#derive(Eq)
+pub enum Filter {
+  All
+  In
+  Out
+  Late
+}
+
+pub let filters : Array[(Filter, String)] = [(.All, "All"), (.In, "In"), (.Out, "Out"), (.Late, "Late")]
+
+///| Whether the list has come yet.
+#derive(Eq)
+pub enum Load {
+  Waiting
+  Failed
+  Ready
+}
+
+///| Everything the app keeps, made once in `app_root`: a page is made anew each time it is shown, so what must outlive
+///| it stands here. What changes is a signal, and changes by being set to a NEW value.
+///| `weeks`: how far back the overview looks. `list_w`: how wide the list is, by a hand on its edge or, till then, as the window has it (`list_fit`). `chosen`: the thing that is shown, 0 where none is; the list, its page and the address all go by it. `beside`: whether
+///| the window has room for it beside the list; else it stands in the list's place, and 0 is the list. `lost`: what the
+///| server did not take, and how each is done again.
+pub struct Store {
+  server : Server
+  place : signals::Signal[String]
+  load : signals::Signal[Load]
+  kits : Held[Array[Kit]]
+  chosen : signals::Signal[Int]
+  beside : signals::Signal[Bool]
+  search : ui::Field
+  filter : signals::Signal[Filter]
+  weeks : signals::Signal[Int]
+  list_w : signals::Signal[Double]
+  list_fit : signals::Signal[Double]
+  list_at : desktop_ui::PickPlace[Int]
+  people : Held[Array[Person]]
+  notify : Held[Notify]
+  team : Held[Team]
+  ended : signals::Signal[Bool]
+  theme : signals::Signal[Int]
+  dialog : desktop_ui::DialogHost
+  notices : desktop_ui::SonnerHost
+  mut draft : Option[KitDraft]
+  mut lost : Array[(String, () -> Unit)]
+  mut last_id : Int
+}
+
+pub fn Store::new(server : Server) -> Store {
+  Store::{
+    server,
+    place: signals::signal("overview"),
+    load: signals::signal(.Waiting),
+    kits: Held::new([]),
+    chosen: signals::signal(0),
+    beside: signals::signal(false),
+    search: ui::Field::new(),
+    filter: signals::signal(.All),
+    weeks: signals::signal(4),
+    list_w: signals::signal(list_least),
+    list_fit: signals::signal(list_least),
+    list_at: desktop_ui::PickPlace::new(),
+    people: Held::new(sample_people()),
+    notify: Held::new(sample_notify()),
+    team: Held::new(sample_team()),
+    ended: signals::signal(false),
+    theme: signals::signal(0),
+    dialog: desktop_ui::DialogHost::new(),
+    notices: desktop_ui::SonnerHost::new(),
+    draft: None,
+    lost: [],
+    last_id: 0,
+  }
+}
+
+///| The `id` of something new. The app gives it: what waits for the server's could not be shown or changed meanwhile. It is the
+///| second it is made in (counted from 2023), so two people hardly give the same, and one never does.
+pub fn Store::new_id(self : Store) -> Int {
+  let now = ((ui::wall_ms() - 1.7e12) / 1000.0).to_int()
+  self.last_id = if now > self.last_id { now } else { self.last_id + 1 }
+  self.last_id
+}
+
+///| Asks for the list, and again after it failed. What shows meanwhile is `Loaded`'s.
+pub fn Store::ask(self : Store) -> Unit {
+  self.load.set(.Waiting)
+  (self.server.ask)(fn(came) {
+    match came {
+      Some(kits) => {
+        self.kits.came(by_name(kits))
+        self.load.set(.Ready)
+      }
+      None => self.load.set(.Failed)
+    }
+  })
+}
+
+pub fn Store::kit(self : Store, id : Int) -> Option[Kit] {
+  collections::arr_find_first(self.kits.get(), fn(k) { k.id == id })
+}
+
+///| The loan `self` is out on, while it is out.
+pub fn Kit::loan(self : Kit) -> Option[Loan] {
+  match collections::arr_get(self.loans, 0) {
+    Some(l) if l.back is None => Some(l)
+    _ => None
+  }
+}
+
+pub fn Kit::passes(self : Kit, filter : Filter) -> Bool {
+  match filter {
+    All => true
+    In => self.loan() is None
+    Out => self.loan() is Some(_)
+    Late => self.loan() is Some(l) && days_left(l.due) < 0
+  }
+}
+
+pub fn Store::count(self : Store, filter : Filter) -> Int {
+  collections::arr_filter(self.kits.get(), fn(k) { k.passes(filter) }).length()
+}
+
+///| The things ever lent, the longest late first. Those of one day go by their `id`: else they would change places.
+pub fn Store::by_due(self : Store) -> Array[Kit] {
+  let kits = collections::arr_filter(self.kits.get(), fn(k) { !k.loans.is_empty() })
+  collections::arr_sort_by(kits, fn(a, b) {
+    let days = a.loans[0].due.compare(b.loans[0].due)
+    if days == 0 { a.id - b.id } else { days }
+  })
+  kits
+}
+
+///| What the filter lets through and holds every word searched for.
+pub fn Store::shown(self : Store) -> Array[Kit] {
+  let finds = desktop_ui::search_for(self.search.text())
+  let filter = self.filter.get()
+  let kits = if filter is Out || filter is Late { self.by_due() } else { self.kits.get() }
+  collections::arr_filter(kits, fn(k) { k.passes(filter) && finds("\{k.name} \{k.number} \{k.kind} \{self.holder(k).name}") })
+}
+
+///| Shows one thing on the equipment's page; with 0, the list.
+pub fn Store::open(self : Store, id : Int) -> Unit {
+  self.chosen.set(id)
+  self.place.set("equipment")
+}
+
+///| Shows the first of what is listed.
+pub fn Store::open_first(self : Store) -> Unit {
+  if collections::arr_get(signals::untracked(fn() { self.shown() }), 0) is Some(k) { self.open(k.id) }
+}
+
+///| Goes to the head of the list of what `filter` lets through and `search` finds, whatever was asked for there before.
+pub fn Store::list(self : Store, filter : Filter, search~ : String = "") -> Unit {
+  self.search.set(search)
+  self.filter.set(filter)
+  self.list_at.to_top()
+  self.open(0)
+}
+
+///| Goes to the list's search from anywhere.
+pub fn Store::find(self : Store) -> Unit {
+  self.open(if self.beside.untracked() { self.chosen.untracked() } else { 0 })
+  signals::after_flush(fn() { self.search.focus() }) // (once its page is there)
+}
+
+///| Shows no more what the filter or the search does not let through. (An act on a thing calls this not: its page stays,
+///| though the thing leaves the list.)
+pub fn Store::sift(self : Store) -> Unit {
+  let shown = signals::untracked(fn() { self.shown() })
+  if collections::arr_all(shown, fn(k) { k.id != self.chosen.untracked() }) {
+    self.chosen.set(0)
+    self.list_at.to_top() // (the first is shown instead: so the list stands where that is)
+  }
+}
+
+///| What `chosen` ought to be: as it is while that thing is there (or the list has not come yet); else the first of the
+///| list where there is room beside it, or none.
+pub fn Store::to_show(self : Store) -> Int {
+  if !(self.load.get() is Ready) || self.kit(self.chosen.get()) is Some(_) { return self.chosen.get() }
+  if self.beside.get() && collections::arr_get(self.shown(), 0) is Some(k) { k.id } else { 0 }
+}
+
+///| How many days are left till `day`: below 0 once it is over.
+pub fn days_left(day : headless_core::CalDate) -> Int {
+  day.to_epoch_days() - desktop_ui::calendar_today().to_epoch_days()
+}
+
+///| "3 days late", "Due today", "Due Sep 25".
+pub fn due_words(due : headless_core::CalDate) -> String {
+  match days_left(due) {
+    0 => "Due today"
+    1 => "Due tomorrow"
+    -1 => "1 day late"
+    n if n < 0 => "\{-n} days late"
+    _ => "Due " + day_words(due)
+  }
+}
+
+///| "Sep 25".
+pub fn day_words(day : headless_core::CalDate) -> String {
+  desktop_ui::date_picker_format(day, year=false)
+}
+
+///| When something was, `at` as `ui::wall_ms` counts: "Just now", "12 min ago", the time for today, "Yesterday", "Sep 18".
+pub fn when_words(at : Double) -> String {
+  let now = ui::wall_ms()
+  let minutes = ((now - at) / 60000.0).to_int()
+  if minutes < 1 { return "Just now" }
+  if minutes < 60 { return "\{minutes} min ago" }
+  match days_left(day_of(at)) {
+    0 => {
+      let minute = (days_since(at) % 1.0 * 1440.0).to_int()
+      desktop_ui::time_format(desktop_ui::TimeOfDay::new(minute / 60, minute % 60))
+    }
+    -1 => "Yesterday"
+    _ => day_words(day_of(at))
+  }
+}
+
+///| The day it was at `at`, where the person is.
+pub fn day_of(at : Double) -> headless_core::CalDate {
+  headless_core::CalDate::from_epoch_days(days_since(at).floor().to_int())
+}
+
+fn days_since(at : Double) -> Double {
+  (at + ui::utc_offset_min(at).to_double() * 60000.0) / 86400000.0
+}
+
+///| How often `self` was lent in the `weeks` weeks that end today; `before`: in as many before those, so that like stands against like.
+pub fn Kit::lent(self : Kit, weeks : Int, before~ : Bool = false) -> Int {
+  let first = weeks_from(if before { 2 * weeks } else { weeks }).to_epoch_days()
+  collections::arr_filter(self.loans, fn(l) {
+    let day = l.from.to_epoch_days()
+    day >= first && day < first + 7 * weeks
+  }).length()
+}
+
+///| The first day of the `weeks` weeks that end today.
+pub fn weeks_from(weeks : Int) -> headless_core::CalDate {
+  desktop_ui::calendar_today().add_days(1 - 7 * weeks)
+}

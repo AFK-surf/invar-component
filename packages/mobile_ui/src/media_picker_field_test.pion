@@ -136,18 +136,10 @@ test "media_picker: uploading progress ring and failed retry state" {
       debug_assert(media_picker_test_has_words(t, "65%"), "uploading progress percentage visible")
       debug_assert(media_picker_test_has_words(t, "Upload failed"), "failed error text visible")
 
-      let mut said_uploading = false
-      let mut said_failed = false
-      for g in t.all(view::Role::Group) {
-        if g.label.contains("Pine trail") && g.label.contains("65%") {
-          said_uploading = true
-        }
-        if g.label.contains("Harbor dusk") && g.label.contains("Upload failed") {
-          said_failed = true
-        }
+      for tile in [("Lake sunrise", ""), ("Pine trail", "Uploading 65%"), ("Harbor dusk", "Upload failed")] {
+        let said = media_picker_test_picture(t, tile.0)
+        debug_assert(said.role == view::Role::Image && said.value == tile.1, "\{tile.0} is told: \{said.describe()}")
       }
-      debug_assert(said_uploading, "screen reader announces uploading state and percent")
-      debug_assert(said_failed, "screen reader announces failed state")
 
       // Tapping retry calls on_retry with item id
       debug_assert(media_picker_test_tap(t, "Retry Harbor dusk"), "Retry button found")
@@ -380,15 +372,16 @@ test "media_picker: unmount during in-flight held pick releases held handle" {
   debug_assert(t.picked_release_calls().length() == 1, "unmounted field releases late held handle")
 }
 
-///| Helper: find center `(x, y)` of a media tile's accessibility group by label substring.
-fn media_picker_test_tile_mid(t : ui::Tester, sub : String) -> (Double, Double) {
-  for g in t.all(view::Role::Group) {
-    if g.label.contains(sub) {
-      let r = g.rect
-      return (r.0 + r.2 / 2.0, r.1 + r.3 / 2.0)
-    }
-  }
-  abort("media_picker_test_tile_mid: no group matching \{sub}")
+///| What is told of the picture called `name`: a button where it opens, an image where it does not (yet).
+fn media_picker_test_picture(t : ui::Tester, name : String) -> ui::SemNode {
+  let as_button = t.all(view::Role::Button, label=name)
+  if as_button.is_empty() { t.get(view::Role::Image, label=name) } else { as_button[0] }
+}
+
+///| Helper: find center `(x, y)` of the media tile called `name`.
+fn media_picker_test_tile_mid(t : ui::Tester, name : String) -> (Double, Double) {
+  let r = media_picker_test_picture(t, name).rect
+  (r.0 + r.2 / 2.0, r.1 + r.3 / 2.0)
 }
 
 ///| Helper: reorder an array of `MediaPickerItem` from `from` to `to`.
@@ -871,24 +864,9 @@ fn media_picker_test_button_x(t : ui::Tester, label : String) -> Double {
   if btns.is_empty() { -1.0 } else { btns[0].rect.0 }
 }
 
-///| Where the tile whose name holds `sub` is drawn along (its left edge), `-1` where none is.
-fn media_picker_test_tile_x(t : ui::Tester, sub : String) -> Double {
-  for g in t.all(view::Role::Group) {
-    if g.label.contains(sub) {
-      return g.rect.0
-    }
-  }
-  -1.0
-}
-
-///| Where the tile whose name holds `sub` is drawn down (its top edge).
-fn media_picker_test_tile_top(t : ui::Tester, sub : String) -> Double {
-  for g in t.all(view::Role::Group) {
-    if g.label.contains(sub) {
-      return g.rect.1
-    }
-  }
-  abort("no tile \{sub}")
+///| Where the tile called `name` is drawn along (its left edge), `-1` where none is.
+fn media_picker_test_tile_x(t : ui::Tester, name : String) -> Double {
+  if t.all(view::Role::Image, label=name).is_empty() && t.all(view::Role::Button, label=name).is_empty() { -1.0 } else { media_picker_test_picture(t, name).rect.0 }
 }
 
 ///| The nodes drawn now.
@@ -942,7 +920,7 @@ test "media_picker: one picked pops in where it lands while the Add tile slides 
       let x0 = media_picker_test_button_x(t, "Add media")
       debug_assert(media_picker_test_near(x0 - media_picker_test_tile_x(t, "Alpine sunrise"), 2.0 * step), "\{reduced} \{hz}: Add after two tiles")
       let before = media_picker_test_drawn_ids(t)
-      let top = media_picker_test_tile_top(t, "Alpine sunrise")
+      let top = media_picker_test_picture(t, "Alpine sunrise").rect.1
       let looks : Array[(Double, Double)] = []
       let changed : Array[Bool] = []
       let (seen, laid) = mobile_audit::motion_track(t, fn() {
@@ -1311,4 +1289,106 @@ test "media_picker: the system is asked for paths, held or not, as `by_path` and
   }
   // (a host is asked in one number: photos `1`, held `16`, by path `32`)
   debug_assert(asked == [1, 17, 33, 49], "asked \{asked.length()} times")
+}
+
+test "media_picker: with `on_move` a picture is put a place on by a reader's step and by the keys as by a drop, one still on its way up too; it keeps the keys, and is opened by none of it" {
+  let items = signals::signal([
+    MediaPickerItem::new("a", label="Alpine sunrise"),
+    MediaPickerItem::new("b", label="Pine trail", state=MediaUploadState::MediaUploading(0.4)),
+    MediaPickerItem::new("c", label="Harbor dusk"),
+  ])
+  let log : Array[String] = []
+  let heeds = signals::ref_new(true)
+  for opens in [true, false] {
+    let t = media_picker_test_page(fn(p) {
+      let _ = MediaPickerField(
+        p,
+        title=fn() { "Media" },
+        items=fn() { items.get() },
+        on_remove=fn(_id) { () },
+        on_item_press?=if opens { Some(fn(id : String) { log.push("open \{id}") }) } else { None },
+        on_move=fn(from, to) {
+          log.push("\{from} to \{to}")
+          if heeds.v { items.set(media_picker_test_apply_move(items.untracked(), from, to)) }
+        },
+      )
+    })
+    mobile_audit::walk_on(t, 60)
+    let settled = fn(want : Array[String], why : String) {
+      mobile_audit::walk_on(t, 90)
+      debug_assert(log == want, "\{why}: \{log.join(", ")}")
+      log.clear()
+      for fault in mobile_audit::told_faults(t) { abort("\{why}: \{fault}") }
+    }
+    let step = fn(name : String, by : view::Action) { t.act_on(media_picker_test_picture(t, name), by) }
+    let up = media_picker_test_picture(t, "Pine trail")
+    debug_assert(up.role == view::Role::Image && up.value == "Uploading 40%, 2 of 3", up.describe())
+    let ready = media_picker_test_picture(t, "Alpine sunrise")
+    debug_assert(ready.role == (if opens { view::Role::Button } else { view::Role::Image }) && ready.value == "1 of 3", ready.describe())
+    step("Pine trail", view::Action::Decrement)
+    settled(["1 to 0"], "a reader's step")
+    t.tab()
+    debug_assert(t.focus_said().contains("Pine trail"), "the first now: \{t.focus_said()}")
+    for fault in mobile_audit::focus_ring_faults(t) { abort(fault) }
+    t.key(ui::key_enter)
+    t.key(ui::key_code_end)
+    settled(["0 to 2"], "still on its way up: moved, not opened")
+    let now = media_picker_test_picture(t, "Pine trail")
+    debug_assert(t.focus_said().contains("Pine trail") && now.value == "Uploading 40%, 3 of 3", "the keys go with it: \{now.describe()}, on \{t.focus_said()}")
+    t.key(ui::key_code_right)
+    settled([], "the last goes no further")
+    // (an app that heeds no move: each step from where it has the picture, not from where the strip drew it)
+    heeds.v = false
+    step("Alpine sunrise", view::Action::Increment)
+    step("Alpine sunrise", view::Action::Decrement)
+    settled(["0 to 1"], "one put back where the app has it is told to nobody")
+    heeds.v = true
+    items.set([MediaPickerItem::new("a", label="Alpine sunrise"), MediaPickerItem::new("b", label="Pine trail", state=MediaUploadState::MediaUploading(0.4)), MediaPickerItem::new("c", label="Harbor dusk")])
+    t.dispose()
+  }
+}
+
+test "media_picker: a strip of forty goes after a picture put at its far end, the keys still on it; one alone has no place to go" {
+  let many : Array[MediaPickerItem] = []
+  for i in 0..<40 { many.push(MediaPickerItem::new("\{i}", label="Photo \{i}")) }
+  let items = signals::signal(many)
+  let t = media_picker_test_page(fn(p) {
+    let _ = MediaPickerField(p, title=fn() { "Media" }, items=fn() { items.get() }, max_items=0, on_item_press=fn(_id) { () }, on_move=fn(from, to) {
+      items.set(media_picker_test_apply_move(items.untracked(), from, to))
+    })
+  })
+  mobile_audit::walk_on(t, 60)
+  t.tab()
+  t.key(ui::key_code_end)
+  mobile_audit::walk_on(t, 120)
+  let there = media_picker_test_picture(t, "Photo 0")
+  debug_assert(there.value == "40 of 40" && t.focus_said().contains("Photo 0"), "\{there.describe()}, the keys on \{t.focus_said()}")
+  debug_assert(there.rect.0 >= 0.0 && there.rect.0 + there.rect.2 <= 393.0, "in sight: \{there.rect.0}")
+  items.set([many[0]])
+  mobile_audit::walk_on(t, 60)
+  let alone = media_picker_test_picture(t, "Photo 0")
+  debug_assert(alone.value == "", "nowhere to go: \{alone.describe()}")
+  t.dispose()
+  // (one that opens nothing either is a picture, none that is off; the field off, no key moves any)
+  let off = signals::signal(false)
+  let t = media_picker_test_page(fn(p) {
+    let _ = MediaPickerField(p, title=fn() { "Media" }, items=fn() { items.get() }, disabled=fn() { off.get() }, on_move=fn(from, to) {
+      items.set(media_picker_test_apply_move(items.untracked(), from, to))
+    })
+  })
+  mobile_audit::walk_on(t, 60)
+  let alone = media_picker_test_picture(t, "Photo 0")
+  debug_assert(alone.role == view::Role::Image && !alone.disabled, "dimmed: \{alone.describe()}")
+  debug_assert(!alone.actions.contains(view::Action::Focus), "a stop of Tab that does nothing: \{alone.describe()}")
+  items.set([many[0], many[1]])
+  mobile_audit::walk_on(t, 60)
+  t.tab()
+  debug_assert(t.focus_said().contains("Photo 0"), t.focus_said())
+  off.set(true)
+  mobile_audit::walk_on(t, 60)
+  t.key(ui::key_code_end)
+  mobile_audit::walk_on(t, 60)
+  let held = media_picker_test_picture(t, "Photo 0")
+  debug_assert(items.untracked()[0].id == "0" && held.value == "" && held.disabled, "off: \{held.describe()}")
+  t.dispose()
 }

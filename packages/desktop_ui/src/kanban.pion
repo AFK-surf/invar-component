@@ -1,6 +1,6 @@
 ///| A board of cards in columns (`KanbanBoard`): work moved from one state to the next by hand. Each column a head (its
-///| name, how many it holds) over a grey well; each card a title over a quiet line, a priority's mark before it and who
-///| has it at its end.
+///| name, how many it holds) over a grey well; each card, lighter than its well in light and in dark, a title over a quiet
+///| line, a priority's mark and what it comes to before that, in ink, and who has it at its end.
 ///|
 ///| Taken (the pointer down on a card and moved past `press_slop`, either way), a card lifts (`kanban_lift_scale`, the
 ///| overlay shadow, drawn over every column) and follows the pointer one to one, across columns as along one, moved by the
@@ -10,13 +10,14 @@
 ///| both ways, and `on_move(key, column, index)` is told; called off, it goes back. All that move at once are as far on
 ///| their ways as each other, so the room between two cards never opens and closes again. Taken again on its way, it goes
 ///| on from there. With the keyboard the board is one stop of Tab: the arrows go card to card (↑ ↓ along a column, ← → to
-///| the next that has any, Home and End to the board's first and last), Space takes the focused card, the arrows then move
+///| the next that has any, Home and End to the board's first and last), Return opens the focused card where cards open (`on_open`,
+///| as a press on one does), Space takes the focused card, the arrows then move
 ///| it (across columns too), Space or Return sets it down; Escape, or the focus gone elsewhere, puts it back. The pointer dragging a card the keyboard holds
 ///| takes it over.
 ///|
 ///| Every card stands at its place by ways of its own, one node all along whichever column it is in, so nothing is made
 ///| or laid out as it goes from one to another; the board is laid out once where a column comes to hold more than its
-///| wells have room for.
+///| wells have room for. Said to fill (`fills`), its wells stand to the foot of the page it is on.
 
 import "desktop_tokens"
 import "headless"
@@ -37,7 +38,8 @@ pub fn KanbanColumn::new(id : String, title : String) -> KanbanColumn {
   KanbanColumn::{ id, title }
 }
 
-///| A card: the key it is known by, the column it is in, its title, the quiet line under it (`""`: none), its priority's
+///| A card: the key it is known by, the column it is in, its title, the quiet line under it (`""`: none), what it comes to
+///| (`amount`, written as it is read, `$4,280`; `""`: nothing), in ink before that line, its priority's
 ///| mark and the initials of who has it (`""`: no one), in one colour on every card they have (`avatar_tint_of`).
 #derive(Eq)
 pub struct KanbanCard {
@@ -45,6 +47,7 @@ pub struct KanbanCard {
   pub column : String
   pub title : String
   pub detail : String
+  pub amount : String
   pub priority : Priority
   pub who : String
 }
@@ -55,10 +58,11 @@ pub fn KanbanCard::new(
   column : String,
   title : String,
   detail~ : String = "",
+  amount~ : String = "",
   priority~ : Priority = Priority::NoPriority,
   who~ : String = "",
 ) -> KanbanCard {
-  KanbanCard::{ key, column, title, detail, priority, who }
+  KanbanCard::{ key, column, title, detail, amount, priority, who }
 }
 
 ///| `cards` with the one of `key` moved to the place `index` among those of `column` (past them all, the last of them).
@@ -148,7 +152,11 @@ fn kanban_well_h(n : Int) -> Double {
 
 ///| A board of `columns` (followed, each known by its `id`) called `label`, its `cards` (followed) in their columns in the order they are said. A card set
 ///| down elsewhere tells `on_move(key, column, index)` (`kanban_moved` gives the cards so); the board shows it at once and
-///| keeps to `cards` as they change. Its wells have room for `rows` cards at least. While `disabled`, nothing is taken.
+///| keeps to `cards` as they change. `on_open`: told the key of a card pressed and let go where it was, or Return pressed on
+///| it (its page, a dialog of it). Its wells have room for `rows` cards at least; `fills`: they stand to the foot of the room its
+///| holder has left (a page's that is itself bounded: `Page(fills=true)`), the columns' names in sight and the cards scrolling
+///| under them where they are more. While `disabled`, nothing is taken. `trailing`:
+///| at the end of a column's head, as what its cards come to (a `FigureLabel` in footnote, `end=true`), given the column (followed).
 #render_thread
 pub fn KanbanBoard(
   parent : view::View,
@@ -156,10 +164,16 @@ pub fn KanbanBoard(
   columns~ : () -> Array[KanbanColumn],
   cards~ : () -> Array[KanbanCard],
   on_move~ : (String, String, Int) -> Unit,
+  on_open? : (String) -> Unit,
   rows~ : Int = 3,
+  fills~ : Bool = false,
+  trailing? : (view::View, () -> KanbanColumn) -> Unit,
   disabled~ : () -> Bool = fn() { false },
 ) -> view::View {
-  let columns = follow_once(columns)
+  let disabled = pressable_off(parent, disabled)
+  // (every card asks them, and they seldom change)
+  let columns_now = signals::broadcast_computed(fn(_was : Option[Array[KanbanColumn]]) -> Array[KanbanColumn] { columns() })
+  let columns = fn() { columns_now.get() }
   // (how many there are, followed; and the last of them now)
   let n = fn() { columns().length() }
   let last_col = fn() -> Int {
@@ -174,6 +188,14 @@ pub fn KanbanBoard(
   let shown = signals::signal(signals::untracked(cards))
   // (the one taken, and where it would land; by the keyboard)
   let held : signals::Signal[Option[String]] = signals::signal(None)
+  // (each card asks whether it is the one: told to it and to the one before it alone)
+  let lifting : signals::Keyed[String] = signals::keyed()
+  let hold = fn(key : Option[String]) {
+    signals::batch(fn() {
+      held.set(key)
+      lifting.set(match key { Some(k) => [k]; None => [] })
+    })
+  }
   let at = signals::signal(KanbanAt::{ col: 0, row: 0 })
   let by_keys = signals::signal(false)
   let col_of = fn(id : String) -> Int {
@@ -273,10 +295,13 @@ pub fn KanbanBoard(
   let half = desktop_tokens::kanban_gap / 2.0
   parent.box(fn(board : view::View) -> Unit {
     let _ = board.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
+    if fills { let _ = gives_way_down(board).grow(view::Live::Is(1.0)) }
     said_group(board, label)
+    let inks = fn() { kanban_fills(board) }
     // (its columns' cells reach half a gap past it, so a card's cell is its share of them, whichever column it is in)
     let _ = board.box(fn(b : view::View) -> Unit {
       let _ = b.margin(view::Live::Is((-half, 0.0, -half, 0.0)))
+      if fills { let _ = gives_way_down(b).grow(view::Live::Is(1.0)) }
       let _ = b.box(fn(heads : view::View) -> Unit {
         let _ = heads.row(view::Live::Is(true)).fills_across(view::Live::Is(true)).height(row_h(heads, desktop_tokens::kanban_head_h))
         follow_eq(heads, columns, fn(_i : Int, c : KanbanColumn) -> String { c.id }, fn(heads, col, at_col) {
@@ -291,11 +316,20 @@ pub fn KanbanBoard(
             let _ = Label(h, text=fn() { col().title }, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium, lines=Lines::One)
             // (room for two figures: more would be taken from the name in a narrow column)
             let _ = FigureLabel(h, value=fn() { others(at_col()).to_double() + (if held.get() is Some(_) && at.get().col == at_col() { 1.0 } else { 0.0 }) }, format=figure_format(whole=2), style=desktop_tokens::TextStyle::Footnote, ink=Ink::Tertiary, label_by=fn() { col().title }, rolls=true)
+            if trailing is Some(build) {
+              let _ = h.box(fn(room : view::View) -> Unit { let _ = room.grow(view::Live::Is(1.0)) })
+              let _ = h.box(fn(end : view::View) -> Unit {
+                let _ = end.row(view::Live::Is(true)).shrink(view::Live::Is(0.0)).lines_up(view::Live::Is(Some(view::Along::Middle)))
+                build(end, col)
+              })
+            }
           })
         })
       })
-      let _ = b.box(fn(w : view::View) -> Unit {
-        let _ = w.fills_across(view::Live::Is(true)).height(view::Live::By(fn() { Some(kanban_well_h(deep.get())) }))
+      let wells_in = fn(w : view::View) -> Unit {
+        let tall = view::Live::By(fn() { Some(kanban_well_h(deep.get())) })
+        let _ = w.fills_across(view::Live::Is(true))
+        let _ = if fills { w.min_height(tall).grow(view::Live::Is(1.0)).shrink(view::Live::Is(0.0)) } else { w.height(tall) }
         w.reacts(fn() { deep.get() }, at_start=false, fn(_n : Int) -> Unit {
           if !signals::untracked(ui::reduced_motion) {
             view::transition(fn() { () }, within=board)
@@ -308,7 +342,7 @@ pub fn KanbanBoard(
               let _ = gives_way(cell).basis(view::Live::Is(Some(0.0))).padding(view::Live::Is((half, 0.0, half, 0.0)))
               let well = cell.box(fn(g : view::View) -> Unit {
                 let _ = g.grow(view::Live::Is(1.0))
-                let _ = surface(g, SurfaceKind::Well, radius_by=fn() { kanban_corner(g) + desktop_tokens::kanban_inset })
+                let _ = surface(g, SurfaceKind::Well, radius_by=fn() { kanban_corner(g) + desktop_tokens::kanban_inset }, fill_by=fn() { inks().well })
               })
               reshape_tall(well, fn() { deep.get() }, desktop_tokens::m_reorder)
             })
@@ -321,6 +355,8 @@ pub fn KanbanBoard(
           // (no column: the cards in one the board's width)
           if ww > 0.0 { ww / (if n > 1 { n.to_double() } else { 1.0 }) } else { 1.0 }
         }
+        // (the lowest place one carried is drawn at: the last its wells have room for, as tall as they stand)
+        let lowest = fn() -> Double { ((w.rect().3 - desktop_tokens::kanban_inset) / kanban_pitch()).max(deep.untracked().to_double()) - 1.0 }
         // (every card but the one taken, by its key, and the place it goes to, round the gap that one keeps)
         let seats = fn(does : (String, Int, Int) -> Unit) {
           let counts = Array::make(signals::untracked(n) + 1, 0)
@@ -374,7 +410,7 @@ pub fn KanbanBoard(
         let take = fn(key : String) {
           signals::batch(fn() {
             at.set(place_of(key))
-            held.set(Some(key))
+            hold(Some(key))
           })
         }
         // (the one held to its place `to`, going at `across` and `down`, the others closing up with it)
@@ -404,7 +440,7 @@ pub fn KanbanBoard(
             if to != was {
               shown.set(kanban_moved(shown.untracked(), key, id_of(to.col), to.row))
             }
-            held.set(None)
+            hold(None)
           })
           desktop_tokens::haptic_select()
           if to != was {
@@ -417,7 +453,7 @@ pub fn KanbanBoard(
           let to = place_of(key)
           at.set(to)
           land(key, to, 0.0, 0.0)
-          held.set(None)
+          hold(None)
         }
         // (moved by the keyboard: to a place that is there)
         let step = fn(key : String, col : Int, row : Int) {
@@ -456,7 +492,7 @@ pub fn KanbanBoard(
               // (it is the one gone: nothing is held)
               Some(_) => {
                 by_keys.set(false)
-                held.set(None)
+                hold(None)
               }
               None => ()
             }
@@ -498,7 +534,7 @@ pub fn KanbanBoard(
           })
           let _ = slot.box(fn(g : view::View) -> Unit {
             let _ = g.height(view::Live::Is(Some(desktop_tokens::kanban_card_h)))
-            let _ = surface(g, SurfaceKind::Pill, radius_by=fn() { kanban_corner(g) })
+            let _ = surface(g, SurfaceKind::Pill, radius_by=fn() { kanban_corner(g) }, fill_by=fn() { inks().place })
           })
         })
         let made_all = signals::ref_new(false)
@@ -518,12 +554,12 @@ pub fn KanbanBoard(
           pieces.set(key, KanbanPiece::{ slot, x, y })
           let _ = slot.owns(fn() {
             if held.untracked() == Some(key) {
-              held.set(None)
+              hold(None)
             }
             pieces.remove(key)
             faces.remove(key)
           })
-          let lifted = fn() { held.get() == Some(key) }
+          let lifted = fn() { lifting.has(key) }
           let lift = desktop_tokens::way_on(slot, lifted, spec=desktop_tokens::m_kanban_lift)
           let comes = desktop_tokens::way_on(slot, fn() { true }, spec=desktop_tokens::m_reorder_fade)
           if made_all.v && !signals::untracked(ui::reduced_motion) {
@@ -535,7 +571,7 @@ pub fn KanbanBoard(
           .group_alpha(view::Live::By(fn() { comes.shown(slot) }))
           .drawn_over_in(w, view::Live::By(fn() { lifted() || lift.target() > 0.0 || lift.goes(slot) || x.goes(slot) }))
           let _ = slot.box(fn(face : view::View) -> Unit {
-            kanban_face(face, card, lift)
+            kanban_face(face, card, lift, fn() { inks().card })
             let keyed = fn() { lifted() && by_keys.get() }
             let label_of = fn() {
               let c = card.get()
@@ -552,8 +588,10 @@ pub fn KanbanBoard(
               if keyed() { (words_here(face).table.picked_up)(at.get().row + 1, others(at.get().col) + 1) } else { "" }
             }
             let _ = face
-            .says(view::Live::By(fn() { Some(view::said(view::Role::ListItem, label=label_of(), description=named_with(fn() { card.get().detail }, fn() { card.get().who }, by=", ")(), value=carried())) }))
+            .says(view::Live::By(fn() { Some(view::said(view::Role::ListItem, label=label_of(), description=named_with(named_with(fn() { card.get().amount }, fn() { card.get().detail }, by=", "), fn() { card.get().who }, by=", ")(), value=carried())) }))
             .focusable(view::Live::By(fn() { !disabled() }), keys=0, keeps=true)
+            // (pressed and let go within the slop: past it the hold is the drag's, and no press of it)
+            if on_open is Some(open) { let _ = face.on_press(fn() { if held.untracked() is None { open(key) } }) }
             rove.add(face, disabled~)
             faces.set(key, face)
             let _ = focus_ring_on(face, by=face)
@@ -574,7 +612,7 @@ pub fn KanbanBoard(
             let follow = fn(d : view::Drag) {
               let (x0, y0, wx, wy) = start.v
               let px = reorder_list_clamp(x0 + along_reading(slot, d.wx - wx) / wide(), 0.0, last_col().to_double())
-              let py = reorder_list_clamp(y0 + (d.wy - wy) / kanban_pitch(), 0.0, (deep.untracked() - 1).to_double())
+              let py = reorder_list_clamp(y0 + (d.wy - wy) / kanban_pitch(), 0.0, lowest())
               x.put(px)
               y.put(py)
               let was = at.untracked()
@@ -625,6 +663,10 @@ pub fn KanbanBoard(
                 return false
               }
               if held.get() != Some(key) {
+                if k.code == ui::key_enter && on_open is Some(open) && held.get() is None {
+                  open(key)
+                  return true
+                }
                 if k.code == ui::key_space && held.get() is None && card_of(key) is Some(_) {
                   by_keys.set(true)
                   take(key)
@@ -665,7 +707,22 @@ pub fn KanbanBoard(
           })
         })
         made_all.v = true
-      })
+      }
+      if fills {
+        let _ = b.box(fn(area : view::View) -> Unit {
+          // (out to both sides, so the shadow of a card carried along one is not cut there)
+          let past = desktop_tokens::page_x
+          let _ = gives_way_down(area)
+          .grow(view::Live::Is(1.0))
+          .margin(view::Live::Is((-past, 0.0, -past, 0.0)))
+          .scrolls(view::Scroll::new(), fn(all) {
+            let _ = all.min_height_share(view::Live::Is(Some(1.0))).padding(view::Live::Is((past, 0.0, past, 0.0)))
+            let _ = all.box(wells_in)
+          }, bar=scroll_bar_of(area), fades=false)
+        })
+      } else {
+        let _ = b.box(wells_in)
+      }
     })
   })
 }
@@ -673,6 +730,27 @@ pub fn KanbanBoard(
 ///| A card's corner as the suite moves it.
 fn kanban_corner(v : view::View) -> Double {
   desktop_tokens::theme(v).corner(desktop_tokens::kanban_card_r)
+}
+
+///| What a board draws its wells in, the cards on them and the place kept for one carried.
+struct KanbanFills {
+  well : Int64
+  card : Int64
+  place : Int64
+}
+
+///| Those of a board in `v` (tracked). A card is lighter than its well in either look, so it stands on it: in light the
+///| look's white on its grey; in dark, where a well's own grey is the lighter of the two, on a well a step over the page
+///| (`fill_step`), in what is lighter than a page (a sheet, a card) the page's own. The place kept is what the board lies
+///| on, seen through the well.
+fn kanban_fills(v : view::View) -> KanbanFills {
+  let (th, under) = (desktop_tokens::theme(v), surface_fill_here(v))
+  if th.dark {
+    let (well, card) = (if under == th.canvas { desktop_tokens::fill_step(th, under) } else { th.canvas }, surface_fill(th, SurfaceKind::Raised))
+    return KanbanFills::{ well, card: if desktop_tokens::fill_apart(th, card, well) { card } else { desktop_tokens::fill_step(th, well) }, place: under }
+  }
+  let of = fn(kind : SurfaceKind) { surface_fill_in(th, kind, surface_on(v), surface_under(v)) }
+  KanbanFills::{ well: of(SurfaceKind::Well), card: of(SurfaceKind::Raised), place: of(SurfaceKind::Pill) }
 }
 
 ///| `v` a card's cell: a share of the board across (`1 / n`), its holder's top and start its own, drawn at the column
@@ -692,7 +770,7 @@ fn kanban_cell(v : view::View, n : () -> Int, x : motion::NodeWay, y : motion::N
 }
 
 ///| A card's face: raised, lifted as `lift` says; its priority's mark, its title over its quiet line, who has it.
-fn kanban_face(face : view::View, card : signals::Signal[KanbanCard], lift : motion::NodeWay) -> Unit {
+fn kanban_face(face : view::View, card : signals::Signal[KanbanCard], lift : motion::NodeWay, fill : () -> Int64) -> Unit {
   // (pressed on its words it is carried, never those picked where the page's are)
   words_pressed(face)
   let pad = desktop_tokens::kanban_pad
@@ -705,14 +783,19 @@ fn kanban_face(face : view::View, card : signals::Signal[KanbanCard], lift : mot
   .scale(view::Live::By(fn() {
     if ui::reduced_motion() { 1.0 } else { 1.0 + (desktop_tokens::kanban_lift_scale - 1.0) * lift.shown(face) }
   }))
-  let _ = surface_drawn(face, SurfaceKind::Raised, radius_by=fn() { kanban_corner(face) }, shadow_by=fn(th) { desktop_tokens::kanban_card_shadow(th, lift.shown(face)) })
+  let _ = surface_drawn(face, SurfaceKind::Raised, radius_by=fn() { kanban_corner(face) }, fill_by=fill, shadow_by=fn(th) { desktop_tokens::kanban_card_shadow(th, lift.shown(face)) })
   let _ = face.box(fn(words : view::View) -> Unit {
     let _ = gives_way(words).gap(view::Live::Is(desktop_tokens::sp_2))
     let _ = Label(words, text=fn() { card.get().title }, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_medium, lines=Lines::One)
-    words.show(fn() { card.get().detail != "" || card.get().priority != Priority::NoPriority }, at_once=true, fn(l : view::View) -> Unit {
+    words.show(fn() { card.get().detail != "" || card.get().amount != "" || card.get().priority != Priority::NoPriority }, at_once=true, fn(l : view::View) -> Unit {
       let _ = l.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle))).gap(view::Live::Is(desktop_tokens::sp_4))
       l.show(fn() { card.get().priority != Priority::NoPriority }, at_once=true, fn(p : view::View) -> Unit {
         let _ = PriorityIcon(p, priority=fn() { card.get().priority }, size=desktop_tokens::g_12)
+      })
+      // (as large as the title, a weight under it: what the cards of a column are compared by is read before the line after it)
+      l.show(fn() { card.get().amount != "" }, at_once=true, contents=true, fn(a : view::View) -> Unit {
+        let _ = Label(a, text=fn() { card.get().amount }, style=desktop_tokens::TextStyle::Footnote, tabular=true, lines=Lines::Clip)
+        .margin_logical(view::Live::Is((0.0, desktop_tokens::sp_2, 0.0, 0.0)))
       })
       let _ = Label(l, text=fn() { card.get().detail }, style=desktop_tokens::TextStyle::Caption, ink=Ink::Tertiary, tabular=true, lines=Lines::One)
     })

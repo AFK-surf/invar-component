@@ -1,0 +1,461 @@
+import "desktop_audit"
+import "desktop_tokens"
+import "hostapi"
+import "signals"
+import "ui"
+import "view"
+
+///| The bytes a picture of each kind begins with, then `n` more, and a last one of its own (`mark`).
+fn image_well_test_png(mark : Int, n~ : Int = 8) -> Bytes {
+  image_well_test_bytes([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A], mark, n)
+}
+
+///|
+fn image_well_test_bytes(begins : Array[Int], mark : Int, n : Int) -> Bytes {
+  let out = Bytes::new(begins.length() + n + 1)
+  for i in 0..<begins.length() { out[i] = begins[i].to_byte() }
+  out[out.length() - 1] = mark.to_byte()
+  out
+}
+
+///| `got` is `want`, or the test stops saying both.
+fn image_well_test_is(got : String, want : String, what : String) -> Unit {
+  debug_assert(got == want, "\{what}: \{got}, not \{want}")
+}
+
+///| Whether the words `s` are there to be read (what gave its place to others is drawn at nothing).
+fn image_well_test_reads(t : ui::Tester, s : String) -> Bool {
+  test_support_draws(t, s) && desktop_audit::seen_alpha(test_support_words(t, s)) > 0.5
+}
+
+///| What a well was told, in order: `+name` for a picture chosen, `-` for one removed.
+struct ImageWellTestTold {
+  set : signals::Signal[Option[ImagePicked]]
+  said : signals::Ref[Array[String]]
+}
+
+///|
+fn image_well_test_told() -> ImageWellTestTold {
+  ImageWellTestTold::{ set: signals::signal(None), said: signals::ref_new([]) }
+}
+
+///| A well called "Photo" that shows what it was told, else `MO`, drawn by `place`.
+fn image_well_test_well(at : view::View, told : ImageWellTestTold, loading~ : () -> Bool = fn() { false }, disabled~ : () -> Bool = fn() { false }, max_mb~ : Int = 1) -> view::View {
+  ImageWell(at, label=fn() { "Photo" }, content=fn() {
+    match told.set.get() {
+      Some(p) => AvatarContent::Image(p.src)
+      None => AvatarContent::Initials("MO")
+    }
+  }, on_change=fn(now) {
+    told.said.v.push(match now { Some(p) => "+" + p.name; None => "-" })
+    told.set.set(now)
+  }, max_mb~, loading~, disabled~)
+}
+
+///| The well at the end of a page's row "Picture", whose second line says what it takes.
+fn image_well_test_row(told : ImageWellTestTold, loading~ : () -> Bool = fn() { false }, disabled~ : () -> Bool = fn() { false }, preset~ : signals::Signal[desktop_tokens::SuitePreset] = test_support_preset()) -> ui::Tester {
+  test_support_tester(preset, fn(win) {
+    let _ = Page(win, width=PageWidth::Settings, children=fn(p) {
+      let _ = Section(p, children=fn(g) {
+        let _ = Field(g, label=fn() { "Picture" }, description=fn() { "PNG or JPEG" }, children=fn(end) { let _ = image_well_test_well(end, told, loading~, disabled~) })
+      })
+    })
+  }, w=900.0)
+}
+
+///| Where the middle of the well is.
+fn image_well_test_mid(t : ui::Tester) -> (Double, Double) {
+  test_support_mid_of(t, view::Role::Button, "Photo")
+}
+
+test "image well: with no picture a press asks the system for one at once; what is chosen is told with what shows it, its name and its bytes" {
+  let told = image_well_test_told()
+  let t = image_well_test_row(told)
+  let png = image_well_test_png(1)
+  t.picks([("me.png", png)])
+  t.click(view::Role::Button, label="Photo")
+  desktop_audit::walk_on(t, 20)
+  image_well_test_is("\{t.pick_asks().length()}", "1", "asked once")
+  debug_assert(t.pick_asks()[0] == hostapi::PickKind::Photos, "its photos, not every file")
+  image_well_test_is(told.said.v.join(" "), "+me.png", "told")
+  match told.set.untracked() {
+    Some(p) => debug_assert(p.name == "me.png" && p.bytes.length() == png.length() && p.src != "", "its name, its bytes, its source")
+    None => abort("no picture")
+  }
+  debug_assert(!test_support_draws(t, "MO"), "the initials gone")
+  desktop_audit::assert_desktop_native(t, label="a picture chosen")
+  // (called off, nothing is told)
+  told.set.set(None)
+  t.picks([])
+  desktop_audit::walk_on(t, 10)
+  t.click(view::Role::Button, label="Photo")
+  desktop_audit::walk_on(t, 20)
+  image_well_test_is(told.said.v.join(" "), "+me.png", "called off")
+  desktop_audit::assert_idle_quiet(t, label="a picture well")
+  t.dispose()
+}
+
+test "image well: with a picture a press opens a menu to choose another or remove it; Delete removes it; the keys go back to it" {
+  let told = image_well_test_told()
+  let t = image_well_test_row(told)
+  t.picks([("one.png", image_well_test_png(1))])
+  t.click(view::Role::Button, label="Photo")
+  desktop_audit::walk_on(t, 20)
+  t.click(view::Role::Button, label="Photo")
+  desktop_audit::walk_on(t, 20)
+  image_well_test_is("\{t.pick_asks().length()}", "1", "a second press asks nothing by itself")
+  let items = t.all(view::Role::MenuItem)
+  image_well_test_is("\{items.length()}", "2", "its menu")
+  image_well_test_is(items[0].label + ", " + items[1].label, "Choose a picture…, Remove", "its menu")
+  desktop_audit::assert_desktop_native(t, label="its menu open")
+  t.picks([("two.png", image_well_test_png(2))])
+  t.click(view::Role::MenuItem, label=items[0].label)
+  desktop_audit::walk_on(t, 40)
+  image_well_test_is(told.said.v.join(" "), "+one.png +two.png", "another chosen")
+  t.click(view::Role::Button, label="Photo")
+  desktop_audit::walk_on(t, 20)
+  t.click(view::Role::MenuItem, label="Remove")
+  desktop_audit::walk_on(t, 40)
+  image_well_test_is(told.said.v.join(" "), "+one.png +two.png -", "removed")
+  debug_assert(test_support_draws(t, "MO"), "the initials back")
+  // (by the keys alone: into it, chosen, and off again)
+  t.key(ui::key_tab)
+  debug_assert(test_support_focus(t).contains("Photo"), "Tab comes to it")
+  t.key(ui::key_space)
+  desktop_audit::walk_on(t, 20)
+  image_well_test_is(told.said.v.join(" "), "+one.png +two.png - +two.png", "chosen by the keys")
+  debug_assert(test_support_focus(t).contains("Photo"), "the keys stay on it")
+  t.key(ui::key_code_delete)
+  desktop_audit::walk_on(t, 20)
+  image_well_test_is(told.said.v.join(" "), "+one.png +two.png - +two.png -", "removed by Delete")
+  // (with none to remove, Delete does nothing)
+  t.key(ui::key_code_delete)
+  desktop_audit::walk_on(t, 20)
+  image_well_test_is("\{told.said.v.length()}", "5", "Delete with none")
+  t.dispose()
+}
+
+test "image well: what is no picture or is too large is refused in the field's line, by its bytes and never its name; the next that fits puts the line back" {
+  let told = image_well_test_told()
+  let t = image_well_test_row(told)
+  let refused = "Choose a PNG, JPEG, WebP or GIF of 1 MB or less."
+  debug_assert(image_well_test_reads(t, "PNG or JPEG") && !image_well_test_reads(t, refused), "what it takes")
+  for case in [("notes.png", "not a picture".to_bytes()), ("large.png", image_well_test_png(3, n=1024 * 1024)), ("short.png", "x".to_bytes())] {
+    t.picks([case])
+    t.click(view::Role::Button, label="Photo")
+    desktop_audit::walk_on(t, 40)
+    debug_assert(image_well_test_reads(t, refused) && !image_well_test_reads(t, "PNG or JPEG"), "\{case.0}: refused in words, in the line's place")
+    desktop_audit::assert_desktop_native(t, label="\{case.0} refused")
+  }
+  image_well_test_is("\{told.said.v.length()}", "0", "told of none refused")
+  // (each kind it takes, whatever it is called)
+  let kinds = [
+    ("a", image_well_test_png(4)),
+    ("b.txt", image_well_test_bytes([0xFF, 0xD8, 0xFF], 5, 8)),
+    ("c.gif", image_well_test_bytes([0x47, 0x49, 0x46, 0x38], 6, 8)),
+    ("d.webp", image_well_test_bytes([0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4, 0x57, 0x45, 0x42, 0x50], 7, 8)),
+  ]
+  for case in kinds {
+    told.set.set(None)
+    desktop_audit::walk_on(t, 4)
+    t.picks([case])
+    t.click(view::Role::Button, label="Photo")
+    desktop_audit::walk_on(t, 40)
+    debug_assert(!image_well_test_reads(t, refused) && image_well_test_reads(t, "PNG or JPEG"), "\{case.0}: taken, the line back")
+  }
+  image_well_test_is(told.said.v.join(" "), "+a +b.txt +c.gif +d.webp", "told of each")
+  t.dispose()
+}
+
+test "image well: a picture let go on it is taken as if chosen, one held over it lights it, what is no picture is refused; let go beside it nothing is" {
+  let told = image_well_test_told()
+  let t = image_well_test_row(told)
+  let (x, y) = image_well_test_mid(t)
+  debug_assert(test_support_draws(t, "MO"), "at rest its initials")
+  t.hold_files(Some((x, y)))
+  desktop_audit::walk_on(t, 10)
+  debug_assert(!test_support_draws(t, "MO"), "a camera while one is held over it")
+  t.hold_files(None)
+  desktop_audit::walk_on(t, 10)
+  debug_assert(test_support_draws(t, "MO"), "back as it leaves")
+  t.drop_files(x - 200.0, y, [("aside.png", image_well_test_png(1))])
+  desktop_audit::walk_on(t, 20)
+  image_well_test_is("\{told.said.v.length()}", "0", "let go beside it")
+  t.drop_files(x, y, [("in.png", image_well_test_png(1)), ("second.png", image_well_test_png(2))])
+  desktop_audit::walk_on(t, 20)
+  image_well_test_is(told.said.v.join(" "), "+in.png", "let go on it")
+  t.drop_files(x, y, [("in.pdf", "%PDF-1.4".to_bytes())])
+  desktop_audit::walk_on(t, 40)
+  image_well_test_is("\{told.said.v.length()}", "1", "a file that is no picture")
+  debug_assert(test_support_draws(t, "Choose a PNG, JPEG, WebP or GIF of 1 MB or less."), "refused")
+  t.dispose()
+}
+
+test "image well: busy or off it takes no press, no key and no file; busy, it is said to be and may have the keys, off, not" {
+  for off in [false, true] {
+    let told = image_well_test_told()
+    let held = signals::signal(false)
+    let t = image_well_test_row(told, loading=fn() { held.get() && !off }, disabled=fn() { held.get() && off })
+    held.set(true)
+    desktop_audit::walk_on(t, 10)
+    t.picks([("me.png", image_well_test_png(1))])
+    let (x, y) = image_well_test_mid(t)
+    t.tap(x, y)
+    desktop_audit::walk_on(t, 10)
+    image_well_test_is("\{t.pick_asks().length()}", "0", "off \{off}: asked as it is tapped")
+    t.drop_files(x, y, [("in.png", image_well_test_png(1))])
+    desktop_audit::walk_on(t, 10)
+    t.key(ui::key_tab)
+    debug_assert(test_support_focus(t).contains("Photo") != off, "off \{off}: the keys")
+    let n = t.get(view::Role::Button, label="Photo")
+    image_well_test_is("\{n.disabled} \{n.value}", if off { "true " } else { "true Loading…" }, "off \{off}: read out")
+    t.press("Enter")
+    image_well_test_is(told.said.v.join(" "), "", "off \{off}: told")
+    held.set(false)
+    desktop_audit::walk_on(t, 10)
+    t.picks([("me.png", image_well_test_png(1))])
+    t.click(view::Role::Button, label="Photo")
+    desktop_audit::walk_on(t, 20)
+    image_well_test_is(told.said.v.join(" "), "+me.png", "on again")
+    t.dispose()
+  }
+}
+
+test "image well: in a field its refusal is the field's line; alone it says it under itself, with a field's room wherever it stands" {
+  let in_field = fn(p : view::View, well : (view::View) -> Unit) -> Unit {
+    let _ = Field(p, label=fn() { "Cover" }, description=fn() { "Wider than tall" }, children=well)
+  }
+  let in_row = fn(p : view::View, well : (view::View) -> Unit) -> Unit {
+    let _ = p.box(fn(r) {
+      let _ = r.row(view::Live::Is(true)).gap(view::Live::Is(desktop_tokens::sp_12))
+      well(r)
+      let _ = Body(r, text=fn() { "Maya Okafor" })
+    })
+  }
+  for i, place in [in_field, fn(p, well) { well(p) }, in_row] {
+    let told = image_well_test_told()
+    let t = test_support_tester(test_support_preset(), fn(p) { place(p, fn(at) { let _ = image_well_test_well(at, told) }) })
+    t.picks([("notes.txt", "words".to_bytes())])
+    t.click(view::Role::Button, label="Photo")
+    desktop_audit::walk_on(t, 40)
+    let line = test_support_words(t, "Choose a PNG, JPEG, WebP or GIF of 1 MB or less.")
+    let (_x, y) = image_well_test_mid(t)
+    debug_assert(line.y > y, "place \{i}: under it")
+    let (_, _, w, h) = t.get(view::Role::Alert).rect
+    debug_assert(w >= desktop_tokens::row_field_w - 0.5 && h <= desktop_tokens::sp_40, "place \{i}: \{w} wide, \{h} tall")
+    debug_assert(i > 0 || !image_well_test_reads(t, "Wider than tall"), "in the description's place")
+    t.dispose()
+  }
+}
+
+test "image well: put away with something refused, its words go from the field with it; there again, it starts afresh" {
+  let (told, there) = (image_well_test_told(), signals::signal(true))
+  let t = test_support_tester(test_support_preset(), fn(win) {
+    let _ = Field(win, label=fn() { "Picture" }, children=fn(slot) {
+      let _ = slot.show(fn() { there.get() }, fn(at : view::View) -> Unit { let _ = image_well_test_well(at, told) }, at_once=true, contents=true)
+    })
+  }, w=500.0)
+  let refused = "Choose a PNG, JPEG, WebP or GIF of 1 MB or less."
+  let bad = fn() {
+    t.picks([("notes.pdf", "%PDF-1.7".to_bytes())])
+    let (x, y) = image_well_test_mid(t)
+    t.tap(x, y)
+    desktop_audit::walk_on(t, 60)
+  }
+  bad()
+  assert_true(image_well_test_reads(t, refused))
+  there.set(false)
+  desktop_audit::walk_on(t, 60)
+  assert_true(!image_well_test_reads(t, refused))
+  assert_eq(t.all(view::Role::Alert).length(), 0)
+  // (with nothing in it to call, the field itself is read out, its words no error's)
+  assert_eq(t.all(view::Role::Group, label="Picture").length(), 1)
+  there.set(true)
+  desktop_audit::walk_on(t, 60)
+  assert_true(!image_well_test_reads(t, refused))
+  bad()
+  assert_true(image_well_test_reads(t, refused))
+  t.dispose()
+}
+
+test "image well: what the system answers once it is off, busy or gone is not taken; on again, the next is" {
+  for how in ["off", "busy", "gone"] {
+    let (told, now) = (image_well_test_told(), signals::signal(false))
+    let t = test_support_tester(test_support_preset(), fn(win) {
+      let _ = Field(win, label=fn() { "Picture" }, children=fn(slot) {
+        let _ = slot.show(fn() { how != "gone" || !now.get() }, fn(at : view::View) -> Unit {
+          let _ = image_well_test_well(at, told, loading=fn() { how == "busy" && now.get() }, disabled=fn() { how == "off" && now.get() })
+        }, at_once=true, contents=true)
+      })
+    }, w=500.0)
+    t.picks_by_hand()
+    t.picks([("one.png", image_well_test_png(1))])
+    t.click(view::Role::Button, label="Photo")
+    now.set(true)
+    desktop_audit::walk_on(t, 30)
+    t.pick_answer(1)
+    desktop_audit::walk_on(t, 30)
+    image_well_test_is(told.said.v.join(" "), "", "\{how}: told of a picture")
+    now.set(false)
+    desktop_audit::walk_on(t, 30)
+    t.click(view::Role::Button, label="Photo")
+    t.pick_answer(2)
+    desktop_audit::walk_on(t, 30)
+    image_well_test_is(told.said.v.join(" "), "+one.png", "\{how}: on again")
+    t.dispose()
+  }
+}
+
+test "image well: ↓ opens its menu and Delete still removes what it shows; its form off, neither does" {
+  let (told, off) = (image_well_test_told(), signals::signal(false))
+  let t = test_support_tester(test_support_preset(), fn(win) {
+    let _ = Form(win, disabled=fn() { off.get() }, children=fn(f) {
+      let _ = Field(f, label=fn() { "Picture" }, children=fn(c) { let _ = image_well_test_well(c, told) })
+    })
+  }, w=500.0)
+  t.picks([("one.png", image_well_test_png(1))])
+  t.key(ui::key_tab)
+  t.key(ui::key_space)
+  desktop_audit::walk_on(t, 20)
+  let menu = fn() -> Int { t.all(view::Role::MenuItem).length() }
+  t.key(ui::key_code_down)
+  desktop_audit::walk_on(t, 40)
+  assert_eq(menu(), 2)
+  t.key(ui::key_escape)
+  desktop_audit::walk_on(t, 40)
+  assert_eq(menu(), 0)
+  // (off with the keys on it: neither key does anything, and the keys are still its own once it is on again)
+  let neither = fn(what : String) {
+    for key in [ui::key_code_down, ui::key_code_delete] { t.key(key); desktop_audit::walk_on(t, 40) }
+    debug_assert(menu() == 0, "\{what}: its menu is open")
+    image_well_test_is(told.said.v.join(" "), "+one.png", what)
+  }
+  off.set(true)
+  desktop_audit::walk_on(t, 60)
+  neither("its form off")
+  off.set(false)
+  desktop_audit::walk_on(t, 20)
+  // (turned off with its menu open: shut, and nothing more of it)
+  t.key(ui::key_code_down)
+  desktop_audit::walk_on(t, 40)
+  assert_eq(menu(), 2)
+  off.set(true)
+  desktop_audit::walk_on(t, 60)
+  neither("its form off as its menu was open")
+  off.set(false)
+  desktop_audit::walk_on(t, 20)
+  if t.focused() is None { t.key(ui::key_tab) }
+  t.key(ui::key_code_delete)
+  desktop_audit::walk_on(t, 20)
+  image_well_test_is(told.said.v.join(" "), "+one.png -", "on again")
+}
+
+test "image well: in a form's column it is as wide as its picture: nothing beside it is pressed, and its menu opens by it" {
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    ui::add_image("mem:me", image_well_test_png(1))
+    let _ = Form(p, children=fn(f) {
+      let _ = Field(f, label=fn() { "Photo" }, children=fn(c) { let _ = ImageWell(c, content=fn() { AvatarContent::Image("mem:me") }, on_change=fn(_p) { () }) })
+    })
+  }, w=700.0)
+  desktop_audit::walk_on(t, 20)
+  let (x, y, w, h) = t.all(view::Role::Button, label="Photo")[0].rect
+  debug_assert(test_support_near(w, h), "\{w} by \{h}")
+  t.tap(x + w + 100.0, y + h / 2.0)
+  desktop_audit::walk_on(t, 60)
+  assert_eq(t.all(view::Role::MenuItem).length(), 0)
+  t.tap(x + w / 2.0, y + h / 2.0)
+  desktop_audit::walk_on(t, 60)
+  let (mx, _, mw, _) = t.all(view::Role::MenuItem)[0].rect
+  debug_assert(mx < x + w && mx + mw > x, "the picture from \{x} to \{x + w}, its menu from \{mx} to \{mx + mw}")
+  t.dispose()
+}
+
+test "image well: a refusal goes as a picture is asked for again; of two in one field, what one refused stays said whatever the other does, till it is asked again itself" {
+  let two = signals::signal(true)
+  let t = test_support_tester(test_support_preset(), fn(win) {
+    let _ = Field(win, label=fn() { "Logos" }, children=fn(c) {
+      let _ = ImageWell(c, label=fn() { "Light" }, max_mb=1, content=fn() { AvatarContent::Initials("LL") }, on_change=fn(_p) { () })
+      let _ = c.show(fn() { two.get() }, fn(at : view::View) -> Unit {
+        let _ = ImageWell(at, label=fn() { "Dark" }, max_mb=1, content=fn() { AvatarContent::Initials("DL") }, on_change=fn(_p) { () })
+      }, at_once=true, contents=true)
+    })
+  }, w=500.0)
+  t.picks_by_hand()
+  let asked = signals::ref_new(0)
+  let ask = fn(name : String) {
+    t.click(view::Role::Button, label=name)
+    asked.v = asked.v + 1
+    desktop_audit::walk_on(t, 60)
+  }
+  let give = fn(name : String, file : (String, Bytes)) {
+    t.picks([file])
+    ask(name)
+    let _ = t.pick_answer(asked.v)
+    desktop_audit::walk_on(t, 60)
+  }
+  let said = fn() -> Bool { t.all(view::Role::Alert, label="Choose a PNG, JPEG, WebP or GIF of 1 MB or less.").length() == 1 }
+  give("Light", ("notes.pdf", "%PDF-1.7".to_bytes()))
+  assert_true(said())
+  give("Dark", ("dark.png", image_well_test_png(1)))
+  debug_assert(said(), "gone as the other took a picture")
+  two.set(false)
+  desktop_audit::walk_on(t, 60)
+  debug_assert(said(), "gone as the other was put away")
+  ask("Light")
+  debug_assert(!said(), "still said as it is asked again")
+}
+
+test "image well: its letters' colour is that of the name they stand for (`tint_by`), and turns with it" {
+  let preset = test_support_preset()
+  let name = signals::signal("Ada Vale")
+  let t = test_support_tester(preset, fn(p) {
+    let _ = ImageWell(p, label=fn() { "Picture" }, content=fn() { AvatarContent::Initials("AV") }, tint_by=fn() { avatar_tint_of(name.get()) }, on_change=fn(_p) { () })
+  })
+  let hue = fn(of : String) -> Int64 {
+    match avatar_tint_of(of) {
+      Hue(k) => desktop_tokens::avatar_hue(desktop_tokens::Theme::from_preset(preset.get()), k)
+      _ => abort("a name has a hue")
+    }
+  }
+  let on = fn(colour : Int64) -> Bool { test_support_count(t, fn(d) { d.ground == colour }) > 0 }
+  assert_true(hue("Ada Vale") != hue("Bo Ray"))
+  debug_assert(on(hue("Ada Vale")), "not on the first name's hue")
+  name.set("Bo Ray")
+  desktop_audit::walk_on(t, 60)
+  debug_assert(on(hue("Bo Ray")) && !on(hue("Ada Vale")), "still on the first name's hue")
+}
+
+test "image well: a small camera says at rest that it can be changed, with a picture and with none; pointed at the large one alone, off or at work none" {
+  for with_one in [false, true] {
+    let told = image_well_test_told()
+    let (off, busy) = (signals::signal(false), signals::signal(false))
+    let t = image_well_test_row(told, disabled=fn() { off.get() }, loading=fn() { busy.get() })
+    if with_one {
+      t.picks([("me.png", image_well_test_png(1))])
+      t.click(view::Role::Button, label="Photo")
+    }
+    t.move_to(2.0, 2.0)
+    desktop_audit::walk_on(t, 30)
+    let marks = fn() {
+      let mut n = 0
+      for d in t.drawn() { if test_support_near(d.w, desktop_tokens::item_mark, tol=0.01) && test_support_near(d.h, desktop_tokens::item_mark, tol=0.01) { n = n + 1 } }
+      n
+    }
+    debug_assert(marks() == 1, "at rest, a picture \{with_one}: \{marks()}")
+    desktop_audit::assert_desktop_native(t, label="a picture well at rest")
+    let (x, y) = image_well_test_mid(t)
+    t.move_to(x, y)
+    desktop_audit::walk_on(t, 10)
+    debug_assert(marks() == 0, "pointed at: \{marks()}")
+    t.move_to(2.0, 2.0)
+    desktop_audit::walk_on(t, 10)
+    busy.set(true)
+    desktop_audit::walk_on(t, 10)
+    debug_assert(marks() == 0, "at work: \{marks()}")
+    busy.set(false)
+    off.set(true)
+    desktop_audit::walk_on(t, 10)
+    debug_assert(marks() == 0, "off: \{marks()}")
+    t.dispose()
+  }
+}

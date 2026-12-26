@@ -148,7 +148,12 @@ pub fn separator_over(
   at_x? : Double,
   ink_shown? : () -> Double,
 ) -> Unit {
-  let _ = row.box(fn(l : view::View) -> Unit {
+  let _ = separator_line(row, inset, tone, end, shown?=shown, at_x?=at_x, ink_shown?=ink_shown)
+}
+
+///| `separator_over`'s line.
+fn separator_line(row : view::View, inset : SeparatorInset, tone : SeparatorTone, end : Double, shown? : () -> Double, at_x? : Double, ink_shown? : () -> Double) -> view::View {
+  row.box(fn(l : view::View) -> Unit {
     let start = signals::untracked(fn() { separator_start(l, inset) })
     let thick = fn() { Some(separator_thick(tone)) }
     let _ = match at_x {
@@ -175,65 +180,132 @@ pub fn separator_over(
   })
 }
 
-///| A group whose rows are separated: it counts the rows made in it, so each but the first takes a line over its top,
-///| and keeps where the line under the last one made would start; `dividers` (`None`: as the look says,
-///| `MobilePreset::row_dividers`, followed) whether those lines are drawn at all (none: the rows' room kept, their lines
-///| clear; nothing laid out as a look turns them).
+///| A group whose rows are separated: each but the first takes a line over its top, starting where the line under the row
+///| before it would, whichever those are now: a row that comes or goes has it asked again, once all is laid out.
+///| `dividers` (`None`: as the look says, `MobilePreset::row_dividers`, followed) whether those lines are drawn at all (none:
+///| the rows' room kept, their lines clear; nothing laid out as a look turns them).
 pub struct SeparatedGroup {
-  made : signals::Ref[Int]
-  foot : signals::Ref[Double]
+  on : view::View
+  rows : Array[SeparatedRow]
+  parts : Array[view::View]
   dividers : Option[Bool]
+  asked : signals::Ref[Bool]
+}
+
+///| One row of it: where its own line would start, and what draws the line over it from so far in (`None`: none).
+struct SeparatedRow {
+  row : view::View
+  start : Double
+  put : (Option[Double]) -> Unit
 }
 
 ///|
 let separated_ctx : ui_context::Context[Option[SeparatedGroup]] = ui_context::Context::new(fn() { None })
 
-///| What `v` holds made from now on counts as the rows of one separated group, cut apart by lines as `dividers` says
+///| The rows `v` holds made from now on are those of one separated group, cut apart by lines as `dividers` says
 ///| (unsaid: as the look says, `MobilePreset::row_dividers`). Call before `v` holds anything.
 pub fn SeparatedGroup::start(v : view::View, dividers? : Bool) -> Unit {
-  separated_ctx.provide_is(v, Some(SeparatedGroup::{ made: ui::ref_new(0), foot: ui::ref_new(0.0), dividers }))
+  separated_ctx.provide_is(v, Some(SeparatedGroup::{ on: v, rows: [], parts: [], dividers, asked: ui::ref_new(false) }))
 }
 
-///| Counts a row made in `v`'s group: whether a line goes over it (each row but the first; never outside a group).
-pub fn SeparatedGroup::next(v : view::View) -> Bool {
-  SeparatedGroup::next_from(v, 0.0) is Some(_)
-}
-
-///| Counts a row made in `v`'s group whose own line would start `start` in: where the line over it starts, the row
-///| before it's (`None` for the group's first row, and outside a group).
-pub fn SeparatedGroup::next_from(v : view::View, start : Double) -> Option[Double] {
-  match separated_ctx.untracked(v) {
-    Some(g) => {
-      g.made.v = g.made.v + 1
-      let above = g.foot.v
-      g.foot.v = start
-      if g.made.v > 1 { Some(above) } else { None }
+///| A column in the group that makes no more of its rows than show: the first of those made is the group's first only where
+///| it stands at that column's head.
+fn SeparatedGroup::makes_part(self : SeparatedGroup, col : view::View) -> Unit {
+  self.parts.push(col)
+  let _ = col.owns(fn() {
+    for i, c in self.parts {
+      if c.id() == col.id() {
+        let _ = self.parts.remove(i)
+        break
+      }
     }
-    None => None
-  }
+  })
 }
 
-///| `row` counted in its group, with a line over its top unless it is the group's first: as `inset`, `tone` and `end`
+///| Whether rows of the group stand over `row`, the first of those made.
+fn SeparatedGroup::over(self : SeparatedGroup, row : view::View) -> Bool {
+  if self.parts.is_empty() {
+    return false
+  }
+  let mut up = row.parent()
+  while up is Some(v) {
+    for c in self.parts {
+      if c.id() == v.id() {
+        return row.placed_window_now().1 > c.placed_window_now().1 + 0.5
+      }
+    }
+    up = v.parent()
+  }
+  false
+}
+
+///| One more row, after those there; `line` draws the line over it.
+fn SeparatedGroup::joined(self : SeparatedGroup, row : view::View, start : Double, end : Double, line : (Double) -> view::View) -> Unit {
+  // (one from each start asked so far, the others laid nowhere: a line drawn takes no other length)
+  let made : Array[(Double, view::View)] = []
+  let put = fn(at : Option[Double]) {
+    let mut there = at is None
+    for l in made {
+      let _ = l.1.laid_nowhere(view::Live::Is(at != Some(l.0)))
+      there = there || at == Some(l.0)
+    }
+    if at is Some(x) && !there {
+      made.push((x, line(x)))
+    }
+  }
+  let n = self.rows.length()
+  if n > 0 {
+    put(Some(self.rows[n - 1].start))
+  }
+  self.rows.push(SeparatedRow::{ row, start, put })
+  self.ask()
+  let _ = row.owns(fn() {
+    for i, r in self.rows {
+      if r.row.id() == row.id() {
+        let _ = self.rows.remove(i)
+        break
+      }
+    }
+    self.ask()
+  })
+}
+
+///| The lines put where they belong once what comes or goes is laid out; none of it as the group is first made.
+fn SeparatedGroup::ask(self : SeparatedGroup) -> Unit {
+  if self.asked.v || !base_stood(self.on) {
+    return
+  }
+  self.asked.v = true
+  let stop : signals::Ref[() -> Unit] = ui::ref_new(fn() { () })
+  stop.v = self.on.on_layout(fn(_x : Double, _y : Double, _w : Double, _h : Double) {
+    (stop.v)()
+    self.asked.v = false
+    // (as they stand now, down the group: all but those just come are in order)
+    let y = fn(i : Int) { self.rows[i].row.placed_window_now().1 }
+    for i in 1..<self.rows.length() {
+      let mut k = i
+      while k > 0 && y(k) < y(k - 1) {
+        self.rows.insert(k, self.rows.remove(k - 1))
+        k = k - 1
+      }
+    }
+    for i, r in self.rows {
+      (r.put)(if i > 0 { Some(self.rows[i - 1].start) } else if self.over(r.row) { Some(r.start) } else { None })
+    }
+  })
+}
+
+///| `row` one of its group, with a line over its top unless it is the group's first: as `inset`, `tone` and `end`
 ///| say, but starting where the row before it's would.
 pub fn separated_over(row : view::View, inset~ : SeparatorInset = Full, tone~ : SeparatorTone = Rule, end~ : Double = 0.0) -> Unit {
-  let own = signals::untracked(fn() { separator_start(row, inset) })
-  let said = match separated_ctx.untracked(row) {
-    Some(g) => g.dividers
-    None => None
+  guard separated_ctx.untracked(row) is Some(g) else { return }
+  // (the group's own say, or the look's: the line's room kept, its ink clear where none is drawn)
+  let ink_shown = match g.dividers {
+    Some(true) => None
+    Some(false) => Some(fn() { 0.0 })
+    None => Some(fn() { if mobile_tokens::theme(row).preset.row_dividers { 1.0 } else { 0.0 } })
   }
-  match SeparatedGroup::next_from(row, own) {
-    Some(x) =>
-    match said {
-      Some(true) => separator_over(row, inset=SeparatorInset::Leading(x), tone~, end~)
-      // (the group's own say, or the look's: the line's room kept, its ink clear where none is drawn)
-      Some(false) => separator_over(row, inset=SeparatorInset::Leading(x), tone~, end~, ink_shown=fn() { 0.0 })
-      None =>
-      separator_over(row, inset=SeparatorInset::Leading(x), tone~, end~, ink_shown=fn() {
-        if mobile_tokens::theme(row).preset.row_dividers { 1.0 } else { 0.0 }
-      })
-    }
-    None => ()
-  }
+  g.joined(row, signals::untracked(fn() { separator_start(row, inset) }), end, fn(x : Double) { separator_line(row, SeparatorInset::Leading(x), tone, end, ink_shown?=ink_shown) })
 }
 
 ///| A `1pt` horizontal strike line overlaid across `v`'s exact width at vertical offset `top`, painted in theme `ink`

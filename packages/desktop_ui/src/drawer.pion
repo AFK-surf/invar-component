@@ -96,7 +96,8 @@ fn DrawerHost::let_go(self : DrawerHost) -> Unit {
 ///| The drawer of `host`, put in `parent` and drawn at the foot of the whole window (`dialog_layer`): headed `title`
 ///| (and `description` where given), the × said `close_label`, holding what `children` puts in it, `actions` at the
 ///| window's foot, over its scrim toned as `scrim` says (unsaid: as the suite says, `SuitePreset::scrim_tone`; Linear's
-///| cool light grey `ScrimTone::Soft`). The node it leaves in `parent`, taking no room.
+///| cool light grey `ScrimTone::Soft`). `closes`: asked as one puts it away with no answer, `false` keeping it up, drawn
+///| away or not (`DialogHost::show`). The node it leaves in `parent`, taking no room.
 #render_thread
 pub fn Drawer(
   parent : view::View,
@@ -106,10 +107,11 @@ pub fn Drawer(
   actions~ : Array[DialogAction] = [],
   close_label~ : () -> String = fn() { words_here(parent).common.close },
   scrim? : desktop_tokens::ScrimTone,
+  closes~ : () -> Bool = fn() { true },
   children~ : (view::View) -> Unit,
 ) -> view::View {
   dialog_host_layer(parent, host.owner, host.open, host.asked, fn() { host.going.v is Some(_) }, fn() { host.let_go() }, fn() { host.steer.v = None }, fn(s, release, current, _layer) {
-    drawer_up(s, host, release, current, title, description, actions, close_label, children, scrim)
+    drawer_up(s, host, release, current, title, description, actions, close_label, children, scrim, closes)
   })
 }
 
@@ -144,6 +146,7 @@ fn drawer_up(
   close_label : () -> String,
   children : (view::View) -> Unit,
   scrim : Option[desktop_tokens::ScrimTone],
+  closes : () -> Bool,
 ) -> Unit {
   let faded = signals::untracked(ui::reduced_motion)
   let room_size = base_overlay_size(s)
@@ -175,7 +178,6 @@ fn drawer_up(
     Some(ways) => ways
     None => (motion::NodeWay::new(1.0e5), motion::NodeWay::new(1.0e5), motion::NodeWay::new(0.0))
   }
-  let closing = signals::signal(false)
   let held : signals::Ref[Bool] = ui::ref_new(false)
   let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
   let pending_off = fn() {
@@ -212,8 +214,27 @@ fn drawer_up(
     let past = p - signals::untracked(rest_at)
     if past > 0.0 { past } else { 0.0 }
   }
+  // (how fast it was thrown down, where a hand draws it away)
+  let thrown : signals::Ref[Option[Double]] = ui::ref_new(None)
+  let out = fn() -> Double {
+    let speed = thrown.v
+    host.going.v = Some((pos, foot_pos, seen))
+    if faded {
+      desktop_tokens::go_way(seen, s, 0.0, desktop_tokens::m_fade_out)
+    } else {
+      let gone = signals::untracked(gone_at)
+      desktop_tokens::go_way(pos, s, gone, desktop_tokens::m_present_close, reach=1.0, tint=0.0, velocity?=speed, marks_turn=true)
+      // (the pointer's speed theirs only where it had taken them along: at the window's foot they set out from rest)
+      let foot_speed = if foot_pos.value_at(s.cause_at()) > 0.0 { speed } else { None }
+      desktop_tokens::go_way(foot_pos, s, foot_at(gone), desktop_tokens::m_present_close, reach=1.0, tint=0.0, velocity?=foot_speed, marks_turn=true)
+    }
+    pending_off()
+    if faded { seen.end() } else { pos.end() }
+  }
+  let busy = dialog_busy(actions)
+  let life = ModalLife::new(s, current, release, out~, busy~, closes~)
   let to_rest = fn(full : Bool, speed : Option[Double]) {
-    if !current() || signals::untracked(fn() { closing.get() }) {
+    if !life.up() {
       return
     }
     host.full.set(full)
@@ -252,34 +273,20 @@ fn drawer_up(
       }))
     }
   }
-  let close = fn(speed : Option[Double]) {
-    if !current() || signals::untracked(fn() { closing.get() }) {
-      return
-    }
-    closing.set(true)
-    host.going.v = Some((pos, foot_pos, seen))
-    if faded {
-      desktop_tokens::go_way(seen, s, 0.0, desktop_tokens::m_fade_out)
-    } else {
-      let gone = signals::untracked(gone_at)
-      desktop_tokens::go_way(pos, s, gone, desktop_tokens::m_present_close, reach=1.0, tint=0.0, velocity?=speed, marks_turn=true)
-      // (the pointer's speed theirs only where it had taken them along: at the window's foot they set out from rest)
-      let foot_speed = if foot_pos.value_at(s.cause_at()) > 0.0 { speed } else { None }
-      desktop_tokens::go_way(foot_pos, s, foot_at(gone), desktop_tokens::m_present_close, reach=1.0, tint=0.0, velocity?=foot_speed, marks_turn=true)
-    }
-    pending_off()
-    let end = if faded { seen.end() } else { pos.end() }
-    pending.v = Some(s.at_moment(end, fn() {
-      pending.v = None
-      release()
-    }))
-  }
   host.steer.v = Some(fn(to : Option[Bool]) {
     match to {
       Some(full) => to_rest(full, None)
-      None => close(None)
+      None => life.close()
     }
   })
+  // (kept up, it is back at its rest)
+  let away = fn(speed : Option[Double]) {
+    thrown.v = speed
+    if !life.dismiss() {
+      thrown.v = None
+      to_rest(signals::untracked(fn() { host.full.get() }), speed)
+    }
+  }
   let _ = s.owns(pending_off)
   if faded {
     desktop_tokens::go_way(seen, s, 1.0, desktop_tokens::m_fade_reduced)
@@ -303,13 +310,6 @@ fn drawer_up(
   }
   start()
   s.reacts(fn() { (room_size().1, rest_at()) }, at_start=false, fn(_now : (Double, Double)) { start() })
-  let answer = fn(run : () -> Unit) {
-    if !current() || signals::untracked(fn() { closing.get() }) {
-      return
-    }
-    close(None)
-    run()
-  }
   // (the pointer on its head: taken from where it is drawn, following 1:1, let go to a rest or away at its speed)
   let from_y : signals::Ref[Double] = ui::ref_new(0.0)
   let from_pos : signals::Ref[Double] = ui::ref_new(0.0)
@@ -320,7 +320,7 @@ fn drawer_up(
     foot_pos.put(foot_at(p) + foot_over.v)
   }
   let pull = fn(d : view::Drag) -> Unit {
-    if signals::untracked(fn() { closing.get() }) {
+    if life.leaving.untracked() {
       return
     }
     match d.kind {
@@ -341,7 +341,7 @@ fn drawer_up(
         let speed = if faded { 0.0 } else { d.vy() * 1000.0 }
         match drawer_settle(at, speed, signals::untracked(rest_at), signals::untracked(gone_at)) {
           Some(to) => to_rest(to == 0.0, Some(speed))
-          None => close(Some(speed))
+          None => away(Some(speed))
         }
       }
       // (called off: to the rest it was on)
@@ -352,7 +352,12 @@ fn drawer_up(
       _ => ()
     }
   }
-  let _ = base_overlay_modal(s.over(view::Live::Is(true)), fn() { !closing.get() }, on_dismiss=fn() { close(None) })
+  let _ = base_overlay_modal(
+    s.over(view::Live::Is(true)),
+    fn() { life.active() },
+    on_dismiss=fn() { away(None) },
+    first_takes=dialog_takes_first(s, [fn() { drawer_grabber_said(s, host) }, close_label], actions, under~),
+  )
   // (the scrim: as opaque as it is up of its rest part of the way; with motion reduced, as it fades)
   dialog_scrim(s, fn(t) {
     if faded {
@@ -362,7 +367,7 @@ fn drawer_up(
       let r = rest_at()
       if g > r { (g - pos.value_at(t)) / (g - r) } else { 1.0 }
     }
-  }, fn(t) { pos.goes_at(t) || seen.goes_at(t) }, Some(fn() { close(None) }), scrim?=scrim)
+  }, fn(t) { pos.goes_at(t) || seen.goes_at(t) }, Some(overlay_beside(s, fn() { away(None) })), scrim?=scrim)
   let _ = s.box(fn(lane : view::View) -> Unit {
     let _ = lane
     .over(view::Live::Is(true), edges=(Some(0.0), Some(desktop_tokens::drawer_top_room), Some(0.0), Some(0.0)))
@@ -381,7 +386,7 @@ fn drawer_up(
       .grow(view::Live::Is(1.0))
       .clips(view::Live::Is(true))
       .width(view::Live::By(fn() { Some(wide()) }))
-      .says(view::Live::By(fn() { Some(view::said(view::Role::Dialog, label=title())) }))
+      .says(view::Live::By(fn() { Some(view::said(view::Role::Dialog, label=title(), description=sheet_about(description))) }))
       if faded {
         let _ = panel.group_alpha(view::Live::By(fn() {
           let a = seen.shown(panel)
@@ -389,7 +394,8 @@ fn drawer_up(
         }))
       }
       let _ = desktop_tokens::moved_by_way_on_pixels(panel, pos, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) { (0.0, pos.value_at(t)) })
-      tells(drawer_head(panel, host, title, description, close_label, fn() { close(None) }, pull), head_h)
+      field_form_over(panel, sends=dialog_main(actions) >= 0)
+      tells(drawer_head(panel, host, title, description, close_label, fn() { away(None) }, busy, pull), head_h)
       let _ = panel.box(fn(body : view::View) -> Unit {
         // (a floating shadow's room over its top (`surface_shadow_room`), into the head's own padding over it, so a
         // control at its top casts its shadow whole; its sides and foot have the drawer's padding)
@@ -419,21 +425,19 @@ fn drawer_up(
           let _ = foot
           .fills_across(view::Live::Is(true))
           .shrink(view::Live::Is(0.0))
-          // (a foot of its own under a hairline across the drawer, `dialog_foot_pad_y` over its answers as a dialog's and
-          // a sheet's, the drawer's padding under them at the window's edge)
+          // (`drawer_foot_over` of its ground over its answers, the drawer's padding under them at the window's edge)
           .padding(view::Live::By(fn() {
             let th = desktop_tokens::theme(foot)
             let p = th.gap(desktop_tokens::drawer_pad)
-            (p, th.gap(desktop_tokens::dialog_foot_pad_y), p, p)
+            (p, th.gap(desktop_tokens::drawer_foot_over), p, p)
           }))
-          separator_over(foot, tone=SeparatorTone::Rule)
           let _ = desktop_tokens::moved_by_way_on_pixels(foot, pos, also=[foot_pos], fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
             let p = pos.value_at(t)
             // (pulled past its top the drawer gives, its answers with it; each set on pixels as it is drawn, so what the
             // two come to never steps back and forth between them)
             (0.0, desktop_tokens::on_pixels(foot, foot_pos.value_at(t)) - desktop_tokens::on_pixels(foot, if p < 0.0 { 0.0 } else { p }))
           })
-          let _ = dialog_foot(foot, dialog_inside(foot, wide, desktop_tokens::drawer_pad), actions, answer, keeps_foot=false, above=false, pad=desktop_tokens::drawer_pad)
+          let _ = dialog_foot(foot, dialog_inside(foot, wide, desktop_tokens::drawer_pad), actions, fn(run) { life.answer(run) }, keeps_foot=false, above=false)
         })
       }
     })
@@ -448,6 +452,11 @@ fn drawer_body_bleed(body : view::View) -> Double {
   if room < p { room } else { p }
 }
 
+///| What the drawer's grabber in `v` is said as (followed): what a press on it does now.
+fn drawer_grabber_said(v : view::View, host : DrawerHost) -> String {
+  if host.full.get() { words_here(v).common.collapse } else { words_here(v).common.expand }
+}
+
 ///| A drawer's head in `panel`: the grabber over it (pressed, all the way up or back), its title (one line, cut) and
 ///| description, the × at its end; dragged anywhere, it moves the drawer (`pull`).
 fn drawer_head(
@@ -457,6 +466,7 @@ fn drawer_head(
   description : Option[() -> String],
   close_label : () -> String,
   close : () -> Unit,
+  busy : () -> Bool,
   pull : (view::Drag) -> Unit,
 ) -> view::View {
   panel.box(fn(head : view::View) -> Unit {
@@ -473,7 +483,7 @@ fn drawer_head(
     // (the grabber: its own target, a pointer's reach, pressed all the way up or back)
     let _ = Pressable(
       head,
-      label=fn() { if host.full.get() { words_here(head).common.collapse } else { words_here(head).common.expand } },
+      label=fn() { drawer_grabber_said(head, host) },
       on_press=fn() { host.rest(!host.full.untracked()) },
       feel=PressFeel::None,
       children=fn(g : view::View) -> Unit {
@@ -483,21 +493,6 @@ fn drawer_head(
         })
       },
     )
-    let _ = head.box(fn(row : view::View) -> Unit {
-      let _ = row
-      .row(view::Live::Is(true))
-      .fills_across(view::Live::Is(true))
-      .lines_up(view::Live::Is(Some(view::Along::Start)))
-      .gap(view::Live::By(fn() { desktop_tokens::theme(row).gap(desktop_tokens::dialog_close_gap) }))
-      let _ = row.box(fn(words : view::View) -> Unit {
-        let _ = gives_way(words).gap(view::Live::By(fn() { desktop_tokens::theme(words).gap(desktop_tokens::sheet_title_gap) }))
-        let _ = Label(words, text=title, style=desktop_tokens::TextStyle::Headline, weight=desktop_tokens::w_semibold, lines=Lines::One)
-        match description {
-          Some(d) => { let _ = stands_while_said(Label(words, text=d, style=desktop_tokens::TextStyle::Body, ink=Ink::Secondary, lines=Lines::Wrap), d) }
-          None => ()
-        }
-      })
-      let _ = dialog_edge_close(row, close_label, close)
-    })
+    sheet_head(head, title, description, close_label, close, busy)
   })
 }

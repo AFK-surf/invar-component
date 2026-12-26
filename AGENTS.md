@@ -1,18 +1,26 @@
 # Working in invar-ui
 
-Rules for anyone (person or agent) changing this repository. Keep them true in what you change.
+Rules for anyone (person or agent) changing this repository. Keep them true in what you change. Writing an app with it? That
+is [`skills/invar-ui`](skills/invar-ui/SKILL.md).
 
 `invar-ui` is the unified component monorepo for [Invar](https://github.com/AFK-surf/invar), written in pure Pion.
 It houses two strictly isolated UI paradigms and a shared interactive playground:
 
 - **Desktop** (`packages/desktop_{tokens,icon_pack,ui,audit,shots,bench}`): detailed design, token, motion, optical
-  alignment, and interaction rules live in [`packages/desktop_ui/AGENTS.md`](packages/desktop_ui/AGENTS.md).
+  alignment, and interaction rules live in [`packages/desktop_ui/AGENTS.md`](packages/desktop_ui/AGENTS.md); every measure,
+  look and motion in [`docs/desktop/`](docs/desktop/TOKENS.md).
 - **Mobile** (`packages/mobile_{tokens,icon_pack,ui,audit,pages,shots,films,bench}`): detailed iOS/Android HIG, gesture,
   motion, preset, and audit rules live in [`packages/mobile_ui/AGENTS.md`](packages/mobile_ui/AGENTS.md) and
   [`docs/mobile/`](docs/mobile/CATALOG.md).
-- **Shared** (`packages/invar_icons`): Invar's own icons, drawn by the rules of
+- **Shared** (`packages/invar_{icons,long,audit}`). `packages/invar_icons`: Invar's own icons, drawn by the rules of
   [`docs/invar-icons-spec.md`](docs/invar-icons-spec.md). Both paradigms draw from it; it imports neither. How one is added,
-  moved, styled and reviewed: [`skills/invar-icons`](skills/invar-icons/SKILL.md).
+  moved, styled and reviewed: [`skills/invar-icons`](skills/invar-icons/SKILL.md). `packages/invar_long`: how what is
+  long costs what is seen of it (`rows_near`) and a text that grows what came (`LinesRead`, `markdown_reader`: one reading of
+  Markdown for both), with no look of its own; neither paradigm writes one. `packages/invar_audit`: what a drawn
+  page of either side is held to alike, and what of it is seen; it imports neither, and each side's own audit adds what is
+  its own (its words, its rules). A rule of both sides goes there, never into the two audits one by one.
+- **The guide** (`packages/invar_guide`, and `guide/` and `start/` in `packages/desktop_ui` and `packages/mobile_ui`): what those who write apps
+  read, run and copy ([below](#the-guide-for-those-who-write-apps)).
 - **Playground** (`packages/playground`): the sole package allowed to depend on both `desktop_*` and `mobile_*`.
   `packages/playground_window` is its native entry and nothing else: `main`, the system's window and the offscreen
   renderer. No component, page or other code of what is shown goes there, so the Playground's tests need not link them.
@@ -41,12 +49,13 @@ purpose: [`docs/polish.md`](docs/polish.md).
   four-layer direction and atom-only painting (`scripts/check_layers.py`), architecture and design-language gates
   (`scripts/check_arch.py`), one OKLCH palette (`scripts/check_color.py`), every colour and `Lc` the docs quote worked out from
   the code (`scripts/check_doc_colors.py`; after a colour changes, `--write` puts the new figures in), every
-  public name and argument the docs say held to the declarations (`scripts/check_doc_names.py`; after a signature or an enum
-  changes, `--write` puts it right in the catalogs, and a new component takes its row there; a public name gone or turned
-  takes its row at the end of [`docs/upgrade.md`](docs/upgrade.md)), the code beside every demo of the Playground and every
-  `pion` block of the docs compiled as it stands, with the imports it says (`scripts/check_snippets.py`; what is no code by
-  itself is fenced `pion frag`), no control drawn by
-  hand in the playground (`scripts/check_real_components.py`, whose list `scripts/playground_hand_drawn.txt` only shrinks),
+  public name and argument the docs say, or a library or an audit tells whoever uses it, held to the declarations
+  (`scripts/check_doc_names.py`; after a signature or an enum changes, `--write` puts it right in the catalogs, and a new
+  component takes its row there; a public name gone or turned takes its row at the end of
+  [`docs/upgrade.md`](docs/upgrade.md)), the code beside every demo of the Playground and every `pion` block of the docs
+  compiled as it stands, with the imports it says (`scripts/check_snippets.py`; what is no code by itself is fenced
+  `pion frag`), the guide for those who write apps (`scripts/check_guide.py`), an app
+  that holds the icons it calls and no others (`scripts/check_icon_treeshake.py`), no control drawn by hand in the playground (`scripts/check_real_components.py`, whose list `scripts/playground_hand_drawn.txt` only shrinks),
   no playground test that waits by drawing every frame (`scripts/check_playground_waits.py`),
   showcase reach (`scripts/check_showcase.py`), hygiene (`scripts/check_hygiene.py`),
   red/green gate selftests (`scripts/selftest_gates.py`), every workspace test, Playground checks and,
@@ -63,6 +72,27 @@ purpose: [`docs/polish.md`](docs/polish.md).
 - A visible change comes with same-size, same-data before and after pictures from Invar's offscreen renderer (a page of the
   site by `packages/playground_window`, a scene by `packages/desktop_shots` or `packages/mobile_shots`), never a browser or
   simulator screenshot.
+
+## The guide for those who write apps
+
+It comes with either half as a dependency, so an app reads the guide of the commit it is pinned to. Agents write whole apps from it and from
+nothing else: what is wrong there is wrong in all of them.
+
+| What | Where |
+|---|---|
+| The one page, and the topics of the language and of Invar. They serve both halves, so no component of either is named in them | `packages/invar_guide/SKILL.md`, `packages/invar_guide/guide/` |
+| The commands `new`, `look`, `see`, `web`, `guide` | `packages/invar_guide/ui.py`, `packages/invar_guide/tool/` |
+| A half's topics, and its components by need | `packages/desktop_ui/guide/`, `packages/mobile_ui/guide/` |
+| A half's starter: a small whole app, which `new` copies | `packages/desktop_ui/start/`, `packages/mobile_ui/start/` |
+| The page and `ui.py` once more, for those who install a skill. The gate holds them alike: change `packages/invar_guide`, and copy | `skills/invar-ui/` |
+
+- **A new component takes its row in its half's `guide/components.md`**: its name, what it is for, what it is not for. Not how it is called:
+  `ui.py look` prints that, and its doc comment, from the source. (A mobile one has a row in [`docs/mobile/CATALOG.md`](docs/mobile/CATALOG.md) too: its sizes and states, for who changes the library.)
+- **A component and its guide change in one commit**: its row, every topic that speaks of it, and the starter where it is used. The starters have no
+  keeper of their own; who changes what one uses keeps it. Look at its pictures again, in light and dark, wide and narrow: from the starter's folder
+  `python3 ../../invar_guide/ui.py see`.
+- **Mend the library first.** The guide says only what the library cannot do by itself; a sentence that warns of a component is a fault of that component.
+- A topic holds 5 KB at most and the page 9 KB, every sentence of them run before it was written, every block whole: it compiles as it stands in the gate and in an app.
 
 ## Before a pin change or release
 
@@ -84,9 +114,19 @@ This extra run stays out of routine PR checks and CI.
   (`SIZE_AS_DRAWN`): those are as drawn, smaller in what is drawn smaller (a card on a wall). How big a thing was just
   placed is `laid_size()` there (in a library `base_sized(v, fn(w, h) { ... })` tells each new one), where it stands
   `placed_window_now()`, where a finger meets it `rect()`.
+- In what `reacts` does, never `laid_window_now()` or `laid_place_now()` (`SIZE_LAID_LATE`), nor `laid_size()`: it lays the window
+  out in the middle of the change, and a row the same change takes away is asked for once more. Take `cause_at()` and where
+  things stood there, and measure in `base_after_change(v, fn() { ... })`; how long a way is, `base_placed_size(v)` says.
 - A node takes one `drawn_off` and one `ground_drawn`, the last bound: one a component binds itself says so with
   `motion_owns(v)` (its ground alone: `placed=false`), or what moves round a card takes its place
   (`scripts/check_motion_owned.py`: `MOTION_NOT_OWNED`). A shift that only adds to where a node is drawn is `moved_by`.
+- What makes things in a loop writes `for i in 0..<n`: in `for i = 0; …; …` every function made reads the last `i`
+  (`LOOP_COUNTER`).
+- What stands in a page as tall as its data makes it (lines, rows) is laid by `invar_long::rows_near`, which makes the
+  rows near what shows alone; what is itself the scroller is a windowed list of Invar's (`scrolls_window`). Never an
+  `each` of rows that nobody counted.
+- Markdown and code that may still be written are read by their lines through one `invar_long::LinesRead` kept beside what is made of them:
+  lines that stand stay the very ones they were, and so does what was made of each. Never all of it again at every letter.
 - Anything pressable has a name (`headless::button`, or `.says(...)`).
 - Non-public top-level names carry their file's prefix, so files in one package never clash.
 

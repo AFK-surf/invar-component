@@ -1,47 +1,61 @@
 ///| A screen's one vertical scroll: its column clear of the bar over it by `top` and of what stands on its foot by
 ///| `foot` (both followed, so a bar that grows with Dynamic Type or a foot that rises keeps it clear), what `children`
-///| puts in it `gap` apart. What scrolls passes under the bars; at either end its first and last things stand clear.
+///| puts in it `gap` apart. What scrolls passes under the bars; at either end its first and last things stand clear. Unsaid,
+///| the two are the page's it fills: what its bar and its foot take in a `NavPage(scrolls=false)`, the status bar and the tab
+///| bar in a `MobileShell`; in rows that scroll already, none.
+///| Of what the system has at a phone's side it keeps clear itself.
+///| Holding little it is as tall as what it scrolls in, so what takes all the room (`EmptyState`) has it between the two.
 
 import "mobile_tokens"
 import "ui"
+import "ui_context"
 import "view"
 
+///| The column of a `ScrollColumn`, to what stands in it: it grows with what it holds, never held to the screen's height.
+let scroll_column_ctx : ui_context::Context[Option[view::NodeId]] = ui_context::Context::new(fn() { None })
+
 ///| A scroll growing into what holds it (on `scroll` where given, so a bar can read how far it is scrolled), its
-///| column `top` under its top and `foot` over its foot, its things `gap` apart.
-///|
-///| With `top_edge=true` and no `backdrop`, a soft canvas edge (`EasingEdge`) fades content scrolled past `safe_top`.
-///| With `backdrop`, `backdrop` is drawn behind the scrolling content (non-interactive, allowing `PageGround` to extend
-///| under system bars) and the scrolled content itself fades out via `page_goes_out` at `safe_top` with no opaque canvas
-///| covering the backdrop. Either goes with the finger, and glides to its new length where rows put in or taken out, or the
-///| keyboard, leave the column scrolled less.
+///| column `top` under its top and `foot` over its foot (unsaid: the page's), its things `gap` apart. `top_edge`: what is
+///| scrolled past the system's bar fades into the canvas (`EasingEdge`). `backdrop`: drawn behind what scrolls, under the
+///| system's bars too (a `PageGround`), and takes no press; what scrolls then goes out of sight itself under the bar. Either
+///| goes with the finger, and glides to its new length where rows put in or taken out, or the keyboard, leave the column
+///| scrolled less.
 #render_thread
 pub fn ScrollColumn(
   parent : view::View,
   scroll? : view::Scroll,
-  top~ : (view::View) -> Double,
-  foot~ : (view::View) -> Double,
+  top? : (view::View) -> Double,
+  foot? : (view::View) -> Double,
   gap~ : Double = 0.0,
   top_edge~ : Bool = false,
   backdrop? : (view::View) -> Unit,
   children~ : (view::View) -> Unit,
 ) -> view::View {
-  let content = fn(host : view::View, sc : Option[view::Scroll]) -> view::View {
-    ui::scroll_box(host, scroll?=sc, fn(col : view::View) -> Unit {
-      let _ = col.padding(view::Live::By(fn() { (0.0, top(col), 0.0, foot(col)) }))
+  let edged = top_edge || backdrop is Some(_)
+  let sc = scroll.unwrap_or(if edged || page_here(parent) is Some(page) && !page.soft { view::Scroll::list() } else { view::Scroll::new() })
+  let (page_top, page_foot) = page_room(parent)
+  let top = top.unwrap_or(fn(_v) { page_top() })
+  let foot = foot.unwrap_or(fn(_v) { page_foot() })
+  // (a tab's page draws no scroll bar, with a mouse either)
+  let in_shell = shell_slot_ctx.untracked(parent) is Some(_)
+  let column = fn(v : view::View) -> view::View {
+    ui::scroll_box(v, scroll=sc, bar=!in_shell, fn(col : view::View) -> Unit {
+      mobile_tokens::provide_cover(col, port?=sc.shown_by())
+      let _ = col.min_height_share(view::Live::Is(Some(1.0))).padding(view::Live::By(fn() { (mobile_tokens::safe_left(col), top(col), mobile_tokens::safe_right(col), foot(col)) }))
       if gap > 0.0 {
         let _ = col.gap(view::Live::Is(gap))
       }
+      scroll_column_ctx.provide_is(col, Some(col.id()))
       children(col)
     })
   }
-  if !top_edge && backdrop is None {
-    return content(parent, scroll)
-  }
-  let sc = match scroll {
-    Some(s) => s
-    None => view::Scroll::list()
-  }
-  parent.box(fn(root : view::View) -> Unit {
+  page_holds(parent, sc, fn(v : view::View) -> view::View { if edged { scroll_column_edged(v, sc, top, backdrop, column) } else { column(v) } })
+}
+
+///| `column` in `v`, on `sc`, its rows out of sight by the line the system's bar ends at (`ScrollColumn`'s `top_edge` and
+///| `backdrop`).
+fn scroll_column_edged(v : view::View, sc : view::Scroll, top : (view::View) -> Double, backdrop : Option[(view::View) -> Unit], column : (view::View) -> view::View) -> view::View {
+  v.box(fn(root : view::View) -> Unit {
     let _ = root.fill()
     let rest = fn() { (top(root) - mobile_tokens::safe_top(root)).max(0.0) }
     match backdrop {
@@ -50,25 +64,14 @@ pub fn ScrollColumn(
           let _ = bg.over(view::Live::Is(true)).points(view::Live::Is(false))
           draw(bg)
         })
-        let soft = easing_edge_glides(root, rest, fn() { sc.drawn_now() }, fn() { Some(sc) })
-        let edge = PageEdge::{
-          line: fn() { mobile_tokens::safe_top(root) },
-          soft,
-        }
+        let edge = PageEdge::{ line: fn() { mobile_tokens::safe_top(root) }, soft: easing_edge_glides(root, rest, fn() { sc.drawn_now() }, fn() { Some(sc) }) }
         let _ = page_goes_out(root, fn() { Some(edge) }, fn(held : view::View) -> Unit {
-          let _ = content(held, Some(sc))
+          let _ = column(held)
         })
       }
       None => {
-        let _ = content(root, Some(sc))
-        let _ = EasingEdge(
-          root,
-          top=true,
-          height=0.0,
-          reach=fn(v : view::View) -> Double { mobile_tokens::safe_top(v) + rest() },
-          rest~,
-          scroll=fn() { Some(sc) },
-        )
+        let _ = column(root)
+        let _ = EasingEdge(root, top=true, height=0.0, reach=fn(e : view::View) -> Double { mobile_tokens::safe_top(e) + rest() }, rest~, scroll=fn() { Some(sc) })
       }
     }
   })

@@ -1,0 +1,788 @@
+///| A month of days to pick one or a span from, standing in a page (`MonthCalendar`); a `DateSheet` holds the same month.
+///| Over it the month shown and its turn buttons (in the sheet, two wheels to go to any other by: `month_calendar_wheels`);
+///| under them the days as a grid, a finger's reach each, swiped across to the next month or the last, or, where seven of
+///| them do not fit, one under another.
+
+import "headless"
+import "headless_core"
+import "invar_icons"
+import "mobile_tokens"
+import "motion"
+import "signals"
+import "ui"
+import "ui_context"
+import "view"
+
+///| A day's spoken name with its state: "Today, " before it, the range's end it is (or being in it) after it. Chosen
+///| is said by the cell itself (`selected`), and a day that cannot be picked takes no press, which is said as disabled.
+fn month_calendar_day_name(words : DateWords, core : headless_core::CalendarCore, d : headless_core::CalDate, today : Bool, trace~ : DayTrace = DayTrace::Plain) -> String {
+  let parts : Array[String] = []
+  parts.push(if today { words.today + words.sep + (words.day_spoken)(d) } else { (words.day_spoken)(d) })
+  match core.range() {
+    Some(r) => {
+      if r.start == d && r.end != d {
+        parts.push(words.start)
+      } else if r.end == d && r.start != d {
+        parts.push(words.end)
+      } else if r.contains(d) && r.start != d {
+        parts.push(words.within)
+      }
+    }
+    None =>
+    match core.pending_start() {
+      Some(s) if s == d && core.mode() == headless_core::CalendarMode::Range => parts.push(words.start)
+      _ => ()
+    }
+  }
+  match trace {
+    Done => parts.push(words.day_done)
+    Missed => parts.push(words.day_missed)
+    Plain => ()
+  }
+  parts.join(words.sep)
+}
+
+///| What came of the days of a month, for the marks of all of them (`MonthCalendar`'s `trace`).
+let month_calendar_trace_ctx : ui_context::Context[Option[(headless_core::CalDate) -> DayTrace]] = ui_context::Context::new(fn() { None })
+
+///| `month_calendar_trace_ctx` for the day `date` (followed) in `v`.
+fn month_calendar_trace(v : view::View, date : () -> headless_core::CalDate) -> Option[() -> DayTrace] {
+  match month_calendar_trace_ctx.untracked(v) {
+    Some(f) => Some(fn() { f(date()) })
+    None => None
+  }
+}
+
+///| What a day of the core shows now (followed: what it reads of the core is told it alone).
+fn month_calendar_state(day : headless::CalendarDay) -> DayState {
+  let start = day.range_start()
+  let end = day.range_end()
+  DayState::new(chosen=day.selected(), start=start, end=end, within=day.in_range(), today=day.today(), off=day.disabled())
+}
+
+///| The draft as `mode` keeps it in the core: a day a span of one.
+fn month_calendar_one(d : Option[headless_core::CalDate]) -> Option[headless_core::DateRange] {
+  match d {
+    Some(x) => Some(headless_core::DateRange::{ start: x, end: x })
+    None => None
+  }
+}
+
+///| The first day of `r`, none for none.
+fn month_calendar_first(r : Option[headless_core::DateRange]) -> Option[headless_core::CalDate] {
+  match r {
+    Some(x) => Some(x.start)
+    None => None
+  }
+}
+
+///| What is chosen, said as one key (`""`: nothing): the span or day, then the start of a span being picked.
+fn month_calendar_chosen(r : Option[headless_core::DateRange], pending : Option[headless_core::CalDate]) -> String {
+  let span = match r {
+    Some(x) => "\{x.start.to_epoch_days()}-\{x.end.to_epoch_days()}"
+    None => ""
+  }
+  match pending {
+    Some(d) => "\{span}>\{d.to_epoch_days()}"
+    None => span
+  }
+}
+
+///| The bar over the days: the month shown (headline, from the words' column; a screen reader is told it as it
+///| changes) and its turn buttons, each disabled where the core can turn no further. With `choosing` the month is a button
+///| that puts its wheels up in the days' place and them away.
+fn month_calendar_month_bar(v : view::View, core : () -> headless_core::CalendarCore, words : () -> DateWords, choosing? : signals::Signal[Bool], off~ : () -> Bool = fn() { false }) -> Unit {
+  let title = fn() -> String {
+    let (y, m) = core().view_month()
+    (words().month_title)(y, m)
+  }
+  let _ = v.box(fn(bar : view::View) -> Unit {
+    let _ = bar
+    .row(view::Live::Is(true))
+    .lines_up(view::Live::Is(Some(view::Along::Middle)))
+    // (its month's words on the sheet's side line (`sheet_x`), under the head's ×)
+    .padding(view::Live::By(fn() { (edge_line_x(bar, mobile_tokens::sheet_x), 0.0, mobile_tokens::sp_8, 0.0) }))
+    let _ = bar.box(fn(t : view::View) -> Unit {
+      let _ = gives_way(t)
+      let said = fn() { Some(view::said(view::Role::Status, label=title())) }
+      guard choosing is Some(choosing) else {
+        let _ = Label(t, text=title, style=mobile_tokens::TextStyle::Headline, shrinks=true).says(view::Live::By(said))
+        return
+      }
+      let _ = t.height(view::Live::By(fn() { Some(hit_of(t)) })).row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle)))
+      let shown = t.box(fn(shown : view::View) -> Unit {
+        let _ = shown.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle))).gap(view::Live::Is(mobile_tokens::sp_4)).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0)))
+        // (each month a wheel passes is told by the wheel)
+        let _ = Label(shown, text=title, style=mobile_tokens::TextStyle::Headline, shrinks=true).shrink(view::Live::Is(1.0)).min_width(view::Live::Is(Some(0.0))).says(view::Live::By(fn() { if choosing.get() { None } else { said() } }))
+        let _ = icon_turn_glyph(shown, IconTurn::Unfold(fn() { choosing.get() }), mobile_tokens::sp_16, fn() { ink_on(shown, Ink::Secondary) }, true)
+      })
+      let hit = Pressable(t, label=fn() { words().pick_month }, on_press=fn() { choosing.set(!choosing.untracked()) }, feel=PressFeel::None, disabled=off, children=fn(_p : view::View) -> Unit { })
+      let at = Some(0.0)
+      let _ = hit.over(view::Live::Is(true), edges=(at, at, at, at)).says_over(fn(s : view::Said) -> view::Said { view::Said::{ ..s, expanded: Some(choosing.get()) } })
+      pressable_sink_of(shown, by=hit)
+    })
+    let _ = IconButton(bar, icon=invar_icons::chevron_left(), label=fn() { words().prev_month }, kind=IconButtonKind::Plain, on_press=fn() { signals::untracked(core).prev_month() }, disabled=fn() { off() || !core().can_prev_month() })
+    let _ = IconButton(bar, icon=invar_icons::chevron_right(), label=fn() { words().next_month }, kind=IconButtonKind::Plain, on_press=fn() { signals::untracked(core).next_month() }, disabled=fn() { off() || !core().can_next_month() })
+  })
+}
+
+///| Two wheels to go to a month by, as tall as the days whose place they take: the months of the year shown and the years,
+///| each only as far as `core` can turn, a century either way where nothing ends it. In the order the title has them.
+fn month_calendar_wheels(v : view::View, core : headless_core::CalendarCore, words : () -> DateWords) -> Unit {
+  // (the first month and the last of `y` that can be turned to, `0` for none)
+  let months = fn(y : Int) -> (Int, Int) {
+    let mut ends = (0, 0)
+    for m in core.month_choices(y) {
+      if m.1 {
+        ends = (if ends.0 == 0 { m.0 } else { ends.0 }, m.0)
+      }
+    }
+    ends
+  }
+  let now = fn() { signals::untracked(fn() { core.view_month() }) }
+  let years : Array[Int] = []
+  for y in now().0 - 100..=now().0 + 100 {
+    if months(y).0 > 0 {
+      years.push(y)
+    }
+  }
+  let _ = v.box(fn(area : view::View) -> Unit {
+    let _ = area
+    .fills_across(view::Live::Is(true))
+    .height(view::Live::By(fn() { Some(mobile_tokens::sp_8 + mobile_tokens::date_weekday_h + 6.0 * hit_of(area)) }))
+    .center()
+    let _ = area.box(fn(drum : view::View) -> Unit {
+      let _ = drum.fills_across(view::Live::Is(true)).height(view::Live::By(fn() { Some(wheel_view_h(drum)) })).center()
+      let _ = wheel_band(drum)
+      let _ = drum.box(fn(cols : view::View) -> Unit {
+        let _ = cols.row(view::Live::Is(true)).gap(view::Live::Is(mobile_tokens::wheel_gap)).center()
+        let month = fn(c : view::View) -> Unit {
+          c.switch_by(fn() { months(core.view_month().0) }, contents=true, fn(c : view::View, ends : (Int, Int)) -> Unit {
+            let _ = Wheel(c, label=fn() { words().month }, count=ends.1 - ends.0 + 1, item=fn(i) { (words().month_name)(ends.0 + i) }, value=fn() { core.view_month().1 - ends.0 }, on_change=fn(i) { core.go_to_month(now().0, ends.0 + i) })
+          })
+        }
+        let year = fn(c : view::View) -> Unit {
+          let _ = Wheel(c, label=fn() { words().year }, count=years.length(), item=fn(i) { years[i].to_string() }, value=fn() { core.view_month().0 - years[0] }, on_change=fn(i) { core.go_to_month(years[i], now().1) })
+        }
+        let year_first = signals::untracked(fn() { (words().month_title)(2000, 1).starts_with("2000") })
+        if year_first {
+          year(cols)
+          month(cols)
+        } else {
+          month(cols)
+          year(cols)
+        }
+      })
+    })
+  })
+}
+
+///| Whether `d` is a day of the month (`y`, `m`).
+fn month_calendar_own(d : headless_core::CalDate, ym : (Int, Int)) -> Bool {
+  d.year == ym.0 && d.month == ym.1
+}
+
+///| The days of the month `ym` among `dates` (a grid's: six weeks of them), by week, each with its column.
+fn month_calendar_by_week(dates : Array[headless_core::CalDate], ym : (Int, Int)) -> Array[Array[(Int, headless_core::CalDate)]] {
+  let weeks : Array[Array[(Int, headless_core::CalDate)]] = []
+  for i, d in dates {
+    let c = i % mobile_tokens::date_week_days
+    if c == 0 {
+      weeks.push([])
+    }
+    if month_calendar_own(d, ym) {
+      weeks[weeks.length() - 1].push((c, d))
+    }
+  }
+  weeks
+}
+
+///| `month_calendar_by_week` of the month `g` shows (followed), worked out once for all of them, kept by `v`.
+fn month_calendar_shown(v : view::View, g : headless::CalendarGrid, core : headless_core::CalendarCore) -> () -> Array[Array[(Int, headless_core::CalDate)]] {
+  v.memo(fn() {
+    let ym = g.month()
+    month_calendar_by_week(core.grid_dates(ym.0, ym.1), ym)
+  })
+}
+
+///| A week's `days` (followed) in `row`, a node each, which `make` fills, told its column and its date; nothing where the
+///| week runs into the month before or after. A node is its weekday's, kept as the months turn and given the new date. A
+///| week with no day of the month is not read out.
+fn month_calendar_week(row : view::View, days : () -> Array[(Int, headless_core::CalDate)], make : (view::View, Int, () -> headless_core::CalDate) -> Unit) -> Unit {
+  let _ = row.hides(view::Live::By(fn() { days().is_empty() }))
+  row.each(days, fn(d : (Int, headless_core::CalDate)) -> Int { d.0 }, fn(node : view::View, d : signals::Signal[(Int, headless_core::CalDate)]) -> Unit {
+    make(node, signals::untracked(fn() { d.get().0 }), fn() { d.get().1 })
+  }, at_once=true)
+}
+
+///| `month_calendar_week` across: a finger's reach tall whatever it holds, each day a seventh of it wide, under its weekday.
+fn month_calendar_week_across(row : view::View, days : () -> Array[(Int, headless_core::CalDate)], make : (view::View, () -> headless_core::CalDate) -> Unit) -> Unit {
+  let _ = row.row(view::Live::Is(true)).height(view::Live::By(fn() { Some(hit_of(row)) }))
+  // (a month's first week stands at the row's end, any other at its start)
+  let _ = row.lies_along(view::Live::By(fn() {
+    let d = days()
+    if !d.is_empty() && d[0].0 > 0 { view::Lies::End } else { view::Lies::Start }
+  }))
+  month_calendar_week(row, days, fn(node, _, date) {
+    let _ = node.width_share(view::Live::Is(1.0 / mobile_tokens::date_week_days.to_double()))
+    make(node, date)
+  })
+}
+
+///| Bounded rubber-band damping past a min/max month edge (using `mobile_tokens::rubber_band`).
+fn month_calendar_rubber_band(raw : Double, page_w : Double) -> Double {
+  let d = raw.abs()
+  let lim = if page_w > 1.0 { page_w } else { 360.0 }
+  let c = mobile_tokens::rubber_band
+  let damped = d * c * lim / (d * c + lim)
+  if raw < 0.0 { -damped } else { damped }
+}
+
+///| Day state for a lazily mounted adjacent-month preview cell, read directly from `core` so cross-month ranges,
+///| pending anchors, today and disabled days match the active grid pixel-for-pixel without mutating `Calendar::days`.
+fn month_calendar_adj_state(core : headless_core::CalendarCore, d : headless_core::CalDate) -> DayState {
+  let today = core.today() == Some(d)
+  let off = core.is_disabled(d) || core.is_hidden(d)
+  let range = core.range()
+  let pending = core.pending_start()
+  let (chosen, start, end, within) = match core.mode() {
+    headless_core::CalendarMode::Single => (core.selected() == Some(d), false, false, false)
+    headless_core::CalendarMode::Range =>
+    match range {
+      Some(r) => (r.start == d || r.end == d, r.start == d, r.end == d, r.contains(d))
+      None => {
+        let is_p = pending == Some(d)
+        (is_p, is_p, false, false)
+      }
+    }
+    headless_core::CalendarMode::Multiple => (false, false, false, false)
+  }
+  DayState::new(chosen~, start~, end~, within~, today~, off~)
+}
+
+///| The day of the month `ym` a list of it opens on: the first day chosen in it (a half-picked span's start), else today,
+///| else the first that can be picked, else its first.
+fn month_calendar_lead_day(core : headless_core::CalendarCore, ym : (Int, Int)) -> headless_core::CalDate {
+  let first = headless_core::CalDate::new(ym.0, ym.1, 1)
+  let picks = fn(d : headless_core::CalDate) { !core.is_disabled(d) && !core.is_hidden(d) }
+  let chosen = match (core.pending_start(), core.range(), core.selected()) {
+    (Some(d), _, _) => Some(d)
+    (None, Some(r), _) => Some(if r.contains(first) { first } else { r.start })
+    (None, None, d) => d
+  }
+  match chosen {
+    Some(d) if month_calendar_own(d, ym) => return d
+    _ => ()
+  }
+  match core.today() {
+    Some(d) if month_calendar_own(d, ym) && picks(d) => return d
+    _ => ()
+  }
+  let mut d = first
+  while month_calendar_own(d, ym) {
+    if picks(d) {
+      return d
+    }
+    d = d.add_days(1)
+  }
+  first
+}
+
+///| Lazily mounted 6-week preview grid for the adjacent month (`dir = -1` previous, `+1` next) during a horizontal
+///| swipe gesture; unmounted immediately once the gesture settles.
+fn month_calendar_adj_grid(adj : view::View, core : headless_core::CalendarCore, dir : Int) -> Unit {
+  let weeks = signals::untracked(fn() {
+    let ym = core.shown_month(dir)
+    month_calendar_by_week(core.grid_dates(ym.0, ym.1), ym)
+  })
+  for days in weeks {
+    let _ = adj.box(fn(row : view::View) -> Unit {
+      month_calendar_week_across(row, fn() { days }, fn(node, date) {
+        let _ = DayMark(node, number=fn() { date().day.to_string() }, state=fn() { month_calendar_adj_state(core, date()) }, by=node, key=fn() { date().to_epoch_days() }, trace?=month_calendar_trace(node, date))
+      })
+    })
+  }
+}
+
+///| The month as a grid: the weekdays' heads, then six weeks of days a finger's reach tall, as wide as the card gives
+///| them (never under a finger's reach: `date_grid_fits`); nothing stands for a day outside the month. The days are kept as
+///| the months turn: a turn gives them new dates, it makes and lets go only the ones a month's first and last days move
+///| into or out of. Horizontal swipe lazily mounts the adjacent month side-by-side on the compositor
+///| (`moved_by_way_on_pixels`, zero layout while dragging) and unmounts it on settle. `side` (followed): how far in from the
+///| sides it stands, `date_grid_x` of the card's unsaid.
+fn month_calendar_grid(gv : view::View, g : headless::CalendarGrid, core : headless_core::CalendarCore, words : () -> DateWords, off~ : () -> Bool, side~ : Option[() -> Double]) -> Unit {
+  let shown = month_calendar_shown(gv, g, core)
+  let side = view::Live::By(fn() {
+    let x = match side { Some(f) => f(); None => edge_x(gv, mobile_tokens::date_grid_x) }
+    (x, 0.0, x, 0.0)
+  })
+  let _ = gv.box(fn(head : view::View) -> Unit {
+    let _ = head
+    .row(view::Live::Is(true))
+    .min_height(view::Live::Is(Some(mobile_tokens::date_weekday_h)))
+    .padding(side)
+    for c in 0..<mobile_tokens::date_week_days {
+      let _ = g.weekday(head, c, fn(h : view::View) {
+        let _ = h.grow(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0))).center()
+        let _ = Label(h, text=fn() { words().weekday_short[g.weekday_at(c)] }, style=mobile_tokens::TextStyle::Footnote, weight=mobile_tokens::w_medium, ink=Ink::Secondary, centered=true).hides(view::Live::Is(true))
+      }, label=fn() { words().weekday_long[g.weekday_at(c)] })
+    }
+  })
+  let _ = gv.box(fn(vp : view::View) -> Unit {
+    let _ = vp.clip()
+    let slide_x = motion::NodeWay::new(0.0)
+    let adj_dir : signals::Signal[Int] = signals::signal_by(0, same=fn(a, b) { a == b })
+    let vp_w : signals::Ref[Double] = signals::ref_new(0.0)
+    let grab_x0 : signals::Ref[Double] = signals::ref_new(0.0)
+    let grab_off0 : signals::Ref[Double] = signals::ref_new(0.0)
+    let swipe_sign : signals::Ref[Int] = signals::ref_new(0)
+    let pending_timer : signals::Ref[Option[() -> Unit]] = signals::ref_new(None)
+    let committing : signals::Ref[Bool] = signals::ref_new(false)
+    let swipe = headless_core::SwipeGesture::new(
+      axis_mode=headless_core::SwipeAxisMode::HorizontalOnly,
+      slop=ui::touch_slop(),
+      distance_threshold=80.0,
+      velocity_threshold=0.45,
+      cancel_ratio=0.5,
+    )
+    let cancel_timer = fn() -> Unit {
+      match pending_timer.v {
+        Some(stop) => {
+          pending_timer.v = None
+          stop()
+        }
+        None => ()
+      }
+    }
+    let _ = vp.owns(fn() {
+      cancel_timer()
+      let _ = swipe.cancel()
+    })
+    let _ = base_sized(vp, fn(w, _h) {
+      if w > 1.0 {
+        vp_w.v = w
+      }
+    })
+    let page_width = fn() -> Double {
+      if vp_w.v > 1.0 {
+        vp_w.v
+      } else {
+        let (_, _, ww, _) = base_overlay_room(vp)
+        let w = ww - 2.0 * mobile_tokens::sheet_side_in(ww)
+        if w > 1.0 { w } else { 360.0 }
+      }
+    }
+    vp.reacts(fn() { core.view_month() }, fn(_ym : (Int, Int)) -> Unit {
+      if !committing.v && (signals::untracked(fn() { adj_dir.get() }) != 0 || slide_x.target() != 0.0 || pending_timer.v is Some(_)) {
+        cancel_timer()
+        slide_x.put(0.0)
+        adj_dir.set(0)
+      }
+    }, at_start=false)
+    let apply_offset = fn(raw : Double) -> Unit {
+      let w = page_width()
+      let can_next = signals::untracked(fn() { core.can_next_month() })
+      let can_prev = signals::untracked(fn() { core.can_prev_month() })
+      if raw < -0.5 {
+        if can_next {
+          adj_dir.set(1)
+          let clamped = if raw < -w { -w } else { raw }
+          slide_x.put(clamped)
+        } else {
+          adj_dir.set(0)
+          slide_x.put(month_calendar_rubber_band(raw, w))
+        }
+      } else if raw > 0.5 {
+        if can_prev {
+          adj_dir.set(-1)
+          let clamped = if raw > w { w } else { raw }
+          slide_x.put(clamped)
+        } else {
+          adj_dir.set(0)
+          slide_x.put(month_calendar_rubber_band(raw, w))
+        }
+      } else {
+        slide_x.put(raw)
+      }
+    }
+    let settle_to = fn(target_dir : Int, vx_s : Double) -> Unit {
+      cancel_timer()
+      let w = page_width()
+      let target_x = if target_dir == 1 { -w } else if target_dir == -1 { w } else { 0.0 }
+      let finish = fn() -> Unit {
+        committing.v = true
+        if target_dir == 1 && signals::untracked(fn() { core.can_next_month() }) {
+          core.next_month()
+        } else if target_dir == -1 && signals::untracked(fn() { core.can_prev_month() }) {
+          core.prev_month()
+        }
+        slide_x.put(0.0)
+        adj_dir.set(0)
+        committing.v = false
+      }
+      if signals::untracked(ui::reduced_motion) {
+        finish()
+        return
+      }
+      if target_dir != 0 {
+        adj_dir.set(target_dir)
+      }
+      mobile_tokens::go_way(slide_x, vp, target_x, mobile_tokens::m_snap_pt, reach=1.0, tint=0.0, velocity=vx_s)
+      let end_ms = slide_x.end()
+      if end_ms <= vp.cause_at() + 0.5 {
+        finish()
+      } else {
+        pending_timer.v = Some(vp.at_moment(end_ms + 1.0, fn() {
+          pending_timer.v = None
+          finish()
+        }))
+      }
+    }
+    let _ = vp
+    .claims(fn(dx : Double, dy : Double) -> Bool { !signals::untracked(off) && dx.abs() > ui::touch_slop() && dx.abs() > dy.abs() })
+    .on_drag(whole=true, fn(d : view::Drag) -> Unit {
+      match d.kind {
+        view::DragIs::Down => {
+          cancel_timer()
+          let cur = slide_x.value_at(vp.cause_at())
+          slide_x.put(cur)
+          grab_x0.v = d.wx
+          grab_off0.v = cur
+          swipe_sign.v = if cur < -0.5 { -1 } else if cur > 0.5 { 1 } else { 0 }
+          let _ = swipe.on_down(d.wx - cur, d.wy)
+        }
+        view::DragIs::Moved => {
+          let raw = grab_off0.v + (d.wx - grab_x0.v)
+          let cur_sign = if raw < -0.5 { -1 } else if raw > 0.5 { 1 } else { 0 }
+          if cur_sign != 0 && swipe_sign.v != 0 && cur_sign != swipe_sign.v {
+            swipe_sign.v = cur_sign
+            let _ = swipe.on_down(d.wx - raw, d.wy)
+          } else if swipe_sign.v == 0 && cur_sign != 0 {
+            swipe_sign.v = cur_sign
+          }
+          let _ = swipe.on_move(d.wx, d.wy)
+          apply_offset(raw)
+        }
+        view::DragIs::Up => {
+          let raw = grab_off0.v + (d.wx - grab_x0.v)
+          let w = page_width()
+          let vx_ms = d.vx()
+          let st = swipe.on_up(vx=vx_ms, vy=d.vy())
+          let can_next = signals::untracked(fn() { core.can_next_month() })
+          let can_prev = signals::untracked(fn() { core.can_prev_month() })
+          let threshold = w * 0.25
+          let target_dir = if can_next && (st == headless_core::SwipeGestureState::Committed(headless_core::SwipeDir::Left) || (raw <= -threshold && vx_ms <= 0.15)) {
+            1
+          } else if can_prev && (st == headless_core::SwipeGestureState::Committed(headless_core::SwipeDir::Right) || (raw >= threshold && vx_ms >= -0.15)) {
+            -1
+          } else {
+            0
+          }
+          settle_to(target_dir, vx_ms * 1000.0)
+        }
+        view::DragIs::Off => {
+          let _ = swipe.cancel()
+          settle_to(0, 0.0)
+        }
+      }
+    })
+    let _ = vp.box(fn(cur_pane : view::View) -> Unit {
+      let _ = cur_pane.padding(side)
+      let _ = mobile_tokens::moved_by_way_on_pixels(cur_pane, slide_x, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
+        (slide_x.value_at(t), 0.0)
+      })
+      for w in 0..<6 {
+        let _ = g.week(cur_pane, fn(row : view::View) {
+          month_calendar_week_across(row, row.memo(fn() { shown()[w] }), fn(node, date) {
+            let _ = g.day(node, date, fn(dv : view::View, day : headless::CalendarDay) {
+              let _ = dv.row(view::Live::Is(true))
+              let _ = DayMark(dv, number=fn() { day.date().day.to_string() }, state=fn() { month_calendar_state(day) }, by=dv, key=fn() { day.date().to_epoch_days() }, trace?=month_calendar_trace(dv, fn() { day.date() }))
+            }, in_node=true)
+          })
+        })
+      }
+    })
+    vp.pick(fn() { adj_dir.get() }, fn(holder : view::View, dir : Int) -> Unit {
+      if dir != 0 {
+        let _ = holder
+        .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+        .points(view::Live::Is(false))
+        .padding(side)
+        let _ = mobile_tokens::moved_by_way_on_pixels(holder, slide_x, fn(w : Double, _h : Double, t : Double) -> (Double, Double) {
+          (slide_x.value_at(t) + dir.to_double() * w, 0.0)
+        })
+        month_calendar_adj_grid(holder, core, dir)
+      }
+    }, at_once=true)
+  })
+}
+
+///| The month as a list, one day a row a finger's reach tall: its mark (the range's band running down through the
+///| rows), its weekday's name (grey where it cannot be picked), then which end of the range it is. Its days are the
+///| grid's, kept the same way as the months turn.
+///|
+///| It opens on the day that matters (`month_calendar_lead_day`), on its first frame, and so does each month turned to; a day
+///| chosen from it moves nothing. `is_open`: whether its sheet is up (followed).
+fn month_calendar_list(gv : view::View, g : headless::CalendarGrid, core : headless_core::CalendarCore, words : () -> DateWords, is_open : () -> Bool) -> Unit {
+  let shown = month_calendar_shown(gv, g, core)
+  // (each day's node by its week and weekday: the last made there, the one that stands)
+  let nodes : Array[Option[view::View]] = Array::make(6 * mobile_tokens::date_week_days, None)
+  gv.reacts(fn() { (is_open(), core.view_month()) }, fn(now : (Bool, (Int, Int))) -> Unit {
+    if now.0 {
+      base_opens_on(gv, fn() {
+        let (weeks, day) = signals::untracked(fn() { (shown(), month_calendar_lead_day(core, g.month())) })
+        for w, days in weeks {
+          for d in days {
+            if d.1 == day {
+              return nodes[w * mobile_tokens::date_week_days + d.0]
+            }
+          }
+        }
+        None
+      })
+    }
+  }, at_start=true)
+  for w in 0..<6 {
+    let _ = g.week(gv, fn(col : view::View) {
+      month_calendar_week(col, col.memo(fn() { shown()[w] }), fn(node, c, date) {
+        nodes[w * mobile_tokens::date_week_days + c] = Some(node)
+        let _ = g.day(node, date, fn(dv : view::View, day : headless::CalendarDay) {
+          let _ = dv
+          .row(view::Live::Is(true))
+          .height(view::Live::By(fn() { Some(hit_of(dv)) }))
+          .lines_up(view::Live::Is(Some(view::Along::Middle)))
+          .padding(view::Live::By(fn() { (mobile_tokens::sp_8, 0.0, edge_line_x(dv, mobile_tokens::sheet_x), 0.0) }))
+          .gap(view::Live::Is(mobile_tokens::date_list_gap))
+          let _ = DayMark(dv, number=fn() { day.date().day.to_string() }, state=fn() { month_calendar_state(day) }, by=dv, axis=DayAxis::Down, key=fn() { day.date().to_epoch_days() }, trace?=month_calendar_trace(dv, fn() { day.date() }))
+          // (its cell says the day whole)
+          let _ = dv.box(fn(t : view::View) -> Unit {
+            let _ = gives_way(t).hides(view::Live::Is(true))
+            // (a day that cannot be picked: its weekday as grey as its number)
+            let _ = Label(t, text=fn() { words().weekday_long[day.date().weekday()] }, style=mobile_tokens::TextStyle::Callout, ink_by=fn() {
+              ink_of(mobile_tokens::theme(t), if day.disabled() { Ink::Tertiary } else { Ink::Primary })
+            }, shrinks=true)
+          })
+          let _ = Label(dv, text=fn() {
+            let s = month_calendar_state(day)
+            if s.start && !s.end {
+              words().start_mark
+            } else if s.end && !s.start {
+              words().end_mark
+            } else {
+              ""
+            }
+          }, style=mobile_tokens::TextStyle::Footnote, ink=Ink::Secondary).hides(view::Live::Is(true))
+        }, in_node=true)
+      })
+    })
+  }
+}
+
+///| What holds the month shown, the day the keys are on and what is picked (`value`, followed; `write` told each pick), its
+///| weeks starting on `week_start`, on the month of the first day of `from` or today's.
+fn month_calendar_core(
+  week_start : Int,
+  value~ : () -> Option[headless_core::DateRange],
+  write~ : (Option[headless_core::DateRange]) -> Unit,
+  from~ : Option[headless_core::DateRange],
+  today~ : headless_core::CalDate,
+  mode~ : DatePickMode,
+  min_date? : headless_core::CalDate,
+  max_date? : headless_core::CalDate,
+  is_disabled? : (headless_core::CalDate) -> Bool,
+  spans_off~ : Bool,
+) -> headless_core::CalendarCore {
+  let first = month_calendar_first(from).unwrap_or(today)
+  match mode {
+    Day =>
+    headless_core::CalendarCore::new(
+      first,
+      mode=headless_core::CalendarMode::Single,
+      today=today,
+      week_start=week_start,
+      min_date?=min_date,
+      max_date?=max_date,
+      is_disabled?=is_disabled,
+      allow_disabled_in_range=spans_off,
+      selected=fn() { month_calendar_first(value()) },
+      on_selected=fn(d) { write(month_calendar_one(d)) },
+    )
+    Span =>
+    headless_core::CalendarCore::new(
+      first,
+      mode=headless_core::CalendarMode::Range,
+      today=today,
+      week_start=week_start,
+      min_date?=min_date,
+      max_date?=max_date,
+      is_disabled?=is_disabled,
+      allow_disabled_in_range=spans_off,
+      range=value,
+      on_range=write,
+    )
+  }
+}
+
+///| A language that starts its weeks on another day takes a core of its own (`made`), which goes on from the month, the day
+///| and the half-picked span of the one before: `quietly`, as nobody picked anything.
+fn month_calendar_weeks(
+  v : view::View,
+  core_now : signals::Signal[headless_core::CalendarCore],
+  made : (Int) -> headless_core::CalendarCore,
+  words : () -> DateWords,
+  quietly : (() -> Unit) -> Unit,
+) -> Unit {
+  v.reacts(fn() { words().week_start }, fn(week_start : Int) -> Unit {
+    let was = core_now.untracked()
+    let next = signals::detached(fn() { made(week_start) })
+    let (y, m) = signals::untracked(fn() { was.view_month() })
+    next.go_to_month(y, m)
+    next.focus_date(signals::untracked(fn() { was.focused() }))
+    match signals::untracked(fn() { was.pending_start() }) {
+      Some(d) => quietly(fn() { let _ = next.select(d) })
+      None => ()
+    }
+    core_now.set(next)
+  }, at_start=false)
+}
+
+///| The month of `core` in `c`: its days as a grid while `gridded` says, else as a list, under its bar while `bar` says.
+///| While `choosing`, its wheels stand in the days' place. `is_open`: as `month_calendar_list` has it; `side`: as `month_calendar_grid`.
+fn month_calendar_days(
+  c : view::View,
+  core : () -> headless_core::CalendarCore,
+  words : () -> DateWords,
+  choosing? : signals::Signal[Bool],
+  gridded~ : () -> Bool,
+  bar~ : () -> Bool,
+  is_open~ : () -> Bool,
+  off~ : () -> Bool = fn() { false },
+  side? : () -> Double,
+) -> Unit {
+  c.switch_by(fn() { core().week_start() }, contents=true, fn(c : view::View, _start : Int) -> Unit {
+    let core = signals::untracked(core)
+    let trace = month_calendar_trace_ctx.untracked(c)
+    // (a key gone past the month's edge turns the month: the core counts the days beside it as shown, their places here
+    // are empty and have nothing for the keys to stand on)
+    c.reacts(fn() { core.focused() }, fn(d : headless_core::CalDate) -> Unit {
+      if signals::untracked(fn() { core.view_month() }) != (d.year, d.month) {
+        core.go_to_month(d.year, d.month)
+      }
+    }, at_start=false)
+    let _ = headless::calendar(c, core, fn() { words().title }, fn(v : view::View, cal : headless::Calendar) {
+      v.show(bar, fn(top : view::View) { month_calendar_month_bar(top, fn() { core }, words, choosing?=choosing, off~) }, at_once=true, contents=true)
+      let days = fn(v : view::View) -> Unit {
+        let _ = cal.grid(v, 0, fn(gv : view::View, g : headless::CalendarGrid) {
+          gv.show(gridded, fn(box : view::View) {
+            let _ = box.padding(view::Live::Is((0.0, mobile_tokens::sp_8, 0.0, 0.0)))
+            month_calendar_grid(box, g, core, words, off~, side~)
+          }, at_once=true)
+          gv.show(fn() { !gridded() }, fn(box : view::View) {
+            month_calendar_list(box, g, core, words, is_open)
+          }, at_once=true)
+        }, label=fn() { let (y, m) = core.view_month(); (words().month_title)(y, m) })
+      }
+      match choosing {
+        Some(on) => {
+          v.show(fn() { on.get() }, fn(w : view::View) { month_calendar_wheels(w, core, words) }, at_once=true, contents=true)
+          v.show(fn() { !on.get() }, days, at_once=true, contents=true)
+        }
+        None => days(v)
+      }
+    }, disabled=off, day_label=fn(d, today) { month_calendar_day_name(words(), core, d, today, trace=match trace { Some(f) => f(d); None => DayTrace::Plain }) })
+    // (what holds it is called so already)
+    .says(view::Live::Is(None))
+  })
+}
+
+///| A month in the page itself, one day or a span (`mode`) picked from it at once: `on_change` told each day picked, or each
+///| span as its second day is, `None` as the first of a new one is. To pick and then confirm, or from a row of a form, it is
+///| a `DateSheet`. `today`, `words`, `min_date`, `max_date`, `is_disabled` and `spans_off` are as `DateSheet` has them. It
+///| opens on the month of `value`'s first day, or today's, and turns to where `value` goes when something else sets it.
+///| It is as wide as it is given: a page's whole width, or its column's (`PageInset`); narrower than seven days of a
+///| finger's reach, its days stand one under another.
+///|
+///| A month looked back on (a habit, a medicine): `trace` (followed) says what came of each day, `Done`, `Missed` or `Plain`,
+///| drawn on the day and read out with it. With `mode=.Day` and a `value` that stays `None`, `on_change` is told every day
+///| pressed, the same one again too, and nothing is left chosen: a press turns that day, or opens it. Across a small phone
+///| (`320pt`) it still is a grid.
+#render_thread
+pub fn MonthCalendar(
+  parent : view::View,
+  value~ : () -> Option[headless_core::DateRange],
+  on_change~ : (Option[headless_core::DateRange]) -> Unit,
+  today~ : headless_core::CalDate,
+  mode~ : DatePickMode = DatePickMode::Span,
+  words~ : () -> DateWords = fn() { words_here(parent).dates },
+  min_date? : headless_core::CalDate,
+  max_date? : headless_core::CalDate,
+  is_disabled? : (headless_core::CalDate) -> Bool,
+  spans_off~ : Bool = true,
+  disabled~ : () -> Bool = fn() { false },
+  trace? : (headless_core::CalDate) -> DayTrace,
+) -> view::View {
+  let disabled = pressable_followed(parent, disabled)
+  parent.by_room(fn(v : view::View, room : view::Room) -> Unit {
+    said_group(v, fn() { words().title })
+    let off = pressable_off_in(v, disabled)
+    // (what it told last: a value that is another was set by something else)
+    let told : signals::Ref[Option[headless_core::DateRange]] = signals::ref_new(signals::untracked(value))
+    let write = fn(r : Option[headless_core::DateRange]) -> Unit {
+      if r != signals::untracked(value) {
+        told.v = r
+        if r is Some(_) {
+          mobile_tokens::haptic_select()
+        }
+        on_change(r)
+      }
+    }
+    let made = fn(week_start : Int) -> headless_core::CalendarCore {
+      month_calendar_core(week_start, value~, write~, from=signals::untracked(value), today~, mode~, min_date?=min_date, max_date?=max_date, is_disabled?=is_disabled, spans_off~)
+    }
+    let core_now : signals::Signal[headless_core::CalendarCore] = signals::signal_by(made(signals::untracked(words).week_start), same=fn(a, b) { physical_equal(a, b) })
+    let core = fn() -> headless_core::CalendarCore { core_now.get() }
+    if trace is Some(f) {
+      // (the shown month's days asked once a change of what it reads, whatever draws or says them; a neighbour's on its way in
+      // asked day by day)
+      let month = signals::broadcast_computed(fn(_was : Option[((Int, Int), Array[DayTrace])]) -> ((Int, Int), Array[DayTrace]) {
+        let (y, m) = core().view_month()
+        let days : Array[DayTrace] = []
+        for i in 0..<headless_core::days_in_month(y, m) {
+          days.push(f(headless_core::CalDate::new(y, m, i + 1)))
+        }
+        ((y, m), days)
+      })
+      month_calendar_trace_ctx.provide_is(v, Some(fn(d : headless_core::CalDate) -> DayTrace {
+        let (ym, days) = month.get()
+        if ym == (d.year, d.month) && d.day <= days.length() { days[d.day - 1] } else { f(d) }
+      }))
+    }
+    month_calendar_weeks(v, core_now, made, words, fn(f) { f() })
+    v.reacts(value, fn(r : Option[headless_core::DateRange]) -> Unit {
+      if r != told.v {
+        told.v = r
+        let core = signals::untracked(core)
+        let _ = core.cancel_pending()
+        if month_calendar_first(r) is Some(d) {
+          core.go_to_month(d.year, d.month)
+          core.focus_date(d)
+        }
+      }
+    }, at_start=false)
+    // (the first day of a span, felt as every pick is)
+    v.reacts(fn() { core().pending_start() }, fn(d : Option[headless_core::CalDate]) -> Unit {
+      if d is Some(_) {
+        mobile_tokens::haptic_select()
+      }
+    }, at_start=false)
+    let week_w = fn() { mobile_tokens::date_week_days.to_double() * hit_of(v) }
+    // (looked back on it is the month's shape one reads: nearer the sides on a small phone before its days go one under another)
+    let side = v.memo(fn() {
+      let x = edge_x(v, mobile_tokens::date_grid_x)
+      if trace is Some(_) { x.min(((room.width() - week_w()) / 2.0).max(0.0)) } else { x }
+    })
+    let gridded = v.memo(fn() { room.width() - 2.0 * side() >= week_w() })
+    // (its list is the page's to scroll, never its own to open on a day)
+    month_calendar_days(v, core, words, gridded~, bar=fn() { true }, is_open=fn() { false }, off~, side~)
+  })
+}

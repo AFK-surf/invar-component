@@ -75,10 +75,13 @@ derive_scope() {
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     case "$f" in
-      packages/desktop_*|website|website/*|skills/invar-desktop|skills/invar-desktop/*|skills/invar-icons|skills/invar-icons/*)
+      packages/desktop_*|website|website/*|skills/invar-desktop|skills/invar-desktop/*|skills/invar-icons|skills/invar-icons/*|docs/desktop|docs/desktop/*)
         has_desktop=1 ;;
       packages/mobile_*|skills/invar-mobile|skills/invar-mobile/*|docs/mobile|docs/mobile/*)
         has_mobile=1 ;;
+      # (the guide and `ui.py` are held by `task_guide`, whatever the scope: any that looks over the workspace will do)
+      packages/invar_guide|packages/invar_guide/*|skills/invar-ui|skills/invar-ui/*)
+        has_desktop=1 ;;
       packages/playground|packages/playground/*|packages/playground_window|packages/playground_window/*)
         has_playground=1 ;;
       *)
@@ -286,13 +289,13 @@ check_glass_and_blur() {
 tested=()
 case "$scope" in
   desktop)
-    tested=(-p invar_icons -p desktop_tokens -p desktop_icon_pack -p desktop_ui -p desktop_audit)
+    tested=(-p invar_icons -p invar_long -p invar_audit -p desktop_tokens -p desktop_icon_pack -p desktop_ui -p desktop_audit)
     if [ -d packages/desktop_pages ]; then
       tested+=(-p desktop_pages)
     fi
     ;;
   mobile)
-    tested=(-p invar_icons -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages)
+    tested=(-p invar_icons -p invar_long -p invar_audit -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages)
     ;;
 esac
 
@@ -342,6 +345,20 @@ task_static_fast() {
   python3 scripts/check_showcase.py
 }
 
+# The guide for app authors, the two apps it begins with and the commands of `ui.py`. Where none of them nor a script is
+# what changed, their code is only compiled, so that what a change to a component breaks in them shows;
+# `scripts/release_tests.sh` runs all of it before a pin is raised.
+task_guide() {
+  local base="$changed_from"
+  local how=()
+  if [ -z "$base" ] && [ -n "$ci_phase" ]; then base="HEAD^"; fi
+  if [ -n "$base" ] && base="$(git merge-base "$base" HEAD 2> /dev/null)" &&
+    git diff --quiet "$base" -- packages/invar_guide skills/invar-ui packages/{desktop,mobile}_ui/{guide,start} scripts; then
+    how+=(--types)
+  fi
+  PIONC="$compiler" python3 scripts/check_guide.py ${how[@]+"${how[@]}"}
+}
+
 # On its own: with a cold compiler cache it builds the tokens (seconds), so it runs beside the script gates.
 task_doc_colors() {
   python3 scripts/check_doc_colors.py
@@ -378,14 +395,6 @@ task_playground_tests() {
   t="$(date +%s)"
   gate test --json --timings --only-pkg packages/playground
   echo "[gates] playground-test: $(( $(date +%s) - t ))s"
-}
-
-# invar.style (`website`): the app and its bundler, whose tests ask the system for nothing.
-task_website() {
-  gate fmt --check --json website/src/*.pion website/app/src/*.pion
-  gate check --target wasm32 --json website/app
-  gate test --json --only-pkg website
-  gate test --json --only-pkg website/app
 }
 
 # The native checks a scope asks for, the packages of their own side by side once the workspace is through.
@@ -493,6 +502,7 @@ if [ "$scope" != playground ]; then
 fi
 renice -n 5 -p "$$" > /dev/null
 spawn_task "doc_colors" task_doc_colors
+spawn_task "guide" task_guide
 spawn_task "icon_treeshake" python3 scripts/check_icon_treeshake.py
 spawn_task "selftest_desktop" python3 scripts/selftest_gates.py --suite desktop
 spawn_task "icon_ir" python3 scripts/check_icon_ir.py --strict ${hygiene[@]+"${hygiene[@]}"}
@@ -509,7 +519,6 @@ case "$scope" in
     spawn_task "mobile_tools" task_mobile_tools
     spawn_task "desktop_tools" task_desktop_tools
     spawn_task "workspace_wasm" gate check --target wasm32 --json
-    spawn_task "website" task_website
     if [ -d packages/playground ]; then
       spawn_task "playground_checks_all" task_playground_checks_all
     fi
@@ -517,7 +526,6 @@ case "$scope" in
   desktop)
     spawn_task "desktop_tools" task_desktop_tools
     spawn_task "desktop_wasm" task_desktop_wasm
-    spawn_task "website" task_website
     if [ -d packages/playground ]; then
       spawn_task "playground_checks_all" task_playground_checks_all
     fi

@@ -1,0 +1,333 @@
+///| The desktop's list to pick one thing of many from (organism): mail, contacts, an inventory. What is picked stands
+///| beside the list, or takes its place where there is room for one of the two.
+///|
+///| Its rows are its caller's own (`Item`, as a rule), made while they are in sight and let go as they leave it, so any
+///| number of them costs what a screenful does. The list says what every such list has to say to be right: it is read out
+///| as a list by its name; Tab stops in it once, on the row picked (the first, where none is there); `↑` `↓` `Page Up`
+///| `Page Down`, Home and End go from the row the keys are on; a press takes them along; a row that goes with the keys on
+///| it hands them to the one in its place; the list made in place of what had them (a page gone back from) takes them to
+///| the row picked; `↓` in a `SearchField` over it on its `Page` comes into it. However another row comes to be picked, by
+///| a key, by a press or by the app (an address, the next one after one deleted), it is brought into sight, and the keys
+///| go with it only where they are in the list already.
+
+import "collections"
+import "desktop_tokens"
+import "headless"
+import "motion"
+import "signals"
+import "ui"
+import "ui_context"
+import "view"
+
+///| Where one is in a `PickList`: how far it is scrolled, and the row the keys are on or were on last. Kept by who takes
+///| the list away and brings it back (what is picked opens in its place), so that one comes back to it as one left it.
+pub struct PickPlace[K] {
+  scroll : view::Scroll
+  at : signals::Signal[Option[K]]
+  // (the thing added that was lit already: the list made anew lights it no second time)
+  lit : signals::Ref[Option[K]]
+}
+
+///| The top of a list, the keys on none of its rows yet.
+pub fn PickPlace::new[K]() -> PickPlace[K] {
+  PickPlace::{ scroll: view::Scroll::list(), at: signals::signal(None), lit: signals::ref_new(None) }
+}
+
+///| Back to the top of the list, as if one had not been in it: what it holds now is another matter (a filter was set).
+pub fn PickPlace::to_top[K](self : PickPlace[K]) -> Unit {
+  self.scroll.put(0.0)
+  self.at.set(None)
+}
+
+///| What a `Page` that fills its room tells the list that goes on to its edges: how far in its column stands from its
+///| sides, and over its foot.
+struct PickPage {
+  side : () -> Double
+  foot : () -> Double
+}
+
+let pick_page_ctx : ui_context::Context[Option[PickPage]] = ui_context::Context::new(fn() { None }, physical=true)
+
+///| The way from a page's search into its list: takes the keys there and says whether they went. `None`: no list is there.
+struct PickWay {
+  mut enter : Option[() -> Bool]
+}
+
+let pick_way_ctx : ui_context::Context[Option[PickWay]] = ui_context::Context::new(fn() { None }, physical=true)
+
+///| `page`, on which a search finds the way into the list under it.
+fn pick_ways(page : view::View) -> Unit {
+  pick_way_ctx.provide_is(page, Some(PickWay::{ enter: None }))
+}
+
+///| The keys from `v`, a search field, into the list on its page. Whether there is one with a row to go to.
+fn pick_enters(v : view::View) -> Bool {
+  if pick_way_ctx.untracked(v) is Some(way) && way.enter is Some(go) { go() } else { false }
+}
+
+///| `items` (followed) in the room the list is given, scrolling in it. `key`: what a thing is known by as they change.
+///| `label`: what the list is read out as. `row` draws one from what its thing is now and whether it is the one picked,
+///| and gives back what is pressed: its `Item`.
+///|
+///| `selected`: the one picked (followed; `None`: none is). `on_select`: told the row the arrow keys come to, so what
+///| stands beside the list goes with them; left out, the keys only go along the rows and Return opens the one they are on
+///| (a list whose choice takes its place). A press tells the row's own `on_press` either way.
+///|
+///| `group`: what a thing stands under ("In progress", "October"), its name and how many over the first of each; `items` hold
+///| those of one group after one another. The names are no rows: the keys go past them.
+///|
+///| `added` (followed): the thing one has just made, kept by who made it. As soon as the list holds it, it is brought into sight
+///| wherever it falls among the others, and lit for a moment, once: so one sees where it went, picked or not. The keys stay where
+///| they are. What comes by itself (mail, another's order) is not told here: a list never moves under one's hand.
+///|
+///| `place`: where one is in it, kept by its owner while the list is away. `to_edges`: it stands last on a
+///| `Page(fills=true)`, all across it, and goes on to the page's sides and its foot, its rows on the page's own lines.
+#render_thread
+pub fn PickList[T : Eq, K : collections::Hash + Eq + collections::MapKey](
+  parent : view::View,
+  label~ : () -> String,
+  items~ : () -> Array[T],
+  key~ : (T) -> K,
+  selected~ : () -> Option[K],
+  on_select? : (K) -> Unit,
+  added? : () -> Option[K],
+  place? : PickPlace[K],
+  to_edges~ : Bool = false,
+  group? : (T) -> String,
+  row~ : (view::View, () -> T, () -> Bool) -> view::View,
+) -> view::View {
+  let page = if to_edges { pick_page_ctx.untracked(parent) } else { None }
+  parent.box(fn(area : view::View) -> Unit {
+    let _ = gives_way(area).fills_across(view::Live::Is(true)).says(view::Live::By(fn() { Some(view::said(view::Role::List, label=label())) }))
+    if page is Some(p) {
+      let _ = area.margin(view::Live::By(fn() { (-(p.side)(), 0.0, -(p.side)(), -(p.foot)()) }))
+    }
+    pick_rows(area, items~, key~, selected~, on_select?=on_select, added?=added, place=place.unwrap_or(PickPlace::new()), page?=page, group?=group, row~)
+  })
+}
+
+///| The rows of `area`, a list to pick from, and the way the keys go along them (`PickList`). `tall`: how tall every one
+///| of them stands, all of what it draws followed: its node used again for another as the list scrolls.
+fn pick_rows[T : Eq, K : collections::Hash + Eq + collections::MapKey](
+  area : view::View,
+  items~ : () -> Array[T],
+  key~ : (T) -> K,
+  selected~ : () -> Option[K],
+  on_select? : (K) -> Unit,
+  added? : () -> Option[K],
+  place~ : PickPlace[K],
+  tall? : () -> Double,
+  page? : PickPage,
+  group? : (T) -> String,
+  row~ : (view::View, () -> T, () -> Bool) -> view::View,
+) -> Unit {
+  let tree = area.tree
+  // (kept by key: a row is told as its own thing changes and as it is picked, not as any other is)
+  let all = area.keyed_by(items, key)
+  let is_picked = area.selected(selected)
+  // The row the keys are on or were on last, and which one of the rows that was.
+  let at = place.at
+  let was = signals::ref_new(0)
+  // The keys on their way to the stop, made already or not, and whether their ring shows as they come.
+  let comes : signals::Signal[Option[Bool]] = signals::signal(None)
+  let shown = signals::ref_new(false)
+  let there = fn(k : Option[K]) -> Bool { if k is Some(k) { all.get(k) is Some(_) } else { false } }
+  let stop = area.memo(fn() {
+    if there(at.get()) {
+      at.get()
+    } else if there(selected()) {
+      selected()
+    } else {
+      collections::arr_get(all.keys(), 0)
+    }
+  })
+  let is_stop = area.selected(stop)
+  area.reacts(fn() { (at.get(), all.keys()) }, fn(now : (Option[K], Array[K])) -> Unit {
+    if now.0 is Some(k) && now.1.index_of(k) is Some(i) { was.v = i }
+  })
+  area.reacts(selected, fn(now : Option[K]) -> Unit {
+    guard now is Some(_) && at.untracked() != now else { return }
+    at.set(now)
+    // (picked by the app while the keys are in the list: they go with it)
+    if area.has_focus_within() { comes.set(Some(tree.focused_now().1)) }
+  })
+  // The one just added, once it is among the rows.
+  let fresh = area.memo(fn() { if added is Some(f) && there(f()) { f() } else { None } })
+  let is_fresh = area.selected(fresh)
+  if added is Some(f) {
+    // (none any more: the next one is lit, were it the same again)
+    area.reacts(f, fn(now : Option[K]) -> Unit { if now is None { place.lit.v = None } })
+  }
+  let recovery = headless::FocusRecovery::new()
+  // (how tall a row not made yet is counted: as the first one stands)
+  let first = signals::signal(desktop_tokens::people_row_h)
+  let measured = signals::ref_new(false)
+  let each = tall.unwrap_or(fn() { first.get() })
+  // (the first of each group, what that is called and how many are in it)
+  let heads = signals::computed_ref(fn(_was : Option[Map[K, (String, Int)]]) -> Map[K, (String, Int)] {
+    let out : Map[K, (String, Int)] = Map::new()
+    guard group is Some(of) else { return out }
+    let mut first = None
+    let mut said = ""
+    let mut many = 0
+    for thing in items() {
+      let now = of(thing)
+      if first is None || now != said {
+        first = Some(key(thing))
+        said = now
+        many = 0
+      }
+      many = many + 1
+      if first is Some(k) { out.set(k, (said, many)) }
+    }
+    out
+  }, loc="pick list heads")
+  heads.set_broadcast(true)
+  let _ = area.owns(fn() { heads.dispose() })
+  let make = fn(slot : view::View, k : () -> K) -> Unit {
+    guard all.peek(signals::untracked(k)) is Some(thing) else { return }
+    if page is Some(p) { let _ = slot.padding(view::Live::By(fn() { ((p.side)(), 0.0, (p.side)(), 0.0) })) }
+    if group is Some(_) {
+      slot.switch_by(fn() { heads.get().get(k()) }, contents=true, fn(v : view::View, head : Option[(String, Int)]) -> Unit {
+        guard head is Some((name, many)) && name != "" else { return }
+        pick_head(v, name, many)
+      })
+    }
+    // (one that is gone is drawn as it last was, for as long as it is drawn)
+    let last = signals::ref_new(thing)
+    let item = row(slot, fn() -> T {
+      if all.get(k()) is Some(now) { last.v = now }
+      last.v
+    }, fn() { is_picked(k()) })
+    let _ = item.tab_stop(view::Live::By(fn() { is_stop(k()) }))
+    item.reacts(fn() { if item.focused() { Some((k(), item.focus_shown())) } else { None } }, fn(now : Option[(K, Bool)]) -> Unit {
+      guard now is Some((k, ring)) else { return }
+      shown.v = ring
+      at.set(Some(k))
+    })
+    item.reacts(fn() { if is_stop(k()) { comes.get() } else { None } }, fn(now : Option[Bool]) -> Unit {
+      guard now is Some(visible) else { return }
+      comes.set(None)
+      signals::after_flush(fn() { let _ = item.ask_focus(visible~) })
+    })
+    item.reacts(fn() { item.pressed() }, fn(down : Bool) -> Unit {
+      if down && !item.focused() { let _ = item.ask_focus(visible=false) }
+    }, at_start=false)
+    item.reacts(fn() { is_picked(k()) }, fn(on : Bool) -> Unit { if on { tree.show_in_sight(item.id()) } })
+    if added is Some(_) { pick_lights(item, place.lit, fn() { if is_fresh(k()) { Some(k()) } else { None } }) }
+    recovery.track(item, fn() {
+      let ks = all.peek_keys()
+      if !signals::untracked(fn() { there(selected()) }) && ks.length() > 0 {
+        at.set(Some(ks[if was.v < ks.length() { was.v } else { ks.length() - 1 }]))
+      }
+      comes.set(Some(shown.v))
+      None
+    })
+    if tall is None && !measured.v {
+      measured.v = true
+      slot.after_layout(fn() {
+        let (_, h) = slot.laid_size()
+        if h > 0.0 { first.set(h) }
+      })
+    }
+  }
+  let _ = area.scrolls_window(
+    place.scroll,
+    fn() { all.keys() },
+    fn(slot : view::View, k : K) -> Unit { make(slot, fn() { k }) },
+    est_by=each,
+    bar=scroll_bar_of(area),
+    end_room=fn() { if page is Some(p) { (p.foot)() } else { 0.0 } },
+    // (made however far the list is scrolled from them, so the keys go on from there and what is picked can be shown)
+    keep_alive=fn() {
+      let kept : Array[K] = []
+      for k in [stop(), selected(), fresh()] { if k is Some(k) && !kept.contains(k) { kept.push(k) } }
+      kept
+    },
+    reused?=if tall is Some(_) { Some(fn(_k : K) -> Option[Int] { Some(0) }) } else { None },
+    make_reused?=if tall is Some(_) { Some(make) } else { None },
+  )
+  // The keys to the row of `k`: made where it is not, then given them; picked by the way where the list says which.
+  let goes = fn(k : K) -> Unit {
+    at.set(Some(k))
+    comes.set(Some(true))
+    if on_select is Some(f) && signals::untracked(selected) != Some(k) { f(k) }
+  }
+  pick_way(area, fn() {
+    guard signals::untracked(stop) is Some(k) else { return false }
+    goes(k)
+    true
+  })
+  // (made in place of what had the keys, a page gone back from: they come to it)
+  let (had, ring) = tree.focused_now()
+  if had is Some(_) {
+    signals::after_flush(fn() { if area.alive() && tree.focused_now().0 is None && signals::untracked(stop) is Some(_) { comes.set(Some(ring)) } })
+  }
+  let _ = area.on_focused_key(fn(pressed : view::Key) -> Bool {
+    let ks = all.peek_keys()
+    guard pressed.mods == 0 && signals::untracked(stop) is Some(on) && ks.index_of(on) is Some(from) else { return false }
+    let to = if pressed.code == ui::key_code_up {
+      from - 1
+    } else if pressed.code == ui::key_code_down {
+      from + 1
+    } else if pressed.code == ui::key_code_page_up {
+      from - pick_page(area, signals::untracked(each))
+    } else if pressed.code == ui::key_code_page_down {
+      from + pick_page(area, signals::untracked(each))
+    } else if pressed.code == ui::key_code_home {
+      0
+    } else if pressed.code == ui::key_code_end {
+      ks.length() - 1
+    } else {
+      return false
+    }
+    let to = if to < 0 { 0 } else if to >= ks.length() { ks.length() - 1 } else { to }
+    if to != from { goes(ks[to]) }
+    true
+  })
+}
+
+///| `item` brought into sight and lit for a moment as `fresh` says it is the one just added, unless `lit` says it was before.
+fn pick_lights[K : Eq](item : view::View, lit : signals::Ref[Option[K]], fresh : () -> Option[K]) -> Unit {
+  let way = motion::NodeWay::new(0.0)
+  let _ = item.box(fn(v : view::View) -> Unit { selection_wash_over(v, way) })
+  item.reacts(fresh, fn(now : Option[K]) -> Unit {
+    guard now is Some(_) && lit.v != now else { return }
+    lit.v = now
+    item.tree.show_in_sight(item.id())
+    way.put(1.0)
+    desktop_tokens::go_way(way, item, 0.0, desktop_tokens::m_pick_added, tint=signals::untracked(fn() { desktop_tokens::fade_tint(surface_fill_round(item), selection_wash(item)) }), reduced_fade_ms=desktop_tokens::pick_added_ms)
+  })
+}
+
+///| The name of a group of rows over the first of them, and how `many` they are, on the line of the rows' own sides.
+fn pick_head(v : view::View, name : String, many : Int) -> Unit {
+  let _ = v.box(fn(head : view::View) -> Unit {
+    let _ = head
+    .row(view::Live::Is(true))
+    .shrink(view::Live::Is(0.0))
+    .gap(view::Live::Is(desktop_tokens::item_gap))
+    .padding(view::Live::By(fn() {
+      let th = desktop_tokens::theme(head)
+      let side = th.gap(desktop_tokens::item_side)
+      (side, th.gap(desktop_tokens::pick_head_above), side, th.gap(desktop_tokens::pick_head_below))
+    }))
+    let _ = text_heads(Label(head, text=fn() { name }, style=desktop_tokens::TextStyle::Footnote, weight=desktop_tokens::w_section, ink=Ink::Secondary, lines=Lines::One), fn() { name })
+    let _ = Label(head, text=fn() { "\{many}" }, style=desktop_tokens::TextStyle::Footnote, ink=Ink::Tertiary, tabular=true, lines=Lines::Clip)
+  })
+}
+
+///| `area`, the list on its page: what a search over it goes into by `↓` (`enter`), while the list is there. (The first made
+///| of two on one page.)
+fn pick_way(area : view::View, enter : () -> Bool) -> Unit {
+  guard pick_way_ctx.untracked(area) is Some(way) && way.enter is None else { return }
+  way.enter = Some(enter)
+  let _ = area.owns(fn() { way.enter = None })
+}
+
+///| How many rows `tall` tall `Page Up` and `Page Down` go on by in `area`: as many as stand in it whole, less one.
+fn pick_page(area : view::View, tall : Double) -> Int {
+  let (_, _, _, room) = area.placed_window_now()
+  let whole = (room / tall).to_int() - 1
+  if whole > 1 { whole } else { 1 }
+}

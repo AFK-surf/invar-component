@@ -41,9 +41,12 @@ fn range_slider_clamp(x : Double, min : Double, max : Double) -> Double {
 }
 
 ///| The most the least may be with the most at `high`: `min_gap` short of it, down to a step from `min` where `snap`
-///| says one (`0`: none), never past `min … max`.
+///| says one (`0`: none), never past `min … max`; `max` itself where it may stand there.
 pub fn range_slider_most_low(high : Double, min_gap : Double, min : Double, max : Double, snap : Double) -> Double {
   let x = high - min_gap
+  if x >= max {
+    return max
+  }
   range_slider_clamp(if snap > 0.0 { min + slider_steps(x - min, snap, true) * snap } else { x }, min, max)
 }
 
@@ -55,7 +58,8 @@ pub fn range_slider_least_high(low : Double, min_gap : Double, min : Double, max
 }
 
 ///| A range slider called `label` (said, not drawn) from `low` to `high`, both within `min … max`, `on_change` told
-///| each new pair (each on the nearest `step` from `min` when given), the two never nearer than `min_gap`. `low_label`
+///| each new pair (each on the nearest `step` from `min` when given), the two never nearer than `min_gap`; `on_commit`
+///| and `value_text` (each knob's) as `Slider`'s. `low_label`
 ///| and `high_label`: what a screen reader calls each knob. While `disabled`, it draws at `press_off_alpha`, takes no
 ///| tap, drag, key or step action, hands gestures back to enclosing scrollers, and still follows external changes. Its
 ///| range made sound once as `Slider`'s (`SliderRange`), drawn, read out and told alike; `min_gap` none where it is no
@@ -67,19 +71,22 @@ pub fn RangeSlider(
   low~ : () -> Double,
   high~ : () -> Double,
   on_change~ : (Double, Double) -> Unit,
+  on_commit? : (Double, Double) -> Unit,
   min~ : Double = 0.0,
   max~ : Double = 1.0,
   step? : Double,
   min_gap~ : Double = 0.0,
-  label~ : () -> String,
+  value_text? : (Double) -> String,
+  label? : () -> String,
   low_label~ : () -> String = fn() { words_here(parent).form.least },
   high_label~ : () -> String = fn() { words_here(parent).form.most },
   disabled~ : () -> Bool = fn() { false },
 ) -> view::View {
+  let label = field_name_of(parent, label)
   // (one range for the knobs, the screen reader and `on_change`, `Slider`'s: frozen, off, where `min … max` is none;
   // the least gap a finite one within it)
   let range = slider_range(min, max, step.unwrap_or(0.0))
-  let disabled = if range.live { disabled } else { fn() { true } }
+  let disabled = if range.live { pressable_off(parent, disabled) } else { fn() { true } }
   let min = range.min
   let max = range.max
   let snap = range.snap
@@ -94,6 +101,11 @@ pub fn RangeSlider(
   let knob = desktop_tokens::slider_knob_w
   let r = knob / 2.0
   let value_of = fn(p : Double) { range.at(p) }
+  let says = value_text.unwrap_or(fn(v) { slider_said_value(v, min, max, snap) })
+  let (tell, done) = slider_tells(fn(x : (Double, Double)) { on_change(x.0, x.1) }, match on_commit {
+    Some(f) => Some(fn(x : (Double, Double)) { f(x.0, x.1) })
+    None => None
+  })
   // (a pair said: kept apart by `min_gap`, the knob that moved giving way to the other)
   let put = fn(which : Int, p : Double) {
     if signals::untracked(disabled) {
@@ -113,17 +125,16 @@ pub fn RangeSlider(
       (l0, if v < least { least } else { v })
     }
     if l != l0 || h != h0 {
-      on_change(l, h)
+      tell((l, h))
     }
   }
-  let said = fn(v : Double) -> String { slider_said_value(v, min, max, snap) }
-  parent.box(fn(row : view::View) -> Unit {
+  natural_w(parent.box(fn(row : view::View) -> Unit {
     let hit = hit_of(row)
     let _ = row
     .row(view::Live::Is(true))
     .height(view::Live::Is(Some(hit)))
     .lines_up(view::Live::Is(Some(view::Along::Middle)))
-    .group_alpha(view::Live::By(fn() { if disabled() { desktop_tokens::press_off_alpha } else { 1.0 } }))
+    .group_alpha(view::Live::By(pressable_off_alpha(row, disabled)))
     // (where each knob stands, `0 … 1`: the fill and the knob follow them)
     let ways = [motion::NodeWay::new(signals::untracked(lo_part)), motion::NodeWay::new(signals::untracked(hi_part))]
     // (each knob expands under the pointer that has it, the other left as it is; the active knob paints on top)
@@ -133,17 +144,22 @@ pub fn RangeSlider(
     let nodes : Array[view::View] = []
     // (at a stop, an end or the other knob, as the last move left it: a tick as it gets to one)
     let stopped = signals::ref_new(false)
-    let track = headless::range_slider(row, label, fn() { (range.value(low()), range.value(high())) }, min~, max~, step=snap, fn(l, h) {
+    let (first, last, step) = range.counted()
+    let track = headless::range_slider(row, label, fn() { (range.count(low()), range.count(high())) }, min=first, max=last, step~, fn(l, h) {
       // (a key's or a screen reader's step: the one that moved)
+      let (l, h) = (range.of_count(l), range.of_count(h))
       if l != range.value(signals::untracked(low)) {
         put(0, (l - min) / span)
       } else {
         put(1, (h - min) / span)
       }
+      done()
     }, fn(s, slider) {
-      let _ = gives_way(s).height(view::Live::Is(Some(hit))).center().cursor(view::Live::Is(Some(view::Cursor::Arrow)))
+      // (a track has nothing in it to be as wide as)
+      let _ = gives_way(s).basis(view::Live::Is(Some(desktop_tokens::row_field_w))).height(view::Live::Is(Some(hit))).center().cursor(view::Live::Is(Some(view::Cursor::Arrow)))
       slider_track_range(s, ways[0], ways[1], r)
       hand.settle(s, [lo_part, hi_part])
+      if on_commit is Some(_) { s.reacts(fn() { hand.held() >= 0 }, fn(on : Bool) { if !on { done() } }, at_start=false) }
       for k in 0..<2 {
         // (each knob's own index, held by what it makes: never the loop's, read after it has gone on)
         let i = k
@@ -171,6 +187,10 @@ pub fn RangeSlider(
               }
             }, at_start=false)
           })
+          let _ = slide_keys(nodes[i], disabled).says_over(fn(s : view::Said) -> view::Said {
+            let (l, h) = (range.value(low()), range.value(high()))
+            view::Said::{ ..s, range: Some(if i == 0 { (min, l, h - min_gap) } else { (l + min_gap, h, max) }) }
+          })
         })
         knobs[i].follow(s, fn() { hand.held() == i })
       }
@@ -180,7 +200,8 @@ pub fn RangeSlider(
           knobs[i].stop()
         }
       })
-    }, min_gap~, disabled~, value_text=said)
+    }, min_gap=if step == snap { min_gap } else { min_gap / snap }, disabled~, value_text=fn(k) { says(range.of_count(k)) })
+    field_control(track, label, off=disabled)
     // (its own hand in place of the behaviour's, which knows neither the knobs' half width at the track's ends nor
     // where on a knob it was taken)
     let _ = track.on_drag(captures=true, fn(d : view::Drag) -> Unit {
@@ -210,5 +231,5 @@ pub fn RangeSlider(
       }
       put(i, p)
     })
-  })
+  }), w=desktop_tokens::row_field_w)
 }

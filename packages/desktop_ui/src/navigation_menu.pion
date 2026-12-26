@@ -13,7 +13,9 @@
 ///|
 ///| Escape, a press outside the bar and its card, and a link chosen close it, the keys back on the trigger that
 ///| took them into it. A panel turned to by the pointer moves no focus. ← and → go along the triggers (round its ends; a panel open turns into the one
-///| reached), ↓ on a trigger opens its panel with the keys on its first link. Each trigger's chevron turns over as its
+///| reached), ↓ on a trigger opens its panel with the keys on its first link. Tab goes from an open panel's trigger into it
+///| and from its last link to what comes after the trigger, Shift and Tab back to the trigger; left by the keys, the bar and
+///| its card, it closes. Each trigger's chevron turns over as its
 ///| panel opens; every press goes through `a_pressable` (a row's wash, the focus ring; the pointer an arrow over a
 ///| trigger, a hand over a link). With motion reduced, it is there and gone at once and fades between panels.
 
@@ -25,17 +27,19 @@ import "signals"
 import "ui"
 import "view"
 
-///| A link in a panel: its title, the line said under it (`""` none), its glyph (none: omitted), what it does.
+///| A link in a panel: its title, the line said under it (`""` none), its glyph (none: omitted), what it does, whether it leads to the
+///| page the person is on (said to a screen reader).
 pub struct NavLink {
   pub title : String
   pub line : String
   pub icon : Option[invar_icons::Icon]
   pub on_press : () -> Unit
+  pub current : () -> Bool
 }
 
-///| A link called `title`, doing `on_press`.
-pub fn NavLink::new(title : String, on_press~ : () -> Unit, line~ : String = "", icon? : invar_icons::Icon) -> NavLink {
-  NavLink::{ title, line, icon, on_press }
+///| A link called `title`, doing `on_press`; `current` (followed) while the page it leads to is the one shown.
+pub fn NavLink::new(title : String, on_press~ : () -> Unit, line~ : String = "", icon? : invar_icons::Icon, current~ : () -> Bool = fn() { false }) -> NavLink {
+  NavLink::{ title, line, icon, on_press, current }
 }
 
 ///| A trigger of the bar: its title and the links of its panel in `columns` columns, or (no links) a link itself.
@@ -45,17 +49,19 @@ pub struct NavMenuItem {
   pub columns : Int
   pub on_press : () -> Unit
   pub id : String
+  pub current : () -> Bool
 }
 
 ///| A trigger `title` opening a panel of `links` in `columns` columns. `id`: what it is known by, so its panel stays as it
 ///| is while others come and go before it (none: its place).
 pub fn NavMenuItem::menu(title : String, links~ : Array[NavLink], columns~ : Int = 1, id~ : String = "") -> NavMenuItem {
-  NavMenuItem::{ title, links, columns: if columns < 1 { 1 } else { columns }, on_press: navigation_menu_nop, id }
+  NavMenuItem::{ title, links, columns: if columns < 1 { 1 } else { columns }, on_press: navigation_menu_nop, id, current: fn() { false } }
 }
 
-///| A link `title` standing in the bar, doing `on_press`, known by `id` (none: its place).
-pub fn NavMenuItem::link(title : String, on_press~ : () -> Unit, id~ : String = "") -> NavMenuItem {
-  NavMenuItem::{ title, links: [], columns: 1, on_press, id }
+///| A link `title` standing in the bar, doing `on_press`, known by `id` (none: its place); `current` as a
+///| `NavLink`'s.
+pub fn NavMenuItem::link(title : String, on_press~ : () -> Unit, id~ : String = "", current~ : () -> Bool = fn() { false }) -> NavMenuItem {
+  NavMenuItem::{ title, links: [], columns: 1, on_press, id, current }
 }
 
 ///|
@@ -157,8 +163,9 @@ pub fn NavigationMenu(parent : view::View, items~ : () -> Array[NavMenuItem], la
     shown.set(key)
     open.set(true)
   }
-  // (each trigger as made, with its panel's key; the panel ↓ took the keys into, `""` for none)
-  let triggers : Array[(view::View, String)] = []
+  // (each trigger as made, with its panel's key and the stop after it where Tab goes into its panel; the panel the keys were
+  // taken into, `""` for none)
+  let triggers : Array[(view::View, String, view::View)] = []
   let entered = signals::signal("")
   let rove = headless::RovingFocus::new(axis=headless::GroupAxis::Horizontal, roving=false, wraps=true)
   parent.box(fn(bar : view::View) -> Unit {
@@ -172,9 +179,11 @@ pub fn NavigationMenu(parent : view::View, items~ : () -> Array[NavMenuItem], la
       let (key, linked) = (signals::untracked(now).key, signals::untracked(now).panel < 0)
       let title = fn() { now().item.title }
       let b = if linked {
-        Pressable(bar, label=title, on_press=fn() { (signals::untracked(now).item.on_press)() }, feel=PressFeel::RowWash, role=view::Role::Link, children=fn(face : view::View) -> Unit {
+        let b = Pressable(bar, label=title, on_press=fn() { (signals::untracked(now).item.on_press)() }, feel=PressFeel::RowWash, role=view::Role::Link, children=fn(face : view::View) -> Unit {
           navigation_menu_trigger_face(face, title, None)
         })
+        navigation_menu_here(b, fn() { (now().item.current)() })
+        b
       } else {
         let up = fn() { open.get() && shown.get() == key }
         let b = Pressable(bar, label=title, on_press=fn() {
@@ -186,6 +195,7 @@ pub fn NavigationMenu(parent : view::View, items~ : () -> Array[NavMenuItem], la
         }, feel=PressFeel::RowWash, children=fn(face : view::View) -> Unit {
           navigation_menu_trigger_face(face, title, Some(up))
         })
+        pressable_opens(b, view::SaidPopup::Dialog, up)
         // (a panel open, the pointer moving on another trigger turns it into this one's; the bar moved under a pointer
         // that stays still turns nothing)
         let _ = b.on_pointer_moved(fn() {
@@ -197,7 +207,7 @@ pub fn NavigationMenu(parent : view::View, items~ : () -> Array[NavMenuItem], la
       }
       rove.add(b)
       if !linked {
-        triggers.push((b, key))
+        triggers.push((b, key, tab_goes(bar, fn() { open.get() && shown.get() == key }, fn() { None }, then=fn() { entered.set(key) })))
         let _ = b.owns(fn() {
           for i, t in triggers {
             if t.0.id() == b.id() {
@@ -231,6 +241,9 @@ pub fn NavigationMenu(parent : view::View, items~ : () -> Array[NavMenuItem], la
         }
       })
     })
+    // (the keys gone on to something past it and its card: closed; a press beside the links takes them nowhere)
+    let within = fn() { bar.focus_within() || (drawn.v is Some(card) && card.focus_within()) }
+    bar.reacts(within, at_start=false, fn(on : Bool) { if !on && !focus_nowhere(bar) { open.set(false) } })
     // (the panel shown elsewhere among them, one before it come or gone: the mark goes on, at it still; it gone: closed)
     bar.reacts(fn() { place(shown.get()) }, at_start=false, fn(at : Int) {
       match drawn.v {
@@ -243,10 +256,15 @@ pub fn NavigationMenu(parent : view::View, items~ : () -> Array[NavMenuItem], la
     })
     bar.show(fn() { panels.get() > 0 }, at_once=true, contents=true, fn(slot : view::View) -> Unit {
       overlay_layer(slot, fn(layer : view::View) -> Unit {
-        navigation_menu_card(layer, bar, placed, open, shown, mark, turns, drawn, label, entered)
+        navigation_menu_card(layer, bar, placed, open, shown, mark, turns, drawn, label, entered, triggers)
       })
     })
   })
+}
+
+///| Link `b` said to lead to the page the person is on, while `here` says so (in words too, where `current` is not read out).
+fn navigation_menu_here(b : view::View, here : () -> Bool) -> Unit {
+  let _ = b.says_over(fn(s : view::Said) -> view::Said { if here() { view::Said::{ ..s, value: words_here(b).nav.current_page, current: Some(view::SaidCurrent::Page) } } else { s } })
 }
 
 ///| A trigger's words (`title`, followed) on `face`, its chevron turning over while `up` says its panel is open (none: a link). Its words
@@ -291,7 +309,8 @@ fn navigation_menu_trigger_face(face : view::View, title : () -> String, up : Op
   }
 }
 
-///| The card of the bar `bar`, in `layer`: the panels of `placed` side by side in a strip it cuts to the one `mark` stands at.
+///| The card of the bar `bar`, in `layer`: the panels of `placed` side by side in a strip it cuts to the one `mark`
+///| stands at. Tab goes on from its last link as if it stood beside the one of `triggers` it is of.
 fn navigation_menu_card(
   layer : view::View,
   bar : view::View,
@@ -303,6 +322,7 @@ fn navigation_menu_card(
   drawn : signals::Ref[Option[view::View]],
   label : () -> String,
   entered : signals::Signal[String],
+  triggers : Array[(view::View, String, view::View)],
 ) -> Unit {
   let ways = FloatWays::new()
   let room = base_overlay_size(layer)
@@ -352,6 +372,17 @@ fn navigation_menu_card(
           }
           Some(w)
         }))
+        // (the trigger of the panel shown, and the stop after it)
+        let of = fn(goes : ((view::View, String, view::View)) -> Option[view::View]) -> Option[view::View] {
+          for t in triggers {
+            if t.1 == shown.untracked() {
+              return goes(t)
+            }
+          }
+          None
+        }
+        let live = fn() { card.focus_within() }
+        let _ = tab_goes(card, live, fn() { of(fn(t) { Some(t.0) }) })
         let _ = card.box(fn(strip : view::View) -> Unit {
           let _ = strip.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Start))).shrink(view::Live::Is(0.0))
           mark.row(strip)
@@ -367,6 +398,7 @@ fn navigation_menu_card(
             navigation_menu_panel(made, fn() { p().item }, signals::untracked(p).key, at, mark, turns, shown, open, entered, room)
           })
         })
+        let _ = tab_goes(card, live, fn() { of(fn(t) { tab_after(card, t.2) }) }, then=fn() { open.set(false) })
       })
     },
     inert=fn() { !open.get() },
@@ -523,7 +555,7 @@ fn navigation_menu_pane(
           "\{i} \{ic} \{l.line != ""}"
         }, fn(c, now, _at) {
           let link = signals::untracked(now)
-          let _ = Pressable(c, label=fn() { now().title }, description=fn() { now().line }, on_press=fn() {
+          let b = Pressable(c, label=fn() { now().title }, description=fn() { now().line }, on_press=fn() {
             open.set(false)
             (signals::untracked(now).on_press)()
           }, feel=PressFeel::RowWash, role=view::Role::Link, radius_by=fn() { navigation_menu_link_r(desktop_tokens::theme(c)) }, children=fn(face : view::View) -> Unit {
@@ -555,6 +587,7 @@ fn navigation_menu_pane(
               }
             })
           })
+          navigation_menu_here(b, fn() { (now().current)() })
         })
       })
     })

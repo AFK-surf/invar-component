@@ -39,8 +39,7 @@ fn m_field_dot_scale(dots : Bool, field : ui::Field) -> Double {
   if dots && field.text() != "" { mobile_tokens::secure_dot_scale } else { 1.0 }
 }
 
-///| `field`'s words laid in `holder`, taking what its row leaves them: set in `style` (size and line growing with
-///| Dynamic Type once, `field_type_size` / `field_type_line`), between `min_lines` and `max_lines` lines, the theme's inks for its words, placeholder and caret.
+///| `field`'s words laid in `holder`, taking what its row leaves them: set in `style` (its size and its line as a label's of that style: `words_told`), between `min_lines` and `max_lines` lines, the theme's inks for its words, placeholder and caret.
 fn m_field_words(
   holder : view::View,
   field : ui::Field,
@@ -54,6 +53,9 @@ fn m_field_words(
   on_submit? : () -> Unit,
   disabled~ : () -> Bool = fn() { false },
   dots~ : Bool = false,
+  read_only~ : () -> Bool = fn() { false },
+  max_length~ : Int = 0,
+  named~ : () -> Bool = fn() { true },
 ) -> view::View {
   let off = pressable_off_in(holder, disabled)
   let f = ui::field(
@@ -63,16 +65,22 @@ fn m_field_words(
     placeholder_by=placeholder,
     // (`dots`: a hidden secret's dots drawn as the system's are, words and line `secure_dot_scale` their size once there
     // are any, so the dots stand on the field's middle as the words did; its placeholder as it was)
-    size_by=fn() { field_type_size(style) * m_field_dot_scale(dots && secure, field) },
-    line_by=fn() { field_type_line(style) * m_field_dot_scale(dots && secure, field) },
+    size_by=fn() { words_told(holder, style).0 * m_field_dot_scale(dots && secure, field) },
+    line_by=fn() { words_told(holder, style).1 * m_field_dot_scale(dots && secure, field) },
     min_lines=min_lines,
     max_lines=max_lines,
     enter_sends=max_lines <= 1,
     ime_action=ime,
     secret=secure,
+    max_length~,
+    read_only_by=read_only,
     submitted=fn(_words : String) {
       if !signals::untracked(off) {
-        if on_submit is Some(go) { go() }
+        // (nothing to do with it: the keyboard has done its part)
+        match on_submit {
+          Some(go) => go()
+          None => field.let_go()
+        }
       }
     },
     label_by=label,
@@ -81,7 +89,15 @@ fn m_field_words(
       (ink_of(th, Ink::Primary), ink_of(th, Ink::Tertiary), ink_of(th, Ink::Accent))
     },
   )
+  entry_told(f, named~)
   gives_way(f)
+}
+
+///| `v`, what `field` stands in, pressed as the field is (`ui::field_backdrop`): a finger on its name, its sign or its
+///| sides is a finger on the field, and nothing as it is off. A button in it keeps its own.
+fn m_field_ground(v : view::View, field : ui::Field, disabled : () -> Bool) -> Unit {
+  let off = pressable_off_in(v, disabled)
+  ui::field_backdrop(v, field, enabled=fn() { !off() })
 }
 
 ///| A way from `0` to `1` that follows `on` on `spec` from wherever it is drawn (so a change mid-way turns it), a short
@@ -148,6 +164,7 @@ fn m_field_error_slot(
         InRow => { let _ = e.padding(view::Live::Is((mobile_tokens::sp_16, 0.0, mobile_tokens::sp_16, mobile_tokens::sp_8))) }
         Filled => ()
       }
+      let _ = e.says(view::Live::By(fn() { Some(view::said(view::Role::Status, label=m_field_error_text(error))) }))
       let _ = InlineNotice(e, text=fn() { m_field_error_text(error) }, tone=NoticeTone::Danger)
     }, at_once=true, lives_with=owner)
   }
@@ -198,37 +215,21 @@ fn m_field_clear(
   }, at_once=true)
 }
 
-///| How far in from the sides an `InRow` field stands: `row_side_ctx` when a container sets it, else `row_well_pad`
-///| (`16pt`) inside a `Well`, else `page_x` (`20pt`) on the canvas — matching `Row` / `MenuRow` exactly.
-fn m_field_in_row_side(v : view::View) -> Double {
-  match row_side_ctx.untracked(v) {
-    Some(x) => x
-    None =>
-    if surface_on_ctx.untracked(v) == Some(SurfaceKind::Well) {
-      mobile_tokens::row_well_pad
-    } else {
-      mobile_tokens::page_x
-    }
-  }
-}
-
 ///| `row` laid as a field's row in `style`: its height, its sides (the end's room given to the clear button while it
-///| shows), its things on its middle. `lead`: how far in its start is; `end_pad`: how far in its end is while empty.
+///| shows: `clears`), its things on its middle. `lead`: how far in its start is; `end_pad`: how far in its end is while empty.
 fn m_field_row(
   row : view::View,
   style : FieldStyle,
-  field : ui::Field,
-  clears : Bool,
+  clears : () -> Bool,
   lead : () -> Double,
   end_pad : () -> Double,
-  disabled : () -> Bool,
 ) -> Unit {
   let _ = row
   .row(view::Live::Is(true))
   .shrink(view::Live::Is(0.0))
   .lines_up(view::Live::Is(Some(view::Along::Middle)))
   .padding(view::Live::By(fn() {
-    let end = if clears && !disabled() && field.text() != "" { 0.0 } else { end_pad() }
+    let end = if clears() { 0.0 } else { end_pad() }
     (lead(), 0.0, end, 0.0)
   }))
   let _ = match style {
@@ -258,9 +259,11 @@ fn m_field_label(row : view::View, title : () -> String, taken : () -> Double, c
 
 ///| A field of one line showing and editing `field`: `placeholder` while empty, `label` what a screen reader calls it
 ///| (its placeholder unless said) and, `InRow`, the title drawn at the row's start. `leading`: a glyph before the words
-///| (`Filled`). `clear`: the clear button while it holds words (called `clear_label`). `secure`: its words hidden as
-///| typed. `keyboard`: the keyboard it asks for and its action key (`hostapi::ime_action_*`: search, go, number,
-///| email, plain; a secure field's own unless said). `on_submit`: told as the action key gives its words up.
+///| (`Filled`). `clear`: the clear button while it holds words (its name is `words_here`'s). `secure`: its words hidden as
+///| typed, on the keyboard of a secret. `kind`: what it holds, which says the keyboard. `trailing`: one small thing at its
+///| end, before the clear button: a unit, a button that scans. `max_length`: how many letters a hand or a paste may leave
+///| in it. `on_submit`: told as the action key is pressed, to go on (`next.focus()`) or to send; unsaid, the keyboard goes.
+///| `read_only`: its words are read, picked and copied, not changed, with no keyboard and no clear button.
 ///| `disabled`: drawn at `press_off_alpha`, takes no input, clear or submit and no focus but what it has,
 ///| the keyboard let go at once.
 ///| `error`: optional `InlineNotice(..., tone=Danger)` shown underneath only when non-empty (zero wrapper nodes when absent).
@@ -273,19 +276,24 @@ pub fn TextField(
   style~ : FieldStyle = Filled,
   leading? : invar_icons::Icon,
   clear~ : Bool = true,
+  trailing? : (view::View) -> Unit,
   secure~ : Bool = false,
-  keyboard? : Int,
+  kind~ : FieldKind = Words,
+  max_length? : Int,
   on_submit? : () -> Unit,
+  read_only~ : () -> Bool = fn() { false },
   disabled~ : () -> Bool = fn() { false },
   error? : () -> Option[String],
 ) -> view::View {
+  let disabled = pressable_followed(parent, disabled)
   let said = said_or(label.unwrap_or(placeholder), placeholder)
-  let ime = match keyboard {
-    Some(k) => k
-    None => if secure { hostapi::ime_action_secret } else { hostapi::ime_action_none }
-  }
+  let ime = if secure { hostapi::ime_action_secret } else { entry_keyboard(kind) }
+  let clears = fn() { clear && !disabled() && !read_only() && field.text() != "" }
   let lane = if style == InRow && row_side_ctx.untracked(parent) is None { row_lane_ctx.untracked(parent) } else { None }
   let v = parent.box(fn(r : view::View) -> Unit {
+    if error is Some(_) {
+      let _ = entry_about(r, error=fn() { m_field_error_text(error) })
+    }
     let (lead, end_pad) : (() -> Double, () -> Double) = match (style, leading, lane) {
       (Filled, Some(_), _) => (fn() { mobile_tokens::field_lead_pad }, fn() { mobile_tokens::field_pad_x })
       (Filled, None, _) => (fn() { mobile_tokens::field_pad_x }, fn() { mobile_tokens::field_pad_x })
@@ -295,7 +303,7 @@ pub fn TextField(
         (side, side)
       }
       (InRow, _, None) => {
-        let side = m_field_in_row_side(r)
+        let side = row_side(r)
         text_column_ctx.provide_is(r, side)
         (fn() { side }, fn() { side })
       }
@@ -310,32 +318,46 @@ pub fn TextField(
       }
     }
     let _ = r.group_alpha(view::Live::By(fn() { if disabled() { mobile_tokens::press_off_alpha } else { 1.0 } }))
-    m_field_row(r, style, field, clear, lead, end_pad, disabled)
+    m_field_row(r, style, clears, lead, end_pad)
+    m_field_ground(r, field, disabled)
+    // (how much more of the row's end the clear button takes than there is while the field is empty)
+    let clear_more = fn() -> Double { if clears() { hit_of(r) - end_pad() } else { 0.0 } }
+    // (how much of the row `trailing` takes)
+    let end_w = signals::signal(0.0)
     match (style, leading, label) {
       (Filled, Some(g), _) => {
         let icon = Glyph(r, name=g, size=mobile_tokens::field_icon, ink=Ink::Secondary)
         let _ = icon.margin(view::Live::Is((0.0, 0.0, mobile_tokens::field_icon_gap, 0.0)))
       }
       (InRow, _, Some(title)) => {
-        let _ = stands_while_said(m_field_label(r, title, fn() {
-          lead() + (if clear && !disabled() && field.text() != "" { hit_of(r) } else { end_pad() })
-        }), title)
+        let _ = stands_while_said(m_field_label(r, title, fn() { lead() + end_pad() + end_w.get() }), title)
       }
       _ => ()
     }
-    let words = m_field_words(r, field, placeholder, said, m_field_style(style), secure=secure, ime=ime, on_submit?=on_submit, disabled~)
+    let words = m_field_words(r, field, placeholder, said, m_field_style(style), secure=secure, ime=ime, on_submit?=on_submit, disabled~, read_only~, max_length=max_length.unwrap_or(0), named=fn() { says_word(label) })
     match label {
       Some(title) if style == InRow => {
-        let _ = words.min_width(view::Live::By(fn() { Some(if title() != "" { mobile_tokens::in_row_input_min } else { 0.0 }) }))
+        // (the clear button takes its room of the words, never of the label: that stands still while one types)
+        let _ = words.min_width(view::Live::By(fn() { Some(if title() != "" { mobile_tokens::in_row_input_min - clear_more() } else { 0.0 }) }))
       }
       _ => ()
+    }
+    if trailing is Some(put) {
+      let _ = r.box(fn(end : view::View) -> Unit {
+        let _ = end.row(view::Live::Is(true)).shrink(view::Live::Is(0.0)).lines_up(view::Live::Is(Some(view::Along::Middle))).margin(view::Live::Is((mobile_tokens::sp_8, 0.0, 0.0, 0.0)))
+        pressable_holds(end, disabled)
+        end.reacts(fn() { end.laid_size_told() }, fn(now : Option[(Double, Double)]) -> Unit {
+          if now is Some((w, _)) { end_w.set(w + mobile_tokens::sp_8) }
+        })
+        put(end)
+      })
     }
     if clear {
       // (the clear button's room, given to it at once as words come and back to the words as they go)
       let _ = r.box(fn(room : view::View) -> Unit {
-        let _ = room.shrink(view::Live::Is(0.0)).width(view::Live::By(fn() { Some(if !disabled() && field.text() != "" { hit_of(room) } else { 0.0 }) }))
+        let _ = room.shrink(view::Live::Is(0.0)).width(view::Live::By(fn() { Some(if clears() { hit_of(room) } else { 0.0 }) }))
       })
-      m_field_clear(r, field, fn() { words_here(r).common.clear }, disabled~)
+      m_field_clear(r, field, fn() { words_here(r).common.clear }, disabled=fn() { disabled() || read_only() })
     }
   })
   match lane {
@@ -353,7 +375,7 @@ pub fn TextField(
 
 ///| A field of several lines showing and editing `field`: `placeholder` while empty (and what a screen reader calls it
 ///| unless `label` says), as tall as `min_lines` and growing a line at a time with its words up to `max_lines`, then
-///| scrolling inside. Return gives a new line. `disabled`: drawn at `press_off_alpha`, takes no focus/input and yields
+///| scrolling inside. Return gives a new line. `kind`, `max_length`, `read_only`: as a `TextField`'s. `disabled`: drawn at `press_off_alpha`, takes no focus/input and yields
 ///| drag to parent scroll. `error`: optional `InlineNotice(..., tone=Danger)` shown underneath only when non-empty.
 #render_thread
 pub fn TextArea(
@@ -364,13 +386,20 @@ pub fn TextArea(
   max_lines~ : Int = 8,
   style~ : FieldStyle = Filled,
   label? : () -> String,
+  kind~ : FieldKind = Words,
+  max_length? : Int,
+  read_only~ : () -> Bool = fn() { false },
   disabled~ : () -> Bool = fn() { false },
   error? : () -> Option[String],
 ) -> view::View {
+  let disabled = pressable_followed(parent, disabled)
   let type_style = m_field_style(style)
   let most = if max_lines < min_lines { min_lines } else { max_lines }
   let lane = if style == InRow && row_side_ctx.untracked(parent) is None { row_lane_ctx.untracked(parent) } else { None }
   let v = parent.box(fn(a : view::View) -> Unit {
+    if error is Some(_) {
+      let _ = entry_about(a, error=fn() { m_field_error_text(error) })
+    }
     let pad_y = match style {
       Filled => {
         let _ = surface(a, SurfaceKind::Well, radius=SurfaceRadius::R(mobile_tokens::field_r))
@@ -395,7 +424,7 @@ pub fn TextArea(
         })
       }
       (InRow, None) => {
-        let x = m_field_in_row_side(a)
+        let x = row_side(a)
         text_column_ctx.provide_is(a, x)
         view::Live::Is((x, pad_y, x, pad_y))
       }
@@ -405,7 +434,8 @@ pub fn TextArea(
     .shrink(view::Live::Is(0.0))
     .padding(pad)
     .group_alpha(view::Live::By(fn() { if disabled() { mobile_tokens::press_off_alpha } else { 1.0 } }))
-    let _ = m_field_words(a, field, placeholder, said_or(label.unwrap_or(placeholder), placeholder), type_style, min_lines=min_lines, max_lines=most, disabled~)
+    m_field_ground(a, field, disabled)
+    let _ = m_field_words(a, field, placeholder, said_or(label.unwrap_or(placeholder), placeholder), type_style, min_lines=min_lines, max_lines=most, ime=entry_keyboard(kind), disabled~, read_only~, max_length=max_length.unwrap_or(0), named=fn() { says_word(label) })
   })
   match lane {
     Some(line) => {

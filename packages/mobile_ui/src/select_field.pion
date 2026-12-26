@@ -20,7 +20,9 @@ import "view"
 
 ///| One choice in a `SelectSheet`: `value` is the stable identifier, `label` is shown on the row and in `SelectField`,
 ///| optional `detail` is a grey second line, optional `icon` leads the row, and optional `keywords` are searched
-///| alongside `label`, `detail` and `value`.
+///| alongside `label`, `detail` and `value`. `disabled`: there but not to be chosen now, passed over by the arrows.
+///| `group`: the heading it stands under, said on each of the options that stand together (a search keeps it over those
+///| it finds).
 #derive(Eq)
 pub struct SelectOption {
   pub value : String
@@ -28,6 +30,8 @@ pub struct SelectOption {
   pub detail : String
   pub icon : Option[invar_icons::Icon]
   pub keywords : String
+  pub disabled : Bool
+  pub group : String
 }
 
 ///|
@@ -37,8 +41,10 @@ pub fn SelectOption::new(
   detail~ : String = "",
   icon? : invar_icons::Icon,
   keywords~ : String = "",
+  disabled~ : Bool = false,
+  group~ : String = "",
 ) -> SelectOption {
-  SelectOption::{ value, label, detail, icon, keywords }
+  SelectOption::{ value, label, detail, icon, keywords, disabled, group }
 }
 
 ///| When a choice in `SelectSheet` is handed to `on_select`:
@@ -68,29 +74,13 @@ pub fn SelectWords::with(
   }
 }
 
-///| Whether `haystack` contains `needle` (already ASCII-lowercased).
-fn select_field_contains_lower(haystack : String, needle : String) -> Bool {
-  if needle == "" {
-    return true
-  }
-  headless_core::ascii_lower(haystack).contains(needle)
-}
-
-///| Indices of `options` matching `query` (trimmed, case-insensitive across `label`, `detail`, `value` and `keywords`).
+///| Indices of the `options` that a search for `query` finds by their label, detail, value or keywords (`search_for`; all
+///| for none typed).
 pub fn select_filter(options : Array[SelectOption], query : String) -> Array[Int] {
-  let q = headless_core::ascii_lower(headless_core::str_trim(query))
+  let finds = search_for(query)
   let out : Array[Int] = []
-  if q == "" {
-    for i in 0..<options.length() {
-      out.push(i)
-    }
-    return out
-  }
   for i, opt in options {
-    if select_field_contains_lower(opt.label, q) ||
-    select_field_contains_lower(opt.detail, q) ||
-    select_field_contains_lower(opt.value, q) ||
-    select_field_contains_lower(opt.keywords, q) {
+    if finds("\{opt.label} \{opt.detail} \{opt.value} \{opt.keywords}") {
       out.push(i)
     }
   }
@@ -130,6 +120,16 @@ fn select_field_has_value(options : Array[SelectOption], selected : Option[Strin
   }
 }
 
+///| Whether `value` may be chosen now: one of `options`, not off.
+fn select_field_can(options : Array[SelectOption], value : Option[String]) -> Bool {
+  for opt in options {
+    if Some(opt.value) == value {
+      return opt.value != "" && !opt.disabled
+    }
+  }
+  false
+}
+
 ///| Deduplicated option index built once per `options()` update (first occurrence wins for duplicate `value`s; empty
 ///| `value`s are excluded so every key handed to `scrolls_reused` is unique and O(1)-indexed by `by_value`).
 struct SelectFieldIndex {
@@ -157,7 +157,7 @@ fn select_field_build_index(options : Array[SelectOption]) -> SelectFieldIndex {
 }
 
 ///| Fallback option while a reused row is between keys or out of bounds.
-let select_field_empty_opt : SelectOption = SelectOption::{ value: "", label: "", detail: "", icon: None, keywords: "" }
+let select_field_empty_opt : SelectOption = SelectOption::new("", "")
 
 ///| Active error string for `error`, or `""` when none.
 fn select_field_error_text(error : Option[() -> Option[String]]) -> String {
@@ -190,6 +190,7 @@ pub fn SelectField(
   error? : () -> Option[String],
   disabled~ : () -> Bool = fn() { false },
 ) -> view::View {
+  let disabled = pressable_followed(parent, disabled)
   let has_value = fn() -> Bool {
     match value() {
       Some(s) => s != ""
@@ -238,7 +239,6 @@ pub fn SelectField(
             .padding(view::Live::Is((lead, 0.0, mobile_tokens::field_pad_x, 0.0)))
             .gap(view::Live::Is(mobile_tokens::field_icon_gap))
             .lines_up(view::Live::Is(Some(view::Along::Middle)))
-            .points(view::Live::Is(false))
             pressable_wash(cap, by=b, feel=PressFeel::Wash(SurfaceKind::Well), radius=SurfaceRadius::R(mobile_tokens::field_r))
             match (lead_by, leading) {
               (Some(f), _) => f(cap)
@@ -324,14 +324,21 @@ pub fn SelectField(
   }
 }
 
-///| A radio group's keys, wrapping round the filtered list, including rows outside the window.
-fn select_field_step(code : Int, i : Int, n : Int) -> Option[Int] {
-  if code == ui::key_code_home { Some(0) } else if code == ui::key_code_end { Some(n - 1) }
-  else if code == ui::key_code_left || code == ui::key_code_up {
-    Some(if i > 0 { i - 1 } else { n - 1 })
-  } else if code == ui::key_code_right || code == ui::key_code_down {
-    Some(if i + 1 < n { i + 1 } else { 0 })
-  } else { None }
+///| A radio group's keys from choice `i` of `n`, wrapping round the filtered list, including rows outside the window, past
+///| those that are `off`.
+fn select_field_step(code : Int, i : Int, n : Int, off~ : (Int) -> Bool) -> Option[Int] {
+  let (from, by) = if code == ui::key_code_home { (0, 1) } else if code == ui::key_code_end { (n - 1, n - 1) }
+  else if code == ui::key_code_left || code == ui::key_code_up { (i + n - 1, n - 1) }
+  else if code == ui::key_code_right || code == ui::key_code_down { (i + 1, 1) }
+  else { return None }
+  let mut to = from % n
+  for _k in 0..<n {
+    if !off(to) {
+      return Some(to)
+    }
+    to = (to + by) % n
+  }
+  Some(i)
 }
 
 ///| Bring a choice into the window only when it is not already wholly in sight.
@@ -392,6 +399,20 @@ pub fn SelectSheet(
       _ => ()
     }
   }
+  // (out of sight: made ready for the next opening. A list whose chosen row shows yet is laid out no further, the next
+  // opening puts it in the middle)
+  let put_by = fn() {
+    match signals::untracked(selected) {
+      Some(v) if query_field.text() == "" && select_field_has_value(signals::untracked(options), Some(v)) => {
+        going.set(None)
+        query_field.let_go()
+        let at : Map[String, Int] = Map::new()
+        for i, o in signals::untracked(options) { at.set(o.value, i) }
+        select_field_bring(place, at, at.get(v).unwrap_or(0), v)
+      }
+      _ => reset_search()
+    }
+  }
   let restart = fn() {
     committed.v = false
     draft.set(signals::untracked(selected))
@@ -415,7 +436,7 @@ pub fn SelectSheet(
         reset_search()
       }
     })
-    let draft_valid = fn() -> Bool { select_field_has_value(options(), draft.get()) }
+    let draft_valid = fn() -> Bool { select_field_can(options(), draft.get()) }
     let head = fn(hd : view::View) {
       match commit {
         CommitOnApply => {
@@ -445,7 +466,7 @@ pub fn SelectSheet(
             on_press=fn() {
               if !committed.v {
                 match signals::untracked(fn() { draft.get() }) {
-                  Some(v) if select_field_has_value(signals::untracked(options), Some(v)) => {
+                  Some(v) if select_field_can(signals::untracked(options), Some(v)) => {
                     committed.v = true
                     on_select(v)
                     host.close()
@@ -465,7 +486,7 @@ pub fn SelectSheet(
       detents=detents,
       presence?=presence,
       on_closed=fn() {
-        reset_search()
+        put_by()
         match on_closed {
           Some(f) => f()
           None => ()
@@ -523,12 +544,26 @@ pub fn SelectSheet(
               for i, k in filtered_keys() { at.set(k, i) }
               at
             }, fn(_a : Map[String, Int], _b : Map[String, Int]) -> Bool { false })
+            // (the headings that stand, each over the first of the choices shown that say it)
+            let heads = holder.memo(fn() {
+              let by_value = index().by_value
+              let over : Array[(String, String)] = []
+              let mut last = ""
+              for k in filtered_keys() {
+                let group = match by_value.get(k) { Some(o) => o.group; None => "" }
+                if group != "" && group != last {
+                  over.push((k, group))
+                }
+                last = group
+              }
+              over
+            })
             let pick = fn(v : String) {
               if v == "" { return }
               match commit {
                 CommitOnApply => draft.set(Some(v))
                 CommitOnTap => {
-                  if !committed.v && select_field_has_value(signals::untracked(options), Some(v)) {
+                  if !committed.v && select_field_can(signals::untracked(options), Some(v)) {
                     committed.v = true
                     draft.set(Some(v))
                     on_select(v)
@@ -560,7 +595,7 @@ pub fn SelectSheet(
                   let v = opt().value
                   v != "" && cur == Some(v)
                 }
-                let off = pressable_off_in(row, fn() { false })
+                let off = pressable_off_in(row, fn() { opt().disabled })
                 let pick_row = fn() {
                   let target = if row.tree.press_by_now() == Some(view::MenuBy::Keys) { going.untracked() } else { None }
                   going.set(None)
@@ -573,7 +608,8 @@ pub fn SelectSheet(
                   // More keys may arrive before the new window has been placed.
                   let current = going.untracked().unwrap_or(signals::untracked(key))
                   guard at.get(current) is Some(i) else { return false }
-                  guard select_field_step(k.code, i, ks.length()) is Some(to) else { return false }
+                  let by_value = signals::untracked(index).by_value
+                  guard select_field_step(k.code, i, ks.length(), off=fn(n) { by_value.get(ks[n]) is Some(o) && o.disabled }) is Some(to) else { return false }
                   let next = ks[to]
                   if to != i {
                     // A request belongs to this placement only, even if the row never arrives.
@@ -587,7 +623,8 @@ pub fn SelectSheet(
                   }
                   true
                 })
-                let bind = fn(radio : view::View) {
+                let bind = fn(row : view::View) {
+                  let radio = pressable_stop(row)
                   if commit == CommitOnTap {
                     // A second press on the current choice confirms it too.
                     let _ = radio.on_press(fn() {
@@ -603,6 +640,17 @@ pub fn SelectSheet(
                     }
                   })
                 }
+                let head = row.memo(fn() {
+                  let mine = opt().value
+                  let mut said = ""
+                  for h in heads() {
+                    if h.0 == mine { said = h.1 }
+                  }
+                  said
+                })
+                row.show(fn() { head() != "" }, at_once=true, contents=true, fn(slot : view::View) {
+                  let _ = SectionHeader(slot, title=head)
+                })
                 match lead_by {
                   Some(f) =>
                   row.pick(fn() { (opt().value, opt().detail != "") }, fn(slot : view::View, shape : (String, Bool)) -> Unit {
@@ -615,10 +663,11 @@ pub fn SelectSheet(
                         subtitle=fn() { opt().detail },
                         selected=is_sel,
                         on_select=pick_row,
+                        disabled=off,
                         lead_by=lead,
                       )
                     } else {
-                      RadioRow(slot, title=fn() { opt().label }, selected=is_sel, on_select=pick_row, lead_by=lead)
+                      RadioRow(slot, title=fn() { opt().label }, selected=is_sel, on_select=pick_row, disabled=off, lead_by=lead)
                     }
                     bind(radio)
                   }, at_once=true, contents=true)
@@ -633,6 +682,7 @@ pub fn SelectSheet(
                         icon?=icon,
                         selected=is_sel,
                         on_select=pick_row,
+                        disabled=off,
                       )
                     } else {
                       RadioRow(
@@ -641,6 +691,7 @@ pub fn SelectSheet(
                         icon?=icon,
                         selected=is_sel,
                         on_select=pick_row,
+                        disabled=off,
                       )
                     }
                     bind(radio)

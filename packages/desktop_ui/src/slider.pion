@@ -65,7 +65,8 @@ fn slider_steps(x : Double, snap : Double, down : Bool) -> Double {
 }
 
 ///| `x` as the range holds it: on it (not a number: at `min`; past an end, infinitely too: at that end), on the nearest
-///| step from `min` where it steps; frozen, `min`.
+///| step from `min` where it steps, or on `max`, where the steps do not come out on that (`0 … 10` by three: 0, 3, 6, 9,
+///| 10); frozen, `min`.
 fn SliderRange::value(self : SliderRange, x : Double) -> Double {
   if !self.live || x.is_nan() {
     return self.min
@@ -73,10 +74,33 @@ fn SliderRange::value(self : SliderRange, x : Double) -> Double {
   let c = if x < self.min { self.min } else if x > self.max { self.max } else { x }
   if self.snap > 0.0 {
     let v = self.min + ((c - self.min) / self.snap).round() * self.snap
-    if v > self.max { self.max } else { v }
+    if v > self.max || self.max - c < (c - v).abs() { self.max } else { v }
   } else {
     c
   }
+}
+
+///| What the behaviour counts by, least, most and one step: a stepped range by its stops from `0` (Invar's sliders know no
+///| stop between two steps), else as it is.
+fn SliderRange::counted(self : SliderRange) -> (Double, Double, Double) {
+  if self.live && self.snap > 0.0 {
+    (0.0, slider_steps(self.span, self.snap, false), 1.0)
+  } else {
+    (self.min, self.max, self.snap)
+  }
+}
+
+///| `x` as `counted` has it: which stop it stands on.
+fn SliderRange::count(self : SliderRange, x : Double) -> Double {
+  let v = self.value(x)
+  let (_, last, _) = self.counted()
+  if !(self.live && self.snap > 0.0) { v } else if v == self.max { last } else { ((v - self.min) / self.snap).round() }
+}
+
+///| The value `counted` has at `k`.
+fn SliderRange::of_count(self : SliderRange, k : Double) -> Double {
+  let (_, last, _) = self.counted()
+  if !(self.live && self.snap > 0.0) { k } else if k >= last { self.max } else { self.min + k * self.snap }
 }
 
 ///| Where `x` stands along the range, `0 … 1` (as `value` holds it).
@@ -101,21 +125,46 @@ fn SliderRange::gap(self : SliderRange, g : Double) -> Double {
   if !g.is_finite() || !(g > 0.0) { 0.0 } else if g > self.span { self.span } else { g }
 }
 
-///| How a slider's value is read out: its whole number where it steps by whole numbers (and a 64-bit Int holds it
-///| exactly), else its share of the range.
+///| How a slider's value is read out: its number, to the places it has (without a step, to those a hundredth of the range
+///| does); its share where the range is `0 … 1`, or where it is no number a Double holds exactly (`± 2^53`).
 pub fn slider_said_value(v : Double, min : Double, max : Double, snap : Double) -> String {
   let span = if max > min { max - min } else { 1.0 }
-  let r = v.round()
-  // (a whole number said as one only while it is one a 64-bit Int holds exactly (`± 2^53`): past that, its share)
-  if snap >= 1.0 && snap == snap.round() && min == min.round() && r.is_finite() && r >= -9007199254740992.0 && r <= 9007199254740992.0 {
-    r.to_int64().to_string()
-  } else {
-    "\{(slide_unit((v - min) / span) * 100.0).round().to_int()}%"
+  if !(v.abs() <= 9007199254740992.0) || min == 0.0 && max == 1.0 && snap < 1.0 {
+    return "\{(slide_unit((v - min) / span) * 100.0).round().to_int()}%"
   }
+  let mut places = 0
+  let mut whole = v
+  let mut hundredth = span / 100.0
+  while places < 6 && (whole - whole.round()).abs() > 1.0e-6 && (snap > 0.0 || hundredth < 1.0) {
+    places = places + 1
+    whole = whole * 10.0
+    hundredth = hundredth * 10.0
+  }
+  number_format(v, places~)
+}
+
+///| `on_change` for what a hand or a key moves, and what is called once it is done moving: `on_commit` told where it was
+///| left, nothing where it did not move.
+fn slider_tells[T](on_change : (T) -> Unit, on_commit : Option[(T) -> Unit]) -> ((T) -> Unit, () -> Unit) {
+  let left : signals::Ref[Option[T]] = signals::ref_new(None)
+  (
+    fn(x : T) {
+      left.v = Some(x)
+      on_change(x)
+    },
+    fn() {
+      if left.v is Some(x) {
+        left.v = None
+        if on_commit is Some(f) { f(x) }
+      }
+    },
+  )
 }
 
 ///| A slider called `label` (said, not drawn) of `value` from `min` to `max`, `on_change` told each new value (on the
-///| nearest `step` from `min` where one is said). `leading` and `trailing`: glyphs at its ends (the least and the most:
+///| nearest `step` from `min` where one is said); `on_commit` told where it was left, once a drag that moved it is let go
+///| and at each key that moves it (what saves goes there). `value_text`: how a value is read out (`slider_said_value`
+///| unless said: a unit is the app's to say). `leading` and `trailing`: glyphs at its ends (the least and the most:
 ///| a quiet speaker and a loud one). While `disabled`, it draws at `press_off_alpha`, takes no press, drag, key or
 ///| step, and still follows what `value` says. Its range made sound once (`SliderRange`): a value not a number reads as
 ///| `min`, one past an end as that end, a step that is no finite number over `0` as none, and a range that is none
@@ -131,24 +180,29 @@ pub fn Slider(
   parent : view::View,
   value~ : () -> Double,
   on_change~ : (Double) -> Unit,
+  on_commit? : (Double) -> Unit,
   min~ : Double = 0.0,
   max~ : Double = 1.0,
   step? : Double,
-  label~ : () -> String,
+  value_text? : (Double) -> String,
+  label? : () -> String,
   leading? : invar_icons::Icon,
   trailing? : invar_icons::Icon,
   disabled~ : () -> Bool = fn() { false },
   look~ : desktop_tokens::SliderLook = desktop_tokens::SliderLook::Standard,
   origin? : Double,
 ) -> view::View {
+  let label = field_name_of(parent, label)
   // (one range for the knob, the screen reader and `on_change`: frozen, off, where `min … max` is none)
   let range = slider_range(min, max, step.unwrap_or(0.0))
-  let disabled = if range.live { disabled } else { fn() { true } }
+  let disabled = if range.live { pressable_off(parent, disabled) } else { fn() { true } }
   let min = range.min
   let max = range.max
   let snap = range.snap
   let span = range.span
   let part = fn() { range.part(value()) }
+  let says = value_text.unwrap_or(fn(v) { slider_said_value(v, min, max, snap) })
+  let (tell, done) = slider_tells(on_change, on_commit)
   let (knob, knob_h) = look.knob()
   let r = knob / 2.0
   let put = fn(p : Double) {
@@ -161,16 +215,16 @@ pub fn Slider(
       if snap > 0.0 || next == min || next == max {
         desktop_tokens::haptic_select()
       }
-      on_change(next)
+      tell(next)
     }
   }
-  parent.box(fn(row : view::View) -> Unit {
+  natural_w(parent.box(fn(row : view::View) -> Unit {
     let hit = hit_of(row)
     let _ = row
     .row(view::Live::Is(true))
     .height(view::Live::Is(Some(hit)))
     .lines_up(view::Live::Is(Some(view::Along::Middle)))
-    .group_alpha(view::Live::By(fn() { if disabled() { desktop_tokens::press_off_alpha } else { 1.0 } }))
+    .group_alpha(view::Live::By(pressable_off_alpha(row, disabled)))
     let end_glyph = fn(icon : invar_icons::Icon, gap : (Double, Double)) {
       let g = Glyph(row, name=icon, size=desktop_tokens::slider_glyph, ink=Ink::Secondary)
       let _ = g.margin_logical(view::Live::By(fn() {
@@ -187,12 +241,16 @@ pub fn Slider(
     let hand = SlideHand::new([way], reach=r, inset=r, disabled~)
     let carried = fn() { hand.held() >= 0 }
     let track_of : signals::Ref[Option[view::View]] = signals::ref_new(None)
-    let track = headless::slider(row, label, fn() { range.value(value()) }, min~, max~, step=snap, fn(to) {
-      put((to - min) / span)
+    let (first, last, step) = range.counted()
+    let track = headless::slider(row, label, fn() { range.count(value()) }, min=first, max=last, step~, fn(to) {
+      put((range.of_count(to) - min) / span)
+      done()
     }, fn(s, state) {
       track_of.v = Some(s)
-      let _ = gives_way(s).height(view::Live::Is(Some(hit))).center().cursor(view::Live::Is(Some(view::Cursor::Arrow)))
+      // (a track has nothing in it to be as wide as)
+      let _ = gives_way(s).basis(view::Live::Is(Some(desktop_tokens::row_field_w))).height(view::Live::Is(Some(hit))).center().cursor(view::Live::Is(Some(view::Cursor::Arrow)))
       hand.settle(s, [part])
+      if on_commit is Some(_) { s.reacts(carried, fn(on : Bool) { if !on { done() } }, at_start=false) }
       // (a scrubber's played part and knob as engaged, `0` at rest … `1` with the pointer on it, dragged or the keys
       // on it: one way on the hover's tempo, from where it is drawn)
       let lit = if look.knob_on_engage() {
@@ -223,7 +281,7 @@ pub fn Slider(
         way.stop()
         knob_ctl.stop()
       })
-    }, disabled~, value_text=fn(v) { slider_said_value(v, min, max, snap) }, drag=fn(d) {
+    }, disabled~, value_text=fn(k) { says(range.of_count(k)) }, drag=fn(d) {
       guard track_of.v is Some(s) else { return }
       if hand.at(s, d) is Some((_, p)) {
         way.put(p)
@@ -233,9 +291,10 @@ pub fn Slider(
         put(p)
       }
     })
-    let _ = track
+    let _ = track.says_over(fn(s : view::Said) -> view::Said { view::Said::{ ..s, range: Some((min, range.value(value()), max)) } })
+    field_control(slide_keys(track, disabled), label, off=disabled)
     if trailing is Some(g) {
       end_glyph(g, (desktop_tokens::slider_glyph_gap, 0.0))
     }
-  })
+  }), w=desktop_tokens::row_field_w)
 }

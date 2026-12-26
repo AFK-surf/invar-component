@@ -1,0 +1,183 @@
+///| A whole page under its bar (organism, over `ScrollColumn`, `NavBar` and `FootBar`), joined once for every app: what
+///| `children` lays goes down one column that scrolls under the bar, and at rest nothing of it stands under the bar, the
+///| status bar or what stands on the foot. A page made of the parts by hand has to say each of these to the others:
+///|
+///| - the column starts where the bar ends, however many lines a large title takes and however large the type is;
+///| - a large title goes under the bar with this column's scroll, is never left part way, and the page is tall enough
+///|   for all of it to go under, however little it holds;
+///| - what stands on the foot (`foot`) keeps its own height clear under the last row, and what scrolls softens out under it.
+///|
+///| A page pushed on a `NavStack` gives `on_back`; the page a stack starts from gives none. Its buttons are said, not drawn
+///| (`on_back`, `actions`), so the page need not know where it stands: beside the stack's first page, with nothing under it to
+///| go back to, it shows no Back; on a device whose system draws the app's bars, they are the system's (`NavBar`). In a tab of a
+///| `MobileShell` its rows and its foot stand clear of the tab bar too.
+
+import "invar_icons"
+import "mobile_tokens"
+import "paint"
+import "signals"
+import "ui"
+import "view"
+
+///| A page titled `title` (its `mode`: in the bar's middle, or large and going under it), filling what holds it.
+///| `subtitle`: a small line under the title, wherever that stands: large, or in the bar's middle.
+///| `on_back`: a Back button at the bar's start; `closes`: asked as a person leaves the page, in a `NavStack` or a `Sheet` (that
+///| button, the system's Back, `Escape`, a swipe, the tab pressed again, the sheet sent away); `false` keeps it, and is where to
+///| ask whether to throw away what was typed. `NavController::pop` asks nothing; `actions`: the buttons at its end (`BarAction`, followed; `actions_label`, what
+///| their group is called). What no `BarAction` says is drawn by the page itself: `leading` in Back's place, `trailing` at the
+///| end (up to two round buttons, or one `IconGroup`), and then the page draws its Back too. `foot`: what stands on the screen's
+///| foot, side by side (the one that takes what is left in
+///| a box that gives way: `gives_way`). `scroll`: the page's own, where an app reads it or sends it somewhere. `gap`:
+///| between two things in its column. `scrolls` `false`: `children` lays over the whole page what scrolls by itself (one long
+///| `WindowedList`, `SwipeTabs`, a `ScrollColumn` with a `PullToRefresh` over it), which finds its room and folds the title with
+///| nothing said; `scroll` and `gap` are then its own. `over_tabs`: in a tab of a `MobileShell` it stands over the tab bar,
+///| which goes away while it is in front (`stands_over_tabs`). Unsaid, a page a `NavStack` pushed that has a `foot` does: two
+///| bars, one on the other, leave a small phone no page. `false` keeps the tabs under such a foot; `true` is for a pushed
+///| page that lays its own there (a composer). `picture`: drawn in a box from edge to edge at the page's top, up under the
+///| status bar and the page's buttons, `picture_h` tall (`page_picture_share` of the window at most), the first thing in the
+///| column. With `mode` `.Large` the title stands on its foot, white on a shade; the bar's canvas comes as that goes under it,
+///| or as the picture does, and the title in the bar with it. Pulled down on iOS the picture grows to fill what opens over it,
+///| not with motion reduced. Only on a page that `scrolls`.
+#render_thread
+pub fn NavPage(
+  parent : view::View,
+  title~ : () -> String,
+  subtitle? : () -> String,
+  mode~ : TitleMode = TitleMode::Inline,
+  on_back? : () -> Unit,
+  closes~ : () -> Bool = fn() { true },
+  actions? : () -> Array[BarAction],
+  actions_label? : () -> String,
+  leading? : (view::View) -> Unit,
+  trailing? : (view::View) -> Unit,
+  foot? : (view::View) -> Unit,
+  scroll? : view::Scroll,
+  scrolls~ : Bool = true,
+  gap~ : Double = 0.0,
+  over_tabs? : Bool,
+  picture? : (view::View) -> Unit,
+  picture_h~ : Double = mobile_tokens::page_picture_h,
+  children~ : (view::View) -> Unit,
+) -> view::View {
+  debug_assert(picture is None || scrolls, "NavPage: a `picture` stands in the page's own column, which a page with `scrolls=false` has not")
+  let may : signals::Ref[() -> Bool] = signals::ref_new(closes)
+  let on_back = match on_back {
+    Some(back) => Some(fn() { if (may.v)() { back() } })
+    None => None
+  }
+  let said = leading is None && trailing is None
+  let start = match (leading, on_back) {
+    (Some(f), _) => Some(f)
+    (None, Some(back)) if !said => Some(fn(l : view::View) -> Unit {
+      let _ = IconButton(l, icon=invar_icons::chevron_left(), label=fn() { words_here(l).common.back }, on_press=back)
+    })
+    _ => None
+  }
+  let back = if said { on_back } else { None }
+  let leads = leading is Some(_) || on_back is Some(_)
+  // (over a picture the bar's own title is the inline one: a large one is on the picture)
+  let on_picture = picture is Some(_) && mode == TitleMode::Large
+  let mode = if picture is Some(_) { TitleMode::Inline } else { mode }
+  // (a tab's page on a ground of the shell's own has that under it, no canvas)
+  let bare = picture is None && page_here(parent) is Some(_) && page_behind_ctx.untracked(parent) is Some(_)
+  parent.box(fn(window : view::View) -> Unit { system_frame_in(if bare { window.fill() } else { screen(window) }, children=fn(v : view::View) -> Unit {
+    may.v = leave_asked(v, closes)
+    if over_tabs.unwrap_or(foot is Some(_) && nav_stack_pushed_ctx.untracked(v)) { stands_over_tabs(v) }
+    bar_seat_turn(v, fn() { true })
+    // (how far down the column starts, told by the bar as its title wraps)
+    let room = signals::signal(signals::untracked(fn() { nav_bar_room(v, mode~, leads~) }))
+    // (how tall what stands on the foot is laid out; a button's till it is)
+    let foot_h = signals::signal(mobile_tokens::btn_l)
+    let round = page_here(v)
+    let under = page_room(v).1
+    let tail = fn() { if foot is Some(_) { mobile_tokens::foot_of(v) + foot_h.get() + mobile_tokens::sp_24 } else { under() } }
+    let page = page_provide(v, top=fn() { room.get() }, foot=tail, edge?=if foot is Some(_) { Some(tail) } else if round is Some(p) { p.edge } else { None })
+    if round is Some(p) {
+      p.scrolled(v, fn() { page.scroll() })
+    }
+    let sc = scroll.unwrap_or(view::Scroll::list())
+    let window = base_overlay_size(v)
+    let tall = fn() { let h = window().1; if h > 0.0 { picture_h.min(h * mobile_tokens::page_picture_share) } else { picture_h } }
+    let name_h = signals::signal(0.0)
+    if scrolls {
+      let _ = ScrollColumn(v, scroll=sc, gap~, top?=if picture is Some(_) { Some(fn(_v) { 0.0 }) } else { None }, children=fn(col : view::View) -> Unit {
+        if picture is Some(draw) {
+          nav_page_picture(col, draw, tall, sc, fn(at) {
+            if on_picture { nav_page_name(at, title, subtitle, name_h, away=fn() { nav_page_under(v, sc, tall() - mobile_tokens::sp_20) }) }
+          })
+        }
+        if mode == TitleMode::Large && leads {
+          nav_fold_room(col, v, fn() { room.get() })
+        }
+        children(col)
+      })
+    } else {
+      let _ = v.box(fn(body : view::View) -> Unit { children(body.over(view::Live::Is(true))) })
+    }
+    match foot {
+      Some(f) => {
+        let _ = FootBar(v, children=fn(row : view::View) -> Unit {
+          row.reacts(fn() { row.laid_size_told() }, fn(size : Option[(Double, Double)]) -> Unit { if size is Some((_, h)) { foot_h.set(h) } })
+          f(row)
+        })
+      }
+      None => ()
+    }
+    let bar = if picture is Some(_) {
+      let at = v.box(fn(at : view::View) -> Unit { let _ = at.over(view::Live::Is(true)).points(view::Live::Is(false)) })
+      // (the canvas as the name's top comes to the bar, the title once the name is gone; with none on it, as the picture goes)
+      let title = fn() { nav_page_under(v, sc, tall() - (if on_picture { mobile_tokens::sp_20 } else { mobile_tokens::navbar_edge_below })) }
+      let canvas = fn() { title() || on_picture && nav_page_under(v, sc, tall() - mobile_tokens::sp_20 - name_h.get() - mobile_tokens::sp_8) }
+      navbar_over_ctx.provide_is(at, Some(NavbarOver::{ canvas, title }))
+      at
+    } else {
+      v
+    }
+    let _ = NavBar(bar, title~, subtitle?=subtitle, mode~, scrolled=fn() { if page.scroll() is Some(sc) { sc.drawn_now() } else { 0.0 } }, scroll=fn() { page.scroll() }, room~, leading?=start, trailing?=trailing, actions?=actions, actions_label?=actions_label, back?=back)
+  }) })
+}
+
+///| Whether what stands `y` down the page `v`'s column, on `sc`, has gone up to the foot of its bar's row (followed).
+fn nav_page_under(v : view::View, sc : view::Scroll, y : Double) -> Bool {
+  sc.drawn_now() >= y - navbar_top(v) - mobile_tokens::bar_h
+}
+
+///| The picture at a page's top, `tall`, from side to side of the window whatever the column keeps clear of, `draw` in it and
+///| `on_it` over that. Pulled past its top it is drawn as much larger, about its foot, as fills what opens over it.
+fn nav_page_picture(col : view::View, draw : (view::View) -> Unit, tall : () -> Double, sc : view::Scroll, on_it : (view::View) -> Unit) -> Unit {
+  let _ = col.box(fn(top : view::View) -> Unit {
+    let _ = top
+    .shrink(view::Live::Is(0.0))
+    .height(view::Live::By(fn() { Some(tall()) }))
+    .margin(view::Live::By(fn() { (-mobile_tokens::safe_left(top), 0.0, -mobile_tokens::safe_right(top), 0.0) }))
+    let _ = top.box(fn(drawn : view::View) -> Unit {
+      let _ = drawn
+      .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
+      .scale(view::Live::By(fn() {
+        let past = sc.past_drawn_now()
+        if past > 0.0 && !ui::reduced_motion() { 1.0 + past / tall() } else { 1.0 }
+      }), about=view::Pivot::At(0.5, 1.0))
+      draw(drawn)
+    })
+    on_it(top)
+  })
+}
+
+///| A page's name on the foot of its picture `at`, `second` under it, white on a shade that comes in from nothing over them;
+///| how tall the two are told to `tall`. `away`: gone under the bar, whose title is read in its place.
+fn nav_page_name(at : view::View, title : () -> String, second : Option[() -> String], tall : signals::Signal[Double], away~ : () -> Bool) -> Unit {
+  let _ = at.box(fn(shade : view::View) -> Unit {
+    let _ = shade
+    .over(view::Live::Is(true), edges=(Some(0.0), None, Some(0.0), Some(0.0)))
+    .points(view::Live::Is(false))
+    .gradient(view::Live::Is(Some(paint::linear_gradient(from=mobile_tokens::with_alpha(mobile_tokens::on_media_fill, 0.0), to=mobile_tokens::on_media_fill))))
+    .padding(view::Live::By(fn() { (mobile_tokens::safe_left(shade) + mobile_tokens::page_x, mobile_tokens::page_picture_shade_in, mobile_tokens::safe_right(shade) + mobile_tokens::page_x, mobile_tokens::sp_20) }))
+    let _ = shade.box(fn(words : view::View) -> Unit {
+      let _ = base_sized(words.points(view::Live::Is(false)), fn(_w, h) { tall.set(h) })
+      let _ = navbar_said_title(Label(words, text=title, style=mobile_tokens::TextStyle::Title1, ink=Ink::OnMedia, wrap=true, max_lines=navbar_large_lines), title, away~)
+      if second is Some(f) {
+        let _ = stands_while_said(Label(words, text=f, style=mobile_tokens::TextStyle::Subheadline, ink=Ink::OnMedia, wrap=true, max_lines=navbar_large_lines).hides(view::Live::By(away)), f)
+      }
+    })
+  })
+}

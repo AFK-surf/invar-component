@@ -2,8 +2,10 @@
 ///| glass, a target a finger misses, words too small to read, words crowding a corner), a screen at rest that still
 ///| draws, and motion said on a host that draws only the frames asked for that never moves.
 
+import "invar_audit"
 import "halt"
 import "mobile_tokens"
+import "signals"
 import "ui"
 import "view"
 
@@ -11,17 +13,6 @@ import "view"
 pub fn min_target(android : Bool) -> Double {
   if android { 48.0 } else { 44.0 }
 }
-
-///| The roles a finger presses.
-let pressed_roles : Array[view::Role] = [
-  view::Role::Button,
-  view::Role::Switch,
-  view::Role::Tab,
-  view::Role::Radio,
-  view::Role::Checkbox,
-  view::Role::MenuItem,
-  view::Role::Link,
-]
 
 ///| How far a docked bar's frosted glass may stand off the screen's sides and its head or foot (`mobile_native_faults`).
 let audit_bar_slack : Double = 0.5
@@ -54,40 +45,7 @@ pub fn mobile_native_faults(t : ui::Tester, allow_glass~ : Bool = false, android
   let out : Array[String] = []
   let drawn = t.drawn()
   // (1) no scroll that scrolls up and down inside another that does
-  match ui::view_tree() {
-    Some(tree) => {
-      let scrollers : Array[(view::NodeId, Double, Double, Double, Double)] = []
-      for d in drawn {
-        if tree.is_scroller(d.id) && d.w > 0.0 && d.h > 0.0 {
-          scrollers.push((d.id, d.x, d.y, d.w, d.h))
-        }
-      }
-      // (up and down unless it is itself the node a scroll across scrolls in: read off its Scroll, never guessed from
-      // how wide what it holds is, so a row across that all fits, or a column holding a wide row, reads as it is)
-      let vertical = fn(s : (view::NodeId, Double, Double, Double, Double)) -> Bool {
-        match tree.view_of(s.0) {
-          Some(v) =>
-          match v.scroll_holding(across=true) {
-            Some(sc) =>
-            match sc.shown_by() {
-              Some(host) => host.id() != s.0
-              None => true
-            }
-            None => true
-          }
-          None => true
-        }
-      }
-      for outer in scrollers {
-        for inner in scrollers {
-          if outer.0 != inner.0 && tree.holds(outer.0, inner.0) && vertical(outer) && vertical(inner) {
-            out.push("nested vertical scroll: a scroller at (\{inner.1}, \{inner.2}) \{inner.3}×\{inner.4} scrolls inside another at (\{outer.1}, \{outer.2})")
-          }
-        }
-      }
-    }
-    None => ()
-  }
+  out.extend(invar_audit::nested_scroll_faults(t))
   // (2) no glass, but where a subtree says a material of glass (`SurfaceMaterial::Frosted`: its docked bars frosted, a
   // bar across the screen at its head or its foot and nowhere else; `LiquidGlass`: its floating chrome): glass of that
   // kind is its own, every other glass a fault
@@ -111,7 +69,7 @@ pub fn mobile_native_faults(t : ui::Tester, allow_glass~ : Bool = false, android
     }
   }
   // (3) every target a finger reaches
-  for role in pressed_roles {
+  for role in invar_audit::pressed_roles {
     for n in t.all(role) {
       if n.hidden || n.disabled {
         continue
@@ -126,10 +84,12 @@ pub fn mobile_native_faults(t : ui::Tester, allow_glass~ : Bool = false, android
       }
     }
   }
-  // (4) nothing read under 12pt
+  // (4) nothing read under 12pt as it is drawn, whatever size of words the reader asked for
+  let scale = signals::untracked(fn() { mobile_tokens::type_scale() })
   for d in drawn {
-    if d.words.length() > 0 && d.alpha > 0.01 && d.words_look.size < mobile_tokens::t_min - 0.01 {
-      out.push("small words: \"\{d.words}\" at \{d.words_look.size}pt, under \{mobile_tokens::t_min}pt")
+    let size = ui::sp_at(scale, d.words_look.size)
+    if d.words.length() > 0 && d.alpha > 0.01 && size < mobile_tokens::t_min - 0.01 {
+      out.push("small words: \"\{d.words}\" at \{size}pt, under \{mobile_tokens::t_min}pt")
     }
   }
   // (5) words and square pieces clear of a rounded container's corners, and every scroller bounded
@@ -140,8 +100,14 @@ pub fn mobile_native_faults(t : ui::Tester, allow_glass~ : Bool = false, android
       Some(tree) => align_grounds(tree, drawn, sw, sh).1
       None => []
     }
+    let letters = invar_audit::disc_letters(drawn)
     for f in corners {
-      if !audit_is_cut_at_corner(cuts, f) {
+      // (an avatar's initials, clear of its round)
+      let mut own = false
+      for words in letters {
+        own = own || f.starts_with("corner_clearance: \{words} in ")
+      }
+      if !own && !audit_is_cut_at_corner(cuts, f) {
         out.push("corner: " + f)
       }
     }
@@ -343,7 +309,7 @@ let audit_shadow_sigmas : Double = 1.0
 fn shadow_cut_faults(t : ui::Tester, drawn : Array[view::Drawn]) -> Array[String] {
   let out : Array[String] = []
   guard ui::view_tree() is Some(tree) else { return out }
-  let scrollers = align_scrollers(tree, drawn)
+  let scrollers = invar_audit::align_scrollers(tree, drawn)
   let (sw, _) = t.size()
   for s in drawn {
     if !tree.is_scroller(s.id) || !s.clips || s.w <= 0.0 {
@@ -370,7 +336,7 @@ fn shadow_cut_faults(t : ui::Tester, drawn : Array[view::Drawn]) -> Array[String
     // A parent or inner scroller going the other way can carry the node past this edge.
     let told = fn(k : Int, inner : view::NodeId) -> Bool {
       let i = bounds.owners[k]
-      i >= 0 && !align_scrolled(tree, scrollers, Some(drawn[i].id), inner, !across)
+      i >= 0 && !invar_audit::align_scrolled(tree, scrollers, Some(drawn[i].id), inner, !across)
     }
     for d in drawn {
       let (blur, dy, ink) = d.shadow
@@ -387,7 +353,7 @@ fn shadow_cut_faults(t : ui::Tester, drawn : Array[view::Drawn]) -> Array[String
         let foot = d.y + d.h + dy + reach
         if (told(1, d.id) && top < bounds.y0 - 0.5) || (told(3, d.id) && foot > bounds.y1 + 0.5) {
           out.push(
-            "\{tree.drawn_name(d.id)} at (\{d.x}, \{d.y}) \{d.w}×\{d.h} casts a shadow from \{top} to \{foot}, cut by the row scrolling across within (\{bounds.x0}, \{bounds.y0}) \{width}×\{sh}: leave it room above and below",
+            "\{invar_audit::named(tree, d)} casts a shadow from \{top} to \{foot}, cut by the row scrolling across within (\{bounds.x0}, \{bounds.y0}) \{width}×\{sh}: leave it room above and below",
           )
         }
       } else {
@@ -401,7 +367,7 @@ fn shadow_cut_faults(t : ui::Tester, drawn : Array[view::Drawn]) -> Array[String
         let cut_end = told(2, d.id) && bounds.x1 < sw - 0.5 && end > bounds.x1 + 0.5
         if cut_start || cut_end {
           out.push(
-            "\{tree.drawn_name(d.id)} at (\{d.x}, \{d.y}) \{d.w}×\{d.h} casts a shadow from \{start} to \{end} across, cut by the column scrolling within (\{bounds.x0}, \{bounds.y0}) \{width}×\{sh}: leave it room at its sides",
+            "\{invar_audit::named(tree, d)} casts a shadow from \{start} to \{end} across, cut by the column scrolling within (\{bounds.x0}, \{bounds.y0}) \{width}×\{sh}: leave it room at its sides",
           )
         }
       }
@@ -422,18 +388,8 @@ pub fn assert_mobile_native(t : ui::Tester, label~ : String = "", allow_glass~ :
   }
 }
 
-///| How many frames a host that draws only those asked for draws over the next `ms` (each display frame walked by
-///| `Tester::frame_as_host`), without altering the `Tester`'s host-recording state.
-pub fn host_frames_over(t : ui::Tester, ms : Double) -> Int {
-  let mut drew = 0
-  let end = t.time() + ms
-  while t.time() < end {
-    if t.frame_as_host() {
-      drew = drew + 1
-    }
-  }
-  drew
-}
+///| How many frames a host that draws only those asked for draws over the next `ms` (`invar_audit::host_frames_over`).
+pub fn host_frames_over(t : ui::Tester, ms : Double) -> Int { invar_audit::host_frames_over(t, ms) }
 
 ///| How many frames over `ms` the system's text caret may draw at rest: where the keys are in a text field (a composer, a
 ///| search line, a sheet's field), its caret blinks as the platform's does (`ui::caret_blink_ms` shown, as long hidden),
@@ -457,25 +413,6 @@ pub fn assert_idle_quiet(t : ui::Tester, ms~ : Double = 1000.0, most~ : Int = 0,
       loc="mobile_audit/audit.pion",
     )
   }
-}
-
-///| Whether the words reading `s` are drawn cut short (an ellipsis or lines left off), or not drawn
-///| at all.
-pub fn words_cut(t : ui::Tester, s : String) -> Bool {
-  match ui::view_tree() {
-    Some(tree) => {
-      for d in t.drawn() {
-        if d.words == s {
-          match tree.view_of(d.id) {
-            Some(v) => return v.words_cut_now()
-            None => ()
-          }
-        }
-      }
-    }
-    None => ()
-  }
-  true
 }
 
 ///| What a state change moves, seen as a host that draws only the frames asked for sees it: `act` (a press, a signal
@@ -596,13 +533,12 @@ pub fn assert_lands_near(
   (at[k], k)
 }
 
-///| `n` frames' time at 60Hz, walked as a host that draws only the frames asked for (`Tester::frame_as_host`): what is on
-///| its way goes on to its rest, every frame of it held to the Tester's own checks, and a screen at rest costs nothing.
-///| For waiting till something is over; a test that counts its frames, or walks them at another rate, takes
-///| `Tester::frames`.
-pub fn walk_on(t : ui::Tester, n : Int) -> Unit {
-  let end = t.time() + n.to_double() * 16.0
-  while t.time() < end {
-    let _ = t.frame_as_host()
-  }
-}
+///| `n` frames' time at 60Hz, walked as a host that draws only the frames asked for (`invar_audit::walk_on`): how a test
+///| waits till something is over.
+pub fn walk_on(t : ui::Tester, n : Int) -> Unit { invar_audit::walk_on(t, n) }
+
+///| The words of `d`, cut short as drawn (`invar_audit::words_cut`).
+pub fn words_cut(t : ui::Tester, s : String) -> Bool { invar_audit::words_cut(t, s) }
+
+///| The words cut short in `t` now (`invar_audit::cut_words`).
+pub fn cut_words(t : ui::Tester) -> Array[String] { invar_audit::cut_words(t) }

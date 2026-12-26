@@ -8,7 +8,8 @@
 ///|   panel back to the share it said at first.
 ///| - `SplitView`: a sidebar `split_sidebar_w` wide at first beside a detail filling the rest, its width dragged
 ///|   between `split_sidebar_least` and `split_sidebar_most` (never leaving the detail under `split_detail_least`),
-///|   stepped by the keys, put back by a double click.
+///|   stepped by the keys, put back by a double click. `folded` puts the sidebar away whole, and a window with too little
+///|   room for both does by itself (`side_fold`).
 ///|
 ///| A handle is laid out as its `1pt` rule (`a_split_line`), reaching `split_reach` across over the panes beside it,
 ///| the pointer a two-headed arrow over it; under the pointer, held or with the keyboard's focus the rule turns the
@@ -18,6 +19,7 @@
 ///| pointer. Disabled, a handle takes no drag, key or focus and the pointer
 ///| stays an arrow.
 
+import "collections"
 import "desktop_tokens"
 import "headless"
 import "signals"
@@ -34,24 +36,35 @@ pub enum PanelsDirection {
   PanelsDown
 }
 
-///| A panel as the group keeps it: which it is (`id`, given as it is made, never another's), the share it said at
-///| first (`-1`: none), its least and most share.
+///| A panel as the group keeps it: which it is (`id`, given as it is made, never another's), its node and what holds that
+///| in the group, from it out (shown again it is a new node in the same place), the share it said at first (`-1`: none),
+///| its least and most share.
 struct ResizablePanelSaid {
   id : Int
+  node : view::View
+  held : Array[view::NodeId]
   said : Double
   least : Double
   most : Double
 }
 
-///| A group as its parts read it: which way it lies, its panels in the order made (those let go of taken out; `made`
-///| counts each change of them, followed: a panel's share is read again as one comes or goes), the shares a handle
-///| moved them to (empty: as said), how many handles it holds, the next panel's id, and its node.
+///| A handle as the group keeps it: its node, and how many panels stand before it.
+struct ResizableHandleSaid {
+  node : view::View
+  mut after : Int
+}
+
+///| A group as its parts read it: which way it lies, its panels and its handles in the order they stand (those let go of
+///| taken out; `made` counts each change of them, followed: a panel's share is read again as one comes or goes), what a
+///| handle moved the panels to, each as much of what they come to together (empty: as said), what those let go of had of
+///| it, each by what held it, the next panel's id, and its node.
 struct ResizableGroupInfo {
   across : Bool
   panels : Array[ResizablePanelSaid]
   made : signals::Signal[Int]
   moved : signals::Signal[Array[Double]]
-  handles : signals::Ref[Int]
+  handles : Array[ResizableHandleSaid]
+  went : Array[(Array[view::NodeId], Double)]
   next : signals::Ref[Int]
   node : view::View
 }
@@ -201,16 +214,17 @@ pub fn resizable_traded(a : (Double, Double, Double), b : (Double, Double, Doubl
 fn ResizableGroupInfo::shares(self : ResizableGroupInfo) -> Array[Double] {
   let _ = self.made.get()
   let moved = self.moved.get()
-  if moved.length() == self.panels.length() {
-    return moved
-  }
+  let as_moved = moved.length() == self.panels.length()
   let said : Array[Double] = []
   let bounds : Array[(Double, Double)] = []
   for p in self.panels {
     said.push(p.said)
     bounds.push((p.least, p.most))
   }
-  resizable_fit_shares(resizable_said_shares(said), bounds)
+  let out = resizable_fit_shares(resizable_said_shares(if as_moved { moved } else { said }), bounds)
+  // (told no finer than is ever seen: a panel no handle trades is laid out again for no rounding of the sum)
+  for i, v in out { out[i] = (v * 1.0e6).round() / 1.0e6 }
+  out
 }
 
 ///| Where the panel `id` stands among the group's panels now, `-1` where it is gone.
@@ -223,74 +237,109 @@ fn ResizableGroupInfo::place(self : ResizableGroupInfo, id : Int) -> Int {
   -1
 }
 
+///| Its panels and its handles put in the order they stand in it, whenever each was made.
+fn ResizableGroupInfo::sorts(self : ResizableGroupInfo) -> Unit {
+  let had = self.panels.copy()
+  self.panels.clear()
+  self.sorts_in(self.node, had)
+}
+
+///| What `v` holds gone through in order: each of the panels `had` that it comes to put in its place, each handle told how
+///| many are before it.
+fn ResizableGroupInfo::sorts_in(self : ResizableGroupInfo, v : view::View, had : Array[ResizablePanelSaid]) -> Unit {
+  for k in v.kids() {
+    if collections::arr_find_first(had, fn(p) { p.node.same(k) }) is Some(p) {
+      self.panels.push(p)
+    } else if collections::arr_find_first(self.handles, fn(h) { h.node.same(k) }) is Some(h) {
+      h.after = self.panels.length()
+    } else {
+      self.sorts_in(k, had)
+    }
+  }
+}
+
+///| What holds `p` in the group, from what it is made in out.
+fn ResizableGroupInfo::holders(self : ResizableGroupInfo, p : view::View) -> Array[view::NodeId] {
+  let out : Array[view::NodeId] = []
+  let mut at = p.parent()
+  while at is Some(v) && !v.same(self.node) {
+    out.push(v.id())
+    at = v.parent()
+  }
+  out
+}
+
+///| What a panel now held by `held` had as it was let go of there, taken out of those kept: the one gone from the
+///| nearest place.
+fn ResizableGroupInfo::comes_back(self : ResizableGroupInfo, held : Array[view::NodeId]) -> Option[Double] {
+  for id in held {
+    if collections::arr_search_by(self.went, fn(w) { w.0.contains(id) }) is Some(i) {
+      return Some(self.went.remove(i).1)
+    }
+  }
+  None
+}
+
 ///| The share of the `i`th panel now (followed).
 fn ResizableGroupInfo::share(self : ResizableGroupInfo, i : Int) -> Double {
   let s = self.shares()
   if i >= 0 && i < s.length() { s[i] } else { 0.0 }
 }
 
-///| The panel `id` let go of: taken out of the group, the shares a handle moved them to kept for the rest (made up to
-///| the whole again, inside their bounds).
+///| The panel `id` let go of: taken out of the group, the rest as a handle moved them to each other sharing its length,
+///| what it had kept for one shown again in its place.
 fn ResizableGroupInfo::drop_panel(self : ResizableGroupInfo, id : Int) -> Unit {
   let i = self.place(id)
-  // (the whole group let go: nothing left to share)
-  if i < 0 || !self.node.alive() {
+  if i < 0 {
     return
   }
-  let moved = self.moved.untracked()
-  let _ = self.panels.remove(i)
+  let gone = self.panels.remove(i)
+  for h in self.handles {
+    if h.after > i { h.after = h.after - 1 }
+  }
+  let moved = self.moved.untracked().copy()
   if moved.length() == self.panels.length() + 1 {
-    let rest : Array[Double] = []
-    let bounds : Array[(Double, Double)] = []
-    let mut sum = 0.0
-    for j, v in moved {
-      if j != i {
-        rest.push(v)
-        sum = sum + v
-      }
-    }
-    for p in self.panels {
-      bounds.push((p.least, p.most))
-    }
-    for j, v in rest {
-      rest[j] = if sum > 0.0 { v * 100.0 / sum } else { 0.0 }
-    }
-    self.moved.set(if self.panels.length() > 0 { resizable_fit_shares(rest, bounds) } else { [] })
-  } else if moved.length() > 0 {
+    let had = moved.remove(i)
+    if gone.held.length() > 0 { self.went.push((gone.held, had)) }
+  }
+  self.moved.set(moved)
+  self.made.set(self.made.untracked() + 1)
+}
+
+///| The panel `p` come into the group, made in what already holds it: in its place among the others, where a handle
+///| moved them with what it had when it went from there, else with the share it says (or an equal part), the rest
+///| keeping theirs to each other.
+fn ResizableGroupInfo::take_panel(self : ResizableGroupInfo, p : ResizablePanelSaid) -> Unit {
+  let moved = self.moved.untracked().copy()
+  let all = moved.length() == self.panels.length()
+  self.panels.push(p)
+  self.sorts()
+  let back = self.comes_back(p.held)
+  if all && (moved.length() > 0 || back is Some(_)) {
+    let i = self.place(p.id)
+    let mut whole = 0.0
+    for v in moved { whole = whole + v }
+    let said : Array[Double] = []
+    for q in self.panels { said.push(q.said) }
+    let mine = resizable_said_shares(said)[i]
+    moved.insert(i, back.unwrap_or(if mine < 100.0 { whole * mine / (100.0 - mine) } else { whole }))
+    self.moved.set(moved)
+  } else {
     self.moved.set([])
   }
   self.made.set(self.made.untracked() + 1)
 }
 
-///| The shares of `g`'s panels, its last just come: the others' as a handle moved them (`had`), made room for the last
-///| as it says (or an equal part), all inside their bounds.
-fn resizable_with_panel(g : ResizableGroupInfo, had : Array[Double]) -> Array[Double] {
-  let said : Array[Double] = []
-  let bounds : Array[(Double, Double)] = []
-  for p in g.panels {
-    said.push(p.said)
-    bounds.push((p.least, p.most))
-  }
-  let first = resizable_said_shares(said)
-  let mine = first[first.length() - 1]
-  let out : Array[Double] = []
-  for v in had {
-    out.push(v * (100.0 - mine) / 100.0)
-  }
-  out.push(mine)
-  resizable_fit_shares(out, bounds)
-}
-
 ///| The group's length its panels share, in points: its own less its handles' rules (`0` till it is laid out).
 fn ResizableGroupInfo::span(self : ResizableGroupInfo) -> Double {
   match self.node.laid_size_told() {
-    Some((w, h)) => (if self.across { w } else { h }) - self.handles.v.to_double() * desktop_tokens::rule_w
+    Some((w, h)) => (if self.across { w } else { h }) - self.handles.length().to_double() * desktop_tokens::rule_w
     None => 0.0
   }
 }
 
 ///| A group of panels in `parent`, filling what holds it, lying as `direction` says; its panels and handles made by
-///| `children`. `on_layout` told each panel's share (in percent, in the order made) as a handle moves them.
+///| `children`. `on_layout` told each panel's share (in percent, in the order they stand) as a handle moves them.
 #render_thread
 pub fn ResizablePanelGroup(
   parent : view::View,
@@ -305,7 +354,8 @@ pub fn ResizablePanelGroup(
       panels: [],
       made: signals::signal(0),
       moved: signals::signal_by([], same=fn(a : Array[Double], b : Array[Double]) -> Bool { a == b }),
-      handles: signals::ref_new(0),
+      handles: [],
+      went: [],
       next: signals::ref_new(0),
       node: g,
     }
@@ -341,17 +391,7 @@ pub fn ResizablePanel(
         let id = g.next.v
         g.next.v = id + 1
         let (least, most) = resizable_bounds(min_size, max_size)
-        let had = g.moved.untracked()
-        let moved_all = had.length() > 0 && had.length() == g.panels.length()
-        g.panels.push(ResizablePanelSaid::{ id, said: default_size.unwrap_or(-1.0), least, most })
-        // (a panel come after a handle moved the rest: it takes the share it says, the rest keeping theirs to each
-        // other in what it leaves)
-        if moved_all {
-          g.moved.set(resizable_with_panel(g, had))
-        } else if had.length() > 0 {
-          g.moved.set([])
-        }
-        g.made.set(g.made.untracked() + 1)
+        g.take_panel(ResizablePanelSaid::{ id, node: p, held: g.holders(p), said: default_size.unwrap_or(-1.0), least, most })
         // (let go of: out of the group, the others sharing its length)
         let _ = p.owns(fn() { g.drop_panel(id) })
         let _ = p.grow(view::Live::By(fn() { g.share(g.place(id)) }))
@@ -405,7 +445,7 @@ fn resizable_handle_look(h : view::View, sp : headless::Split, across : Bool, gr
   split_line(h, across~, hot=fn() { !sp.disabled() && (sp.hovered() || sp.dragging()) }, grip~, past=short)
 }
 
-///| The handle between the panel made before it and the one made after, in the group it is made in; a grip on it
+///| The handle between the panel that stands before it and the one after, in the group it is made in; a grip on it
 ///| where `with_handle`. `label`: what a screen reader calls it. While `disabled` it takes no drag, key or focus.
 #render_thread
 pub fn ResizableHandle(
@@ -414,20 +454,22 @@ pub fn ResizableHandle(
   label~ : () -> String = fn() { words_here(parent).nav.resize },
   disabled~ : () -> Bool = fn() { false },
 ) -> view::View {
+  let disabled = pressable_off(parent, disabled)
   guard resizable_group_ctx.untracked(parent) is Some(g) else {
     // (written so by mistake: a stop in a debug build, a node that holds nothing in a release)
     debug_assert(false, "ResizableHandle made outside a ResizablePanelGroup")
     return parent.box(fn(_none : view::View) -> Unit { () })
   }
-  // (between the panel made last and the next one, by which it is: never another's place once one before it goes)
   // (a handle with no panel before it, none of its group's data having come, has nothing to size: no handle)
   guard g.panels.length() > 0 else { return parent.box(fn(_none : view::View) -> Unit { () }) }
-  let before_id = g.panels[g.panels.length() - 1].id
-  g.handles.v = g.handles.v + 1
-  // (its place now: the panel before it, the one after it next; `-1` once that panel is gone, or none follows)
+  // (its place now, by where it stands: the panel before it, the one after it next; `-1` while one side has none)
+  let mine : signals::Ref[Option[ResizableHandleSaid]] = signals::ref_new(None)
   let place = fn() {
-    let a = g.place(before_id)
-    if a >= 0 && a + 1 < g.panels.length() { a } else { -1 }
+    let _ = g.made.get()
+    match mine.v {
+      Some(h) if h.after > 0 && h.after < g.panels.length() => h.after - 1
+      _ => -1
+    }
   }
   let bounds = fn(i : Int) -> (Double, Double, Double) {
     if i >= 0 && i < g.panels.length() {
@@ -438,7 +480,7 @@ pub fn ResizableHandle(
   }
   // (the line's place along the group: every share before it, the first panel's own included)
   let before = fn() {
-    let a = g.place(before_id)
+    let a = place()
     let s = g.shares()
     let mut sum = 0.0
     for i = 0; i < a && i < s.length(); i = i + 1 {
@@ -446,7 +488,7 @@ pub fn ResizableHandle(
     }
     sum
   }
-  let value = fn() { before() + g.share(g.place(before_id)) }
+  let value = fn() { before() + g.share(place()) }
   // (let go of while held: what it is dragged by told nothing more)
   let gone = ui::ref_new(false)
   let change = fn(x : Double) {
@@ -464,6 +506,12 @@ pub fn ResizableHandle(
     let next = s.copy()
     next[a] = na
     next[b] = nb
+    // (in what the panels came to together before: what one gone had is as much of it as ever)
+    let mut whole = 0.0
+    for v in g.moved.untracked() { whole = whole + v }
+    if whole > 0.0 {
+      for i, v in next { next[i] = v * whole / 100.0 }
+    }
     g.moved.set(next)
   }
   let h = headless::split(
@@ -477,14 +525,22 @@ pub fn ResizableHandle(
     fn(h : view::View, sp : headless::Split) { resizable_handle_look(h, sp, g.across, with_handle) },
     axis=if g.across { headless::SplitAxis::Horizontal } else { headless::SplitAxis::Vertical },
     span=fn() { g.span() },
-    reset=fn() { g.moved.set([]) },
+    reset=fn() {
+      g.went.clear()
+      g.moved.set([])
+    },
     said_value=fn(x : Double) { "\{(x - signals::untracked(before)).round().to_int()}%" },
     disabled~,
   )
-  // (let go of: out of the group's count of rules, its drag told nothing more)
+  let said = ResizableHandleSaid::{ node: h, after: 0 }
+  mine.v = Some(said)
+  g.handles.push(said)
+  g.sorts()
+  g.made.set(g.made.untracked() + 1)
+  // (let go of: out of the group, its rule with it, its drag told nothing more)
   let _ = h.owns(fn() {
     gone.v = true
-    g.handles.v = g.handles.v - 1
+    if collections::arr_search_by(g.handles, fn(x) { physical_equal(x, said) }) is Some(i) { let _ = g.handles.remove(i) }
   })
   h
 }
@@ -493,6 +549,10 @@ pub fn ResizableHandle(
 ///| width `width` (kept by its owner; none said: its own), `split_sidebar_w` at first (`default_width`), dragged
 ///| between `least` and `most` and never leaving the detail under `split_detail_least`; a double click on the
 ///| handle puts it back to `default_width`. `label`: what a screen reader calls the handle.
+///| `folded`: whether a person has put the sidebar away whole (kept by its owner, to be saved): a `SidebarButton` in the
+///| detail turns it, and so does the handle, dragged under half of `least`, by Home and by Enter on it. Where the detail
+///| would be left under `split_detail_least` the sidebar goes by itself, `folded` let be, and the button brings it in over the
+///| detail. None said, nothing folds but a `Sidebar` in it, to its rail.
 #render_thread
 pub fn SplitView(
   parent : view::View,
@@ -502,9 +562,11 @@ pub fn SplitView(
   default_width~ : Double = desktop_tokens::split_sidebar_w,
   least~ : Double = desktop_tokens::split_sidebar_least,
   most~ : Double = desktop_tokens::split_sidebar_most,
+  folded? : signals::Signal[Bool],
   label~ : () -> String = fn() { words_here(parent).nav.resize_sidebar },
   disabled~ : () -> Bool = fn() { false },
 ) -> view::View {
+  let disabled = pressable_off(parent, disabled)
   let w = match width {
     Some(s) => s
     None => signals::signal(default_width)
@@ -533,31 +595,96 @@ pub fn SplitView(
       let hi = room()
       if x < least { least } else if x > hi { hi } else { x }
     }
+    // (no wider than its least it leaves the detail too little)
+    let narrow = row.memo(fn() {
+      match row.laid_size_told() {
+        Some((rw, _)) => side_fold_narrow(rw, least)
+        None => false
+      }
+    })
+    // (what folds: the pane whole where its owner says so, else the sidebar in it, once that has told)
+    let fold = side_fold_in(match folded {
+      Some(said) => Some(SideFold::{ said, narrow, over: signals::signal(false), held: signals::signal(false), shut_w: fn() { 0.0 }, names: side_fold_names(row) })
+      None => None
+    })
+    let whole = fold.untracked()
+    let shut = fn() { fold.get() is Some(f) && f.shut() }
+    let open_w = fn() { clamp(w.get()) }
+    let stands = fn() {
+      match fold.get() {
+        Some(f) if f.shut() => (f.shut_w)()
+        _ => open_w()
+      }
+    }
+    if whole is Some(f) {
+      side_fold_ctx.provide_is(row, whole)
+      f.drawer(row, fn() { words_here(row).nav.sidebar }, sidebar)
+    }
     let _ = row.box(fn(side : view::View) -> Unit {
+      side_fold_pane_ctx.provide_is(side, Some(SidePane::{ wide: open_w, narrow, whole: whole is Some(_), fold }))
       let _ = side
-      .width(view::Live::By(fn() { Some(clamp(w.get())) }))
+      .width(view::Live::By(fn() { Some(stands()) }))
       .shrink(view::Live::Is(0.0))
       .min_height(view::Live::Is(Some(0.0)))
       .clips(view::Live::Is(true))
       resizable_sides(side, true, fn() { false }, fn() { true })
-      sidebar(side)
+      guard whole is Some(f) else { return sidebar(side) }
+      // (as wide as it stands open whatever cuts it, going out by its own side with the edge of the detail: nothing in it is
+      // laid out again)
+      let ways = reshape_for(side, shut, motion=desktop_tokens::sidebar_tempo, tells=false)
+      ways.card(side)
+      let _ = side.lines_up(view::Live::Is(Some(view::Along::End)))
+      side.show(fn() { !f.away() }, at_once=true, fn(pane : view::View) -> Unit {
+        ways.rides(pane)
+        let _ = pressable_put_away(pane, shut)
+        .grow(view::Live::Is(1.0))
+        .shrink(view::Live::Is(0.0))
+        .min_height(view::Live::Is(Some(0.0)))
+        .width(view::Live::By(fn() { Some(open_w()) }))
+        sidebar(pane)
+      })
     })
-    let value = fn() { clamp(w.get()) }
-    let set = fn(x : Double) { w.set(signals::untracked(fn() { clamp(x) })) }
+    // (dragged under half its least it folds, back past that it opens; folded, a step of the keys opens it)
+    let shut_w = match fold.untracked() { Some(f) => signals::untracked(f.shut_w); None => least }
+    let dragged = ui::ref_new(fn() { false })
+    let set = fn(x : Double) {
+      if fold.untracked() is Some(f) {
+        let was = f.said.untracked()
+        let now = if was && !(dragged.v)() { x <= shut_w } else { x < (shut_w + least) / 2.0 }
+        if now != was { f.turns(!now) }
+        if now { return }
+      }
+      w.set(signals::untracked(fn() { clamp(x) }))
+    }
     let h = headless::split(
       row,
       label,
-      value,
-      min=least,
+      stands,
+      min=shut_w,
       max=most,
       step=0.0,
       set,
-      fn(h : view::View, sp : headless::Split) { resizable_handle_look(h, sp, true, false) },
+      fn(h : view::View, sp : headless::Split) {
+        dragged.v = fn() { signals::untracked(fn() { sp.dragging() }) }
+        resizable_handle_look(h, sp, true, false)
+        // (nothing beside it: no edge to draw till it is dragged or the keys are on it; the pointer says it is there)
+        if whole is Some(_) {
+          let _ = h.group_alpha(view::Live::By(fn() { if !shut() || sp.dragging() || sp.focus_shown() { 1.0 } else { 0.0 } }))
+        }
+      },
       axis=headless::SplitAxis::Horizontal,
-      reset=fn() { w.set(signals::untracked(fn() { clamp(default_width) })) },
+      reset=fn() { set(default_width) },
       said_value=fn(x : Double) { (words_here(parent).nav.points)(x.round().to_int()) },
-      disabled~,
+      disabled=fn() { disabled() || (narrow() && fold.get() is Some(_)) },
     )
+    pressable_key(h, fn(k : view::Key) -> Bool {
+      if fold.untracked() is Some(f) && k.mods == 0 && k.code == ui::key_code_enter && !signals::untracked(fn() { disabled() || narrow() }) {
+        f.toggles()
+        true
+      } else {
+        false
+      }
+    })
     let _ = row.box(fn(d : view::View) -> Unit {
       let _ = d
       .grow(view::Live::Is(1.0))

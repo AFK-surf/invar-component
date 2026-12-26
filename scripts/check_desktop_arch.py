@@ -33,7 +33,10 @@ Reuses `scripts/check_layers.py`'s comment/string stripper and its layer names (
      (`CURSOR_ON_STATIC`); the focus goes into an overlay and back by `headless::overlay` alone, never handed over in an
      overlay's file (`OVERLAY_FOCUS`); the window's keymap is the app's: no component calls `View::keymap`, which
      replaces the whole of it (`WINDOW_KEYMAP`); what the pointer chooses is `on_pointer_moved`, never a reaction to
-     `pointed()`, true too for what is scrolled under a pointer that stays still (`POINTER_STILL`).
+     `pointed()`, true too for what is scrolled under a pointer that stays still (`POINTER_STILL`); what takes a value
+     leaves its name to the `Field` round it (`label?`, never a name by default) and is tried in one with every other:
+     named, described, wrong and pressed with it (`FIELD_CONTROL`), and what may be off (`disabled~`) by its own say and by that of the form round it
+     (`OFF_CONTROL`): each is in the list of the test that tries them all.
   8. Optical & multi-line alignment said once (`OPTICAL_LOCAL_FN`, `OPTICAL_LITERAL_DX`, `OPTICAL_DISC_MISSING`: a
      directional or asymmetric glyph alone in a disc or a square says its `optical=` decision, `OPTICAL_AUTO_STACKED`:
      an `Optical::Auto` glyph is never nudged by hand on top, `MULTILINE_MIDDLE_ALIGN`).
@@ -240,10 +243,11 @@ def _visual_call(text, idx):
     return found
 
 
-def _library_sources(root, include_tests=False):
-    """`(name, rel, path)` of every source of the library a reader builds on: `desktop_ui` and `desktop_pages`."""
-    for rel_dir in (UI_SRC, PAGES_SRC):
-        yield from cl.sources(rel_dir, root=root, include_tests=include_tests)
+def _library_sources(root, where=(UI_SRC, PAGES_SRC)):
+    """`(name, rel, path)` of every source of the library a reader builds on: `desktop_ui` and `desktop_pages`. A rule that
+    takes a `where` holds for an app's pages too: `check_arch.py` asks it of the apps `ui.py new` copies."""
+    for rel_dir in where:
+        yield from cl.sources(rel_dir, root=root)
 
 
 # --- 1. Dependencies ---------------------------------------------------------------------------------------------
@@ -320,9 +324,9 @@ RAW_COLOR_RE = re.compile(r"\b0x[0-9A-Fa-f]{6,8}L\b")
 MASK_INK = {"0x000000FFL", "0x000000ffL"}
 
 
-def check_raw_colors(root):
+def check_raw_colors(root, where=(UI_SRC, PAGES_SRC)):
     faults = []
-    for name, rel, path in _library_sources(root):
+    for name, rel, path in _library_sources(root, where):
         stripped = cl.read_stripped(path)
         for m in RAW_COLOR_RE.finditer(stripped):
             if cl.is_atom(name) and m.group(0) in MASK_INK:
@@ -366,9 +370,9 @@ def _unwrap_jsx_expr(val):
     return s
 
 
-def check_raw_measures(root):
+def check_raw_measures(root, where=(UI_SRC, PAGES_SRC)):
     faults = []
-    for name, rel, path in _library_sources(root):
+    for name, rel, path in _library_sources(root, where):
         stripped = cl.read_stripped(path)
         seen_radius = set()
         seen_spacing = set()
@@ -443,9 +447,9 @@ def check_ui_local_values(root):
 WEIGHT_LITERAL_RE = re.compile(r"(?<![\w.])[4-7]00(?![\w.])")
 
 
-def check_weight_literals(root):
+def check_weight_literals(root, where=(UI_SRC, PAGES_SRC, TOKENS_SRC)):
     faults = []
-    for rel_dir in (UI_SRC, PAGES_SRC, TOKENS_SRC):
+    for rel_dir in where:
         for name, rel, path in cl.sources(rel_dir, root=root):
             if name == "type.pion":
                 continue
@@ -683,9 +687,9 @@ def _positional_args(call):
     return sum(1 for a in parts if not re.match(r"^\s*[A-Za-z_][A-Za-z0-9_]*\s*(=|~|\?=)", a) and a.strip())
 
 
-def check_way_bypass(root):
+def check_way_bypass(root, where=(UI_SRC, TOKENS_SRC, PAGES_SRC)):
     faults = []
-    for src in (UI_SRC, TOKENS_SRC, PAGES_SRC):
+    for src in where:
         for _name, rel, path in cl.sources(src, root=root):
             if rel == WAY_HOME:
                 continue
@@ -744,6 +748,66 @@ def check_window_keymap(root):
     return faults
 
 
+COMPONENT_RE = re.compile(r"^pub fn ([A-Z]\w*)\s*(\()", re.M)
+IN_A_VIEW_RE = re.compile(r"\(\s*\w+\s*:\s*view::View\b")
+MAY_BE_NAMED_RE = re.compile(r"\blabel\?\s*:")
+TAKES_VALUE_RE = re.compile(r"\b(?:on_change|on_select|on_files|field)~\s*:")
+# A value's control with a name of its own by default: the field round it would not name it.
+NAMES_ITSELF_RE = re.compile(r"\blabel~\s*:\s*\(\)\s*->\s*String\s*=")
+CHANGES_VALUE_RE = re.compile(r"\bon_change~\s*:")
+# What is several controls, each named by itself.
+NAMES_ITSELF = {"AmountPair", "PollComposer", "ScheduleSend"}
+MAY_BE_OFF_RE = re.compile(r"\bdisabled~\s*:")
+# What says `disabled` and is no control of its own, by name.
+OFF_NO_CONTROL = {
+    "Field",  # what holds controls: every one of them is tried in a field and in a form that are off
+    "FieldFrame",  # a box, no press of its own
+    "Form",
+    "ImageWell",  # what it does it asks the system for: `image_well_test.pion`
+    "Tooltip",  # whether its tip shows
+}
+
+
+def _tried(root, name, listed):
+    """The components called in the test file `name` in the functions `listed` finds, and those a row of it is named by (one
+    whose call another file's helper writes out): its list of what it tries."""
+    path = os.path.join(root, UI_SRC, name)
+    if not os.path.exists(path):
+        return set()
+    called = {c for f in re.finditer(rf"^fn {listed}\b.*?^}}", cl.read_stripped(path), re.M | re.S) for c in re.findall(r"\b([A-Z]\w*)\(", f.group(0))}
+    with open(path, encoding="utf-8") as f:
+        return called | set(re.findall(r'_row\("([A-Z]\w*)", fn\(', f.read()))
+
+
+def check_control_tried(root):
+    """A control that may be named by the `Field` round it, or be off, is in the list of the test that holds every one to it."""
+    named, off = _tried(root, "field_test.pion", "field_test_controls"), _tried(root, "turned_off_test.pion", r"turned_off_\w+")
+    faults = []
+    for _name, rel, path in cl.sources(UI_SRC, root=root):
+        stripped = cl.read_stripped(path)
+        for m in COMPONENT_RE.finditer(stripped):
+            name, said = m.group(1), _balanced_call(stripped, m.start(2))
+            if not IN_A_VIEW_RE.match(said):
+                continue
+            at = f"{rel}:{_line_at(stripped, m.start())}: `{name}`"
+            if NAMES_ITSELF_RE.search(said) and CHANGES_VALUE_RE.search(said) and name not in NAMES_ITSELF:
+                faults.append(
+                    f"[FIELD_CONTROL] {at} has a name of its own where its caller says none, so the `Field` round it does not name it; "
+                    f"say `label? : () -> String` and `field_name_of(parent, label, otherwise=…)`"
+                )
+            if MAY_BE_NAMED_RE.search(said) and TAKES_VALUE_RE.search(said) and name not in named:
+                faults.append(
+                    f"[FIELD_CONTROL] {at} may be given no `label` and is tried in no `Field`; put it in `field_test_controls` "
+                    f"(`field_test.pion`), which asks that the field names it (`field_name_of`) and has it (`field_control`)"
+                )
+            if MAY_BE_OFF_RE.search(said) and name not in off and name not in OFF_NO_CONTROL:
+                faults.append(
+                    f"[OFF_CONTROL] {at} may be off and is never tried so; put it in a list of `turned_off_test.pion`, which asks that "
+                    f"it goes by `pressable_off(parent, disabled)`: off by its own say and by that of what holds it"
+                )
+    return faults
+
+
 REACTS_RE = re.compile(r"\breacts\s*(\()")
 REACTS_POINTED_RE = re.compile(r"\(\s*fn\s*\(\s*\)\s*\{[^{}]*(?:\bpointed\s*\(\s*\)|\bpressable_hovered\s*\()")
 # (what only lets go as the pointer leaves: `fn(over) { if !over ...`)
@@ -757,10 +821,10 @@ POINTER_STILL_LIT = {
 }
 
 
-def check_pointer_still(root):
+def check_pointer_still(root, where=(UI_SRC, PAGES_SRC)):
     """`pointed()` turns true as a row is scrolled under a pointer that stays still: nothing is chosen by it."""
     faults = []
-    for name, rel, path in _library_sources(root):
+    for name, rel, path in _library_sources(root, where):
         if name in POINTER_STILL_LIT:
             continue
         stripped = cl.read_stripped(path)
@@ -804,10 +868,10 @@ def _split_top(text):
     return [p for p in parts if p]
 
 
-def check_logical_sides(root):
+def check_logical_sides(root, where=(UI_SRC, PAGES_SRC)):
     """Sides that differ left and right are a start and an end: said as those, the direction turns them."""
     faults = []
-    for name, rel, path in _library_sources(root):
+    for name, rel, path in _library_sources(root, where):
         if name in LOGICAL_SIDES_SCREEN:
             continue
         stripped = cl.read_stripped(path)
@@ -837,10 +901,10 @@ ONE_DIRECTION_FILES = {
 }
 
 
-def check_one_direction(root):
+def check_one_direction(root, where=(UI_SRC, PAGES_SRC)):
     """Which way a page reads is asked in a few places alone; a component says how far along the reading it goes."""
     faults = []
-    for name, rel, path in _library_sources(root):
+    for name, rel, path in _library_sources(root, where):
         if name == "direction.pion":
             continue
         stripped = cl.read_stripped(path)
@@ -960,9 +1024,9 @@ def _said_apart(text):
     return out
 
 
-def check_curves_and_presses(root):
+def check_curves_and_presses(root, where=(UI_SRC, PAGES_SRC)):
     faults = []
-    for name, rel, path in _library_sources(root):
+    for name, rel, path in _library_sources(root, where):
         stripped = cl.read_stripped(path)
 
         def at(i):
@@ -1247,6 +1311,7 @@ CHECKS = (
     check_way_bypass,
     check_overlay_focus,
     check_window_keymap,
+    check_control_tried,
     check_pointer_still,
     check_one_direction,
     check_logical_sides,

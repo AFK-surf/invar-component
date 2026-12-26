@@ -8,9 +8,9 @@ Raise the pins first. Then this checks the app (`$PIONC`, or `pionc`), reads the
 - where one says `invar_icons::Icon` (or `Option[invar_icons::Icon]` / `Array[...]`) was wanted and a string literal
   given, replaces a known icon name with `invar_icons::<name>()` (or removes an empty `""` optional argument / turns it
   into `None`), adds `import "invar_icons"` to the file, and ensures `invar_icons` is in `pion.toml`;
+- where one says a name is unknown that took another (`RENAMED`), writes that;
 - dynamic or computed icon strings are never guessed and stay in the remaining errors for you to update by hand;
-and repeats, for an error hides others behind it, until none it knows is left. It knows no component list of ours and
-guesses nothing: the places and the types are the compiler's own. What is left is printed for you to do by hand. Only
+and repeats, for an error hides others behind it, until none it knows is left. It guesses nothing: the places and the types are the compiler's own. What is left is printed for you to do by hand. Only
 files under APP are written.
 
   --out NAMES   arguments to take out where the compiler does not know them any more (`cancel_label,close_label`). What
@@ -28,6 +28,20 @@ import subprocess
 import sys
 
 BLANK = " \n\t"
+# A name of `mobile_ui` that is gone, and the one that does the same by the same arguments. `Type::name`: a function of a
+# type; `Type.name`: a method.
+RENAMED = {
+    "PushRow": "NavRow",
+    "GroupHeader": "SectionHeader",
+    "StackedMenu": "ContextMenu",
+    "StackedMenuHost": "MenuHost",
+    "StackedMenuItem": "MenuItem",
+    "StackedMenuItem::leaf": "MenuItem::new",
+    "StackedMenuItem::branch": "MenuItem::new",
+    "MenuHost.open": "show",
+}
+GONE = re.compile(r"[^`]*`mobile_ui::([\w:]+)`")
+GONE_METHOD = re.compile(r"unknown method `(\w+)` on type `mobile_ui::(\w+)`")
 CALLED = re.compile(r"(?:call to|method|variant) `(?:\w+::)*(\w+)`")
 UNKNOWN = re.compile(r"unknown named argument `(\w+)`")
 NAMED = re.compile(r"(\w+)([~?]?)\s*=\s*(?!=)")
@@ -519,7 +533,12 @@ def edits_of(src, error, out, wrong, asked):
     expected, found, maybe = bare(error.get("expected") or "", error.get("found") or "")
     called = CALLED.search(message)
     called = called.group(1) if called else None
+    turned = renamed(src, pos, message)
+    if turned:
+        return turned
     gone = UNKNOWN.match(message)
+    if gone and (called, gone.group(1)) == ("SectionHeader", "on_add"):
+        return add_action(src, pos)
     if gone:
         return taken_out(src, pos, called, gone.group(1)) if gone.group(1) in out else []
     field = message.startswith("field `")
@@ -549,6 +568,32 @@ def edits_of(src, error, out, wrong, asked):
         if "() -> " in expected or any(t in expected for t in ICON_TYPES):
             return in_pair(src, src.part(pos, called), types_of(expected), types_of(found))
     return []
+
+
+def renamed(src, pos, message):
+    """The name `message` finds unknown near `pos`, where it took another (`RENAMED`), as that."""
+    method = GONE_METHOD.match(message)
+    if method:
+        was, new = method.group(1), RENAMED.get(f"{method.group(2)}.{method.group(1)}")
+        said = re.compile(rf"\.\s*(?P<name>{was})(?=\s*\()")
+    else:
+        name = GONE.match(message) if message.startswith("unknown ") else None
+        # (a function of a type that took another name, where it has none of its own: the type's)
+        was = name.group(1) if name else ""
+        was = was if was in RENAMED else was.split("::")[0]
+        new = RENAMED.get(was)
+        said = re.compile(rf"\bmobile_ui::(?P<name>{was})\b")
+    if not new:
+        return []
+    near = [m.span("name") for m in said.finditer(src.text) if not src.quiet[m.start()]]
+    return [(*min(near, key=lambda at: min(abs(at[0] - pos), abs(at[1] - pos))), new)] if near else []
+
+
+def add_action(src, pos):
+    """The `on_add` of a header round `pos`, now one of the things its `action` may be."""
+    part = src.part(pos, "SectionHeader")
+    given = part and re.compile(r"on_add\s*=\s*(.*)", re.S).fullmatch(src.text, *part)
+    return [(*part, f"action=mobile_ui::SectionAction::Add({given.group(1)})")] if given else []
 
 
 def in_pair(src, part, expected, found):
@@ -587,6 +632,10 @@ def taken_out(src, pos, called, name):
         part = src.part(at, called)
         if part and part[0] == at and abs(src.text.count("\n", 0, at) - src.text.count("\n", 0, pos)) <= 14:
             return remove_part(src, part)
+        # (a tag's, told of where it stands: no comma, out with the blank before it)
+        tag = at == pos and re.compile(rf"{name}\s*=>?\s*(?=\{{)").match(src.text, at)
+        if tag:
+            return [(len(src.text[:at].rstrip()), src.close[tag.end()] + 1, "")]
     return []
 
 

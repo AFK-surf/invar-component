@@ -1,0 +1,283 @@
+///| Lists whose rows a page holds: ten times as many cost it what a windowful does, first, as one of them changes or comes,
+///| and as the page is scrolled (`invar_long::rows_near`); made again as it is scrolled back, a row is as it was.
+
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| A list as the test lays it: `rows` followed, each its number and its words.
+struct LongListsTest {
+  name : String
+  build : (view::View, () -> Array[(Int, String)]) -> Unit
+}
+
+///| What `of` makes of each row.
+fn long_lists_test_each[T](rows : Array[(Int, String)], of : (Int, String) -> T) -> Array[T] {
+  let out : Array[T] = []
+  for r in rows {
+    out.push(of(r.0, r.1))
+  }
+  out
+}
+
+///|
+fn long_lists_test_all() -> Array[LongListsTest] {
+  let waterfall = fn(name : String, words : String) -> LongListsTest {
+    LongListsTest::{
+      name,
+      build: fn(p, rows) {
+        let phases = fn() -> Array[PhaseSpan] {
+          let out : Array[PhaseSpan] = []
+          for r in rows() {
+            out.push(phase_span(key=r.0.to_string(), label=words + r.1, start=(r.0.abs() % 7).to_double(), duration=3.0, value="3 s"))
+          }
+          out
+        }
+        let _ = Waterfall(p, phases~, label=fn() { "Phases" })
+      },
+    }
+  }
+  [
+    waterfall("Waterfall", ""),
+    waterfall("Waterfall, in two lines", "Reads what the page asks for, "),
+    LongListsTest::{
+      name: "Timeline",
+      build: fn(p, rows) { let _ = Timeline(p, label=fn() { "Steps" }, steps=fn() { long_lists_test_each(rows(), fn(i, words) { TimelineItem::new(i.to_string(), words, StepState::Complete, time="10:20") }) }) },
+    },
+    LongListsTest::{
+      name: "ShareRows in a group",
+      build: fn(p, rows) {
+        // (one of them nearly all, so none shows another share as one comes)
+        let _ = WellGroup(p, label=fn() { "Shares" }, children=fn(g) {
+          let _ = ShareRows(g, shares=fn() { long_lists_test_each(rows(), fn(i, words) { share(key=i.to_string(), name=words, value=if i == 0 { 1.0e9 } else { 1.0 }) }) }, empty=fn() { "None" })
+        })
+      },
+    },
+    LongListsTest::{
+      name: "BranchList",
+      build: fn(p, rows) { let _ = BranchList(p, title=fn() { "All" }, items=fn() { long_lists_test_each(rows(), fn(i, words) { BranchItem::new(i.to_string(), words, on_press=fn() { () }) }) }) },
+    },
+  ]
+}
+
+///| All that is drawn in the window: what it is, where and how big.
+fn long_lists_test_seen(t : ui::Tester) -> String {
+  let out : Array[String] = []
+  for c in t.drawn_cut() {
+    if c.2 < 844.0 && c.2 + c.4 > 0.0 {
+      out.push("\{c.0} \{c.1.round()} \{c.2.round()} \{c.3.round()} \{c.4.round()}")
+    }
+  }
+  out.join("; ")
+}
+
+///| What `list` of `n` rows costs a page: nodes alive, then nodes made and laid out as the last row's words change, as a
+///| row comes under it, as one comes over all, over twelve turns of the wheel and as the page is put to its end; with
+///| that, the words drawn there last over what stands under the list, and those under it.
+fn long_lists_test_cost(list : LongListsTest, n : Int) -> (String, String) {
+  let rows = signals::signal_ref([])
+  let set = fn(from : Int, to : Int, last : String) {
+    let out : Array[(Int, String)] = []
+    for i in from..<to {
+      out.push((i, if i == n - 1 { last } else { "r\{i}" }))
+    }
+    rows.set(out)
+  }
+  set(0, n, "r")
+  let scroll = view::Scroll::list()
+  let t = ui::Tester::tree(w=390.0, h=844.0, platform=1, fn(root : view::View) {
+    mobile_tokens::provide_theme(root, fn() { false })
+    mobile_tokens::provide_platform(root, mobile_tokens::MobilePlatform::Ios)
+    let _ = root.fill()
+    let _ = root.scrolls(scroll, fades=false, fn(p : view::View) {
+      let _ = Label(p, text=fn() { "Over it" })
+      (list.build)(p, fn() { rows.get() })
+      let _ = Label(p, text=fn() { "Under it" })
+    })
+  })
+  t.motion_unjudged(true)
+  mobile_audit::walk_on(t, 4)
+  guard ui::view_tree() is Some(tree) else { return ("", "") }
+  let out = ["alive \{tree.alive()}"]
+  let costs = fn(of : String, does : () -> Unit) {
+    let (made, laid) = (tree.work_count(view::TreeCount::Made), tree.work_count(view::TreeCount::Laid))
+    does()
+    mobile_audit::walk_on(t, 60)
+    out.push("\{of}: made \{tree.work_count(view::TreeCount::Made) - made}, laid \{tree.work_count(view::TreeCount::Laid) - laid}")
+  }
+  costs("changed", fn() { set(0, n, "new") })
+  costs("under", fn() { set(0, n + 1, "new") })
+  costs("over", fn() { set(-1, n + 1, "new") })
+  costs("wheel", fn() {
+    for _i in 0..<12 {
+      t.wheel(200.0, 500.0, 40.0)
+      mobile_audit::walk_on(t, 1)
+    }
+  })
+  scroll.put(0.0)
+  mobile_audit::walk_on(t, 60)
+  let top = long_lists_test_seen(t)
+  costs("end", fn() { scroll.put(scroll.most()) })
+  let mut foot = ""
+  let mut under = 0.0
+  for d in t.drawn() {
+    if d.words == "Under it" {
+      under = d.y
+    }
+  }
+  for d in t.drawn() {
+    if d.words.contains("r\{n}") && d.y < under && under - d.y < 100.0 {
+      foot = "\{(under - d.y).round()}"
+    }
+  }
+  scroll.put(0.0)
+  mobile_audit::walk_on(t, 60)
+  out.push("back at its top as it was: \{long_lists_test_seen(t) == top}")
+  t.dispose()
+  (out.join("; "), foot)
+}
+
+test "long lists: ten times the rows cost a page the same, first, changed, added to, scrolled and at its end" {
+  for list in long_lists_test_all() {
+    let (few, few_foot) = long_lists_test_cost(list, 100)
+    let (many, many_foot) = long_lists_test_cost(list, 1000)
+    debug_assert(few.contains("as it was: true"), "\{list.name}: \{few}")
+    debug_assert(few == many, "\{list.name}: 100 rows \{few}, 1000 rows \{many}")
+    debug_assert(few_foot != "" && few_foot == many_foot, "\{list.name}: the last row \{few_foot} over what is under the list, \{many_foot} in 1000")
+  }
+}
+
+test "long lists: a row not made is taken to be as tall as it comes out, its words on one line, at every size of words" {
+  for list in long_lists_test_all() {
+    if list.name.starts_with("Waterfall") {
+      continue
+    }
+    for sizes in [(1.0, 1.0), (1.3, 1.0), (1.6, 1.0), (1.0, 1.3), (1.0, 0.9)] {
+      let (of_all, here) = sizes
+      let rows : Array[(Int, String)] = []
+      for i in 0..<100 {
+        rows.push((i, "r\{i}"))
+      }
+      let scroll = view::Scroll::new()
+      let t = ui::Tester::tree(w=390.0, h=844.0, platform=1, scroll_each_limit=0, fn(root : view::View) {
+        mobile_tokens::provide_theme(root, fn() { false })
+        mobile_tokens::provide_platform(root, mobile_tokens::MobilePlatform::Ios)
+        mobile_tokens::provide_type_scale(root, fn() { here })
+        let _ = root.fill().scrolls(scroll, fades=false, fn(p : view::View) { (list.build)(p, fn() { rows }) })
+      })
+      t.set_font_scale(of_all)
+      mobile_audit::walk_on(t, 4)
+      let most = scroll.most()
+      scroll.put(most / 2.0)
+      mobile_audit::walk_on(t, 4)
+      debug_assert((scroll.most() - most).abs() < 0.5, "\{list.name}, words \{of_all} and \{here} times as large: \{most} to scroll, \{scroll.most()} once more were made")
+      t.dispose()
+    }
+  }
+}
+
+test "long lists: folded by the app at its middle and opened again, a list is seen all the way: no frame shows a band of nothing where its rows pass" {
+  let rows : Array[BranchItem] = []
+  for i in 0..<200 {
+    rows.push(BranchItem::new("\{i}", "r\{i}"))
+  }
+  let open = signals::signal(true)
+  let scroll = view::Scroll::new()
+  let t = ui::Tester::tree(w=390.0, h=844.0, platform=1, scroll_each_limit=0, fn(root : view::View) {
+    mobile_tokens::provide_theme(root, fn() { false })
+    mobile_tokens::provide_platform(root, mobile_tokens::MobilePlatform::Ios)
+    let _ = root.fill().scrolls(scroll, fades=false, fn(p : view::View) {
+      let _ = BranchList(p, title=fn() { "All" }, expanded=fn() { open.get() }, on_toggle=fn(o) { open.set(o) }, items=fn() { rows })
+    })
+  })
+  t.motion_unjudged(true)
+  t.check_looks(false)
+  let _ = t.frames(3, ms=16.0)
+  scroll.put(scroll.most() / 2.0)
+  let _ = t.frames(3, ms=16.0)
+  guard ui::view_tree() is Some(tree) else { panic() }
+  open.set(false)
+  let mut most = 0
+  let mut seen = 0
+  for i in 0..<60 {
+    let was = tree.work_count(view::TreeCount::Made)
+    t.frame(ms=1000.0 / 120.0)
+    most = most.max(tree.work_count(view::TreeCount::Made) - was)
+    // (from the window's top to the last row that is seen, no two further apart than rows stand)
+    let at : Array[Int] = []
+    for d in t.drawn() {
+      if d.words.starts_with("r") && d.y > -48.0 && d.y < 844.0 {
+        at.push(d.y.round().to_int())
+      }
+    }
+    at.sort()
+    for j in 1..<at.length() {
+      debug_assert(at[j] - at[j - 1] <= 49, "frame \{i}: nothing from \{at[j - 1]} to \{at[j]} down the window")
+    }
+    if at.length() > 0 {
+      seen = i
+      debug_assert(at[0] <= 100, "frame \{i}: nothing over \{at[0]} down the window")
+    }
+    debug_assert(i > 20 || at.length() > 8, "frame \{i}: \{at.length()} rows seen")
+  }
+  debug_assert(seen > 20, "the list is gone after \{seen} frames")
+  // (a row is some ten nodes)
+  debug_assert(most < 700, "\{most} nodes made in one frame, a list of two hundred rows")
+  t.dispose()
+}
+
+test "long lists: in a well every row has its line over it but the list's first, whichever rows are made, as many are taken out where it shows and put back" {
+  let some = fn(from : Int, to : Int) -> Array[Int] {
+    let out : Array[Int] = []
+    for i in 0..<200 {
+      if i < from || i >= to { out.push(i) }
+    }
+    out
+  }
+  let of = fn(at : Array[Int]) -> Array[Share] {
+    let out : Array[Share] = []
+    for i in at {
+      out.push(share(key="\{i}", name="r\{i}", value=1.0))
+    }
+    out
+  }
+  let rows = signals::signal(some(0, 0))
+  let scroll = view::Scroll::new()
+  let t = ui::Tester::tree(w=390.0, h=844.0, platform=1, scroll_each_limit=0, fn(root : view::View) {
+    mobile_tokens::provide_theme(root, fn() { false })
+    mobile_tokens::provide_platform(root, mobile_tokens::MobilePlatform::Ios)
+    let _ = root.fill().scrolls(scroll, fades=false, fn(p : view::View) {
+      let _ = WellGroup(p, label=fn() { "All" }, children=fn(g) {
+        let _ = ShareRows(g, shares=fn() { of(rows.get()) }, empty=fn() { "None" })
+      })
+    })
+  })
+  t.motion_unjudged(true)
+  t.check_looks(false)
+  let _ = t.frames(3, ms=16.0)
+  scroll.put(scroll.most() / 2.0)
+  let _ = t.frames(3, ms=16.0)
+  for now in [some(60, 140), some(0, 0), some(70, 101), some(0, 0)] {
+    rows.set(now)
+    for i in 0..<70 {
+      t.frame(ms=1000.0 / 120.0)
+      let lines : Array[Double] = []
+      let names : Array[(String, Double)] = []
+      for d in t.drawn() {
+        if d.h > 0.0 && d.h <= 1.0 && d.w > 200.0 { lines.push(d.y) }
+        if d.words.starts_with("r") && d.words != "r0" && d.alpha > 0.9 && d.y > 18.0 && d.y < 800.0 { names.push((d.words, d.y)) }
+      }
+      debug_assert(!names.is_empty(), "frame \{i}: no row is seen")
+      for n in names {
+        let mut over = false
+        for y in lines {
+          over = over || (y < n.1 && y > n.1 - 40.0)
+        }
+        debug_assert(over, "\{now.length()} rows, frame \{i}: no line over \{n.0}, \{n.1} down the window")
+      }
+    }
+  }
+  t.dispose()
+}

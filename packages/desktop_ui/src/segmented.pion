@@ -70,7 +70,7 @@ fn segment_words(labels : Array[String], names : Array[String]) -> Array[Segment
 }
 
 ///| A segmented control of `labels` (followed; each with the glyph `glyphs` says at its index, if any), the chosen one
-///| `selected`'s, `on_select` told the one chosen by a press, a drag or a key. `fill`: its segments share the room it is
+///| `selected`'s (one always is: the first where it says none, `-1`), `on_select` told the one chosen by a press, a drag or a key. `fill`: its segments share the room it is
 ///| given alike (each as wide as the room over their count) instead of each as wide as its words. `dots`: a dot before
 ///| a segment's glyph and words in the tone at its index (`None`, or past its end: none). `dividers`: a hairline between
 ///| two segments the knob is under neither of. `names`: what a segment is said as where that is more than its label (one
@@ -83,7 +83,7 @@ pub fn Segmented(
   on_select~ : (Int) -> Unit,
   size~ : SegmentedSize = SegmentedSize::FromSuite,
   glyphs~ : Array[Option[invar_icons::Icon]] = [],
-  label~ : () -> String = fn() { words_here(parent).nav.segmented },
+  label? : () -> String,
   fill~ : Bool = false,
   disabled~ : () -> Bool = fn() { false },
   dots~ : Array[Option[desktop_tokens::Tone]] = [],
@@ -91,22 +91,20 @@ pub fn Segmented(
   names~ : () -> Array[String] = fn() { [] },
   shape~ : desktop_tokens::ControlShape = desktop_tokens::ControlShape::Auto,
 ) -> view::View {
+  let label = field_name_of(parent, label, otherwise=fn() { words_here(parent).nav.segmented })
+  let disabled = pressable_off(parent, disabled)
   let step = size.resolved(signals::untracked(fn() { desktop_tokens::theme(parent) })).step()
   let segments = signals::computed(fn(_was : Option[Array[SegmentWords]]) -> Array[SegmentWords] { segment_words(labels(), names()) })
   let last = fn() -> Double {
     let n = segments.untracked().length()
     if n > 0 { (n - 1).to_double() } else { 0.0 }
   }
-  let mark = SlideMark::new(signals::untracked(selected), name=fn(i) {
+  let chosen = one_of_chosen(selected)
+  let mark = SlideMark::new(signals::untracked(chosen), name=fn(i) {
     let all = segments.get()
     if i >= 0 && i < all.length() { all[i].said } else { "" }
   })
-  let pick = fn(i : Int) -> Unit {
-    if !signals::untracked(disabled) && i != signals::untracked(selected) {
-      desktop_tokens::haptic_select()
-      on_select(i)
-    }
-  }
+  let pick = one_of_pick(selected, on_select, disabled)
   let capsule = shape == desktop_tokens::ControlShape::Capsule
   // (separated from both its host and its knob: e.g. on a well or a dark dialog, the track steps between them)
   let track_fill = fn() -> Int64 {
@@ -116,19 +114,18 @@ pub fn Segmented(
     let inset = fn() -> Double { desktop_tokens::seg_inset_of(control_at(track, step)) }
     // (how tall a segment and the knob under it are seen: the track's height, `inset` in above and below)
     let face_h = fn() -> Double { control_at(track, step).h - 2.0 * inset() }
-    let _ = control_laid(track, step, sides=fn(m) {
+    let _ = keeps_whole(control_laid(track, step, sides=fn(m) {
       let x = desktop_tokens::seg_inset_of(m)
       (x, x, x, x)
-    })
-    .shrink(view::Live::Is(0.0))
-    .group_alpha(view::Live::By(fn() { if disabled() { desktop_tokens::press_off_alpha } else { 1.0 } }))
+    }))
+    .group_alpha(view::Live::By(pressable_off_alpha(track, disabled)))
     if fill {
-      let _ = track.fills_across(view::Live::Is(true))
+      let _ = natural_w(track, line=true).fills_across(view::Live::Is(true))
     }
     let _ = track.box(fn(row : view::View) -> Unit {
       let _ = row.row(view::Live::Is(true)).lines_up(view::Live::Is(Some(view::Along::Middle))).grow(view::Live::Is(1.0))
       mark.row(row)
-      row.reacts(selected, at_start=false, fn(i : Int) { mark.go(row, i) })
+      row.reacts(chosen, at_start=false, fn(i : Int) { mark.go(row, i) })
       // (the knob as tall as a segment's face, never its taller target: an `Xs` segment's face is under a finger's
       // reach, its target reaching past it above and below)
       let _ = slide_mark_layer(row, mark, fit=fn(r) {
@@ -143,8 +140,8 @@ pub fn Segmented(
           desktop_tokens::seg_knob_fill(desktop_tokens::theme(layer))
         }, drawn_by=shape)
       })
-      segmented_drag(row, mark, last, selected, disabled, pick)
-      one_of(track, label~, selected~, on_select~, axis=headless::GroupAxis::Horizontal, disabled~, children=fn(group) {
+      segmented_drag(row, mark, last, chosen, disabled, pick)
+      one_of(track, label~, selected=chosen, on_select~, axis=headless::GroupAxis::Horizontal, disabled~, children=fn(group) {
         // (a segment given words, or left a glyph alone, is laid out as another: made again)
         follow_eq(row, fn() { segments.get() }, fn(i : Int, s : SegmentWords) -> String { if s.label != "" { "\{i}" } else { "\{i} bare" } }, fn(slot, segment, at) {
           let idx = signals::untracked(at)
@@ -181,7 +178,7 @@ pub fn Segmented(
               if glyph is Some(ic) {
                 // (one that stands for a place acts as it is chosen, where what it draws turns or opens)
                 let g = control_mark(face, control_glyph(face, step), fn(at, d, ink) {
-                  let _ = AnimatedGlyph(at, name=ic, size=d, act=fn() { selected() == idx }, brisk=true, place=true, ink_by=ink, optical=.Auto)
+                  let _ = AnimatedGlyph(at, name=ic, size=d, act=fn() { chosen() == idx }, brisk=true, place=true, ink_by=ink, optical=.Auto)
                 }, fn() { ink_lift_glyph(face, way, least=mark.lit(face, idx)) })
                 if worded {
                   let _ = glyph_leads(g, ic, control_glyph(face, step))
@@ -195,8 +192,9 @@ pub fn Segmented(
           )
           // (laid out as its face alone, its target reaching past it into the track's inset where it is under a finger's)
           pressable_extend_by(seg, face_h, wide=true)
-          if fill {
-            let _ = gives_way(seg)
+          let _ = if fill { gives_way(seg) } else { cuts_among(seg) }
+          if !worded {
+            tip_names(seg, said)
           }
           if dividers && idx > 0 {
             // (on its leading edge, faded out as the knob comes under it or the one before it: its ink alone)
@@ -208,10 +206,11 @@ pub fn Segmented(
             })
           }
           mark.item(seg, fn() { idx })
-          one_of_item(group, seg, idx, label=said)
+          one_of_item(group, seg, idx, label=said, on_press=fn() { pick(idx) })
         })
       })
     })
+    field_control(track, label, off=disabled)
   })
 }
 
@@ -222,7 +221,7 @@ fn segmented_drag(
   row : view::View,
   mark : SlideMark,
   last : () -> Double,
-  selected : () -> Int,
+  chosen : () -> Int,
   disabled : () -> Bool,
   pick : (Int) -> Unit,
 ) -> Unit {
@@ -234,7 +233,7 @@ fn segmented_drag(
   let along = fn(by : Double) -> Double { signals::untracked(fn() { along_reading(row, by) }) / mark.zoom_x() }
   let back = fn() -> Unit {
     dragging.v = false
-    mark.go(row, signals::untracked(selected))
+    mark.go(row, signals::untracked(chosen))
   }
   let _ = row
   .claims(fn(dx : Double, dy : Double) -> Bool {
@@ -284,7 +283,7 @@ fn segmented_drag(
         mark.go(row, to.to_int(), speed~)
         pick(to.to_int())
         // (one its app does not take: back to the one chosen, on from the hand)
-        mark.go(row, signals::untracked(selected))
+        mark.go(row, signals::untracked(chosen))
       }
       view::DragIs::Off => if dragging.v { back() }
     }

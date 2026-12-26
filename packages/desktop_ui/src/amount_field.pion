@@ -1,12 +1,13 @@
 ///| An amount typed with the keyboard (`AmountField`), and two of them in two currencies kept in step by a rate
 ///| (`AmountPair`).
 ///|
-///| `AmountField`: a field's box (`a_entry`: a control's corners, one `1pt` edge, a deep grey while it has the keyboard)
+///| `AmountField`: a field's box (`field_frame`: a control's corners, one `1pt` edge, a deep grey while it has the keyboard)
 ///| `amount_field_step` tall holding its currency, a quiet tag at its start (`amount_currency_style`, the secondary ink),
 ///| and the amount in Title 2 tabular, Invar's own field (`ui::field`: Invar draws its words, caret and selection and
 ///| takes its edits). Its title stands over it and its note under it. What an edit leaves in it is kept to an amount
-///| (`amount_edit`): digits and one point shown as the place's separator, a lone leading `0` given up for the digit
-///| after it, `12.` and `12.50` kept as typed. What is typed past the amount's length or places, a second point or a
+///| (`amount_edit`): digits and one point shown as the language's (`FormWords.decimal`), a lone leading `0` given up for the
+///| digit after it, `12.` and `12.50` kept as typed; one pasted is read as people write it (`1,234.50`). What is typed past the
+///| amount's length or places, a second point or a
 ///| letter is refused: the words stay as they were, the field shakes across a little on the compositor
 ///| (`m_amount_shake`, nothing laid out) with the system's refusal haptic, and its line is drawn in the danger ink
 ///| till the next edit is taken. Disabled, it is drawn at `press_off_alpha`, takes no press and no key.
@@ -22,7 +23,6 @@ import "desktop_tokens"
 import "invar_icons"
 import "motion"
 import "signals"
-import "text"
 import "ui"
 import "view"
 
@@ -45,13 +45,8 @@ pub fn AmountRules::places(self : AmountRules) -> Int {
   self.places
 }
 
-///| The separator as a UTF-16 unit: `,` where it says a comma, else `.`.
-fn amount_field_sep(separator : String) -> Int {
-  if separator.length() == 1 && separator.code_unit_at(0).to_int() == 44 { 44 } else { 46 }
-}
-
 ///| Whether `now` is `was` with one run of it taken out and nothing put in (a delete, a cut).
-pub fn amount_is_cut(was : String, now : String) -> Bool {
+fn amount_is_cut(was : String, now : String) -> Bool {
   let n = now.length()
   let w = was.length()
   if n >= w {
@@ -69,149 +64,97 @@ pub fn amount_is_cut(was : String, now : String) -> Bool {
 }
 
 ///| What an edit leaves of an amount: `was` turned by the person into `now`, kept to `rules` and shown with
-///| `separator` (`.` or `,`). `(words, refused)`: of `now` only digits and points are kept (either point typed is shown
-///| as `separator`), a point first is `0` and the point, a `0` first with a digit after it goes (`05` is `5`); typed
-///| past `rules` (a second point, a point where it takes no places, a digit past `whole` before the point or past
-///| `places` after it) or holding nothing of an amount (a letter alone) it is refused: `was`, as it was. What only takes
-///| away (a delete, a cut) is always taken.
-pub fn amount_edit(was : String, now : String, rules : AmountRules, separator~ : String = ".") -> (String, Bool) {
-  let sep = amount_field_sep(separator)
+///| `separator` (`.` or `,`). `(words, refused)`: what is put in key by key may be a figure or a point (either point typed is
+///| shown as `separator`); a point first is `0` and the point, a `0` first with a digit after it goes (`05` is `5`). What is put
+///| in whole, in place of the characters `over` of `was` (its end), is read as people write numbers (`number_plain`: `1,234.50`,
+///| `$ 1 200`), a word beside it left out. Typed past `rules` (a second point, a point where it takes no places, a digit past
+///| `whole` before the point or past `places` after it), under nought, or holding no one amount (a letter, a date) it is
+///| refused: `was`, as it was. What only takes away (a delete, a cut) is always taken.
+fn amount_edit(was : String, now : String, rules : AmountRules, separator~ : String = ".", over~ : (Int, Int) = (was.length(), was.length())) -> (String, Bool) {
   let cut = amount_is_cut(was, now)
-  let out : Array[Int] = []
-  let mut point = false
+  // (what stands on either side of what was put in: none where that is not said right, all of it then new)
+  let (a, b) = if over.0 > over.1 { (over.1, over.0) } else { over }
+  let (head, tail) = if !cut && b <= was.length() && now.length() >= was.length() - (b - a) && now.starts_with(was.slice(0, a)) && now.ends_with(was.slice(b, was.length())) {
+    (was.slice(0, a), was.slice(b, was.length()))
+  } else {
+    ("", "")
+  }
+  let mut put = number_ours(now.slice(head.length(), now.length() - tail.length()))
+  if put.length() > 1 && !cut {
+    // (one amount with words round it; two, or one under nought, none)
+    let bare = put.trim(amount_field_words)
+    match number_plain(bare, separator~) {
+      // (a point first is that of what stands before it)
+      Some(raw) if !raw.starts_with("-") => put = if raw.starts_with("0.") && !bare.starts_with("0") && head != "" { raw.slice(1, raw.length()) } else { raw }
+      None if bare == "" => ()
+      _ => return (was, true)
+    }
+  }
+  let sb = StringBuilder::new()
   let mut before = 0
   let mut after = 0
-  let mut over = false
-  let mut dropped = false
-  for i in 0..<now.length() {
-    let u = now.code_unit_at(i).to_int()
-    if u >= 48 && u <= 57 {
-      // (a lone leading `0` given up for the digit after it)
-      if !point && out.length() == 1 && out[0] == 48 {
-        out.pop() |> ignore
-        before = 0
-      }
+  let mut point = false
+  let mut other = false
+  let s = head + put + tail
+  for i in 0..<s.length() {
+    let c = s.slice(i, i + 1)
+    if c == "." || c == "," {
       if point {
-        after = after + 1
-        if after > rules.places {
-          over = true
-        }
-      } else {
-        before = before + 1
-        if before > rules.whole {
-          over = true
-        }
-      }
-      out.push(u)
-    } else if u == 46 || u == 44 {
-      if point || rules.places == 0 {
-        over = true
+        after = rules.places + 1
         continue
       }
       point = true
-      if out.length() == 0 {
-        out.push(48)
+      if before == 0 { sb.write_char('0') }
+      sb.write_string(separator)
+    } else if "0123456789".contains(c) {
+      if point {
+        after = after + 1
+        sb.write_string(c)
+      } else if c != "0" || before > 0 || !amount_field_figure(s, i + 1) {
+        before = before + 1
+        sb.write_string(c)
       }
-      out.push(sep)
     } else {
-      dropped = true
+      other = true
     }
   }
-  if (over || (dropped && out.length() == 0 && now != "")) && !cut {
-    return (was, true)
-  }
-  let sb = StringBuilder::new()
-  for u in out {
-    sb.write_char(u.unsafe_to_char())
-  }
   let words = sb.to_string()
-  // (letters typed among the figures and nothing else changed: refused too)
-  if dropped && !cut && words == was {
-    return (was, true)
-  }
-  (words, false)
+  let past = before > rules.whole || after > rules.places || point && rules.places == 0
+  // (letters alone, or among the figures with nothing else changed: refused too)
+  if !cut && (past || other && (words == was || words == "")) { (was, true) } else { (words, false) }
+}
+
+///| What stands round an amount put in whole and says nothing of it: letters, brackets and a colon.
+let amount_field_words : String = " abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ():：元円원"
+
+///|
+fn amount_field_figure(s : String, i : Int) -> Bool {
+  i < s.length() && "0123456789".contains(s.slice(i, i + 1))
 }
 
 ///| The amount's words written with `.` (whichever point it shows).
-pub fn amount_raw(words : String) -> String {
-  amount_field_points(words, ",", ".")
-}
-
-///| `s` with each `from` character written `to`, every other character (a `€`, a `元`) kept whole.
-fn amount_field_points(s : String, from : String, to : String) -> String {
-  let sb = StringBuilder::new()
-  let mut i = 0
-  while i < s.length() {
-    let next = text::next_grapheme_utf8(s, i)
-    let c = s.slice(i, next)
-    sb.write_string(if c == from { to } else { c })
-    i = next
-  }
-  sb.to_string()
+fn amount_raw(words : String) -> String {
+  words.replace(",", ".")
 }
 
 ///| `raw` (written with `.`) shown with `separator`.
-pub fn amount_shown(raw : String, separator~ : String = ".") -> String {
-  amount_field_points(raw, ".", if amount_field_sep(separator) == 44 { "," } else { "." })
+fn amount_shown(raw : String, separator~ : String = ".") -> String {
+  raw.replace(".", separator)
 }
 
 ///| `raw`'s value (`""` and `.` alone are `0`).
 pub fn amount_value(raw : String) -> Double {
-  let mut v = 0.0
-  let mut scale = 0.0
-  for i in 0..<raw.length() {
-    let u = raw.code_unit_at(i).to_int()
-    if u >= 48 && u <= 57 {
-      let d = (u - 48).to_double()
-      if scale > 0.0 {
-        v = v + d * scale
-        scale = scale / 10.0
-      } else {
-        v = v * 10.0 + d
-      }
-    } else if u == 46 && scale == 0.0 {
-      scale = 0.1
-    }
-  }
-  v
+  if number_plain(raw) is Some(s) { s.to_double().unwrap_or(0.0) } else { 0.0 }
 }
 
 ///| `v` (not below `0`) rounded half up to `places` places and written the shortest way with `.`: no point where it is
 ///| whole, no zero at the end of what follows it (`25.40` is `25.4`, `10.00` is `10`).
-pub fn amount_write(v : Double, places~ : Int) -> String {
-  let mut ten = 1.0
-  for _i = 0; _i < places; _i = _i + 1 {
-    ten = ten * 10.0
-  }
-  let units = if v > 0.0 { (v * ten + 0.5).floor() } else { 0.0 }
-  let whole = (units / ten).floor()
-  let mut frac = units - whole * ten
-  let head = whole.to_int64().to_string()
-  if frac <= 0.0 || places == 0 {
-    return head
-  }
-  // (the places, zeros first where they lead, none at the end)
-  let digits : Array[Int] = []
-  for _i = 0; _i < places; _i = _i + 1 {
-    ten = ten / 10.0
-    let d = (frac / ten).floor()
-    digits.push(d.to_int())
-    frac = frac - d * ten
-  }
-  while digits.length() > 0 && digits[digits.length() - 1] == 0 {
-    digits.pop() |> ignore
-  }
-  let sb = StringBuilder::new()
-  sb.write_string(head)
-  sb.write_char('.')
-  for d in digits {
-    sb.write_string(d.to_string())
-  }
-  sb.to_string()
+fn amount_write(v : Double, places~ : Int) -> String {
+  number_format(amount_value(number_format(if v > 0.0 { v } else { 0.0 }, places~)))
 }
 
 ///| `raw` in one currency written in another `rate` times it, to `places` places (`""` stays `""`).
-pub fn amount_convert(raw : String, rate~ : Double, places~ : Int) -> String {
+fn amount_convert(raw : String, rate~ : Double, places~ : Int) -> String {
   if raw == "" {
     return ""
   }
@@ -227,13 +170,13 @@ fn amount_field_inner(
   placeholder : () -> String,
   label : () -> String,
   rules : () -> AmountRules,
-  separator : String,
   disabled : () -> Bool,
   refused : () -> Unit,
   on_change : (String) -> Unit,
-  on_done : () -> Unit,
+  on_done : Option[() -> Unit],
 ) -> Unit {
   let pad = desktop_tokens::amount_field_pad
+  let point = fn() { words_here(well).form.decimal }
   let _ = well
   .row(view::Live::Is(true))
   .fills_across(view::Live::Is(true))
@@ -244,11 +187,16 @@ fn amount_field_inner(
   let _ = Label(well, text=currency, style=desktop_tokens::amount_currency_style, weight=desktop_tokens::amount_currency_weight, ink=Ink::Secondary, lines=Lines::Clip)
   let _ = well.box(fn(held : view::View) -> Unit {
     let _ = gives_way(held).lines_up(view::Live::Is(Some(view::Along::Middle)))
-    let _ = entry_words(held, field, placeholder~, style=fn() { desktop_tokens::amount_field_style }, label_by=label, disabled~, submitted=fn(_w) { on_done() }, edit=fn(e : ui::FieldEdit) {
+    // (with no title and in no field: an amount, whatever its currency)
+    let name = field_name_of(held, Some(label), otherwise=fn() { words_here(held).form.amount })
+    let _ = entry_words(held, field, label=name, placeholder~, style=fn() { desktop_tokens::amount_field_style }, disabled~, submitted?=match on_done {
+      Some(go) => Some(fn(_w : String) { go() })
+      None => None
+    }, edit=fn(e : ui::FieldEdit) {
       if e.now == e.was {
         return
       }
-      let (words, no) = amount_edit(e.was, e.now, rules(), separator~)
+      let (words, no) = amount_edit(e.was, e.now, rules(), separator=point(), over=e.was_selection)
       if no {
         field.set(e.was, caret=e.was_selection.1)
         refused()
@@ -263,15 +211,21 @@ fn amount_field_inner(
         on_change(amount_raw(words))
       }
     })
+    // (said in another language, its point is that one's)
+    held.reacts(point, fn(now : String) -> Unit {
+      let words = signals::untracked(fn() { field.text() })
+      let said = amount_shown(amount_raw(words), separator=now)
+      if said != words { field.set(said) }
+    })
   })
 }
 
 ///| An amount typed in `field` beside its `currency` (followed: a code, `USD`, or a sign, `$`).
 ///|
 ///| `title`: drawn over it (Footnote, the secondary ink) and what a screen reader calls it. `rules`: how many digits
-///| before the point and after it. `separator`: the place's decimal separator (`.` or `,`). `placeholder`: shown while
+///| before the point and after it. `placeholder`: shown while
 ///| nothing is typed. `note`: a grey line under it. `on_change`: the amount (written with `.`) after each edit taken.
-///| `on_done`: Enter. `disabled`: drawn at `press_off_alpha`, no press, no keyboard.
+///| `on_done`: Return (unsaid, it sends the form or presses the main answer of the dialog it stands in). `disabled`: drawn at `press_off_alpha`, no press, no keyboard.
 #render_thread
 pub fn AmountField(
   parent : view::View,
@@ -279,14 +233,14 @@ pub fn AmountField(
   currency~ : () -> String,
   title~ : () -> String = fn() { "" },
   rules~ : AmountRules = AmountRules::new(),
-  separator~ : String = ".",
   placeholder~ : () -> String = fn() { "0" },
   note? : () -> String,
   disabled~ : () -> Bool = fn() { false },
   on_change~ : (String) -> Unit = fn(_raw) { () },
-  on_done~ : () -> Unit = fn() { () },
+  on_done? : () -> Unit,
 ) -> view::View {
-  amount_field_build(parent, field, currency, title, fn() { rules }, separator, placeholder, note, disabled, on_change, on_done, None)
+  let disabled = pressable_off(parent, disabled)
+  amount_field_build(parent, field, currency, title, fn() { rules }, placeholder, note, disabled, on_change, on_done, None)
 }
 
 ///| `AmountField`'s build, drawn off its place by `slide` where said (an `AmountPair`'s crossing: the way, and how far
@@ -297,19 +251,18 @@ fn amount_field_build(
   currency : () -> String,
   title : () -> String,
   rules : () -> AmountRules,
-  separator : String,
   placeholder : () -> String,
   note : Option[() -> String],
   disabled : () -> Bool,
   on_change : (String) -> Unit,
-  on_done : () -> Unit,
+  on_done : Option[() -> Unit],
   slide : Option[(motion::NodeWay, () -> Double)],
 ) -> view::View {
-  parent.box(fn(col : view::View) -> Unit {
+  natural_w(parent.box(fn(col : view::View) -> Unit {
     let _ = col
     .fills_across(view::Live::Is(true))
     .gap(view::Live::Is(desktop_tokens::amount_line_gap))
-    .group_alpha(view::Live::By(fn() { if disabled() { desktop_tokens::press_off_alpha } else { 1.0 } }))
+    .group_alpha(view::Live::By(pressable_off_alpha(col, disabled)))
     said_group(col, title)
     match slide {
       Some((w, by)) => {
@@ -324,11 +277,11 @@ fn amount_field_build(
     let shake = motion::NodeWay::new(0.0)
     let wrong = signals::signal(false)
     let _ = col.box(fn(well : view::View) -> Unit {
-      let _ = entry_well(well, focused=fn() { field.focused() }, invalid=fn() { wrong.get() })
+      let _ = field_frame(well, focused=fn() { field.focused() }, invalid=fn() { wrong.get() })
       let _ = desktop_tokens::moved_by_way(well, shake, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) {
         (shake.value_at(t), 0.0)
       })
-      amount_field_inner(well, field, currency, placeholder, title, rules, separator, disabled, fn() {
+      amount_field_inner(well, field, currency, placeholder, title, rules, disabled, fn() {
         wrong.set(true)
         desktop_tokens::haptic_reject()
         if !signals::untracked(ui::reduced_motion) {
@@ -345,7 +298,7 @@ fn amount_field_build(
       Some(n) => { let _ = stands_while_said(Footnote(col, text=n), n) }
       None => ()
     }
-  })
+  }), w=desktop_tokens::row_field_w)
 }
 
 ///| Two amounts in step by `rate`: `top` in `from` (followed), `bottom` in `to` (followed), `rate` (followed) how many of
@@ -364,7 +317,6 @@ pub fn AmountPair(
   rate~ : () -> Double,
   on_swap~ : (Bool) -> Unit = fn(_flipped) { () },
   rules~ : AmountRules = AmountRules::new(),
-  separator~ : String = ".",
   from_title~ : () -> String = fn() { "" },
   to_title~ : () -> String = fn() { "" },
   swap_label~ : () -> String = fn() { words_here(parent).form.swap_currencies },
@@ -373,6 +325,7 @@ pub fn AmountPair(
   disabled~ : () -> Bool = fn() { false },
   on_change~ : (String, String) -> Unit = fn(_a, _b) { () },
 ) -> view::View {
+  let disabled = pressable_off(parent, disabled)
   // (the one last typed in, by hand or by the host, is kept; the other is what it comes to at the rate, again as either
   // changes. `known`: what the two held when last read or written here, so one that says another amount was typed in
   // since. The same amount written otherwise, as a host writes `10` as `10.00`, is no other: it stays as it is written)
@@ -388,7 +341,7 @@ pub fn AmountPair(
       return ""
     }
     let raw = amount_raw(if by_bottom { bottom.text() } else { top.text() })
-    amount_shown(amount_convert(raw, rate=if by_bottom { 1.0 / r } else { r }, places=rules.places), separator~)
+    amount_shown(amount_convert(raw, rate=if by_bottom { 1.0 / r } else { r }, places=rules.places), separator=words_here(parent).form.decimal)
   }
   let work_out = fn() -> Bool {
     signals::untracked(fn() {
@@ -415,7 +368,7 @@ pub fn AmountPair(
   let travel = signals::ref_new((0.0, 0.0))
   let rows : signals::Ref[Array[view::View]] = signals::ref_new([])
   parent.box(fn(col : view::View) -> Unit {
-    let _ = col.fills_across(view::Live::Is(true)).gap(view::Live::Is(desktop_tokens::amount_pair_gap))
+    let _ = pressable_goes_off(col, disabled).fills_across(view::Live::Is(true)).gap(view::Live::Is(desktop_tokens::amount_pair_gap))
     said_group(col, label)
     // (as it is made, with an amount in both, as one closed and opened again: the one the other comes from; else the first)
     signals::untracked(fn() {
@@ -434,9 +387,9 @@ pub fn AmountPair(
         if down { -p } else { p }
       }
     }
-    let a = amount_field_build(col, top, from, from_title, fn() { rules }, separator, fn() { "0" }, None, disabled, fn(_raw) { by_bottom.v = false }, fn() { () }, Some((cross, off_of(true))))
+    let a = amount_field_build(col, top, from, from_title, fn() { rules }, fn() { "0" }, None, disabled, fn(_raw) { by_bottom.v = false }, None, Some((cross, off_of(true))))
     let _ = a.order(view::Live::By(fn() { if flipped.get() { 2 } else { 0 } }))
-    let b = amount_field_build(col, bottom, to, to_title, fn() { rules }, separator, fn() { "0" }, None, disabled, fn(_raw) { by_bottom.v = true }, fn() { () }, Some((cross, off_of(false))))
+    let b = amount_field_build(col, bottom, to, to_title, fn() { rules }, fn() { "0" }, None, disabled, fn(_raw) { by_bottom.v = true }, None, Some((cross, off_of(false))))
     let _ = b.order(view::Live::By(fn() { if flipped.get() { 0 } else { 2 } }))
     // (held last, so drawn over the two wells as they cross it, and pressed again on their way)
     let _ = col.box(fn(mid : view::View) -> Unit {
@@ -459,6 +412,7 @@ pub fn AmountPair(
         }
         on_swap(now)
       }, feel=PressFeel::None, haptic=Haptic::Tap, disabled~, children=fn(b : view::View) -> Unit {
+        tip_names(b, swap_label)
         let _ = control_square(b, desktop_tokens::amount_pair_swap_step).center()
         pressable_wash(b, by=b, feel=PressFeel::Wash(SurfaceKind::Pill), radius=SurfaceRadius::Capsule)
         let _ = Glyph(b, name=invar_icons::arrow_up_down(), size_by=control_glyph(b, desktop_tokens::amount_pair_swap_step), ink=Ink::Secondary)
