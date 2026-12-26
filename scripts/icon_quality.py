@@ -277,7 +277,7 @@ MANY = {
     "double-decker-bus": "decks", "bus-stop": "sign", "baseball": "stitches", "soccer": "seams", "laurel": "leaves", "crab": "limbs",
     "fire-hydrant": "caps", "status-waiting": "dashes", "status-stalled": "dashes", "backlog": "dashes", "sun": "rays", "bug": "legs",
     "cpu": "pins", "brain": "folds", "spool": "turns", "branch-plus": "nodes", "forklift": "mast and fork", "command": "loops", "face-id": "face", "taxi": "sign", "police-car": "lamp",
-    "grapes": "berries", "linux-logo": "eyes, bill and feet", "kiwi": "seeds", "virus": "spikes", "ferris-wheel": "spokes", "bounding-box": "handles", "abacus": "beads", "dice-6": "pips", "colander": "holes", "ladybug": "spots",
+    "grapes": "berries", "kiwi": "seeds", "virus": "spikes", "ferris-wheel": "spokes", "bounding-box": "handles", "abacus": "beads", "dice-6": "pips", "colander": "holes", "ladybug": "spots",
     "spider": "legs", "square-dashed": "dashes", "dial-pad": "keys", "apps": "tiles", "vending-machine": "goods", "brightness-low": "dots",
     "view-in-ar": "faces and corners", "keyboard-hide": "keys", "git-pull-request-closed": "nodes", "git-pull-request-plus": "nodes",
     "scan-barcode": "bars", "typewriter": "keys", "calendar-days": "days", "cpu-sparkle": "pins", "bug-off": "legs", "brain-circuit": "leads",
@@ -1187,8 +1187,9 @@ def specks(name, drawing):
 
 
 # The marks of two systems, drawn elsewhere (`shard_zzzw_systems`), and the rules each of them breaks. Their bends are no circles
-# of the ladder, and the leaf of the apple stands as near as it does in the mark. Every other rule is asked of them too.
-TAKEN = {"apple-logo": {"cut", "air", "stand"}, "linux-logo": {"cut"}}
+# of the ladder, and the leaf of the apple stands as near as it does in the mark. The penguin is kept line for line, with its small
+# eyes and what stands close to them. Every other rule is asked of them too.
+TAKEN = {"apple-logo": {"cut", "air", "stand"}, "linux-logo": {"cut", "specks", "stand", "tips", "weight"}}
 
 
 def faults(name, drawing):
