@@ -240,11 +240,11 @@ def draw(at, scenes, exe):
 def see(a):
     began = time.time()
     folder, name, half = app()
-    # (`query types` knows no dev-dependencies, so what does not compile is `check`'s to say)
-    asked = pion("check", "--include-tests", "--json", folder), pion("query", "types", "-p", name, "--json", folder), pion("lint", "--json", folder)
-    checked, got, lint = map(answer, asked)
-    if not checked["ok"]:
-        fail(others(folder, checked["diagnostics"]) or errors(checked["diagnostics"]))
+    # (both say what does not compile, `lint` of the tests too, among what compiles and is wrong. `check` says no more, and for a fault takes seconds)
+    got, lint = map(answer, [pion("query", "types", "-p", name, "--json", folder), pion("lint", "--json", folder)])
+    told = [d for d in (lint if got["ok"] else got).get("diagnostics", []) if d["code"].startswith("E_")]
+    if told or not got["ok"]:
+        fail(others(folder, told) or errors(told) if told else f"see: {got.get('error') or got}")
     if not any(re.search(r"^pub fn app_root\(", read(os.path.join(folder, f["file"])), re.M) for f in got["files"]):
         fail("see: it draws `pub fn app_root(root : view::View) -> Unit`, which a new app has in src/app.pion, and this app has none")
     files = sources(folder, got)

@@ -81,6 +81,12 @@ class Name:
         self.method = bool(self.params) and self.params[0].name == "self"
 
 
+@lru_cache(None)
+def named(pkg, m):
+    """One of them, read once: many ask for the same."""
+    return Name(pkg, m)
+
+
 class Library:
     """The public names of some packages, each read as it is asked for."""
 
@@ -95,7 +101,7 @@ class Library:
         """`Button`, `desktop_ui::Button`, `View.show`, `v.show` as `look` writes it, and `show` alone."""
         pkg, _, tail = re.sub(r"^v\.", "View.", name).replace(".", "::").partition("::")
         got = [x for x in self.at.get(tail, []) if x[0] == pkg] if pkg in DIRS else self.at.get("View::" + name, []) + self.at.get(pkg + _ + tail, [])
-        return [Name(*x) for x in got[:3]]
+        return [named(*x) for x in got[:3]]
 
     def at_hand(self, name):
         """What a field, a signal and what else an app has in its hands do under the name `name`."""
@@ -103,23 +109,23 @@ class Library:
 
     def methods(self, name):
         """What any other type does under that name."""
-        return [Name(*x) for k in self.at if k.endswith("::" + name) for x in self.at[k]][:3]
+        return [named(*x) for k in self.at if k.endswith("::" + name) for x in self.at[k]][:3]
 
     def valued(self, name):
         """The enums that have a value `name`: each with some that take it, as `Label(style=.Headline)`, components first."""
         every = [x for got in self.at.values() for x in got]
-        for t in (Name(*x) for x in every if x[1][1] == "enum" and re.search(rf"\b{name}\b", x[1].string[x[1].end():][:3000])):
+        for t in (named(*x) for x in every if x[1][1] == "enum" and re.search(rf"\b{name}\b", x[1].string[x[1].end():][:3000])):
             if value := next((v for v in t.lines if re.match(rf"\.{name}\b", v)), ""):
                 yield t, self.taken(t.name, value)
 
     def taken(self, t, value="…"):
         """Some functions that take a `t`, components first, each with the argument that does."""
-        takes = [n for got in self.at.values() for x in got if x[1][1] == "fn" and "::" not in x[1][2] and t in x[1].string[x[1].end():][:2000] for n in [Name(*x)]]
+        takes = [n for got in self.at.values() for x in got if x[1][1] == "fn" and "::" not in x[1][2] and t in x[1].string[x[1].end():][:2000] for n in [named(*x)]]
         uses = [(n.name, f"{n.pkg}::{n.name}({p.name}={value})") for n in takes for p in n.params if t in re.findall(r"\w+", p.type)]
         return [use for _, use in sorted(uses)[:4]]
 
     def type(self, t):
-        return next((Name(p, m) for p, m in self.at.get(t, []) if m[1] != "fn"), None)
+        return next((named(p, m) for p, m in self.at.get(t, []) if m[1] != "fn"), None)
 
     def near(self, name, of="", pkg=""):
         """Names like `name`, by their letters or a word both hold: the methods of `of`, else functions and the view's; of measures its ladder."""
