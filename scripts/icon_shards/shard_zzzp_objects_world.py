@@ -2,7 +2,7 @@
 from math import pi, radians
 
 from icon_bodies import HOUSE, RING, carved, crest, dot, note
-from icon_cut import apart, bar, box, cut, disc, ease, grow, join, pen, plates, poly, rail, rails, round_, shell, solid
+from icon_cut import HALO, apart, bar, box, cut, disc, ease, grow, join, pen, plates, poly, rail, rails, round_, shell, solid
 from icon_geom import belt, chain, circle_arc, ellipse_arc, fillet_chain, line, polar
 from icon_parts import bead, behind, bend, curve, dome, steady, wisp
 from icon_shards.shard_zf_sky_garden import BALL
@@ -48,13 +48,13 @@ def lighting(add):
 
 
 def weather_and_media(add):
-    # Music library: stacked album cover with a single eighth note printed on front (part 0), back sleeve peeks (part 1).
-    from icon_bodies import carved
-    front_sq = box(1, 4.25, 15, 14.75, 2.5)
-    back_line = pen((4.25, 1.75), (11.75, 1.75), part=1)
-    cover_note = carved(note(8.5, 11.5, 4.75, 2, part=0), whole=True)
-    add('music-library', 'square', *shell(0, front_sq), back_line, *cover_note, pivots=[(8, 9), (8, 1.75)],
-        solid=(*plates(0, front_sq), back_line, *cover_note))
+    # Music library: a cover with one more behind it, and the note stands over its corner as in `folder-music`. Inside the cover it had a quarter of a
+    # unit to the floor and was a blot at 16 px. The upper wall runs straight on over the note, whose head is that of `music`.
+    x, foot, r = 11.75, 13, 1.5
+    tune = [curve(0, fillet_chain([(x+2.5, foot-3.25), (x, foot-5), (x, foot)], [0, .5, 0]), circle_arc(x-r, foot, r, 0, 359)), *dot(x-r, foot, r, 0)]
+    cover, room, back = box(1, 4, 15, 15, 2.75), box(8, 7.25, 20, 20, [2, 0, 0, 0]), pen((4.25, 1.75), (11.75, 1.75), part=1)
+    add('music-library', 'square', ('A', 0, 11, [(8-HALO, 15), (1, 15), (1, 4), (13.25, 4)]), back, *tune, pivots=[(8, 9), (8, 1.75)],
+        solid=(*plates(0, ease(cut(cover, grow(room)), .5)), back, *tune))
     # Sheet music: upright page with two upper staff bars and a clean eighth note well inside the page.
     page = box(2, 1, 14, 15, 2.25)
     staff = [pen((5, y), (11, y)) for y in (4, 6.25)]
