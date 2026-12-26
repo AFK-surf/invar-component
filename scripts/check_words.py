@@ -26,10 +26,6 @@ WORDS_FOLLOW_NOT_WORDS = {
     "desktop": {
         # (what a thing is known by; where a piece of code stands)
         "id", "key", "flight_id", "FilterMenu.open", "loc",
-        # (a glyph's name)
-        "control_capsule.lead", "control_capsule.trail", "capsule_at.lead", "capsule_at.trail", "glyph_clear.name", "glyph_ends.name",
-        "glyph_leads.name", "glyph_trails.name", "glyph_sides.name", "glyph_shapes_on.name", "glyph_letter_shapes.name", "AnimatedGlyph.name",
-        "icon", "trailing_icon", "glyph", "glyphs", "chevron", "Glyph.name", "Input.leading", "Slider.leading", "Slider.trailing",
         # (the caps of a shortcut, a place's decimal point, the faces of a reaction: the same in every language)
         "keys", "chord_sep", "separator", "ReactionBar.choices", "ReactionPicker.choices",
         # (words measured, not shown: how wide they are, what they may ever hold)
@@ -43,9 +39,6 @@ WORDS_FOLLOW_NOT_WORDS = {
         "id", "loc", "AttachHost::choose.ids", "InlinePhotoGrid.chosen", "NavStack.nav", "WindowedList.place", "MarkdownEditorHost::set_lang.lang",
         "SystemChromeHost::said.payload",
         "StackedMenuHost::push.label",
-        # (a glyph's name)
-        "icon", "trailing_icon", "active_icon", "Button.turned", "Glyph.name", "glyph_shapes_here.name", "nav_icon_here.name", "Slider.leading",
-        "Slider.trailing", "TextField.leading", "SelectField.leading",
         # (a place's decimal point: the same in every language)
         "separator", "NumberPad.mark",
         # (words measured, not shown: how wide they are)

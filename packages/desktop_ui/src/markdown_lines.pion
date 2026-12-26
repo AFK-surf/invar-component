@@ -5,6 +5,9 @@
 ///| A line's end is a space (none between two letters of Chinese or Japanese), unless it ends in a backslash (blanks after
 ///| it let be) or in two spaces or more and another line follows: there it is a break. A line that starts no block, with no
 ///| blank line before it, belongs to the block over it: a paragraph, an item, a quote.
+///|
+///| A text being written is read on from where it can still change, never from its first line at each word
+///| (`markdown_lines_pieces`).
 
 ///| What a line starts, past the blanks it starts with.
 #derive(Eq)
@@ -235,21 +238,27 @@ fn markdown_lines_task(lines : Array[String]) -> Option[(Bool, Array[String])] {
   Some((t.code_unit_at(1).to_int() != 32, out))
 }
 
-///| `src`'s pieces, in order.
-fn markdown_lines_parts(src : String) -> Array[MarkdownLinesPart] {
+///| `src`'s pieces from byte `from` on (`0`, or where one of them begins), in order, each with where it begins. No piece
+///| takes anything from those before it, so they are those of all of `src`.
+fn markdown_lines_parts(src : String, from : Int) -> Array[(Int, MarkdownLinesPart)] {
   let lines : Array[String] = []
-  for l in src.split("\n") {
+  let begins : Array[Int] = []
+  let mut begin = from
+  for l in src.slice(from, src.length()).to_string().split("\n") {
     let s = l.to_string()
     let n = s.length()
+    begins.push(begin)
+    begin = begin + n + 1
     lines.push(if n > 0 && s.code_unit_at(n - 1).to_int() == 13 { s.slice(0, n - 1).to_string() } else { s })
   }
-  let out : Array[MarkdownLinesPart] = []
+  let out : Array[(Int, MarkdownLinesPart)] = []
   // (the lines of the block a line of words goes on with, where there is one, and whether that is a paragraph)
   let mut open : Option[Array[String]] = None
   let mut para = false
   let mut i = 0
   while i < lines.length() {
     let raw = lines[i]
+    let begin = begins[i]
     let t = markdown_lines_trim(raw)
     let next = if i + 1 < lines.length() { Some(lines[i + 1]) } else { None }
     i = i + 1
@@ -260,7 +269,7 @@ fn markdown_lines_parts(src : String) -> Array[MarkdownLinesPart] {
         rows.push(lines[i])
         i = i + 1
       }
-      out.push(PartTable(rows))
+      out.push((begin, PartTable(rows)))
       open = None
       para = false
       continue
@@ -271,7 +280,7 @@ fn markdown_lines_parts(src : String) -> Array[MarkdownLinesPart] {
         Some(more) => more.push(raw)
         None => {
           let more = [raw]
-          out.push(PartPara(more))
+          out.push((begin, PartPara(more)))
           open = Some(more)
           para = true
         }
@@ -295,17 +304,17 @@ fn markdown_lines_parts(src : String) -> Array[MarkdownLinesPart] {
         }
         // (past the fence that closes it; one never closed runs to the end)
         i = i + 1
-        out.push(PartCode(markdown_lines_trim(t.slice(k, t.length()).to_string()), body.join("\n")))
+        out.push((begin, PartCode(markdown_lines_trim(t.slice(k, t.length()).to_string()), body.join("\n"))))
       }
       StartsQuote => {
         let from = if at + 1 < raw.length() && markdown_lines_blank(raw.code_unit_at(at + 1).to_int()) { at + 2 } else { at + 1 }
         let words = raw.slice(from, raw.length()).to_string()
-        let last = if out.length() > 0 { out[out.length() - 1] } else { PartBlank }
+        let last = if out.length() > 0 { out[out.length() - 1].1 } else { PartBlank }
         let more = match last {
           PartQuote(l) => l
           _ => {
             let l : Array[String] = []
-            out.push(PartQuote(l))
+            out.push((begin, PartQuote(l)))
             l
           }
         }
@@ -317,7 +326,7 @@ fn markdown_lines_parts(src : String) -> Array[MarkdownLinesPart] {
       }
       StartsItem => {
         let more = [if at + 2 < raw.length() { raw.slice(at + 2, raw.length()).to_string() } else { "" }]
-        out.push(PartItem(cols / 2, more))
+        out.push((begin, PartItem(cols / 2, more)))
         if markdown_lines_trim(more[0]) != "" {
           open = Some(more)
         }
@@ -325,18 +334,66 @@ fn markdown_lines_parts(src : String) -> Array[MarkdownLinesPart] {
       StartsNumber => {
         let more = [raw]
         let (v, words) = markdown_lines_number(t).unwrap_or((0, 0))
-        out.push(PartNumbered(v, cols / 2, at + words, more))
+        out.push((begin, PartNumbered(v, cols / 2, at + words, more)))
         open = Some(more)
       }
       StartsHeading => {
         let k = markdown_lines_leads(t, 35)
-        out.push(PartHeading(k, if at + k + 1 < raw.length() { raw.slice(at + k + 1, raw.length()).to_string() } else { "" }))
+        out.push((begin, PartHeading(k, if at + k + 1 < raw.length() { raw.slice(at + k + 1, raw.length()).to_string() } else { "" })))
       }
-      StartsRule => out.push(PartRule(raw))
-      _ => out.push(PartBlank)
+      StartsRule => out.push((begin, PartRule(raw)))
+      _ => out.push((begin, PartBlank))
     }
   }
   out
+}
+
+///| A text read piece by piece (`markdown_lines_pieces`): the text, where each piece of it that was made something begins, and
+///| what it was made.
+struct MarkdownLinesPieces[B] {
+  src : String
+  begins : Array[Int]
+  made : Array[B]
+}
+
+///| `src` read, each of its pieces made what `make` gives for it (`None`: nothing), `was` the text before it as it was read.
+///| Where `src` only goes on after that text it is read from the first piece that can be another now: what stands before that
+///| is the very same values, and `make` is asked of the rest alone, told what stood in each one's place.
+fn markdown_lines_pieces[B](was : Option[MarkdownLinesPieces[B]], src : String, make : (MarkdownLinesPart, Option[B]) -> Option[B]) -> MarkdownLinesPieces[B] {
+  let had = match was {
+    Some(w) if src.starts_with(w.src) => w
+    _ => MarkdownLinesPieces::{ src: "", begins: [], made: [] }
+  }
+  // (the last line may go on, and the line over it be a table's head for that, or no head after all and go on with what it
+  // stood apart from: the piece that holds the line over those two is the first that can be another)
+  let mut over = had.src.length()
+  for i in 0..<3 {
+    if i > 0 && over > 0 { over = over - 1 }
+    while over > 0 && had.src.code_unit_at(over - 1).to_int() != 10 {
+      over = over - 1
+    }
+  }
+  let mut same = 0
+  for i, begin in had.begins {
+    if begin <= over { same = i }
+  }
+  let begins : Array[Int] = []
+  let made : Array[B] = []
+  for i in 0..<same {
+    begins.push(had.begins[i])
+    made.push(had.made[i])
+  }
+  for p in markdown_lines_parts(src, if same > 0 { had.begins[same] } else { 0 }) {
+    let i = made.length()
+    match make(p.1, if i < had.made.length() { Some(had.made[i]) } else { None }) {
+      Some(b) => {
+        begins.push(p.0)
+        made.push(b)
+      }
+      None => ()
+    }
+  }
+  MarkdownLinesPieces::{ src, begins, made }
 }
 
 ///| Whether words `s` standing at `at` would read as something else, past the backslashes they start with: written, they

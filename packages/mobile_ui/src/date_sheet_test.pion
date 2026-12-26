@@ -700,6 +700,10 @@ test "date_sheet: a month turned makes and lets go only the places the months' e
   date_sheet_test_open(host, t)
   mobile_audit::assert_idle_quiet(t, label="before the turn")
   let live0 = date_sheet_test_live()
+  // (one of those that go: March's last)
+  let mut day = 0
+  guard ui::view_tree() is Some(tree) else { panic("no tree") }
+  for c in t.agent_snapshot() { if c.role == view::Role::GridCell && tree.view_of(c.node_id) is Some(v) { day = base_test_nodes(v) } }
   // (to February 2026: 28 days to March's 31)
   let (made1, gone1, laid1) = date_sheet_test_turn(t, "Previous month")
   debug_assert(t.query(view::Role::Grid, label="February 2026") is Some(_), "turned")
@@ -710,12 +714,9 @@ test "date_sheet: a month turned makes and lets go only the places the months' e
   let live2 = date_sheet_test_live()
   mobile_audit::assert_idle_quiet(t, label="month turned back")
   debug_assert(live2 == live0, "back to March: \{live2} live nodes, \{live0} before")
-  debug_assert(live0 - live1 > 0 && live0 - live1 <= 3 * 12, "February lets go of 3 days' nodes: \{live0} to \{live1}")
-  // (counted as a host draws: live 420 → 396 → 420; to February made 0, let go 24, laid 40; back made 24, let go 0,
-  // laid 88: the same numbers as mobile_bench's `date_sheet` month phases. r2, every day keyed by its date: made
-  // 308 / 332, laid 562 / 610)
-  debug_assert(made1 == 0 && gone1 <= 3 * 8 && made2 <= 3 * 8 && gone2 == 0, "only the places a month's ends move through: \{made1}/\{gone1} \{made2}/\{gone2}")
-  debug_assert(laid1 <= 60 && laid2 <= 120, "laid \{laid1} \{laid2}")
+  debug_assert(day > 0 && live0 - live1 == 3 * day, "February lets go of 3 days of \{day} nodes: \{live0} to \{live1}")
+  debug_assert(made1 == 0 && gone1 == 3 * day && made2 == 3 * day && gone2 == 0, "only the places a month's ends move through: \{made1}/\{gone1} \{made2}/\{gone2}")
+  debug_assert(laid1 <= 40 && laid2 <= 60, "laid \{laid1} \{laid2}")
   t.dispose()
 }
 
@@ -1171,7 +1172,7 @@ fn date_sheet_test_words_in_grid(t : ui::Tester, s : String, grid_rect : (Double
 }
 
 ///|
-test "date_sheet: horizontal swipe lazily mounts adjacent month side-by-side with zero layout during drag, commits on release and unmounts back to 42-cell steady state" {
+test "date_sheet: horizontal swipe lazily mounts adjacent month side-by-side with zero layout during drag, commits on release and lets the month beside it go again" {
   let host = SheetHost::new()
   let value = signals::signal_by(date_sheet_test_r(date_sheet_test_d(2026, 3, 3), date_sheet_test_d(2026, 3, 9)), same=fn(a, b) { a == b })
   let t = date_sheet_test_phone(host, value, today=date_sheet_test_d(2026, 3, 16), max_date=date_sheet_test_d(2026, 6, 30))
@@ -1214,7 +1215,7 @@ test "date_sheet: horizontal swipe lazily mounts adjacent month side-by-side wit
   mobile_audit::walk_on(t, 90)
   debug_assert(t.query(view::Role::Grid, label="March 2026") is Some(_), "swiped right back to March 2026")
   let live_back = date_sheet_test_live()
-  debug_assert(live_back == live0, "unmounted adjacent month back to 42-cell steady state: \{live_back} vs \{live0}")
+  debug_assert(live_back == live0, "the month beside it is still there: \{live_back} vs \{live0}")
   // (tapping a day still works after swiping)
   t.click(view::Role::GridCell, label="Thursday, March 12, 2026")
   date_sheet_test_settle(t)
@@ -1643,24 +1644,65 @@ test "date_sheet: `on_closed` is told once, as it is out of sight, however it is
   t.dispose()
 }
 
-test "date_sheet: a week with no day of its month is told to nobody: no row without a cell" {
-  let host = SheetHost::new()
-  // (February 2027 begins on a Monday and is four weeks long: two of the six weeks drawn are another month's)
-  let t = date_sheet_test_phone(host, signals::signal(None), today=date_sheet_test_d(2027, 2, 10))
-  host.open()
-  mobile_audit::walk_on(t, 60)
-  guard ui::view_tree() is Some(tree) else { panic("no tree") }
-  let all = t.agent_snapshot()
-  let mut rows = 0
-  for r in all {
-    if r.role == view::Role::Row {
-      rows = rows + 1
-      let mut cells = 0
-      for c in all { if c.node_id != r.node_id && tree.holds(r.node_id, c.node_id) { cells = cells + 1 } }
-      debug_assert(cells > 0, "a row with nothing in it:\n\{t.a11y_dump()}")
+test "date_sheet: a month holds a node for each day of its own and none for another month's, its days under their weekdays; a week with none is told to nobody and keeps its height" {
+  let mut tall = 0.0
+  // (a month of four weeks, one of five, one of six)
+  for of in [(2026, 2, 4, 28), (2026, 3, 5, 31), (2026, 8, 6, 31)] {
+    let (year, month, weeks, days) = of
+    for w in [393.0, 320.0] {
+      let host = SheetHost::new()
+      let t = date_sheet_test_phone(host, signals::signal(None), today=date_sheet_test_d(year, month, 10), w~)
+      host.open(detent=Detent::Large)
+      mobile_audit::walk_on(t, 60)
+      guard ui::view_tree() is Some(tree) else { panic("no tree") }
+      let at = "\{year}-\{month} at \{w}"
+      let cells = date_sheet_test_days(t)
+      debug_assert(cells.length() == days, "\{at}: \{cells.length()} days")
+      let mut told = 0
+      let mut held = 0
+      let all = t.agent_snapshot()
+      for r in all {
+        if r.role != view::Role::Row {
+          continue
+        }
+        guard tree.view_of(r.node_id) is Some(row) else { panic("no week") }
+        let mut own = 0
+        for c in all { if c.role == view::Role::GridCell && tree.holds(r.node_id, c.node_id) { own = own + 1 } }
+        // (its days are in the one place it keeps for them)
+        let made = row.kids()[0].kids().length()
+        debug_assert(own > 0 && row.kids().length() == 1 && made == own, "\{at}, week \{told}: \{made} nodes for \{own} days")
+        told = told + 1
+        held = held + own
+      }
+      debug_assert(told == weeks && held == days, "\{at}: \{told} weeks told, \{held} days in them")
+      if w == 393.0 {
+        let h = t.all(view::Role::Grid)[0].rect.3
+        debug_assert(h >= 6.0 * 44.0 && (tall == 0.0 || date_sheet_test_near(h, tall)), "\{at}: \{h} tall, another \{tall}")
+        tall = h
+        for i, c in cells {
+          let h = t.all(view::Role::ColumnHeader)[date_sheet_test_d(year, month, i + 1).weekday()].rect
+          debug_assert(date_sheet_test_near(c.rect.0 + c.rect.2 / 2.0, h.0 + h.2 / 2.0, tol=1.0), "\{at}: the \{i + 1}. at \{c.rect.0}, its head at \{h.0}")
+        }
+      }
+      t.dispose()
     }
   }
-  debug_assert(rows >= 4, "its weeks are told: \{rows}")
+}
+
+test "date_sheet: a finger that goes down where the month has no day drags the month all the same" {
+  let host = SheetHost::new()
+  // (April 2026 begins on a Wednesday and is over in its fifth week)
+  let t = date_sheet_test_phone(host, signals::signal(None), today=date_sheet_test_d(2026, 4, 10))
+  date_sheet_test_open(host, t)
+  let first = t.get(view::Role::GridCell, label="Wednesday, April 1, 2026").rect
+  let last = t.get(view::Role::GridCell, label="Thursday, April 30, 2026").rect
+  // (before its first day; in the week after its last)
+  for of in [(first.0 - first.2, first.1 + first.3 / 2.0, -160.0, "May 2026"), (last.0 + last.2 / 2.0, last.1 + last.3 * 1.5, 160.0, "April 2026")] {
+    let (x, y, dx, to) = of
+    date_sheet_test_drag(t, x, y, dx, 0.0)
+    mobile_audit::walk_on(t, 90)
+    debug_assert(t.query(view::Role::Grid, label=to) is Some(_), "from \{x}, \{y}: not turned to \{to}")
+  }
   t.dispose()
 }
 

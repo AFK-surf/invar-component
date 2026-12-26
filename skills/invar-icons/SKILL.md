@@ -229,9 +229,9 @@ for motion does not fit the parts or many new icons stand in a category apart fr
 list all fall into its last one), and the test "glyph_mirrors" of `desktop_ui` when the third step is missing. A forgotten word
 stops nothing, for half of the set has none: with `--commits origin/main` the check names the new icons that rest.
 
-**A name is for good.** Apps ask for icons by name, so a row is never renamed or taken out, and the gate compares the list
-with the branch it goes into. A better name is a search word. A better drawing goes under the old name. If the thing itself is
-another one (a floppy is not a download), it is a new icon beside the old one.
+**A name is for good.** An app calls an icon by it (`air-fryer` is `invar_icons::air_fryer()`), so a row is never renamed or
+taken out, and the gate compares the list with the branch it goes into. A better name is a search word. A better drawing goes
+under the old name. If the thing itself is another one (a floppy is not a download), it is a new icon beside the old one.
 
 ## 4 Outline and solid
 

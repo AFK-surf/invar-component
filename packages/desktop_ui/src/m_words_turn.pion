@@ -5,7 +5,8 @@
 ///| Laid out once, at the change; then only opacities move (`laid == 0`), and at rest nothing is drawn (`idle == 0`), the
 ///| words that left let go of. Changed back on its way, the way turns back from where it is drawn. Words that follow a
 ///| hand or a count (`Export 12 rows`, changed again within `words_turn_rest_ms`) are set at once, never faded out again
-///| at each step. With motion reduced, or where the words are not seen (`hidden`), they change at once.
+///| at each step; not longer ones, which would stand past what hugs them until that is as wide as they are. With motion
+///| reduced, or where the words are not seen (`hidden`), they change at once.
 
 import "desktop_tokens"
 import "motion"
@@ -23,9 +24,57 @@ pub fn words_turn_in(k : Double) -> Double {
   if k <= 0.5 { 0.0 } else if k >= 1.0 { 1.0 } else { 2.0 * k - 1.0 }
 }
 
+///| The way `v` turns on from the words it holds to the next (`words`, followed): how opaque those that leave are seen on it
+///| is `words_turn_out`, those that come `words_turn_in`. `leaves` is told, at a change, the ones there till then, and
+///| says whether there are any to be seen leaving: where not, on none, the new ones are there at once, as they are where
+///| the two read the `same`, changed again so soon to ones that take their `room`, or motion is reduced.
+fn words_turn_way[T : Eq](
+  v : view::View,
+  words : () -> T,
+  leaves~ : (T) -> Bool,
+  same~ : (T, T) -> Bool = fn(a, b) { a == b },
+  room~ : (T, T) -> Bool = fn(_a, _b) { true },
+) -> motion::NodeWay {
+  let way = motion::NodeWay::new(1.0)
+  let there = signals::ref_new(signals::untracked(words))
+  let left = signals::ref_new(there.v)
+  let changed = signals::ref_new(-desktop_tokens::words_turn_rest_ms)
+  let spoken = signals::ref_new(signals::untracked(fn() { words_here(v) }))
+  v.reacts(words, fn(now : T) -> Unit {
+    let before = there.v
+    there.v = now
+    if same(before, now) {
+      return
+    }
+    let t = v.cause_at()
+    let often = t - changed.v < desktop_tokens::words_turn_rest_ms
+    changed.v = t
+    // (the page's language turned: all its words change at once)
+    let spoke = spoken.v
+    spoken.v = signals::untracked(fn() { words_here(v) })
+    if !physical_equal(spoke, spoken.v) || signals::untracked(fn() { ui::reduced_motion() }) || !base_stood(v) {
+      return
+    }
+    let k = way.value_at(t)
+    // (turned back before the new ones came: the way goes back from where it is; else, changed again so soon, the new
+    // words take the place of those coming, on the way they are on: any while none of these is seen, then their like)
+    let unseen = k < 0.5
+    let back = unseen && same(left.v, now)
+    if often && !back && (unseen || room(before, now)) || !leaves(before) {
+      return
+    }
+    left.v = before
+    // (one unit of it: each of the two fades is half of it)
+    desktop_tokens::put_way_at(way, v, 1.0 - k, 1.0, desktop_tokens::Motion::Small.enter(), t, tint=2.0)
+  }, at_start=false)
+  let _ = v.owns(fn() { way.stop() })
+  way
+}
+
 ///| The words `text` (followed) of `v`, changing as above; `at` the node of `v`'s own row they are drawn in (made after
 ///| this is said), `hidden` whether they are not seen now (a spinner in their place). `leaving` makes the words that
-///| leave in the box it is given, as wide as they were and where they stood (told their text and how opaque they are).
+///| leave in the box it is given, as wide as they were and where they stood (told their text and how opaque they are), as
+///| far from where `v` starts as it reads: its end is what moves as the new words make it wider or narrower.
 ///| How opaque the words of `at` are to be drawn (followed).
 pub fn words_turn(
   v : view::View,
@@ -34,49 +83,44 @@ pub fn words_turn(
   hidden~ : () -> Bool,
   leaving~ : (view::View, () -> String, () -> Double) -> Unit,
 ) -> () -> Double {
-  let way = motion::NodeWay::new(1.0)
-  let was = signals::ref_new(signals::untracked(text))
-  let changed = signals::ref_new(-desktop_tokens::words_turn_rest_ms)
   let old = signals::signal("")
-  let place = signals::signal((0.0, 0.0))
-  v.reacts(text, fn(now : String) -> Unit {
-    let before = was.v
-    was.v = now
-    let t = v.cause_at()
-    let often = t - changed.v < desktop_tokens::words_turn_rest_ms
-    changed.v = t
-    if signals::untracked(fn() { ui::reduced_motion() || hidden() }) || !v.was_placed() {
-      return
-    }
-    let k = way.value_at(t)
-    // (turned back before the new ones came: the way goes back from where it is; else, changed again so soon, the new
-    // words take the place of those coming, on the way they are on)
-    let back = k < 0.5 && now == old.untracked()
-    if often && !back {
-      return
+  let place = signals::signal((0.0, 0.0, 0.0))
+  // (a count's: a digit more at the most)
+  let way = words_turn_way(v, text, room=fn(a, b) { b.length() <= a.length() + 1 }, leaves=fn(before) {
+    if signals::untracked(hidden) {
+      return false
     }
     match at() {
       Some(words) if words.alive() => {
-        let (x, _, w, _) = words.placed_now()
+        let (x, y, w, _) = words.placed_now()
         old.set(before)
-        place.set((x, w))
+        place.set((signals::untracked(fn() { span_from_start(v, x, w, v.placed_now().2) }), y, w))
+        true
       }
-      _ => return
+      _ => false
     }
-    let spec = desktop_tokens::Motion::Small.enter()
-    // (one unit of it: each of the two fades is half of it)
-    desktop_tokens::put_way_at(way, v, 1.0 - k, 1.0, spec, t, tint=2.0)
-  }, at_start=false)
-  let _ = v.owns(fn() { way.stop() })
+  })
   v.show(fn() { way.goes(v) }, at_once=true, fn(gone : view::View) -> Unit {
     let _ = gone
     .over(view::Live::Is(true))
-    .over_at(view::Live::By(fn() { (Some(place.get().0), Some(0.0), None, Some(0.0)) }))
-    .width(view::Live::By(fn() { Some(place.get().1) }))
-    .center()
+    .over_logical(view::Live::By(fn() { (Some(place.get().1), None, None, Some(place.get().0)) }))
+    .width(view::Live::By(fn() { Some(place.get().2) }))
     .points(view::Live::Is(false))
     .hides(view::Live::Is(true))
     leaving(gone, fn() { old.get() }, fn() { words_turn_out(way.shown(gone)) })
   })
   fn() { words_turn_in(way.shown(v)) }
+}
+
+///| One line of words that change in place as above by themselves (a state's: `Writing` to `Ready`): `make` lays them in
+///| the box it is given, told their text and how opaque they are (both followed), those there and those that leave alike;
+///| with none in their place (`""`) they go at once, as their line does. What hugs them, and what stands after them, goes to
+///| where they now end by its own say (`reshape_worded`).
+pub fn words_turning(parent : view::View, text~ : () -> String, make~ : (view::View, () -> String, () -> Double) -> view::View) -> view::View {
+  parent.box(fn(line : view::View) -> Unit {
+    let _ = line.row(view::Live::Is(true))
+    let words : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let turned = words_turn(line, text~, at=fn() { words.v }, hidden=fn() { text() == "" }, leaving=fn(gone, text, seen) { let _ = make(gone, text, seen) })
+    words.v = Some(make(line, text, turned))
+  })
 }

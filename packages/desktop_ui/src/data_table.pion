@@ -5,7 +5,7 @@
 ///| - The body makes only the rows in sight and `data_table_overscan` more on each side (`View::list_uniform`): a
 ///|   thousand rows, or a million, cost a screenful to make, to scroll and to change; a row leaving sight gives its node
 ///|   to the one coming in. Scrolled, nothing is laid out but the rows given another row's place (bounded by what shows,
-///|   never by how many rows there are).
+///|   never by how many rows there are), and the rule under the head stands, the rows going under it.
 ///| - A press on a sortable column's title sorts the rows by it, ascending, then descending, then as they were: its
 ///|   arrow fades in and turns half a turn on `Motion::Small` as the order turns, on the compositor alone.
 ///| - Typing in the field keeps the rows any shown column of which holds what is typed (letters' case aside).
@@ -25,8 +25,9 @@
 ///| - A row's actions come over its end as the pointer is over it (or the keyboard's focus is in it), on a ground of
 ///|   the row's own colour made solid (`table_row_cover`), so the words under them never show through; faded out, they
 ///|   take no press (`press_seen_least`): nothing is pressed through where it is not seen.
-///| - With a page size said, the foot turns the pages.
+///| - With a page size said, the foot turns the pages and stands where it is: the last page is as tall as a full one.
 
+import "collections"
 import "desktop_tokens"
 import "invar_icons"
 import "headless_core"
@@ -104,79 +105,145 @@ fn data_table_cmp_words(a : String, b : String) -> Int {
   }
 }
 
-///| Whether `words` holds `query`, letters' case aside (Unicode).
+///| Whether words hold a query, letters' case aside (Unicode).
 let data_table_holds : (String, String) -> Bool = headless_core::filter_includes_string(fn(s : String) { s })
+
+///| Words as they are looked through, a cell's or a query's: ASCII's capitals made small, and whether every letter of
+///| theirs is one of ASCII's.
+struct DataTableSaid {
+  words : String
+  ascii : Bool
+}
+
+///| `words` as they are looked through.
+fn DataTableSaid::of(words : String) -> DataTableSaid {
+  let mut ascii = true
+  for i = 0; ascii && i < words.length(); i = i + 1 {
+    ascii = words.code_unit_at(i) < 0x80
+  }
+  DataTableSaid::{ words: headless_core::ascii_lower(words), ascii }
+}
+
+///| Whether they hold `query`'s, as `data_table_holds` says it: of ASCII alone, as most are, they are small already.
+fn DataTableSaid::holds(self : DataTableSaid, query : DataTableSaid) -> Bool {
+  if self.ascii && query.ascii {
+    self.words.contains(query.words)
+  } else {
+    data_table_holds(self.words, query.words)
+  }
+}
 
 ///| The rows shown of `count`, by their indices: those a shown column of which holds `query` (all of them where it is
 ///| empty), ordered by the column `by` as `sort` says (stable: rows alike keep their order).
 pub fn data_table_rows(columns : Array[DataColumn], hidden : Array[String], count : Int, query : String, by : String, sort : DataSort) -> Array[Int] {
-  data_table_sorted(columns, data_table_kept(columns, hidden, count, query), by, sort)
+  data_table_ordered(columns, data_table_kept(data_table_all(count), query, fn() { data_table_said(columns, hidden, count) }), by, sort)
 }
 
-///| The rows of `count` a shown column of which holds `query`, in their order: with no query, all of them at once, no
-///| column asked. Every row's cells are asked (followed where they read signals), so a cell changed in place keeps or
-///| drops its row.
-fn data_table_kept(columns : Array[DataColumn], hidden : Array[String], count : Int, query : String) -> Array[Int] {
-  let out : Array[Int] = []
-  if query == "" {
-    for i = 0; i < count; i = i + 1 {
-      out.push(i)
-    }
-    return out
-  }
+///| What each of `count` rows says in its shown columns, as a query is looked for in it. Every one of those cells is
+///| asked (followed where it reads signals), so a cell changed in place keeps or drops its row.
+fn data_table_said(columns : Array[DataColumn], hidden : Array[String], count : Int) -> Array[Array[DataTableSaid]] {
   let shown : Array[DataColumn] = []
   for c in columns {
     if !hidden.contains(c.id) {
       shown.push(c)
     }
   }
-  let holds = fn(i : Int) -> Bool {
-    for c in shown {
-      if data_table_holds((c.cell)(i), query) {
-        return true
-      }
-    }
-    false
-  }
+  let out : Array[Array[DataTableSaid]] = []
   for i = 0; i < count; i = i + 1 {
-    if holds(i) {
-      out.push(i)
+    let row : Array[DataTableSaid] = []
+    for c in shown {
+      row.push(DataTableSaid::of((c.cell)(i)))
+    }
+    out.push(row)
+  }
+  out
+}
+
+///| The rows of `count`, in their own order.
+fn data_table_all(count : Int) -> Array[Int] {
+  let rows : Array[Int] = []
+  for i = 0; i < count; i = i + 1 {
+    rows.push(i)
+  }
+  rows
+}
+
+///| Which rows are put in order, and how: those that hold `among`, by the column `by` as `sort` says.
+#derive(Eq)
+struct DataTableOrder {
+  among : String
+  by : String
+  sort : DataSort
+}
+
+///| The order for `query`, `was` the one before it. As the sort is asked for, the rows the query keeps are put in it, no
+///| others; a query that keeps none but of those (theirs typed on) leaves it as it is; any other has every row in it.
+fn DataTableOrder::next(was : Option[DataTableOrder], query : String, by : String, sort : DataSort) -> DataTableOrder {
+  let among = match was {
+    Some(w) if w.by == by && w.sort == sort => {
+      // (beyond ASCII a letter can be made small by those beside it, so words that hold the longer may not hold the shorter)
+      let said = DataTableSaid::of(w.among)
+      if said.ascii && DataTableSaid::of(query).words.contains(said.words) { w.among } else { "" }
+    }
+    _ => query
+  }
+  DataTableOrder::{ among, by, sort }
+}
+
+///| Those of `rows` that hold `query` in what they say (`said`, by row), in the order they stand: with no query, all of them,
+///| nothing asked of them.
+fn data_table_kept(rows : Array[Int], query : String, said : () -> Array[Array[DataTableSaid]]) -> Array[Int] {
+  if query == "" {
+    return rows
+  }
+  let asked = DataTableSaid::of(query)
+  let all = said()
+  let out : Array[Int] = []
+  for i in rows {
+    for cell in all[i] {
+      if cell.holds(asked) {
+        out.push(i)
+        break
+      }
     }
   }
   out
 }
 
-///| `rows` ordered by the column `by` as `sort` says (stable), a new array; `rows` itself where they stay as they are.
-///| A column sorted by its words has each row's words asked once, never once a comparison.
-fn data_table_sorted(columns : Array[DataColumn], rows : Array[Int], by : String, sort : DataSort) -> Array[Int] {
+///| `rows`, told in their own order, ordered by the column `by` as `sort` says, rows alike in their own order, both ways
+///| round. The comparisons are in proportion to `n log n` of them at most, and each row is there once however `compare` contradicts itself. A
+///| column sorted by its words has each row's words asked once, never once a comparison.
+fn data_table_ordered(columns : Array[DataColumn], told : Array[Int], by : String, sort : DataSort) -> Array[Int] {
   if sort == DataSort::Unsorted {
-    return rows
+    return told
   }
-  let dir = if sort == DataSort::Descending { -1 } else { 1 }
   for c in columns {
     if c.id == by {
-      match c.compare {
-        Some(cmp) => {
-          let out = rows.copy()
-          headless_core::array_sort_by(out, fn(a : Int, b : Int) -> Int { dir * cmp(a, b) })
-          return out
-        }
+      let rows = told.copy()
+      let against : (Int, Int) -> Int = match c.compare {
+        Some(cmp) => cmp
         None => {
-          let keyed : Array[(String, Int)] = []
+          // (by row; those not told say nothing here)
+          let words : Array[String] = []
           for i in rows {
-            keyed.push(((c.cell)(i), i))
+            while words.length() < i {
+              words.push("")
+            }
+            words.push((c.cell)(i))
           }
-          headless_core::array_sort_by(keyed, fn(a : (String, Int), b : (String, Int)) -> Int { dir * data_table_cmp_words(a.0, b.0) })
-          let out : Array[Int] = []
-          for k in keyed {
-            out.push(k.1)
-          }
-          return out
+          fn(a : Int, b : Int) -> Int { data_table_cmp_words(words[a], words[b]) }
         }
       }
+      let down = sort == DataSort::Descending
+      // (the sort keeps no ties: they are told apart by which row they are)
+      collections::arr_sort_by(rows, fn(a : Int, b : Int) -> Int {
+        let c = if down { against(b, a) } else { against(a, b) }
+        if c != 0 { c } else { a - b }
+      })
+      return rows
     }
   }
-  rows
+  told
 }
 
 ///| How many pages `n` rows take at `size` a page (`1` at least; one page where `size` says none). Worked from no sum
@@ -356,10 +423,16 @@ pub fn DataTable(
   // (whether the table's first frame is drawn: the rows' actions, unseen until a row is lit, are made after it, so the
   // first frame makes only what it shows)
   let first_drawn = signals::signal(false)
-  // (the rows the query keeps, in their order: worked out again as the data, the query, the columns or a cell it asks
-  // change, never as the order does; then the rows shown, those sorted, worked out again as either changes)
-  let kept = signals::computed(fn(_was : Option[Array[Int]]) -> Array[Int] { data_table_kept(columns(), hidden.get(), count(), query.get()) })
-  let rows = signals::computed(fn(_was : Option[Array[Int]]) -> Array[Int] { data_table_sorted(columns(), kept.get(), sort_by.get(), sort.get()) })
+  // (what the rows say, asked only while a query stands, as the data, the columns or a cell change; the rows in the order
+  // they show, worked out as the data, the columns, a cell it goes by or the sort change; the rows shown, those of them
+  // that the query keeps: typed on, it orders nothing and asks no cell)
+  let said = signals::computed_ref(fn(_was : Option[Array[Array[DataTableSaid]]]) -> Array[Array[DataTableSaid]] { data_table_said(columns(), hidden.get(), count()) })
+  let order = signals::computed(fn(was : Option[DataTableOrder]) -> DataTableOrder { DataTableOrder::next(was, query.get(), sort_by.get(), sort.get()) })
+  let ordered = signals::computed(fn(_was : Option[Array[Int]]) -> Array[Int] {
+    let to = order.get()
+    data_table_ordered(columns(), data_table_kept(data_table_all(count()), to.among, fn() { said.get() }), to.by, to.sort)
+  })
+  let rows = signals::computed(fn(_was : Option[Array[Int]]) -> Array[Int] { data_table_kept(ordered.get(), query.get(), fn() { said.get() }) })
   let pages = fn() { data_table_pages(rows.get().length(), page_size) }
   // (the page shown: the one asked for, kept within the pages there are as the rows shrink under it (a column hidden
   // while a query stands, fewer rows told), never a page past the last)
@@ -540,7 +613,9 @@ pub fn DataTable(
       chosen_set.dispose()
       shown.dispose()
       rows.dispose()
-      kept.dispose()
+      said.dispose()
+      ordered.dispose()
+      order.dispose()
       shape.dispose()
       for id in hidden_of.keys() {
         match hidden_of.get(id) {
@@ -657,10 +732,13 @@ pub fn DataTable(
       })
       let _ = TableBody(t, children=fn(b : view::View) -> Unit {
         let tbl = table_ctx.untracked(b)
+        let rule_in = fn() { if outdent { signals::untracked(edge_in) } else { 0.0 } }
         let _ = b.box(fn(body : view::View) -> Unit {
           let rh = fn() { row_now(body, desktop_tokens::table_row_h) }
+          // (with more than one page the body is as tall as a full one, on the last too: the foot, whose buttons turn the
+          // pages, stays under the hand)
           let _ = body.height(view::Live::By(fn() {
-            let n = shown.get().length().to_double() * rh()
+            let n = (if pages() > 1 { page_size } else { shown.get().length() }).to_double() * rh()
             Some(if n < body_h { n } else { body_h })
           }))
           let keys = DataTableKeys::{ at: signals::signal(0), follows: signals::ref_new(false) }
@@ -688,7 +766,7 @@ pub fn DataTable(
             hand.row(row, what)
             let mine = fn() { hand.lets(row, what) }
             let look = fn(r : view::View) -> Unit {
-              let _ = table_row_frame(r, TableSection::TableSectionBody, counted=false, rule_in=if outdent { signals::untracked(edge_in) } else { 0.0 })
+              let _ = table_row_frame(r, TableSection::TableSectionBody, counted=false, rule_in=rule_in())
               // (the keyboard's focus shown on it or in its actions: lit as the pointer lights it, so its actions are
               // there to be reached by Tab)
               let keys_in_actions = signals::signal(false)
@@ -751,6 +829,8 @@ pub fn DataTable(
             }
           })
         })
+        // (the first row's rule goes with it as the rows are scrolled: the head's stands)
+        separator_over(b, inset=SeparatorInset::Leading(rule_in()), end=rule_in(), tone=SeparatorTone::Hair)
       })
     })
     // (the foot: how many of how many are chosen; the pages, where there are pages)

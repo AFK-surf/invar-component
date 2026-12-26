@@ -1,7 +1,10 @@
 import "desktop_audit"
 import "desktop_tokens"
+import "hostapi"
 import "signals"
+import "text"
 import "ui"
+import "utf16"
 import "view"
 
 ///| Prose of each kind an answer comes in: English, Chinese (no spaces), Arabic, and each in the other's.
@@ -15,8 +18,8 @@ let a_answer_test_prose : Array[(String, String, TextDirection)] = [
 ]
 
 ///| `body` in a box `w` wide in a window that reads `dir` (`None`: no one says).
-fn a_answer_test_scene(dir : Option[TextDirection], w : Double, body : (view::View) -> Unit) -> ui::Tester {
-  let t = test_support_tester(test_support_preset(), w=w + 2.0 * desktop_tokens::sp_24, fn(p) {
+fn a_answer_test_scene(dir : Option[TextDirection], w : Double, body : (view::View) -> Unit, loc~ : String = "") -> ui::Tester {
+  let t = test_support_tester(test_support_preset(), w=w + 2.0 * desktop_tokens::sp_24, loc~, fn(p) {
     match dir {
       Some(d) => { let _ = DirectionProvider(p, dir=fn() { d }, children=body) }
       None => { let _ = p.box(fn(c : view::View) -> Unit {
@@ -169,7 +172,13 @@ test "response_stream: words come where they stay: no letter drawn moves as more
   }
 }
 
+///| Where an answer whose words come cut anywhere is said to be made.
+let a_answer_test_cut : String = "a_answer_test_cut"
+
 test "response_stream: however its words are cut as they come, and whenever, it ends as it is drawn said at once" {
+  // (one thing may step, its caret: to the side the first word begins at, and to a line begun, where it fades in)
+  ui::sizes_across_known([(a_answer_test_cut, 1)])
+  ui::sizes_steady_known([(a_answer_test_cut, 1)])
   let mut seed = 20261223
   let next = fn(n : Int) -> Int {
     seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF
@@ -188,17 +197,19 @@ test "response_stream: however its words are cut as they come, and whenever, it 
     let whole = a_answer_test_scene(Some(dir), 300.0, fn(c) { let _ = ResponseStream(c, text=fn() { said }) })
     let want = whole.drawn_instances()
     whole.dispose()
-    for run in 0..<1 {
+    // (the most bytes that come at once, and fewer frames than this after them: letter by letter; pieces of words; whole lines)
+    for run, kind in [(1, 2), (24, 12), (160, 60)] {
+      let (most, frames) = kind
       let text = signals::signal("")
       let streaming = signals::signal(true)
-      let t = a_answer_test_scene(Some(dir), 300.0, fn(c) { let _ = ResponseStream(c, text=fn() { text.get() }, streaming=fn() { streaming.get() }) })
+      let t = a_answer_test_scene(Some(dir), 300.0, loc=a_answer_test_cut + ":1:1", fn(c) { let _ = ResponseStream(c, text=fn() { text.get() }, streaming=fn() { streaming.get() }) })
       let mut at = 0
       while at < said.length() {
-        at = at + 1 + next(24)
+        at = at + 1 + next(most)
         if at > said.length() { at = said.length() }
         while at < said.length() && (said.code_unit_at(at).to_int() & 0xC0) == 0x80 { at = at + 1 }
         text.set(said.slice(0, at))
-        for _i in 0..<next(12) { t.frame(ms=1000.0 / 240.0) }
+        for _i in 0..<next(frames) { t.frame(ms=1000.0 / 240.0) }
       }
       streaming.set(false)
       desktop_audit::walk_on(t, 90)
@@ -221,6 +232,168 @@ test "response_stream: however its words are cut as they come, and whenever, it 
       t.dispose()
     }
   }
+}
+
+test "response_stream: a word that comes after a thousand has as many letters shaped as one after a hundred, whether words come whole or in parts, those before it one by one or at once, and its paragraph stays in few runs" {
+  for parts in [[" word"], [" wo", "rd"]] {
+    // (how many letters stand in runs whose words no run had before, at most, as each of `n` parts comes after `there` words
+    // said at once; how many runs there are)
+    let shaped = fn(there : Int, n : Int) -> (Int, Int) {
+      let mut said = "A"
+      for _i in 0..<there { said = said + " word" }
+      let para = a_answer_para(said, false)
+      let t = a_answer_test_scene(None, 340.0, fn(c) {
+        a_answer_paragraph(c, fn(v) { para.runs(v, fn() { ink_on(v, Ink::Primary) }) }, fn(_p, words) { para.node = Some(words) })
+      })
+      let now = fn() { match para.node { Some(v) => signals::untracked(fn() { para.runs(v, fn() { 0xFFL }) }); None => [] } }
+      let known : Map[String, Bool] = Map::new()
+      for r in now() { known.set(r.text, true) }
+      let mut most = 0
+      let mut many = 0
+      for i in 0..<n {
+        para.says(para.text + parts[i % parts.length()])
+        desktop_audit::walk_on(t, 60)
+        let runs = now()
+        let mut new = 0
+        for r in runs {
+          if known.get(r.text) is None {
+            known.set(r.text, true)
+            new = new + r.text.length()
+          }
+        }
+        most = if new > most { new } else { most }
+        many = runs.length()
+      }
+      t.dispose()
+      (most, many)
+    }
+    let (hundred, _) = shaped(0, 100)
+    let (thousand, runs) = shaped(0, 1000)
+    let (at_once, _) = shaped(1000, 40)
+    debug_assert(thousand <= hundred + 8, "\"\{parts[0]}\": \{hundred} letters shaped at most in a hundred, \{thousand} in a thousand")
+    debug_assert(at_once <= hundred + 8, "\"\{parts[0]}\": \{hundred} letters shaped at most in a hundred, \{at_once} after a thousand said at once")
+    debug_assert(runs < 60, "\"\{parts[0]}\": \{runs} runs")
+  }
+}
+
+///| From here on the host sets each letter by what stands beside it in its run, as one with real fonts does: a letter by the
+///| one on either side of it, a space in the font of what is before it (of what is after it, where it begins the run or comes
+///| after a picture) and closer to a capital, a bracket or a quotation mark that closes in the font of what is before the one
+///| it closes (before itself, where none is open), words the way their first letter reads, a mark beside ideographs by every
+///| mark there is.
+fn a_answer_test_kerns() -> Unit {
+  let host = hostapi::host()
+  let shape = host.shape
+  host.shape = fn(words : String, size : Double, weight : Int, style : Int, out : FixedArray[Double]) -> Int {
+    let n = shape(words, size, weight, style, out)
+    let units = utf16::utf16_units(words)
+    let at = fn(i : Int) -> Int { if i >= 0 && i < units.length() { units[i] } else { 0 } }
+    let mut marks = 0
+    for u in units { if u == 0x3002 || u == 0xFF0C { marks = marks + 1 } }
+    let rtl = text::first_strong_rtl(words) is Some(true)
+    let font = fn(c : Int) -> Int { c / 16 % 5 }
+    // (of each mark that closes another, what is before that one; a word before a mark ends before the space)
+    let stood = FixedArray::makei(units.length(), fn(i : Int) { at(i - 2) })
+    let open : Array[(Int, Int)] = []
+    for i, u in units {
+      if u == 0x28 || u == 0x201C { open.push((u + 1, at(i - 2))) }
+      if u == 0x29 || u == 0x201D {
+        while let Some((closes, before)) = open.pop() {
+          if closes == u {
+            stood[i] = before
+            break
+          }
+        }
+      }
+    }
+    for i in 0..<n {
+      let from = out[i * 4].to_int()
+      let (before, c, after) = (at(from - 1), at(from), at(from + out[i * 4 + 1].to_int()))
+      let more = if c == 0x20 {
+        let picture = before >= 0xDC00 && before <= 0xDFFF
+        font(if before > 0 && !picture { before } else { after }) + (if after >= 0x41 && after <= 0x5A { 1 } else { 0 }) + (if rtl { 1 } else { 0 })
+      } else if c == 0x29 || c == 0x201D {
+        font(stood[from])
+      } else {
+        (if before == 0x20 { 0 } else { before % 3 }) + (if after == 0x20 { 0 } else { after % 2 }) + (if c == 0x3002 || c == 0xFF0C { marks % 7 } else { 0 })
+      }
+      out[i * 4 + 2] = out[i * 4 + 2] + more.to_double()
+    }
+    n
+  }
+  hostapi::set_host(host)
+}
+
+///| Where each letter drawn in the 340 points from `left` on is, from there.
+fn a_answer_test_half(t : ui::Tester, left : Double) -> Array[(Double, Double)] {
+  let out : Array[(Double, Double)] = []
+  for g in a_answer_test_glyphs(t) {
+    let x = g[0] - left - desktop_tokens::sp_24
+    if x >= -4.0 && x < 336.0 { out.push((x, g[1])) }
+  }
+  out
+}
+
+test "response_stream: the runs of a long paragraph are drawn as one run is, whatever its words and however they are cut as they come, in a host that sets a letter by what stands beside it" {
+  let mut seed = 20261225
+  let next = fn(n : Int) -> Int {
+    seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF
+    (seed / 65536) % n
+  }
+  let mut parted = 0
+  for round in 0..<18 {
+    // (the words of one kind of prose, or of two and a third script, with brackets, quotation marks or flags among them)
+    let (kind, prose, _) = a_answer_test_prose[round % 6]
+    let words = prose.split(" ")
+    if round >= 6 { words.extend((a_answer_test_prose[next(6)].1 + " люди уходят на втором шаге").split(" ")) }
+    let marks = [["(", ")"], ["\u{201C}", "\u{201D}"], ["\u{1F1E9}\u{1F1EA}"]][round / 6]
+    let mut said = ""
+    while said.length() < 600 {
+      let from = if next(4) == 0 { marks } else { words }
+      said = said + from[next(from.length())] + " "
+    }
+    let para = a_answer_para("", true)
+    let runs = fn(v : view::View) { para.runs(v, fn() { ink_on(v, Ink::Primary) }) }
+    // (side by side: as it is, and what is shown of it in one run)
+    let t = a_answer_test_scene(None, 680.0, fn(c) {
+      let _ = c.row(view::Live::Is(true))
+      let half = fn(made : (view::View) -> Unit) { let _ = c.box(fn(v : view::View) -> Unit { let _ = v.width(view::Live::Is(Some(340.0))).shrink(view::Live::Is(0.0)); made(v) }) }
+      half(fn(v) { a_answer_paragraph(v, runs, fn(_p, words) { para.node = Some(words) }) })
+      half(fn(v) {
+        a_answer_paragraph(v, fn(v) {
+          let out = [text::span("")]
+          for k, r in runs(v) {
+            if k < para.shown.length() { out[0] = text::span(out[0].text + r.text) } else { out.push(r) }
+          }
+          out
+        }, fn(_p, _words) { () })
+      })
+    })
+    a_answer_test_kerns()
+    let mut at = 0
+    while at < said.length() {
+      at = at + 1 + next(24)
+      if at > said.length() { at = said.length() }
+      while at < said.length() && (said.code_unit_at(at).to_int() & 0xC0) == 0x80 { at = at + 1 }
+      para.says(said.slice(0, at))
+      t.frame(ms=500.0)
+      let (some, one) = (a_answer_test_half(t, 0.0), a_answer_test_half(t, 340.0))
+      debug_assert(some.length() == one.length(), "\{kind} \{round}, \{at} bytes: \{some.length()} letters, not \{one.length()}")
+      for i, a in some {
+        let b = one[i]
+        debug_assert(test_support_near(a.0, b.0, tol=0.001) && test_support_near(a.1, b.1, tol=0.001), "\{kind} \{round}, \{at} bytes: letter \{i} at \{a.0}, \{a.1}, not \{b.0}, \{b.1}")
+      }
+    }
+    // (which runs they are goes by the words alone: said at once they are the same)
+    let one_by_one : Array[String] = []
+    for r in para.shown { one_by_one.push(r.text) }
+    let at_once : Array[String] = []
+    for r in a_answer_para(one_by_one.join(""), false).shown { at_once.push(r.text) }
+    debug_assert(at_once == one_by_one, "\{kind} \{round}: \{one_by_one.join("|")}\nsaid at once \{at_once.join("|")}")
+    if one_by_one.length() > 2 { parted = parted + 1 }
+    t.dispose()
+  }
+  debug_assert(parted >= 6, "\{parted} of 18 paragraphs in several runs")
 }
 
 test "response_stream: it turns once at most, as its first character that has a way comes: figures stand as the page reads, and what comes after in another script turns nothing" {

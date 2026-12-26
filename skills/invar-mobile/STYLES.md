@@ -201,7 +201,7 @@ move for any reference, and each one that differs goes into the adaptation note:
 | a 6pt lip, a lip in another colour, a lip under a card or a chip | 4pt, the key's own colour darker, under buttons only | one tactile key |
 | 40pt rows, 11pt captions, a 15pt body | 48 / 52 / 64 rows, nothing under 12, a 17 body | a finger's reach and an eye's |
 | its own red, green and amber for states | the library's `danger`, `positive`, `warning` | state colours are no part of a preset |
-| its own figure face in the hero amount | the library's numeral face, at the look's weight | large figures keep one face |
+| its own figure face in the hero amount | the look's heading face, the numeral face where that is Inter, at the look's weight | large figures go with the titles |
 | a tab bar of six places, or with a raised middle button | two to five places and one action (a circle beside the capsule, a slot at the docked bar's end) | a tab bar is for places |
 | a coloured navigation bar | floating bar buttons over a soft edge; the colour on cards, the commit and a `Wash` | no full-width colour strip |
 | the brand's mark, its pictures, its copy | invented data of the same shape | a style is matched; assets and words are the product's own |
@@ -246,7 +246,8 @@ the note, not a workaround:
   `Theme::cta`: they stay in the accent when the commit is in ink.
 - A component with a ground of its own inside a toned card (a `Tag`, a quiet button) keeps its own ground; only
   words and glyphs turn.
-- The numeral face of large figures (`AmountDisplay`, `NumberPad`) is the library's; a look turns their weight only.
+- Large figures (`AmountDisplay`, `NumberPad`) have no face of their own to set: the look's heading face, the library's
+  numeral face where that is Inter; their weight is the look's.
 - The lip is a `Button`'s. Round buttons, a `FAB`, chips, tiles and rows have none in a tactile look.
 - A rounded key is a `Button`'s shape. Chips, segments, round buttons and the tab bar's pill stay round.
 - The tab bar's style and its names are read once, as the shell is made. A look switched while a shell is up
@@ -367,7 +368,7 @@ pub fn MyBankHome(parent : view::View) -> view::View {
             let _ = mobile_ui::Footnote(c, text=fn() { "Total balance" }, ink=mobile_ui::Ink::Secondary)
             let _ = mobile_ui::Title(c, text=fn() { "$12,480.55" }, level=0, tabular=true)
             let _ = mobile_ui::Gap(c, step=mobile_tokens::Spacing::Lg)
-            let _ = mobile_ui::Button(c, label=fn() { "Add money" }, icon="plus", size=mobile_ui::ButtonSize::S, fill=true, on_press=fn() { () })
+            let _ = mobile_ui::Button(c, label=fn() { "Add money" }, icon=invar_icons::plus(), size=mobile_ui::ButtonSize::S, fill=true, on_press=fn() { () })
           })
         })
         let _ = mobile_ui::Gap(d, step=mobile_tokens::Spacing::Lg)
@@ -377,8 +378,8 @@ pub fn MyBankHome(parent : view::View) -> view::View {
         })
       })
       let _ = mobile_ui::TransactionGroup(col, title=fn() { "Today" }, children=fn(g : view::View) -> Unit {
-        let _ = mobile_ui::TransactionRow(g, title=fn() { "Corner Bakery" }, subtitle=fn() { "Card" }, amount=fn() { "-$8.40" }, lead=mobile_ui::TxLead::glyph("credit-card"))
-        let _ = mobile_ui::TransactionRow(g, title=fn() { "Salary" }, subtitle=fn() { "Transfer" }, amount=fn() { "+$3,200.00" }, lead=mobile_ui::TxLead::glyph("arrow-down"), kind=fn() { mobile_ui::TxKind::TxIncome })
+        let _ = mobile_ui::TransactionRow(g, title=fn() { "Corner Bakery" }, subtitle=fn() { "Card" }, amount=fn() { "-$8.40" }, lead=mobile_ui::TxLead::glyph(invar_icons::credit_card()))
+        let _ = mobile_ui::TransactionRow(g, title=fn() { "Salary" }, subtitle=fn() { "Transfer" }, amount=fn() { "+$3,200.00" }, lead=mobile_ui::TxLead::glyph(invar_icons::arrow_down()), kind=fn() { mobile_ui::TxKind::TxIncome })
       })
       let _ = mobile_ui::PageInset(col, children=fn(d : view::View) -> Unit {
         let _ = mobile_ui::Button(d, label=fn() { "Freeze card" }, kind=mobile_ui::ButtonKind::Secondary, style=mobile_tokens::ButtonStyle::new(.Danger, .Quiet), on_press=fn() { () })
@@ -501,7 +502,7 @@ pub fn MyReaderArticle(parent : view::View) -> view::View {
           let _ = MyToneCard(listen, children=fn(c : view::View) -> Unit {
             let _ = mobile_ui::Label(c, text=fn() { "Listen to this story" }, style=mobile_tokens::TextStyle::Headline)
             let _ = mobile_ui::Gap(c, step=mobile_tokens::Spacing::Lg)
-            let _ = mobile_ui::Button(c, label=fn() { "Play" }, icon="play", size=mobile_ui::ButtonSize::S, on_press=fn() { () })
+            let _ = mobile_ui::Button(c, label=fn() { "Play" }, icon=invar_icons::play(), size=mobile_ui::ButtonSize::S, on_press=fn() { () })
           })
         })
       })
@@ -606,8 +607,8 @@ fn my_card_home(col : view::View) -> Unit {
   })
   let _ = mobile_ui::Gap(col, step=mobile_tokens::Spacing::Xl)
   let _ = mobile_ui::TransactionGroup(col, title=fn() { "Today" }, children=fn(g : view::View) -> Unit {
-    let _ = mobile_ui::TransactionRow(g, title=fn() { "Corner Bakery" }, subtitle=fn() { "Card" }, amount=fn() { "-$8.40" }, lead=mobile_ui::TxLead::glyph("credit-card"))
-    let _ = mobile_ui::TransactionRow(g, title=fn() { "Salary" }, subtitle=fn() { "Transfer" }, amount=fn() { "+$3,200.00" }, lead=mobile_ui::TxLead::glyph("arrow-down"), kind=fn() { mobile_ui::TxKind::TxIncome })
+    let _ = mobile_ui::TransactionRow(g, title=fn() { "Corner Bakery" }, subtitle=fn() { "Card" }, amount=fn() { "-$8.40" }, lead=mobile_ui::TxLead::glyph(invar_icons::credit_card()))
+    let _ = mobile_ui::TransactionRow(g, title=fn() { "Salary" }, subtitle=fn() { "Transfer" }, amount=fn() { "+$3,200.00" }, lead=mobile_ui::TxLead::glyph(invar_icons::arrow_down()), kind=fn() { mobile_ui::TxKind::TxIncome })
   })
   let _ = mobile_ui::Gap(col, step=mobile_tokens::Spacing::Xl)
   let _ = mobile_ui::PageInset(col, children=fn(d : view::View) -> Unit {
@@ -622,7 +623,7 @@ pub fn MyCardApp(parent : view::View) -> view::View {
   mobile_ui::Screen(parent, children=fn(root : view::View) -> Unit {
     let tab = signals::signal(0)
     let names = ["Home", "Cards", "Payments", "Profile"]
-    let icons = ["home", "credit-card", "send", "user"]
+    let icons = [invar_icons::home(), invar_icons::credit_card(), invar_icons::send(), invar_icons::user()]
     let tabs : Array[mobile_ui::TabItem] = []
     for i = 0; i < 4; i = i + 1 {
       tabs.push(mobile_ui::TabItem::new(names[i], icon=icons[i]))
@@ -744,7 +745,7 @@ pub fn MyQuiz(parent : view::View) -> view::View {
     let _ = mobile_ui::EasingEdge(root, top=false, height=0.0, reach=my_commit_room, scroll=fn() { Some(sc) })
     my_commit(root, "Check", fn() { () })
     let _ = mobile_ui::NavBar(root, title=fn() { "Lesson 3" }, scrolled=fn() { sc.drawn_now() }, leading=fn(l : view::View) -> Unit {
-      let _ = mobile_ui::IconButton(l, icon="x", label=fn() { "Close" }, on_press=fn() { () })
+      let _ = mobile_ui::IconButton(l, icon=invar_icons::close(), label=fn() { "Close" }, on_press=fn() { () })
     })
   })
 }

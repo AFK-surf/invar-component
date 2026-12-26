@@ -10,8 +10,8 @@
 ///| row counted at its height and never measured again): only the rows that show are made, whatever it holds, a row
 ///| leaving sight given to one of its kind coming in. Typing lays out the rows that show and no more (as many for ten thousand choices as for ten); what it filters to is
 ///| indexed once (`CommandIndex`), so `↓` `↑` and keeping the highlight in sight are a look-up each; the list keeps its height
-///| (`command_rows` rows), so the palette never jumps as it filters. The highlight is a quiet fill drawn on
-///| the very frame it moves (`selection_fill`'s `instant`: keys stepping it a hundred times a day never trail it; a
+///| (`command_rows` rows), so the palette never jumps as it filters. The highlight is a menu's lit row's wash drawn on
+///| the very frame it moves (`menu_lit`, on the row Return chooses and no other: keys stepping it a hundred times a day never trail it; a
 ///| colour, nothing laid out), its corners concentric with the palette's
 ///| (`command_r` less `command_pad`, as the style moves them), the highlighted choice's glyph turning from the secondary
 ///| ink to the primary with it, its shortcut's caps light (`Shortcut`'s `quiet`: a hairline, the tertiary ink). A
@@ -113,26 +113,25 @@ enum CommandRow {
 ///| A palette's choices, and the number each is known by (`FollowIds`: by its group and its key).
 struct CommandChoices {
   items : Array[CommandItem]
-  ids : FollowIds
+  ids : FollowIds[CommandItem]
 }
 
 ///| `items` as a palette's choices, `last` the ones it had.
 fn CommandChoices::of(last : Option[CommandChoices], items : Array[CommandItem]) -> CommandChoices {
-  let keys : Array[String] = Array::with_capacity(items.length())
-  for it in items {
-    // (either may contain any separator; the group's length gives the exact start of the key)
-    keys.push("\{it.group.length()}:\{it.group}\{it.key}")
-  }
   let had = match last {
     Some(l) => Some(l.ids)
     None => None
   }
-  CommandChoices::{ items, ids: FollowIds::of(had, keys) }
+  let ids = FollowIds::of(had, items, fn(a, b) { a.key == b.key && a.group == b.group }, fn(it) {
+    // (either may contain any separator; the group's length gives the exact start of the key)
+    "\{it.group.length()}:\{it.group}\{it.key}"
+  })
+  CommandChoices::{ items: ids.items, ids }
 }
 
 ///| The choice numbered `id`, while it is there.
 fn CommandChoices::get(self : CommandChoices, id : Int) -> Option[CommandItem] {
-  match self.ids.at.get(id) {
+  match self.ids.place(id) {
     Some(i) => Some(self.items[i])
     None => None
   }
@@ -180,11 +179,11 @@ fn command_kind_h(v : view::View, kind : Int) -> Double {
   row_now(v, h)
 }
 
-///| `choices` as cmdk scores them, each keyed by its number.
+///| `choices` as cmdk scores them, each keyed by its place among them.
 fn command_cmdk(choices : CommandChoices) -> Array[headless::CmdkItem[Int]] {
   let out : Array[headless::CmdkItem[Int]] = Array::with_capacity(choices.items.length())
   for i, it in choices.items {
-    out.push(headless::cmdk_item(choices.ids.ids[i], it.label, keywords=it.keywords, group=it.group, disabled=it.disabled))
+    out.push(headless::cmdk_item(i, it.label, keywords=it.keywords, group=it.group, disabled=it.disabled))
   }
   out
 }
@@ -192,31 +191,36 @@ fn command_cmdk(choices : CommandChoices) -> Array[headless::CmdkItem[Int]] {
 ///| One filtering of a palette, worked out once as what is typed or its choices change, and read alone by all else:
 ///| the rows the list shows (cmdk's separators folded into the headings after them, the taller room parting the groups;
 ///| none while a word is typed, the groups ordered by their best match, a heading alone telling them apart), their keys,
-///| how far down each stands (`tops`, one more than the rows: the list's whole height last), the choices that can be
-///| chosen in order (`valid`) and where each choice is among those (`valid_at`) and among the rows (`row_at`); `seq`
-///| which working out it is (each a new one). So a step
-///| of the keys and keeping the highlight in sight are a look-up each, as quick in ten thousand choices as in ten.
+///| how far down each stands (`tops`, one more than the rows: the list's whole height last), how tall a row of each kind
+///| is (`talls`), how many choices show (`shown`), those that can be chosen in order (`valid`), and where each of `choices`
+///| is among those (`valid_at`) and among the rows (`row_at`), by its place among `choices` (-1: nowhere); `seq` which
+///| working out it is (each a new one). So a step of the keys and keeping the highlight in sight are a look-up each, as
+///| quick in ten thousand choices as in ten.
 struct CommandIndex {
   seq : Int
+  choices : CommandChoices
   rows : Array[CommandRow]
   keys : Array[Int]
   tops : Array[Double]
+  talls : Array[Double]
+  shown : Int
   valid : Array[Int]
-  valid_at : Map[Int, Int]
-  row_at : Map[Int, Int]
+  valid_at : Array[Int]
+  row_at : Array[Int]
 }
 
-///| Working out `seq` of the index of `entries` (cmdk's), `searching` while a word is typed (see `CommandIndex`), a row
-///| of each kind `tall`: one walk.
-fn command_index_of(seq : Int, entries : Array[headless::CmdkEntry[Int]], searching : Bool, tall : (Int) -> Double) -> CommandIndex {
+///| Working out `seq` of the index of `entries` (cmdk's, of `choices`), `searching` while a word is typed (see
+///| `CommandIndex`), a row of each kind `tall`: one walk.
+fn command_index_of(seq : Int, choices : CommandChoices, entries : Array[headless::CmdkEntry[Int]], searching : Bool, tall : (Int) -> Double) -> CommandIndex {
   let rows : Array[CommandRow] = Array::with_capacity(entries.length())
   let keys : Array[Int] = Array::with_capacity(entries.length())
   let tops : Array[Double] = Array::with_capacity(entries.length() + 1)
   let valid : Array[Int] = []
-  let valid_at : Map[Int, Int] = Map::new()
-  let row_at : Map[Int, Int] = Map::new()
+  let valid_at = Array::make(choices.items.length(), -1)
+  let row_at = Array::make(choices.items.length(), -1)
   let talls = [tall(command_kind_choice), tall(command_kind_head), tall(command_kind_ruled)]
   let mut y = 0.0
+  let mut shown = 0
   let mut rule = false
   for e in entries {
     let row = match e {
@@ -230,12 +234,14 @@ fn command_index_of(seq : Int, entries : Array[headless::CmdkEntry[Int]], search
         Some(r)
       }
       headless::CmdkEntry::Item(it, _) => {
-        row_at.set(it.key, rows.length())
+        let id = choices.ids.ids[it.key]
+        row_at[it.key] = rows.length()
+        shown = shown + 1
         if !it.disabled {
-          valid_at.set(it.key, valid.length())
-          valid.push(it.key)
+          valid_at[it.key] = valid.length()
+          valid.push(id)
         }
-        Some(CommandChoice(it.key))
+        Some(CommandChoice(id))
       }
     }
     match row {
@@ -250,7 +256,15 @@ fn command_index_of(seq : Int, entries : Array[headless::CmdkEntry[Int]], search
     }
   }
   tops.push(y)
-  CommandIndex::{ seq, rows, keys, tops, valid, valid_at, row_at }
+  CommandIndex::{ seq, choices, rows, keys, tops, talls, shown, valid, valid_at, row_at }
+}
+
+///| Where the choice numbered `id` is in `places` (`valid_at`, `row_at`): none where it is not among them.
+fn CommandIndex::place(self : CommandIndex, places : Array[Int], id : Int) -> Option[Int] {
+  match self.choices.ids.place(id) {
+    Some(i) if places[i] >= 0 => Some(places[i])
+    _ => None
+  }
 }
 
 ///| The first choice that can be chosen (none: none can): where the highlight goes as what is typed changes.
@@ -264,8 +278,8 @@ fn CommandIndex::first(self : CommandIndex) -> Option[Int] {
 fn CommandIndex::keep(self : CommandIndex, was : CommandIndex, selected : Option[Int]) -> Option[Int] {
   let n = self.valid.length()
   match selected {
-    Some(k) if self.valid_at.contains(k) => selected
-    Some(k) => match was.valid_at.get(k) {
+    Some(k) if self.place(self.valid_at, k) is Some(_) => selected
+    Some(k) => match was.place(was.valid_at, k) {
       Some(i) if n > 0 => Some(self.valid[if i < n { i } else { n - 1 }])
       _ => self.first()
     }
@@ -283,7 +297,7 @@ fn CommandIndex::step(self : CommandIndex, selected : Option[Int], forward : Boo
   }
   let edge = if forward { Some(self.valid[0]) } else { Some(self.valid[n - 1]) }
   guard selected is Some(k) else { return edge }
-  guard self.valid_at.get(k) is Some(i) else { return edge }
+  guard self.place(self.valid_at, k) is Some(i) else { return edge }
   if forward && i + 1 < n {
     Some(self.valid[i + 1])
   } else if !forward && i > 0 {
@@ -329,7 +343,7 @@ fn CommandState::chosen(self : CommandState) -> Option[CommandItem] {
 fn CommandState::keep_in_sight(self : CommandState, list : view::View, vh : Double) -> Unit {
   guard self.selected.untracked() is Some(k) else { return }
   let ix = signals::untracked(fn() { self.index.get() })
-  guard ix.row_at.get(k) is Some(i) else { return }
+  guard ix.place(ix.row_at, k) is Some(i) else { return }
   let h = ix.tops[i + 1] - ix.tops[i]
   let y = ix.tops[i]
   // (a group's heading kept in sight with its first row where both fit: the choice itself whole first)
@@ -401,7 +415,7 @@ fn command_palette(
         Some(ix) => ix.seq + 1
         None => 0
       }
-      command_index_of(seq, headless::cmdk_filter(scored.get(), typed), typed.trim() != "", fn(kind) { command_kind_h(root, kind) })
+      command_index_of(seq, choices.get(), headless::cmdk_filter(scored.get(), typed), typed.trim() != "", fn(kind) { command_kind_h(root, kind) })
     }, loc="command index")
     // (what typing changes reaches each row that shows, and no more: as many for ten thousand choices as for ten,
     // the list windowed; told to them as one broadcast)
@@ -508,7 +522,7 @@ fn command_foot_row(root : view::View, st : CommandState, foot : CommandFoot) ->
       })
     }
     let _ = line.box(fn(room : view::View) -> Unit { let _ = room.grow(view::Live::Is(1.0)) })
-    let _ = Label(line, text=fn() { (foot.tally)(st.index.get().row_at.length()) }, style~, ink=Ink::Tertiary, tabular=true, lines=Lines::One)
+    let _ = Label(line, text=fn() { (foot.tally)(st.index.get().shown) }, style~, ink=Ink::Tertiary, tabular=true, lines=Lines::One)
   })
 }
 
@@ -597,8 +611,14 @@ fn command_list(root : view::View, st : CommandState, rows : () -> Int, empty : 
     let _ = area.box(fn(list : view::View) -> Unit {
       let _ = list.says(view::Live::By(fn() { Some(view::said(view::Role::Listbox, label=words_here(list).menu.results)) }))
       let lit = list.selected(fn() { st.selected.get() })
-      // (the rows' keys, told once as typing changes them)
-      let keys = signals::computed(fn(_last) { st.index.get().keys }, loc="command keys")
+      // (the rows' keys, told once as typing changes them, and with them how tall a row of each kind is, which the list
+      // asks of every key not laid out yet)
+      let talls : signals::Ref[Array[Option[Double]]] = signals::ref_new([])
+      let keys = signals::computed(fn(_last) {
+        let ix = st.index.get()
+        talls.v = [Some(ix.talls[0]), Some(ix.talls[1]), Some(ix.talls[2])]
+        ix.keys
+      }, loc="command keys")
       let _ = list.owns(fn() { keys.dispose() })
       let _ = list.fill()
       let _ = list.scrolls_reused(
@@ -607,7 +627,7 @@ fn command_list(root : view::View, st : CommandState, rows : () -> Int, empty : 
         fn(row : view::View, key : () -> Int) -> Unit { command_row(row, st, key, lit, choose) },
         shape=command_kind,
         est=signals::untracked(h),
-        est_of=fn(key : Int) { Some(signals::untracked(fn() { command_kind_h(root, command_kind(key)) })) },
+        est_of=fn(key : Int) { talls.v[command_kind(key)] },
         head=end,
         foot=end,
         at_once=true,
@@ -762,7 +782,7 @@ fn command_choice(r : view::View, st : CommandState, rd : CommandRowReads, on : 
     choose()
   }, feel=PressFeel::None, role=view::Role::Option, value=fn() { match (rd.mark)() { Some((_, v)) => v; None => "" } }, description=rd.detail, selected=on, disabled=rd.off)
   let _ = r.focusable(view::Live::Is(false))
-  let _ = selection_fill(r, selected=on, radius=SurfaceRadius::Concentric(desktop_tokens::command_r, desktop_tokens::command_pad), instant=true, by=r)
+  let lit = menu_lit(r, by=r, lit=on, inset=desktop_tokens::command_pad, card_r=desktop_tokens::command_r)
   let x = desktop_tokens::command_row_pad
   let _ = r
   .row(view::Live::Is(true))
@@ -792,7 +812,7 @@ fn command_choice(r : view::View, st : CommandState, rd : CommandRowReads, on : 
     match icon {
       Some(name) => {
         // (quiet at rest, in the primary ink while highlighted: a colour, nothing laid out)
-        let _ = Glyph(g, name~, size=desktop_tokens::command_icon, ink_by=fn() { glyph_lifted_ink(g, if on() { 1.0 } else { 0.0 }) })
+        let _ = Glyph(g, name~, size=desktop_tokens::command_icon, ink_by=fn() { glyph_lifted_ink(g, lit()) })
       }
       None => ()
     }
@@ -968,15 +988,11 @@ fn command_dialog_layer(
           .group_alpha(view::Live::By(fn() { ways.shown(card) }))
           // (its palette made as it first opens, and kept from then: closed till then, it holds nothing of its choices,
           // neither read nor scored nor shown, however many there are)
-          let ever = signals::computed(fn(last : Option[Bool]) { last == Some(true) || open.get() }, loc="command dialog made")
-          let _ = card.owns(fn() { ever.dispose() })
-          card.switch_by(fn() { ever.get() }, contents=true, fn(slot : view::View, made : Bool) -> Unit {
-            if made {
-              let _ = command_palette(slot, items, fn(key : String) {
-                close()
-                on_select(key)
-              }, label, placeholder, empty, field, shown_rows, wraps, close_key, scopes, foot, open=fn() { open.get() })
-            }
+          base_made_once(card, fn() { open.get() }, fn(slot : view::View) -> Unit {
+            let _ = command_palette(slot, items, fn(key : String) {
+              close()
+              on_select(key)
+            }, label, placeholder, empty, field, shown_rows, wraps, close_key, scopes, foot, open=fn() { open.get() })
           })
         })
       })

@@ -1,5 +1,6 @@
 import "desktop_audit"
 import "desktop_tokens"
+import "hostapi"
 import "signals"
 import "ui"
 import "view"
@@ -86,14 +87,18 @@ fn figure_roll_test_laid(t : ui::Tester, act : () -> Unit, n~ : Int = 90, taken~
   most
 }
 
-test "figure_roll: a wheel turns the short way round and shows a figure only near its place" {
+test "figure_roll: a wheel turns up as its figure rises and down as it falls, and shows a figure only near its place" {
   for c in [(0, 9.4, 10.0, 0), (1, 9.4, 9.0, 9), (0, 10.9, 10.0, 0), (1, 10.9, 11.0, 1), (1, -0.6, -1.0, 9), (0, 3.0, 4.0, 4)] {
     let n = figure_roll_near(c.0, c.1)
     debug_assert(n == c.2 && figure_roll_digit(n) == c.3, "at \{c.1}: \{n}, a \{figure_roll_digit(n)}")
   }
-  assert_eq(figure_roll_to(0, 9.0, 9.0), 10.0)
-  assert_eq(figure_roll_to(9, 10.0, 10.0), 9.0)
-  assert_eq(figure_roll_to(8, 6.0, 6.0), 8.0)
+  // (up as its figure rises, down as it falls, the longer way round too; no digit falls in a rise)
+  for c in [(0, 9.0, true, 10.0), (9, 10.0, false, 9.0), (8, 6.0, true, 8.0), (5, 0.0, true, 5.0), (0, 5.0, false, 0.0), (4, 7.0, true, 14.0), (7, 4.0, false, -3.0)] {
+    assert_eq(figure_roll_to(c.0, c.1, c.1, up=c.2), c.3)
+  }
+  for c in [((0, [9, 6], [0]), (0, [1, 0, 0], [0]), true), ((0, [1, 2], [5]), (0, [1, 2], [4]), false), ((2, [8], []), (2, [3], []), false), ((0, [1, 7], []), (0, [3, 4], []), true)] {
+    assert_eq(figure_roll_rises(c.0, c.1), c.2)
+  }
   assert_eq(figure_roll_seen(0.0), 1.0)
   assert_eq(figure_roll_seen(1.0), 0.0)
 }
@@ -130,6 +135,80 @@ test "figure_roll: digits roll, one more comes once its room is made, one fewer 
   }
   desktop_audit::walk_on(t, 80)
   assert_eq(figure_roll_test_seen(t), "$320")
+  t.dispose()
+}
+
+test "figure_roll: alone and large, a figure that begins with a 1 starts at its ink, where any other starts; it goes there as its digits roll, one way, nothing laid out; at once under a finger" {
+  // (what stands after the figure, in Inter's own widths, and how far its words are drawn from its start)
+  let made = fn(value : signals::Signal[Double], held : signals::Ref[Option[view::View]], tail : signals::Ref[Option[view::View]], prefix : String, numeral : Bool, rolls : Bool, centered : Bool) -> ui::Tester {
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let after = fn(a : view::View) { tail.v = Some(a.box(fn(b) { let _ = b.fixed(6.0, 6.0) })) }
+      held.v = Some(FigureLabel(p, value=fn() { value.get() }, format=figure_format(whole=4, prefix~), style=desktop_tokens::TextStyle::Title1, numeral~, rolls~, centered~, after~))
+    })
+    t.use_inter_advances()
+    desktop_audit::walk_on(t, 60)
+    t
+  }
+  let at = fn(t : ui::Tester, held : signals::Ref[Option[view::View]], words : String) -> Double { test_support_words(t, words).x - test_support_node(held).rect().0 }
+  let value = signals::signal(1420.0)
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let tail : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = made(value, held, tail, "", true, true, false)
+  // (how much of a cell as wide as every digit's its `1` leaves empty a side)
+  let look = test_support_words(t, "1,420").words_look
+  let wide = fn(style : Int) -> Double { ui::measure_text_width("1", look.size, weight=look.weight, style_bits=hostapi::style_face(desktop_tokens::numeral_face) | style) }
+  let empty = (wide(hostapi::style_tabular) - wide(0)) / 2.0
+  debug_assert(empty > 2.0, "\{empty} empty beside a 1")
+  debug_assert(test_support_near(at(t, held, "1,420"), -empty, tol=0.26), "1,420 from \{at(t, held, "1,420")}, its 1 \{empty} into its cell")
+  let after = fn() -> Double { test_support_drawn(t, test_support_node(tail)).x }
+  t.set_frame_period(1000.0 / 240.0)
+  for next in [(5880.0, "5,880"), (1020.0, "1,020"), (980.0, "980"), (1020.0, "1,020"), (120.0, "120"), (99.0, "99"), (100.0, "100")] {
+    let from = after()
+    value.set(next.0)
+    let _ = t.frame_as_host()
+    let ways : Array[Double] = [from]
+    let mut laid = 0
+    for _i in 0..<240 {
+      if t.frame_as_host() {
+        laid = laid + t.frame_perf().tree_laid + t.frame_perf().tree_laid
+        ways.push(after())
+      }
+    }
+    assert_eq(laid, 0)
+    desktop_audit::walk_on(t, 40)
+    assert_eq(test_support_idle(t), 0)
+    let hung = if next.1.starts_with("1") { empty } else { 0.0 }
+    debug_assert(test_support_near(at(t, held, next.1), -hung, tol=0.26), "\{next.1} from \{at(t, held, next.1)}, its first digit \{hung} into its cell")
+    // (nothing after it goes there and back)
+    let to = after()
+    let mut turned = 0.0
+    for i in 1..<ways.length() {
+      let step = if to >= from { ways[i - 1] - ways[i] } else { ways[i] - ways[i - 1] }
+      turned = if step > turned { step } else { turned }
+    }
+    debug_assert(turned < 0.05, "to \{next.1}: \{turned} back on its way from \{from} to \{to}")
+  }
+  // (said twice in less time than it is read in: there with its digits)
+  value.set(310.0)
+  let _ = t.frames(2, ms=16.0)
+  value.set(140.0)
+  let _ = t.frames(2, ms=16.0)
+  debug_assert(test_support_near(at(t, held, "140"), -empty, tol=0.26), "under a finger 140 from \{at(t, held, "140")}")
+  t.dispose()
+  // (one that never rolls too; what stands before the digits is what it starts with; a figure among words keeps its cells)
+  for c in [("", true, false, "1,420", empty), ("$", true, true, "$1,420", 0.0), ("", false, true, "1,420", 0.0)] {
+    let t = made(value, held, tail, c.0, c.1, c.2, false)
+    value.set(1420.0)
+    desktop_audit::walk_on(t, 60)
+    debug_assert(test_support_near(at(t, held, c.3), -c.4, tol=0.26), "\{c.3} from \{at(t, held, c.3)}, numeral \{c.1}, rolls \{c.2}")
+    t.dispose()
+  }
+  // (one in the middle of its room does too: no digit of it moves as another comes in its place)
+  let t = made(value, held, tail, "", true, true, true)
+  let one = at(t, held, "1,420")
+  value.set(5420.0)
+  desktop_audit::walk_on(t, 60)
+  debug_assert(test_support_near(at(t, held, "5,420"), one, tol=0.01), "centred: 1,420 from \{one}, 5,420 from \{at(t, held, "5,420")}")
   t.dispose()
 }
 
@@ -195,8 +274,8 @@ test "figure_roll: many figures come into an open window at once lay it out once
 
 test "figure_roll: changed again and again on its way, no wheel turns back on itself, no mark is drawn over another, nothing is laid out; then it rests on the last" {
   for rolls in [false, true] {
-    // (every 48ms, and every 100ms)
-    for every in [12, 24] {
+    // (every 50ms, followed; every 100ms and every 150ms, turning)
+    for every in [12, 24, 36] {
       let value = signals::signal(96.0)
       let t = ui::Tester::tree(fn(root : view::View) {
         let _ = root.box(fn(p : view::View) -> Unit {
@@ -231,10 +310,11 @@ test "figure_roll: changed again and again on its way, no wheel turns back on it
         let now = seen()
         for k in now.keys() {
           guard now.get(k) is Some(m) else { continue }
-          // (as sharp a turn as a digit setting out from rest makes, never one of a wheel thrown back)
-          if m.4 > 0.1 && was.get(k) is Some(o) && before.get(k) is Some(b) && o.4 > 0.1 && b.4 > 0.1 {
+          // (as sharp a turn as a digit setting out on the longest way round makes, nine lines of it, never one of a wheel
+          // thrown back)
+          if every.to_double() * 1000.0 / 240.0 >= desktop_tokens::figure_follow_ms && m.4 > 0.1 && was.get(k) is Some(o) && before.get(k) is Some(b) && o.4 > 0.1 && b.4 > 0.1 {
             let turn = (m.2 - 2.0 * o.2 + b.2).abs()
-            debug_assert(turn < 1.25, "rolls \{rolls}, every \{every}, frame \{f}: \{m.0} went \{o.2 - b.2}, then \{m.2 - o.2}")
+            debug_assert(turn < 2.25, "rolls \{rolls}, every \{every}, frame \{f}: \{m.0} went \{o.2 - b.2}, then \{m.2 - o.2}")
           }
           if m.0 == "$" || m.0 == "−" {
             for j in now.keys() {
@@ -257,11 +337,13 @@ test "figure_roll: changed again and again on its way, no wheel turns back on it
   }
 }
 
-test "figure_roll: a wheel said anew on its way goes on the way it goes" {
-  // (on its way from 8 to 1, up through 9: told 4 it goes on up, not back down; never a whole turn)
-  debug_assert(figure_roll_to(4, 8.9, 11.0) == 14.0, "\{figure_roll_to(4, 8.9, 11.0)}")
-  debug_assert(figure_roll_to(8, 9.0, 14.0) == 18.0, "\{figure_roll_to(8, 9.0, 14.0)}")
-  debug_assert(figure_roll_to(2, 9.0, 18.0) == 12.0, "\{figure_roll_to(2, 9.0, 18.0)}")
+test "figure_roll: a wheel said anew on its way goes on the way it goes, unless its figure has turned" {
+  // (on its way from 8 to 1, up through 9: told 4 of a figure still rising it goes on up, never a whole turn; of one that
+  // falls, down to the 8 it has just passed)
+  for c in [(4, 8.9, 11.0, true, 14.0), (8, 9.0, 14.0, true, 18.0), (2, 9.0, 18.0, true, 12.0), (8, 9.0, 11.0, false, 8.0)] {
+    let to = figure_roll_to(c.0, c.1, c.2, up=c.3)
+    debug_assert(to == c.4, "\{c.0} at \{c.1}, going to \{c.2}, up \{c.3}: \{to}")
+  }
 }
 
 test "figure_roll: a figure with empty room before it, and what stands after it, turn to their mirror at rest, on that one frame" {
@@ -305,6 +387,42 @@ test "figure_roll: a figure with empty room before it, and what stands after it,
       }
     }
   }
+}
+
+test "figure_roll: under a finger it says each value on the frame it comes, nothing laid out; left alone it rolls again" {
+  let value = signals::signal(441.0)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = FigureLabel(p, value=fn() { value.get() }, format=figure_format(whole=3, suffix=" min"), rolls=true)
+  })
+  t.set_frame_period(1000.0 / 60.0)
+  desktop_audit::walk_on(t, 40)
+  // (whether a digit is on its way: two of one place seen, or one off its line)
+  let turning = fn() -> Bool { figure_roll_test_seen(t, least=0.02) != value.untracked().to_int().to_string() + " min" }
+  // (a night every two frames, as a finger goes along a chart: the first sets the digits rolling, the rest are read as
+  // they come, and nothing of the first is still on its way under them)
+  for i in 0..<14 {
+    value.set([396.0, 48.0, 408.0, 414.0, 9.0, 429.0, 501.0, 72.0, 99.0, 465.0, 420.0, 8.0, 487.0, 454.0][i])
+    for f in 0..<2 {
+      let _ = t.frame_as_host()
+      let p = t.frame_perf()
+      debug_assert(i == 0 || !turning(), "night \{i}, frame \{f}: \{figure_roll_test_seen(t, least=0.02)} for \{value.untracked()}")
+      debug_assert(i < 2 || p.laid + p.tree_laid == 0, "night \{i}, frame \{f}: laid out")
+    }
+  }
+  desktop_audit::walk_on(t, 20)
+  value.set(441.0)
+  let _ = t.frames(3, ms=1000.0 / 60.0)
+  debug_assert(turning(), "let go a while after, it rolls back")
+  desktop_audit::walk_on(t, 40)
+  debug_assert(!turning(), "and lands on \{value.untracked()}")
+  // (twice in one moment is one change of it: it rolls)
+  value.set(300.0)
+  value.set(512.0)
+  let _ = t.frames(3, ms=1000.0 / 60.0)
+  debug_assert(turning(), "said twice at once it rolls all the same")
+  desktop_audit::walk_on(t, 40)
+  desktop_audit::assert_idle_quiet(t)
+  t.dispose()
 }
 
 test "figure_roll: one line at rest, taken apart on the frame it changes, put together on the one it rests on: no mark jumps, no node is left" {

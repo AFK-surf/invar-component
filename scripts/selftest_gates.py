@@ -17,12 +17,16 @@ Runs:
        puts a stale one right
      - `check_doc_names.py`: a name, an argument, a file or a row that is not the code's is RED, and a component the
        catalog leaves out; `--write` puts the rows right
+     - `check_snippets.py`: a snippet of either library and a block of any kind that does not compile, an import too few or
+       too many, a snippet that is not read or does not call what its entry shows is RED, at its line in the tree
      - `check_real_components.py`: a control drawn by hand in the playground is RED, waived with a reason GREEN, its list
        only shrinks
      - `check_playground_waits.py`: a playground test that draws every frame is RED, waived with a reason GREEN
      - `check_followed_size.py`: a size read straight in a followed function is RED in either library; in a handler, a
        reaction's body, `untracked` or told GREEN
      - `check_followed_size.py`: a size that lays the tree out again to answer, in `on_layout`, is RED; one told GREEN
+     - `check_followed_size.py`: a size or a place taken as `on_layout` tells it, as drawn, is RED; read as laid out,
+       GREEN
      - `upgrade.py`: an app of the old way is put right, and no more than that, by what the compiler itself says of it
      - `gates.sh`: the playground's own tests run in every scope of `--native-only` on macOS, once and alone, and
        a red one there is RED; elsewhere they are said to be skipped
@@ -56,6 +60,7 @@ import check_motion_owned
 import check_invar_rev
 import check_playground_waits
 import check_real_components
+import check_snippets
 import upgrade
 import selftest_desktop_gates
 import selftest_mobile_gates
@@ -649,6 +654,8 @@ let _ = desktop_ui::Button(p, label=fn() { "a, b" }, on_press=fn() { go(x=1) }, 
         (good + "| Before | After |\n|---|---|\n| `old_word`, `Kind::Gone`, `gone.pion` | `their_word` |\n", None),
         (good + "| Before | After |\n|---|---|\n| `their_word` | `old_word` |\n", "DOC_WORD"),
         (good + "| Before | After |\n|---|---|\n| `old_word` | none |\n\n`old_word`\n", "DOC_WORD"),
+        # (a bar a cell says, `\|`, ends no cell: the rows after such a one are read as those before it)
+        (good + "| Before | After |\n|---|---|\n| `a \\| b` | none |\n| `gone` | `old_word` |\n", "DOC_WORD"),
         (good + "`gone.pion`\n", "DOC_FILE"),
         (good.replace("Button", "Knob"), "DOC_NAME"),
         ("nothing named\n", "DOC_MISSING"),
@@ -672,6 +679,109 @@ let _ = desktop_ui::Button(p, label=fn() { "a, b" }, on_press=fn() { go(x=1) }, 
                 check_doc_names.read.cache_clear()
                 left, _ = check_doc_names.faults_of(td, list(files), {doc: {"their_word"}})
                 assert not left and "; )" not in (Path(td) / doc).read_text(), f"--write left {left}"
+
+
+SHOWN_PIECE = """import "invar_icons"
+import "view"
+
+pub fn {}(parent : view::View, label~ : () -> String, icon? : invar_icons::Icon) -> view::View {{
+  let _ = (label, icon)
+  parent.at = parent.at + 1
+  parent
+}}
+"""
+SHOWN_DEMOS = r"""pub let demos : Array[Entry] = [
+  entry("tag", "Tag", "", "", "", "", "Tag", snippet("import \"invar_icons\"\n\n  let _ = mobile_ui::Tag(parent, label=fn() { \"New\" }, icon=invar_icons::inbox())"), build),
+  dpo_entry("save", "Save", "", "", "", "", "Button", "let _ = desktop_ui::Button(parent,\n  label=fn() { \"Save\" })", build),
+  DesktopEntry::{ id: "send", name: "Send", symbol: "Button", snippet: "import \"desktop_ui\"\nimport \"invar_icons\"\n\nlet _ = desktop_ui::Button(parent, label=fn() { \"Send\" }, icon=invar_icons::inbox())", build },
+]
+"""
+SHOWN_GUIDE = """A block without imports has these:
+
+```pion
+import "desktop_ui"
+import "invar_icons"
+import "view"
+```
+
+```pion
+import "desktop_ui"
+import "view"
+
+pub fn whole(parent : view::View) -> view::View {
+  desktop_ui::Button(parent, label=fn() { "Whole" })
+}
+```
+
+  ```pion
+  fn part(bar : view::View) -> view::View {
+    desktop_ui::Button(bar, label=fn() { "Part" }, icon=invar_icons::inbox())
+  }
+  ```
+
+```pion
+let _ = part(root)
+let _ = whole(root)
+```
+
+```pion test
+test "whole" {
+  debug_assert(whole(view::View::{ at: 0 }).at == 1)
+}
+```
+
+```pion frag
+Button(parent : view::View, label~ : () -> String)
+```
+"""
+
+
+def test_shown_code_gate():
+    demos, guide = "packages/playground/src/demos.pion", "skills/PATTERNS.md"
+    sources = {
+        "view": "pub struct View {\n  pub mut at : Int\n}\n",
+        "invar_icons": "pub struct Icon {\n  pub id : Int\n}\n\npub fn inbox() -> Icon {\n  Icon::{ id: 0 }\n}\n",
+        "mobile_ui": SHOWN_PIECE.format("Tag"),
+        "desktop_ui": SHOWN_PIECE.format("Button"),
+    }
+    manifest = lambda name, deps: f'[package]\nname = "{name}"\nversion = "0.1.0"\n\n[dependencies]\n' + "".join(f'{d} = {{ path = "../{at}" }}\n' for d, at in deps)
+    tree = {demos: SHOWN_DEMOS, guide: SHOWN_GUIDE, "packages/playground_window/pion.lock": "version = 1\n"}
+    for name, code in sources.items():
+        tree[f"packages/{name}/src/{name}.pion"] = code
+        tree[f"packages/{name}/pion.toml"] = manifest(name, [(d, d) for d in ("view", "invar_icons") if f'import "{d}"' in code])
+    tree["packages/playground/pion.toml"] = manifest("invar_playground", [(d, d) for d in sources])
+    tree["packages/playground_window/pion.toml"] = manifest("invar_playground_window", [("invar_playground", "playground")]) + "\n[native]\nallow_deps = []\n"
+    # What is planted, and what is said of it: that and no more
+    page = f"{guide}:4: the page's imports: "
+    cases = [
+        ([], []),
+        # (a fault in a piece of each kind)
+        ([(r'icon=invar_icons::inbox())")', r'icon=\"inbox\")")'), (r'{ \"Save\" }', "{ word }"), (r'{ \"Send\" }', r'{ \"Send\" }, far=1'),
+          ('{ "Whole" }', "{ word }"), ('{ "Part" }', "{ word }"), ("part(root)", "part(rest)")],
+         [f"{demos}:2: `tag`, line 3 of its code: E_", f"{demos}:3: `save`, line 2 of its code: E_", f"{demos}:4: `send`, line 4 of its code: E_",
+          f"{guide}:14: E_", f"{guide}:20: E_", f"{guide}:25: E_"]),
+        ([("at == 1", "off == 1")], [f"{guide}:31: E_"]),
+        # (what does not parse is told once: a list of arguments, imports with no line under them)
+        ([("pion frag", "pion"), (r'\n\n  let', r'\n  let')], [f"{guide}:36: E_PARSE", f"{demos}:2: `tag`, line 1 of its code: E_PARSE"]),
+        # (an import too few and one too many: in a snippet, in a block, in the page's list)
+        ([(r'import \"invar_icons\"\n\n  let', "  let"), (r'"import \"desktop_ui\"\n', r'"import \"desktop_ui\"\nimport \"mobile_ui\"\n'),
+          ('import "view"\n\npub', 'import "invar_icons"\nimport "view"\n\npub'), ('import "invar_icons"\nimport "view"\n```', 'import "mobile_ui"\nimport "view"\n```')],
+         [f"{demos}:2: `tag`, line 1 of its code: L_IMPLICIT_IMPORT", f"{demos}:4: `send`, line 2 of its code: L_UNUSED_IMPORT", f"{guide}:11: L_UNUSED_IMPORT",
+          page + "`invar_icons` is named by a block", page + "`mobile_ui` is named by no block"]),
+        # (an entry that shows another component than its code calls; one whose code is put together; none of a library)
+        ([('"Button", "let', '"Knob", "let'), ('snippet: "', 'snippet: "" + "'), ("  entry(", "  shown(")],
+         [f"{demos}:3: `save` shows `Knob`", f"{demos}:4: `send`: not every string", "packages/playground/src: no entry of `mobile_ui`"]),
+    ]
+    for planted, wanted in cases:
+        with tempfile.TemporaryDirectory() as td:
+            files = dict(tree)
+            for was, now in planted:
+                assert (files[demos] + files[guide]).count(was) == 1, was
+                files.update({rel: files[rel].replace(was, now) for rel in (demos, guide)})
+            write_tree(Path(td), files)
+            found, count = check_snippets.faults_of(td, list(files))
+            assert len(found) == len(wanted) and all(any(f.startswith(w) for f in found) for w in wanted), "\n".join(["expected", *wanted, "got", *found])
+            assert planted or count == 7, count
 
 
 def test_real_components_gate():
@@ -817,6 +927,26 @@ def test_followed_size_gate():
         "let _ = v.on_layout(fn(_x, _y, _w, _h) { tell(signals::untracked(fn() { v.laid_size_told() })) })",
         "let _ = v.on_layout(fn(_x, _y, _w, _h) { tell(v.placed_window_now(), v.rect()) })\n  go(v.laid_size())",
         "let _ = v.on_layout(tell)",
+    ]))
+    assert faults == [], faults
+    # RED: what `on_layout` tells, taken: a size, a place, both, in either library
+    for call in (
+        "let told = v.on_layout(fn(_x : Double, _y : Double, _w : Double, h : Double) { tall.set(h) })",
+        "let _ = b.on_layout(fn(_x, _y, w, _h) {\n    if w > 1.0 { wide.v = w }\n  })",
+        "let _ = v.owns(v.on_layout(fn(_, _, w, h) { size.set((w, h)) }))",
+        "let _ = v.on_layout(fn(_x, y, _w, h) { under.set(y + h / 2.0 > b.rect().1) })",
+        "let _ = v.on_layout(fn(x, y, w, h) { at.set((x, y, w, h)) })",
+    ):
+        for package in ("mobile_ui", "desktop_ui"):
+            faults = run(f"pub fn C(v : Int) -> Unit {{\n  {call}\n}}\n", package)
+            assert len(faults) == 1 and "[SIZE_AS_DRAWN]" in faults[0] and f"{package}/src/card.pion:2" in faults[0], (call, faults)
+    # GREEN: how big it is laid out, where it stands, where a finger meets it, neither, a comment
+    faults = run("\n".join([
+        "let _ = base_sized(v, fn(_w, h) { tall.set(h) })",
+        "let _ = v.on_layout(fn(_x, _y, _w, _h) { tall.set(v.laid_size().1) })",
+        "let _ = v.on_layout(fn(_x, _y, _w, _h) { at.set(v.placed_window_now()) })",
+        "let _ = v.on_layout(fn(_x, _y, _w, _h) { lane.v = v.rect().1 })",
+        "// let _ = v.on_layout(fn(_x, _y, _w, h) { tall.set(h) })",
     ]))
     assert faults == [], faults
 
@@ -1619,6 +1749,7 @@ def main():
         ("one OKLCH palette (COLOR_PALETTE_DRIFT, COLOR_HEX, COLOR_TAG_STRIP)", test_color_gate),
         ("doc colours (DOC_COLOR_STALE, _UNKNOWN, _LOST, _RATIO, --write)", test_doc_color_gate),
         ("doc names (DOC_NAME, _ARG, _ARG_LEFT, _SIGNATURE, _WORD, _FILE, _MISSING, --write)", test_doc_names_gate),
+        ("the code shown beside the demos and in the guides compiles, with its imports", test_shown_code_gate),
         ("cross-paradigm isolation (DEP_CROSS_PARADIGM, aliases, transitive bridge, no-.git)", test_cross_paradigm_gate),
         ("the system read in one file of each library (PLATFORM_READ)", test_platform_read_gate),
         ("a byte of a word taken for a letter of it (BYTE_AS_CHAR)", test_byte_as_char_gate),
@@ -1631,7 +1762,7 @@ def main():
         ("gates.sh --scope / --changed-from CLI & derive_scope (--no-renames)", test_gates_scope_cli_and_derive_scope),
         ("real components in the playground (press*, .on_press, headless::*; a list that only shrinks)", test_real_components_gate),
         ("the playground's tests wait as a host does (EVERY_FRAME)", test_playground_waits_gate),
-        ("a size read where only what is followed may be (SIZE_NOT_FOLLOWED)", test_followed_size_gate),
+        ("a size read where only what is followed may be, or as drawn (SIZE_NOT_FOLLOWED, SIZE_LAID_AGAIN, SIZE_AS_DRAWN)", test_followed_size_gate),
         ("a node drawn by a motion of its own that does not say so (MOTION_NOT_OWNED)", test_motion_owned_gate),
         ("upgrade.py puts words and lists in functions where the compiler asks for one", test_upgrade_puts_right),
         ("upgrade.py converts icon literals to invar_icons values, idempotent, dynamic strings untouched", test_upgrade_icons_by_value),

@@ -156,13 +156,17 @@ fn m_timeline_test_shown(t : ui::Tester, th : mobile_tokens::Theme) -> Array[Tim
 ///| The marks (`18pt` state marks' boxes), top to bottom.
 fn m_timeline_test_marks(t : ui::Tester) -> Array[view::Drawn] {
   let out = m_section_test_where(t, fn(d) { m_section_test_near(d.w, 18.0) && m_section_test_near(d.h, 18.0) && d.ground == 0L && d.shapes.length() == 0 && d.words == "" })
-  // (a mark's box holds its layers at its corner: one box per mark is the one first at each place)
+  // (a mark's box holds its layers at its corner, and one taken out may be there yet, out of sight, where another came:
+  // one box per mark is the one most seen at each place)
   let seen : Array[view::Drawn] = []
   for d in out {
     let mut fresh = true
-    for s in seen {
-      if m_section_test_near(s.y, d.y) {
+    for i in 0..<seen.length() {
+      if m_section_test_near(seen[i].y, d.y) {
         fresh = false
+        if mobile_audit::seen_alpha(d) > mobile_audit::seen_alpha(seen[i]) {
+          seen[i] = d
+        }
       }
     }
     if fresh {
@@ -313,14 +317,15 @@ test "m_timeline: a step taken out or moved: rails and their colours follow the 
   let id_of = fn(s : String) { m_section_test_words(t, s)[0].id }
   let paid = id_of("Paid")
   let printing = id_of("Printing")
-  // (the first taken out: the second, made after it, now first: nothing over it)
+  // (the first taken out: the second, made after it, now first: nothing over it. Its own row is let go once the others
+  // are home)
   steps.set([o[1], o[2], o[3], o[4]])
-  mobile_audit::walk_on(t, 30)
+  mobile_audit::walk_on(t, 60)
   m_timeline_test_rails_hold(t, steps.get(), th, "first out")
   debug_assert(id_of("Paid") == paid && id_of("Printing") == printing, "rows kept")
   // (the last taken out: the one before it, made before it, now last: nothing under it)
   steps.set([o[1], o[2], o[3]])
-  mobile_audit::walk_on(t, 30)
+  mobile_audit::walk_on(t, 60)
   m_timeline_test_rails_hold(t, steps.get(), th, "last out")
   // (moved: the made-last first, the made-first last; a done step after a pending one)
   steps.set([o[4], o[2], o[0], o[1]])
@@ -329,9 +334,168 @@ test "m_timeline: a step taken out or moved: rails and their colours follow the 
   debug_assert(id_of("Paid") == paid && id_of("Printing") == printing, "moved rows kept")
   // (one in the middle out, the rest closing up)
   steps.set([o[4], o[0], o[1]])
-  mobile_audit::walk_on(t, 30)
+  mobile_audit::walk_on(t, 60)
   m_timeline_test_rails_hold(t, steps.get(), th, "middle out")
   mobile_audit::assert_idle_quiet(t, label="timeline after moves")
+  t.dispose()
+}
+
+///| The steps `keys` says, each key's words, the first and "n" done, "b" under way.
+fn m_timeline_test_steps(keys : Array[String]) -> Array[TimelineItem] {
+  let out : Array[TimelineItem] = []
+  for k in keys {
+    let state = if k == "a" || k == "n" { StepState::Complete } else if k == "b" { StepState::Active } else { StepState::Upcoming }
+    out.push(TimelineItem::new(k, "Step " + k, state, time="Mon 9:41"))
+  }
+  out
+}
+
+///| Each rail to a step still to come, as it is seen on a frame of the page `t` (a timeline at its head and words under
+///| it), starts under its own mark and ends over the next that is seen, or over where one stands in a place about to open
+///| at the list's foot; where those that come or go do so there (`foot`), it is seen no more than its mark. How many of
+///| the marks are seen in part.
+fn m_timeline_test_rails_seen(t : ui::Tester, foot : Bool, label : String) -> Int {
+  // (a ground is drawn in the four bytes of its colour alone)
+  let rest = mobile_tokens::timeline_rail_rest(mobile_tokens::Theme::light()) & 0xFFFFFFFFL
+  let u = m_reshape_test_at(t, ["under"])[0]
+  let marks = m_timeline_test_marks(t)
+  // (a mark stands as far down its row as the first does down the page)
+  let next = u + marks[0].y - mobile_tokens::timeline_rail_gap
+  let mut parts = 0
+  for m in marks {
+    let seen = mobile_audit::seen_alpha(m)
+    if seen > 0.0 && seen < 1.0 {
+      parts = parts + 1
+    }
+  }
+  for g in rows_way_test_grounds(t) {
+    let seen = (g.color & 255L).to_double() / (rest & 255L).to_double()
+    if !m_section_test_near(g.w, mobile_tokens::timeline_rail_w) || g.color >> 8 != rest >> 8 || seen == 0.0 {
+      continue
+    }
+    let mut own = false
+    for m in marks {
+      if m_section_test_near(m.y + m.h + mobile_tokens::timeline_rail_gap, g.top) {
+        own = true
+        debug_assert(!foot || seen <= mobile_audit::seen_alpha(m) + 0.05, "\{label}: a rail seen \{seen} under a mark seen \{mobile_audit::seen_alpha(m)}")
+      } else if m.y > g.top && mobile_audit::seen_alpha(m) > 0.0 {
+        debug_assert(g.end <= m.y - mobile_tokens::timeline_rail_gap + 0.51, "\{label}: the rail from \{g.top} runs to \{g.end}, the next mark at \{m.y}")
+      }
+    }
+    debug_assert(own, "\{label}: a rail from \{g.top}, under no mark")
+    debug_assert(g.end <= next + 0.51, "\{label}: the rail runs to \{g.end}, the list's foot at \{u}")
+  }
+  parts
+}
+
+///| The steps of the page `t` changed to `now`, `frames` of the way: what is under goes there over them, nothing laid out
+///| after the first; the rails as they are to be seen on each (`foot`: `m_timeline_test_rails_seen`); no words past the
+///| list's foot. On how many of them a mark is seen in part.
+fn m_timeline_test_goes(t : ui::Tester, keys : signals::Signal[Array[String]], now : Array[String], frames~ : Int = 100, foot~ : Bool = false) -> Int {
+  let label = "\{keys.untracked().join(" ")} to \{now.join(" ")}"
+  let under = fn() { m_reshape_test_at(t, ["under"])[0] }
+  let start = under()
+  let parts = [0]
+  let (us, laid) = mobile_audit::motion_track(t, fn() { keys.set(now) }, frames~, fn(t) {
+    let u = under()
+    parts[0] = parts[0] + m_timeline_test_rails_seen(t, foot, label)
+    for d in t.drawn() {
+      debug_assert(d.words == "" || d.words == "under" || mobile_audit::seen_alpha(d) == 0.0 || d.y + d.h <= u + 0.51, "\{label}: \{d.words} to \{d.y + d.h}, the list's foot at \{u}")
+    }
+    u
+  })
+  let far = (us[us.length() - 1] - start).abs().max(mobile_tokens::row2_h)
+  for i, u in us {
+    let step = u - (if i == 0 { start } else { us[i - 1] })
+    debug_assert(step.abs() <= far * 0.08 + 1.0, "\{label}, frame \{i}: what is under went \{step} of \{far} in one frame")
+    debug_assert(i == 0 || laid[i] == 0, "\{label}, frame \{i}: laid out \{laid[i]}")
+  }
+  parts[0]
+}
+
+test "m_timeline: a step put in or taken out, at the head, the middle or the foot, two at once: what is under goes with the list over frames, the rail never past the next mark nor left hanging, marks and words in as their place opens and out before that closes; turned back on its way, at once with motion reduced" {
+  let th = mobile_tokens::Theme::light()
+  let keys = signals::signal(["a", "b", "c"])
+  let t = m_reshape_test_page(fn(p) {
+    let _ = Timeline(p, steps=fn() { m_timeline_test_steps(keys.get()) })
+    m_reshape_test_line(p, "under")
+  })
+  for step in [
+    (["a", "b", "c", "d"], true),
+    (["a", "n", "b", "c", "d"], false),
+    (["a", "n", "b", "c", "d", "e", "f"], true),
+    (["a", "n", "b", "c", "d"], true),
+    (["n", "b", "c", "d"], false),
+    (["n", "c"], false),
+    (["a", "n", "c"], false),
+  ] {
+    let was = keys.untracked()
+    let parts = m_timeline_test_goes(t, keys, step.0, foot=step.1)
+    let label = "\{was.join(" ")} to \{step.0.join(" ")}"
+    debug_assert(parts >= 3, "\{label}: marks in part on \{parts} frames")
+    m_timeline_test_rails_hold(t, m_timeline_test_steps(step.0), th, label)
+  }
+  let _ = m_timeline_test_goes(t, keys, ["a", "n", "c", "d"], frames=9)
+  let _ = m_timeline_test_goes(t, keys, ["a", "n", "c"])
+  m_timeline_test_rails_hold(t, m_timeline_test_steps(["a", "n", "c"]), th, "turned back")
+  // (three taken out again before the last of them were seen; one more come under two on their way in)
+  for wait in [5, 8, 12, 16] {
+    for now in [(["a", "n", "c", "d", "e", "f"], wait), (["a", "n", "c"], 60), (["a", "n", "c", "d", "e"], wait), (["a", "n", "c", "d", "e", "f"], 60), (["a", "n", "c"], 60)] {
+      keys.set(now.0)
+      for i in 0..<now.1 {
+        t.frame(ms=1000.0 / 120.0)
+        m_timeline_test_rails_seen(t, true, "to \{now.0.join(" ")} after \{wait} frames, frame \{i}")
+      }
+    }
+  }
+  mobile_audit::walk_on(t, 60)
+  mobile_audit::assert_idle_quiet(t, label="steps come and gone")
+  t.set_reduce_motion(true)
+  t.frame(ms=1000.0 / 120.0)
+  keys.set(["a", "b", "c", "d"])
+  t.frame(ms=1000.0 / 120.0)
+  m_timeline_test_rails_hold(t, m_timeline_test_steps(["a", "b", "c", "d"]), th, "motion reduced")
+  t.dispose()
+}
+
+test "m_timeline: steps put in another order, more of them or fewer, at rest or on their way: each one's rail is there with it at once, whole to the next mark, or to the list's foot where that is not past it yet" {
+  let th = mobile_tokens::Theme::light()
+  let keys = signals::signal(["a", "b", "c"])
+  let t = m_reshape_test_page(fn(p) {
+    let _ = Timeline(p, steps=fn() { m_timeline_test_steps(keys.get()) })
+    m_reshape_test_line(p, "under")
+  })
+  for step in [
+    (["b", "a", "c", "d"], 100),
+    (["b", "a", "c", "d", "e", "f"], 8),
+    (["a", "f", "b"], 100),
+    (["a", "b"], 100),
+    (["a", "b", "c", "d"], 4),
+    (["d", "b", "c", "a", "e"], 100),
+  ] {
+    let (now, frames) = step
+    let crosses = base_crosses(rows_way_test_stood(keys.untracked()), now)
+    let label = "\{keys.untracked().join(" ")} to \{now.join(" ")}"
+    let _ = mobile_audit::motion_track(t, fn() { keys.set(now) }, frames~, fn(t) {
+      let _ = m_timeline_test_rails_seen(t, false, label)
+      if !crosses {
+        return 0.0
+      }
+      let u = m_reshape_test_at(t, ["under"])[0]
+      let mut seen = 0
+      for r in m_timeline_test_shown(t, th) {
+        seen = seen + 1
+        debug_assert(r.shown == 1.0 || r.y > u - mobile_tokens::row2_h, "\{label}: the rail from \{r.y} seen \{r.shown}, the list's foot at \{u}")
+      }
+      debug_assert(seen == now.length() - 1, "\{label}: \{seen} rails, the list's foot at \{u}")
+      0.0
+    })
+    if frames == 100 {
+      m_timeline_test_rails_hold(t, m_timeline_test_steps(now), th, label)
+    }
+  }
+  mobile_audit::walk_on(t, 60)
+  mobile_audit::assert_idle_quiet(t, label="steps in another order")
   t.dispose()
 }
 

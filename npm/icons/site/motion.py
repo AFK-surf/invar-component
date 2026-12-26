@@ -19,7 +19,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 REV = re.search(r'invar\.git", rev = "(\w{40})"', (ROOT / 'pion.toml').read_text())[1]
 OURS = ['desktop_ui', 'desktop_tokens', 'desktop_icon_pack', 'invar_icons']
-INVARS = ['icons', 'motion', 'color', 'paint']
+INVARS = ['icons', 'motion', 'color', 'paint', 'signals']
 FIRST = [('desktop_ui', 'animated_glyph_svg')] + [('desktop_tokens', n) for n in (
     'icon_motion', 'icon_duration', 'icon_period', 'icon_state_ms', 'icon_manners', 'IconManner', 'MotionFeel', 'icon_tail', 'icon_ray_seen')]
 # What a drawing of Invar's own set never comes to, and what the page tells instead.
@@ -34,7 +34,8 @@ INSTEAD = {
 }
 START = re.compile(r'^(pub |fn |let |struct |enum |type |trait |impl |extern )')
 NAME = re.compile(r'^(?:pub )?(?:priv )?(?:let|fn|struct|enum|type|extern "C" fn)\s+(?:mut )?(?:([A-Za-z_]\w*)::)?([A-Za-z_]\w*)')
-VIEW = re.compile(r'\b(view|signals|ui|ui_context|headless|hostapi|player|text|pixels)::')
+# (a `signals::Ref` is a plain cell: it asks for no view)
+VIEW = re.compile(r'\b(view|signals(?!::(?:Ref|ref_new)\b)|ui|ui_context|headless|hostapi|player|text|pixels)::')
 
 
 def declarations(path):

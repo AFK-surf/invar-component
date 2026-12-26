@@ -35,13 +35,16 @@ In 0.1, `mobile_ui::Badge` was the enum a `TabItem` took (`NoBadge`, `Dot`, `Cou
 is the atom that draws a badge, and what it shows is `BadgeKind` (`NoBadge`, `Dot`, `Count(s)`, and new, `Text(s)`).
 `TabItem.badge` and `TabItem::new(badge~)` take `() -> BadgeKind`.
 
-```pion
+```pion frag
 // 0.1
 fn tab_badge() -> mobile_ui::Badge { mobile_ui::Badge::Count("3") }
+```
+
+```pion
 // 0.2
 fn tab_badge() -> mobile_ui::BadgeKind { mobile_ui::BadgeKind::Count("3") }
 
-mobile_ui::TabItem::new("Inbox", icon="inbox", badge=fn() { mobile_ui::BadgeKind::Dot })
+fn inbox_tab() -> mobile_ui::TabItem { mobile_ui::TabItem::new("Inbox", icon=invar_icons::inbox(), badge=tab_badge) }
 ```
 
 The variants keep their names, so code that only writes them unqualified (`mobile_ui::Dot`) builds as it is; where

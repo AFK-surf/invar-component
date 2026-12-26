@@ -388,9 +388,9 @@ everything in Inter (the library's own face on every host; Chinese and Japanese 
   way: about three times as much over a heading as under it, and one thing turned for a level (size, weight or ink), not all three.
 - **Nothing a person reads is under 12pt** (`t_min`; `mobile_audit` holds every drawn word to it).
 - **Numbers in a column are tabular**: `Label(tabular=true)` (amounts, counters, timers, a chart's rules). A count in
-  a badge is not (it stands in no column). Large figures alone are set in the numeral face (`AmountDisplay`,
-  `NumberPad`): Inter Variable's display end, proportional,
-  whatever face the words round them take.
+  a badge is not (it stands in no column). Large figures alone (`AmountDisplay`, `NumberPad`) go with the titles, are
+  proportional, and stand in the numeral face beside Inter (Inter Variable's display end), else in the look's own
+  heading face (`Theme::figure_face`).
 - **Text forms**: `Title(level=0..3)`, `Body` (`compact=true` for Callout), `Caption`, `Footnote`, or
   `Label(style=)`. `Lines`: `One` (ellipsis, gives way first), `Clip` (keeps its width), `Max(n)`, `Wrap`.
 - **A denser subtree**: `provide_type_scale(v, fn() { 0.88 })` sets its words smaller on top of Dynamic Type (Body
@@ -403,7 +403,7 @@ everything in Inter (the library's own face on every host; Chinese and Japanese 
   600, body styles 400 with 500 and 600 where a control says so. Where the host cannot take the font, words stay
   in the system's face. Changing a face or the display weight sets words again (once, then still); every other
   choice lays nothing out (the tab bar's style is read once, as a shell is made). Large figures (`AmountDisplay`,
-  `NumberPad`) keep the numeral face.
+  `NumberPad`) are set in `heading`, in the numeral face where that is Inter.
 
 ## Spacing
 
@@ -480,8 +480,8 @@ card).
 One ladder: `g_12` a badge's mark, `g_14` beside Footnote and Caption words, `g_16` the compact round button's and
 beside Subheadline, `g_20` beside Body and Callout and a row's lead, `g_22` the regular round button's, `g_24` a
 tab's, a FAB's and a main action disc's, `g_28` a tile's and an empty state's. A glyph beside words is one step over
-them. Names are the open Lucide set's as the pack maps them (`"chevron-left"`, `"home"`, `"bell"`); a chosen tab or
-toggle draws the filled counterpart (`Glyph(filled=)`). Inside a disc, square or capsule: `Glyph(optical=true)`,
+them. An icon is called by its name in `invar_icons` (`invar_icons::chevron_left()`, `invar_icons::home()`); a chosen
+tab or toggle draws the filled counterpart (`Glyph(filled=)`). Inside a disc, square or capsule: `Glyph(optical=true)`,
 never a literal `dx` / `dy`.
 
 | Optical shift (share of the glyph's size) | Value | For |

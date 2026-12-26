@@ -499,6 +499,7 @@ spawn_task "icon_ir" python3 scripts/check_icon_ir.py --strict ${hygiene[@]+"${h
 spawn_task "static_fast" task_static_fast
 spawn_task "hygiene" python3 scripts/check_hygiene.py ${hygiene[@]+"${hygiene[@]}"}
 spawn_task "doc_names" python3 scripts/check_doc_names.py
+spawn_task "snippets" python3 scripts/check_snippets.py
 spawn_task "selftest_unified" python3 scripts/selftest_gates.py --suite unified
 spawn_task "arch_desktop" python3 scripts/check_arch.py --scope all --part desktop
 spawn_task "selftest_mobile" python3 scripts/selftest_gates.py --suite mobile
@@ -537,13 +538,6 @@ esac
 
 wait_tasks
 echo "[gates] batch-2 (parallel checks, scope=${scope}): $(( $(date +%s) - t2 ))s"
-
-# Run check_snippets.py serially after parallel read-only tasks because it writes/removes a temporary .pion file
-# inside packages/playground/src/, avoiding TOCTOU races with check_hygiene.py and check_arch.py.
-if [ -d packages/playground ] && { [ "$scope" = "all" ] || [ "$scope" = "desktop" ] || [ "$scope" = "playground" ]; }; then
-  echo "+ python3 scripts/check_snippets.py"
-  python3 scripts/check_snippets.py
-fi
 
 # The cache is saved here, with what the tests are made of.
 if [ "$ci_phase" = --ci-prepare ]; then

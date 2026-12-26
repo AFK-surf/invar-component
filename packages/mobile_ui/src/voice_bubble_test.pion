@@ -91,29 +91,49 @@ fn voice_bubble_test_near(a : Double, b : Double, tol~ : Double = 0.01) -> Bool 
   (a - b).abs() <= tol
 }
 
-///| The waveform as drawn: its bars not yet played (the node they are on), the played window and how far it has slid.
-fn voice_bubble_test_wave(t : ui::Tester) -> (view::Drawn, Double) {
-  let mut base : Option[view::Drawn] = None
-  let mut win : Option[view::Drawn] = None
-  let wh = mobile_tokens::voice_wave_h
+///| The waveform as drawn: the node its bars are on, and how many of them are in the played ink, the first ones.
+fn voice_bubble_test_wave(t : ui::Tester) -> (view::Drawn, Int) {
+  let played : Array[Int64] = []
+  for dark in [false, true] {
+    let th = mobile_tokens::Theme::of(dark)
+    played.push(mobile_tokens::voice_out_played(th))
+    played.push(mobile_tokens::voice_in_played(th))
+  }
   for d in t.drawn() {
-    if voice_bubble_test_near(d.h, wh) && d.rects.length() > 0 && base is None {
-      base = Some(d)
+    if voice_bubble_test_near(d.h, mobile_tokens::voice_wave_h) && d.rects.length() > 0 {
+      let mut on = 0
+      for i, bar in d.rects {
+        if played.contains(bar.color) {
+          debug_assert(on == i, "bar \{i} played, one before it not")
+          on = on + 1
+        }
+      }
+      return (d, on)
     }
   }
-  guard base is Some(b) else { abort("no waveform drawn") }
-  for d in t.drawn() {
-    if voice_bubble_test_near(d.h, wh) && d.rects.length() == 0 && d.clips && voice_bubble_test_near(d.w, b.w) {
-      win = Some(d)
-    }
-  }
-  guard win is Some(wn) else { abort("no played window drawn") }
-  (b, 1.0 + (wn.x - b.x) / b.w)
+  abort("no waveform drawn")
 }
 
-///| The played share as drawn (`0 … 1`).
-fn voice_bubble_test_at(t : ui::Tester) -> Double {
+///| How many of its bars are played, as drawn.
+fn voice_bubble_test_on(t : ui::Tester) -> Int {
   voice_bubble_test_wave(t).1
+}
+
+///| How many of its bars are played at `p` of the waveform (`0 … 1`): those whose middle is no farther.
+fn voice_bubble_test_due(t : ui::Tester, p : Double) -> Int {
+  let (d, _) = voice_bubble_test_wave(t)
+  let mut n = 0
+  for bar in d.rects {
+    if bar.x + bar.w / 2.0 <= p * d.w { n = n + 1 }
+  }
+  n
+}
+
+///| Whether it has played as far as `p` of the waveform, give or take a hundredth of it: the frames a test tells its
+///| moments by.
+fn voice_bubble_test_come(t : ui::Tester, p : Double) -> Bool {
+  let on = voice_bubble_test_on(t)
+  on >= voice_bubble_test_due(t, p - 0.01) && on <= voice_bubble_test_due(t, p + 0.01)
 }
 
 ///| The bubble as drawn: the `voice_bubble_h` tall round ground.
@@ -143,12 +163,12 @@ test "voice_bubble: a 44pt capsule bubble, a 32pt compact disc and a 44 × 24 ra
         let g = voice_bubble_test_ground(t)
         let out = side == VoiceSide::Outgoing
         debug_assert(g.ground == (if out { th.chosen } else { th.pill }), "the bubble's ground")
-        // (out at the column's end, `page_x` from it, `voice_lead` kept from the other side; in, the mirror)
+        // (out at the column's end, `chrome_x` from it, `voice_lead` kept from the other side; in, the mirror)
         if out {
-          debug_assert(voice_bubble_test_near(g.x + g.w, 393.0 - mobile_tokens::page_x), "at the end: \{g.x + g.w}")
+          debug_assert(voice_bubble_test_near(g.x + g.w, 393.0 - mobile_tokens::chrome_x), "at the end: \{g.x + g.w}")
           debug_assert(g.x >= mobile_tokens::voice_lead - 0.01, "short of the start")
         } else {
-          debug_assert(voice_bubble_test_near(g.x, mobile_tokens::page_x), "at the start: \{g.x}")
+          debug_assert(voice_bubble_test_near(g.x, mobile_tokens::chrome_x), "at the start: \{g.x}")
           debug_assert(g.x + g.w <= 393.0 - mobile_tokens::voice_lead + 0.01, "short of the end")
         }
         let mut disc = false
@@ -196,8 +216,7 @@ test "voice_bubble: at 320, 390 and 430 wide, in English and Chinese, at Dynamic
         t.set_font_scale(scale)
         t.frames(3)
         for d in t.drawn() {
-          // (the played window slides off to its start by what is not played: cut to itself, it draws nothing there)
-          if d.w > 0.0 && d.alpha > 0.01 && !(d.clips && d.words == "" && d.rects.length() == 0) {
+          if d.w > 0.0 && d.alpha > 0.01 {
             debug_assert(d.x >= -0.01 && d.x + d.w <= w + 0.01, "inside the screen at \{w}: \{d.x}+\{d.w} \"\{d.words}\"")
           }
         }
@@ -212,27 +231,85 @@ test "voice_bubble: at 320, 390 and 430 wide, in English and Chinese, at Dynamic
 }
 
 ///|
-test "voice_bubble: played, its share runs on to the end on the host's frames laying nothing out, tells its end once, then draws nothing" {
+test "voice_bubble: drawn smaller, as a thumbnail is, its waveform holds as many bars and runs to its end" {
+  let bars = fn(scale : Double) -> (Int, Double) {
+    let t = ui::Tester::tree(voice_bubble_test_screen(false, false, fn(p) {
+      let _ = p.box(fn(small : view::View) -> Unit {
+        let _ = small.scale(view::Live::Is(scale))
+        voice_bubble_test_bubble(small, VoiceBubbleTestPlayer::new())
+      })
+    }), w=393.0, h=400.0, platform=1)
+    mobile_audit::walk_on(t, 12)
+    let mut wave : Option[view::Drawn] = None
+    for d in t.drawn() {
+      if d.rects.length() > 0 && voice_bubble_test_near(d.h, mobile_tokens::voice_wave_h * scale) && wave is None { wave = Some(d) }
+    }
+    guard wave is Some(w) else { abort("no waveform drawn at \{scale}") }
+    let n = w.rects.length()
+    t.dispose()
+    (n, w.w / scale)
+  }
+  let whole = bars(1.0)
+  for scale in [0.8, 0.5] {
+    let small = bars(scale)
+    debug_assert(voice_bubble_test_near(small.1, whole.1, tol=0.5), "as wide as it is laid: \{small.1}, \{whole.1}")
+    debug_assert(small.0 == whole.0, "\{scale}: \{small.0} bars, \{whole.0} at its own size")
+  }
+}
+
+///|
+test "voice_bubble: wherever it stands, on any width, a bar is played or it is not: as many from the first as it has come past the middle of, none at its start and all at its end" {
+  for w in [320.0, 393.0, 430.0] {
+    for side in [VoiceSide::Outgoing, VoiceSide::Incoming] {
+      let pl = VoiceBubbleTestPlayer::new()
+      let t = voice_bubble_test_tree(pl, w~, side~)
+      let bars = voice_bubble_test_wave(t).0.rects.length()
+      // (the player's clock gone elsewhere: farther each time than `voice_drift_s`, so it is followed)
+      for i in 0..=24 {
+        let p = i.to_double() / 24.0
+        pl.position.set(p * 10.0)
+        mobile_audit::walk_on(t, 40)
+        let (d, on) = voice_bubble_test_wave(t)
+        debug_assert(on == voice_bubble_test_due(t, p), "\{w}, at \{p}: \{on} bars, \{voice_bubble_test_due(t, p)} due")
+        // (where the played ones end is never farther from it than half of a bar and its gap, but past the last)
+        let end = if on > 0 { d.rects[on - 1].x + mobile_tokens::voice_bar_w + mobile_tokens::voice_bar_gap / 2.0 } else { 0.0 }
+        debug_assert(on == bars || (end - p * d.w).abs() <= 2.5 + 1.0e-6, "\{w}, at \{p}: ends at \{end}")
+      }
+      debug_assert(voice_bubble_test_on(t) == bars, "all of them at its end")
+      pl.position.set(0.0)
+      mobile_audit::walk_on(t, 60)
+      debug_assert(voice_bubble_test_on(t) == 0, "none at its start")
+      t.dispose()
+    }
+  }
+}
+
+///|
+test "voice_bubble: played, a bar after another turns to the end on the host's frames, laying nothing out and drawing nothing anew between two; its end told once, then it draws nothing" {
   for period in [1000.0 / 120.0, 1000.0 / 240.0] {
     let pl = VoiceBubbleTestPlayer::new()
     let t = voice_bubble_test_tree(pl)
     t.set_frame_period(period)
-    // (in per cent: a frame's step of a ten-second message is a few hundredths of one)
-    let seen = mobile_audit::assert_host_driven_motion(t, act=fn() { pl.playing.set(true) }, probe=fn() { voice_bubble_test_at(t) * 100.0 }, ms=1000.0, min_travel=9.0, label="playing")
-    // (straight on: each frame on from the one before, about as far as a frame of a ten-second message)
-    for i = 2; i < seen.length(); i = i + 1 {
-      debug_assert(seen[i] >= seen[i - 1], "never back: \{seen[i - 1]} → \{seen[i]}")
-      debug_assert(seen[i] - seen[i - 1] < 2.5 * period / 100.0 + 1.0e-6, "no leap: \{seen[i] - seen[i - 1]}")
+    // (in bars: a tenth of a ten-second message's in its first second)
+    let seen = mobile_audit::assert_host_driven_motion(t, act=fn() { pl.playing.set(true) }, probe=fn() { voice_bubble_test_on(t).to_double() }, ms=1000.0, min_travel=2.0, label="playing")
+    for i = 1; i < seen.length(); i = i + 1 {
+      debug_assert(seen[i] == seen[i - 1] || seen[i] == seen[i - 1] + 1.0, "a bar at a time, never back: \{seen[i - 1]} → \{seen[i]}")
     }
+    debug_assert(voice_bubble_test_come(t, 0.1), "a second in: \{voice_bubble_test_on(t)} bars")
     let laid = mobile_audit::assert_motion_composited(t, during=fn() { () }, frames=120, exempt=0, label="playing on")
-    debug_assert(laid.length() >= 100, "every frame drawn while it plays: \{laid.length()}")
+    debug_assert(laid.length() >= 100, "followed on every frame while it plays: \{laid.length()}")
+    // (nothing of the window drawn anew but on the frames another bar is played)
+    let mut drawn = 0
+    let was = voice_bubble_test_on(t)
+    for share in mobile_audit::motion_dirty(t, fn() { () }, frames=120) { if share > 0.0 { drawn = drawn + 1 } }
+    debug_assert(drawn <= voice_bubble_test_on(t) - was + 1, "drawn anew on \{drawn} frames, \{voice_bubble_test_on(t) - was} bars played")
     // (to its end: told once, the player stopped there, nothing more drawn)
     let end = t.time() + 10000.0
     while t.time() < end {
       let _ = t.frame_as_host()
     }
     debug_assert(pl.ends.v == 1, "its end told once: \{pl.ends.v}")
-    debug_assert(voice_bubble_test_near(voice_bubble_test_at(t), 1.0, tol=0.001), "at its end")
+    debug_assert(voice_bubble_test_on(t) == voice_bubble_test_wave(t).0.rects.length(), "every bar played at its end: \{voice_bubble_test_on(t)}")
     mobile_audit::assert_idle_quiet(t, label="ended")
     t.dispose()
   }
@@ -248,33 +325,33 @@ test "voice_bubble: paused mid-way it stops where it is drawn and asks for no fr
   for _ in 0..<240 {
     let _ = t.frame_as_host()
   }
-  let mid = voice_bubble_test_at(t)
-  debug_assert(mid > 0.08 && mid < 0.12, "a second in: \{mid}")
+  let before = voice_bubble_test_on(t)
+  debug_assert(before > 0 && voice_bubble_test_come(t, 0.1), "a second in: \{before} bars")
   // (the player's clock told every 100ms, as players tell it: drawn on as it was, no jump)
-  let before = voice_bubble_test_at(t)
-  pl.position.set(mid * 10.0)
+  pl.position.set(1.0)
   t.frame()
-  debug_assert((voice_bubble_test_at(t) - before).abs() < 0.002, "a clock's tick moves nothing")
+  debug_assert(voice_bubble_test_on(t) == before, "a clock's tick moves nothing")
   pl.playing.set(false)
   t.frame()
-  let stopped = voice_bubble_test_at(t)
-  debug_assert((stopped - before).abs() < 0.003, "stopped where it is drawn: \{stopped}")
+  let stopped = voice_bubble_test_on(t)
+  debug_assert(stopped == before, "stopped where it is drawn: \{stopped}")
   // (the glyph's turn to play, on its spring, then nothing)
   mobile_audit::walk_on(t, 80)
   mobile_audit::assert_idle_quiet(t, label="paused")
-  debug_assert(voice_bubble_test_at(t) == stopped, "still")
+  debug_assert(voice_bubble_test_on(t) == stopped, "still")
   pl.playing.set(true)
   t.frame()
-  for _ in 0..<24 {
+  debug_assert(voice_bubble_test_on(t) == stopped, "set out from there: \{stopped} → \{voice_bubble_test_on(t)}")
+  for _ in 0..<240 {
     let _ = t.frame_as_host()
   }
-  let on = voice_bubble_test_at(t)
-  debug_assert(on > stopped && on - stopped < 0.02, "on from there: \{stopped} → \{on}")
+  let on = voice_bubble_test_on(t)
+  debug_assert(on > stopped && voice_bubble_test_come(t, 0.2), "on from there: \{stopped} → \{on}")
   t.dispose()
 }
 
 ///|
-test "voice_bubble: a tap on the waveform seeks there, sprung from where it is drawn on the compositor; a second tap mid-way turns it from where it is" {
+test "voice_bubble: a tap on the waveform seeks there, sprung from where it is drawn a bar after another, laying nothing out; a second tap mid-way turns it from where it is" {
   for period in [1000.0 / 120.0, 1000.0 / 240.0] {
     let pl = VoiceBubbleTestPlayer::new()
     let t = voice_bubble_test_tree(pl)
@@ -283,31 +360,29 @@ test "voice_bubble: a tap on the waveform seeks there, sprung from where it is d
     let seen = mobile_audit::assert_host_driven_motion(t, act=fn() {
       t.touch(0, x, y)
       t.touch(2, x, y)
-    }, probe=fn() { voice_bubble_test_at(t) }, ms=700.0, min_travel=0.7, label="tap seek")
+    }, probe=fn() { voice_bubble_test_on(t).to_double() }, ms=700.0, min_travel=voice_bubble_test_due(t, 0.7).to_double(), label="tap seek")
     for i = 1; i < seen.length(); i = i + 1 {
-      debug_assert(seen[i] >= seen[i - 1] - 1.0e-6, "on one way: \{seen[i - 1]} → \{seen[i]}")
+      debug_assert(seen[i] >= seen[i - 1], "on one way: \{seen[i - 1]} → \{seen[i]}")
     }
-    debug_assert(voice_bubble_test_near(voice_bubble_test_at(t), 0.8, tol=0.003), "landed where tapped")
+    debug_assert(voice_bubble_test_on(t) == voice_bubble_test_due(t, 0.8), "landed where tapped")
     debug_assert(voice_bubble_test_near(pl.position.get(), 8.0, tol=0.05), "the player seeks there: \{pl.position.get()}")
     mobile_audit::assert_idle_quiet(t, label="tap seek")
     // (a tap at 0.1, another at 0.5 a few frames on: no jump, turned from where it is drawn)
     let (x1, _) = voice_bubble_test_x(t, 0.1)
     t.touch(0, x1, y)
     t.touch(2, x1, y)
-    let ks : Array[Double] = [voice_bubble_test_at(t)]
     for _ in 0..<5 {
       let _ = t.frame_as_host()
-      ks.push(voice_bubble_test_at(t))
     }
+    let mid = voice_bubble_test_on(t)
     let (x2, _) = voice_bubble_test_x(t, 0.5)
     let laid = mobile_audit::assert_motion_composited(t, during=fn() {
       t.touch(0, x2, y)
       t.touch(2, x2, y)
     }, frames=120, label="seek turned")
     debug_assert(laid.length() > 5, "drawn on its way")
-    let mid = ks[ks.length() - 1]
-    debug_assert(mid > 0.1 && mid < 0.8, "caught mid-way: \{mid}")
-    debug_assert(voice_bubble_test_near(voice_bubble_test_at(t), 0.5, tol=0.003), "at 0.5")
+    debug_assert(mid > voice_bubble_test_due(t, 0.1) && mid < voice_bubble_test_due(t, 0.8), "caught mid-way: \{mid}")
+    debug_assert(voice_bubble_test_on(t) == voice_bubble_test_due(t, 0.5), "at 0.5")
     t.dispose()
   }
 }
@@ -334,45 +409,48 @@ test "voice_bubble: a finger across the waveform takes the played share from whe
     for _ in 0..<6 {
       let _ = t.frame_as_host()
     }
-    let caught = voice_bubble_test_at(t)
-    debug_assert(caught > 0.05 && caught < 0.85, "on its way: \{caught}")
+    let caught = voice_bubble_test_on(t)
+    debug_assert(caught > voice_bubble_test_due(t, 0.05) && caught < voice_bubble_test_due(t, 0.85), "on its way: \{caught}")
     let x0 = b.x + b.w / 3.0
     t.touch(0, x0, y)
     let _ = t.frame_as_host()
-    let ks : Array[Double] = [voice_bubble_test_at(t)]
+    let ks = [voice_bubble_test_on(t)]
+    let at = [0.0]
     for i in 1..=8 {
-      // (across, then strayed up and down: the share follows x alone)
+      // (across, a bar and its gap a frame, then strayed up and down: the share follows x alone)
       t.touch(1, x0 + i.to_double() * 5.0, y + (if i > 4 { 40.0 } else { 0.0 }))
       let _ = t.frame_as_host()
-      ks.push(voice_bubble_test_at(t))
+      ks.push(voice_bubble_test_on(t))
+      at.push(pl.position.get() / 10.0)
       if i > 2 {
         debug_assert(t.frame_perf().tree_laid == 0, "a carried frame lays out nothing: \{t.frame_perf().tree_laid}")
+        debug_assert(ks[i] == voice_bubble_test_due(t, at[i]), "as many bars as the player is told: \{ks[i]}")
       }
     }
     for i = 1; i < ks.length(); i = i + 1 {
-      debug_assert((ks[i] - ks[i - 1]).abs() * b.w < 12.0, "no jump: \{(ks[i] - ks[i - 1]) * b.w}pt")
+      debug_assert((ks[i] - ks[i - 1]).abs() <= 2, "no jump: \{ks[i - 1]} → \{ks[i]}")
     }
     // (once taken, point for point, the grab kept)
-    debug_assert(voice_bubble_test_near((ks[8] - ks[4]) * b.w, 20.0, tol=0.05), "one to one: \{(ks[8] - ks[4]) * b.w}")
-    debug_assert(voice_bubble_test_near(pl.position.get() / 10.0, ks[8], tol=0.0005), "the player seeks under the finger")
+    debug_assert(voice_bubble_test_near((at[8] - at[4]) * b.w, 20.0, tol=0.05) && ks[8] - ks[4] == 4, "one to one: \{(at[8] - at[4]) * b.w}, \{ks[8] - ks[4]} bars")
     let (_, y_after) = voice_bubble_test_x(t, 0.0)
     debug_assert(voice_bubble_test_near(y_after, y), "the page under it did not scroll")
     t.touch(2, x0 + 40.0, y + 40.0)
     let _ = t.frame_as_host()
-    let left = voice_bubble_test_at(t)
+    let left = voice_bubble_test_on(t)
     for _ in 0..<20 {
       let _ = t.frame_as_host()
     }
-    debug_assert(voice_bubble_test_at(t) == left, "it stays where it was let go")
+    debug_assert(left == ks[8] && voice_bubble_test_on(t) == left, "it stays where it was let go")
     mobile_audit::assert_idle_quiet(t, label="dragged")
     // (played, it plays on from there)
     pl.playing.set(true)
     t.frame()
-    for _ in 0..<10 {
+    debug_assert(voice_bubble_test_on(t) == left, "set out from there")
+    for _ in 0..<(1000.0 / period).to_int() {
       let _ = t.frame_as_host()
     }
-    let on = voice_bubble_test_at(t)
-    debug_assert(on > left && on - left < 0.02, "on from where it was let go: \{left} → \{on}")
+    let on = voice_bubble_test_on(t)
+    debug_assert(on > left && voice_bubble_test_come(t, at[8] + 0.1), "on from where it was let go: \{left} → \{on}")
     t.dispose()
   }
 }
@@ -390,10 +468,11 @@ test "voice_bubble: a drag called off, or the bubble disabled under it, goes bac
     t.touch(1, x0 + i.to_double() * 10.0, y)
     t.frame()
   }
-  debug_assert(voice_bubble_test_at(t) > 0.35, "carried")
+  let began = voice_bubble_test_due(t, 0.3)
+  debug_assert(voice_bubble_test_on(t) > voice_bubble_test_due(t, 0.35), "carried")
   t.touch(3, x0 + 60.0, y)
   mobile_audit::walk_on(t, 60)
-  debug_assert(voice_bubble_test_near(voice_bubble_test_at(t), 0.3, tol=0.003), "back where it began: \{voice_bubble_test_at(t)}")
+  debug_assert(voice_bubble_test_on(t) == began, "back where it began: \{voice_bubble_test_on(t)}")
   debug_assert(voice_bubble_test_near(pl.position.get(), 3.0, tol=0.01), "the player back too: \{pl.position.get()}")
   // (disabled mid-drag: the same)
   t.touch(0, x0, y)
@@ -404,14 +483,14 @@ test "voice_bubble: a drag called off, or the bubble disabled under it, goes bac
   }
   pl.disabled.set(true)
   mobile_audit::walk_on(t, 60)
-  debug_assert(voice_bubble_test_near(voice_bubble_test_at(t), 0.3, tol=0.003), "disabled mid-drag: back")
+  debug_assert(voice_bubble_test_on(t) == began, "disabled mid-drag: back")
   t.touch(2, x0 + 40.0, y)
   t.frame()
   // (disabled: a tap seeks nothing, the disc plays nothing)
   let (x9, _) = voice_bubble_test_x(t, 0.9)
   t.tap(x9, y)
   mobile_audit::walk_on(t, 30)
-  debug_assert(voice_bubble_test_near(voice_bubble_test_at(t), 0.3, tol=0.003), "no seek while disabled")
+  debug_assert(voice_bubble_test_on(t) == began, "no seek while disabled")
   let play = t.all(view::Role::Button, label="Play")[0]
   t.tap(play.rect.0 + play.rect.2 / 2.0, play.rect.1 + play.rect.3 / 2.0)
   t.frame()
@@ -697,21 +776,18 @@ test "voice_bubble: the rate capsule steps 1× → 1.5× → 2× → 1×, as wid
   mobile_audit::walk_on(t, 30)
   pl.playing.set(true)
   t.frame()
-  let a = voice_bubble_test_at(t)
+  debug_assert(voice_bubble_test_on(t) == 0, "from its start")
   for _ in 0..<240 {
     let _ = t.frame_as_host()
   }
-  let run = voice_bubble_test_at(t) - a
-  debug_assert(voice_bubble_test_near(run, 0.2, tol=0.01), "twice as fast: \{run}")
+  debug_assert(voice_bubble_test_come(t, 0.2), "twice as fast: \{voice_bubble_test_on(t)} bars")
   // (changed to 1× as it plays: on from where it is, at its new rate)
   pl.rate.set(1.0)
   t.frame()
-  let b = voice_bubble_test_at(t)
   for _ in 0..<240 {
     let _ = t.frame_as_host()
   }
-  let run1 = voice_bubble_test_at(t) - b
-  debug_assert(voice_bubble_test_near(run1, 0.1, tol=0.01), "at 1× from there: \{b} + \{run1}")
+  debug_assert(voice_bubble_test_come(t, 0.3), "at 1× from there: \{voice_bubble_test_on(t)} bars")
   t.dispose()
 }
 
@@ -727,18 +803,17 @@ test "voice_bubble: the window turned as it plays, it goes on from where it is d
     while t.time() < end {
       let _ = t.frame_as_host()
     }
-    let before = voice_bubble_test_at(t)
+    debug_assert(voice_bubble_test_come(t, 0.15), "a second and a half in: \{voice_bubble_test_on(t)} bars")
     t.resize(844.0, 390.0)
     let _ = t.frame_as_host()
     let _ = t.frame_as_host()
-    let after = voice_bubble_test_at(t)
-    debug_assert(after >= before && after - before < 0.01, "on from there: \{before} → \{after}")
+    debug_assert(voice_bubble_test_come(t, 0.15), "as far along the new width: \{voice_bubble_test_on(t)} bars")
     let (b, _) = voice_bubble_test_wave(t)
     debug_assert(b.w > 100.0 && voice_bubble_test_ground(t).w <= mobile_tokens::voice_bubble_max_w + 0.01, "the bubble at its widest at most: \{b.w}")
     t.resize(390.0, 844.0)
     let _ = t.frame_as_host()
     let _ = t.frame_as_host()
-    debug_assert(voice_bubble_test_at(t) >= after, "and back")
+    debug_assert(voice_bubble_test_come(t, 0.15), "and back: \{voice_bubble_test_on(t)} bars")
     t.dispose()
   }
 }
@@ -751,12 +826,12 @@ test "voice_bubble: with motion reduced, a seek lands at once and the played sha
   let (x, y) = voice_bubble_test_x(t, 0.6)
   t.tap(x, y)
   t.frame()
-  debug_assert(voice_bubble_test_near(voice_bubble_test_at(t), 0.6, tol=0.003), "at once")
+  debug_assert(voice_bubble_test_on(t) == voice_bubble_test_due(t, 0.6), "at once")
   pl.playing.set(true)
   t.frame()
   pl.position.set(7.0)
   t.frame()
-  debug_assert(voice_bubble_test_near(voice_bubble_test_at(t), 0.7, tol=0.002), "the clock's step")
+  debug_assert(voice_bubble_test_on(t) == voice_bubble_test_due(t, 0.7), "the clock's step")
   mobile_audit::assert_idle_quiet(t, label="reduced")
   ui::set_reduced_motion(None)
   t.dispose()
@@ -789,7 +864,7 @@ test "voice_bubble: a press on the waveform with no place (a screen reader's Act
   t.act(view::Role::Slider, view::Action::Activate)
   mobile_audit::walk_on(t, 60)
   debug_assert(pl.seeks.length() == 0 && pl.position.get() == 5.0, "stays: \{pl.seeks.length()} \{pl.position.get()}")
-  debug_assert(voice_bubble_test_near(voice_bubble_test_at(t), 0.5), "drawn there: \{voice_bubble_test_at(t)}")
+  debug_assert(voice_bubble_test_on(t) == voice_bubble_test_due(t, 0.5), "drawn there: \{voice_bubble_test_on(t)}")
   t.dispose()
 }
 
@@ -841,5 +916,33 @@ test "voice_bubble: a player's clock past the end says the end, whole on its lin
     }
   }
   debug_assert(clocks == 1, "one clock: \{clocks}")
+  t.dispose()
+}
+
+test "voice_bubble: in a holder drawn at half its size a tap seeks to where the finger is, and a drag carries it one to one" {
+  let pl = VoiceBubbleTestPlayer::new()
+  let t = ui::Tester::tree(voice_bubble_test_screen(false, false, fn(p) {
+    let _ = p.box(fn(half : view::View) -> Unit {
+      let _ = half.scale(view::Live::Is(0.5), about=view::Pivot::At(0.0, 0.0))
+      voice_bubble_test_bubble(half, pl)
+    })
+  }), w=393.0, h=300.0, platform=1)
+  let _ = t.frames(2, ms=16.0)
+  let (wx, wy, w, h) = t.get(view::Role::Slider).rect
+  let y = wy + h / 2.0
+  let x = wx + 0.8 * w
+  t.tap(x, y)
+  mobile_audit::walk_on(t, 60)
+  debug_assert(voice_bubble_test_near(pl.position.get(), 8.0), "tapped: \{pl.position.get()}")
+  let to = wx + 0.3 * w
+  t.touch(0, x, y)
+  t.frame()
+  for i in 1..=8 {
+    t.touch(1, x + (to - x) * i.to_double() / 8.0, y)
+    t.frame()
+  }
+  debug_assert(voice_bubble_test_near(pl.position.get(), 3.0), "carried: \{pl.position.get()}")
+  t.touch(2, to, y)
+  mobile_audit::walk_on(t, 60)
   t.dispose()
 }

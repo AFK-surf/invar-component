@@ -11,7 +11,7 @@ import "view"
 
 ///| Effective opacity of a drawn node.
 fn m_flight_test_seen(d : view::Drawn) -> Double {
-  d.alpha
+  mobile_audit::seen_alpha(d)
 }
 
 ///| Whether `a` and `b` are within `tol` pt.
@@ -19,7 +19,8 @@ fn m_flight_test_near(a : Double, b : Double, tol~ : Double = 0.5) -> Bool {
   (a - b).abs() <= tol
 }
 
-///| Build a mobile chat stage with bottom-aligned history, `Composer`, and `OutgoingFlightOverlay`.
+///| Build a mobile chat stage with bottom-aligned history, `Composer`, and `OutgoingFlightOverlay`; what is sent is laid
+///| down as a message of `side`. `there`: whether the chat's page is.
 fn m_flight_test_stage(
   msgs : signals::Signal[Array[(Int, String)]],
   flight : OutgoingFlightHost,
@@ -29,6 +30,8 @@ fn m_flight_test_stage(
   material~ : mobile_tokens::SurfaceMaterial = mobile_tokens::SurfaceMaterial::Solid,
   platform~ : mobile_tokens::MobilePlatform = mobile_tokens::MobilePlatform::Ios,
   hz~ : Double = 120.0,
+  side~ : MessageSide = MessageSide::Mine,
+  there~ : () -> Bool = fn() { true },
 ) -> ui::Tester {
   let host_plat = match platform {
     Ios => 1
@@ -39,7 +42,7 @@ fn m_flight_test_stage(
     mobile_tokens::provide_material(root, fn() { material })
     mobile_tokens::provide_platform(root, platform)
     mobile_tokens::provide_safe_area(root, 59.0, 34.0)
-    let _ = root.box(fn(stage : view::View) -> Unit {
+    root.show(there, at_once=true, fn(stage : view::View) -> Unit {
       let _ = stage.fill().clip().ground(view::Live::By(fn() { mobile_tokens::theme(stage).canvas }))
       let _ = stage.box(fn(list : view::View) -> Unit {
         let _ = list
@@ -54,7 +57,7 @@ fn m_flight_test_stage(
           sig : signals::Signal[(Int, String)],
         ) -> Unit {
           let (id, words) = signals::untracked(fn() { sig.get() })
-          let _ = MessageBubble(slot, text=fn() { words }, side=MessageSide::Mine, flight~, flight_id=id)
+          let _ = MessageBubble(slot, text=fn() { words }, side~, flight~, flight_id=id)
         })
       })
       let _ = Composer(stage, field~, placeholder=fn() { "Message" }, on_add=fn() { () }, on_send=fn(w) { on_send(stage, w) }, flight~)
@@ -295,6 +298,38 @@ test "a_outgoing_flight: rapid double-send flies concurrently with zero overlap,
   t.dispose()
 }
 
+test "a_outgoing_flight: its page gone before it lands, be it the frame it was sent on, the flight is over: shown again, the message stands whole at its place" {
+  for frames in [0, 8] {
+    let msgs : signals::Signal[Array[(Int, String)]] = signals::signal([])
+    let there = signals::signal(true)
+    let flight = OutgoingFlightHost::new()
+    let field = ui::Field::new()
+    let t = m_flight_test_stage(msgs, flight, field, fn(_v, _w) { () }, there=fn() { there.get() })
+    flight.launch(1, "On my way")
+    msgs.set([(1, "On my way")])
+    let _ = t.frames(frames, ms=8.0)
+    there.set(false)
+    let _ = t.frames(2, ms=8.0)
+    debug_assert(signals::untracked(fn() { flight.active_count() }) == 0, "gone \{frames} frames in: \{signals::untracked(fn() { flight.active_count() })} still fly")
+    there.set(true)
+    let _ = t.frames(1, ms=8.0)
+    let seen : Array[(Double, Double)] = []
+    for d in t.drawn() {
+      if d.words == "On my way" {
+        seen.push((m_flight_test_seen(d), d.y))
+      }
+    }
+    debug_assert(seen.length() == 1 && seen[0].0 > 0.99, "gone \{frames} frames in: \{seen.length()} of it")
+    mobile_audit::walk_on(t, 60)
+    for d in t.drawn() {
+      if d.words == "On my way" {
+        debug_assert(m_flight_test_near(d.y, seen[0].1), "at its place from the first frame: \{seen[0].1}, \{d.y}")
+      }
+    }
+    t.dispose()
+  }
+}
+
 test "a_outgoing_flight: register_composer auto-captures composer bounds on programmatic launch" {
   let dt = 1000.0 / 120.0
   let msgs : signals::Signal[Array[(Int, String)]] = signals::signal([])
@@ -392,6 +427,73 @@ test "a_outgoing_flight: Light/Dark x Solid/LiquidGlass x iOS/Android all fly cl
         debug_assert(m_flight_test_surface_for(t, "Matrix test") is Some(_), "matrix resting bubble visible")
         mobile_audit::assert_idle_quiet(t, label="outgoing_flight matrix")
         t.dispose()
+      }
+    }
+  }
+}
+
+///| What the words `s` are seen on and in: the ground of the bubble round them, the flying one's while it flies, and
+///| their ink.
+fn m_flight_test_colours(t : ui::Tester, s : String) -> (Int64, Int64) {
+  guard m_flight_test_surface_for(t, s) is Some((b, _)) else { abort("no bubble seen round \"\{s}\"") }
+  let mut ink = 0L
+  for d in t.drawn() {
+    if d.words == s && m_flight_test_seen(d) > 0.05 {
+      ink = d.ink
+    }
+  }
+  (b.ground, ink)
+}
+
+test "a_outgoing_flight: the composer's ground and ink turn into those of the bubble the words land in on the way there, nothing changing colour as it lands, the words read on every frame; sent to an assistant or to a person, light and dark, Solid and LiquidGlass" {
+  let dt = 1000.0 / 120.0
+  let words = "See you there"
+  for side in [MessageSide::Mine, MessageSide::Outgoing] {
+    for dark in [false, true] {
+      for material in [mobile_tokens::SurfaceMaterial::Solid, mobile_tokens::SurfaceMaterial::LiquidGlass] {
+        for reduced in [false, true] {
+          let person = side == MessageSide::Outgoing
+          // (the look that turns the most in every material and both themes, the other in one of each)
+          if (!person && material == mobile_tokens::SurfaceMaterial::LiquidGlass) || (reduced && (dark || material == mobile_tokens::SurfaceMaterial::LiquidGlass)) {
+            continue
+          }
+          let tag = "person=\{person} dark=\{dark} glass=\{material == mobile_tokens::SurfaceMaterial::LiquidGlass} reduced=\{reduced}"
+          let msgs : signals::Signal[Array[(Int, String)]] = signals::signal([])
+          let flight = OutgoingFlightHost::new()
+          let field = ui::Field::new()
+          let t = m_flight_test_stage(msgs, flight, field, fn(stage, said) {
+            flight.launch(1, said, at=stage.cause_at())
+            msgs.set([(1, said)])
+          }, dark~, material~, side~)
+          t.set_reduce_motion(reduced)
+          field.set(words)
+          let _ = t.frames(2, ms=dt)
+          let send = t.all(view::Role::Button, label="Send")[0].rect
+          t.tap(send.0 + send.2 / 2.0, send.1 + send.3 / 2.0)
+          t.frame(ms=if reduced { dt * 4.0 } else { 0.0 })
+          let th = mobile_tokens::Theme::of(dark)
+          let want = if person { (th.chosen, th.on_chosen) } else { (th.pill, th.ink) }
+          let first = m_flight_test_colours(t, words)
+          debug_assert(if reduced { first == want } else { first.0 != want.0 && (dark || first.1 == th.ink) }, "\{tag}: from the composer's own (with motion reduced the bubble's at once)")
+          let mut last = first
+          let mut turned = 0
+          let mut frames = 0
+          while flight.active_count() > 0 && frames < 200 {
+            let now = m_flight_test_colours(t, words)
+            let reads = mobile_tokens::apca_min(now.1, now.0)
+            debug_assert(reads >= mobile_tokens::lc_solid, "\{tag} frame \{frames}: its words read on it as it turns: \{reads}")
+            if (mobile_tokens::oklch_of(now.1).0 - mobile_tokens::oklch_of(last.1).0).abs() > 0.1 {
+              turned = turned + 1
+            }
+            last = now
+            let _ = t.frame(ms=dt)
+            frames = frames + 1
+          }
+          debug_assert(flight.active_count() == 0 && last == want, "\{tag}: in the bubble's own colours before it lands")
+          debug_assert(turned == (if person && !dark && !reduced { 1 } else { 0 }), "\{tag}: from dark words to light ones once, at once: \{turned}")
+          debug_assert(m_flight_test_colours(t, words) == want, "\{tag}: the bubble it hands over to is drawn in the same")
+          t.dispose()
+        }
       }
     }
   }

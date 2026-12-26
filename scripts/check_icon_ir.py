@@ -80,13 +80,13 @@ def list_at(base):
 
 def shadowed_actions(source):
     """Read the literal patterns on the left of each motion dispatch arm."""
-    for name in ("icon_motion", "icon_target", "icon_gesture"):
+    for name in ("icon_motion", "icon_target"):
         header = f"pub fn {name}("
         if header not in source:
             continue
         body = source.split(header, 1)[1].split("\n}", 1)[0]
         body = re.sub(r"//[^\n]*", "", body)
-        dispatch = re.search(r"\bmatch\s+(name|icon\.name|icon\.outlined\(\)\.name|icon_outlined\(name\))\s*\{", body)
+        dispatch = re.search(r"\bmatch\s+(?:name|icon\.name)\s*\{", body)
         if not dispatch:
             yield f"{name}: missing literal dispatch"
             continue
@@ -104,16 +104,32 @@ def shadowed_actions(source):
         for pattern in re.findall(r'(?:^|;)[ \t]*((?:"[^"]+"|_)(?:\s*\|\s*"[^"]+")*)\s*=>', body, re.M):
             for key in re.findall(r'"([^"]+)"|(_)', pattern):
                 value = key[0] or key[1]
-                # A solid sister answers with the word of its outline.
-                if value in seen or "_" in seen or value.endswith("-filled") and dispatch[1] not in ("name", "icon.name"):
+                if value in seen or "_" in seen:
                     yield f"{name}: unreachable action {value}"
                 seen.add(value)
 
 
+def gestures(gesture):
+    """Each name in `icon_gesture_table`, its act and what that says about it: `(["wheel"], Hinge(Axle,360.0)),` is
+    ("wheel", "Hinge", ["Axle", "360.0"])."""
+    table = gesture.split("fn icon_gesture_table(",1)[1].split("\n}",1)[0]
+    return [(name,word,said.replace("(",",").replace(")","").split(",") if said else [])
+            for names,word,said in re.findall(r'\(\[([^]]+)\], (\w+)(?:\((.*)\))?\),',table) for name in re.findall(r'"([^"]+)"',names)]
+
+
+def shadowed_gestures(gesture):
+    """A name has one act, and a solid sister answers with that of its outline."""
+    seen = set()
+    for name,*_ in gestures(gesture):
+        if name in seen or name.endswith("-filled"):
+            yield f"icon_gesture: unreachable action {name}"
+        seen.add(name)
+
+
 def moving(motion, gesture):
     """The names that have a scene of their own, and those that have a word."""
-    literal = lambda text, name: set(re.findall(r'"([^"]+)"', text.split(f"pub fn {name}(",1)[1].split("\n}",1)[0]))
-    return literal(motion,"icon_motion"), literal(gesture,"icon_gesture")
+    scenes = re.findall(r'"([^"]+)"', motion.split("pub fn icon_motion(",1)[1].split("\n}",1)[0])
+    return set(scenes), {name for name,*_ in gestures(gesture)}
 
 
 def stray_gestures(motion, gesture, catalog):
@@ -129,13 +145,6 @@ def silent(motion, gesture, catalog, before):
     """What a branch brings that has no word, so it rests. About half of the set does. Whether that was decided or forgotten
     only who drew it knows, so it is said and refuses nothing."""
     return sorted(set(catalog)-set(before)-set().union(*moving(motion,gesture)))
-
-
-def gestures(gesture):
-    """Which gesture each icon names, and what it says about it: `Hinge(Axle,360.0)` is ("Hinge", ["Axle", "360.0"])."""
-    table = gesture.split("pub fn icon_gesture(",1)[1].split("\n}",1)[0]
-    return {name: (word,said.replace("(",",").replace(")","").split(",") if said else [])
-            for names,word,said in re.findall(r'((?:"[^"]+"\s*\|?\s*)+)=>\s*(\w+)(?:\((.*)\))?',table) for name in re.findall(r'"([^"]+)"',names)}
 
 
 # How many parts an act needs before it has anything to move against the rest.
@@ -167,7 +176,7 @@ def pen_lines(drawing, part):
 def loose_hinges(gesture, masters):
     """What rocks turns about one point. Two hinges tear the object apart, and an
     act of the marks needs marks to move."""
-    words = gestures(gesture)
+    words = {name: (word,said) for name,word,said in gestures(gesture)}
     for name,(word,said) in words.items():
         if name not in masters:
             continue
@@ -276,7 +285,8 @@ if __name__ == "__main__":
     errors.extend(listed((SRC/"list.pion").read_text(),before))
     tokens = SRC.parents[1]/"desktop_tokens/src"
     motion, gesture = ((tokens/f"{f}.pion").read_text() for f in ("icon_motion","icon_gesture"))
-    errors.extend(shadowed_actions(motion+"\n"+gesture))
+    errors.extend(shadowed_actions(motion))
+    errors.extend(shadowed_gestures(gesture))
     errors.extend(stray_gestures(motion,gesture,icons.names()))
     errors.extend(loose_hinges(gesture,icons.masters()))
     errors.extend(orbits(motion,icons.masters()))
