@@ -19,7 +19,7 @@
 
 usage: python3 scripts/check_guide.py [--types]   (which compiles all and runs nothing: for a change that leaves all this alone)
 """
-import contextlib, functools, io, json, os, re, shlex, shutil, subprocess, sys, time, types
+import concurrent.futures, contextlib, functools, io, json, os, re, shlex, shutil, subprocess, sys, time, types
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -251,8 +251,12 @@ def code_faults(root, runs):
 
 def main():
     began, count = time.time(), 0
-    for rule in (skill_faults, page_faults, copy_faults, link_faults, name_faults, ask_faults, functools.partial(code_faults, runs="--types" not in sys.argv)):
-        for code, path, words in rule(ROOT):
+    tool()
+    # (what only reads goes beside what compiles and runs, which waits for others most of its time)
+    with concurrent.futures.ThreadPoolExecutor(1) as beside:
+        running = beside.submit(lambda: [*code_faults(ROOT, runs="--types" not in sys.argv)])
+        read = [x for rule in (skill_faults, page_faults, copy_faults, link_faults, name_faults, ask_faults) for x in rule(ROOT)]
+        for code, path, words in read + running.result():
             print(f"check_guide: {code} {os.path.relpath(path, ROOT)}: {words}", flush=True)
             count += 1
     print(f"check_guide: {count} wrong (FAILED)" if count else f"check_guide: passed ({time.time() - began:.0f} s)")

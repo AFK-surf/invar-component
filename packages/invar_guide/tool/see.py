@@ -167,17 +167,25 @@ def stage(folder, name, half, files, count=0):
 
 
 def check(at, scenes):
-    """Runs the tests. Gives where the app stopped, and why."""
-    said = os.path.join(at, "said.txt")
-    write(said, "")
-    ran = pion("test", os.path.join(at, "test"), SEE="\n\n".join(s.said() for s in scenes), SEE_SAID=said).communicate()[0]
-    for line in read(said).splitlines():
-        k, kind, where, words = line.split("|", 3)
-        scenes[int(k)].told.setdefault(kind, []).append((where, words))
-    why = {int(k): out for k, out in re.findall(r"^--- \w+::scene (\d+) output ---\n(.*?)(?=^test |\Z)", ran, re.M | re.S)}
+    """Runs the tests, a few scenes to a process: each goes through its steps on one core. Gives where the app stopped, and why."""
+    parts = [scenes[k::n] for n in [min(4, os.cpu_count() or 1, len(scenes))] for k in range(n)]
+    tests = os.path.join(at, "test")
+    pion("test", "--no-run", tests).communicate()  # (compiled once, for all of them; what is wrong with it they say too)
+    files = [os.path.join(at, f"said-{k}.txt") for k in range(len(parts))]
+    for f in files:
+        write(f, "")
+    runs = [pion("test", tests, SEE="\n\n".join(s.said() for s in part), SEE_SAID=f) for part, f in zip(parts, files)]
+    why, outs = {}, {}
+    for part, f, run in zip(parts, files, runs):
+        ran = run.communicate()[0]
+        for line in read(f).splitlines():
+            k, kind, where, words = line.split("|", 3)
+            part[int(k)].told.setdefault(kind, []).append((where, words))
+        outs.update((s.at, ran) for s in part)
+        why.update((part[int(k) - 1].at, out) for k, out in re.findall(r"^--- \w+::scene (\d+) output ---\n(.*?)(?=^test |\Z)", ran, re.M | re.S))
     ended = [s for s in scenes if "done" not in s.told]
     for s in ended:
-        s.told["stopped"] = [("", f"{(s.tells('presses') or ['as it opened'])[-1]}: {why.get(s.at, ran).strip()[-1500:]}")]
+        s.told["stopped"] = [("", f"{(s.tells('presses') or ['as it opened'])[-1]}: {why.get(s.at, outs[s.at]).strip()[-1500:]}")]
     return ended if why else ended[:1]
 
 

@@ -397,6 +397,14 @@ task_playground_tests() {
   echo "[gates] playground-test: $(( $(date +%s) - t ))s"
 }
 
+# invar.style (`website`): the app and its bundler, whose tests ask the system for nothing.
+task_website() {
+  gate fmt --check --json website/src/*.pion website/app/src/*.pion
+  gate check --target wasm32 --json website/app
+  gate test --json --only-pkg website
+  gate test --json --only-pkg website/app
+}
+
 # The native checks a scope asks for, the packages of their own side by side once the workspace is through.
 task_native_checks() {
   local t
@@ -519,6 +527,7 @@ case "$scope" in
     spawn_task "mobile_tools" task_mobile_tools
     spawn_task "desktop_tools" task_desktop_tools
     spawn_task "workspace_wasm" gate check --target wasm32 --json
+    spawn_task "website" task_website
     if [ -d packages/playground ]; then
       spawn_task "playground_checks_all" task_playground_checks_all
     fi
@@ -526,6 +535,7 @@ case "$scope" in
   desktop)
     spawn_task "desktop_tools" task_desktop_tools
     spawn_task "desktop_wasm" task_desktop_wasm
+    spawn_task "website" task_website
     if [ -d packages/playground ]; then
       spawn_task "playground_checks_all" task_playground_checks_all
     fi
