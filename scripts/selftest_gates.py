@@ -516,6 +516,7 @@ def test_gates_scope_cli_and_derive_scope():
     cases = [
         ("packages/desktop_ui/src/x.pion", "pub fn x() -> Int { 2 }\n", "desktop"),
         ("packages/mobile_ui/src/y.pion", "pub fn y() -> Int { 3 }\n", "mobile"),
+        ("website/app/src/site.pion", "pub fn z() -> Int { 1 }\n", "desktop"),
         ("packages/playground/src/main.pion", "pub fn main() -> Unit { let _ = 1 }\n", "playground"),
         ("packages/playground_window/src/main.pion", "pub fn main() -> Unit { () }\n", "playground"),
         ("pion.toml", "[workspace]\nmembers = []\n", "all"),
