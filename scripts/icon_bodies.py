@@ -16,7 +16,7 @@ from icon_cut import (
     HALO, PEN, apart, bar, box, cut, disc, ease, first, grow, join, last, pen, plates, poly, rail, rails, round_, segments, shell, shift, solid, trim)
 from icon_geom import (
     arrowhead, belt, chain, circle_arc, circle_circle_intersect, clockwise_shell, fillet_chain, fit_box, gear_from_circles, line, polar, reaching,
-    rising, valley)
+    rising, round_arrow, valley)
 from icon_parts import bend, cloud, curve, spark, steady, yielding
 from icon_quality import HEAVIEST
 
@@ -331,6 +331,29 @@ def little_heart(x, y, r=2, side=9, tip=.75):
     return solid(belt(left, (*valley(left[:2], r, right[:2], r, .5, -1), -.5), right, (*flank, side), foot, (2*x-flank[0], flank[1], side)))
 
 
+def ban(x, y, r=3.75, part=1):
+    """`ban` as a mark, and its solid: the disc, parted by the strike. The strike ends in the ring and not on it, or it looks out."""
+    k = (r-1)*sqrt(.5)
+    return [('C', part, 0, [(x, y), (r, 0)]), ('S', part, 0, [(x-k, y-k), (x+k, y+k)])], plates(
+        part, *apart(ease(cut(disc(x, y, r), bar((x-9, y-9), (x+9, y+9), 1.25)), .25)))
+
+
+def small_refresh(x, y, r=3, part=1):
+    """The one arrow that goes round, as a mark: `r` is that of its line."""
+    ring, head = round_arrow(r=r, start=52, tip=8.75+r, arm=3.45)
+    return [(kind, part, 0, [(a+x-8, b+y-8) for a, b in run]) for kind, run in (('U', ring), ('S', head))]
+
+
+def small_swap(x, y, w=2.25, dy=1.25, part=1):
+    """Two arrows past each other, one there and one back: each is one line with half a head."""
+    return [bend([(x+s*w, y+s*dy), (x-s*w, y+s*dy), (x-s*(w-1.5), y+s*(dy+1.5))], [0, .5, 0], part) for s in (-1, 1)]
+
+
+def small_cloud(x, y, part=1):
+    """`cloud` as a mark, 6.5 x 4.5, solid."""
+    return plates(part, cloud((x-1.75, y+.75, 1.5), (x+.25, y-.5, 2), (x+1.75, y+.75, 1.5)))
+
+
 def crest(x=11.75, top=7.5, foot=15, half=3.25, R=6, tip=.75):
     """A small shield, built as the large one is: slopes to round shoulders, two equal circles, a round point."""
     side = foot-tip-sqrt((R-tip)**2-(R-half)**2)
@@ -472,13 +495,13 @@ PARCEL = poly([(4, 1), (12, 1), (15, 5.5), (15, 14.5), (1, 14.5), (1, 5.5)], [1,
 LID = apart(ease(cut(poly([(4, 1), (12, 1), (15, 5), (1, 5)], [1, 1, .5, .5]), bar((8, 0), (8, 9)))))
 
 
-def parcel(add, name, mark, notch, *room):
+def parcel(add, name, mark, notch, *room, at=CORNER, filled=None):
     """The parcel of `package` with a mark, that takes its `room` of the lower right corner. Its tape runs over the seam as there,
     as far as the mark leaves room. Solid, the lid is lower and the front has one round `notch`, or what is left of it over the mark is a thin arm."""
     front = cut(box(1, 6, 15, 14.5, [.5, .5, 2, 2]), notch)
     add(name, 'square', *rails(0, yielding(PARCEL, *room)), ('G', 0, 0, [(2, 6.25), (14, 6.25)]),
-        ('G', 0, 0, [(8, 2), (8, 8)]), *mark, pivots=[(8, 8), CORNER],
-        solid=(*plates(0, *LID, ease(front, .5)), *mark))
+        ('G', 0, 0, [(8, 2), (8, 8)]), *mark, pivots=[(8, 8), at],
+        solid=(*plates(0, *LID, ease(front, .5)), *(filled or mark)))
 
 
 FILE = Body('upright', PAGE, (8, 8.25), 10)
