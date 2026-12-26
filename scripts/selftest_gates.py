@@ -33,7 +33,7 @@ Runs:
      - `gates.sh`: the playground's own tests run in every scope of `--native-only` on macOS, once and alone, and
        a red one there is RED; elsewhere they are said to be skipped
      - `gates.sh`: `--scope` / `--changed-from` CLI validation + `derive_scope` (including `--no-renames` cross-paradigm `git mv`);
-       the guide's gate runs whole where the guide, a starter or a script changed, and only compiles elsewhere
+       the guide's code is run where the guide, a starter or a script changed, and only compiled elsewhere
 """
 import argparse
 import contextlib
@@ -605,7 +605,7 @@ def test_gates_scope_cli_and_derive_scope():
         ("skills/invar-ui/SKILL.md", "# Screens\n", "desktop"),
         ("docs/upgrade.md", "# Upgrade\n", "all"),
     ]
-    # (how the guide's gate is asked: whole where the guide, an app people begin with or a script is what changed)
+    # (when all of the guide is run beside the tests: where it, an app people begin with or a script is what changed)
     whole = {"packages/invar_guide/guide/state.md", "skills/invar-ui/SKILL.md", "packages/desktop_ui/start/src/app.pion", "packages/mobile_ui/guide/lists.md", "scripts/x.py"}
     for path, content, want in cases + [(p, "x\n", None) for p in sorted(whole)]:
         with tempfile.TemporaryDirectory() as td:
@@ -618,7 +618,7 @@ def test_gates_scope_cli_and_derive_scope():
             assert want is None or got == want, f"expected {path} => {want}, got {got}"
             asked = 'eval "$(sed -n "/^task_guide/,/^}/p" scripts/gates.sh)"; python3() { echo "$*"; }; compiler=pionc ci_phase= changed_from="$1" task_guide'
             r = subprocess.run(["bash", "-euc", asked, "-", base], cwd=root, env=env, capture_output=True, text=True)
-            assert r.stdout == "scripts/check_guide.py" + " --types" * (path not in whole) + "\n", f"{path}: {r.stdout}{r.stderr}"
+            assert r.stdout == "scripts/check_guide.py\n" * (path in whole), f"{path}: {r.stdout}{r.stderr}"
 
 
 def test_color_gate():

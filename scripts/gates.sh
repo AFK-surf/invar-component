@@ -345,18 +345,21 @@ task_static_fast() {
   python3 scripts/check_showcase.py
 }
 
-# The guide for app authors, the two apps it begins with and the commands of `ui.py`. Where none of them nor a script is
-# what changed, their code is only compiled, so that what a change to a component breaks in them shows;
-# `scripts/release_tests.sh` runs all of it before a pin is raised.
+# The guide for app authors, the two apps it begins with and the commands of `ui.py`: their code compiled, whatever changed,
+# so that what a change to a component breaks in them shows.
+task_guide_types() { PIONC="$compiler" python3 scripts/check_guide.py --types; }
+
+# And all of it run, where one of them or a script is what changed; `scripts/release_tests.sh` does so before a pin is
+# raised. Once the tests are built, beside them: what it makes is of the same library, and begun beside that build each
+# would make it for itself.
 task_guide() {
   local base="$changed_from"
-  local how=()
   if [ -z "$base" ] && [ -n "$ci_phase" ]; then base="HEAD^"; fi
   if [ -n "$base" ] && base="$(git merge-base "$base" HEAD 2> /dev/null)" &&
     git diff --quiet "$base" -- packages/invar_guide skills/invar-ui packages/{desktop,mobile}_ui/{guide,start} scripts; then
-    how+=(--types)
+    return 0
   fi
-  PIONC="$compiler" python3 scripts/check_guide.py ${how[@]+"${how[@]}"}
+  PIONC="$compiler" python3 scripts/check_guide.py
 }
 
 # On its own: with a cold compiler cache it builds the tokens (seconds), so it runs beside the script gates.
@@ -510,7 +513,7 @@ if [ "$scope" != playground ]; then
 fi
 renice -n 5 -p "$$" > /dev/null
 spawn_task "doc_colors" task_doc_colors
-spawn_task "guide" task_guide
+spawn_task "guide_types" task_guide_types
 spawn_task "icon_treeshake" python3 scripts/check_icon_treeshake.py
 spawn_task "selftest_desktop" python3 scripts/selftest_gates.py --suite desktop
 spawn_task "icon_ir" python3 scripts/check_icon_ir.py --strict ${hygiene[@]+"${hygiene[@]}"}
@@ -557,16 +560,21 @@ esac
 wait_tasks
 echo "[gates] batch-2 (parallel checks, scope=${scope}): $(( $(date +%s) - t2 ))s"
 
-# The cache is saved here, with what the tests are made of.
+# The cache is saved here, with what the tests and the guide are made of.
+spawn_task "guide" task_guide
 if [ "$ci_phase" = --ci-prepare ]; then
+  wait_tasks
   exit 0
 fi
 
 # --- Batch 3: workspace unit tests (scoped) ---
 t3="$(date +%s)"
+tests=0
 if [ "$scope" != playground ]; then
-  gate test --json --timings ${tested[@]+"${tested[@]}"}
+  gate test --json --timings ${tested[@]+"${tested[@]}"} || tests=$?
 fi
+wait_tasks
+if [ "$tests" -ne 0 ]; then exit "$tests"; fi
 task_playground_tests
 echo "[gates] batch-3 (tests, scope=${scope}): $(( $(date +%s) - t3 ))s"
 echo "[gates] total (scope=${scope}): $(( $(date +%s) - TOTAL_START ))s"
