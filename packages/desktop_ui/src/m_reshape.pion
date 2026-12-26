@@ -121,6 +121,8 @@ let m_reshape_still : motion::NodeWay = motion::NodeWay::new(0.0)
 fn ReshapeNode::moves(self : ReshapeNode) -> Unit {
   guard self.binds(0, 2) else { return }
   let v = self.v
+  self.ways[0].drives(v, view::WayAxis::TranslateX)
+  self.ways[1].drives(v, view::WayAxis::TranslateY)
   // (measured on the screen as they set out: turned round to read the other way, it is where it goes at once)
   let _ = v.drawn_off(view::Live::By(fn() { (self.ways[0].shown(v), self.ways[1].shown(v)) }))
 }
@@ -128,9 +130,14 @@ fn ReshapeNode::moves(self : ReshapeNode) -> Unit {
 ///| Its ground drawn along its ways from now on.
 fn ReshapeNode::grows(self : ReshapeNode) -> Unit {
   guard self.binds(2, 6) else { return }
+  let v = self.v
+  self.ways[2].drives(v, view::WayAxis::OwnLeft)
+  self.ways[3].drives(v, view::WayAxis::OwnTop)
+  self.ways[4].drives(v, view::WayAxis::OwnWidth)
+  self.ways[5].drives(v, view::WayAxis::OwnHeight)
   // (one drawn by a motion of its own reads how much wider it goes itself: `reshape_wide`)
-  if !motion_owned(self.v) {
-    let _ = self.v.ground_drawn(view::Live::By(fn() { m_reshape_ground(self) }))
+  if !motion_owned(v) {
+    let _ = v.ground_drawn(view::Live::By(fn() { m_reshape_ground(self) }))
   }
 }
 
@@ -248,7 +255,12 @@ fn ReshapeNode::pull(self : ReshapeNode, i : Int) -> ReshapePull {
 fn m_reshape_sends(n : ReshapeNode, i : Int, from : Double, to : Double, pace : Double, spec : motion::Spec, at : Double) -> Unit {
   n.said[i] = true
   n.joins(i)
-  desktop_tokens::put_way_at(n.ways[i], n.v, from, to, spec, at, reach=1.0, lands=false, felt=true, velocity=pace)
+  let w = n.ways[i]
+  if w.goes_at(at) && (pace - w.speed_at(at)).abs() < 1.0e-9 {
+    desktop_tokens::put_way_at(w, n.v, from, to, spec, at, reach=1.0, lands=false, felt=true, origin_shifted=true)
+  } else {
+    desktop_tokens::put_way_at(w, n.v, from, to, spec, at, reach=1.0, lands=false, felt=true, velocity=pace)
+  }
 }
 
 ///| `n` one of those its act sent, by its way `i`.
@@ -1192,16 +1204,76 @@ struct ReshapeBeside {
   by : (Double, Double)
 }
 
+///| Whether every descendant inside a scroll-held container `parent` whose geometry moved along `across` can be
+///| explained purely by `parent` changing size by `dp` (no dead/leaving children and no opposite-sign or oversized child
+///| size/offset mutation).
+fn m_reshape_scroll_clean(parent : ReshapeHeld, p_pos_was : Double, p_pos_now : Double, dp : Double, across : Bool) -> Bool {
+  for c in parent.holds {
+    guard c.v.alive() && !c.v.leaving_now() else { return false }
+    let to = c.v.placed_window_now()
+    let (c_pos_was, c_size_was, c_pos_now, c_size_now) = if across {
+      (c.at.0, c.at.2, to.0, to.2)
+    } else {
+      (c.at.1, c.at.3, to.1, to.3)
+    }
+    let d_size = c_size_now - c_size_was
+    let d_rel = (c_pos_now - p_pos_now) - (c_pos_was - p_pos_was)
+    if d_size.abs() > 0.5 {
+      guard d_size * dp > 0.0 && d_size.abs() <= dp.abs() + 0.5 else { return false }
+      guard m_reshape_scroll_clean(c, c_pos_was, c_pos_now, d_size, across) else { return false }
+    }
+    if d_rel.abs() > 0.5 {
+      guard d_rel * dp > 0.0 && d_rel.abs() <= dp.abs() + 0.5 else { return false }
+    }
+  }
+  true
+}
+
+///| Whether a scroll-held container `k` resized purely because its scroller's inner viewport resized (`v_was -> v_now`)
+///| along `across` (covering padded viewports, arbitrary percentage shares like `0.8` / `1.0` / `1.25`, and crossing the
+///| overflow threshold) with no independent internal child mutation.
+fn m_reshape_scroll_tracks(v_was : Double, v_now : Double, k : ReshapeHeld, to : (Double, Double, Double, Double), across : Bool) -> Bool {
+  let (k_pos_was, k_was, k_pos_now, k_now) = if across {
+    (k.at.0, k.at.2, to.0, to.2)
+  } else {
+    (k.at.1, k.at.3, to.1, to.3)
+  }
+  let dv = v_now - v_was
+  let dk = k_now - k_was
+  guard dv * dk > 0.0 else { return false }
+  let proportional = v_was > 0.0 && v_now > 0.0 && (k_was * v_now - k_now * v_was).abs() <= 0.5 * (v_was + v_now)
+  guard dk.abs() <= dv.abs() + 0.5 || proportional else { return false }
+  m_reshape_scroll_clean(k, k_pos_was, k_pos_now, dk, across)
+}
+
 ///| What `held` holds that goes for the act though it stands beside its cards, into `out`, `by` how far that goes itself: as it
 ///| is laid out another size than it stood, each it holds goes from where it was drawn to its own place, and so on inwards
 ///| from each whose size is another too. What is as big as it was takes what it holds with it; a card of the act, and what
 ///| holds one (`ways`), are gone through for themselves.
 fn ReshapeHeld::inwards(self : ReshapeHeld, now : (Double, Double, Double, Double), by : (Double, Double), ways : Map[NodeKey, Bool], out : Array[ReshapeBeside]) -> Unit {
-  guard m_reshape_apart(self.at.2, now.2) || m_reshape_apart(self.at.3, now.3) else { return }
+  let dw = m_reshape_apart(self.at.2, now.2)
+  let dh = m_reshape_apart(self.at.3, now.3)
+  guard dw || dh else { return }
+  let facts = self.v.tree.laid_facts(self.v.id())
   for k in self.holds {
     let v = k.v
     guard v.alive() && !v.leaving_now() && !ways.contains(node_key(v)) else { continue }
     let to = v.placed_window_now()
+    // (a scroller resizing only along its scroll axis does not reflow scrolling content unless that content tracks the
+    // inner viewport size itself without independent child mutations; unrelated content changes stay out of this act)
+    if v.tree.is_scroll_held(v.id()) {
+      match facts {
+        Some(f) if f.scrolls == 1 && !dw => {
+          let pad = f.pad.1 + f.pad.3
+          if !m_reshape_scroll_tracks(self.at.3 - pad, now.3 - pad, k, to, false) { continue }
+        }
+        Some(f) if f.scrolls == 2 && !dh => {
+          let pad = f.pad.0 + f.pad.2
+          if !m_reshape_scroll_tracks(self.at.2 - pad, now.2 - pad, k, to, true) { continue }
+        }
+        _ => ()
+      }
+    }
     // (placed by a motion of its own: left be, and what it holds goes past what holds them both)
     if motion_placed(v) {
       k.inwards(to, by, ways, out)
@@ -1681,6 +1753,38 @@ fn m_reshape_going(n : ReshapeNode, at : Double) -> Bool {
   false
 }
 
+///| Whether `v` has a reshape card queued in the current act (not yet settled into ways).
+fn m_reshape_has_card(v : view::View) -> Bool {
+  if m_reshape_act_peek(v) is Some(act) {
+    for c in act.cards {
+      if c.v.same(v) {
+        return true
+      }
+    }
+  }
+  false
+}
+
+///| Latest moment any owned reshape way on `v` ends (`-1.0` when idle at `at`).
+fn m_reshape_ends_at(v : view::View, at : Double) -> Double {
+  guard m_reshape_node_peek(v) is Some(n) else { return -1.0 }
+  let mut end = -1.0
+  for i, w in n.ways {
+    if n.own[i] && w.goes_at(at) && w.ends_at() > end {
+      end = w.ends_at()
+    }
+  }
+  end
+}
+
+///| Whether `v` itself has a reshape motion in flight or queued at `at`.
+fn m_reshape_active(v : view::View, at : Double) -> Bool {
+  if m_reshape_node_peek(v) is Some(n) && m_reshape_going(n, at) {
+    return true
+  }
+  m_reshape_has_card(v)
+}
+
 ///| The slower of two tempos; a list's, that says itself how long it takes (`list_moves`), over any spring.
 fn m_reshape_slower(a : motion::Spec, b : motion::Spec) -> motion::Spec {
   match (a, b) {
@@ -1818,6 +1922,12 @@ pub fn reshape_pops(v : view::View, pop : view::View, from~ : Double = desktop_t
 ///| `by`, a press or the app itself. Not where `tells` is off: then all is there at once unless its caller tells it (a
 ///| sidebar the window turns into its rail).
 pub fn reshape_follows[T : Eq](card : view::View, by : () -> T, spec_of : (T, T) -> motion::Spec, inside~ : () -> Array[view::View] = fn() { [] }, lines~ : () -> Array[view::View] = fn() { [] }, tells~ : Bool = true) -> Unit {
+  m_reshape_follows_when(card, by, spec_of, inside~, lines~, tells=fn() { tells })
+}
+
+///| `reshape_follows` whose decision to open `view::transition` on `card` is computed when `by` changes (for example,
+///| staying quiet when at rest unless the caller opened a transition, while still gliding if a child way is already in flight).
+fn m_reshape_follows_when[T : Eq](card : view::View, by : () -> T, spec_of : (T, T) -> motion::Spec, inside~ : () -> Array[view::View] = fn() { [] }, lines~ : () -> Array[view::View] = fn() { [] }, tells~ : () -> Bool) -> Unit {
   // (where each stands as a change comes laid out and placed then)
   card.laid_before_moves()
   let was : signals::Ref[Option[T]] = signals::ref_new(None)
@@ -1834,7 +1944,7 @@ pub fn reshape_follows[T : Eq](card : view::View, by : () -> T, spec_of : (T, T)
           if from == now { None } else { Some(spec_of(from, now)) }
         })
       }
-      if tells { view::transition(says, within=card) } else { says() }
+      if tells() { view::transition(says, within=card) } else { says() }
       first.v = if goes.v { Some(from) } else { None }
     }
     was.v = Some(now)
