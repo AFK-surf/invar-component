@@ -1,7 +1,7 @@
 """Signs, maths, currencies, dashed states, media/view controls and 3D move axes."""
 from math import pi
 
-from icon_bodies import RING, bow, carved, cross, dot, open_frame, padlock, plus, query
+from icon_bodies import CORNER, RING, bow, carved, cross, dot, open_frame, padlock, plus, query
 from icon_cut import PEN, SLASH, apart, bar, box, cut, disc, ease, grow, join, pen, plates, poly, shell
 from icon_geom import arrowhead, circle_arc, ellipse_arc, fillet_chain, line, polar
 from icon_parts import CORNER_MARKS, bend, curve
@@ -16,11 +16,11 @@ def circles_and_controls(add):
     dashes = [('E', 0, 0, [(8, 8), (7, 7), (q*pi/2+.22, pi/2-.44)]) for q in range(4)]
     add('plus-circle-dashed', 'disc', *dashes, *plus(8, 8, 2.5), pivots=[(8, 8)]*2)
     add('help-circle-dashed', 'disc', *dashes, *query(8, 6.25, 1.75), pivots=[(8, 8)]*2)
-    # Single eighth note with its head set low-left well clear of the diagonal strike, distinct from `volume-mute`.
-    head = ('K', 0, 0, [(4.5, 12.25), (1.75, 0)])
-    stem = bend([(6, 12.25), (6, 2.25), (11.75, 3.5)], [0, .75, 0])
-    strike = ('X', 0, SLASH[2], [(2, 2), (14, 14)])
-    add('music-off', 'square', head, stem, strike, pivots=[(8, 8)])
+    # The note stays whole and says it with a cross, as `volume-mute` and `headphones-off` do. A strike went through its stem and left a head, a stub
+    # and a hook; of the pair of `music` it takes the right head. One note, for the cross stands where the second one was.
+    x, foot, r = 6.25, 12.75, 1.5
+    note = curve(0, fillet_chain([(x+5.75, foot-8), (x, foot-11), (x, foot)], [0, .5, 0]), circle_arc(x-r, foot, r, 0, 359))
+    add('music-off', 'square', note, *dot(x-r, foot, r, 0), *cross(*CORNER), pivots=[(8, 8), CORNER], seated=True)
     # Switch in its off (lower-half pressed) state, pairing with `light-switch`.
     plate, rocker = box(1.5, 1, 14.5, 15, 2.5), box(5, 4, 11, 12, 1.25)
     add('light-switch-off', 'upright', *shell(0, plate), *shell(0, rocker), *plates(1, box(5.5, 8.75, 10.5, 11.5, .25)),
