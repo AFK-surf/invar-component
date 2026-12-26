@@ -19,6 +19,9 @@ It houses two strictly isolated UI paradigms and a shared interactive playground
 - **Website** (`website`): [invar.style](https://invar.style), an app of `packages/desktop_ui`. Every control on it is a
   component of the library, never one drawn there; how it is built and checked: [`website/README.md`](website/README.md).
 
+Going on with how it looks and moves, from the first picture to the commit, with what is open and what stays as it is on
+purpose: [`docs/polish.md`](docs/polish.md).
+
 ## Paradigm isolation (zero waivers)
 
 - Desktop and Mobile never import or depend on each other (`scripts/check_cross_paradigm.py`, `[DEP_CROSS_PARADIGM]`).
@@ -40,11 +43,13 @@ It houses two strictly isolated UI paradigms and a shared interactive playground
   the code (`scripts/check_doc_colors.py`; after a colour changes, `--write` puts the new figures in), every
   public name and argument the docs say held to the declarations (`scripts/check_doc_names.py`; after a signature or an enum
   changes, `--write` puts it right in the catalogs, and a new component takes its row there; a public name gone or turned
-  takes its row at the end of [`docs/upgrade.md`](docs/upgrade.md)), no control drawn by
+  takes its row at the end of [`docs/upgrade.md`](docs/upgrade.md)), the code beside every demo of the Playground and every
+  `pion` block of the docs compiled as it stands, with the imports it says (`scripts/check_snippets.py`; what is no code by
+  itself is fenced `pion frag`), no control drawn by
   hand in the playground (`scripts/check_real_components.py`, whose list `scripts/playground_hand_drawn.txt` only shrinks),
   no playground test that waits by drawing every frame (`scripts/check_playground_waits.py`),
   showcase reach (`scripts/check_showcase.py`), hygiene (`scripts/check_hygiene.py`),
-  red/green gate selftests (`scripts/selftest_gates.py`), every workspace test, Playground checks/snippets and,
+  red/green gate selftests (`scripts/selftest_gates.py`), every workspace test, Playground checks and,
   on macOS, whatever the scope, the Playground's own tests.
 - During iteration you may scope gates with `--scope desktop|mobile|playground` (or `--changed-from origin/main`);
   run full `bash scripts/gates.sh --commits origin/main` before pushing, on macOS where a component changed: a pull
@@ -55,8 +60,9 @@ It houses two strictly isolated UI paradigms and a shared interactive playground
   and always before a pull request that raises the Invar pin is pushed: the kept drawings are Invar's, so a fault in
   them comes in with a pin alone.
 - One component per file, its tests beside it in `<file>_test.pion`, in the same commit as the component.
-- A visible change comes with same-size, same-data before and after pictures from Invar's offscreen renderer
-  (`packages/desktop_shots` or `packages/mobile_shots`), never a browser or simulator screenshot.
+- A visible change comes with same-size, same-data before and after pictures from Invar's offscreen renderer (a page of the
+  site by `packages/playground_window`, a scene by `packages/desktop_shots` or `packages/mobile_shots`), never a browser or
+  simulator screenshot.
 
 ## Before a pin change or release
 
@@ -74,8 +80,10 @@ This extra run stays out of routine PR checks and CI.
   `min_height_share`), what is made by its room is made in it (`by_room`), what is left reads `laid_size_told()`. The gate
   sees what is written straight in the followed function, not in a closure it calls: that one is yours to mind.
 - In `on_layout`, never `laid_window_now()` or `laid_place_now()` (`SIZE_LAID_AGAIN`): each lays the tree out again to
-  answer, so a page of a hundred that ask is laid out a hundred times. How big a thing was just placed is `laid_size()`
-  there, where it stands what `on_layout` is told or `placed_window_now()`.
+  answer, so a page of a hundred that ask is laid out a hundred times. Nor any of the four numbers it tells
+  (`SIZE_AS_DRAWN`): those are as drawn, smaller in what is drawn smaller (a card on a wall). How big a thing was just
+  placed is `laid_size()` there (in a library `base_sized(v, fn(w, h) { ... })` tells each new one), where it stands
+  `placed_window_now()`, where a finger meets it `rect()`.
 - A node takes one `drawn_off` and one `ground_drawn`, the last bound: one a component binds itself says so with
   `motion_owns(v)` (its ground alone: `placed=false`), or what moves round a card takes its place
   (`scripts/check_motion_owned.py`: `MOTION_NOT_OWNED`). A shift that only adds to where a node is drawn is `moved_by`.

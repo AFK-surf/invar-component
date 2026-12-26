@@ -45,7 +45,7 @@ fn command_test_page(
 ///| The words of the row highlighted now (`""`: none).
 fn command_test_lit(t : ui::Tester, page : view::View) -> String {
   let th = desktop_tokens::theme(page)
-  let lit = selection_fill_of(th, SelectionTone::Quiet, surface_fill(th, SurfaceKind::Menu))
+  let lit = desktop_tokens::with_alpha(th.press, desktop_tokens::menu_lit_share)
   for d in t.drawn() {
     if d.ground == lit && test_support_near(d.h, desktop_tokens::command_row_h) {
       for w in t.drawn() {
@@ -315,6 +315,7 @@ test "command: a pointer left still over the list never takes the highlight, wha
     }
     at
   }
+  let washed = fn() { test_support_count(t, fn(d) { (d.ground & 0xFFL) != 0L && test_support_near(d.h, desktop_tokens::command_row_h) }) }
   t.move_to(x, y)
   desktop_audit::walk_on(t, 4)
   float_test_is(command_test_lit(t, page) == "Item 3", "pointed: \"\{command_test_lit(t, page)}\"")
@@ -323,6 +324,8 @@ test "command: a pointer left still over the list never takes the highlight, wha
     t.key(ui::key_code_down)
     desktop_audit::walk_on(t, 30)
     float_test_is(command_test_lit(t, page) == "Item \{i}", "↓ to Item \{i}: highlighted \"\{command_test_lit(t, page)}\", under the pointer \"\{under()}\"")
+    // (the one Return chooses, and no other: the row under the resting pointer is not lit beside it)
+    float_test_is(washed() == 1, "↓ to Item \{i}: \{washed()} rows lit")
   }
   float_test_is(under() != "Item 3", "the list did not scroll")
   // (typed: other rows, the first of them highlighted)
@@ -675,7 +678,7 @@ test "command: the highlight's corners concentric with the palette's under every
     let chosen = signals::ref_new("")
     let (t, page) = command_test_page(command_test_items(), chosen, preset~)
     let th = desktop_tokens::theme(page)
-    let lit = selection_fill_of(th, SelectionTone::Quiet, surface_fill(th, SurfaceKind::Menu))
+    let lit = desktop_tokens::with_alpha(th.press, desktop_tokens::menu_lit_share)
     let want = desktop_tokens::concentric(th.corner(desktop_tokens::command_r), desktop_tokens::command_pad)
     let card = test_support_count(t, fn(d) { test_support_near(d.w, 520.0) && test_support_near(d.radius, th.corner(desktop_tokens::command_r)) })
     float_test_is(card >= 1, "style \{i}: the palette not at its corner")
@@ -690,7 +693,7 @@ test "command: ↓ ↑ move the highlight at once: on the next 240 Hz frame the 
   let (t, page) = command_test_page(command_test_items(), chosen, field~)
   command_test_type(t, "")
   let th = desktop_tokens::theme(page)
-  let lit = selection_fill_of(th, SelectionTone::Quiet, surface_fill(th, SurfaceKind::Menu))
+  let lit = desktop_tokens::with_alpha(th.press, desktop_tokens::menu_lit_share)
   // (rows drawn with any of the highlight on them: the one the keys are on alone, whole)
   let washed = fn() { test_support_count(t, fn(d) { (d.ground & 0xFFL) != 0L && test_support_near(d.h, desktop_tokens::command_row_h) }) }
   for step in [(ui::key_code_down, "Search Emoji"), (ui::key_code_down, "Profile"), (ui::key_code_up, "Search Emoji")] {
@@ -743,8 +746,9 @@ test "command: the index's steps and look-ups are cmdk's, over ten thousand choi
   for i = 0; i < 10_000; i = i + 1 {
     items.push(CommandItem::new("k\{i}", "Item \{i}", group=if i < 5000 { "One" } else { "Two" }, disabled=i % 7 == 3 || i == 0 || i == 9999))
   }
-  let entries = headless::cmdk_filter(command_cmdk(CommandChoices::of(None, items)), "")
-  let ix = command_index_of(0, entries, false, fn(kind) { if kind == command_kind_choice { desktop_tokens::command_row_h } else if kind == command_kind_ruled { desktop_tokens::command_head_ruled_h } else { desktop_tokens::command_head_h } })
+  let choices = CommandChoices::of(None, items)
+  let entries = headless::cmdk_filter(command_cmdk(choices), "")
+  let ix = command_index_of(0, choices, entries, false, fn(kind) { if kind == command_kind_choice { desktop_tokens::command_row_h } else if kind == command_kind_ruled { desktop_tokens::command_head_ruled_h } else { desktop_tokens::command_head_h } })
   // (two headings, the second after another group)
   assert_eq(ix.rows.length(), 10_002)
   assert_eq(ix.tops.length(), 10_003)
@@ -758,13 +762,74 @@ test "command: the index's steps and look-ups are cmdk's, over ten thousand choi
     assert_eq(ix.keep(ix, at), headless::cmdk_keep(entries, at))
   }
   // (a row's place and how far down it stands, looked up)
-  match ix.row_at.get(5000) {
+  match ix.place(ix.row_at, 5000) {
     Some(i) => {
       assert_true(ix.rows[i - 1] is CommandHead(_, true))
       assert_eq(ix.rows[i], CommandChoice(5000))
     }
     None => abort("no row for 5000")
   }
+}
+
+test "command: as choices come, go, are turned off and said otherwise under a word, each is found where it is; the highlight stays on its own, gone it goes to the one where that stood" {
+  let mut seed = 20260802
+  let next = fn(n : Int) -> Int {
+    seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF
+    (seed / 65536) % n
+  }
+  // (a few keys and words: some said twice)
+  let item = fn() {
+    CommandItem::new("k\{next(9)}", ["New Issue", "New View", "Open", "Close", "Move to Team"][next(5)], group=["", "Issue", "View"][next(3)], disabled=next(4) == 0)
+  }
+  let items : Array[CommandItem] = []
+  for _i in 0..<9 {
+    items.push(item())
+  }
+  let index_of = fn(last : Option[CommandChoices], typed : String) {
+    let choices = CommandChoices::of(last, items.copy())
+    command_index_of(0, choices, headless::cmdk_filter(command_cmdk(choices), typed), typed != "", fn(_kind) { 1.0 })
+  }
+  // (where a walk finds `it`)
+  let walked = fn(n : Int, is_it : (Int) -> Bool) -> Option[Int] {
+    for i in 0..<n {
+      if is_it(i) {
+        return Some(i)
+      }
+    }
+    None
+  }
+  let mut was = index_of(None, "")
+  let mut lit = was.first()
+  let mut gone = 0
+  for step in 0..<400 {
+    match next(4) {
+      0 => items.insert(next(items.length() + 1), item())
+      1 => if items.length() > 0 { let _ = items.remove(next(items.length())) }
+      2 => if items.length() > 0 { items[next(items.length())] = item() }
+      _ => ()
+    }
+    let now = index_of(Some(was.choices), ["", "n", "ne", "o", "z"][next(5)])
+    for id in 0..<now.choices.ids.next {
+      debug_assert(now.place(now.valid_at, id) == walked(now.valid.length(), fn(i) { now.valid[i] == id }), "step \{step}: \{id} among those to choose")
+      debug_assert(now.place(now.row_at, id) == walked(now.rows.length(), fn(i) { now.rows[i] == CommandChoice(id) }), "step \{step}: \{id} among the rows")
+    }
+    let n = now.valid.length()
+    let there = walked(n, fn(i) { lit == Some(now.valid[i]) })
+    let stood = walked(was.valid.length(), fn(i) { lit == Some(was.valid[i]) })
+    let want = match stood {
+      _ if there is Some(_) => lit
+      Some(i) if n > 0 => {
+        gone = gone + 1
+        Some(now.valid[if i < n { i } else { n - 1 }])
+      }
+      _ => now.first()
+    }
+    let kept = now.keep(was, lit)
+    debug_assert(kept == want, "step \{step}: the highlight")
+    lit = now.step(kept, next(2) == 0, false)
+    was = now
+  }
+  debug_assert(gone > 40, "\{gone} times its choice was gone")
 }
 
 test "command dialog: opened over a page's open dialog, it is drawn over it and the first Escape closes it alone, the next the dialog" {

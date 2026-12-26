@@ -563,7 +563,7 @@ def test_window_key_gate():
     for name in ("rows.pion", "../../mobile_pages/src/screen.pion"):
         rc, out = arch(name, "pub fn R(r : view::View, on : () -> Bool) -> Unit { let _ = motion::moves_for(r, on) }\n")
         assert rc == 1 and "[WAY_BYPASS]" in out, f"expected what moves in no feel to fail:\n{out}"
-    rc, out = arch("rows.pion", "// motion::moves_for(r, on)\npub fn R(r : view::View, on : () -> Bool) -> Unit { let _ = mobile_tokens::makes_way_for(r, on, mobile_tokens::m_move) }\n")
+    rc, out = arch("rows.pion", "// motion::moves_for(r, on)\npub fn R(r : view::View, on : () -> Bool) -> Unit { r.reacts(on, fn(_now) { reshape_go(r, [], mobile_tokens::m_move) }) }\n")
     assert "[WAY_BYPASS]" not in out, f"expected what makes way in the feel to pass:\n{out}"
 
     modal = "pub fn Panel(r : view::View) -> view::View { r.modal(view::Live::Is(true)) }\n"
@@ -835,7 +835,7 @@ def test_smooth_arcs_and_press_gate():
         ("HOVER_WITHOUT_PRESS", "pub fn A(v : view::View) -> Unit { let _ = v.ground(view::Live::By(fn() { if v.hovered() { 1L } else { 0L } })) }\n"),
         ("HELD_GATES_PRESS_SHOWN", "pub fn A(v : view::View) -> Unit { let _ = mobile_tokens::way_on(v, fn() { v.window_held() && v.press_shown() }) }\n"),
         ("WORDS_FOLLOW", "pub fn A(parent : view::View, label~ : String) -> view::View { parent }\n"),
-        ("WORDS_FOLLOW", "pub fn A(parent : view::View, chevron~ : String) -> view::View { parent }\n"),
+        ("WORDS_FOLLOW", "pub fn A(parent : view::View, key~ : String) -> view::View { parent }\n"),
         ("ARRAYS_FOLLOW", "pub fn A(parent : view::View, rows~ : Array[ARow]) -> view::View { parent }\n"),
         ("ARRAYS_FOLLOW", "pub fn A(parent : view::View, tones~ : Array[ATone]) -> view::View { parent }\n"),
         ("WORDS_NONE_ONCE", 'fn a_note(row : view::View, word : () -> String) -> Unit { let _ = Label(row, text=word).over(view::Live::By(fn() { word() == "" })) }\n'),

@@ -569,11 +569,6 @@ fn wf_named(spans : Array[WaterfallSpan]) -> Bool {
   false
 }
 
-///| `ids` in ascending order, in place.
-fn wf_sort_ints(ids : Array[Int]) -> Unit {
-  headless_core::array_sort_by(ids, fn(a : Int, b : Int) -> Int { if a < b { -1 } else if a > b { 1 } else { 0 } })
-}
-
 ///| The first of `ids` (ascending) at `lane` or past it, `ids.length()` where none is: `O(log L)`.
 fn wf_lane_from(ids : Array[Int], lane : Int) -> Int {
   let mut lo = 0
@@ -680,7 +675,7 @@ pub fn waterfall_build_index(
       }
     }
   }
-  wf_sort_ints(lane_ids)
+  lane_ids.sort()
   // (the farthest lane a span drawn stands in: a span with no time makes no lane)
   let lane_last = if lane_ids.length() > 0 { lane_ids[lane_ids.length() - 1] } else { -1 }
   let raw_idx : Array[Array[Int]] = []
@@ -1126,11 +1121,11 @@ pub fn waterfall_build_batch(
       }
     } else {
       rects.push(paint::rect(mx - 0.5, py0, 1.0, ph, color=mcol))
-      // (its dot over the first lane, whole inside the canvas: at its edges, and with no room over the lanes)
+      // (its dot over the first lane, never above the canvas where there is no room over the lanes; on its line at the
+      // canvas' ends too, where it reaches half past them)
       let r = desktop_tokens::graph_wf_dot_r
-      let dx = wf_max(r, wf_min(mx, w - r))
       let dy = wf_max(r, py0 - desktop_tokens::graph_wf_dot_gap - r)
-      shapes.push(paint::shape_of([(paint::circle(dx, dy, r, tol~), true)], fill=mcol))
+      shapes.push(paint::shape_of([(paint::circle(mx, dy, r, tol~), true)], fill=mcol))
     }
   }
   if spec.markers.length() > 0 {
@@ -1695,7 +1690,8 @@ pub fn a_waterfall_bar(
 }
 
 ///| A trace's names as they are drawn: a pool of words, some for each name (`names[g]` has `counts[g]`), made as the data
-///| comes and never let go; a span in sight takes one of its name's and keeps it till it is out of sight.
+///| comes and kept while there is room; a span in sight takes one of its name's and keeps it till it is out of sight or
+///| other data comes (`held`: which it has, by its place in the data).
 struct WaterfallNames {
   names : Array[String]
   counts : Array[Int]
@@ -1709,8 +1705,10 @@ fn waterfall_names() -> WaterfallNames {
 }
 
 ///| Room in the pool for `spans`' names: as many words for each as it names spans while all of them come to `most` at the
-///| most; past that an equal share each, those first named first. What is in it stays.
+///| most; past that an equal share each, those first named first. What is in it stays, but for the words these do not
+///| need where they need the room. They are dealt anew: a span of these is another than the one that stood in its place.
 fn WaterfallNames::hold(self : WaterfallNames, spans : Array[WaterfallSpan], most : Int) -> Unit {
+  self.held = Map::new()
   let want : Array[Int] = Array::make(self.names.length(), 0)
   let mut named = 0
   for s in spans {
@@ -1727,15 +1725,27 @@ fn WaterfallNames::hold(self : WaterfallNames, spans : Array[WaterfallSpan], mos
       }
     }
   }
-  let share = if named <= most || self.names.length() == 0 { most } else { most / self.names.length() }
-  let share = if share < 1 { 1 } else { share }
+  let mut kinds = 0
+  for w in want {
+    if w > 0 { kinds = kinds + 1 }
+  }
+  let share = if named <= most { most } else if kinds < most { most / kinds } else { 1 }
   let mut all = 0
-  for c in self.counts {
+  let mut short = 0
+  for g, c in self.counts {
+    if want[g] > share { want[g] = share }
+    if want[g] > c { short = short + want[g] - c }
     all = all + c
   }
+  let full = all + short > most
   for g in 0..<self.names.length() {
-    let to = if want[g] < share { want[g] } else { share }
-    while self.counts[g] < to && all < most {
+    if full && self.counts[g] > want[g] {
+      all = all - self.counts[g] + want[g]
+      self.counts[g] = want[g]
+    }
+  }
+  for g in 0..<self.names.length() {
+    while self.counts[g] < want[g] && all < most {
       self.counts[g] = self.counts[g] + 1
       all = all + 1
     }
@@ -1811,8 +1821,8 @@ fn wf_words(
   let named = canvas.memo(fn() -> Array[(Int, Int)] {
     pool.hold(index().spans, desktop_tokens::graph_wf_words_most)
     let out : Array[(Int, Int)] = []
-    for g in 0..<pool.names.length() {
-      out.push((g, pool.counts[g]))
+    for g, n in pool.counts {
+      if n > 0 { out.push((g, n)) }
     }
     out
   })

@@ -41,6 +41,8 @@ pub struct BenchConfig {
   mut words : Bool
   // The place among all of them of the variant the icons are drawn in; none: the look's own.
   mut icons : Option[Int]
+  // The clock the work is timed by (ms), the one `ui::set_work_clock` was given.
+  mut clock : () -> Double
 }
 
 ///|
@@ -54,6 +56,7 @@ pub let bench_config : BenchConfig = BenchConfig::{
   all_frames: false,
   words: false,
   icons: None,
+  clock: film::now_ms,
 }
 
 ///| The active display frame period (ms) for this run (`1000 / bench_config.hz`, default `4.167ms`).
@@ -93,6 +96,8 @@ pub struct BenchFrame {
   paint_ms : Double
   tree_ms : Double
   present_ms : Double
+  // (what was done to the app since the frame before, `Bench::act`: in `total_ms`)
+  acted_ms : Double
   total_ms : Double
   dirty_share : Double
   mut gpu_ms : Double
@@ -130,6 +135,8 @@ pub struct BenchPhase {
   name : String
   ms : Double
   frames : Array[BenchFrame]
+  // (each thing done to the app between two frames, ms: `Bench::act`)
+  acts : Array[Double]
   counts : BenchCounts
 }
 
@@ -161,6 +168,10 @@ pub struct BenchCheck {
 ///| Active recorder state for the running scenario.
 struct BenchRecorder {
   frames : Array[BenchFrame]
+  acts : Array[Double]
+  // (of `acts`, those no frame has been drawn since)
+  mut acted_ms : Double
+  mut acting : Bool
   mut phase : String
   mut phase_at : Double
   mut tester : Option[ui::Tester]
@@ -171,6 +182,9 @@ struct BenchRecorder {
 ///|
 let bench_rec : BenchRecorder = BenchRecorder::{
   frames: [],
+  acts: [],
+  acted_ms: 0.0,
+  acting: false,
   phase: "static",
   phase_at: 0.0,
   tester: None,
@@ -220,7 +234,8 @@ fn bench_frame_told(s : ui::FrameStats) -> Unit {
     paint_ms: p.paint_ms,
     tree_ms: p.tree_ms,
     present_ms: s.present_ms,
-    total_ms: s.total_ms,
+    acted_ms: bench_rec.acted_ms,
+    total_ms: s.total_ms + bench_rec.acted_ms,
     dirty_share: s.dirty_share,
     gpu_ms: match bench_rec.tester {
       Some(t) => bench_gpu_time(t)
@@ -229,6 +244,7 @@ fn bench_frame_told(s : ui::FrameStats) -> Unit {
   })
   bench_rec.made_was = made
   bench_rec.measured_was = measured
+  bench_rec.acted_ms = 0.0
 }
 
 fn bench_counts_zero() -> BenchCounts {
@@ -334,6 +350,8 @@ fn bench_native_text() -> Unit {
   cur.face_clear = native.face_clear
   cur.face_add_family = native.face_add_family
   cur.face_set_ligatures = native.face_set_ligatures
+  cur.face_set_features = native.face_set_features
+  cur.face_set_fallback = native.face_set_fallback
   cur.set_host_autospace = native.set_host_autospace
   cur.word_at = native.word_at
   hostapi::set_host(cur)
@@ -390,6 +408,8 @@ pub fn bench_window(body : (view::View) -> Unit) -> (view::View) -> Unit {
 ///| Open scenario `name` of `group` on `tree`, recording the initial `static` phase until settled.
 pub fn Bench::open(name : String, group : String, tree : (view::View) -> Unit, h~ : Double = bench_h) -> Bench {
   bench_rec.frames.clear()
+  bench_rec.acts.clear()
+  bench_rec.acted_ms = 0.0
   bench_rec.phase = "static"
   bench_rec.phase_at = 0.0
   bench_rec.tester = None
@@ -424,6 +444,8 @@ pub fn Bench::open(name : String, group : String, tree : (view::View) -> Unit, h
   t.check_looks(false)
   t.corners_look(false)
   t.set_frame_period(bench_frame_period())
+  // (an input draws no frame of its own: the display's next, as on a host)
+  t.frames_by_clock(true)
   bench_rec.tester = Some(t)
   if bench_rec.frames.length() > 0 && bench_rec.frames[0].gpu_ms < 0.0 {
     bench_rec.frames[0].gpu_ms = bench_gpu_time(t)
@@ -449,6 +471,7 @@ pub fn Bench::open(name : String, group : String, tree : (view::View) -> Unit, h
     name: "static",
     ms: t.time(),
     frames: bench_rec.frames.copy(),
+    acts: [],
     counts: bench_counts_since(before, bench_counts_now(t)),
   })
   bench_rec.phase = "between"
@@ -463,6 +486,7 @@ pub fn Bench::run(self : Bench, name : String, act : () -> Unit) -> Unit {
   bench_rec.phase = name
   bench_rec.phase_at = self.t.time()
   let from = bench_rec.frames.length()
+  bench_rec.acts.clear()
   let before = bench_counts_now(self.t)
   act()
   let frames : Array[BenchFrame] = []
@@ -473,9 +497,35 @@ pub fn Bench::run(self : Bench, name : String, act : () -> Unit) -> Unit {
     name,
     ms: self.t.time() - bench_rec.phase_at,
     frames,
+    acts: bench_rec.acts.copy(),
     counts: bench_counts_since(before, bench_counts_now(self.t)),
   })
   bench_rec.phase = "between"
+}
+
+///| `act` done to the app between two frames, on the clock the work is timed by: a finger or a key handed on, a signal
+///| set. The display shows none of it before both it and the next frame are done, so it is in that frame's time.
+pub fn Bench::act(_self : Bench, act : () -> Unit) -> Unit {
+  if bench_rec.acting {
+    // (a finger moved by what a scene drives: timed with it)
+    act()
+    return
+  }
+  bench_rec.acting = true
+  let from = (bench_config.clock)()
+  act()
+  let took = (bench_config.clock)() - from
+  bench_rec.acting = false
+  bench_rec.acts.push(took)
+  bench_rec.acted_ms = bench_rec.acted_ms + took
+}
+
+///| One turn of the display: its frame drawn where the app asks for one; whether it was. What was done to the app and
+///| brought none is no later frame's.
+pub fn Bench::tick(self : Bench) -> Bool {
+  let drew = self.t.frame_as_host()
+  bench_rec.acted_ms = 0.0
+  drew
 }
 
 ///| Walk `ms` of display frames as an on-demand host.
@@ -483,7 +533,7 @@ pub fn Bench::walk(self : Bench, ms : Double) -> Int {
   let end = self.t.time() + ms
   let mut drew = 0
   while self.t.time() < end - 0.001 {
-    if self.t.frame_as_host() {
+    if self.tick() {
       drew = drew + 1
     }
   }
@@ -495,7 +545,7 @@ pub fn Bench::settle(self : Bench, most : Double) -> Unit {
   let end = self.t.time() + most
   let mut quiet = 0
   while self.t.time() < end - 0.001 && quiet < 3 {
-    if self.t.frame_as_host() {
+    if self.tick() {
       quiet = 0
     } else {
       quiet = quiet + 1
@@ -516,11 +566,7 @@ pub fn Bench::middle(self : Bench, role : view::Role, label : String) -> (Double
 ///| Deliver a pointer event (`0` down, `1` move, `2` up) at `(x, y)`.
 pub fn Bench::pointer(self : Bench, kind : Int, x : Double, y : Double) -> Unit {
   self.events.push(BenchEvent::{ phase: bench_rec.phase, at: self.t.time() - bench_rec.phase_at, kind, x, y })
-  if kind == 1 {
-    self.t.move_to(x, y)
-  } else {
-    self.t.touch(kind, x, y)
-  }
+  self.act(fn() { if kind == 1 { self.t.move_to(x, y) } else { self.t.touch(kind, x, y) } })
 }
 
 ///| Move the desktop pointer to `(x, y)` and walk `after` ms of frames.
@@ -561,14 +607,14 @@ pub fn Bench::drag(
   after~ : Double = 500.0,
 ) -> Unit {
   self.pointer(0, x0, y0)
-  let _ = self.t.frame_as_host()
+  let _ = self.tick()
   let steps = (ms / bench_frame_period()).ceil().to_int()
   let n = if steps < 1 { 1 } else { steps }
   for k = 1; k <= n; k = k + 1 {
     let f = k.to_double() / n.to_double()
     self.events.push(BenchEvent::{ phase: bench_rec.phase, at: self.t.time() - bench_rec.phase_at, kind: 1, x: x0 + (x1 - x0) * f, y: y0 + (y1 - y0) * f })
-    self.t.touch(1, x0 + (x1 - x0) * f, y0 + (y1 - y0) * f)
-    let _ = self.t.frame_as_host()
+    self.act(fn() { self.t.touch(1, x0 + (x1 - x0) * f, y0 + (y1 - y0) * f) })
+    let _ = self.tick()
   }
   if hold > 0.0 {
     let _ = self.walk(hold)
@@ -581,8 +627,8 @@ pub fn Bench::drag(
 pub fn Bench::drive(self : Bench, ms : Double, step : (Double) -> Unit) -> Unit {
   let n = (ms / bench_frame_period()).ceil().to_int()
   for k = 1; k <= n; k = k + 1 {
-    step(k.to_double() / n.to_double())
-    let _ = self.t.frame_as_host()
+    self.act(fn() { step(k.to_double() / n.to_double()) })
+    let _ = self.tick()
   }
   let _ = self.walk(300.0)
 }
@@ -590,21 +636,21 @@ pub fn Bench::drive(self : Bench, ms : Double, step : (Double) -> Unit) -> Unit 
 ///| Press the key `code` (with `mods`) and walk `after` ms of frames.
 pub fn Bench::key(self : Bench, code : Int, mods~ : Int = 0, after~ : Double = 120.0) -> Unit {
   self.events.push(BenchEvent::{ phase: bench_rec.phase, at: self.t.time() - bench_rec.phase_at, kind: 8, x: code.to_double(), y: 0.0 })
-  self.t.key(code, mods~)
+  self.act(fn() { let _ = self.t.key(code, mods~) })
   let _ = self.walk(after)
 }
 
 ///| Turn the wheel `dy` over `(x, y)` and walk `after` ms of frames.
 pub fn Bench::wheel(self : Bench, x : Double, y : Double, dy : Double, after~ : Double = 120.0) -> Unit {
   self.events.push(BenchEvent::{ phase: bench_rec.phase, at: self.t.time() - bench_rec.phase_at, kind: 7, x, y: dy })
-  self.t.wheel(x, y, dy)
+  self.act(fn() { self.t.wheel(x, y, dy) })
   let _ = self.walk(after)
 }
 
 ///| Turn the wheel `dx` across over `(x, y)` (a trackpad's sideways swipe) and walk `after` ms of frames.
 pub fn Bench::wheel_across(self : Bench, x : Double, y : Double, dx : Double, after~ : Double = 120.0) -> Unit {
   self.events.push(BenchEvent::{ phase: bench_rec.phase, at: self.t.time() - bench_rec.phase_at, kind: 7, x, y: 0.0 })
-  self.t.wheel_with(x, y, dx, 0.0, 0)
+  self.act(fn() { self.t.wheel_with(x, y, dx, 0.0, 0) })
   let _ = self.walk(after)
 }
 
@@ -633,7 +679,7 @@ pub fn Bench::count(self : Bench, role : view::Role, label : String) -> Int {
 pub fn Bench::type_slowly(self : Bench, text : String) -> Unit {
   for i = 0; i < text.length(); i = i + 1 {
     self.events.push(BenchEvent::{ phase: bench_rec.phase, at: self.t.time() - bench_rec.phase_at, kind: 9, x: text.code_unit_at(i).to_double(), y: 0.0 })
-    self.t.type_text(text.slice(i, i + 1).to_string())
+    self.act(fn() { self.t.type_text(text.slice(i, i + 1).to_string()) })
     let _ = self.walk(50.0)
   }
   let _ = self.walk(300.0)

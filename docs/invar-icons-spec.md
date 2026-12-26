@@ -8,7 +8,7 @@ Open **Icons** in the Playground, or `#/icons`. A category on the left, the icon
 
 ## Outside an app
 
-`glyph_svg(name, size~, variant~, ink?)` writes an icon as an SVG file, `animated_glyph_svg(name, size~, ms~, progress~, variant~, feel~, ink?)` one that plays its motion. Both are whole files: paste one into a page, save it, or open it in a drawing tool. Neither needs a script, a style sheet or an id, so the same one may stand on a page many times.
+`glyph_svg(icon, size~, variant~, ink?)` writes an icon as an SVG file, `animated_glyph_svg(icon, size~, ms~, progress~, variant~, feel~, ink?)` one that plays its motion. Both are whole files: paste one into a page, save it, or open it in a drawing tool. Neither needs a script, a style sheet or an id, so the same one may stand on a page many times.
 
 - Write it at the `size` it is shown at (24 unless said). The line grows slower than the icon: 1.5 at 16, 1.68 at 20, 1.84 at 24. A file of 24 scaled down to 16 has a line of 1.22, thinner than the app's.
 - Colour is `currentColor`, so an icon pasted into a page takes the colour of the words round it. In an `<img>` there are none: say `ink`.
@@ -39,13 +39,13 @@ A **manner** (`IconManner`) is one word for five that belong together, and the s
 | `Editorial` | `R1` | `S1` | `Outlined` | `Upright` | `Restrained` | reading, set type |
 
 ```pion
-desktop_tokens::provide_look(v, fn(p) { p.with_icon_manner(desktop_tokens::IconManner::Athletic) })
+desktop_tokens::provide_look(root, fn(p) { p.with_icon_manner(desktop_tokens::IconManner::Athletic) })
 ```
 
 `SuitePreset::icon_manner` reads it back, and is nothing where the choices are no manner's. Each choice can be said by itself, for a whole suite or for a subtree. For example, a view can draw compact square corners as follows.
 
 ```pion
-desktop_tokens::provide_look(v, fn(p) {
+desktop_tokens::provide_look(root, fn(p) {
   { ..p, icons: desktop_tokens::IconStyle::Invar,
     icon_variant: { ..desktop_tokens::IconVariant::default(), corner: desktop_tokens::IconCorner::R0Sharp } }
 })

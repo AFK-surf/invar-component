@@ -76,6 +76,8 @@ fn amount_pair_test_tree(
   android~ : Bool = false,
   w~ : Double = 393.0,
   moving~ : Bool = false,
+  kind~ : AmountPairKind = AmountPairKind::Joined,
+  in_card~ : Bool = false,
 ) -> ui::Tester {
   ui::Tester::tree(amount_pair_test_screen(dark, android, rig.menu, fn(col) {
     if moving { mobile_tokens::provide_icon_motion(col) }
@@ -84,21 +86,32 @@ fn amount_pair_test_tree(
     } else {
       None
     }
-    let _ = AmountPair(
-      col,
-      state=rig.state,
-      units=fn() { units },
-      menu=rig.menu,
-      words=fn() { words },
-      rules~,
-      separator~,
-      rate?=rate_fn,
-      max=fn() { rig.max_sig.get() },
-      clamp_max~,
-      disabled=fn() { rig.off.get() },
-      on_change=fn(a, b, side) { rig.changes.push((a, b, side)) },
-      on_swap=fn(u0, u1) { rig.swaps.push((u0, u1)) },
-    )
+    let pair = fn(at : view::View) -> Unit {
+      let _ = AmountPair(
+        at,
+        state=rig.state,
+        units=fn() { units },
+        menu=rig.menu,
+        words=fn() { words },
+        rules~,
+        separator~,
+        rate?=rate_fn,
+        max=fn() { rig.max_sig.get() },
+        clamp_max~,
+        disabled=fn() { rig.off.get() },
+        on_change=fn(a, b, side) { rig.changes.push((a, b, side)) },
+        on_swap=fn(u0, u1) { rig.swaps.push((u0, u1)) },
+        kind~,
+      )
+    }
+    if in_card {
+      let _ = Surface(col, kind=SurfaceKind::Well, children=fn(card : view::View) -> Unit {
+        let _ = card.padding(view::Live::Is((mobile_tokens::sp_16, mobile_tokens::sp_16, mobile_tokens::sp_16, mobile_tokens::sp_16)))
+        pair(card)
+      })
+    } else {
+      pair(col)
+    }
   }), w=w, h=760.0, platform=if android { 2 } else { 1 }, dark=dark)
 }
 
@@ -114,12 +127,19 @@ fn amount_pair_test_type(t : ui::Tester, field : ui::Field, typed : String) -> U
   t.frames(3)
 }
 
-///|
-fn amount_pair_test_tap_button(t : ui::Tester, label : String) -> Unit {
+///| The one button called `label` pressed in its middle, the finger down for a frame as a real one is.
+fn amount_pair_test_press(t : ui::Tester, label : String) -> Unit {
   let bs = t.all(view::Role::Button, label~)
   debug_assert(bs.length() == 1, "expected 1 button '\{label}', got \{bs.length()}")
   let (x, y, w, h) = bs[0].rect
-  t.tap(x + w / 2.0, y + h / 2.0)
+  t.touch(0, x + w / 2.0, y + h / 2.0)
+  t.frame()
+  t.touch(2, x + w / 2.0, y + h / 2.0)
+}
+
+///|
+fn amount_pair_test_tap_button(t : ui::Tester, label : String) -> Unit {
+  amount_pair_test_press(t, label)
   t.frames(4)
 }
 
@@ -227,6 +247,41 @@ test "amount_pair: last-edited unrounded anchor prevents round-trip drift across
   debug_assert(rig.state.to_unit.get() == 2, "to unit changed to mm")
   debug_assert(rig.state.from_raw() == "3.123", "from anchor untouched")
   debug_assert(rig.state.to_raw() == "79", "3.123 in = 79 mm: \{rig.state.to_raw()}")
+}
+
+///|
+test "amount_pair: an amount a host writes in the change that gives other units is the one typed; written on both sides, the side last typed on" {
+  // (10 in = 25.4 cm till then; what is written, then what each side says of it)
+  let cases : Array[(Option[String], Option[String], AmountPairSide, String, String)] = [
+    (Some("5.08"), None, AmountPairSide::From, "5.08", "2"),
+    (None, Some("5"), AmountPairSide::To, "12.7", "5"),
+    (Some("25.4"), Some("10"), AmountPairSide::From, "25.4", "10"),
+    (Some("50.8"), Some("10"), AmountPairSide::From, "50.8", "20"),
+  ]
+  for c in cases {
+    let (from, to, side, from_now, to_now) = c
+    let rig = AmountPairTestRig::new(from_text="10")
+    let t = amount_pair_test_tree(rig)
+    t.frames(5)
+    rig.changes.clear()
+    signals::batch(fn() {
+      rig.state.from_unit.set(1)
+      rig.state.to_unit.set(0)
+      match from {
+        Some(s) => rig.state.from_field.set(s, caret=s.length())
+        None => ()
+      }
+      match to {
+        Some(s) => rig.state.to_field.set(s, caret=s.length())
+        None => ()
+      }
+    })
+    t.frames(3)
+    let said = "\{rig.state.from_raw()} cm, \{rig.state.to_raw()} in, anchor \{rig.state.anchor().1}, told \{rig.changes.length()}"
+    debug_assert(rig.state.from_raw() == from_now && rig.state.to_raw() == to_now, "\{from_now} and \{to_now}: \{said}")
+    debug_assert(rig.state.anchor() == (side, if side == AmountPairSide::From { from_now } else { to_now }), "what was written is kept: \{said}")
+    debug_assert(rig.changes == [(from_now, to_now, side)], "told once: \{said}")
+  }
 }
 
 ///|
@@ -413,6 +468,55 @@ test "amount_pair: comma separator and lifecycle unmount disposal" {
   rig.max_sig.set(Some("5"))
   t.frames(4)
   debug_assert(rig.state.rate_ok.get(), "disposed subscription did not mutate rate_ok after unmount")
+}
+
+///|
+test "amount_pair: what a host writes while the pair does not stand is there as it stands again, worked out and nothing told" {
+  let show = signals::signal(true)
+  let rig = AmountPairTestRig::new(from_text="10")
+  let t = ui::Tester::tree(amount_pair_test_screen(false, false, rig.menu, fn(col) {
+    col.pick(fn() { show.get() }, fn(slot, on) {
+      if on {
+        let _ = AmountPair(
+          slot,
+          state=rig.state,
+          units=fn() { amount_pair_test_units() },
+          menu=rig.menu,
+          on_change=fn(a, b, side) { rig.changes.push((a, b, side)) },
+        )
+      }
+    }, at_once=true)
+  }), w=393.0, h=700.0, platform=1, dark=false)
+  t.frames(4)
+  for c in [(AmountPairSide::From, "20", "50.8"), (AmountPairSide::To, "2", "5.08"), (AmountPairSide::From, "", "")] {
+    let (side, from_now, to_now) = c
+    show.set(false)
+    t.frames(2)
+    match side {
+      From => rig.state.from_field.set(from_now, caret=from_now.length())
+      To => rig.state.to_field.set(to_now, caret=to_now.length())
+    }
+    show.set(true)
+    t.frames(2)
+    let wanted = (from_now, to_now)
+    let now = (rig.state.from_raw(), rig.state.to_raw())
+    debug_assert(now == wanted && rig.state.anchor().0 == side, "\{wanted.0} in = \{wanted.1} cm: \{now.0}, \{now.1}")
+  }
+  debug_assert(rig.changes.is_empty(), "told of nothing: \{rig.changes.length()}")
+}
+
+///|
+test "amount_pair: a host says which side is the one typed: what that side shows stays as the other's unit changes" {
+  let rig = AmountPairTestRig::new(from_text="3.12")
+  let t = amount_pair_test_tree(rig)
+  t.frames(4)
+  let shown = rig.state.to_raw()
+  rig.state.anchor_side.set(AmountPairSide::To)
+  t.frames(2)
+  rig.state.from_unit.set(3)
+  t.frames(2)
+  let now = (rig.state.from_raw(), rig.state.to_raw())
+  debug_assert(shown == "7.9" && now == ("0.26", "7.9"), "7.9 cm is 0.26 ft: \{now.0} ft, \{now.1} cm (\{shown})")
 }
 
 ///|
@@ -825,5 +929,321 @@ test "amount_pair: the app chooses icon motion and by default both swaps land im
     mobile_audit::walk_on(t, 120)
   }
   mobile_audit::assert_idle_quiet(t, label="still swap")
+  t.dispose()
+}
+
+///| What is drawn of a pair now: how far down each unit's name (`in`, `cm`), each number by the side it is typed in, and
+///| the two titles stand, and how much of each is seen.
+struct AmountPairSeen {
+  inch : (Double, Double)
+  cm : (Double, Double)
+  numbers : Array[Double]
+  from : (Double, Double)
+  to : (Double, Double)
+  rate : (Double, Double)
+}
+
+///| What `t` draws now, the numbers' nodes `numbers` (`amount_pair_test_numbers`).
+fn amount_pair_test_seen(t : ui::Tester, numbers : Array[view::NodeId]) -> AmountPairSeen {
+  let line = fn(words : String) -> (Double, Double) {
+    for d in t.drawn() {
+      if d.words == words { return (d.y, mobile_audit::seen_alpha(d)) }
+    }
+    (-1.0, 0.0)
+  }
+  let at : Array[Double] = [-1.0, -1.0]
+  for d in t.drawn() {
+    for i, id in numbers {
+      if d.id == id { at[i] = d.y }
+    }
+  }
+  AmountPairSeen::{ inch: line("in"), cm: line("cm"), numbers: at, from: line("From"), to: line("To"), rate: (line("1 in = 2.54 cm").1, line("1 cm = 0.3937 in").1) }
+}
+
+///| Whether what reads `words` is drawn after all else in the pair (`View::drawn_over_in`).
+fn amount_pair_test_raised(t : ui::Tester, words : String) -> Bool {
+  match ui::view_tree() {
+    Some(tree) => {
+      for d in t.drawn() {
+        for r in tree.raised_blocks() {
+          if d.words == words && tree.holds(r.1, d.id) { return true }
+        }
+      }
+      false
+    }
+    None => false
+  }
+}
+
+///| The nodes the two numbers are typed in, `From`'s first.
+fn amount_pair_test_numbers(t : ui::Tester) -> Array[view::NodeId] {
+  let ids : Array[view::NodeId] = []
+  for w in t.drawn_words_found() {
+    if w.3 == "0" { ids.push(w.0.id) }
+  }
+  debug_assert(ids.length() == 2, "two numbers: \{ids.length()}")
+  ids
+}
+
+///| What `t` draws inside a fade (`View::group_alpha`: a layer opened, `14`, and closed, `15`) and outside the box that
+///| fade was measured to, so lost with it: how many.
+fn amount_pair_test_lost(t : ui::Tester) -> Int {
+  let open : Array[(Double, Double)] = []
+  let mut lost = 0
+  for d in t.drawn_order() {
+    let (kind, _, y, _, h, _) = d
+    match kind {
+      14 => open.push((y, y + h))
+      15 => { let _ = open.pop() }
+      _ => {
+        for box in open {
+          if y >= box.1 || y + h <= box.0 { lost = lost + 1 }
+        }
+      }
+    }
+  }
+  lost
+}
+
+///| A swap the host makes, `From` in inches and `10` typed there till then: the two units and the amount typed, one change
+///| as a handler's is.
+fn amount_pair_test_host_swaps(rig : AmountPairTestRig) -> Unit {
+  signals::batch(fn() {
+    rig.state.from_unit.set(1)
+    rig.state.to_unit.set(0)
+    rig.state.anchor_side.set(AmountPairSide::To)
+    rig.state.to_field.set("10", caret=2)
+  })
+}
+
+///| What a finger finds in the middle of the swap now.
+fn amount_pair_test_at_swap(t : ui::Tester) -> view::Target {
+  let (x, y, w, h) = t.all(view::Role::Button, label="Swap units")[0].rect
+  match ui::view_tree() {
+    Some(tree) => tree.target_at(x + w / 2.0, y + h / 2.0)
+    None => view::Target::Nothing
+  }
+}
+
+///|
+test "amount_pair: a swap takes each number and its unit from where the other stood to its place, nothing laid out on the way: the one that comes up whole over all it passes, the other gone as they pass, the titles where they stand, the rate said one after the other; the swap found by a finger and no number read out off all the while; pressed again on the way, they go back from where they are drawn" {
+  for i, look in [(AmountPairKind::Joined, false, false), (Joined, true, false), (Joined, false, true), (StackedCards, false, false), (StackedCards, true, false)] {
+    let (kind, most, in_card) = look
+    let rig = AmountPairTestRig::new(from_text="10", max=if most { Some("40") } else { None })
+    let t = amount_pair_test_tree(rig, kind~, in_card~)
+    t.frames(5)
+    let ids = amount_pair_test_numbers(t)
+    let rest = amount_pair_test_seen(t, ids)
+    let apart = rest.cm.0 - rest.inch.0
+    debug_assert(apart > 100.0 && rest.to.1 == 1.0 && rest.rate == (1.0, 0.0), "\{i}: at rest: \{apart}")
+    let seen : Array[AmountPairSeen] = []
+    let changed : Array[Bool] = []
+    let mut under = false
+    let swap = amount_pair_test_at_swap(t)
+    let mut taken = false
+    let mut off = false
+    let read = fn(t : ui::Tester) -> Double {
+      seen.push(amount_pair_test_seen(t, ids))
+      let at = seen[seen.length() - 1].cm.0
+      if at > rest.inch.0 + 1.0 && !amount_pair_test_raised(t, "cm") { under = true }
+      if amount_pair_test_at_swap(t) != swap { taken = true }
+      for s in t.all(view::Role::TextField) {
+        if s.disabled { off = true }
+      }
+      at
+    }
+    let (up, laid) = mobile_audit::motion_track(t, fn() { amount_pair_test_press(t, "Swap units") }, read, frames=40, changed~)
+    for fault in [mobile_audit::way_fault(up, from=rest.cm.0, to=rest.inch.0, most=apart * 0.2), mobile_audit::motion_fault(laid, changed~)] {
+      match fault {
+        Some(f) => debug_assert(false, "\{i}: \{f}")
+        None => ()
+      }
+    }
+    debug_assert(!under, "\{i}: the one that comes up is drawn over the rule and either card")
+    let mut gone = false
+    for k, s in seen {
+      // (as far down as the other has come up; a number and its unit are one)
+      debug_assert((s.cm.0 - rest.inch.0 + s.inch.0 - rest.cm.0).abs() < 0.05, "\{i}.\{k}: both on one way: \{s.cm.0}, \{s.inch.0}")
+      debug_assert((s.numbers[0] - s.cm.0 - rest.numbers[0] + rest.inch.0).abs() < 0.05 && (s.numbers[1] - s.inch.0 - rest.numbers[1] + rest.cm.0).abs() < 0.05, "\{i}.\{k}: the numbers with their units")
+      debug_assert(s.from == rest.from && s.to.0 == rest.to.0, "\{i}.\{k}: the titles stand")
+      debug_assert(s.cm.1 == 1.0, "\{i}.\{k}: whole: \{s.cm.1}")
+      debug_assert((s.inch.0 - s.cm.0).abs() > mobile_tokens::amount_unit_h / 2.0 || s.inch.1 < 0.12, "\{i}.\{k}: gone as they pass: \{s.inch.0}, \{s.cm.0}, \{s.inch.1}")
+      debug_assert(s.rate.0 < 0.01 || s.rate.1 < 0.01, "\{i}.\{k}: one rate at a time")
+      gone = gone || (s.rate.0 > 0.01 && s.rate.0 < 0.99)
+    }
+    let last = seen[seen.length() - 1]
+    debug_assert(gone && last.rate == (0.0, 1.0) && last.inch.1 == 1.0 && last.to.1 == 1.0, "\{i}: all there at the end")
+    mobile_audit::assert_idle_quiet(t, label="swapped \{i}")
+    // (swapped back, and pressed again on the way: the one coming up goes on as it goes, turns, and is back in its place)
+    amount_pair_test_press(t, "Swap units")
+    t.frames(4)
+    let on_way = amount_pair_test_seen(t, ids)
+    debug_assert(on_way.inch.0 < rest.cm.0 - 40.0 && on_way.inch.0 > rest.inch.0 + 20.0, "\{i}: on the way: \{on_way.inch.0}")
+    seen.clear()
+    let _ = mobile_audit::motion_track(t, fn() { amount_pair_test_press(t, "Swap units") }, read, frames=40)
+    debug_assert(rig.swaps.length() == 3, "\{i}: pressed though a number passes over it: \{rig.swaps.length()}")
+    let mut was = on_way
+    for k, s in seen {
+      debug_assert((s.inch.0 - was.inch.0).abs() < apart * 0.2 * (if k == 0 { 2.0 } else { 1.0 }), "\{i}.\{k}: from where it is drawn: \{was.inch.0} to \{s.inch.0}")
+      debug_assert(s.inch.1 == 1.0, "\{i}.\{k}: still whole over the other")
+      was = s
+    }
+    debug_assert((was.inch.0 - rest.cm.0).abs() < 0.05 && (was.cm.0 - rest.inch.0).abs() < 0.05 && was.cm.1 == 1.0 && was.to.1 == 1.0, "\{i}: each in its place")
+    debug_assert(!taken, "\{i}: the swap found by a finger whatever passes over it")
+    debug_assert(!off, "\{i}: neither number read out off")
+    mobile_audit::assert_idle_quiet(t, label="turned back \{i}")
+    t.dispose()
+  }
+}
+
+///|
+test "amount_pair: a swap the host makes goes the same way, units traded under an amount that stays do not, nor does the rate said turn as it moves by itself; on the way a number keeps its keys, takes what a screen reader writes and is found by a finger as it comes to its place; with motion reduced it is at once" {
+  let rig = AmountPairTestRig::new(from_text="10")
+  let t = amount_pair_test_tree(rig)
+  t.frames(5)
+  let ids = amount_pair_test_numbers(t)
+  let rest = amount_pair_test_seen(t, ids)
+  let trade = fn() {
+    let (from, to) = (rig.state.from_unit.untracked(), rig.state.to_unit.untracked())
+    rig.state.from_unit.set(to)
+    rig.state.to_unit.set(from)
+  }
+  // (the two units and the amount typed, one change as a handler's is)
+  signals::batch(fn() {
+    trade()
+    rig.state.anchor_side.set(AmountPairSide::To)
+    rig.state.to_field.set("10", caret=2)
+  })
+  t.frame()
+  let first = amount_pair_test_seen(t, ids)
+  debug_assert(first.cm.0 > rest.inch.0 + 100.0 && first.inch.0 < rest.cm.0 - 100.0, "from where the other stood: \{first.cm.0}, \{first.inch.0}")
+  mobile_audit::walk_on(t, 40)
+  let there = amount_pair_test_seen(t, ids)
+  debug_assert(rig.state.from_raw() == "25.4" && (there.cm.0 - rest.inch.0).abs() < 0.05 && (there.inch.0 - rest.cm.0).abs() < 0.05, "each in its place: \{there.cm.0}, \{there.inch.0}")
+  // (the units alone, `10` left where it is typed)
+  signals::batch(trade)
+  t.frame()
+  let alone = amount_pair_test_seen(t, ids)
+  debug_assert(rig.state.to_raw() == "10" && alone.inch.0 == rest.inch.0 && alone.cm.0 == rest.cm.0 && alone.numbers == rest.numbers, "at once: \{alone.inch.0}, \{alone.cm.0}")
+  mobile_audit::walk_on(t, 40)
+  // (typed in where it is drawn, the swap still going)
+  rig.state.to_field.focus()
+  t.frames(3)
+  amount_pair_test_press(t, "Swap units")
+  t.frames(3)
+  let typed = rig.state.to_field.text()
+  debug_assert(typed == "3.94" && amount_pair_test_seen(t, ids).inch.0 < rest.cm.0 - 20.0, "on the way: \{typed}")
+  t.backspace()
+  debug_assert(rig.state.to_field.focused() && rig.state.to_field.text() == "3.9", "its keys taken: \{rig.state.to_field.text()}")
+  mobile_audit::walk_on(t, 40)
+  // (written by a screen reader, then tapped, the swap still going)
+  rig.state.to_field.let_go()
+  amount_pair_test_press(t, "Swap units")
+  t.frames(3)
+  t.act(view::Role::TextField, view::Action::SetText("7"), label="To")
+  debug_assert(rig.state.to_raw() == "7", "what a screen reader writes taken: \{rig.state.to_raw()}")
+  t.frames(8)
+  debug_assert(!rig.state.to_field.focused() && (amount_pair_test_seen(t, ids).cm.0 - rest.cm.0).abs() > 0.5, "still on the way")
+  let (x, y, _, h) = t.all(view::Role::TextField, label="To")[0].rect
+  t.tap(x + 20.0, y + h / 2.0)
+  debug_assert(rig.state.to_field.focused(), "found by a finger as it comes")
+  mobile_audit::walk_on(t, 40)
+  t.dispose()
+
+  let live = AmountPairTestRig::new(from_text="10", rate=Some(2.5), use_rate=true)
+  let t = amount_pair_test_tree(live)
+  t.frames(5)
+  live.rate_sig.set(Some(2.54))
+  t.frame()
+  debug_assert(amount_pair_test_seen(t, amount_pair_test_numbers(t)).rate == (1.0, 0.0), "said at once")
+  t.dispose()
+
+  ui::set_reduced_motion(Some(true))
+  let still = AmountPairTestRig::new(from_text="10")
+  let t = amount_pair_test_tree(still)
+  t.frames(5)
+  let ids = amount_pair_test_numbers(t)
+  amount_pair_test_press(t, "Swap units")
+  t.frame()
+  let at = amount_pair_test_seen(t, ids)
+  ui::set_reduced_motion(None)
+  debug_assert(at.cm == (rest.inch.0, 1.0) && at.inch == (rest.cm.0, 1.0) && at.numbers == rest.numbers && at.to.1 == 1.0 && at.rate == (0.0, 1.0), "at once: \{at.cm.0}, \{at.inch.0}")
+  t.dispose()
+}
+
+///|
+test "amount_pair: turned off as its numbers trade places (a host waiting for the rate), and as a host swaps it while it is off, they go on to their places dimmed, the one that comes up over all it passes, and nothing of the pair is lost in a fade that is not its own" {
+  for i, look in [(AmountPairKind::Joined, false), (Joined, true), (StackedCards, false), (StackedCards, true)] {
+    let (kind, before) = look
+    let rig = AmountPairTestRig::new(from_text="10")
+    let t = amount_pair_test_tree(rig, kind~)
+    t.frames(5)
+    let ids = amount_pair_test_numbers(t)
+    let rest = amount_pair_test_seen(t, ids)
+    let off = mobile_tokens::press_off_alpha
+    let start = if before {
+      rig.off.set(true)
+      t.frames(2)
+      fn() { amount_pair_test_host_swaps(rig) }
+    } else {
+      amount_pair_test_press(t, "Swap units")
+      t.frames(3)
+      fn() { rig.off.set(true) }
+    }
+    let mut lost = 0
+    let mut bright = 0
+    let mut under = 0
+    let mut frames = 0
+    let _ = mobile_audit::motion_track(t, start, fn(t) {
+      let s = amount_pair_test_seen(t, ids)
+      frames = frames + 1
+      lost = lost + amount_pair_test_lost(t)
+      if s.cm.1 != off || s.from.1 != off || s.to.1 > off || s.inch.1 > off { bright = bright + 1 }
+      if s.cm.0 > rest.inch.0 + 1.0 && !amount_pair_test_raised(t, "cm") { under = under + 1 }
+      s.cm.0
+    }, frames=40)
+    let there = amount_pair_test_seen(t, ids)
+    debug_assert(frames > 8, "\{i}: on the way: \{frames}")
+    debug_assert(lost == 0, "\{i}: drawn in a fade that does not hold it: \{lost}")
+    debug_assert(bright == 0 && under == 0, "\{i}: dimmed, the one that comes up over the rest: \{bright}, \{under}")
+    debug_assert(there.cm == (rest.inch.0, off) && there.inch == (rest.cm.0, off) && there.to.1 == off, "\{i}: each in its place: \{there.cm.0}, \{there.inch.0}, \{there.inch.1}")
+    t.dispose()
+  }
+}
+
+///|
+test "amount_pair: the keys' focus on a unit stays on it as its side takes the other's, on the way and there, the ring round the capsule it has now" {
+  for side in 0..<2 {
+    let (stops, label, was, now) = if side == 0 { (2, "Source unit", "Inches", "Centimetres") } else { (5, "Target unit", "Centimetres", "Inches") }
+    let rig = AmountPairTestRig::new(from_text="10")
+    let t = amount_pair_test_tree(rig)
+    t.frames(5)
+    for _k in 0..<stops { t.tab() }
+    t.frames(2)
+    let on = fn() -> (String, String) { match t.focused() { Some(n) => (n.label, n.value); None => ("", "") } }
+    debug_assert(on() == (label, was), "a unit has the keys: \{on().0}, \{on().1}")
+    amount_pair_test_host_swaps(rig)
+    t.frames(3)
+    debug_assert(on() == (label, now), "on the way: \{on().0}, \{on().1}")
+    mobile_audit::walk_on(t, 40)
+    let faults = mobile_audit::focus_ring_faults(t)
+    debug_assert(on() == (label, now) && faults.is_empty(), "there: \{on().0}, \{on().1} \{faults.join(", ")}")
+    t.dispose()
+  }
+}
+
+///|
+test "amount_pair: a finger down on a unit as the host swaps the pair opens the unit's menu as it lifts, as it would have" {
+  let rig = AmountPairTestRig::new(from_text="10")
+  let t = amount_pair_test_tree(rig)
+  t.frames(5)
+  let (x, y, w, h) = t.all(view::Role::Button, label="Source unit")[0].rect
+  t.touch(0, x + w / 2.0, y + h / 2.0)
+  t.frames(3)
+  amount_pair_test_host_swaps(rig)
+  t.frames(3)
+  t.touch(2, x + w / 2.0, y + h / 2.0)
+  mobile_audit::walk_on(t, 60)
+  debug_assert(rig.menu.is_open(), "the press the finger began went with the pair's swap")
   t.dispose()
 }

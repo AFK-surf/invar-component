@@ -80,6 +80,22 @@ fn markdown_table_row(line : String) -> Array[Array[MdSpan]] {
   out
 }
 
+///| The table written in `lines`: as many columns as its head has, however far its rule or a row is written. A row whose line
+///| is as it was, under the head it was under (`was`), is the very same value.
+fn markdown_table_read(lines : Array[String], was : Option[(MdBlock, Array[String])]) -> MdBlock {
+  let (had, had_lines) = match was {
+    Some((Table(_, _, rows), l)) if l[0] == lines[0] => (rows, l)
+    _ => ([], [])
+  }
+  let head = markdown_table_row(lines[0])
+  let n = head.length()
+  let rows : Array[Array[Array[MdSpan]]] = []
+  for i in 2..<lines.length() {
+    rows.push(if i < had_lines.length() && had_lines[i] == lines[i] { had[i - 2] } else { markdown_table_filled(markdown_table_row(lines[i]), n, []) })
+  }
+  MdBlock::Table(head, markdown_table_filled(markdown_table_aligns(lines[1]), n, MdLeft), rows)
+}
+
 ///| The first `n` of `xs`, `none` for each it has not.
 fn markdown_table_filled[T](xs : Array[T], n : Int, none : T) -> Array[T] {
   let out : Array[T] = []
@@ -175,11 +191,22 @@ fn markdown_table_widths(whole : Array[Double], least : Array[Double], room : Do
   out
 }
 
-///| What says how wide the columns are: the table as it was written when it was last read, and the rows that do (the head
-///| the first of them).
+///| What says how wide the columns are: the table's lines as it was last read, and the rows that do (the head the first of
+///| them).
 struct MarkdownTableSized {
-  written : String
+  lines : Array[String]
   rows : Array[Array[Array[MdSpan]]]
+}
+
+///| Whether `lines` only go on after `was`: the last of those written on, others under it.
+fn markdown_table_goes_on(was : Array[String], lines : Array[String]) -> Bool {
+  let last = was.length() - 1
+  if last < 0 { return true }
+  if lines.length() <= last { return false }
+  for i in 0..<last {
+    if lines[i] != was[i] { return false }
+  }
+  lines[last].starts_with(was[last])
 }
 
 ///| What says how wide the columns are `now`, `was` what did. A table first seen, or with anything written before no longer as
@@ -188,9 +215,9 @@ struct MarkdownTableSized {
 fn markdown_table_sized(was : Option[MarkdownTableSized], now : MarkdownTableNow) -> MarkdownTableSized {
   let few = mobile_tokens::md_table_first_rows
   let most = match was {
-    Some(w) if now.written.starts_with(w.written) => {
+    Some(w) if markdown_table_goes_on(w.lines, now.lines) => {
       if w.rows.length() > few + 1 {
-        return MarkdownTableSized::{ written: now.written, rows: w.rows }
+        return MarkdownTableSized::{ lines: now.lines, rows: w.rows }
       }
       few
     }
@@ -200,12 +227,12 @@ fn markdown_table_sized(was : Option[MarkdownTableSized], now : MarkdownTableNow
   for i in 0..<(if now.rows.length() < most { now.rows.length() } else { most }) {
     rows.push(now.rows[i])
   }
-  MarkdownTableSized::{ written: now.written, rows }
+  MarkdownTableSized::{ lines: now.lines, rows }
 }
 
-///| How wide `table`'s columns' words are (followed): the cells of the rows that say so (`markdown_table_sized`) each measured
-///| once, again only where its words, their size or their face are others; the rows after them never.
-fn markdown_table_columns(table : view::View, n : Int, now : () -> MarkdownTableNow, room : () -> Double) -> () -> Array[Double] {
+///| How wide `table`'s columns' words are (followed), `first` the rows that say so (followed: `markdown_table_sized`): the cells
+///| of each measured once, again only where its words, their size or their face are others.
+fn markdown_table_columns(table : view::View, n : Int, first : () -> Array[Array[Array[MdSpan]]], room : () -> Double) -> () -> Array[Double] {
   // (two figures a cell, the least and the whole, a cell after another)
   let measure = table.tracks(fn() { [] }, fn() { 0.0 }, fn(cells, _room) {
     let out : Array[Double] = []
@@ -219,11 +246,8 @@ fn markdown_table_columns(table : view::View, n : Int, now : () -> MarkdownTable
   })
   let kept : Array[(Array[Array[MdSpan]], Array[Double])] = []
   let kept_as : signals::Ref[(Int, Double, Int)] = signals::ref_new((-1, 0.0, 0))
-  let sized : signals::Ref[Option[MarkdownTableSized]] = signals::ref_new(None)
   fn() {
-    let by = markdown_table_sized(sized.v, now())
-    sized.v = Some(by)
-    let first = by.rows
+    let first = first()
     let set_as = (table.words_redone(), table.words_scale(), table.words_face_now().unwrap_or(0))
     if kept_as.v != set_as {
       kept_as.v = set_as
@@ -254,8 +278,9 @@ fn markdown_table_columns(table : view::View, n : Int, now : () -> MarkdownTable
 }
 
 ///| What a table holds: its lines as they are written, its head's cells, how each column lines up, its rows' cells.
+#derive(Eq)
 struct MarkdownTableNow {
-  written : String
+  lines : Array[String]
   head : Array[Array[MdSpan]]
   aligns : Array[MdAlign]
   rows : Array[Array[Array[MdSpan]]]
@@ -277,12 +302,20 @@ fn markdown_table(
       let vp = ui::scroll_row(held, fill=false, bar=false, fn(across : view::View) -> Unit {
         let _ = across.box(fn(table : view::View) -> Unit {
           let _ = table.shrink(view::Live::Is(0.0)).says(view::Live::Is(Some(view::said(view::Role::Table, label=""))))
-          let columns = markdown_table_columns(table, n, now, fn() { room.width() })
-          let widths = signals::computed(fn(_) { columns() })
-          // (told to every cell: a column of another width lays out all of it, and it is told only then)
-          widths.set_broadcast(true)
-          let aligns = signals::computed(fn(_) { now().aligns })
+          // (what every cell follows is told to them only as it is another: words written in one row wake no cell of the rest)
+          let there = signals::untracked(now)
+          let sized = signals::ref_new(markdown_table_sized(None, there))
+          let first = signals::signal(sized.v.rows)
+          let aligns = signals::signal(there.aligns)
           aligns.set_broadcast(true)
+          table.reacts(now, at_start=false, fn(now : MarkdownTableNow) {
+            sized.v = markdown_table_sized(Some(sized.v), now)
+            first.set(sized.v.rows)
+            aligns.set(now.aligns)
+          })
+          let columns = markdown_table_columns(table, n, fn() { first.get() }, fn() { room.width() })
+          let widths = signals::computed(fn(_) { columns() })
+          widths.set_broadcast(true)
           let row = fn(r : view::View, cells : () -> Array[Array[MdSpan]], head : Bool) {
             let _ = r
             .row(view::Live::Is(true))
@@ -294,24 +327,17 @@ fn markdown_table(
             }
           }
           let _ = table.box(fn(r : view::View) -> Unit { row(r, fn() { now().head }, true) })
-          // (its rows in groups: what is out of sight is passed over a group at a time, a row added lays out its own)
-          let most = mobile_tokens::md_table_group_rows
+          // (its rows in groups: what is out of sight is passed over a group at a time, a row added lays out its own; each
+          // told as its own rows are others)
           table.each(fn() {
-            let out : Array[Int] = []
-            for g in 0..<(now().rows.length() + most - 1) / most {
-              out.push(g)
+            let out : Array[(Int, Array[(Int, Array[Array[MdSpan]])])] = []
+            for i, cells in now().rows {
+              if i % mobile_tokens::md_table_group_rows == 0 { out.push((i, [])) }
+              out[out.length() - 1].1.push((i, cells))
             }
             out
-          }, fn(g : Int) -> Int { g }, fn(group : view::View, g : signals::Signal[Int]) -> Unit {
-            let from = g.untracked() * most
-            group.each(fn() {
-              let all = now().rows
-              let out : Array[(Int, Array[Array[MdSpan]])] = []
-              for i in from..<(if from + most < all.length() { from + most } else { all.length() }) {
-                out.push((i, all[i]))
-              }
-              out
-            }, fn(r : (Int, Array[Array[MdSpan]])) -> Int { r.0 }, fn(r : view::View, cells : signals::Signal[(Int, Array[Array[MdSpan]])]) -> Unit {
+          }, fn(g : (Int, Array[(Int, Array[Array[MdSpan]])])) -> Int { g.0 }, fn(group : view::View, g : signals::Signal[(Int, Array[(Int, Array[Array[MdSpan]])])]) -> Unit {
+            group.each(fn() { g.get().1 }, fn(r : (Int, Array[Array[MdSpan]])) -> Int { r.0 }, fn(r : view::View, cells : signals::Signal[(Int, Array[Array[MdSpan]])]) -> Unit {
               row(r, fn() { cells.get().1 }, false)
               separator_over(r, inset=SeparatorInset::Leading(pad), end=pad, tone=SeparatorTone::Cut)
             }, at_once=true)

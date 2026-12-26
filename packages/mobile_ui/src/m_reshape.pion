@@ -1,73 +1,297 @@
-///| A control that changes size in place (a button's words): laid out once, at the change, as big as it comes to; then the
-///| compositor alone draws it there, and what stands beside it with it. Nothing is laid out on a frame of its way
-///| (`laid == 0`), at rest nothing is drawn (`idle == 0`); changed again on its way, it goes on from where it is drawn;
-///| with motion reduced it is there at once.
+///| What changes size in place (a button as its words do, a group opened, a list a row comes into): laid out once, at the
+///| change, as big as it comes to; then the compositor alone draws it there, and what stands round it with it. Nothing is
+///| laid out on a frame of its way (`laid == 0`), at rest nothing is drawn (`idle == 0`); changed again on its way, it
+///| goes on from where it is drawn; with motion reduced it is there at once.
 ///|
-///| What moves is worked out at its moment (`reshape_go`), from the control up to the nearest box holding it the change
-///| leaves as it was:
+///| Changes within a reactive flush are queued into the window's `ReshapeTurn` and settled in one batched pass via
+///| `signals::after_flush` (before the frame binds and paints):
 ///|
-///| - the control and every box holding it that changes draw their ground, and what cuts what they hold, from the shape
-///|   they stood in to the one they are laid out in: never what they hold, which goes itself;
-///| - everything else those boxes hold goes from where it was drawn to its place, what it holds with it;
-///| - what the control holds and said to go (`inside`) does the same, by as far as it goes past what holds it.
+///| - each changed box and every box holding it up to the nearest box the change leaves as it was draw their ground,
+///|   and what cuts what they hold, from the shape they stood in to the one they are laid out in;
+///| - everything else those boxes hold goes from where it was drawn to its place, what it holds with it, or, where that
+///|   changed as well, each on its own; what of it is further out of sight than the window is tall, before and after, is
+///|   there at once;
+///| - what each changed box holds and says to go (`inside`) does the same, by as far as it goes past what holds it.
 ///|
-///| A node takes one say of its drawn place and one of its ground: one a motion of its own moves (`motion_owns`) is left
-///| be, and one moved for two changes at the same moment goes once.
+///| Sibling-list batching scales as `O(N)` (each unique ancestor and child is walked once per batch, eliminating the
+///| original `O(N^2)` re-enumeration); overall cost is bounded by unique shared ancestors plus same-turn instantaneously
+///| grown boxes `G` (`way_of` linearly scans `grown` with an early break; `G` is typically 0-2). All per-window state
+///| lives in `ui::WindowSlot`, evicted cleanly when the window closes with zero teardown resurrection.
 
+import "headless_core"
 import "mobile_tokens"
 import "motion"
 import "signals"
 import "ui"
 import "view"
 
-///| A node the window's reshapes move: how far off its place it is drawn across and down (`0`, `1`), how far off its
-///| laid out shape its ground is drawn (left, top, width, height: `2` … `5`), each a way to `0`; and the moment of the
-///| act it last went for. Bound once.
+///| What a turn has on a way, or turns in a row that changed the same `boxes`: as that set out, from where to where, and how
+///| fast.
+struct ReshapePart {
+  boxes : Array[view::NodeId]
+  boxes_set : Map[view::NodeId, Bool]
+  from : Double
+  to : Double
+  speed : Double
+}
+
+///| A way of a node's, on `spec`: all its `parts` together. `landed`: how far off its place it was till the turn now told put
+///| it there at once.
+struct ReshapeWay {
+  way : motion::NodeWay
+  mut spec : motion::Spec
+  mut parts : Array[ReshapePart]
+  mut landed : Option[ReshapePart]
+  mut landed_at : Double
+}
+
+///| Its parts as they are at `at`, each on the spring all of it was sent on.
+fn ReshapeWay::parts_at(self : ReshapeWay, at : Double) -> Array[ReshapePart] {
+  let path = self.way.head_path()
+  let out : Array[ReshapePart] = []
+  for p in self.parts {
+    let (from, speed) = match path {
+      Some(on) if on.kind is view::HeadPathKind::Spring(ratio, k) => {
+        motion::Spec::Spring(ratio, k, 0.0, on.delay).value_at(at - on.start, on.dur, p.from, p.to, p.speed)
+      }
+      _ => (p.to, 0.0)
+    }
+    out.push(ReshapePart::{ ..p, from, speed })
+  }
+  out
+}
+
+///| A node the window's reshapes move: how far off its place it is drawn across and down, how much wider and taller than
+///| laid out its ground, each a way. Bound once. Of a list whose rows go on ways of their own too, what has those `there` at
+///| once. `followed`: changed itself, it is told as it is laid out nowhere.
 struct ReshapeNode {
   v : view::View
-  ways : Array[motion::NodeWay]
-  mut at : Double
+  ways : Array[ReshapeWay]
+  mut there : Option[() -> Unit]
+  mut followed : Bool
 }
 
-///| The nodes the window's reshapes move, by window and node.
-let m_reshape_nodes : Map[String, ReshapeNode] = Map::new()
+///| Which of its ways is down, and which its ground's: wider, taller.
+let m_reshape_down : Int = 1
 
-///| `v`'s key among the nodes of every window.
-fn m_reshape_key(v : view::View) -> String {
-  let id = v.id()
-  "\{v.tree_id()}:\{id.at}:\{id.gen}"
+///|
+let m_reshape_wider : Int = 2
+
+///|
+let m_reshape_taller : Int = 3
+
+///| Its way `i` is `parts` from `at` on, its cause's moment, together on `spec`.
+fn ReshapeNode::goes(self : ReshapeNode, i : Int, parts : Array[ReshapePart], spec : motion::Spec, at : Double) -> Unit {
+  let mut from = 0.0
+  let mut to = 0.0
+  let mut speed = 0.0
+  for p in parts {
+    from = from + p.from
+    to = to + p.to
+    speed = speed + p.speed
+  }
+  let w = self.ways[i]
+  w.parts = parts
+  w.spec = spec
+  mobile_tokens::put_way_at(w.way, self.v, from, to, spec, at, reach=1.0, tint=0.0, velocity=speed, marks_turn=true, gives=false)
 }
 
-///| The node `v` as the reshapes move it: bound once, its place drawn off and its ground drawn as its ways have them.
+///| One pending change queued for the current flush's batch.
+struct ReshapePending {
+  v : view::View
+  inside : Array[view::View]
+  spec : motion::Spec
+  at : Double
+  then : Option[(motion::Spec) -> Unit]
+}
+
+///| How far a node was sent (across, down, wider, taller), on which spring, and where it `stood`, in the window, for that.
+struct ReshapeSent {
+  stood : (Double, Double, Double, Double)
+  by : (Double, Double, Double, Double)
+  spec : motion::Spec
+}
+
+///| What a box beside a change holds, `held`, left at its place in it, for one of it `reflows`: that one may yet be told of
+///| in this turn, and then all of it goes as that change (`went`, `spec`) would have sent it.
+struct ReshapeKept {
+  box : view::View
+  held : Array[view::View]
+  went : Map[view::NodeId, (Double, Double)]
+  spec : motion::Spec
+}
+
+///| A box as tall as it ends at once (`reflows`), `by` taller than it stood, and how far over its new place that was
+///| (`up`, in the window, less than nothing where it goes down).
+#derive(Eq)
+struct ReshapeGrown {
+  id : view::NodeId
+  top : Double
+  up : Double
+  by : Double
+}
+
+///| A turn: all changes told before the same frame, batched per reactive flush and cleared once the frame lays out.
+struct ReshapeTurn {
+  pending : Array[Option[ReshapePending]]
+  pending_idx : Map[view::NodeId, Int]
+  mut flush_armed : Bool
+  mut boxes : Array[view::NodeId]
+  mut boxes_set : Map[view::NodeId, Bool]
+  sent : Map[view::NodeId, ReshapeSent]
+  told : Array[view::View]
+  told_set : Map[view::NodeId, Bool]
+  came : Array[view::View]
+  mut kept : Array[ReshapeKept]
+  mut grown : Array[ReshapeGrown]
+  mut on : Bool
+  mut cancel : () -> Unit
+  mut visits : Int
+}
+
+///| Fresh empty turn.
+fn m_reshape_turn_new() -> ReshapeTurn {
+  ReshapeTurn::{
+    pending: [],
+    pending_idx: Map::new(),
+    flush_armed: false,
+    boxes: [],
+    boxes_set: Map::new(),
+    sent: Map::new(),
+    told: [],
+    told_set: Map::new(),
+    came: [],
+    kept: [],
+    grown: [],
+    on: false,
+    cancel: fn() { () },
+    visits: 0,
+  }
+}
+
+///| Reset turn state after a frame lays out or on window dispose.
+fn ReshapeTurn::reset(self : ReshapeTurn) -> Unit {
+  self.pending.clear()
+  self.pending_idx.clear()
+  self.flush_armed = false
+  self.boxes = []
+  self.boxes_set = Map::new()
+  self.sent.clear()
+  self.told.clear()
+  self.told_set.clear()
+  self.came.clear()
+  self.kept = []
+  self.grown = []
+  self.on = false
+  self.cancel = fn() { () }
+}
+
+///| All per-window reshape state, owned by `ui::WindowSlot` and evicted on window close.
+struct ReshapeWin {
+  nodes : Map[view::NodeId, ReshapeNode]
+  tells : Map[view::NodeId, (Double) -> Unit]
+  turn : ReshapeTurn
+  mut disposing : Bool
+  mut bound : Bool
+  mut schedules : Int
+}
+
+///| Per-window slot: automatically evicted by Invar when its logical window instance closes.
+let m_reshape_slot : ui::WindowSlot[ReshapeWin] = ui::WindowSlot::new(fn() {
+  ReshapeWin::{
+    nodes: Map::new(),
+    tells: Map::new(),
+    turn: m_reshape_turn_new(),
+    disposing: false,
+    bound: false,
+    schedules: 0,
+  }
+})
+
+///| Read-only access to the current window's reshape state: never binds `owns` or resurrects a closing window.
+fn m_reshape_win_peek() -> Option[ReshapeWin] {
+  let w = m_reshape_slot.untracked()
+  if w.bound && !w.disposing { Some(w) } else { None }
+}
+
+///| Current window's reshape state, binding its one window-close cleanup on first use.
+fn m_reshape_win(v : view::View) -> ReshapeWin {
+  let w = m_reshape_slot.untracked()
+  if !w.bound && !w.disposing {
+    w.bound = true
+    let root = v.tree.root()
+    let _ = root.owns(fn() {
+      w.disposing = true
+      (w.turn.cancel)()
+      w.turn.reset()
+      for id in w.nodes.keys() {
+        if w.nodes.get(id) is Some(n) {
+          for rw in n.ways {
+            rw.way.stop()
+          }
+        }
+      }
+      w.nodes.clear()
+      w.tells.clear()
+    })
+  }
+  w
+}
+
+///| Number of tracked reshape nodes in the current live window (0 if none or closing).
+fn m_reshape_node_count() -> Int {
+  match m_reshape_win_peek() {
+    Some(w) => w.nodes.length()
+    None => 0
+  }
+}
+
+///| Whether the current window has an armed reshape turn waiting on `after_layout`.
+fn m_reshape_has_turn() -> Bool {
+  match m_reshape_win_peek() {
+    Some(w) => w.turn.on || w.turn.flush_armed
+    None => false
+  }
+}
+
+///| The node `v` as the reshapes move it: bound once, its place drawn off and its ground (where that is not its own)
+///| drawn as its ways have them.
 fn m_reshape_node(v : view::View) -> ReshapeNode {
-  let k = m_reshape_key(v)
-  match m_reshape_nodes.get(k) {
+  let w = m_reshape_win(v)
+  let id = v.id()
+  match w.nodes.get(id) {
     Some(n) => return n
     None => ()
   }
-  let n = ReshapeNode::{ v, ways: [], at: -1.0 }
-  for _i = 0; _i < 6; _i = _i + 1 {
-    n.ways.push(motion::NodeWay::new(0.0))
+  let n = ReshapeNode::{ v, ways: [], there: None, followed: false }
+  for _i in 0..<4 {
+    n.ways.push(ReshapeWay::{ way: motion::NodeWay::new(0.0), spec: mobile_tokens::m_move, parts: [], landed: None, landed_at: -1.0 })
   }
-  m_reshape_nodes.set(k, n)
-  let _ = v.owns(fn() {
-    for w in n.ways {
-      w.stop()
-    }
-    m_reshape_nodes.remove(k)
-  })
-  let _ = v.drawn_off(view::Live::By(fn() { (n.ways[0].shown(v), n.ways[1].shown(v)) }))
-  let _ = v.ground_drawn(view::Live::By(fn() {
-    let gx = n.ways[2].shown(v)
-    let gy = n.ways[3].shown(v)
-    let gw = n.ways[4].shown(v)
-    let gh = n.ways[5].shown(v)
-    if gx == 0.0 && gy == 0.0 && gw == 0.0 && gh == 0.0 {
-      view::ground_as_laid
-    } else {
-      view::GroundShape::{ dx: gx, dy: gy, dw: gw, dh: gh, corners: None }
-    }
-  }))
+  if !w.disposing {
+    w.nodes.set(id, n)
+    let _ = v.owns(fn() {
+      let (wider, taller) = (m_reshape_now(v, m_reshape_wider).0, m_reshape_now(v, m_reshape_taller).0)
+      w.nodes.remove(id)
+      for rw in n.ways {
+        rw.way.stop()
+      }
+      // (short of its place where nothing is any more, what makes way for it would be drawn over what stands before it;
+      // never land or reschedule during window teardown)
+      if !w.disposing && (wider < 0.0 || taller < 0.0) {
+        m_reshape_lands(v)
+      }
+    })
+    // (its own, whatever changed: what changed let go on its way, this goes on to its place)
+    signals::detached(fn() {
+      let _ = v.drawn_off(view::Live::By(fn() { (n.ways[0].way.shown(v), n.ways[m_reshape_down].way.shown(v)) }))
+      if motion_owned(v) {
+        return
+      }
+      let _ = v.ground_drawn(view::Live::By(fn() {
+        view::GroundShape::{ ..view::ground_as_laid, dw: n.ways[m_reshape_wider].way.shown(v), dh: n.ways[m_reshape_taller].way.shown(v) }
+      }))
+    })
+  }
   n
 }
 
@@ -76,23 +300,40 @@ fn m_reshape_apart(a : Double, b : Double) -> Bool {
   (a - b).abs() > 0.5
 }
 
-///| Way `i` of `n` from where it is drawn at `at`, `by` further off, to `0`.
-fn m_reshape_way(n : ReshapeNode, i : Int, by : Double, spec : motion::Spec, at : Double) -> Unit {
-  let w = n.ways[i]
-  mobile_tokens::make_way_from(w, n.v, w.value_at(at) + by, spec, at)
+///| Way `i` of `n` from where it is drawn at `at`, `by` further off for `turn`, to `0`.
+fn m_reshape_way(n : ReshapeNode, i : Int, by : Double, turn : ReshapeTurn, spec : motion::Spec, at : Double) -> Unit {
+  let mut from = by
+  let mut speed = 0.0
+  let parts : Array[ReshapePart] = []
+  // (put at its place by this turn already, it goes from where it was drawn all the same: that place was the turn's too)
+  if n.ways[i].landed is Some(p) && physical_equal(p.boxes, turn.boxes) && n.ways[i].landed_at == at {
+    from = from + p.from
+  }
+  n.ways[i].landed = None
+  n.ways[i].landed_at = -1.0
+  for p in n.ways[i].parts_at(at) {
+    let last = parts.length() - 1
+    if physical_equal(p.boxes, turn.boxes) || p.from.abs().max(p.speed.abs()) < 1.0 {
+      // (its own, and what is as good as home: that turn is over)
+      from = from + p.from
+      speed = speed + p.speed
+    } else if last >= 0 && parts[last].boxes == p.boxes {
+      // (a thing changed at every frame has one part for all of those turns)
+      parts[last] = ReshapePart::{ ..p, from: p.from + parts[last].from, to: 0.0, speed: p.speed + parts[last].speed }
+    } else {
+      parts.push(ReshapePart::{ ..p, to: 0.0 })
+    }
+  }
+  parts.push(ReshapePart::{ boxes: turn.boxes, boxes_set: turn.boxes_set, from, to: 0.0, speed })
+  n.goes(i, parts, spec, at)
 }
 
-///| Whether `v` can be moved for an act: alive, staying, placed before, and its say not another motion's.
-fn m_reshape_free(v : view::View) -> Bool {
-  v.alive() && !v.leaving_now() && v.was_placed() && !motion_owned(v)
-}
-
-///| How far the nearest node holding `v` among those gone for the act (`went`, by key: where each stood less where it is
-///| laid out, in the window) moved: what `v` is carried by already (none: nothing).
-fn m_reshape_carried(v : view::View, went : Map[String, (Double, Double)]) -> (Double, Double) {
+///| How far the nearest node holding `v` among those gone for the act (`went`, by node id) moved: what `v` is carried by
+///| already (none: nothing).
+fn m_reshape_carried(v : view::View, went : Map[view::NodeId, (Double, Double)]) -> (Double, Double) {
   let mut up = v.parent()
   while up is Some(u) {
-    match went.get(m_reshape_key(u)) {
+    match went.get(u.id()) {
       Some(d) => return d
       None => up = u.parent()
     }
@@ -103,34 +344,179 @@ fn m_reshape_carried(v : view::View, went : Map[String, (Double, Double)]) -> (D
 ///| `v` going for the act at `at` on `spec`: from where it was drawn to its place, what it holds with it, by as far as it
 ///| moved past the nearest node holding it that goes (`went`, which it joins); its ground (and what cuts what it holds)
 ///| from the size it had to the one it is laid out in.
-fn m_reshape_move(v : view::View, went : Map[String, (Double, Double)], spec : motion::Spec, at : Double) -> Unit {
-  guard m_reshape_free(v) else { return }
+fn m_reshape_move(v : view::View, went : Map[view::NodeId, (Double, Double)], spec : motion::Spec, at : Double, turn : ReshapeTurn, holds~ : Bool = false) -> Unit {
+  guard v.alive() && !v.leaving_now() && base_stood(v) else { return }
   let (px, py, pw, ph) = v.placed_window_now()
   let (lx, ly, lw, lh) = v.laid_window_now()
-  let dx = px - lx
-  let dy = py - ly
-  let by = m_reshape_carried(v, went)
-  went.set(m_reshape_key(v), (dx, dy))
-  // (moved for another act at this same moment: gone once, all of it)
-  match m_reshape_nodes.get(m_reshape_key(v)) {
-    Some(n) => if n.at == at { return }
-    None => ()
+  // (put away with its page, it has no place to go to)
+  if (lx, ly, lw, lh) == (0.0, 0.0, 0.0, 0.0) {
+    return
   }
-  let moves = m_reshape_apart(dx, by.0) || m_reshape_apart(dy, by.1)
-  let grows = m_reshape_apart(pw, lw) || m_reshape_apart(ph, lh)
+  let id = v.id()
+  let carried = m_reshape_carried(v, went)
+  let own = motion_owned(v)
+  let left = own && (holds || motion_placed(v))
+  let dx = px - lx
+  // (by its foot where its ground goes to the new size by itself)
+  let foot = turn.way_of(py + ph, py + ph - ly - lh)
+  let dy = if own && !left { foot } else { turn.way_of(py, py - ly) }
+  went.set(id, (dx, dy))
+  if left {
+    return
+  }
+  let to = (dx - carried.0, dy - carried.1, if own { 0.0 } else { pw - lw }, if own || !m_reshape_apart(ph, lh) { 0.0 } else { foot - dy })
+  // (what the changes before it in this turn sent it is on its ways already: the rest alone, but where this one is slower
+  // all of it goes on with this)
+  let (sent, was) = match turn.sent.get(id) {
+    Some(s) if s.stood == (px, py, pw, ph) => (s.by, s.spec)
+    _ => ((0.0, 0.0, 0.0, 0.0), spec)
+  }
+  let slows = mobile_tokens::spring_home_ms(spec) > mobile_tokens::spring_home_ms(was)
+  let moves = m_reshape_apart(to.0, sent.0) || m_reshape_apart(to.1, sent.1) || (slows && (sent.0, sent.1) != (0.0, 0.0))
+  let grows = m_reshape_apart(to.2, sent.2) || m_reshape_apart(to.3, sent.3) || (slows && (sent.2, sent.3) != (0.0, 0.0))
   if !moves && !grows {
     return
   }
+  let on = if slows { spec } else { was }
+  turn.sent.set(id, ReshapeSent::{ stood: (px, py, pw, ph), by: to, spec: on })
   let n = m_reshape_node(v)
-  n.at = at
   if moves {
-    m_reshape_way(n, 0, dx - by.0, spec, at)
-    m_reshape_way(n, 1, dy - by.1, spec, at)
+    m_reshape_way(n, 0, to.0 - sent.0, turn, on, at)
+    m_reshape_way(n, m_reshape_down, to.1 - sent.1, turn, on, at)
   }
   if grows {
-    m_reshape_way(n, 4, pw - lw, spec, at)
-    m_reshape_way(n, 5, ph - lh, spec, at)
+    m_reshape_way(n, m_reshape_wider, to.2 - sent.2, turn, on, at)
+    m_reshape_way(n, m_reshape_taller, to.3 - sent.3, turn, on, at)
   }
+}
+
+///| Whether something came into it that no change told holds: it is drawn at its place at once, so what makes way for it
+///| has to be at its own.
+fn ReshapeTurn::came_untold(self : ReshapeTurn) -> Bool {
+  for p in self.came {
+    let mut node = if p.alive() { p.parent() } else { None }
+    let mut told = node is None
+    while node is Some(up) && !told {
+      told = self.told_set.contains(up.id())
+      node = up.parent()
+    }
+    if !told {
+      return true
+    }
+  }
+  false
+}
+
+///| Whether one of `held`, what a box holds, is another size with no change told of it (words that wrap, a mark that comes
+///| beside or over them): that one is as big as it ends at once, so all the box holds is to be at its place in it at once,
+///| never one drawn over another.
+fn ReshapeTurn::reflows(self : ReshapeTurn, held : Array[view::View]) -> Bool {
+  for h in held {
+    // (one laid out nowhere till now is a mark that comes; one only just made comes in on its own way)
+    guard h.alive() && !h.leaving_now() && (h.was_placed() || h.shown_nowhere()) && !motion_owned(h) && !self.boxes_set.contains(h.id()) else { continue }
+    let (_, _, was_w, was_tall) = h.placed_window_now()
+    let (_, _, w, tall) = h.laid_window_now()
+    if m_reshape_apart(w, was_w) || m_reshape_apart(tall, was_tall) {
+      return true
+    }
+  }
+  false
+}
+
+///| The boxes of this turn that grew at once, from the top down: of those left be (`kept`) none that a change told holds.
+fn ReshapeTurn::grew(self : ReshapeTurn) -> Array[ReshapeGrown] {
+  let out : Array[ReshapeGrown] = []
+  let seen : Map[view::NodeId, Bool] = Map::new()
+  for k in self.kept {
+    self.visits = self.visits + 1
+    guard k.box.alive() && !k.box.leaving_now() && !self.tells_of(k.box) else { continue }
+    let bid = k.box.id()
+    if seen.contains(bid) { continue }
+    let (_, y, _, h) = k.box.placed_window_now()
+    let (_, to, _, tall) = k.box.laid_window_now()
+    if tall - h > 0.5 {
+      seen.set(bid, true)
+      out.push(ReshapeGrown::{ id: bid, top: y, up: y - to, by: tall - h })
+    }
+  }
+  if out.length() > 1 {
+    headless_core::array_sort_by(out, fn(a : ReshapeGrown, b : ReshapeGrown) -> Int {
+      if a.top < b.top { -1 } else if a.top > b.top { 1 } else { 0 }
+    })
+  }
+  out
+}
+
+///| Whether `v` is one a change was told of, or in one.
+fn ReshapeTurn::tells_of(self : ReshapeTurn, v : view::View) -> Bool {
+  let mut node = Some(v)
+  while node is Some(n) {
+    self.visits = self.visits + 1
+    if self.told_set.contains(n.id()) {
+      return true
+    }
+    node = n.parent()
+  }
+  false
+}
+
+///| How far an edge that stood at `y`, `up` over its new place, has to go: what a box over it `grew` by at once it makes
+///| way for at once, or that would be drawn over it; the rest is its way. One that stands where it did stays there.
+fn ReshapeTurn::way_of(self : ReshapeTurn, y : Double, up : Double) -> Double {
+  if !m_reshape_apart(up, 0.0) {
+    return up
+  }
+  let mut made = 0.0
+  let mut most = 0.0
+  for g in self.grown {
+    self.visits = self.visits + 1
+    if y < g.top + 0.5 {
+      break
+    }
+    let past = (g.up - up).max(0.0)
+    made = made + past.min(g.by)
+    most = most.max(past)
+  }
+  up + made.min(most)
+}
+
+///| How many nodes up from `v` the outermost holding it is that they changed (`0`: none), memoized per batch so common
+///| ancestors are crawled at most once.
+fn ReshapeTurn::reached(self : ReshapeTurn, v : view::View, cache : Map[view::NodeId, Int]) -> Int {
+  if self.boxes_set.is_empty() {
+    return 0
+  }
+  let vid = v.id()
+  if cache.get(vid) is Some(r) {
+    return r
+  }
+  self.visits = self.visits + 1
+  let r = match v.parent() {
+    None => 0
+    Some(up) => {
+      let up_r = self.reached(up, cache)
+      if up_r > 0 { up_r + 1 } else if self.boxes_set.contains(up.id()) { 1 } else { 0 }
+    }
+  }
+  cache.set(vid, r)
+  r
+}
+
+///| Arm the one per-frame `after_layout` reset for `w.turn`.
+fn m_reshape_arm_turn(w : ReshapeWin, root : view::View) -> Unit {
+  if w.disposing || w.turn.on {
+    return
+  }
+  w.turn.on = true
+  w.schedules = w.schedules + 1
+  w.turn.cancel = root.after_layout(fn() {
+    if !w.disposing && w.turn.came_untold() {
+      for v in w.turn.told {
+        m_reshape_lands(v)
+      }
+    }
+    w.turn.reset()
+  })
 }
 
 ///| Whether `v` has no box of its own (View::contents, a slot of `show` or `pick` said so): what it holds is laid out by
@@ -163,45 +549,422 @@ fn m_reshape_parts_of(v : view::View, out : Array[view::View]) -> Unit {
   }
 }
 
-///| What moves for a change of `v`'s size, at its moment, on `spec`: `v`, every box holding it up to the nearest the
-///| change leaves where and as big as it was (that one standing), everything else those boxes hold, and the nodes of
-///| `inside` (in `v`). Each goes from where it was drawn to its place by as far as it moved past the nearest of them
-///| holding it, so nothing is carried twice; its ground from the size it had. Outside a transition where only one moves
-///| it, or with motion reduced, nothing goes: all is where it is laid out at once.
-pub fn reshape_go(v : view::View, inside : Array[view::View], spec : motion::Spec) -> Unit {
-  guard v.alive() && v.transition_gate() else { return }
-  if signals::untracked(ui::reduced_motion) {
+///| Cancel any pending batched entry for `v` (e.g. when `v` is hidden before flush).
+fn m_reshape_unsays(v : view::View) -> Unit {
+  guard m_reshape_win_peek() is Some(w) else { return }
+  let id = v.id()
+  if w.turn.pending_idx.get(id) is Some(idx) {
+    w.turn.pending[idx] = None
+    w.turn.pending_idx.remove(id)
+  }
+}
+
+///| Whether `v` has a pending intra-frame `m_reshape_go_then` entry waiting for `m_reshape_flush`.
+fn m_reshape_pending(v : view::View) -> Bool {
+  match m_reshape_win_peek() {
+    Some(w) => w.turn.pending_idx.contains(v.id())
+    None => false
+  }
+}
+
+///| Queue a reshape of `v` with `inside` on `spec` (and optional post-settlement callback `then`), batched per reactive
+///| flush via `signals::after_flush` so concurrent sibling changes settle in one pass before frame 0 binds and paints.
+fn m_reshape_go_then(v : view::View, inside : Array[view::View], spec : motion::Spec, then : Option[(motion::Spec) -> Unit]) -> Unit {
+  if !base_stood(v) || signals::untracked(ui::reduced_motion) || v.shown_nowhere() {
+    m_reshape_lands(v)
     return
   }
-  let at = v.cause_at()
-  let path : Array[view::View] = [v]
-  let parts : Array[view::View] = []
-  let mut node = v
-  while node.parent() is Some(up) {
-    for k in up.kids() {
-      if k.id() != node.id() {
-        m_reshape_parts_of(k, parts)
+  let w = m_reshape_win(v)
+  if w.disposing {
+    return
+  }
+  let n = m_reshape_node(v)
+  if !n.followed {
+    n.followed = true
+    // (however far out of sight, it is seen by that margin as long as it is laid out)
+    let _ = v.on_visibility(margin=1.0e9, fn(seen, _part) {
+      if !seen && v.shown_nowhere() {
+        m_reshape_lands(v)
       }
+    })
+  }
+  let turn = w.turn
+  let entry = ReshapePending::{ v, inside, spec, at: v.cause_at(), then }
+  let id = v.id()
+  match turn.pending_idx.get(id) {
+    Some(idx) => turn.pending[idx] = Some(entry)
+    None => {
+      turn.pending_idx.set(id, turn.pending.length())
+      turn.pending.push(Some(entry))
     }
-    if up.parent() is None || (!m_reshape_boxless(up) && m_reshape_stands(up)) {
+  }
+  if !turn.flush_armed {
+    turn.flush_armed = true
+    let root = v.tree.root()
+    signals::after_flush(fn() {
+      m_reshape_flush(w, root)
+    })
+  }
+}
+
+///| What moves for a change of `v`'s size, at its moment, on `spec`: `v`, every box holding it up to the nearest the
+///| change leaves where and as big as it was (that one standing), everything else those boxes hold, and the nodes of
+///| `inside` (in `v`). Batched per reactive flush so sibling changes share one ancestor/sibling walk.
+pub fn reshape_go(v : view::View, inside : Array[view::View], spec : motion::Spec) -> Unit {
+  m_reshape_go_then(v, inside, spec, None)
+}
+
+///| Settle all reshape changes queued during this reactive flush in one batched pass before frame 0 paints.
+fn m_reshape_flush(w : ReshapeWin, root : view::View) -> Unit {
+  let turn = w.turn
+  turn.flush_armed = false
+  if w.disposing {
+    return
+  }
+  let pending : Array[ReshapePending] = []
+  for i, entry in turn.pending {
+    if entry is Some(p) && turn.pending_idx.get(p.v.id()) == Some(i) {
+      pending.push(p)
+    }
+  }
+  turn.pending.clear()
+  turn.pending_idx.clear()
+  turn.visits = 0
+  let live : Array[ReshapePending] = []
+  let mut spec = mobile_tokens::m_move
+  let mut has_spec = false
+  let mut at = 0.0
+  for p in pending {
+    if !p.v.alive() || !m_reshape_goes(p.v) {
+      m_reshape_lands(p.v)
+      if w.nodes.get(p.v.id()) is Some(n) && n.there is Some(there) {
+        there()
+      }
+      continue
+    }
+    live.push(p)
+    if !turn.told_set.contains(p.v.id()) {
+      turn.told_set.set(p.v.id(), true)
+      turn.told.push(p.v)
+    }
+    if !has_spec || mobile_tokens::spring_home_ms(p.spec) > mobile_tokens::spring_home_ms(spec) {
+      spec = p.spec
+      has_spec = true
+    }
+    if p.at > at {
+      at = p.at
+    }
+  }
+  if live.length() == 0 {
+    return
+  }
+  m_reshape_arm_turn(w, root)
+  // Union of ancestor paths and sibling parts, walking each unique ancestor's kids and shared parent chain at most once.
+  let path : Array[view::View] = []
+  let path_set : Map[view::NodeId, Bool] = Map::new()
+  let walked_up : Map[view::NodeId, Int] = Map::new()
+  let reached_cache : Map[view::NodeId, Int] = Map::new()
+  let parts_raw : Array[view::View] = []
+  let part_seen : Map[view::NodeId, Bool] = Map::new()
+  for p in live {
+    let vid = p.v.id()
+    if !path_set.contains(vid) {
+      path_set.set(vid, true)
+      path.push(p.v)
+    }
+    let mut more = turn.reached(p.v, reached_cache)
+    let mut node = p.v
+    while node.parent() is Some(up) {
+      turn.visits = turn.visits + 1
+      more = more - 1
+      let up_id = up.id()
+      match walked_up.get(up_id) {
+        Some(prev) => if prev >= more {
+          break
+        } else {
+          walked_up.set(up_id, more)
+        }
+        None => {
+          walked_up.set(up_id, more)
+          for k in up.kids() {
+            turn.visits = turn.visits + 1
+            if k.id() != node.id() {
+              m_reshape_parts_of(k, parts_raw)
+            }
+          }
+        }
+      }
+      if up.parent() is None || (more < 0 && !m_reshape_boxless(up) && m_reshape_stands(up)) {
+        break
+      }
+      if !m_reshape_boxless(up) && !path_set.contains(up_id) {
+        path_set.set(up_id, true)
+        path.push(up)
+      }
+      node = up
+    }
+  }
+  for box in path {
+    let bid = box.id()
+    if !turn.boxes_set.contains(bid) {
+      turn.boxes_set.set(bid, true)
+      turn.boxes.push(bid)
+    }
+  }
+  // Deduplicate siblings and exclude nodes already on the union path.
+  let parts : Array[view::View] = []
+  for p in parts_raw {
+    let pid = p.id()
+    if !path_set.contains(pid) && !part_seen.contains(pid) {
+      part_seen.set(pid, true)
+      parts.push(p)
+    }
+  }
+  // (what the changes before it in this turn left be for want of this one: first, as those would have)
+  let kept = turn.kept
+  turn.kept = []
+  for k in kept {
+    if turn.reflows(k.held) {
+      turn.kept.push(k)
+    } else {
+      m_reshape_beside(k.held, k.went, k.spec, at, turn)
+    }
+  }
+  turn.grown = turn.grew()
+  let others = turn.kept.length()
+  let mut went : Map[view::NodeId, (Double, Double)] = Map::new()
+  // (once more where that finds a box that grew at once: what is under it goes by that)
+  for pass in 0..<2 {
+    let moved : Map[view::NodeId, Bool] = Map::new()
+    for box in path {
+      m_reshape_move_path_node(box, path_set, moved, went, spec, at, turn)
+    }
+    m_reshape_beside(parts, went, spec, at, turn)
+    let grown = turn.grew()
+    if grown == turn.grown {
       break
     }
-    if !m_reshape_boxless(up) {
-      path.push(up)
+    turn.grown = grown
+    if pass == 0 {
+      turn.kept.truncate(others)
+      went = Map::new()
     }
-    node = up
   }
-  let went : Map[String, (Double, Double)] = Map::new()
-  // (from the outside in, so each goes by what holds it; then what stands beside the way, then what it holds)
-  for i = path.length() - 1; i >= 0; i = i - 1 {
-    m_reshape_move(path[i], went, spec, at)
+  for p in live {
+    for n in p.inside {
+      if n.alive() {
+        turn.visits = turn.visits + 1
+        m_reshape_move(n, went, spec, at, turn)
+      }
+    }
   }
-  for p in parts {
-    m_reshape_move(p, went, spec, at)
+  for box in path {
+    if w.tells.get(box.id()) is Some(does) {
+      does(box.laid_window_now().3)
+    }
   }
-  for n in inside {
-    if n.alive() {
-      m_reshape_move(n, went, spec, at)
+  for p in live {
+    if p.then is Some(cb) {
+      cb(spec)
+    }
+  }
+}
+
+///| Outside-in move helper for arbitrary multi-branch union paths.
+fn m_reshape_move_path_node(
+  v : view::View,
+  path_set : Map[view::NodeId, Bool],
+  moved : Map[view::NodeId, Bool],
+  went : Map[view::NodeId, (Double, Double)],
+  spec : motion::Spec,
+  at : Double,
+  turn : ReshapeTurn,
+) -> Unit {
+  let vid = v.id()
+  if moved.contains(vid) { return }
+  let mut up = v.parent()
+  while up is Some(u) {
+    if path_set.contains(u.id()) {
+      m_reshape_move_path_node(u, path_set, moved, went, spec, at, turn)
+      break
+    }
+    up = u.parent()
+  }
+  moved.set(vid, true)
+  turn.visits = turn.visits + 1
+  m_reshape_move(v, went, spec, at, turn, holds=true)
+}
+
+///| `beside`, what stands beside a change's way, going for it (`m_reshape_move`), then what each holds that changed too.
+fn m_reshape_beside(beside : Array[view::View], went : Map[view::NodeId, (Double, Double)], spec : motion::Spec, at : Double, turn : ReshapeTurn) -> Unit {
+  guard beside.length() > 0 else { return }
+  // (a change costs what is seen of it, however long its page)
+  let (_, _, _, tall) = beside[0].tree.root().placed_window_now()
+  let parts = beside.copy()
+  let mut i = 0
+  while i < parts.length() {
+    let p = parts[i]
+    i = i + 1
+    guard p.alive() else { continue }
+    turn.visits = turn.visits + 1
+    let (stood, laid) = (p.placed_window_now(), p.laid_window_now())
+    guard m_reshape_near(stood, tall) || m_reshape_near(laid, tall) else { continue }
+    if !p.was_placed() && laid.3 > 0.0 {
+      turn.came.push(p)
+    }
+    m_reshape_move(p, went, spec, at, turn)
+    // (what it holds changed too: all of that goes with its ground, but where some of it `reflows`)
+    let pid = p.id()
+    if went.contains(pid) && !motion_owned(p) && (m_reshape_apart(stood.3, laid.3) || turn.boxes_set.contains(pid)) {
+      let held : Array[view::View] = []
+      for kid in p.kids() {
+        m_reshape_parts_of(kid, held)
+      }
+      if turn.reflows(held) {
+        turn.kept.push(ReshapeKept::{ box: p, held, went, spec })
+      } else {
+        for h in held {
+          parts.push(h)
+        }
+      }
+    }
+  }
+}
+
+///| Whether anybody sees a change of `v` go: it stood somewhere, it is laid out somewhere still (all of a page put away is
+///| laid out at nothing from that moment, though it stood till the next frame), and motion is not reduced.
+fn m_reshape_goes(v : view::View) -> Bool {
+  base_stood(v) && !signals::untracked(ui::reduced_motion) && v.laid_window_now() != (0.0, 0.0, 0.0, 0.0)
+}
+
+///| Whether a box is no further out of sight than the window is `tall`.
+fn m_reshape_near(b : (Double, Double, Double, Double), tall : Double) -> Bool {
+  b.1 < 2.0 * tall && b.1 + b.3 > -tall
+}
+
+///| `does` told how tall `v` is laid out, each time that is another height: for what goes by it on a way of its own (a
+///| card's morph, `CardMorph::told`). Where a change in `v` moves what stands round it (`reshape_go`), told with that, at
+///| that change's own moment, so the two go as one; else as the frame is laid out (`base_sized`), which is up to a
+///| frame after what it was laid out for.
+fn reshape_height_told(v : view::View, does : (Double) -> Unit) -> Unit {
+  let w = m_reshape_win(v)
+  let id = v.id()
+  if !w.disposing {
+    w.tells.set(id, does)
+  }
+  let laid = base_sized(v, fn(_w, h) { does(h) })
+  let _ = v.owns(fn() {
+    laid()
+    w.tells.remove(id)
+  })
+}
+
+///| Where way `i` of `v` is at its cause's moment, and how fast it goes (never moved: `0`, still).
+fn m_reshape_now(v : view::View, i : Int) -> (Double, Double) {
+  match m_reshape_win_peek() {
+    Some(w) => match w.nodes.get(v.id()) {
+      Some(n) => (n.ways[i].way.value_at(v.cause_at()), n.ways[i].way.speed_at(v.cause_at()))
+      None => (0.0, 0.0)
+    }
+    None => (0.0, 0.0)
+  }
+}
+
+///| How far down the changes of this turn sent `v`, undone: taken out before it was laid out for them, it stands where it
+///| did.
+fn m_reshape_unsent(v : view::View) -> Double {
+  guard m_reshape_win_peek() is Some(w) && w.turn.sent.get(v.id()) is Some(s) else { return 0.0 }
+  w.turn.sent.remove(v.id())
+  s.by.1
+}
+
+///| `v`, which a change puts in or takes out and `reshape_go` leaves be, on its way down with what that moves: from
+///| `from` off its place, as fast as `speed` says, to `to` off it.
+fn m_reshape_sends(v : view::View, from : Double, to : Double, speed : Double, spec : motion::Spec) -> Unit {
+  let still = from == 0.0 && to == 0.0 && speed == 0.0
+  let w = m_reshape_win(v)
+  if w.disposing { return }
+  if still && w.nodes.get(v.id()) is None {
+    return
+  }
+  let turn = w.turn
+  m_reshape_node(v).goes(m_reshape_down, [ReshapePart::{ boxes: turn.boxes, boxes_set: turn.boxes_set, from, to, speed }], spec, v.cause_at())
+}
+
+///| `v` is at once where the reshapes have it go. What the changes of this turn sent it stays told, as gone by now: one told
+///| after them sends it by its own part alone.
+fn m_reshape_rests(v : view::View) -> Unit {
+  guard m_reshape_win_peek() is Some(w) && w.nodes.get(v.id()) is Some(n) else { return }
+  for rw in n.ways {
+    base_there(rw.way)
+  }
+}
+
+///| All that `v` holds is at once where the reshapes have it go.
+fn m_reshape_rests_in(v : view::View) -> Unit {
+  guard m_reshape_win_peek() is Some(w) else { return }
+  for id in w.nodes.keys() {
+    guard w.nodes.get(id) is Some(n) else { continue }
+    let mut up = n.v.parent()
+    while up is Some(u) {
+      if u.id() == v.id() {
+        m_reshape_rests(n.v)
+        break
+      }
+      up = u.parent()
+    }
+  }
+}
+
+///| What the turns that changed `v`, or what it holds, have on their way is at its place at once, and nothing else but the
+///| lists they changed, each whole: `v` is not there any more, or nobody sees it change. With motion reduced, what all have.
+fn m_reshape_lands(v : view::View) -> Unit {
+  guard m_reshape_win_peek() is Some(w) else { return }
+  let key = v.id()
+  let at = v.cause_at()
+  let reduced = signals::untracked(ui::reduced_motion)
+  let over : Array[Array[view::NodeId]] = []
+  for id in w.nodes.keys() {
+    guard w.nodes.get(id) is Some(n) else { continue }
+    for i in 0..<n.ways.length() {
+      let rw = n.ways[i]
+      guard rw.way.goes_at(at) else { continue }
+      let stay : Array[ReshapePart] = []
+      let mut off = 0.0
+      for p in rw.parts_at(at) {
+        if !reduced && !p.boxes_set.contains(key) {
+          stay.push(p)
+          continue
+        }
+        off = off + p.from
+        if !over.contains(p.boxes) {
+          over.push(p.boxes)
+        }
+      }
+      if stay.length() < rw.parts.length() {
+        // (what this turn sent goes on from where it is drawn; never resurrect or schedule `after_layout` during teardown)
+        if !reduced && !w.disposing && n.v.alive() {
+          let boxes = w.turn.boxes
+          let boxes_set = w.turn.boxes_set
+          let last = stay.length() - 1
+          if last >= 0 && physical_equal(stay[last].boxes, boxes) {
+            stay[last] = ReshapePart::{ ..stay[last], from: stay[last].from + off }
+          } else {
+            rw.landed = Some(ReshapePart::{ boxes, boxes_set, from: off, to: 0.0, speed: 0.0 })
+            rw.landed_at = at
+          }
+        }
+        n.goes(i, stay, rw.spec, at)
+      }
+    }
+  }
+  // (a list whole: its rows go on ways of their own too, and those know no turn's part)
+  for boxes in over {
+    for bid in boxes {
+      if w.nodes.get(bid) is Some(n) && n.there is Some(there) {
+        m_reshape_lands(n.v)
+        there()
+      }
     }
   }
 }

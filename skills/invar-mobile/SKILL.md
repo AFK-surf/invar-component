@@ -10,8 +10,8 @@ description: Build native-feeling iOS and Android screens in Pion with the invar
 targets, 1:1 gestures, interruptible springs, no web idioms) under a look a product chooses. Its own look, used when
 nobody asks for another, is white paper, one blue accent, solid floating surfaces and Inter. This skill is how to
 build with it. Every name and argument here is held to the source beside it
-(`scripts/check_doc_names.py`), and every code block was compiled. In an app pinned to another revision, the source it
-pins wins.
+(`scripts/check_doc_names.py`), and every code block compiles (`scripts/check_snippets.py`). In an app pinned to another
+revision, the source it pins wins.
 
 | Read | For |
 |---|---|
@@ -235,7 +235,7 @@ pub fn MySkillPage(parent : view::View) -> view::View {
       let _ = mobile_ui::ToggleRow(col, title=fn() { "Haptics" }, on=fn() { haptics.get() }, on_change=fn(now) { haptics.set(now) })
       let _ = mobile_ui::Gap(col, step=mobile_tokens::Spacing::X3l)
       let _ = mobile_ui::WellGroup(col, label=fn() { "Account" }, children=fn(g : view::View) -> Unit {
-        let _ = mobile_ui::WellRow(g, title=fn() { "Notifications" }, icon="bell", on_press=fn() { () })
+        let _ = mobile_ui::WellRow(g, title=fn() { "Notifications" }, icon=invar_icons::bell(), on_press=fn() { () })
       })
     })
     // 2. bars and floats, after the column: they lie over it
@@ -272,7 +272,7 @@ way. Everything else is in [MOTION.md](MOTION.md).
 | `.padding(...)` / `.ground(...)` / `.radius(...)` in a page | `PageInset`, `Gap`, `Padded`, or the component's argument |
 | A card around everything | Rows on the canvas, or a `WellGroup`; never nested |
 | A `Sheet` for a detail page, or a push for a form | Push = deeper; sheet = a task that ends |
-| Own tab bar, own back button, own bottom sheet | `MobileShell`, `NavBar(leading=IconButton("chevron-left"))`, `Sheet` |
+| Own tab bar, own back button, own bottom sheet | `MobileShell`, `NavBar(back=)`, `Sheet` |
 | Tab icon only recoloured when selected | Say `icon`; the shell draws the filled twin |
 | Glyph nudged with `dx` / `dy`, or equal left/right padding on an asymmetric icon+text capsule | `Glyph(optical=true)` for centroid centring; tighten the glyph end ~25% (3:4 optical ratio, pure-words ends symmetric) through shared tokens/atoms so visual centre of gravity stays centred |
 | Overlay layer built before the content | Build overlays last; one host per kind a screen |

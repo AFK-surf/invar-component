@@ -286,6 +286,20 @@ test "data_table: scrolled through a thousand rows, a frame lays out only the ro
   assert_true(most_1k <= desktop_tokens::data_table_overscan * 16)
 }
 
+test "data_table: the rule under its head stands as the rows are scrolled under it" {
+  let t = data_table_test_scene(60)
+  let head = test_support_words(t, "Email")
+  let row = test_support_words(t, "Customer 0000")
+  // (between the head's words and the first row's)
+  let between = fn() -> Int {
+    test_support_count(t, fn(d) { d.h == desktop_tokens::table_rule_w && d.w > 300.0 && d.y > head.y + head.h && d.y < row.y })
+  }
+  let _ = data_table_test_scroll(t, row.x, row.y, 10.0, 1)
+  assert_true(test_support_words(t, "Customer 0000").y < row.y)
+  assert_true(between() > 0)
+  t.dispose()
+}
+
 test "data_table: a press on a title sorts by it ascending, then descending, then as it was; its arrow fades in and turns" {
   let t = data_table_test_scene(30)
   let title = test_support_words(t, "Amount")
@@ -356,7 +370,7 @@ test "data_table: a row's check box chooses it, the head's is mixed, then choose
   t.move_to(4.0, 790.0)
   desktop_audit::walk_on(t, 30)
   let th = desktop_tokens::Theme::light()
-  let fill = table_row_chosen_fill(th, SelectionTone::Quiet, th.canvas)
+  let fill = selection_fill_of(th, SelectionTone::Quiet, th.canvas)
   assert_eq(test_support_count(t, fn(d) { d.h == desktop_tokens::table_row_h && d.w > 400.0 && d.ground == fill }), 1)
   t.click(view::Role::Checkbox, label="Select all rows")
   desktop_audit::walk_on(t, 30)
@@ -500,6 +514,41 @@ test "data_table: the foot counts the chosen rows the query keeps, never more th
   desktop_audit::walk_on(t, 30)
   let _ = test_support_words(t, "0 of 10 rows selected")
   assert_eq(chosen.get().length(), 3)
+  t.dispose()
+}
+
+test "data_table: a page turned moves nothing of the foot, the last of fewer rows too: its buttons stay under the hand" {
+  // (in the middle of what holds it, as a table on a page may stand: a table made less tall would move whole)
+  let count = signals::signal(9)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = p.box(fn(m : view::View) -> Unit {
+      let _ = m.height(view::Live::Is(Some(480.0))).center()
+      let _ = DataTable(m, label=fn() { "Customers" }, columns=fn() { data_table_test_columns() }, count=fn() { count.get() }, row_id=data_table_test_name, page_size=4)
+    })
+  })
+  let button = fn(label : String) -> (Double, Double, Double, Double) {
+    let on = t.all(view::Role::Button, label~)
+    if on.length() > 0 { on[0].rect } else { t.all(view::Role::Button, label~, disabled=true)[0].rect }
+  }
+  let feet = fn() { (button("Previous page"), button("Next page"), test_support_words(t, "0 of 9 rows selected").y) }
+  let at = feet()
+  for turned in ["Page 2 of 3", "Page 3 of 3"] {
+    t.click(view::Role::Button, label="Next page")
+    // (every frame of it, not its end alone)
+    for _k in 0..<20 {
+      t.frame()
+      assert_true(feet() == at)
+    }
+    let _ = test_support_words(t, turned)
+  }
+  assert_eq(data_table_test_names(t), ["Customer 0008"])
+  // (one page of few rows is as tall as they are)
+  count.set(2)
+  desktop_audit::walk_on(t, 20)
+  let two = button("Next page")
+  count.set(3)
+  desktop_audit::walk_on(t, 20)
+  assert_true(button("Next page").1 > two.1)
   t.dispose()
 }
 
@@ -656,6 +705,321 @@ test "data_table: a column sorted by its words asks each row's words once; no qu
   assert_eq(down[1999], 0)
 }
 
+///| The rows of `n` the column whose row `i` holds `of(i)` sorts, as `sort` says, and how many comparisons that asked.
+fn data_table_test_compared(n : Int, of : (Int) -> Int, sort : DataSort) -> (Array[Int], Int) {
+  let asked = signals::ref_new(0)
+  let col = DataColumn::new("n", "N", cell=fn(i) { of(i).to_string() }, compare=fn(a, b) {
+    asked.v = asked.v + 1
+    of(a) - of(b)
+  })
+  (data_table_rows([col], [], n, "", "n", sort), asked.v)
+}
+
+test "data_table: ten times the rows ask some ten times the comparisons to be sorted, however they stood; rows alike keep their order both ways; a `compare` that contradicts itself loses none" {
+  // (mixed, turned round, standing already, five values alone, all alike)
+  let shapes : Array[(String, (Int) -> Int)] = [
+    ("mixed", fn(i) { (i * 7919) % 10007 }),
+    ("turned round", fn(i) { -i }),
+    ("in order", fn(i) { i }),
+    ("five values", fn(i) { (i * 7919) % 5 }),
+    ("alike", fn(_i) { 1 }),
+  ]
+  for shape in shapes {
+    let (name, of) = shape
+    for sort in [DataSort::Ascending, DataSort::Descending] {
+      let (_, hundred) = data_table_test_compared(100, of, sort)
+      let (rows, thousand) = data_table_test_compared(1000, of, sort)
+      debug_assert(thousand <= 20 * hundred, "\{name}: a thousand rows asked \{thousand}, a hundred \{hundred}")
+      let seen : Array[Bool] = Array::make(1000, false)
+      for k, i in rows {
+        assert_eq(seen[i], false)
+        seen[i] = true
+        if k > 0 {
+          let was = rows[k - 1]
+          let (a, b) = if sort == DataSort::Ascending { (of(was), of(i)) } else { (of(i), of(was)) }
+          debug_assert(a < b || (a == b && was < i), "\{name}: row \{was} then row \{i}")
+        }
+      }
+      assert_eq(rows.length(), 1000)
+    }
+  }
+  // (under a query too, the rows it keeps: `1` among the first thirty, sorted by their last digit)
+  let last = DataColumn::new("n", "N", cell=fn(i) { i.to_string() }, compare=fn(a, b) { a % 10 - b % 10 })
+  assert_eq(data_table_rows([last], [], 30, "1", "n", DataSort::Ascending), [10, 1, 11, 21, 12, 13, 14, 15, 16, 17, 18, 19])
+  assert_eq(data_table_rows([last], [], 30, "1", "n", DataSort::Descending), [19, 18, 17, 16, 15, 14, 13, 12, 1, 11, 21, 10])
+  let wrong : Array[(Int, Int) -> Int] = [
+    fn(_a, _b) { 1 },
+    fn(_a, _b) { -1 },
+    fn(a, b) { if (a * 31 + b * 17) % 3 == 0 { 1 } else { -1 } },
+    fn(a, b) { (a - b) % 3 - 1 },
+  ]
+  for cmp in wrong {
+    for sort in [DataSort::Ascending, DataSort::Descending] {
+      let there = data_table_rows([DataColumn::new("n", "N", cell=fn(_i) { "" }, compare=cmp)], [], 600, "", "n", sort).copy()
+      there.sort()
+      assert_eq(there, data_table_rows([], [], 600, "", "", DataSort::Unsorted))
+    }
+  }
+}
+
+///| The title of the column called `words` pressed.
+fn data_table_test_press(t : ui::Tester, words : String) -> Unit {
+  let title = test_support_words(t, words)
+  t.press_at(title.x, title.y + title.h / 2.0)
+  t.release(title.x, title.y + title.h / 2.0)
+}
+
+test "data_table: a query typed on asks each cell once and compares no rows, whatever it keeps, sorted or not; gone, it asks none; a cell changed asks them again" {
+  for by in ["", "Name", "Amount"] {
+    let asked = signals::ref_new(0)
+    let compared = signals::ref_new(0)
+    let extra = signals::signal("")
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let _ = DataTable(
+        p,
+        label=fn() { "People" },
+        columns=fn() { [
+          DataColumn::new("name", "Name", cell=fn(i) {
+            // (row 290 alone: far under the rows in sight, asked by the query and the sort alone)
+            if i == 290 {
+              asked.v = asked.v + 1
+            }
+            data_table_test_name(i) + extra.get()
+          }),
+          DataColumn::new("amount", "Amount", cell=fn(_i) { "" }, compare=fn(a, b) {
+            compared.v = compared.v + 1
+            (b * 37) % 100 - (a * 37) % 100
+          }),
+        ] },
+        count=fn() { 300 },
+        row_id=data_table_test_name,
+      )
+    })
+    if by != "" {
+      data_table_test_press(t, by)
+      desktop_audit::walk_on(t, 4)
+    }
+    // (sorted by what it says, the column's cells are asked for that)
+    let sorts = if by == "Name" { 1 } else { 0 }
+    assert_eq(asked.v, sorts)
+    let compares = compared.v
+    assert_eq(compares > 0, by == "Amount")
+    t.click(view::Role::TextField)
+    for typed in ["c", "u", "s", "t", " ", "0", "0", "1"] {
+      t.type_text(typed)
+      desktop_audit::walk_on(t, 4)
+    }
+    let _ = test_support_words(t, "0 of 0 rows selected")
+    assert_eq(asked.v, sorts + 1)
+    for _k in 0..<8 {
+      t.key(ui::key_code_backspace)
+      desktop_audit::walk_on(t, 4)
+    }
+    let _ = test_support_words(t, "0 of 300 rows selected")
+    assert_eq(asked.v, sorts + 1)
+    extra.set("!")
+    desktop_audit::walk_on(t, 4)
+    assert_eq(asked.v, 2 * sorts + 1)
+    t.type_text("0!")
+    desktop_audit::walk_on(t, 4)
+    let _ = test_support_words(t, "0 of 30 rows selected")
+    assert_eq(asked.v, 2 * sorts + 2)
+    assert_eq(compared.v, compares)
+    t.dispose()
+  }
+}
+
+test "data_table: sorted while a query stands, the rows it keeps alone are put in order; typed on, none; every row as it is taken back" {
+  for by in ["Name", "Amount"] {
+    let ordered = signals::ref_new(0)
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let _ = DataTable(
+        p,
+        label=fn() { "People" },
+        columns=fn() { [
+          DataColumn::new("name", "Name", cell=data_table_test_name),
+          DataColumn::new("amount", "Amount", cell=fn(_i) { "" }, compare=fn(a, b) {
+            ordered.v = ordered.v + 1
+            (b * 37) % 1000 - (a * 37) % 1000
+          }),
+        ] },
+        count=fn() { 1000 },
+        row_id=data_table_test_name,
+      )
+    })
+    t.click(view::Role::TextField)
+    t.type_text("99")
+    desktop_audit::walk_on(t, 4)
+    let names = data_table_test_names(t)
+    let few = names.length()
+    data_table_test_press(t, by)
+    desktop_audit::walk_on(t, 4)
+    // (a thousand rows take some ten thousand comparisons, these few some tens)
+    let pressed = ordered.v
+    debug_assert(pressed <= few * 10, "\{pressed} comparisons for \{few} rows")
+    t.click(view::Role::TextField)
+    t.key(ui::key_code_end)
+    t.type_text("0")
+    desktop_audit::walk_on(t, 4)
+    assert_eq(ordered.v, pressed)
+    for _k in 0..<3 {
+      t.key(ui::key_code_backspace)
+      desktop_audit::walk_on(t, 4)
+    }
+    let _ = test_support_words(t, "0 of 1,000 rows selected")
+    assert_eq(ordered.v > pressed + 1000, by == "Amount")
+    t.dispose()
+  }
+}
+
+test "data_table: the rows put in order: those a query keeps as the sort is asked for, still those as it is typed on, else every row" {
+  let next = fn(was : DataTableOrder, query : String) -> DataTableOrder { DataTableOrder::next(Some(was), query, "name", DataSort::Ascending) }
+  let first = DataTableOrder::next(None, "An", "name", DataSort::Ascending)
+  assert_eq(first.among, "An")
+  assert_eq(next(first, "ant").among, "An")
+  assert_eq(next(first, "Pants").among, "An")
+  assert_eq(next(first, "a").among, "")
+  assert_eq(next(next(first, "a"), "ant").among, "")
+  assert_eq(next(first, "\u{03A3}an").among, "An")
+  let greek = DataTableOrder::next(Some(first), "\u{0391}\u{03A3}", "name", DataSort::Descending)
+  assert_eq(greek.among, "\u{0391}\u{03A3}")
+  assert_eq(DataTableOrder::next(Some(greek), "\u{0391}\u{03A3}\u{0391}", "name", DataSort::Descending).among, "")
+}
+
+test "data_table: whatever comes to its rows, its order and its query, one after another, it shows what they come to worked out anew" {
+  let mut seed = 20260731
+  let next = fn(n : Int) -> Int {
+    seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF
+    (seed / 65536) % n
+  }
+  let kinds = ["ant", "Ant", "bee", "", "\u{00C9}mu"]
+  // (each row's name, its kind and its figure, both of a few: many stand alike)
+  let mut named = 0
+  let row = fn() -> (String, Int, Int) {
+    named = named + 1
+    (data_table_test_name(named), next(kinds.length()), next(7) - 3)
+  }
+  let first : Array[(String, Int, Int)] = []
+  for _i in 0..<30 {
+    first.push(row())
+  }
+  let rows = signals::signal(first)
+  rows.set_broadcast(true)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = DataTable(
+      p,
+      label=fn() { "Rows" },
+      columns=fn() { [
+        DataColumn::new("name", "Name", cell=fn(i) { rows.get()[i].0 }),
+        DataColumn::new("kind", "Kind", cell=fn(i) { kinds[rows.get()[i].1] }),
+        DataColumn::new("figure", "Figure", cell=fn(i) { rows.get()[i].2.to_string() }, compare=fn(a, b) { rows.get()[a].2 - rows.get()[b].2 }),
+      ] },
+      count=fn() { rows.get().length() },
+      row_id=fn(i) { rows.get()[i].0 },
+    )
+  })
+  // (typed at the end of what is there, whatever two presses in a row choose of it)
+  let typing = fn() {
+    t.click(view::Role::TextField)
+    t.key(ui::key_code_end)
+  }
+  let query : Array[String] = []
+  let (by, way) = (signals::ref_new(""), signals::ref_new(DataSort::Unsorted))
+  let mut some = 0
+  for step in 0..<160 {
+    let now = rows.untracked().copy()
+    match next(8) {
+      0 => now.insert(next(now.length() + 1), row())
+      1 => {
+        for _k in 0..<next(4) {
+          if now.length() > 0 {
+            let _ = now.remove(next(now.length()))
+          }
+        }
+      }
+      2 | 3 => if now.length() > 0 {
+        let i = next(now.length())
+        now[i] = (now[i].0, next(kinds.length()), next(7) - 3)
+      }
+      4 | 5 => {
+        let on = if next(2) == 0 { "Kind" } else { "Figure" }
+        way.v = if by.v == on { data_sort_next(way.v) } else { DataSort::Ascending }
+        by.v = on
+        data_table_test_press(t, on)
+      }
+      6 if query.length() < 3 => {
+        query.push(["a", "E", "-", "1", "\u{00E9}", "0"][next(6)])
+        typing()
+        t.type_text(query[query.length() - 1])
+      }
+      _ => if query.pop() is Some(_) {
+        typing()
+        t.key(ui::key_code_backspace)
+      }
+    }
+    rows.set(now)
+    desktop_audit::walk_on(t, 4)
+    // (each row that holds the query, put after all that do not come after it)
+    let want : Array[(String, Int, Int)] = []
+    let typed = query.join("")
+    for r in now {
+      if data_table_holds(r.0, typed) || data_table_holds(kinds[r.1], typed) || data_table_holds(r.2.to_string(), typed) {
+        let after = fn(o : (String, Int, Int)) -> Bool {
+          let c = if by.v == "Kind" { data_table_cmp_words(kinds[o.1], kinds[r.1]) } else { o.2 - r.2 }
+          (way.v == DataSort::Ascending && c > 0) || (way.v == DataSort::Descending && c < 0)
+        }
+        let mut at = want.length()
+        while at > 0 && after(want[at - 1]) {
+          at = at - 1
+        }
+        want.insert(at, r)
+      }
+    }
+    // (the names drawn, and as many of those)
+    let shown = data_table_test_names(t)
+    let names : Array[String] = []
+    for i in 0..<shown.length() {
+      if i < want.length() {
+        names.push(want[i].0)
+      }
+    }
+    let least = if want.length() < 10 { want.length() } else { 10 }
+    debug_assert(shown.length() >= least && names == shown, "step \{step}, `\{typed}`, sorted by `\{by.v}`: \{shown.join(", ")}\nnot \{names.join(", ")}")
+    let _ = test_support_words(t, "0 of \{want.length()} rows selected")
+    if want.length() > 1 && typed != "" && way.v != DataSort::Unsorted {
+      some = some + 1
+    }
+  }
+  debug_assert(some > 20, "\{some} steps with a query over rows sorted")
+  t.dispose()
+}
+
+test "data_table: words hold a query as the shared filter says, letters' case aside: ASCII alone, letters past it, those made small into ASCII" {
+  let pieces = ["a", "A", "k", "K", "\u{212A}", "i", "I", "\u{0130}", "\u{00C9}", "\u{00E9}", "\u{03A3}", "\u{03C2}", "\u{03C3}", "\u{4E2D}", " ", "0"]
+  let mut seed = 7
+  let next = fn(n : Int) -> Int {
+    seed = (seed * 1103 + 12345) % 1000003
+    seed % n
+  }
+  let words = fn(most : Int) -> String {
+    let mut s = ""
+    for _k in 0..<next(most + 1) {
+      s = s + pieces[next(pieces.length())]
+    }
+    s
+  }
+  let mut held = 0
+  for _k in 0..<4000 {
+    let (w, q) = (words(8), words(2))
+    let found = DataTableSaid::of(w).holds(DataTableSaid::of(q))
+    debug_assert(found == data_table_holds(w, q), "`\{q}` in `\{w}`")
+    if found && q != "" {
+      held = held + 1
+    }
+  }
+  debug_assert(held > 400, "\{held}")
+}
+
 test "data_table: with a query standing, a cell changed in place keeps or drops its row, the row count the same" {
   let names : signals::Signal[Array[String]] = signals::signal(["Ada", "Bo", "Cy", "Dee"])
   let t = test_support_tester(test_support_preset(), fn(p) {
@@ -731,7 +1095,7 @@ test "data_table: the field, the toggles, every check box and the foot start on 
     desktop_audit::walk_on(t, 60)
     // (the table's sides: the chosen row's ground, running the table's width)
     let th = if dark { desktop_tokens::Theme::dark() } else { desktop_tokens::Theme::light() }
-    let fill = table_row_chosen_fill(th, SelectionTone::Quiet, th.canvas)
+    let fill = selection_fill_of(th, SelectionTone::Quiet, th.canvas)
     let mut row : Option[view::Drawn] = None
     for d in t.drawn() {
       if d.h == desktop_tokens::table_row_h && d.w > 400.0 && d.ground == fill {
@@ -973,7 +1337,7 @@ test "data_table: outdent, its field, check boxes, words, rules and foot stand o
     let mut bar : Option[view::Drawn] = None
     let mut rules = 0
     let th = desktop_tokens::Theme::from_preset(preset.get())
-    let fill = table_row_chosen_fill(th, SelectionTone::Quiet, th.canvas)
+    let fill = selection_fill_of(th, SelectionTone::Quiet, th.canvas)
     for d in t.drawn() {
       if d.w > 300.0 && d.h < 1.01 && d.ground != 0L {
         rules = rules + 1
@@ -1174,4 +1538,51 @@ test "data_table: every row is read out by its name and whether it is chosen, th
   hold()
   t.dispose()
   debug_assert(wrong.length() == 0, wrong.join("; "))
+}
+
+test "data table: where its columns have not the room, each is its least, whatever the rows shown hold, also as they are scrolled and on a page that scrolls" {
+  for paged in [false, true] {
+    let far = view::Scroll::list()
+    let t = ui::Tester::tree(test_support_window(test_support_preset(), fn(p) {
+      let table = fn(q : view::View) -> Unit {
+        let _ = DataTable(q, label=fn() { "Customers" }, columns=fn() {
+          [
+            DataColumn::new("name", "Name", cell=data_table_test_name),
+            DataColumn::new("email", "Email", cell=fn(i) { if i == 2 { "somebody.with.a.long.name@example.com" } else { "user\{i}" } }),
+            DataColumn::new("role", "Role", cell=fn(_i) { "Analyst" }, width=104.0),
+            DataColumn::new("amount", "Amount", cell=fn(i) { i.to_string() }, width=104.0),
+          ]
+        }, count=fn() { 200 }, row_id=data_table_test_name, selected=fn() { [] }, on_select=fn(_ids) { () }, scroll=far)
+      }
+      if paged {
+        let _ = p.box(fn(page : view::View) -> Unit {
+          let _ = page.grow(view::Live::Is(1.0)).shrink(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0))).scrolls(view::Scroll::plain(), table)
+        })
+      } else {
+        table(p)
+      }
+    }), w=390.0, h=700.0, scale=1.0)
+    t.frame()
+    // (from one column's title to the next one's)
+    let column = fn() -> Double {
+      let mut at = (0.0, 0.0)
+      for d in t.drawn() {
+        if d.words == "Name" {
+          at = (d.x, at.1)
+        } else if d.words == "Email" {
+          at = (at.0, d.x)
+        }
+      }
+      at.1 - at.0
+    }
+    let least = desktop_tokens::table_share_least
+    debug_assert((column() - least).abs() < 0.01, "on a page \{paged}: a column of \{column()}, not \{least}, with a long address in a row shown")
+    for _k in 0..<30 {
+      t.wheel(150.0, 200.0, 40.0)
+      t.frame()
+      debug_assert((column() - least).abs() < 0.01, "on a page \{paged}: a column of \{column()}, not \{least}, scrolled to \{far.drawn_now()}")
+    }
+    debug_assert(far.drawn_now() > 300.0, "the rows were scrolled")
+    t.dispose()
+  }
 }

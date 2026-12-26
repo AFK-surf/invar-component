@@ -81,10 +81,10 @@ The flag on a mailbox is put up when there is post in it, and so it is drawn.
    add('mailbox', 'square', *shell(0, hood), *shell(0, door), post, flag, pivots=[(8, 13.5), (11.25, 4.75)], solid=…)
    ```
 
-4. One line in `icon_gesture`, beside its like. Degrees go with the clock:
+4. One line in `icon_gesture_table`, beside its like. Degrees go with the clock:
 
-   ```pion
-   "mailbox" => Hinge(Motor,-90.0)
+   ```pion frag
+   (["mailbox"], Hinge(Motor,-90.0)),
    ```
 
 5. Generate, check (`check_icon_ir.py` knows how many parts a word needs and whether its hinge is written down), build the pictures

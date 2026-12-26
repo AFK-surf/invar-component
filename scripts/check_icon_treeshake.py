@@ -14,11 +14,11 @@ Checks:
      - Compiles a temporary wasm32 binary using 3 icons (`home`, `search`, `check`) through `invar_icons::invar_draw`.
      - Parses every icon's encoded rail payload from `packages/invar_icons/src/data.pion` and checks the `.wasm` bytes:
        - All 3 used icons' payloads MUST be present (`[ICON_PROBE_MISSING]`).
-       - ZERO of the remaining ~2,451 unused icons' payloads may be present (`[ICON_PROBE_LEAK]`).
+       - None of the other icons' payloads may be present (`[ICON_PROBE_LEAK]`).
   3. Optional end-to-end `desktop_ui` wasm32 probe (`--with-ui-probe`):
      - Compiles a temporary wasm32 binary calling `desktop_ui::Glyph` with the same 3 icons.
      - Verifies the 3 used icons are present, none of the unrelated sentinel icons appear, and total icons present
-       stay bounded (<= 20, proving `desktop_ui` does not pull the 2,454-icon table).
+       stay bounded (<= 20, proving `desktop_ui` does not pull the whole table).
 
 usage: python3 scripts/check_icon_treeshake.py [--static-only] [--with-ui-probe] [--root DIR]
 """

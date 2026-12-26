@@ -20,6 +20,11 @@
 ///| never washed. An item without one takes no press and is not said as one. A `disabled` item draws at
 ///| `press_off_alpha` and takes no press.
 ///|
+///| An item that comes or goes carries what stands under it on `m_branch` (`rows_way_each`): its words are seen once they
+///| stand clear in its place as that opens, and gone before it closes; the line stays in one piece down to the last bend.
+///| Under the last item the line runs on to what comes there and fades in with it, as one; it goes with the last item at
+///| once, never left hanging under the bend. Nothing is made for it till an item comes or goes.
+///|
 ///| Given `expanded`, the title folds and unfolds the items (`on_toggle` told what a tap asks for). The chevron
 ///| points its new way at once or, with icon motion on, turns with the list. Laid out once at the tap, the list,
 ///| what stands under it, the items' fade and the line's first piece go on the compositor on `m_branch`. A tap on
@@ -142,6 +147,11 @@ fn branch_list_at(items : Array[BranchItem], place : BranchPlace) -> Option[Bran
   if place.n <= items.length() && items[place.n - 1].key == place.key { Some(items[place.n - 1]) } else { None }
 }
 
+///| The key of the item over the one at `place` of `items` (`""`: the title is).
+fn branch_list_over(items : Array[BranchItem], place : BranchPlace) -> String {
+  if place.n > 1 && place.n <= items.length() + 1 { items[place.n - 2].key } else { "" }
+}
+
 ///| How far in from the sides of the list's box (`v`) its title stands, and where its items' words end: the line a
 ///| container says its rows stand on; on a sheet's side line (`lane`, the list's box reaching out past it as a bare
 ///| row's does) the rest of the way to that line, so what it holds is on the line itself; `16` on a grey group;
@@ -262,18 +272,21 @@ fn branch_list_end(r : view::View, trailing : BranchTrailing, label : () -> Stri
 }
 
 ///| An item's row (`row`), its words and its end, by its own `line` (followed) alone, however many items there are; what
-///| ends it and its press taken off `items`; standing `side` in from the list's start, where the line runs.
+///| ends it and its press taken off `items`, whose one at place `chosen` lights the line down to it; standing `side` in
+///| from the list's start, where the line runs.
+///| `runs`: the ways the line out of each item, down to the next, fades in on, by key (`""`: out of the title).
 fn branch_list_row(
   row : view::View,
   items : () -> Array[BranchItem],
   line : () -> BranchLine,
+  chosen : () -> Int,
   side : () -> Double,
   wash_end : () -> Double,
   wash_r : Double,
   speech : () -> BranchSpeech,
   shown : Option[motion::NodeWay],
-  newly_added : Bool,
-  open : () -> Bool,
+  room : RowsWayRoom,
+  runs : Map[String, Array[motion::NodeWay]],
 ) -> Unit {
   let item = fn() { signals::untracked(fn() { branch_list_at(items(), line().place) }) }
   let press_of = fn() -> Option[() -> Unit] {
@@ -295,29 +308,18 @@ fn branch_list_row(
   let two = fn() { subtitle() != "" }
   let is_selected = fn() { line().selected }
   let disabled = fn() { line().disabled }
-  let enter = if newly_added && signals::untracked(open) && !signals::untracked(ui::reduced_motion) {
-    let w = motion::NodeWay::new(0.0)
-    mobile_tokens::go_way(w, row, 1.0, mobile_tokens::m_branch, reach=mobile_tokens::branch_item_lift, tint=1.0)
-    Some(w)
-  } else {
-    None
-  }
   let fold_p = fn(v : view::View) -> Double {
     match shown {
       Some(w) => branch_list_item_p(w.shown(v), place())
       None => 1.0
     }
   }
-  let row_p = fn(v : view::View) -> Double {
-    let fp = fold_p(v)
-    let ep = match enter {
-      Some(w) => w.shown(v)
-      None => 1.0
-    }
-    fp * ep
-  }
+  // (its words, their wash and its twig, seen as its place opens and gone before that closes)
+  let seen = fn(v : view::View) -> Double { room.seen(v, mobile_tokens::branch_row_pad(two())) }
+  let row_p = fn(v : view::View) -> Double { fold_p(v) * seen(v) }
+  // (as the list unfolds; one that comes or goes travels with its place alone, as far from the next as it stands)
   let lift_off = fn(v : view::View) -> (Double, Double) {
-    let k = row_p(v)
+    let k = fold_p(v)
     if k >= 1.0 || ui::reduced_motion() {
       (0.0, 0.0)
     } else {
@@ -329,22 +331,75 @@ fn branch_list_row(
   .shrink(view::Live::Is(0.0))
   .lines_up(view::Live::Is(Some(view::Along::Start)))
   .says(view::Live::By(fn() { Some(view::said(view::Role::ListItem, label=speech().label(title(), subtitle()), value=if press_of() is Some(_) { "" } else { badge() }, description=speech().where(place()))) }))
+  // (come under the last, its bend is one edge with the line down to it: its whole piece fades in then, as the one over
+  // it does as the line runs on (`branch_rail`), never in two shades)
+  let came_last : signals::Ref[Option[motion::NodeWay]] = signals::ref_new(None)
+  // (come between two while the line down to it still fades in, all its piece is as pale as that: never paler over an
+  // item than under it)
+  let as_over : Array[motion::NodeWay] = []
+  for way in runs.get(signals::untracked(fn() { branch_list_over(items(), line().place) })).unwrap_or([]) {
+    if way.goes_at(row.cause_at()) {
+      as_over.push(way)
+    }
+  }
+  let run = as_over.copy()
+  runs.set(room.key, run)
+  let _ = row.owns(fn() {
+    if runs.get(room.key) is Some(now) && physical_equal(now, run) {
+      runs.remove(room.key)
+    }
+  })
+  let fades = fn(way : motion::NodeWay) {
+    room.lines.push(way)
+    run.push(way)
+  }
+  // (taken out, its piece is lit as the line running on through its place is: while the chosen one stands under it)
+  let lit = fn(on : (BranchLine) -> Bool) -> (() -> Bool) {
+    fn() {
+      match room.leaves() {
+        Some(over) => chosen() > over
+        None => on(line())
+      }
+    }
+  }
   let rail = BranchRail(
     row,
     x=side,
-    last=fn() { let p = place(); p.n == p.of },
+    // (the last taken out as others come under it, or a moment before, it runs on to them till they are up)
+    last=fn() { let p = place(); p.n == p.of && (room.leaves() is None || room.last()) },
     mid=fn() { mobile_tokens::branch_first_mid(two()) },
-    lit_top=fn() { line().lit_in },
+    lit_top=lit(fn(l) { l.lit_in }),
     lit_twig=fn() { let l = line(); l.lit_in && !l.lit_on },
-    lit_bottom=fn() { line().lit_on },
-    // (the fold's alone: coming in, its whole piece fades as one below, as the line running down to it does, never its
-    // bend twice over, a paler piece under the line's foot)
-    twig_alpha=fn() { fold_p(row) },
+    lit_bottom=lit(fn(l) { l.lit_on }),
+    twig_alpha=fn() { fold_p(row) * (if came_last.v is Some(_) && room.leaves() is None { 1.0 } else { seen(row) }) },
+    fades~,
   )
-  match enter {
-    Some(ew) => { let _ = rail.group_alpha(view::Live::By(fn() { ew.shown(rail) })) }
-    None => ()
-  }
+  // (and so does that of one gone from the foot, unseen since, as others come under it before its place is closed)
+  let gone_last = signals::ref_new(false)
+  rail.reacts(fn() { (room.last(), room.leaves() is Some(_)) }, at_start=false, fn(told : (Bool, Bool)) -> Unit {
+    let (last, goes) = told
+    let back = gone_last.v && !last
+    gone_last.v = goes && last
+    if back || (last && !goes && came_last.v is None) {
+      let w = motion::NodeWay::new(0.0)
+      mobile_tokens::go_way(w, rail, 1.0, mobile_tokens::m_branch, tint=1.0)
+      came_last.v = Some(w)
+      fades(w)
+    }
+  })
+  let _ = room.cuts(rail).group_alpha(view::Live::By(fn() {
+    match came_last.v {
+      _ if room.leaves() is Some(_) && room.last() => 0.0
+      Some(w) => w.shown(rail)
+      None => {
+        let mut k = 1.0
+        for w in as_over {
+          k = k * w.shown(rail)
+        }
+        k
+      }
+    }
+  }))
   let bg = branch_selected_wash(
     row,
     start=fn() { side() + mobile_tokens::branch_wash_start },
@@ -419,15 +474,8 @@ fn branch_list_head(head : view::View, title : () -> String, side : () -> Double
   })
   match expanded {
     Some(open) => {
-      // (a row's chevron, as the accessory table draws it, turned)
-      let look = accessory_look(AccessoryKind::Chevron)
-      let way = mobile_tokens::icon_way_on(head, open, spec=mobile_tokens::m_branch, reach=look.size)
-      if look.glyph is Some(ic) {
-        let ch = Glyph(head, name=ic, size=look.size, weight=look.weight, ink=look.ink, dx=look.dx, turn=fn() {
-          mobile_tokens::branch_turn * way.shown(head)
-        })
-        branch_list_on_first(ch, fn() { mobile_tokens::row_end_gap }, look.size)
-      }
+      let turn = mobile_tokens::icon_way_on(head, open, spec=mobile_tokens::m_branch, reach=mobile_tokens::acc_chevron)
+      branch_list_on_first(accessory_turned(head, turn), fn() { mobile_tokens::row_end_gap }, mobile_tokens::acc_chevron)
     }
     None => ()
   }
@@ -454,30 +502,7 @@ pub fn BranchList(
     None => fn() { true }
   }
   let folds = expanded is Some(_)
-  // (folding: laid out once, at the tap; every frame after drawn by the compositor on `m_branch`, from where each part
-  // is drawn; what stands under it in its column rides its foot, as a disclosure's does)
-  let moves = if folds { Some(mobile_tokens::makes_way_for(parent, base_once_made(parent, open), mobile_tokens::m_branch)) } else { None }
-  let riders : Array[view::NodeId] = []
-  let list_of : signals::Ref[Option[view::View]] = signals::ref_new(None)
-  let ride_under = fn() {
-    guard moves is Some(m) else { return }
-    guard list_of.v is Some(list) else { return }
-    let mut after = false
-    for k in parent.kids() {
-      if after && !riders.contains(k.id()) {
-        riders.push(k.id())
-        m.moves_with(motion_owns(k))
-      }
-      if k.id() == list.id() {
-        after = true
-      }
-    }
-  }
-  if folds {
-    signals::after_flush(fn() { ride_under() })
-  }
   parent.box(fn(list : view::View) -> Unit {
-    list_of.v = Some(list)
     let called = said_or(label.unwrap_or(title), title)
     let side = fn() { branch_list_side(list, parent, lane) }
     let wash_end = fn() { branch_list_wash_end(side(), lane is Some(_)) }
@@ -496,24 +521,28 @@ pub fn BranchList(
       }
       None => ()
     }
-    let shown = match moves {
-      Some(m) => {
-        m.reshapes(motion_owns(list))
-        let _ = list.clips(view::Live::Is(true))
-        Some(mobile_tokens::way_on(list, open, spec=mobile_tokens::m_branch, tint=1.0 / mobile_tokens::branch_lead_span))
-      }
-      None => None
+    // (folding: laid out once, at the tap; every frame after drawn by the compositor on `m_branch`, from where each part
+    // is drawn, what holds the list and what stands under it with its foot (`reshape_go`))
+    let shown = if folds {
+      let _ = list.clips(view::Live::Is(true))
+      list.reacts(base_once_made(list, open), at_start=false, fn(_on : Bool) -> Unit { reshape_go(list, [], mobile_tokens::m_branch) })
+      Some(mobile_tokens::way_on(list, open, spec=mobile_tokens::m_branch, tint=1.0 / mobile_tokens::branch_lead_span))
+    } else {
+      None
     }
     // (the items asked for once a change of them: each row told its own line alone)
     let items_now = signals::computed_ref(fn(_was) { items() })
     let items = fn() { items_now.get() }
-    let lit = list.memo(fn() { branch_list_selected_index(items()) > 0 })
+    // (the place of the one chosen, told to all on their way out at once)
+    let chosen = signals::broadcast_computed(fn(_was : Option[Int]) -> Int { branch_list_selected_index(items()) })
+    // (the line's first piece: fading in with the first item to come, as that one's own does, gone with the last)
+    let any = list.memo(fn() { items().length() > 0 })
+    let led = mobile_tokens::way_on(list, any, spec=mobile_tokens::m_branch, back=motion::Spec::Snap(0.0), tint=1.0)
     let seen = fn() {
-      let any = items().length() > 0
-      match shown {
-        Some(w) => if any { branch_list_clamp01(w.shown(list) / mobile_tokens::branch_lead_span) } else { 0.0 }
-        None => if any { 1.0 } else { 0.0 }
-      }
+      led.shown(list) * (match shown {
+        Some(w) => branch_list_clamp01(w.shown(list) / mobile_tokens::branch_lead_span)
+        None => 1.0
+      })
     }
     // (the title's row: a target of its own where it folds or is pressed)
     let head_look = fn(head : view::View) -> Unit {
@@ -523,13 +552,12 @@ pub fn BranchList(
         x=fn() { side() - wash_end() },
         above=fn() { mobile_tokens::branch_row_pad(false) - mobile_tokens::branch_lead_in },
         shown=seen,
-        lit~,
+        lit=fn() { chosen.get() > 0 },
       )
     }
     let on_head = match (on_toggle, on_title_press) {
       (Some(t), _) if folds => Some(fn() {
         let to = !signals::untracked(open)
-        ride_under()
         // (tapped again on its way: it turns back from where it is drawn, as fast as it goes)
         let at = list.cause_at()
         match shown {
@@ -567,18 +595,33 @@ pub fn BranchList(
           }
         }))
       }
-      let rows = fn(body : view::View) -> Unit {
-        let mounted = signals::ref_new(false)
-        body.each(fn() { branch_list_lines(items()) }, fn(l : BranchLine) -> String { l.place.key }, at_once=true, fn(
+      // (one that comes or goes: the list's foot and what stands under it with those that make way, on the same spring, as
+      // long as anything of them is drawn: folding, they are still seen)
+      let seen = fn() { open() || (shown is Some(w) && w.value_at(list.cause_at()) > 0.0) }
+      let runs : Map[String, Array[motion::NodeWay]] = Map::new()
+      runs.set("", [led])
+      let rows = fn(col : view::View) -> Unit {
+        rows_way_each(col, fn() { branch_list_lines(items()) }, key=fn(l) { l.place.key }, spec=mobile_tokens::m_branch, seen~, make=fn(
           row : view::View,
           l : signals::Signal[BranchLine],
+          room : RowsWayRoom,
         ) -> Unit {
-          branch_list_row(row, items, fn() { l.get() }, side, wash_end, wash_r, speech, shown, mounted.v, open)
+          branch_list_row(row, items, fn() { l.get() }, fn() { chosen.get() }, side, wash_end, wash_r, speech, shown, room, runs)
+          room.lines.push(led)
         })
-        mounted.v = true
       }
-      // (folded away, its items are made as it first opens, and kept)
-      if folds { base_made_once(body, open, rows) } else { rows(body) }
+      // (folded away, its items are made as it first opens, and kept; in a column of their own, as tall as they are folded
+      // or not: what holds it is cut)
+      if folds {
+        base_made_once(body, open, fn(at : view::View) -> Unit {
+          let _ = at.box(fn(col : view::View) -> Unit {
+            let _ = col.shrink(view::Live::Is(0.0))
+            rows(col)
+          })
+        })
+      } else {
+        rows(body)
+      }
     })
   })
 }

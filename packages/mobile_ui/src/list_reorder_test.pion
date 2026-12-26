@@ -323,28 +323,33 @@ fn list_reorder_test_on_sheet(th : mobile_tokens::Theme) -> ui::Tester {
 fn list_reorder_test_grounds(t : ui::Tester, h : Double) -> Array[Int64] {
   let out : Array[Int64] = []
   for d in t.drawn() {
-    if (d.h - h).abs() < 0.5 && d.w > 196.0 && d.alpha > 0.5 && d.ground != 0L {
+    if (d.h - h).abs() < 0.5 && d.w > 196.0 && d.alpha > 0.5 && (d.ground & 0xFFL) != 0L {
       out.push(d.ground)
     }
   }
   out
 }
 
-test "reorder list: on a sheet of the well's own white, its well and each of its rows are drawn the step up the group beside it is, never the sheet's white" {
+test "reorder list: on a sheet of the well's own white, its well and a row lifted out of it are drawn the step up the group beside it is, never the sheet's white" {
   let white : mobile_tokens::Theme = { ..mobile_tokens::Theme::light(), well: 0xFFFFFFFFL, sheet: 0xFFFFFFFFL }
   for th in [white, mobile_tokens::Theme::light(), mobile_tokens::Theme::dark()] {
     let t = list_reorder_test_on_sheet(th)
     let _ = t.frames(4, ms=16.0)
     let rh = mobile_tokens::well_row_h
-    // (the group of one: its well the row's height, as each row of the list)
-    let rows = list_reorder_test_grounds(t, rh)
     let well = list_reorder_test_grounds(t, rh * 4.0)
     let expect = surface_fill_on(th, SurfaceKind::Well, SurfaceKind::Sheet)
     debug_assert(well.length() == 1 && well[0] == expect, "the list's well: \{well.length()} \{if well.length() > 0 { well[0] } else { 0L }} (expect \{expect})")
-    debug_assert(rows.length() >= 5, "the group and the four rows: \{rows.length()}")
-    for g in rows {
-      debug_assert(g == expect, "a row drawn \{g}, its well \{expect}")
-    }
+    // (at rest its rows stand on that, none with a ground of its own: the group of one alone is a row's height)
+    let rows = list_reorder_test_grounds(t, rh)
+    debug_assert(rows.length() == 1 && rows[0] == expect, "the group of one alone: \{rows.length()}")
+    let (x, y) = list_reorder_test_grip(t, "Row 1")
+    t.touch(0, x, y)
+    mobile_audit::walk_on(t, 30)
+    let lifted = list_reorder_test_grounds(t, rh * mobile_tokens::reorder_lift_scale)
+    debug_assert(lifted.length() == 1 && lifted[0] == expect, "a lifted row drawn \{if lifted.length() > 0 { lifted[0] } else { 0L }}, its well \{expect}")
+    t.touch(2, x, y)
+    mobile_audit::walk_on(t, 60)
+    debug_assert(list_reorder_test_grounds(t, rh).length() == 1, "set down: on the well's own again")
     if th.well == th.sheet {
       debug_assert(expect != th.sheet, "a step up from the sheet's white")
     } else {
@@ -785,4 +790,607 @@ fn list_reorder_test_foot(t : ui::Tester) -> Double {
   }
   debug_assert(tall > 0.0, "no well drawn")
   foot
+}
+
+///| A page of `order` to put in order and a grey group under it, on a sheet or (`glass`) in a panel of liquid glass. The
+///| list and the group's node are told as they are made; `built` is called once the page is.
+fn list_reorder_test_app(
+  order : signals::Signal[Array[String]],
+  list : signals::Ref[Option[view::View]],
+  under : signals::Ref[Option[view::NodeId]],
+  glass~ : Bool = false,
+  built~ : () -> Unit = fn() { () },
+) -> ui::Tester {
+  let held = fn(p : view::View) -> Unit {
+    let _ = p.gap(view::Live::Is(mobile_tokens::sp_16))
+    list.v = Some(
+      ReorderList(
+        p,
+        items=fn() { order.get() },
+        icon=fn(_s) { invar_icons::star() },
+        on_move=fn(f, to) { order.set(reorder_moved(order.untracked(), f, to)) },
+        label=fn() { "Customize" },
+      ),
+    )
+    under.v = Some(WellGroup(p, label=fn() { "Below" }, children=fn(w : view::View) { let _ = WellRow(w, title=fn() { "Footer" }) }).id())
+  }
+  ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      let _ = p.fill().padding(view::Live::Is((0.0, 40.0, 0.0, 0.0)))
+      let _ = surface(p, SurfaceKind::Sheet)
+      if glass {
+        mobile_tokens::provide_material(p, fn() { mobile_tokens::SurfaceMaterial::LiquidGlass })
+        let _ = Surface(p, kind=SurfaceKind::Menu, liquid=LiquidLook::sheet(overlay=true), children=held)
+      } else {
+        held(p)
+      }
+      built()
+    })
+  })
+}
+
+///| Whether `v` or what it holds is node `id`.
+fn list_reorder_test_holds(v : view::View, id : view::NodeId) -> Bool {
+  if v.id() == id {
+    return true
+  }
+  for k in v.kids() {
+    if list_reorder_test_holds(k, id) {
+      return true
+    }
+  }
+  false
+}
+
+///| A row of the list as a frame draws it: its words, their middle down the window, how much is seen of it, how much of
+///| a ground of its own (`0`: none) and of the line over it (of the most a line has), whether it is drawn over the rest.
+struct ListReorderTestRow {
+  words : String
+  mid : Double
+  seen : Double
+  own : Double
+  line : Double
+  raised : Bool
+}
+
+///| The rows of `list` as drawn now, those going with them.
+fn list_reorder_test_seen(t : ui::Tester, list : signals::Ref[Option[view::View]]) -> Array[ListReorderTestRow] {
+  guard ui::view_tree() is Some(tree) && list.v is Some(made) else { abort("no list made") }
+  let mut rows = made.kids()
+  while rows.length() == 1 {
+    rows = rows[0].kids()
+  }
+  let cut = (separator_ink(made, SeparatorTone::Cut) & 0xFFL).to_double()
+  let drawn = t.drawn()
+  let out : Array[ListReorderTestRow] = []
+  for r in rows {
+    let kids = r.kids()
+    let mut raised = false
+    for b in tree.raised_blocks() {
+      raised = raised || b.1 == r.id()
+    }
+    let mut row = ListReorderTestRow::{ words: "", mid: 0.0, seen: tree.group_alpha_of(r.id()), own: 0.0, line: 0.0, raised }
+    for d in drawn {
+      let a = (d.ground & 0xFFL).to_double()
+      if d.id == r.id() {
+        row = ListReorderTestRow::{ ..row, own: a / 255.0 }
+      } else if kids.length() > 0 && d.id == kids[kids.length() - 1].id() {
+        row = ListReorderTestRow::{ ..row, line: a / cut }
+      } else if d.words != "" && list_reorder_test_holds(r, d.id) {
+        row = ListReorderTestRow::{ ..row, words: d.words, mid: d.y + d.h / 2.0 }
+      }
+    }
+    out.push(row)
+  }
+  out
+}
+
+///| The frames a host draws till the list rests, each held to what no frame of rows coming and going may show: anything
+///| laid out past the first; the group under the list nearer its foot or farther (`gap`) than at rest; a row but the one
+///| `held` with a ground of its own; words seen past the well's foot, or over another row's; `bare` rows' room or more bare
+///| of words. `look` is told each frame's rows.
+fn list_reorder_test_walk(
+  t : ui::Tester,
+  list : signals::Ref[Option[view::View]],
+  under : signals::Ref[Option[view::NodeId]],
+  gap : Double,
+  label : String,
+  held~ : String = "",
+  bare~ : Double = 2.0,
+  most~ : Int = 200,
+  look : (Array[ListReorderTestRow]) -> Unit,
+) -> Unit {
+  guard list.v is Some(made) else { abort("no list made") }
+  let words = mobile_tokens::TextStyle::Body.line() * signals::untracked(mobile_tokens::type_scale)
+  let mut drew = 0
+  let mut quiet = 0
+  while quiet < 2 && drew < most {
+    if !t.frame_as_host() {
+      quiet = quiet + 1
+      continue
+    }
+    quiet = 0
+    let at = "\{label}, frame \{drew}"
+    let p = t.frame_perf()
+    debug_assert(drew == 0 || (p.laid == 0 && p.tree_laid == 0), "\{at}: laid out \{p.laid} \{p.tree_laid}")
+    let (y, h) = list_reorder_test_at(t, made.id())
+    let foot = y + h
+    let next = list_reorder_test_at(t, list_reorder_test_id(under)).0
+    debug_assert((next - foot - gap).abs() < 1.0, "\{at}: \{next - foot} under the foot, not \{gap}")
+    let rows = list_reorder_test_seen(t, list)
+    // (down the well: from its head, and from each row seen, to the next one seen or its foot)
+    let half = mobile_tokens::well_row_h / 2.0
+    let mids = [y - half]
+    for r in rows {
+      if r.seen > 0.0 {
+        mids.push(r.mid)
+      }
+    }
+    for from in mids {
+      let mut next = foot + half
+      for mid in mids {
+        if mid > from && mid < next {
+          next = mid
+        }
+      }
+      debug_assert(next - from < bare * mobile_tokens::well_row_h, "\{at}: \{next - from}pt from the words at \{from} to the next at \{next}")
+    }
+    for r in rows {
+      let past = r.mid + mobile_tokens::well_row_h / 2.0 - foot
+      debug_assert(r.words == held || r.own == 0.0 || past < 0.5, "\{at}: \{r.words}'s grey \{past}pt past the foot")
+    }
+    for i, r in rows {
+      if r.words == held {
+        continue
+      }
+      debug_assert(r.own == 0.0, "\{at}: \{r.words} on a ground of its own")
+      if r.seen > 0.0 {
+        debug_assert(r.mid + words / 2.0 <= foot + 0.5, "\{at}: \{r.words} seen \{r.seen} past the foot at \{foot}")
+        for j in 0..<i {
+          let o = rows[j]
+          if o.seen > 0.0 && o.words != held {
+            debug_assert((o.mid - r.mid).abs() >= words, "\{at}: \{r.words} over \{o.words}, seen \{r.seen} and \{o.seen}")
+          }
+        }
+      }
+    }
+    look(rows)
+    drew = drew + 1
+  }
+}
+
+test "reorder list: on a sheet and in a panel of glass, rows put in and taken out at the top, the middle and the foot, one, three and all of them at once, words as they are and large: the foot and what is under it one gap apart on every frame, no row's grey past it, none of its words cut, no two rows' room bare, each row coming and going over frames as its place opens and closes" {
+  let rest = ["One", "Two", "Three", "Four"]
+  let other = [
+    ["One", "Two", "Three", "Four", "Five"],
+    ["Zero", "One", "Two", "Three", "Four"],
+    ["One", "Two", "Half", "Three", "Four"],
+    ["One", "Two", "Three", "Four", "Five", "Six", "Seven"],
+    ["Two", "Three", "Four", "Five"],
+    ["One", "Half", "Five", "Six", "Two", "Three", "Four"],
+    [],
+  ]
+  for n, now in other {
+    let order = signals::signal(rest)
+    let list : signals::Ref[Option[view::View]] = ui::ref_new(None)
+    let under : signals::Ref[Option[view::NodeId]] = ui::ref_new(None)
+    let t = list_reorder_test_app(order, list, under, glass=n % 2 == 1)
+    t.set_font_scale(if n % 3 == 0 { 1.3 } else { 1.0 })
+    let _ = t.frames(4, ms=16.0)
+    t.set_frame_period(1000.0 / 120.0)
+    guard list.v is Some(made) else { abort("no list made") }
+    let (y, h) = list_reorder_test_at(t, made.id())
+    let gap = list_reorder_test_at(t, list_reorder_test_id(under)).0 - y - h
+    for want in [now, rest] {
+      let was = order.untracked()
+      let label = "\{was.length()} rows to \{want.join(" ")}"
+      let part : Map[String, Int] = Map::new()
+      let last : Map[String, Double] = Map::new()
+      order.set(want)
+      list_reorder_test_walk(t, list, under, gap, label, fn(rows) {
+        for r in rows {
+          let comes = !was.contains(r.words)
+          let goes = !want.contains(r.words)
+          if !comes && !goes {
+            debug_assert(r.seen == 1.0, "\{label}: \{r.words}, there all along, seen \{r.seen}")
+          } else {
+            let before = last.get(r.words).unwrap_or(if comes { 0.0 } else { 1.0 })
+            debug_assert(if comes { r.seen >= before } else { r.seen <= before }, "\{label}: \{r.words} seen \{before}, then \{r.seen}")
+            last.set(r.words, r.seen)
+            if r.seen > 0.0 && r.seen < 1.0 {
+              part.set(r.words, part.get(r.words).unwrap_or(0) + 1)
+            }
+          }
+        }
+      })
+      for name in ["Zero", "Half", "Five", "Six", "Seven", "One", "Two", "Three", "Four"] {
+        if was.contains(name) != want.contains(name) {
+          debug_assert(part.get(name).unwrap_or(0) >= 2, "\{label}: \{name} seen in part on \{part.get(name).unwrap_or(0)} frames")
+        }
+      }
+      let rows = list_reorder_test_seen(t, list)
+      debug_assert(rows.length() == want.length(), "\{label}: \{rows.length()} rows left")
+      for r in rows {
+        debug_assert(r.seen == 1.0, "\{label}: \{r.words} at rest seen \{r.seen}")
+      }
+    }
+    mobile_audit::assert_idle_quiet(t, label="rows come and gone")
+    t.dispose()
+  }
+}
+
+test "reorder list: rows changed again on their way, some put in where others still go: no row's words are over another's on any frame" {
+  for step in [
+    // (three put in, two of them and the one over them taken out before any is seen)
+    ("One Two", 4, "One Two Three Four Five Six", "Two Three Four Five"),
+    // (put in where one still passes on its way out)
+    ("One Two Three", 1, "Two Three Seven", "One Six Seven"),
+    ("One Two Three Four", 2, "Two Half Four", "One Two Three Half Five"),
+    ("One Two Four Six Seven", 1, "Two Five Six Seven", "One Three Four Seven"),
+    // (one on its way out as another is sent further up, over it)
+    ("One Two Three Four Five", 1, "One Four Five", "Four Five"),
+  ] {
+    let (rest, frames, first, then) = step
+    let order = signals::signal(rest.split(" "))
+    let list : signals::Ref[Option[view::View]] = ui::ref_new(None)
+    let under : signals::Ref[Option[view::NodeId]] = ui::ref_new(None)
+    let t = list_reorder_test_app(order, list, under)
+    let _ = t.frames(4, ms=16.0)
+    t.set_frame_period(1000.0 / 120.0)
+    guard list.v is Some(made) else { abort("no list made") }
+    let (y, h) = list_reorder_test_at(t, made.id())
+    let gap = list_reorder_test_at(t, list_reorder_test_id(under)).0 - y - h
+    // (what comes waits till what still goes across its place is past it: the room of those two is bare till then)
+    for change in [(first, frames), (then, 200)] {
+      order.set(change.0.split(" "))
+      list_reorder_test_walk(t, list, under, gap, "\{rest}, \{first} for \{frames}, \{then}", bare=4.0, most=change.1, fn(_rows) { () })
+    }
+    mobile_audit::walk_on(t, 60)
+    let rows = list_reorder_test_seen(t, list)
+    debug_assert(rows.length() == then.split(" ").length(), "\{then}: \{rows.length()} rows left")
+    for r in rows {
+      debug_assert(r.seen == 1.0, "\{then}: \{r.words} at rest seen \{r.seen}")
+    }
+    t.dispose()
+  }
+}
+
+test "reorder list: a row turned back on its way goes on from as much of it as is seen, taken out as it comes and put back as it goes; with motion reduced it is there or gone at once" {
+  let (few, more) = (["One", "Two", "Three", "Four"], ["One", "Two", "Half", "Three", "Four"])
+  let order = signals::signal(few)
+  let list : signals::Ref[Option[view::View]] = ui::ref_new(None)
+  let under : signals::Ref[Option[view::NodeId]] = ui::ref_new(None)
+  let t = list_reorder_test_app(order, list, under)
+  let _ = t.frames(4, ms=16.0)
+  t.set_frame_period(1000.0 / 120.0)
+  guard list.v is Some(made) else { abort("no list made") }
+  let (y, h) = list_reorder_test_at(t, made.id())
+  let gap = list_reorder_test_at(t, list_reorder_test_id(under)).0 - y - h
+  let mut seen = 0.0
+  let mut turned = 0
+  // (put in for 26 frames, about half seen by then; taken out for 3 and put back; taken out as it is whole for 3, back)
+  for step in [(more, 26), (few, 3), (more, 200), (few, 3), (more, 200)] {
+    order.set(step.0)
+    let from = seen
+    list_reorder_test_walk(t, list, under, gap, "turned back", most=step.1, fn(rows) {
+      let mut now = 0.0
+      for r in rows {
+        if r.words == "Half" {
+          now = r.seen
+        }
+      }
+      debug_assert((now - seen).abs() < 0.3, "seen \{seen}, then \{now}, set out from \{from}")
+      seen = now
+    })
+    if seen > 0.05 && seen < 0.95 {
+      turned = turned + 1
+    }
+  }
+  debug_assert(turned >= 3 && seen == 1.0, "turned back \{turned} times in sight of it, seen \{seen} at the end")
+  // (put back in another place, out of sight by then and still there: it comes where it is put, never carried there)
+  order.set(few)
+  list_reorder_test_walk(t, list, under, gap, "out of sight", most=24, fn(_rows) { () })
+  order.set(["Half", "One", "Two", "Three", "Four"])
+  list_reorder_test_walk(t, list, under, gap, "put in another place", fn(rows) {
+    for r in rows {
+      if r.words == "Half" && r.seen > 0.0 {
+        debug_assert((r.mid - y - mobile_tokens::well_row_h / 2.0).abs() < 0.5, "put at the head, seen \{r.seen} at \{r.mid}, not \{y + mobile_tokens::well_row_h / 2.0}")
+      }
+    }
+  })
+  ui::set_reduced_motion(Some(true))
+  for want in [few, more] {
+    order.set(want)
+    t.frame(ms=16.0)
+    let rows = list_reorder_test_seen(t, list)
+    debug_assert(rows.length() == want.length(), "with motion reduced: \{rows.length()} rows at once, not \{want.length()}")
+    for r in rows {
+      debug_assert(r.seen == 1.0, "with motion reduced: \{r.words} seen \{r.seen}")
+    }
+    let (y, h) = list_reorder_test_at(t, made.id())
+    debug_assert((h - mobile_tokens::well_row_h * want.length().to_double()).abs() < 0.05, "with motion reduced: the well \{h} at once")
+    debug_assert((list_reorder_test_at(t, list_reorder_test_id(under)).0 - y - h - gap).abs() < 0.5, "with motion reduced: under its foot")
+  }
+  ui::set_reduced_motion(None)
+  mobile_audit::assert_idle_quiet(t, label="turned back")
+  t.dispose()
+}
+
+test "reorder list: the list under it taken off the page as it grows, or its page put away as it changes: its rows are at their places at once, as its foot is, those taken out gone; one held at the window's foot goes on as the page scrolls under it" {
+  let keys = signals::signal(["a"])
+  let there = signals::signal(true)
+  let away = signals::signal(false)
+  let now = list_reorder_test_rows(30)
+  let order = signals::signal(now.copy())
+  let list : signals::Ref[Option[view::View]] = ui::ref_new(None)
+  let t = m_reshape_test_page(fn(p) {
+    let _ = surface(p, SurfaceKind::Sheet)
+    let _ = ui::scroll_box(p, bar=false, fn(col : view::View) -> Unit {
+      let _ = col.laid_nowhere(view::Live::By(fn() { away.get() }))
+      list.v = Some(ReorderList(col, items=fn() { order.get() }, on_move=fn(_from, _to) { () }, label=fn() { "Order" }))
+      col.show(fn() { there.get() }, at_once=true, fn(q : view::View) -> Unit { m_reshape_test_list(q.fills_across(view::Live::Is(true)), keys) })
+    })
+  })
+  // (both on their way, then `held` a frame, and that list gone)
+  let taken_off = fn(held : () -> Unit) {
+    keys.set(["a", "b", "c", "d"])
+    order.set(now.copy())
+    let _ = t.frames(5, ms=1000.0 / 120.0)
+    held()
+    there.set(false)
+    t.frame(ms=1000.0 / 120.0)
+  }
+  let seen = fn() -> Array[String] {
+    let out : Array[String] = []
+    for r in list_reorder_test_seen(t, list) {
+      if r.seen > 0.0 {
+        out.push("\{r.words}, \{r.seen} of it, at \{r.mid}")
+      }
+    }
+    out
+  }
+  let _ = now.remove(4)
+  let _ = now.remove(2)
+  now.push("Last")
+  for on in [true, false] {
+    if on {
+      taken_off(fn() { () })
+    } else {
+      away.set(true)
+      let _ = now.remove(1)
+      now.push("Least")
+      order.set(now.copy())
+      t.frame(ms=1000.0 / 120.0)
+      away.set(false)
+      t.frame(ms=1000.0 / 120.0)
+    }
+    let first = seen()
+    mobile_audit::walk_on(t, 100)
+    debug_assert(first == seen(), "on the page \{on}: at first \{first.join("; ")}; at rest \{seen().join("; ")}")
+  }
+  there.set(true)
+  keys.set(["a"])
+  mobile_audit::walk_on(t, 100)
+  let (x, y) = list_reorder_test_grip(t, "Row 5")
+  let foot = 852.0 - mobile_tokens::edge_scroll_zone + 4.0
+  t.touch(0, x, y)
+  now.push("Later")
+  taken_off(fn() { let _ = list_reorder_test_move(t, x, foot, 1000.0 / 120.0) })
+  let at = list_reorder_test_mid(t, "Row 5")
+  debug_assert((at - foot).abs() < mobile_tokens::well_row_h, "held at \{foot}, it is drawn at \{at}")
+  t.touch(2, x, foot)
+  t.dispose()
+}
+
+test "reorder list: rows said as its page is built are all there on the first frame, each at its place, nothing on its way" {
+  let more = ["Zero", "One", "Half", "Two", "Three"]
+  for few in [["One", "Two"], []] {
+    let order = signals::signal(few)
+    let list : signals::Ref[Option[view::View]] = ui::ref_new(None)
+    let under : signals::Ref[Option[view::NodeId]] = ui::ref_new(None)
+    let t = list_reorder_test_app(order, list, under, built=fn() { signals::after_flush(fn() { order.set(more) }) })
+    guard list.v is Some(made) else { abort("no list made") }
+    let (y, h) = list_reorder_test_at(t, made.id())
+    debug_assert((h - mobile_tokens::well_row_h * 5.0).abs() < 0.05, "\{few.length()} rows at first: the well \{h}")
+    let rows = list_reorder_test_seen(t, list)
+    debug_assert(rows.length() == 5, "\{few.length()} rows at first: \{rows.length()} drawn")
+    for i, r in rows {
+      let at = y + mobile_tokens::well_row_h * (i.to_double() + 0.5)
+      debug_assert(r.words == more[i] && r.seen == 1.0 && (r.mid - at).abs() < 0.5, "\{few.length()} rows at first: \{r.words} seen \{r.seen} at \{r.mid}, not \{at}")
+    }
+    mobile_audit::assert_idle_quiet(t, label="\{few.length()} rows at first")
+    t.dispose()
+  }
+}
+
+test "reorder list: a row over the others covers what it passes till it is where it goes: put in another order by the app, let go, called off far from its place; none at rest, nor one making way" {
+  let order = signals::signal(["One", "Two", "Three", "Four", "Five"])
+  let list : signals::Ref[Option[view::View]] = ui::ref_new(None)
+  let under : signals::Ref[Option[view::NodeId]] = ui::ref_new(None)
+  let t = list_reorder_test_app(order, list, under)
+  let _ = t.frames(4, ms=16.0)
+  t.set_frame_period(1000.0 / 120.0)
+  let words = mobile_tokens::TextStyle::Body.line()
+  // (each frame till it rests: of two rows whose words are in one place, the one drawn after the other covers it; how
+  // many were covered)
+  let covered = fn(label : String) -> Int {
+    let mut met = 0
+    let mut quiet = 0
+    while quiet < 2 {
+      if !t.frame_as_host() {
+        quiet = quiet + 1
+        continue
+      }
+      quiet = 0
+      let rows = list_reorder_test_seen(t, list)
+      for i, r in rows {
+        for j in 0..<i {
+          let o = rows[j]
+          if (o.mid - r.mid).abs() < words {
+            met = met + 1
+            let above = if r.raised || !o.raised { r } else { o }
+            debug_assert(above.own == 1.0, "\{label}: \{r.words} and \{o.words} in one place, \{above.words} covering nothing")
+          }
+        }
+      }
+    }
+    for r in list_reorder_test_seen(t, list) {
+      debug_assert(r.own == 0.0, "\{label}: \{r.words} at rest on a ground of its own")
+    }
+    met
+  }
+  // (two rows change places past the one between, which stays where it is; then all of them as a row put in at the top
+  // still carries them down)
+  order.set(["Three", "Two", "One", "Four", "Five"])
+  debug_assert(covered("put in another order") > 0, "two rows passed each other")
+  order.set(["Zero", "Three", "Two", "One", "Four", "Five"])
+  mobile_audit::walk_on(t, 3)
+  order.set(["Five", "Four", "One", "Two", "Three"])
+  debug_assert(covered("put in another order on their way") > 0, "they passed one another")
+  order.set(["Three", "Two", "One", "Four", "Five"])
+  let _ = covered("put back")
+  // (all of them taken out, and some put back in another order under a new one, while they are still seen or before a
+  // frame is drawn without them: those there pass one another, the new one comes as they make way)
+  for frames in [4, 0] {
+    order.set([])
+    if frames > 0 {
+      mobile_audit::walk_on(t, frames)
+    }
+    order.set(["Zero", "Two", "One", "Three"])
+    debug_assert(covered("put back in another order, \{frames} frames after") > 0, "they passed one another")
+    order.set(["Three", "Two", "One", "Four", "Five"])
+    let _ = covered("put back, \{frames} frames after")
+  }
+  // (the first taken to the last place, and called off there: back over all the others)
+  let rh = mobile_tokens::well_row_h
+  let (x, y) = list_reorder_test_grip(t, "Three")
+  t.touch(0, x, y)
+  for k = 1; k <= 8; k = k + 1 {
+    t.touch(1, x, y + rh * 4.0 * k.to_double() / 8.0)
+    let _ = t.frame(ms=16.0)
+  }
+  for _i = 0; _i < 60; _i = _i + 1 {
+    let _ = t.frame_as_host()
+    for r in list_reorder_test_seen(t, list) {
+      debug_assert(r.own == (if r.words == "Three" { 1.0 } else { 0.0 }), "held: \{r.words} on \{r.own} of a ground of its own")
+    }
+  }
+  t.touch(3, x, y + rh * 4.0)
+  debug_assert(covered("called off") > 0, "it passed the others on its way back")
+  debug_assert(order.untracked()[0] == "Three", "called off: nothing moved")
+  // (the app puts the rest in another order while one is held: that one alone is over the list, those under it)
+  t.touch(0, x, y)
+  mobile_audit::walk_on(t, 30)
+  order.set(["Three", "Five", "One", "Four", "Two"])
+  let mut passed = 0
+  for _i = 0; _i < 60; _i = _i + 1 {
+    let _ = t.frame_as_host()
+    for r in list_reorder_test_seen(t, list) {
+      debug_assert(r.raised == (r.words == "Three"), "an order said while one is held: \{r.words} drawn over the list \{r.raised}")
+      if r.own == 1.0 {
+        passed = passed + 1
+      }
+    }
+  }
+  debug_assert(passed > 70, "those passing one another on a ground of their own meanwhile (\{passed})")
+  t.touch(2, x, y)
+  let _ = covered("let go where it was")
+  mobile_audit::assert_idle_quiet(t, label="covered")
+  t.dispose()
+}
+
+test "list_reorder: a list too long to make every row has one wherever its window shows it, at its head and scrolled, drawn smaller too" {
+  let many : Array[String] = []
+  for i in 0..<120 {
+    many.push("Row \{i}")
+  }
+  for by in [1.0, 0.5] {
+    for to in [0.0, 2000.0] {
+      let s = view::Scroll::new()
+      let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root : view::View) {
+        let _ = root.box(fn(p : view::View) -> Unit {
+          mobile_tokens::provide_theme(p, fn() { false })
+          mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+          let _ = p.fill().scale(view::Live::Is(by)).scrolls(s, fn(sc : view::View) {
+            let _ = ReorderList(sc, items=fn() { many }, on_move=fn(_a, _b) { () }, label=fn() { "Order" })
+          })
+        })
+      })
+      mobile_audit::walk_on(t, 10)
+      s.put(to)
+      mobile_audit::walk_on(t, 10)
+      let mut top = 852.0
+      let mut foot = 0.0
+      for d in t.drawn() {
+        if d.words != "" {
+          top = top.min(d.y)
+          foot = foot.max(d.y + d.h)
+        }
+      }
+      let row = mobile_tokens::well_row_h * by
+      let (lo, hi) = (426.0 * (1.0 - by), 426.0 * (1.0 + by))
+      debug_assert(top < lo + row && foot > hi - row, "drawn at \{by}, scrolled \{to}: rows from \{top} to \{foot}, the window from \{lo} to \{hi}")
+      t.dispose()
+    }
+  }
+}
+
+test "reorder list: rows put in and taken out as another list changes before the same frame: each comes and goes as with its own change alone" {
+  let seen = fn(both : Bool) -> Array[String] {
+    let keys = signals::signal(["a"])
+    let order = signals::signal(["One", "Three", "Four"])
+    let list : signals::Ref[Option[view::View]] = ui::ref_new(None)
+    let t = m_reshape_test_page(fn(p) {
+      let _ = p.box(fn(card : view::View) -> Unit {
+        let _ = card.fills_across(view::Live::Is(true))
+        m_reshape_test_list(card, keys)
+      })
+      list.v = Some(ReorderList(p, items=fn() { order.get() }, on_move=fn(_from, _to) { () }, label=fn() { "Order" }))
+    })
+    let out : Array[String] = []
+    for i, step in [(["Two", "Three"], ["a", "b"]), (["One", "Three", "Four", "Five"], ["a", "b", "c", "d"]), (["One", "Two", "Five"], ["b"])] {
+      let (rows, items) = step
+      order.set(rows)
+      if both {
+        keys.set(items)
+      }
+      for f in 0..<4 {
+        t.frame(ms=1000.0 / 120.0)
+        let now = list_reorder_test_seen(t, list)
+        for r in now {
+          out.push("change \{i}, frame \{f}: \{r.words}, \{r.seen} of it, \{((r.mid - now[0].mid) * 100.0).round() / 100.0} under the first")
+        }
+      }
+    }
+    t.dispose()
+    out
+  }
+  let (alone, with) = (seen(false), seen(true))
+  for i, says in alone {
+    debug_assert(with[i] == says, "\{with[i]}; alone \{says}")
+  }
+}
+
+test "reorder list: removing the currently held row mid-drag cancels the drag cleanly and settles remaining rows" {
+  let order = signals::signal(["Row 0", "Row 1", "Row 2", "Row 3"])
+  let list : signals::Ref[Option[view::View]] = ui::ref_new(None)
+  let under : signals::Ref[Option[view::NodeId]] = ui::ref_new(None)
+  let t = list_reorder_test_app(order, list, under)
+  let _ = t.frames(4, ms=16.0)
+  let (x, y) = list_reorder_test_grip(t, "Row 1")
+  t.touch(0, x, y)
+  let _ = t.frames(4, ms=16.0)
+  t.touch(1, x, y + mobile_tokens::well_row_h)
+  let _ = t.frames(2, ms=16.0)
+  // Remove the held row ("Row 1") while it is still being dragged.
+  order.set(["Row 0", "Row 2", "Row 3"])
+  let _ = t.frames(4, ms=16.0)
+  t.touch(2, x, y + mobile_tokens::well_row_h)
+  mobile_audit::walk_on(t, 80)
+  debug_assert(t.all(view::Role::Button, label="Reorder Row 1").length() == 0, "removed held row still present")
+  debug_assert(t.all(view::Role::Button, label="Reorder Row 2").length() == 1, "remaining row missing")
+  mobile_audit::assert_idle_quiet(t, label="held row removed mid-drag")
+  t.dispose()
 }

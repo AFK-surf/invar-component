@@ -56,7 +56,7 @@ def base_fixture():
         # (its words followed, what nobody reads plain: green under `WORDS_FOLLOW`)
         "packages/desktop_ui/src/worded.pion": (
             "pub fn Worded(\n  parent : view::View,\n  label~ : () -> String = fn() { words_here(parent).common.close },\n  id~ : String,\n"
-            "  icon? : String,\n  chosen~ : () -> Array[String],\n  picked~ : signals::Signal[Array[Int]],\n  tones~ : Array[ChartTone],\n  on_pick~ : (String) -> Unit,\n) -> view::View { parent }\n"
+            "  icon? : invar_icons::Icon,\n  chosen~ : () -> Array[String],\n  picked~ : signals::Signal[Array[Int]],\n  tones~ : Array[ChartTone],\n  on_pick~ : (String) -> Unit,\n) -> view::View { parent }\n"
             "pub fn worded_key(label : String) -> String { \"\\{label} last\" }\n"
             "fn worded_seen(v : view::View) -> Unit { let _ = v.memo(fn() { 1 }, loc=\"worded made here\") }\n"
         ),
@@ -642,9 +642,11 @@ def test_motion_and_curves():
         ("ARRAYS_FOLLOW", "packages/desktop_ui/src/card.pion", "pub fn Card(parent : view::View, rows~ : Array[CardRow]) -> view::View { parent }\n"),
         # (what the mobile library may leave out is no leave for the desktop's)
         ("ARRAYS_FOLLOW", "packages/desktop_ui/src/card.pion", "pub fn Card(parent : view::View, detents~ : Array[Detent]) -> view::View { parent }\n"),
-        ("WORDS_FOLLOW", "packages/desktop_ui/src/card.pion", "pub fn Card(parent : view::View, active_icon~ : String) -> view::View { parent }\n"),
+        ("WORDS_FOLLOW", "packages/desktop_ui/src/number_pad.pion", "pub fn NumberPad(parent : view::View, mark~ : String) -> view::View { parent }\n"),
         # (a name the list keeps for one component is no other's)
-        ("WORDS_FOLLOW", "packages/desktop_ui/src/card.pion", "pub fn Card(parent : view::View, leading? : String) -> view::View { parent }\n"),
+        ("WORDS_FOLLOW", "packages/desktop_ui/src/card.pion", "pub fn Card(parent : view::View, room? : String) -> view::View { parent }\n"),
+        # (an icon is a value, not its name)
+        ("WORDS_FOLLOW", "packages/desktop_ui/src/card.pion", "pub fn Card(parent : view::View, icon? : String) -> view::View { parent }\n"),
     ]
     for code, fname, body in cases_fail:
         with tempfile.TemporaryDirectory() as td:
@@ -948,10 +950,10 @@ def test_icon_ir():
                         ('let x=9.46875', 'coordinate in evaluator: 9.46875'),
                         ('let p=[1.0,2.0,3.0]', 'embedded geometry')]:
         assert error in issues(engine=engine+'\n'+tail)
-    paired='pub fn icon_gesture(name : String) {\n  match icon_outlined(name) {\n    "bell" => Dip\n    "bell-filled" => Dip\n  }\n}'
-    assert list(check_icon_ir.shadowed_actions(paired))==["icon_gesture: unreachable action bell-filled"]
+    paired='fn icon_gesture_table() {\n  [\n    (["bell", "gong"], Dip),\n    (["bell-filled",\n      "gong"], Ring(14.0)),\n  ]\n}'
+    assert list(check_icon_ir.shadowed_gestures(paired))==["icon_gesture: unreachable action bell-filled","icon_gesture: unreachable action gong"]
     motion='pub fn icon_motion(name : String) {\n  "bell" => Script\n}'
-    gesture='pub fn icon_gesture(name : String) {\n  "bell" | "ghost" => Dip\n}'
+    gesture='fn icon_gesture_table() {\n    (["bell", "ghost"], Dip),\n}'
     assert list(check_icon_ir.stray_gestures(motion,gesture,["bell"]))==["icon_gesture: no icon called ghost","icon_gesture: bell already has a scene"]
     # Of what is new the one with neither a word nor a scene is named. What was there before rests on purpose.
     assert check_icon_ir.silent(motion,gesture,["bell","ghost","house","lamp"],["house"])==["lamp"]
@@ -1300,7 +1302,7 @@ def test_icon_ends():
         assert bool(quality.drowned(dict(drawn(),solid=[*rows,(kind,1,0,tick)])))==bad,kind
     assert not quality.drowned(dict(drawn(),solid=[*box,("L",1,0,[(8,8),(16,8)])]))
     # What rocks has one hinge, what moves a mark has a mark, and a mark that swells has room.
-    said=lambda word,drawing: list(loose_hinges(f'pub fn icon_gesture(name) {{\n    "probe" => {word}\n}}',{"probe":drawing}))
+    said=lambda word,drawing: list(loose_hinges(f'fn icon_gesture_table() {{\n    (["probe"], {word}),\n}}',{"probe":drawing}))
     body,mark=ic.shell(0,ic.box(2,2,14,14)),lambda r: ic.plates(1,ic.disc(8,8,r))
     assert said("Rock(Swung,11.0)",drawn(*body,pivots=[(8,2),(8,14)])) and not said("Rock(Swung,11.0)",drawn(*body,pivots=[(8,2)]))
     assert "without a hinge" in said("Rock(Swung,11.0)",drawn(*body,pivots=()))[0]

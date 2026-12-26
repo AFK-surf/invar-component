@@ -1,9 +1,9 @@
 # invar-mobile: patterns
 
 Complete recipes for the screens a phone app is made of, put together from public `mobile_ui` components only. Every
-`pion` block on this page type-checks against `mobile_tokens` / `mobile_ui` at the revision [SKILL.md](SKILL.md)
-names, and the test blocks run green. Component arguments are in [CATALOG.md](CATALOG.md), values in
-[TOKENS.md](TOKENS.md), how things move in [MOTION.md](MOTION.md), a product's look in [STYLES.md](STYLES.md).
+`pion` block on this page compiles as it stands (`scripts/check_snippets.py`), and the test blocks run green. Component
+arguments are in [CATALOG.md](CATALOG.md), values in [TOKENS.md](TOKENS.md), how things move in [MOTION.md](MOTION.md),
+a product's look in [STYLES.md](STYLES.md).
 
 These recipes are structure and behaviour: Layer A ([SKILL.md](SKILL.md), "Two layers"). None of them names a
 colour, a corner or a spring, so each is drawn in the library's default look or in a product's by what the app's
@@ -11,10 +11,10 @@ root provides, unchanged (section 11). Where a recipe says "capsule", "borderles
 default look's drawing of it: a product's preset may draw the same button as a rounded key on a lip, the same
 field with one crisp line, the same tab bar docked with names, and the recipe does not change by a line.
 
-All blocks assume a package with `[render_thread] enabled = true` and these imports:
+All blocks assume a package with `[render_thread] enabled = true`, and those that say no imports these:
 
-```pion frag
-import "headless_core"
+```pion
+import "invar_icons"
 import "mobile_tokens"
 import "mobile_ui"
 import "nav"
@@ -113,15 +113,15 @@ pub fn MyApp(parent : view::View) -> view::View {
       let _ = mobile_ui::MobileShell(
         base,
         tabs=fn() { [
-          mobile_ui::TabItem::new("Home", icon="home"),
-          mobile_ui::TabItem::new("Inbox", icon="inbox", badge=fn() { mobile_ui::BadgeKind::Count("3") }),
-          mobile_ui::TabItem::new("Settings", icon="settings"),
+          mobile_ui::TabItem::new("Home", icon=invar_icons::home()),
+          mobile_ui::TabItem::new("Inbox", icon=invar_icons::inbox(), badge=fn() { mobile_ui::BadgeKind::Count("3") }),
+          mobile_ui::TabItem::new("Settings", icon=invar_icons::settings()),
         ] },
         selected=fn() { tab.get() },
         on_select=fn(i) { tab.set(i) },
         presence~,
         // (the action circle beside the tab capsule: the app's one main action, here a task in a sheet)
-        action=("plus", fn() { "New reminder" }, fn() { sheet.open() }),
+        action=(invar_icons::plus(), fn() { "New reminder" }, fn() { sheet.open() }),
         page=fn(col : view::View, i : Int) -> Unit {
           scrolls[i].find(col)
           // (the room the large title takes; the shell's column already clears the status bar)
@@ -191,7 +191,7 @@ fn my_pushed_page(v : view::View, stack : nav::NavController[String], title : St
     })
   })
   let _ = mobile_ui::NavBar(v, title=fn() { title }, mode=mobile_ui::TitleMode::Large, scrolled=fn() { sc.drawn_now() }, scroll=fn() { Some(sc) }, room~, leading=fn(l : view::View) -> Unit {
-    let _ = mobile_ui::IconButton(l, icon="chevron-left", label=fn() { "Back" }, on_press=fn() { let _ = stack.pop() })
+    let _ = mobile_ui::IconButton(l, icon=invar_icons::chevron_left(), label=fn() { "Back" }, on_press=fn() { let _ = stack.pop() })
   })
 }
 ```
@@ -224,7 +224,7 @@ fn my_edit_sheet(root : view::View, sheet : mobile_ui::SheetHost, presence : mob
     let _ = mobile_ui::SheetGroups(c, children=fn(w : view::View) -> Unit {
       let _ = mobile_ui::WellGroup(w, label=fn() { "Reminder" }, children=fn(g : view::View) -> Unit {
         let _ = mobile_ui::TextField(g, field=name, placeholder=fn() { "Name" }, label=fn() { "Name" }, style=mobile_ui::FieldStyle::InRow)
-        let _ = mobile_ui::WellRow(g, title=fn() { "Notify me" }, icon="bell", trailing=fn(e : view::View) -> Unit {
+        let _ = mobile_ui::WellRow(g, title=fn() { "Notify me" }, icon=invar_icons::bell(), trailing=fn(e : view::View) -> Unit {
           let _ = mobile_ui::Toggle(e, label=fn() { "Notify me" }, on=fn() { notify.get() }, on_change=fn(now) { notify.set(now) })
         })
         let _ = mobile_ui::MenuRow(g, title=fn() { "Repeat" }, value=fn() { repeats[repeat.get()] }, on_open=fn(row : view::View) {
@@ -303,8 +303,8 @@ pub fn MyInbox(parent : view::View) -> view::View {
           r,
           host=swipes,
           label=fn() { "Conversation \{key()}" },
-          leading=fn() { [mobile_ui::swipe_action(label="Pin", icon="bookmark", tone=mobile_ui::SwipeActionTone::SwipePositive, on_press=fn() { toast.show(mobile_ui::ToastKind::Note, fn() { "Pinned" }) })] },
-          trailing=fn() { [mobile_ui::swipe_action(label="Archive", icon="archive", tone=mobile_ui::SwipeActionTone::SwipeAccent, on_press=fn() {
+          leading=fn() { [mobile_ui::swipe_action(label="Pin", icon=invar_icons::bookmark(), tone=mobile_ui::SwipeActionTone::SwipePositive, on_press=fn() { toast.show(mobile_ui::ToastKind::Note, fn() { "Pinned" }) })] },
+          trailing=fn() { [mobile_ui::swipe_action(label="Archive", icon=invar_icons::archive(), tone=mobile_ui::SwipeActionTone::SwipeAccent, on_press=fn() {
             let gone = signals::untracked(key)
             ids.set(my_without(ids.untracked(), gone))
             toast.show(mobile_ui::ToastKind::Success, fn() { "Archived" })
@@ -365,8 +365,8 @@ fn my_menus(root : view::View, col : view::View) -> Unit {
     let _ = mobile_ui::Gap(d, step=mobile_tokens::Spacing::Xl)
     let _ = mobile_ui::ContextMenuTrigger(d, host=menu, label=fn() { "Note" }, items=fn() {
       [
-        mobile_ui::MenuItem::new("Copy", on_press=fn() { () }, icon="copy"),
-        mobile_ui::MenuItem::new("Delete", on_press=fn() { () }, icon="trash", destructive=true, section=true),
+        mobile_ui::MenuItem::new("Copy", on_press=fn() { () }, icon=invar_icons::copy()),
+        mobile_ui::MenuItem::new("Delete", on_press=fn() { () }, icon=invar_icons::trash(), destructive=true, section=true),
       ]
     }, children=fn(c : view::View) -> Unit {
       let _ = mobile_ui::Banner(c, title=fn() { "Hold me" }, text=fn() { "A context menu opens out of this card." })
@@ -382,7 +382,9 @@ what a control does (nothing on a phone hovers).
 ## 7. A conversation with a composer
 
 Messages on the canvas in the one column; the composer floats on the foot, 8pt over the keyboard while it is up; the
-canvas eases in over the composer's top so messages go out of sight softly, never cut on a line.
+canvas eases in over the composer's top so messages go out of sight softly, never cut on a line. This one is with an
+assistant (`MessageSide::Mine` unless said, `Theirs` its answers); between people say each message's side: `Outgoing` on
+the accent, `Incoming` in grey.
 
 ```pion
 #render_thread
@@ -434,7 +436,7 @@ pub fn MyDot(parent : view::View, label~ : String, on_press~ : () -> Unit) -> vi
       mobile_ui::pressable_sink_of(disc, by=hit)
       mobile_ui::pressable_wash(disc, by=hit, feel=mobile_ui::PressFeel::Wash(mobile_ui::SurfaceKind::Pill))
       let _ = disc.fixed(d, d).center().points(view::Live::Is(false))
-      let _ = mobile_ui::Glyph(disc, name="plus", size=mobile_tokens::g_16, optical=true)
+      let _ = mobile_ui::Glyph(disc, name=invar_icons::plus(), size=mobile_tokens::g_16, optical=true)
     })
   })
 }
@@ -507,6 +509,13 @@ A screen is not done when it compiles. Each screen ships a test that holds it to
 and Android) and to stillness at rest, and its pictures are taken by the offscreen renderer at 3x, never from a simulator or a browser.
 
 ```pion test
+import "mobile_audit"
+import "mobile_tokens"
+import "mobile_ui"
+import "signals"
+import "ui"
+import "view"
+
 ///| `build` as a phone shows it: a look (the library's own unless `look` says a product's), light or dark, a platform
 ///| and a safe area (59 over, 34 under, an iPhone's). The default preset is `provide_theme`'s look, value for value.
 fn my_test_phone(
@@ -634,6 +643,10 @@ Pictures, in a program of its own that depends on Invar's `film` and `host` pack
 so it is not a member of your workspace and is run by hand):
 
 ```pion shots
+import "film"
+import "mobile_tokens"
+import "view"
+
 ///| `build` drawn offscreen at 3x into `dir/name.png` in `look` (`MobilePreset::default()`: the library's own), light
 ///| or dark, iOS or Android.
 fn my_shot(dir : String, name : String, look : mobile_tokens::MobilePreset, dark : Bool, android : Bool, build : (view::View) -> Unit) -> Bool {
@@ -667,6 +680,10 @@ value. How to choose the preset from a brief, how to match an existing product 1
 whole products are in [STYLES.md](STYLES.md). The proof is the same test in the look:
 
 ```pion test
+import "mobile_audit"
+import "mobile_tokens"
+import "view"
+
 test "my app in seven products' looks: the same screens native and quiet, light and dark, on iOS and Android" {
   let looks = [
     mobile_tokens::MobilePreset::fintech_crisp(),

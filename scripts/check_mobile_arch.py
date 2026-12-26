@@ -17,8 +17,8 @@ Enforces zero-tolerance rules (no baseline waiver file):
      of half of it (`RADIUS_CAPSULE_AS_R`), so a crisper look never squares a capsule. `r_sheet`, `r_display` and
      capsules stay as they are.
   6. Motion: one step of a card never fades in only once the one it leaves is gone (`STEP_FADE_GAP`: a delay of
-     `tray_out_ms` in `mobile_ui`); the two cross over one another (`step_crossfade`). What moves for a cause goes
-     through `makes_way_for`, in the subtree's feel (`WAY_BYPASS`: a `motion::moves_for` of its own).
+     `tray_out_ms` in `mobile_ui`); the two cross over one another (`step_crossfade`). What changes size, and what
+     stands round it, goes by `reshape_go`, in the subtree's feel (`WAY_BYPASS`: a `motion::moves_for` of its own).
   8. Keys: a component's own keys are `View::on_focused_key`; `View::on_key`, the whole window's, only in the files of
      `WINDOW_KEY_WHITELIST` (`WINDOW_KEY`). The window's keymap is the app's: no component calls `View::keymap`, which
      replaces the whole of it (`WINDOW_KEYMAP`). What a pointer chooses is `on_pointer_moved`, never a reaction to
@@ -161,7 +161,7 @@ WINDOW_KEYMAP_RE = re.compile(r"\.keymap\s*\(")
 NAV_BAR_RE = re.compile(r"\bhostapi::nav_bar(?:_none|_again)?\s*\(")
 NAV_BAR_ONE_PLACE = {"system_chrome.pion"}
 
-# `motion::moves_for` asks no feel: what makes way for a cause goes through `makes_way_for`, which does.
+# `motion::moves_for` asks no feel: what changes size, and what stands round it, goes by `reshape_go`, which does.
 WAY_BYPASS_RE = re.compile(r"\bmotion::moves_for\s*(?:\[[^\]]*\])?\s*\(")
 
 # `pointed()` turns true too as a row is scrolled under a pointer that stays still: nothing is chosen by it.
@@ -372,7 +372,7 @@ def check_window_usage(root):
     # (a page may read its window; what is modal, how it moves and the app's keys are no more its own than a component's)
     page_rules = [
         (MODAL_RE, MODAL_ONE_PLACE, "MODAL_ONE_PLACE", "is modal past `base_overlay_up` (`base_overlay_modal`), which says where the focus goes and how it is put away"),
-        (WAY_BYPASS_RE, frozenset(), "WAY_BYPASS", "asks no feel: go through `mobile_tokens::makes_way_for`"),
+        (WAY_BYPASS_RE, frozenset(), "WAY_BYPASS", "asks no feel: go through `reshape_go`"),
         (WINDOW_KEYMAP_RE, frozenset(), "WINDOW_KEYMAP", "replaces the app's own keys: `on_focused_key`, or an overlay's `on_key_first` on its own node"),
     ]
     rules = page_rules + [

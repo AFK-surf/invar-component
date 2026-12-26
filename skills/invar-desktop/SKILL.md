@@ -10,8 +10,8 @@ Guidelines) on [Invar](https://github.com/AFK-surf/invar), in pure Pion, held to
 that one preset turns. Its default look is calm, neutral and solid (Linear's density and restraint); a product that
 asks for another gets another (`STYLES.md`). Every name and argument
 here is held to the source beside it (`scripts/check_doc_names.py`), every colour to what the code works out
-(`scripts/check_doc_colors.py`), and every code block was compiled. In an app pinned to another revision, the source it
-pins wins.
+(`scripts/check_doc_colors.py`), and every code block compiles (`scripts/check_snippets.py`). In an app pinned to another
+revision, the source it pins wins.
 
 ## 1 When to use, the hard line, and the two layers
 
@@ -158,8 +158,9 @@ dress a component with; a new public parameter says a role.
 - Modals and stacks are a host plus a component: `let host = desktop_ui::DialogHost::new()`, put
   `desktop_ui::Dialog(win, host~)` once, call `host.show(…)` from anywhere.
 - Text input is Invar's `ui::Field`, made once and handed to the control.
-- Icons are semantic names (`"search"`, `"file-plus"`: `scripts/desktop_icon_map.txt`), drawn in the suite's set. A name
-  past that map is one of Invar's own set alone (`docs/invar-icons-spec.md`).
+- An icon is a value of `invar_icons`, called by its name (`invar_icons::search()`, `invar_icons::file_plus()`) and drawn
+  in the suite's set. One whose name is not in `scripts/desktop_icon_map.txt` is drawn as Invar's own under every set
+  (`docs/invar-icons-spec.md`).
 
 ## 7 The 240 Hz contract
 
@@ -277,7 +278,7 @@ Review (Layer A): not gated, and what a reviewer sends back in every look.
 - [ ] Motion: a `Motion` tempo or a named spring of `desktop_tokens`, no spring of your own to make a control bounce
       (the look's feel gives what moves its give), no ease-in on what comes or goes, nothing from scale 0, a reduced
       form, none at all on keyboard acts.
-- [ ] Icon names exist in the icon map; no emoji as icons.
+- [ ] Icons are those of `invar_icons`, and of the icon map where the suite draws another set; no emoji as icons.
 
 Review (Layer B, the default look): only when nobody asked for a style.
 

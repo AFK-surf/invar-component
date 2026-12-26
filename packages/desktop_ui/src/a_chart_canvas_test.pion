@@ -1,3 +1,4 @@
+import "desktop_tokens"
 import "headless_core"
 import "signals"
 import "ui"
@@ -71,7 +72,7 @@ test "a_chart_canvas: all 9 chart kinds build valid batches, handle empty palett
   debug_assert(chart_build_batch(s_lat, 480.0, 240.0, 2.0, 0, 1.0, pal).rects.length() >= 4, "latency range draws intervals + median ticks")
 
   let s_rad = chart_spec(ChartKind::Radar, series=[chart_series("m", [80.0, 92.0, 65.0, 74.0, 88.0], curve=headless_core::Curve::CatmullRomClosed(0.5))])
-  debug_assert(chart_build_batch(s_rad, 260.0, 260.0, 2.0, 2, 1.0, pal).lines.length() == 5, "radar draws 5 spokes")
+  debug_assert(chart_build_batch(s_rad, 260.0, 260.0, 2.0, 2, 1.0, pal).shapes.length() == 4 + 1 + 1 + 2, "radar draws its rings, its spokes, its shape and the point under the pointer")
 
   let s_g = chart_spec(ChartKind::Gauge, gauge_value=72.0, gauge_max=100.0, gauge_thresholds=[(0.5, pal.positive), (0.8, pal.negative)])
   debug_assert(chart_build_batch(s_g, 240.0, 180.0, 2.0, 0, 1.0, pal).lines.length() == 2, "gauge draws 2 threshold ticks")
@@ -445,6 +446,38 @@ test "a_chart_canvas: a bar chart with no crosshair still steps by the keyboard 
   }
 }
 
+test "a_chart_canvas: the keys' ring stands in the room round a plot, a ring's gap out of it, and round the canvas itself where that room is less or what it draws is round" {
+  // (how wide it is, its gap, and whether that is in from the canvas's edge)
+  let ring = fn(kind : ChartKind, pad : Double) -> (Double, Double, Bool) {
+    let sp = chart_spec(kind, series=[chart_series("a", [3.0, 1.0, 2.0], lows=[1.0, 0.0, 1.0], mids=[2.0, 0.5, 1.5])], padding=chart_padding(left=pad, top=pad, right=pad, bottom=pad))
+    let t = ui::Tester::tree(fn(root : view::View) {
+      let _ = root.box(fn(p : view::View) -> Unit {
+        let _ = p.fixed(300.0, 200.0)
+        let _ = ChartCanvas(p, spec=fn() { sp }, palette=fn() { chart_palette_default() })
+      })
+    }, w=300.0, h=200.0)
+    t.tab()
+    let _ = t.frames(4, ms=16.0)
+    let mut out = (0.0, 0.0, false)
+    if ui::view_tree() is Some(tree) {
+      for d in t.drawn() {
+        if d.ring.0 > 0.0 && d.ring.2 != 0L {
+          out = (d.ring.0, d.ring.1, tree.ring_inset_of(d.id))
+        }
+      }
+    }
+    t.dispose()
+    out
+  }
+  let (wide, gap) = (desktop_tokens::focus_w, desktop_tokens::focus_gap)
+  let room = desktop_tokens::graph_chart_pad
+  for kind in [ChartKind::Bar, ChartKind::Line, ChartKind::Area, ChartKind::Waterfall, ChartKind::LatencyRange] {
+    assert_eq(ring(kind, room), (wide, room - gap - wide, true))
+  }
+  assert_eq(ring(ChartKind::Bar, room / 2.0), (wide, gap, false))
+  assert_eq(ring(ChartKind::Pie, room), (wide, gap, false))
+}
+
 test "a_chart_canvas: the pointer gone from a bar chart, the lift's way out rebuilds the batch once, never a frame of it" {
   let selected = signals::signal(-1)
   let reads = signals::ref_new(0)
@@ -464,69 +497,265 @@ test "a_chart_canvas: a radar's rings asked by the million are as many as its ra
   let few = chart_build_batch(chart_spec(ChartKind::Radar, series~, grid_lines=4), 200.0, 200.0, 2.0, -1, 0.0, pal)
   let many = chart_build_batch(chart_spec(ChartKind::Radar, series~, grid_lines=1000000), 200.0, 200.0, 2.0, -1, 0.0, pal)
   let most = chart_build_batch(chart_spec(ChartKind::Radar, series~, grid_lines=2147483647), 200.0, 200.0, 2.0, -1, 0.0, pal)
-  // (a ring a polygon, one fill a series: the radius about 80pt holds at most 20 rings `sp_4` apart)
-  assert_eq(few.shapes.length(), 4 + 1)
-  debug_assert(many.shapes.length() <= 1 + 30 && many.shapes.length() > few.shapes.length(), "a million rings cut to the room (\{many.shapes.length()})")
+  // (a ring a polygon, its spokes, one fill a series: the radius about 80pt holds at most 20 rings `sp_4` apart)
+  assert_eq(few.shapes.length(), 4 + 1 + 1)
+  debug_assert(many.shapes.length() <= 1 + 1 + 30 && many.shapes.length() > few.shapes.length(), "a million rings cut to the room (\{many.shapes.length()})")
   assert_eq(most.shapes.length(), many.shapes.length())
 }
 
-///| Where the drawn marks of `t` reach up to: each bar's top along the plot (its rects wider and taller than a line).
-fn cc_test_bar_tops(t : ui::Tester) -> Array[Double] {
-  let out : Array[Double] = []
-  for d in t.drawn() {
-    for r in d.rects {
-      if r.w > 4.0 && r.h > 4.0 {
-        out.push(r.y)
+test "a_chart_canvas: a radar's web lies under what it shows, its spokes with its rings: none is painted over a shape's corner" {
+  let pal = chart_palette_default()
+  for spokes in [3, 5, 24] {
+    let values = fn(from : Double) -> Array[Double] {
+      let out : Array[Double] = []
+      for i in 0..<spokes { out.push(from + (i % 4).to_double() * 10.0) }
+      out
+    }
+    let series = [chart_series("a", values(60.0)), chart_series("b", values(40.0))]
+    let web = chart_build_batch(chart_spec(ChartKind::Radar, series~), 260.0, 260.0, 2.0, -1, 0.0, pal)
+    // (a node's lines are painted over all its shapes)
+    assert_eq(web.lines.length(), 0)
+    let mut under = true
+    let mut ways = 0
+    for s in web.shapes {
+      if s.stroke == pal.grid {
+        debug_assert(under, "\{spokes} spokes: a part of the web over a shape")
+        if !s.outlines[0].1 { ways = ways + s.outlines.length() }
+      } else {
+        under = false
       }
     }
+    assert_eq(ways, spokes)
+    // (each from the middle to the web's corner)
+    let ring = web.shapes[3].outlines[0].0
+    for i, way in web.shapes[4].outlines {
+      let (pts, closed) = way
+      debug_assert(!closed && pts.length() == 4 && test_support_near(pts[0], 130.0) && test_support_near(pts[1], 130.0), "spoke \{i} from the middle")
+      debug_assert(test_support_near(pts[2], ring[2 * i], tol=0.001) && test_support_near(pts[3], ring[2 * i + 1], tol=0.001), "spoke \{i} to its corner")
+    }
+    let bare = chart_build_batch(chart_spec(ChartKind::Radar, series~, show_grid=false), 260.0, 260.0, 2.0, -1, 0.0, pal)
+    assert_eq((bare.shapes.length(), bare.lines.length()), (2, 0))
   }
-  out
 }
 
-test "a_chart_canvas: bars turning to values of another scale never jump a step on their way, set out from where they are drawn, interrupted too" {
-  let of = fn(xs : Array[Double]) { chart_spec(ChartKind::Bar, series=[chart_series("in", xs)], domain_min=0.0) }
-  let sp = signals::signal(of([51.0, 30.0, 58.0, 44.0]))
-  let t = ui::Tester::tree(fn(root : view::View) {
-    let _ = root.box(fn(p : view::View) -> Unit {
-      let _ = p.fixed(400.0, 200.0)
-      let _ = ChartCanvas(p, spec=fn() { sp.get() }, palette=fn() { chart_palette_default() })
-    })
-  }, w=400.0, h=200.0)
-  t.set_frame_period(1000.0 / 240.0)
-  t.frame(ms=16.0)
-  t.frame(ms=16.0)
-  let last = signals::ref_new(cc_test_bar_tops(t))
-  debug_assert(last.v.length() == 4, "four bars: \{last.v.length()}")
-  let run = fn(frames : Int) -> Double {
-    let mut most = 0.0
-    for _i = 0; _i < frames; _i = _i + 1 {
-      if t.frame_as_host() {
-        debug_assert(t.frame_perf().tree_laid == 0, "lays nothing out")
-        let now = cc_test_bar_tops(t)
-        for i in 0..<now.length() {
-          most = cc_max(most, (now[i] - last.v[i]).abs())
-        }
-        last.v = now
+test "a_chart_canvas: a radar's dashed series goes round in dashes, its last side too, over the whole of its fill; one not dashed in one line" {
+  let pal = chart_palette_default()
+  let (dash, gap) = (desktop_tokens::sp_4, desktop_tokens::sp_4)
+  let xs = [60.0, 90.0, 40.0, 70.0, 55.0]
+  let of = fn(xs : Array[Double], dashed : Array[Double]) { chart_build_batch(chart_spec(ChartKind::Radar, series=[chart_series("a", xs, curve=headless_core::Curve::Linear, dashed~)], show_grid=false), 260.0, 260.0, 2.0, -1, 0.0, pal).shapes }
+  let whole = of(xs, [])
+  let parts = of(xs, [dash, gap])
+  assert_eq((whole.length(), parts.length()), (1, 2))
+  debug_assert(whole[0].fill == parts[0].fill && whole[0].outlines == parts[0].outlines && parts[0].stroke == 0L, "one fill, dashed or not, its edge drawn by the dashes alone")
+  debug_assert(whole[0].stroke == parts[1].stroke && whole[0].width == parts[1].width && parts[1].fill == 0L, "one ink, one width")
+  let pts = whole[0].outlines[0].0
+  let n = pts.length()
+  let length = fn(p : Array[Double], closed : Bool) -> Double {
+    let mut out = 0.0
+    let m = p.length()
+    for i = if closed { 0 } else { 2 }; i < m; i = i + 2 {
+      let (dx, dy) = (p[i] - p[(i + m - 2) % m], p[i + 1] - p[(i + m - 1) % m])
+      out = out + (dx * dx + dy * dy).sqrt()
+    }
+    out
+  }
+  // (as many as go once round, each a dash long but the last; the first from the first spoke, the last back near it)
+  let edge = parts[1].outlines
+  assert_eq(edge.length().to_double(), (length(pts, true) / (dash + gap)).ceil())
+  for i, d in edge { debug_assert(!d.1 && (i == edge.length() - 1 || test_support_near(length(d.0, false), dash, tol=0.001)), "dash \{i} is \{length(d.0, false)} long") }
+  let last = edge[edge.length() - 1].0
+  debug_assert(test_support_near(edge[0].0[0], pts[0], tol=0.001) && test_support_near(edge[0].0[1], pts[1], tol=0.001), "from the first spoke")
+  let (dx, dy) = (last[last.length() - 2] - pts[0], last[last.length() - 1] - pts[1])
+  debug_assert((dx * dx + dy * dy).sqrt() <= gap + 0.001 && n == 10, "round to it again: \{(dx * dx + dy * dy).sqrt()} short of it")
+  // (nothing to go round: nothing drawn, nothing broken)
+  assert_eq(of([0.0, 0.0, 0.0], [dash, gap])[1].outlines.length(), 0)
+}
+
+test "a_chart_canvas: a waterfall's bar is square where it stands on the base line or hangs from it, round where it floats; near the line a corner is no more than what is left to it" {
+  let pal = chart_palette_default()
+  let round = desktop_tokens::graph_chart_bar_radius
+  // (each bar's corners at its head and at its foot, the two of either end alike, and how far that end is from the base)
+  let ends = fn(xs : Array[Double], totals : Array[Bool]) -> Array[(Double, Double)] {
+    let sp = chart_spec(ChartKind::Waterfall, series=[chart_series("a", xs, is_total=totals)])
+    let out : Array[(Double, Double)] = []
+    for r in chart_build_batch(sp, 400.0, 300.0, 2.0, -1, 0.0, pal).rects {
+      if r.color == pal.total || r.color == pal.positive || r.color == pal.negative {
+        assert_eq(r.corners.0, r.corners.1)
+        assert_eq(r.corners.2, r.corners.3)
+        out.push((r.corners.0, r.corners.3))
       }
     }
-    most
+    out
   }
-  // (past the step its axis is drawn to, both ways: to 75, then to 60)
-  for to in [[38.0, 64.0, 49.0, 57.0], [32.0, 48.0, 41.0, 55.0], [380.0, 640.0, 490.0, 570.0]] {
-    sp.set(of(to))
-    let most = run(240)
-    debug_assert(most > 0.0 && most < 5.0, "a frame moved a bar \{most}pt")
-    debug_assert(cc_test_host_frames(t, 1000.0) == 0, "at rest")
+  // (a total, a step up, one down, a total over them)
+  assert_eq(ends([400.0, 260.0, -110.0, 0.0], [true, false, false, true]), [(round, 0.0), (round, round), (round, round), (round, 0.0)])
+  // (a step through the base line stands on nothing; a total under it hangs)
+  assert_eq(ends([120.0, -260.0, -60.0, 0.0], [true, false, false, true]), [(round, 0.0), (round, round), (round, round), (0.0, round)])
+  // (a step from the base line, and one down to it)
+  assert_eq(ends([100.0, -100.0], [false, false]), [(round, 0.0), (round, 0.0)])
+  // (a step that ends a hair over it)
+  let near = ends([100.0, -99.5], [true, false])[1]
+  debug_assert(near.0 == round && near.1 > 0.0 && near.1 < round, "\{near.1} at a foot half a hundredth over the line")
+}
+
+///| Every edge of what is drawn in `t` of its values (rects wider and taller than a line): its start and end, its top and
+///| foot; and where its reference lines stand, those of `grid`'s colour.
+fn cc_test_edges(t : ui::Tester, grid : Int64) -> (Array[Double], Array[Double]) {
+  let marks : Array[Double] = []
+  let lines : Array[Double] = []
+  for d in t.drawn() {
+    for r in d.rects {
+      if r.color == grid {
+        lines.push(if r.w > r.h { r.y } else { r.x })
+      } else if r.w > 4.0 && r.h > 4.0 {
+        marks.push(r.x)
+        marks.push(r.x + r.w)
+        marks.push(r.y)
+        marks.push(r.y + r.h)
+      }
+    }
   }
-  sp.set(of([38.0, 64.0, 49.0, 57.0]))
-  let a = run(12)
-  sp.set(of([90.0, 20.0, 70.0, 10.0]))
-  let b = run(240)
-  debug_assert(a < 5.0 && b < 5.0, "interrupted: \{a} \{b}")
-  // (at rest as one drawn there from the first)
-  let (_, hi, _) = chart_value_ticks(sp.untracked())
-  let b0 = chart_build_batch(sp.untracked(), 400.0, 200.0, 2.0, -1, 0.0, chart_palette_default())
-  debug_assert(b0.domain_hi == hi, "its own axis at rest")
+  (marks, lines)
+}
+
+test "a_chart_canvas: bars, a waterfall's steps and ranges turning to values of another scale never jump a step on their way, set out from where they are drawn, interrupted too, their lines where they end from the first frame" {
+  let bars = fn(xs : Array[Double]) -> ChartSpec { chart_spec(ChartKind::Bar, series=[chart_series("in", xs)], domain_min=0.0) }
+  // (from a total, up and down, to the sum of them)
+  let steps = fn(xs : Array[Double]) -> ChartSpec {
+    chart_spec(ChartKind::Waterfall, series=[chart_series("in", [xs[0], xs[1], -xs[2] / 2.0, 0.0], is_total=[true, false, false, true])])
+  }
+  // (none from zero: a low, a tick and a high each on its own)
+  let ranges = fn(xs : Array[Double]) -> ChartSpec {
+    let low : Array[Double] = []
+    let mid : Array[Double] = []
+    for x in xs {
+      low.push(x * 0.4)
+      mid.push(x * 0.7)
+    }
+    chart_spec(ChartKind::LatencyRange, series=[chart_series("in", xs, lows=low, mids=mid)], horizontal=true, domain_min=0.0)
+  }
+  // (its lines in a colour nothing else is drawn in)
+  let pal = ChartPalette::{ ..chart_palette_default(), grid: 0x123456ffL }
+  // (each as far as it can go, a plot long, never faster than the move tempo takes it: a thirtieth of it a frame)
+  for kind in [("bars", bars, 200.0), ("steps", steps, 200.0), ("ranges", ranges, 400.0)] {
+    let (what, of, long) = kind
+    let fast = long / 30.0
+    let sp = signals::signal(of([51.0, 30.0, 58.0, 44.0]))
+    let t = ui::Tester::tree(fn(root : view::View) {
+      let _ = root.box(fn(p : view::View) -> Unit {
+        let _ = p.fixed(400.0, 200.0)
+        let _ = ChartCanvas(p, spec=fn() { sp.get() }, palette=fn() { pal })
+      })
+    }, w=400.0, h=200.0)
+    t.set_frame_period(1000.0 / 240.0)
+    t.frame(ms=16.0)
+    t.frame(ms=16.0)
+    let last = signals::ref_new(cc_test_edges(t, pal.grid).0)
+    debug_assert(last.v.length() == 16, "\{what}: four of them: \{last.v.length()}")
+    let run = fn(frames : Int) -> Double {
+      let mut most = 0.0
+      let mut stood : Option[Array[Double]] = None
+      for _i = 0; _i < frames; _i = _i + 1 {
+        if t.frame_as_host() {
+          debug_assert(t.frame_perf().tree_laid == 0, "\{what}: lays nothing out")
+          let (now, lines) = cc_test_edges(t, pal.grid)
+          for i in 0..<now.length() {
+            most = cc_max(most, (now[i] - last.v[i]).abs())
+          }
+          last.v = now
+          debug_assert(lines.length() > 2 && stood.unwrap_or(lines) == lines, "\{what}: its lines moved on their way")
+          stood = Some(lines)
+        }
+      }
+      most
+    }
+    // (past the step its axis is drawn to, both ways: bars' to 75, then to 60)
+    for to in [[38.0, 64.0, 49.0, 57.0], [32.0, 48.0, 41.0, 55.0], [380.0, 640.0, 490.0, 570.0]] {
+      sp.set(of(to))
+      let most = run(240)
+      debug_assert(most > 0.0 && most < fast, "\{what}: a frame moved one \{most}pt")
+      debug_assert(cc_test_host_frames(t, 1000.0) == 0, "\{what}: at rest")
+    }
+    sp.set(of([38.0, 64.0, 49.0, 57.0]))
+    let a = run(12)
+    sp.set(of([90.0, 20.0, 70.0, 10.0]))
+    let b = run(240)
+    debug_assert(a < fast && b < fast, "\{what}: interrupted: \{a} \{b}")
+    // (at rest as one drawn there from the first)
+    let (_, hi, _) = chart_value_ticks(sp.untracked())
+    let b0 = chart_build_batch(sp.untracked(), 400.0, 200.0, 2.0, -1, 0.0, pal)
+    debug_assert(b0.domain_hi == hi, "\{what}: its own axis at rest")
+    t.dispose()
+  }
+}
+
+///| How far past a canvas `w` by `h` anything painted in `t` reaches, in points.
+fn cc_test_past(t : ui::Tester, w : Double, h : Double) -> Double {
+  let mut most = 0.0
+  let far = fn(x : Double, y : Double) -> Unit { most = cc_max(most, cc_max(cc_max(-x, x - w), cc_max(-y, y - h))) }
+  for d in t.drawn() {
+    for r in d.rects {
+      far(r.x, r.y)
+      far(r.x + r.w, r.y + r.h)
+    }
+    for l in d.lines {
+      for p in l.points {
+        far(p.0, p.1)
+      }
+    }
+    for s in d.shapes {
+      for o in s.outlines {
+        for i = 0; i + 1 < o.0.length(); i = i + 2 {
+          far(o.0[i], o.0[i + 1])
+        }
+      }
+    }
+  }
+  most
+}
+
+test "a_chart_canvas: what stood nowhere sets out from the foot of its plot, and data taken away and given again before a frame from where it was drawn: nothing is ever painted past the canvas" {
+  let of = fn(kind : ChartKind, all : Array[Array[Double]]) -> ChartSpec {
+    let series : Array[ChartSeriesData] = []
+    for i, xs in all {
+      series.push(chart_series("s\{i}", xs))
+    }
+    chart_spec(kind, series~, horizontal=kind == ChartKind::LatencyRange)
+  }
+  let high = [1000.0, 1010.0, 1005.0]
+  let ways : Array[(String, ChartKind, Array[Array[Array[Double]]])] = [
+    ("none, then some", ChartKind::Line, [[[]], [high]]),
+    ("one more beside it", ChartKind::Line, [[high], [high, [1003.0, 1002.0, 1008.0]]]),
+    ("a value where there was none", ChartKind::Line, [[[1000.0, 0.0 / 0.0, 1005.0]], [high]]),
+  ]
+  // (of another scale, said none for no frame)
+  for kind in [ChartKind::Line, ChartKind::Area, ChartKind::Bar, ChartKind::LatencyRange] {
+    ways.push(("cleared and filled", kind, [[[1.0e6, 2.0e6, 1.5e6]], [[]], [[3000.0, 5000.0, 4000.0]]]))
+  }
+  for way in ways {
+    let (what, kind, said) = way
+    let sp = signals::signal(of(kind, said[0]))
+    let t = ui::Tester::tree(fn(root : view::View) {
+      let _ = root.box(fn(p : view::View) -> Unit {
+        let _ = p.fixed(400.0, 200.0)
+        let _ = ChartCanvas(p, spec=fn() { sp.get() }, palette=fn() { chart_palette_default() })
+      })
+    }, w=400.0, h=200.0)
+    t.set_frame_period(1000.0 / 240.0)
+    t.frame(ms=16.0)
+    t.frame(ms=16.0)
+    for i in 1..<said.length() {
+      sp.set(of(kind, said[i]))
+    }
+    for _ in 0..<120 {
+      if t.frame_as_host() {
+        let by = cc_test_past(t, 400.0, 200.0)
+        debug_assert(by <= 0.0, "\{what}: \{by}pt past its canvas")
+      }
+    }
+    debug_assert(cc_test_host_frames(t, 1000.0) == 0, "\{what}: at rest")
+    t.dispose()
+  }
 }
 
 ///| The bars drawn in `t`, each its start, top, width and height, in order along the plot (rects no grid line or axis is).

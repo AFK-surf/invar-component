@@ -27,6 +27,9 @@ large reads as code:
 
     python3 scripts/subset_inter_variable.py --figures <InterVariable.ttf> packages/desktop_tokens/fonts
     cp packages/desktop_tokens/fonts/InterFigures.ttf packages/mobile_tokens/fonts/
+
+Both are given a family's name of their own (`CUTS`): a Linux host picks a face by its family, so files of one name are
+one face there, and what is set in the display end is drawn in the text end.
 """
 
 import copy
@@ -51,6 +54,8 @@ UNICODES = (
     + [0x2116, 0x2122, 0x2190, 0x2191, 0x2192, 0x2193, 0x2212, 0x2215, 0x2219, 0x221E, 0x2248, 0x2260, 0x2264, 0x2265]
     + [0x00D7, 0x00F7, 0x2022, 0x25CF, 0xFFFD]
 )
+# What each cut calls its family; the text end keeps the source's name.
+CUTS = {"InterVariableDisplay": "Inter Variable Display", "InterFigures": "Inter Figures"}
 FIGURES = [ord(c) for c in "0123456789$¢£¥€₦₩₪₫₱₴₹₺₽₿%+-−.,:/() \u00a0"]
 
 
@@ -166,6 +171,15 @@ def plain_one(font):
     hmtx[wide] = (hmtx[wide][0], shape.xMin)
 
 
+def called(font, family):
+    """The font's family, full, unique and PostScript names made `family`'s, all else in its name table left alone."""
+    names = font["name"]
+    script = family.replace(" ", "")
+    unique = names.getDebugName(3).rsplit(";", 1)[0]
+    for name_id, words in ((1, family), (3, f"{unique};{script}-Regular"), (4, family), (6, script), (25, script)):
+        names.setName(words, name_id, 3, 1, 0x0409)
+
+
 def main(src, dst, display=False, figures=False):
     os.makedirs(dst, exist_ok=True)
     font = TTFont(src, recalcTimestamp=False)
@@ -186,6 +200,8 @@ def main(src, dst, display=False, figures=False):
     subsetter.populate(unicodes=FIGURES if figures else UNICODES)
     subsetter.subset(font)
     name = "InterFigures" if figures else "InterVariableDisplay" if display else "InterVariable"
+    if name in CUTS:
+        called(font, CUTS[name])
     for flavor, ext in ((None, "ttf"),) if display or figures else ((None, "ttf"), ("woff2", "woff2")):
         font.flavor = flavor
         out = os.path.join(dst, f"{name}.{ext}")

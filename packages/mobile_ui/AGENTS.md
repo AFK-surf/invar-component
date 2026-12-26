@@ -52,7 +52,8 @@ Where a rule below names a colour, a shadow or a corner, it is Layer B's default
 
 - Colours come off the palette (`mobile_tokens/src/palette.pion`: seventeen hues, twelve OKLCH steps each for light and
   dark, one job a step; the same file as the desktop's) or a `grey`, never a hex literal (`scripts/check_color.py`); words
-  are held by APCA (`apca`, `ensure_lc`, the `lc_*` floors).
+  are held by APCA (`apca`, `ensure_lc`, the `lc_*` floors). Words anybody is to read are never in the third ink: it is a
+  mark's, a placeholder's and what is off (`lc_mark`); the quietest they take is the second (`lc_text`).
 - A solid ground that holds words is `tone_fill` / `tone_solid` (the accent's fill, a state's `S9`, the same in both looks)
   with `Lc 60` words worked out from it (`tone_on_color`, `Ink::Control` of a solid style, `solid_words`), never
   `Ink::OnAccent` on another colour; `Theme::danger` / `positive` / `warning` are a mark's and a switch's brighter colours.
@@ -190,10 +191,13 @@ Every new or reworked component ships these with its first version, its tests in
   way sets out): `Snappy` a quicker response, `Lively` a place or a size let go at `0.8`, never a colour; a finger's
   `1:1` and the speed it hands on are never touched, and there is no `Instant`. What moves because another comes, goes
   or is carried past it (a list's rows, a bar over the keyboard, what follows a word) goes through `make_way` /
-  `make_way_from` (a room on `way_on`, a card in a page: `gives=false`), what is laid out once and drawn on
-  from there through `makes_way_for` (never `motion::moves_for`, which asks no feel: `WAY_BYPASS`), never past its end in
-  any feel; what goes on its
+  `make_way_from` (a room on `way_on`, a card in a page: `gives=false`), never past its end in any feel; what goes on its
   own (the row carried, a card that floats) through `go_way`.
+- What takes another size, and all that stands round it, goes by `reshape_go` (`m_reshape.pion`): laid out once, at the
+  change, and drawn on from there; never `motion::moves_for`, which asks no feel (`WAY_BYPASS`). It tells its own change, so
+  what the app turns goes as what a press turns does.
+- Words that turn into others in one place go by `words_turn`, a figure by its digits rolling (`FigureLabel`), rows that
+  come, go or change places by `rows_way_each`: never one drawn over another, never there or gone in one frame.
 - Gestures follow the finger 1:1 and keep the grab offset; release hands the velocity to the spring.
 - Every animation is interruptible from its presented value.
 - Every moving `NodeWay` goes through `mobile_tokens::moved_by_way`, so on-demand hosts are woken by it. `assert_host_driven_motion` tests this.
@@ -208,14 +212,14 @@ Each component test covers, where it applies: sizes from `docs/mobile/CATALOG.md
 
 - Pion-JSX components: first parameter `parent : view::View`, return `view::View`, `#render_thread`, `///|` doc comments.
 - Read signals while building only through `untracked`; reactive reads live in `view::Live::By(...)` or `v.reacts(...)`.
-- What a component shows of its data always follows its source; only what belongs to the design (a glyph's name, a tone, a
+- What a component shows of its data always follows its source; only what belongs to the design (a glyph, a tone, a
   size) may be read once (`ARRAYS_FOLLOW_NOT_DATA` in `check_words.py`). An array of data is `() -> Array[T]` (`ARRAYS_FOLLOW`), its items made through `follow` (`m_follow.pion`: known by
   their `id` where they have one, else by their place; `follow_eq` where they can be told apart by what they hold). It is
   read once a change, through `follow_once` where the component asks in more than one place, and never at rest. What
   opens over a screen goes out as it stood, whatever its source says by then (`follow_until`). The component takes a row
   in `m_follow_test.pion`, which holds all of it.
 - A word a component shows or says is `() -> String`, one type and no alias, so it goes on with the language
-  (`WORDS_FOLLOW`); a plain `String` is what nobody reads (an id, a key, a glyph's name: `WORDS_FOLLOW_NOT_WORDS` in
+  (`WORDS_FOLLOW`); a plain `String` is what nobody reads (an id, a key: `WORDS_FOLLOW_NOT_WORDS` in
   `check_words.py`). There is one way to say there is no word: `""`. It takes no room and no gap, is said to nobody, and
   comes and goes with what it follows (`while_said`, `stands_while_said`); a name with another to fall back on is
   `said_or`, never `untracked(word) != ""` (`WORDS_NONE_ONCE`). A word left out (`None`) and one that says `""` are drawn
