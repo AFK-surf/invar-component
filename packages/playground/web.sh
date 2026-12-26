@@ -2,7 +2,7 @@
 # Builds the playground for the web: a private copy of the package with a wasm32 main (the host's settings, the
 # clipboard, the address bar's hash and links out wired through storage.mjs), then Invar's own web build, its JS minified.
 #   INVAR_ROOT=<the pinned invar checkout> bash packages/playground/web.sh [out_dir]
-# PG_SITE_FACE=<address>: the site's words, and the looks it shows in Inter, in the typeface served there
+# PG_SITE_FACE=<address>: the site's own words, not the components it shows, in the typeface served there
 # (`regular.woff2`, `medium.woff2`), whose files are not in this repository; unsaid, in Inter as everything else.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -73,7 +73,8 @@ fn main() -> Unit {
 }
 PION
 if [ -n "${PG_SITE_FACE:-}" ]; then
-  # (asked for as the page starts, before a word is set)
+  # (asked for as the page starts, before a word is set; the library's own font beside it, for the components shown)
+  cp packages/desktop_tokens/fonts/InterVariable.ttf "$stage/fonts/"
   python3 - "$stage/src/main.pion" "${PG_SITE_FACE%/}" <<'PYTHON'
 import sys
 from pathlib import Path
@@ -82,7 +83,8 @@ anchor = '  ui::run("Invar UI"'
 source = main.read_text()
 if source.count(anchor) != 1:
     raise SystemExit("The web main opens its window otherwise now. Say where the site's face is asked for.")
-main.write_text(source.replace(anchor, f'  site_face_from("{face}/regular.woff2", "{face}/medium.woff2")\n{anchor}'))
+source = source.replace(anchor, f'  site_face_from("{face}/regular.woff2", "{face}/medium.woff2", web_inter_bytes.to_bytes())\n{anchor}')
+main.write_text(source + '\n///|\nlet web_inter_bytes : ImmBytes = include_bytes("../fonts/InterVariable.ttf")\n')
 PYTHON
 fi
 mkdir -p "$stage/tools/scripts" "$stage/tools/web"
