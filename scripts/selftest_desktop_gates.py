@@ -1037,6 +1037,10 @@ def test_icon_cut():
         finally:
             names.update(kept)
         assert not idle, f"no exceptions any more: {idle}"
+    # A mark taken over is excused from the rules it breaks, and from no other.
+    for name,rules in quality.TAKEN.items():
+        broken={fault.split(":")[0] for fault in quality.every_fault(name,gen.master(name))}
+        assert broken==rules, f"{name} breaks {sorted(broken)} and is excused from {sorted(rules)}"
     square=[(1,1),(15,1),(15,15),(1,15)]
     probe=lambda op,pts: " ".join(quality.cut("probe",dict(parts=[(op,0,0,pts)])))
     assert not probe("V",geo.fillet_chain(square,2.5,True))
