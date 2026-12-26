@@ -13,33 +13,66 @@ import "paint"
 ///| The square it is drawn in unless another is said: the grid the set is drawn on.
 let glyph_svg_size : Double = desktop_tokens::g_24
 
-///| `x` as short as it can be written with `digits` decimals.
-fn glyph_svg_num(x : Double, digits~ : Int = 2) -> String {
+///| A single decimal digit as a static string (avoids heap allocations per digit).
+fn glyph_svg_digit(d : Int) -> String {
+  match d {
+    0 => "0"
+    1 => "1"
+    2 => "2"
+    3 => "3"
+    4 => "4"
+    5 => "5"
+    6 => "6"
+    7 => "7"
+    8 => "8"
+    _ => "9"
+  }
+}
+
+///| Write a non-negative integer in base 10 into `out` without allocating intermediate strings.
+fn glyph_svg_write_uint(out : StringBuilder, n : Int) -> Unit {
+  if n >= 10 {
+    glyph_svg_write_uint(out, n / 10)
+  }
+  out.write_string(glyph_svg_digit(n % 10))
+}
+
+///| Write `x` with at most `digits` decimals into `out` without allocating intermediate strings.
+///| Returns whether anything written starts with `-`.
+fn glyph_svg_write_num(out : StringBuilder, x : Double, digits~ : Int = 2) -> Bool {
   let mut unit = 1
   for _ in 0..<digits {
     unit = unit * 10
   }
   let whole = (x.abs() * unit.to_double() + 0.5).floor().to_int()
   if whole == 0 {
-    return "0"
+    out.write_string("0")
+    return false
   }
-  let out = StringBuilder::new()
-  if x < 0.0 {
+  let neg = x < 0.0
+  if neg {
     out.write_string("-")
   }
   if whole >= unit {
-    out.write_string((whole / unit).to_string())
+    glyph_svg_write_uint(out, whole / unit)
   }
   let mut rest = whole % unit
   if rest > 0 {
     out.write_string(".")
     let mut place = unit / 10
     while rest > 0 {
-      out.write_string((rest / place).to_string())
+      out.write_string(glyph_svg_digit(rest / place))
       rest = rest % place
       place = place / 10
     }
   }
+  neg
+}
+
+///| `x` as short as it can be written with `digits` decimals.
+fn glyph_svg_num(x : Double, digits~ : Int = 2) -> String {
+  let out = StringBuilder::new()
+  let _ = glyph_svg_write_num(out, x, digits~)
   out.to_string()
 }
 
@@ -62,11 +95,17 @@ fn GlyphSvgText::letter(self : GlyphSvgText, s : String) -> Unit {
 
 ///|
 fn GlyphSvgText::num(self : GlyphSvgText, x : Double, digits~ : Int = 2) -> Unit {
-  let s = glyph_svg_num(x, digits~)
-  if !self.tight && !s.starts_with("-") {
-    self.out.write_string(" ")
+  if !self.tight {
+    let mut unit = 1
+    for _ in 0..<digits {
+      unit = unit * 10
+    }
+    let whole = (x.abs() * unit.to_double() + 0.5).floor().to_int()
+    if !(x < 0.0 && whole != 0) {
+      self.out.write_string(" ")
+    }
   }
-  self.out.write_string(s)
+  let _ = glyph_svg_write_num(self.out, x, digits~)
   self.tight = false
 }
 
@@ -109,14 +148,17 @@ fn glyph_svg_arc(p : Array[(Double, Double)], i : Int, j : Int) -> Option[(Glyph
   }
   let mut off = 0.0
   let mut way = 0.0
+  let r_min = if r > desktop_tokens::svg_near { r - desktop_tokens::svg_near } else { 0.0 }
+  let r_max = r + desktop_tokens::svg_near
+  let r_min2 = r_min * r_min
+  let r_max2 = r_max * r_max
+  let along_min = 0.9 * r * r
+  let chord_max = 8.0 * desktop_tokens::svg_bow * r
   for k in i..=j {
     let (dx, dy) = (p[k].0 - x, p[k].1 - y)
-    let far = ((dx * dx + dy * dy).sqrt() - r).abs()
-    if far > desktop_tokens::svg_near {
+    let d2 = dx * dx + dy * dy
+    if d2 < r_min2 || d2 > r_max2 {
       return None
-    }
-    if far > off {
-      off = far
     }
     if k < j {
       let (ex, ey) = (p[k + 1].0 - x, p[k + 1].1 - y)
@@ -124,10 +166,17 @@ fn glyph_svg_arc(p : Array[(Double, Double)], i : Int, j : Int) -> Option[(Glyph
       let (cx, cy) = (ex - dx, ey - dy)
       // (corners of a square and the ends of a side lie on a circle too: a chord of a round goes round little of it, always
       // the same way, and the round stands hardly off it)
-      if along < 0.9 * r * r || cx * cx + cy * cy > 8.0 * desktop_tokens::svg_bow * r || (k > i && cross * way <= 0.0) {
+      if along < along_min || cx * cx + cy * cy > chord_max || (k > i && cross * way <= 0.0) {
         return None
       }
       way = cross
+    }
+    let far = (d2.sqrt() - r).abs()
+    if far > desktop_tokens::svg_near {
+      return None
+    }
+    if far > off {
+      off = far
     }
   }
   Some((GlyphSvgPiece::Arc(x, y, r), off))
@@ -210,8 +259,14 @@ fn glyph_svg_pieces(p : Array[(Double, Double)]) -> Array[(GlyphSvgPiece, Int)] 
 fn glyph_svg_points(line : (Array[Double], Bool)) -> Array[(Double, Double)] {
   let out : Array[(Double, Double)] = []
   let put = fn(q : (Double, Double)) {
-    if out.is_empty() || icon_morph_dist(out[out.length() - 1], q) > 0.0005 {
+    if out.is_empty() {
       out.push(q)
+    } else {
+      let last = out[out.length() - 1]
+      let (dx, dy) = (last.0 - q.0, last.1 - q.1)
+      if dx * dx + dy * dy > 0.0005 * 0.0005 {
+        out.push(q)
+      }
     }
   }
   for i in 0..<(line.0.length() / 2) {
