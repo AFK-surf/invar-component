@@ -3,6 +3,7 @@
 ///| directly inside a card with no nested boxes. Degrades to a two-line layout when the available track width drops
 ///| under `waterfall_track_min_w` (`64pt`) or a label would be cut at the name column's widest (`waterfall_name_max_w`). Zero initial animation (epistemological stillness).
 
+import "invar_long"
 import "mobile_tokens"
 import "signals"
 import "ui"
@@ -25,19 +26,6 @@ pub fn waterfall_total(phases : Array[PhaseSpan]) -> Double {
   most
 }
 
-///| Horizontal side inset matching `Row` / `MenuRow`.
-fn m_waterfall_side(v : view::View) -> Double {
-  match row_side_ctx.untracked(v) {
-    Some(x) => x
-    None =>
-    if surface_on_ctx.untracked(v) == Some(SurfaceKind::Well) {
-      mobile_tokens::row_well_pad
-    } else {
-      mobile_tokens::page_x
-    }
-  }
-}
-
 ///| Computed column widths and total span for a `Waterfall`, shared by every row.
 #derive(Eq)
 struct WaterfallMetrics {
@@ -48,27 +36,75 @@ struct WaterfallMetrics {
   label_clipped : Bool
 }
 
-///| Measure unified name and value column widths for `phases` at the current Dynamic Type scale.
-fn m_waterfall_metrics(v : view::View, phases : Array[PhaseSpan]) -> WaterfallMetrics {
-  let scale = mobile_tokens::type_scale() * mobile_tokens::type_scale_here(v)
-  let name_px = mobile_tokens::style_size_of(v, mobile_tokens::TextStyle::Subheadline)
-  let val_px = name_px
+///| How wide each of `phases` has its label and its value, their letters `px` large (a label not asked for: none).
+struct WaterfallWidths {
+  px : Double
+  phases : Array[PhaseSpan]
+  names : Array[Option[Double]]
+  values : Array[Double]
+}
+
+///| How wide the name column is at most in `v`.
+fn m_waterfall_name_most(v : view::View) -> Double {
+  mobile_tokens::waterfall_name_max_w * words_grown(v, .Subheadline)
+}
+
+///| The widths of `phases` at the current Dynamic Type scale: only the words measured that `was` has not at the same place,
+///| and no label once one is found that the name column cannot hold.
+fn m_waterfall_widths(v : view::View, phases : Array[PhaseSpan], was : Option[WaterfallWidths]) -> WaterfallWidths {
+  let px = mobile_tokens::style_size_of(v, mobile_tokens::TextStyle::Subheadline)
+  let most = m_waterfall_name_most(v)
+  let now = WaterfallWidths::{ px, phases: phases.copy(), names: [], values: [] }
+  let mut over = false
+  for i, p in phases {
+    let old = match was {
+      Some(w) if w.px == px && i < w.phases.length() => Some(w)
+      _ => None
+    }
+    let name = match old {
+      Some(w) if w.names[i] is Some(x) && w.phases[i].label == p.label => Some(x)
+      _ if over => None
+      _ => Some(words_width(v, p.label, mobile_tokens::TextStyle::Subheadline, size=px, weight=mobile_tokens::w_regular).ceil())
+    }
+    over = over || (name is Some(x) && x > most)
+    now.names.push(name)
+    now.values.push(match old {
+      Some(w) if w.phases[i].value == p.value => w.values[i]
+      _ => words_width(v, p.value, mobile_tokens::TextStyle::Subheadline, size=px, weight=mobile_tokens::w_semibold, tabular=true).ceil() + mobile_tokens::sp_8
+    })
+  }
+  now
+}
+
+///| Unified name and value column widths for what is as wide as `words` says.
+fn m_waterfall_metrics(v : view::View, words : WaterfallWidths) -> WaterfallMetrics {
   let mut max_name = 0.0
   let mut max_val = 0.0
-  for p in phases {
-    let nw = words_width(v, p.label, mobile_tokens::TextStyle::Subheadline, size=name_px, weight=mobile_tokens::w_regular).ceil()
-    if nw > max_name {
-      max_name = nw
-    }
-    let vw = words_width(v, p.value, mobile_tokens::TextStyle::Subheadline, size=val_px, weight=mobile_tokens::w_semibold, tabular=true).ceil() + mobile_tokens::sp_8
-    if vw > max_val {
-      max_val = vw
-    }
+  for i, w in words.names {
+    max_name = max_name.max(w.unwrap_or(0.0))
+    max_val = max_val.max(words.values[i])
   }
-  let lo = mobile_tokens::waterfall_name_min_w * scale
-  let hi = mobile_tokens::waterfall_name_max_w * scale
-  let name_w = if max_name < lo { lo } else if max_name > hi { hi } else { max_name }
-  WaterfallMetrics::{ total: waterfall_total(phases), name_w, val_w: max_val, label_clipped: max_name > hi }
+  let lo = mobile_tokens::waterfall_name_min_w * words_grown(v, .Subheadline)
+  let hi = m_waterfall_name_most(v)
+  WaterfallMetrics::{ total: waterfall_total(words.phases), name_w: max_name.max(lo).min(hi), val_w: max_val, label_clipped: max_name > hi }
+}
+
+///| How tall a row is in `v`, `w` wide: its words' line and the least of a row, or `stacked` those over the track, its
+///| label on a second line where that takes one.
+fn m_waterfall_tall(v : view::View, w : Double, stacked : Bool) -> (PhaseSpan) -> Double {
+  let style = mobile_tokens::TextStyle::Subheadline
+  let line = words_wrapped(v, "0", style, mobile_tokens::w_choice, w).1
+  if !stacked {
+    let tall = mobile_tokens::waterfall_row_h.max(line)
+    return fn(_p) { tall }
+  }
+  let rest = mobile_tokens::waterfall_bar_h + 3.0 * mobile_tokens::waterfall_stack_gap
+  guard label_lines() is Max(lines) else { return fn(_p) { line + rest } }
+  let px = mobile_tokens::style_size_of(v, style)
+  fn(p) {
+    let room = w - mobile_tokens::waterfall_col_gap - words_width(v, p.value, style, weight=mobile_tokens::w_choice, size=px, tabular=true).ceil()
+    words_wrapped(v, p.label, style, mobile_tokens::w_regular, room, max_lines=lines).1.max(line) + rest
+  }
 }
 
 ///| Shared-timeline waterfall chart: optional top `summary` `(title, total_value, tone)`, followed by keyed `phases`
@@ -85,7 +121,7 @@ pub fn Waterfall(
   said? : (PhaseSpan) -> String,
 ) -> view::View {
   parent.box(fn(root : view::View) -> Unit {
-    let side = m_waterfall_side(root)
+    let side = row_side(root)
     let _ = root
     .fills_across(view::Live::Is(true))
     .shrink(view::Live::Is(0.0))
@@ -141,13 +177,18 @@ pub fn Waterfall(
     }
     let _ = root.by_room(fn(inner : view::View, room : view::Room) -> Unit {
       let _ = inner.fills_across(view::Live::Is(true)).shrink(view::Live::Is(0.0))
-      let metrics = inner.memo_by(fn() { m_waterfall_metrics(inner, phases()) }, fn(a, b) { a == b })
-      let stacked = fn() -> Bool {
+      let words = signals::computed_ref(fn(was) { m_waterfall_widths(inner, phases(), was) })
+      // (told to every row in sight at once: broadcasts)
+      let shared = signals::broadcast_computed(fn(_was : Option[WaterfallMetrics]) -> WaterfallMetrics { m_waterfall_metrics(inner, words.get()) })
+      let metrics = fn() { shared.get() }
+      let stacks = signals::broadcast_computed(fn(_was : Option[Bool]) -> Bool {
         let m = metrics()
         let avail = room.width() - m.name_w - m.val_w - 2.0 * mobile_tokens::waterfall_col_gap
         avail < mobile_tokens::waterfall_track_min_w || m.label_clipped
-      }
-      inner.each(phases, fn(p : PhaseSpan) -> String { p.key }, fn(cell : view::View, item : signals::Signal[PhaseSpan]) -> Unit {
+      })
+      let stacked = fn() -> Bool { stacks.get() }
+      let tall = fn() { m_waterfall_tall(inner, room.width(), stacked()) }
+      invar_long::rows_near(inner, fn() { words.get().phases }, fn(p : PhaseSpan) -> String { p.key }, tall~, fn(cell : view::View, item : signals::Signal[PhaseSpan]) -> Unit {
         let start_frac = fn() -> Double {
           let tot = metrics().total
           if tot > 0.0 { m_waterfall_nonneg(item.get().start) / tot } else { 0.0 }
@@ -169,14 +210,13 @@ pub fn Waterfall(
           Some(view::said(view::Role::Text, label=spoken))
         }))
         // Single-line layout (wide enough for track >= 64pt)
-        let _ = cell.box(fn(row : view::View) -> Unit {
+        let one_line = fn(row : view::View) -> Unit {
           let _ = row
           .row(view::Live::Is(true))
           .fills_across(view::Live::Is(true))
           .min_height(view::Live::Is(Some(mobile_tokens::waterfall_row_h)))
           .lines_up(view::Live::Is(Some(view::Along::Middle)))
           .gap(view::Live::Is(mobile_tokens::waterfall_col_gap))
-          .laid_nowhere(view::Live::By(stacked))
           let _ = row.box(fn(name_col : view::View) -> Unit {
             let _ = name_col.width(view::Live::By(fn() { Some(metrics().name_w) })).shrink(view::Live::Is(0.0))
             let _ = Label(name_col, text=fn() { item.get().label }, style=mobile_tokens::TextStyle::Subheadline, ink=Ink::Secondary, lines_by=label_lines)
@@ -201,14 +241,13 @@ pub fn Waterfall(
               lines=Lines::Clip,
             )
           })
-        })
+        }
         // Stacked two-line fallback (track width < 64pt, or a label wider than the name column's cap)
-        let _ = cell.box(fn(stack : view::View) -> Unit {
+        let two_lines = fn(stack : view::View) -> Unit {
           let _ = stack
           .fills_across(view::Live::Is(true))
           .padding(view::Live::Is((0.0, mobile_tokens::waterfall_stack_gap, 0.0, mobile_tokens::waterfall_stack_gap)))
           .gap(view::Live::Is(mobile_tokens::waterfall_stack_gap))
-          .laid_nowhere(view::Live::By(fn() { !stacked() }))
           let _ = stack.box(fn(top : view::View) -> Unit {
             let _ = top
             .row(view::Live::Is(true))
@@ -231,8 +270,9 @@ pub fn Waterfall(
           let _ = stack.box(fn(bar : view::View) -> Unit {
             let _ = waterfall_bar(bar, start_frac~, len_frac~, tone=tone_fn)
           })
-        })
-      }, at_once=true)
+        }
+        cell.pick(stacked, fn(v : view::View, two : Bool) -> Unit { let _ = v.box(if two { two_lines } else { one_line }) }, at_once=true, contents=true)
+      })
     })
   })
 }

@@ -15,6 +15,8 @@ imports.
              such blocks name, no more and no less. What is no code by itself (a signature, a line of a `match`) is fenced
              as `pion frag` and left out: `check_doc_names.py` holds the names in it.
 
+The guide for those who write apps is not read here: its blocks are an app's, and `check_guide.py` compiles them in one.
+
 usage: python3 scripts/check_snippets.py [--root DIR]     (the compiler: `PIONC`, else `pionc`)
 """
 import argparse
@@ -31,6 +33,8 @@ import textwrap
 from check_doc_names import FENCE, blank
 
 ROOT = Path(__file__).resolve().parent.parent
+# The pages `check_guide.py` holds.
+GUIDE = re.compile(r"packages/\w+/(?:guide/|start/|SKILL\.md)|skills/invar-ui/")
 LIBRARIES = {"mobile_ui", "desktop_ui"}
 S = r'"(?:[^"\\]|\\.)*"'
 # An entry with the strings it begins with: one that says them by their place, or by their name.
@@ -131,7 +135,8 @@ def faults_of(root, files):
         shown = Shown(Path(root), Path(out))
         for rel in sorted(files):
             if rel.endswith(".md"):
-                shown.page(rel)
+                if not GUIDE.match(rel):
+                    shown.page(rel)
             elif rel.startswith("packages/playground/src/") and rel.endswith(".pion") and not rel.endswith("_test.pion"):
                 shown.snippets(shown.root / rel)
         unread = [f"packages/playground/src: no entry of `{library}` is read" for library in sorted(LIBRARIES - shown.read)]

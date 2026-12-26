@@ -1,0 +1,145 @@
+///| All that is asked of the loans, and done to them.
+///| A page calls these and changes nothing itself, so an undo, a check and a test have one place.
+
+import "collections"
+import "headless_core"
+import "mobile_ui"
+import "ui"
+
+///| Whether the list has come.
+pub fn Store::is_there(self : Store) -> Bool {
+  self.load.get().has_come()
+}
+
+///| Asks the server for the loans. Where there is a list already it stays, and only a toast says that this failed.
+pub fn Store::ask_for_loans(self : Store) -> Unit {
+  self.load.set(if self.is_there() { Refreshing } else { Loading })
+  self.go_on()
+}
+
+///| Every change comes through here: the pages show it at once, and the server is told.
+fn Store::change(self : Store, change : Change) -> Unit {
+  let told = self.told.get().copy()
+  told.push(change)
+  self.told.set(told)
+  self.go_on()
+}
+
+///| Asks the server what is next: the list, else the change that was made first. One at a time, so what is done before the
+///| list has come waits for it, an Undo never overtakes what it undoes, and no old list comes to lie over a newer change.
+fn Store::go_on(self : Store) -> Unit {
+  guard !self.is_asking else { return }
+  if self.load.get() == Loading || self.load.get() == Refreshing {
+    self.is_asking = true
+    self.server.ask(fn(answer) {
+      self.is_asking = false
+      let was_there = self.is_there()
+      match answer {
+        Some(loans) => self.known.set(loans)
+        None => if was_there { self.toast.show(.Failure, fn() { "Your list did not load" }) }
+      }
+      self.load.set(if was_there || answer is Some(_) { Ready } else { Failed })
+      self.go_on()
+    })
+  } else if collections::arr_get(self.told.get(), 0) is Some(change) {
+    self.is_asking = true
+    self.server.tell(change, fn(kept) {
+      self.is_asking = false
+      if kept { self.known.set(change.on(self.known.get())) }
+      self.answered(change, kept)
+      self.go_on()
+    })
+  }
+}
+
+///| `change` was kept, or not. Then the pages show again what was, those made after it wait no longer either, and all of them
+///| can be tried once more.
+fn Store::answered(self : Store, change : Change, kept : Bool) -> Unit {
+  let told = self.told.get().copy()
+  if kept {
+    told.remove(0) |> ignore
+    // (what is newer stands: an older change to the same loan is not to be tried again over it)
+    self.lost = collections::arr_filter(self.lost, fn(c) { c.loan.id != change.loan.id })
+    return self.told.set(told)
+  }
+  self.told.set([])
+  self.lost.extend(told)
+  let n = self.lost.length()
+  let again = fn() {
+    let lost = self.lost
+    self.lost = []
+    for change in lost { self.change(change) }
+  }
+  // (what the toast that is up offers to undo was not kept: it does not wait for that one)
+  self.toast.hide()
+  self.toast.show(.Failure, fn() { if n == 1 { "Not saved: \{change.loan.thing}" } else { "\{n} changes are not saved" } }, ms=10000.0, action=(fn() { "Try again" }, again))
+}
+
+pub fn Store::loan(self : Store, id : String) -> Option[Loan] {
+  collections::arr_find_first(self.loans.get(), fn(l) { l.id == id })
+}
+
+///| What is out: due soonest first, without a date last, and of one day by name.
+pub fn Store::lent_out(self : Store) -> Array[Loan] {
+  let out = mobile_ui::sorted_by_name(collections::arr_filter(self.loans.get(), fn(l) { l.back is None }), fn(l) { l.thing })
+  let day = fn(l : Loan) -> Int { match l.due { Some(day) => day.to_epoch_days(); None => 1000000 } }
+  headless_core::array_sort_by(out, fn(a, b) { day(a) - day(b) })
+  out
+}
+
+pub fn Store::late_count(self : Store) -> Int {
+  collections::arr_filter(self.loans.get(), fn(l) { l.is_late() }).length()
+}
+
+///| What came back, the latest first.
+pub fn Store::returned_loans(self : Store) -> Array[Loan] {
+  let back = mobile_ui::sorted_by_name(collections::arr_filter(self.loans.get(), fn(l) { l.back is Some(_) }), fn(l) { l.thing })
+  let day = fn(l : Loan) -> Int { match l.back { Some(day) => day.to_epoch_days(); None => 0 } }
+  headless_core::array_sort_by(back, fn(a, b) { day(b) - day(a) })
+  back
+}
+
+///| Whoever ever had something, by name.
+pub fn Store::people(self : Store) -> Array[String] {
+  mobile_ui::sorted_by_name(people_in(self.loans.get()), fn(name) { name })
+}
+
+///| Those that `typed` may be the beginning of, or a part.
+pub fn Store::known_like(self : Store, typed : String) -> Array[String] {
+  collections::arr_filter(self.people(), fn(name) { name != typed && mobile_ui::search_for(typed)(name) })
+}
+
+///| The one of them who goes by `typed`, whatever its capitals; else somebody new.
+pub fn Store::known(self : Store, typed : String) -> String {
+  collections::arr_find_first(self.known_like(typed), fn(name) { name.length() == typed.length() }).unwrap_or(typed)
+}
+
+///| Opens the form for a new loan: `thing` and its worth filled in where it was lent before.
+pub fn Store::lend(self : Store, thing~ : String = "", worth~ : Int = 0) -> Unit {
+  let days = self.lend_for.get()
+  let due = if days > 0 { Some(today().add_days(days)) } else { None }
+  self.form.open(Loan::{ ..Loan::new(), thing, worth, due })
+}
+
+///| Keeps a loan: a new one, which has no id yet, or a changed one in the place of the old.
+pub fn Store::keep(self : Store, loan : Loan) -> Unit {
+  if loan.id != "" { return self.change(Change::{ loan, gone: false }) }
+  // (the phone gives the id itself: it cannot wait for a server to know which one it speaks of)
+  self.change(Change::{ loan: Loan::{ ..loan, id: "\{ui::wall_ms().to_int64()}" }, gone: false })
+  self.toast.show(.Success, fn() { "\{loan.thing} added" })
+}
+
+pub fn Store::got_back(self : Store, loan : Loan) -> Unit {
+  self.change(Change::{ loan: Loan::{ ..loan, back: Some(today()) }, gone: false })
+  self.done("\{loan.thing} is back", fn() { if self.loan(loan.id) is Some(now) { self.change(Change::{ loan: Loan::{ ..now, back: None }, gone: false }) } })
+}
+
+pub fn Store::remove(self : Store, loan : Loan) -> Unit {
+  self.change(Change::{ loan, gone: true })
+  self.done("Deleted: \{loan.thing}", fn() { self.change(Change::{ loan, gone: false }) })
+}
+
+///| Says what was done, long enough to read it and to take it back.
+fn Store::done(self : Store, words : String, undo : () -> Unit) -> Unit {
+  self.toast.show(.Success, fn() { words }, action=(fn() { "Undo" }, undo))
+}

@@ -191,6 +191,45 @@ test "nav stack: caught mid-push by a pop it turns back from where it is drawn; 
   t.dispose()
 }
 
+test "nav stack: pages popped and pushed while another is still on its way: the top one alone stands at rest, whole, and Back is its own; Back pressed twice on one page takes one" {
+  for after in [0, 9, 20] {
+    for case in 0..<4 {
+      let nav = nav::NavController::new("root", "Inbox")
+      let t = nav_stack_test_phone(nav)
+      nav.push("a", "Alder")
+      mobile_audit::walk_on(t, 60)
+      nav.push("b", "Birch")
+      mobile_audit::walk_on(t, 60)
+      let then = fn() { if after > 0 { let _ = t.frames(after, ms=16.0) } }
+      let top = match case {
+        // (two at once: the second page takes over the first one's place as it goes, so popped apart it would jump there)
+        0 => { let _ = nav.pop(); let _ = nav.pop(); then(); "Inbox" }
+        // (another in its place)
+        1 => { let _ = nav.pop(); then(); nav.push("c", "Cedar"); "Cedar" }
+        // (the very same one again)
+        2 => { let _ = nav.pop(); then(); nav.push("b", "Birch"); "Birch" }
+        // (a finger twice on its Back, a double press)
+        _ => {
+          let (x, y, w, h) = t.all(view::Role::Button, label="Back")[0].rect
+          t.tap(x + w / 2.0, y + h / 2.0)
+          if after <= 3 { then(); t.tap(x + w / 2.0, y + h / 2.0) }
+          "Alder"
+        }
+      }
+      mobile_audit::walk_on(t, 90)
+      let say = "\{case}, \{after} frames on"
+      debug_assert(nav.depth() == (match case { 0 => 1; 3 => 2; _ => 3 }), "\{say}: \{nav.depth()} deep")
+      for name in ["Inbox", "Alder", "Birch", "Cedar"] {
+        let x = nav_stack_test_x(t, name + " page")
+        debug_assert(if name == top { nav_stack_test_near(x, 20.0, tol=0.01) } else { x == -1000.0 }, "\{say}: \{name} at \{x}")
+      }
+      debug_assert(t.all(view::Role::Button, label="Back").length() == (if top == "Inbox" { 0 } else { 1 }), "\{say}: \{t.all(view::Role::Button, label="Back").length()} ways back")
+      mobile_audit::assert_idle_quiet(t, label=say)
+      t.dispose()
+    }
+  }
+}
+
 test "nav stack: a pushed page whose content paints no ground of its own slides in on its own opaque canvas, the page under never showing through, light and dark" {
   for dark in [false, true] {
     let nav = nav::NavController::new("root", "Inbox")
@@ -1162,6 +1201,48 @@ test "nav stack: a quick tap on a page on its way never stops it dead, going out
   }
 }
 
+test "nav stack: the last two points of its way a page is pressed, not caught, going in and coming back; further off it is caught" {
+  for android in [false, true] {
+    let nav = nav::NavController::new("root", "Inbox")
+    let pressed = ui::ref_new(0)
+    let holds = fn(v : view::View, words : String) {
+      let _ = Label(v, text=fn() { words })
+      let _ = Button(v, label=fn() { words + " it" }, on_press=fn() { pressed.v = pressed.v + 1 })
+    }
+    let t = ui::Tester::tree(fn(root : view::View) {
+      mobile_tokens::provide_platform(root, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+      let _ = NavStack(root, nav~, root=fn(v) { holds(v, "Open") }, page=fn(v, _r) { holds(v, "Close") })
+    }, w=393.0, h=852.0, platform=if android { 2 } else { 1 })
+    let _ = t.frames(3, ms=16.0)
+    let rest = nav_stack_test_x(t, "Open")
+    // (pressed where it is seen, in the page's middle)
+    let (bx, y, w, h) = t.get(view::Role::Button, label="Open it").rect
+    let x = bx + w / 2.0
+    for back in [false, true] {
+      let words = if back { "Open" } else { "Close" }
+      for off in [12.0, 2.0] {
+        for _ in 0..<3 { let _ = t.frame(ms=1000.0) }
+        while (nav.depth() == 1) == back { if back { nav.push("a", "A") } else { let _ = nav.pop() } }
+        for _ in 0..<3 { let _ = t.frame(ms=1000.0) }
+        pressed.v = 0
+        if back { let _ = nav.pop() } else { nav.push("a", "A") }
+        let mut ms = 0.0
+        while ms < 1000.0 && (ms < 16.0 || (nav_stack_test_x(t, words) - rest).abs() >= off) {
+          let _ = t.frame(ms=8.0)
+          ms = ms + 8.0
+        }
+        t.tap(x, y + h / 2.0)
+        let want = if off > 2.0 { 0 } else { 1 }
+        debug_assert(ms < 420.0 && pressed.v == want, "\{words}, Android \{android}, \{off} off its place \{ms} ms on: pressed \{pressed.v} times")
+      }
+    }
+    let _ = t.frame(ms=1000.0)
+    let _ = t.frame(ms=1000.0)
+    mobile_audit::assert_idle_quiet(t, label="nav stack after a press on its way")
+    t.dispose()
+  }
+}
+
 test "nav stack: identity: the first page alone is the root, even in a restored stack of like keys" {
   let nav = nav::NavController::new("mail", "Inbox")
   for i in 0..<64 {
@@ -1313,5 +1394,80 @@ test "nav stack: the system's bars hold the buttons of the page on top; on the w
   let _ = app.stack.pop()
   mobile_audit::walk_on(t, 60)
   debug_assert(system_chrome_test_ids(t)[0] == "page/search", "the root's again")
+  t.dispose()
+}
+
+///| Which page, and of what: an app's own.
+#derive(Eq)
+enum NavStackTestRoute {
+  Inbox
+  Letter(Int)
+  Me
+}
+
+test "nav stack: its pages by a value of the app's own: each made of the one it was pushed with, once, another of the same key anew" {
+  let nav = nav::NavController::new("inbox", NavStackTestRoute::Inbox)
+  let made : Array[String] = []
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, mobile_tokens::MobilePlatform::Ios)
+      let _ = NavStack(p.fill(), nav~, root=fn(v) { let _ = NavPage(v, title=fn() { "Inbox" }, children=fn(_c) { () }) }, page=fn(v, route) {
+        let name = match route {
+          Inbox => "Inbox again"
+          Letter(id) => "Letter \{id}"
+          Me => "Me"
+        }
+        made.push(name)
+        let _ = NavPage(v, title=fn() { name }, on_back=fn() { let _ = nav.pop() }, children=fn(_c) { () })
+      })
+    })
+  }, w=393.0, h=852.0, platform=1)
+  nav.push("letter", Letter(4))
+  mobile_audit::walk_on(t, 60)
+  nav.push("me", Me)
+  mobile_audit::walk_on(t, 60)
+  // (caught as it goes out: on the stack again by the same value, and no page made)
+  let _ = nav.pop()
+  let _ = t.frames(4, ms=16.0)
+  t.touch(0, 300.0, 400.0)
+  let _ = t.frames(1, ms=16.0)
+  debug_assert(nav.entries()[2].route == Me, "taken back as itself")
+  t.touch(2, 300.0, 400.0)
+  mobile_audit::walk_on(t, 60)
+  nav.pop_to_root()
+  mobile_audit::walk_on(t, 60)
+  nav.push("letter", Letter(5))
+  mobile_audit::walk_on(t, 60)
+  nav.replace("letter", Letter(4))
+  mobile_audit::walk_on(t, 60)
+  debug_assert(made == ["Letter 4", "Me", "Letter 5", "Letter 4"], "made: \{made.join(", ")}")
+  debug_assert(nav_stack_test_x(t, "Letter 4") > 0.0 && nav_stack_test_x(t, "Letter 5") < 0.0, "the last on screen")
+  t.dispose()
+}
+
+test "nav stack: the keys that go back a page are the words' while one types: Alt and the left arrow goes a word back in them" {
+  let nav = nav::NavController::new("inbox", "Inbox")
+  let typed = ui::Field::new(text="two words")
+  let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) {
+      let _ = NavStack(p.fill(), nav~, root=fn(v) { nav_stack_test_page(v, "Inbox", false, nav) }, page=fn(v, _route) {
+        let _ = TextField(v, field=typed, placeholder=fn() { "Name" })
+      })
+    })
+  })
+  nav.push("letter", "Letter")
+  let _ = t.frames(3, ms=1000.0)
+  typed.focus()
+  let _ = t.frames(3, ms=1000.0)
+  debug_assert(signals::untracked(fn() { typed.focused() }), "the field has the keys")
+  t.key(ui::key_code_left, mods=ui::mod_alt)
+  let _ = t.frames(3, ms=1000.0)
+  debug_assert(nav.depth() == 2, "Alt and the left arrow in words left the page")
+  typed.let_go()
+  let _ = t.frames(3, ms=1000.0)
+  t.key(ui::key_code_left, mods=ui::mod_alt)
+  let _ = t.frames(3, ms=1000.0)
+  debug_assert(nav.depth() == 1, "nobody types: it goes back")
   t.dispose()
 }

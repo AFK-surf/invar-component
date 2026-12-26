@@ -1,0 +1,403 @@
+import "desktop_audit"
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+#derive(Eq)
+struct PickThing {
+  id : Int
+  name : String
+}
+
+///| `n` things, called `Thing 1` on.
+fn pick_test_things(n : Int) -> Array[PickThing] {
+  let all : Array[PickThing] = []
+  for i in 0..<n { all.push(PickThing::{ id: i + 1, name: "Thing \{i + 1}" }) }
+  all
+}
+
+///| What a list to pick from is tried with: its things, which is picked, and what its rows and its keys told.
+struct PickScene {
+  things : signals::Signal[Array[PickThing]]
+  picked : signals::Signal[Option[Int]]
+  opened : signals::Ref[Array[Int]]
+  told : signals::Ref[Array[Int]]
+  place : PickPlace[Int]
+}
+
+fn pick_test_scene(n : Int, picked? : Int) -> PickScene {
+  PickScene::{ things: signals::signal(pick_test_things(n)), picked: signals::signal(picked), opened: signals::ref_new([]), told: signals::ref_new([]), place: PickPlace::new() }
+}
+
+///| The list itself: its keys pick (`follows`) or only go along it; a press opens and picks.
+fn pick_test_list(v : view::View, on : PickScene, follows~ : Bool = true, to_edges~ : Bool = false, added? : () -> Option[Int]) -> Unit {
+  let _ = PickList(
+    v,
+    label=fn() { "Things" },
+    items=fn() { on.things.get() },
+    key=fn(x) { x.id },
+    selected=fn() { on.picked.get() },
+    on_select?=if follows {
+      Some(fn(id : Int) -> Unit {
+        on.told.v.push(id)
+        on.picked.set(Some(id))
+      })
+    } else { None },
+    added?=added,
+    place=on.place,
+    to_edges~,
+    row=fn(v, thing, is_picked) {
+      Item(v, title=fn() { thing().name }, selected=is_picked, on_press=fn() {
+        let id = signals::untracked(thing).id
+        on.opened.v.push(id)
+        on.picked.set(Some(id))
+      })
+    },
+  )
+}
+
+///| The list in a room `480` tall, a button over it.
+fn pick_test_open(on : PickScene, follows~ : Bool = true) -> ui::Tester {
+  test_support_tester(test_support_preset(), fn(p) {
+    let _ = p.box(fn(h : view::View) -> Unit {
+      let _ = h.height(view::Live::Is(Some(480.0))).fills_across(view::Live::Is(true))
+      let _ = Button(h, label=fn() { "Before" }, on_press=fn() { () })
+      pick_test_list(h, on, follows~)
+    })
+  })
+}
+
+///| What the keys are on.
+fn pick_test_on(t : ui::Tester) -> String {
+  match t.focused() {
+    Some(n) => n.label
+    None => ""
+  }
+}
+
+///| Whether the row `name` is whole in the room its list has.
+fn pick_test_in_sight(t : ui::Tester, name : String) -> Unit {
+  let (_, y, _, h) = t.get(view::Role::Button, label=name).rect
+  let (_, from, _, room) = t.get(view::Role::List, label="Things").rect
+  surfaces_support_check(y >= from - 0.5 && y + h <= from + room + 0.5, "\{name} in sight: from \{y} to \{y + h}, the list's room from \{from} to \{from + room}")
+}
+
+test "pick list: a thousand rows make a screenful; one stop of Tab; the keys pick as they go, whatever is far off made and brought into sight" {
+  let on = pick_test_scene(1000)
+  let t = pick_test_open(on)
+  let rows = fn() { t.all(view::Role::Button, has="Thing ").length() }
+  surfaces_support_check(rows() < 40, "a screenful made: \{rows()}")
+  t.tab()
+  assert_eq(pick_test_on(t), "Before")
+  t.tab()
+  assert_eq(pick_test_on(t), "Thing 1")
+  assert_eq(on.told.v.length(), 0)
+  t.key(ui::key_code_down)
+  desktop_audit::walk_on(t, 4)
+  assert_eq(pick_test_on(t), "Thing 2")
+  assert_eq(on.picked.get(), Some(2))
+  t.key(ui::key_code_end)
+  desktop_audit::walk_on(t, 20)
+  assert_eq(pick_test_on(t), "Thing 1000")
+  assert_eq(on.picked.get(), Some(1000))
+  pick_test_in_sight(t, "Thing 1000")
+  surfaces_support_check(rows() < 40, "still a screenful: \{rows()}")
+  t.key(ui::key_code_page_up)
+  desktop_audit::walk_on(t, 20)
+  surfaces_support_check(on.picked.get() is Some(k) && k < 995 && k > 980, "a page up")
+  pick_test_in_sight(t, "Thing \{on.picked.get().unwrap_or(0)}")
+  t.key(ui::key_code_home)
+  desktop_audit::walk_on(t, 20)
+  assert_eq(pick_test_on(t), "Thing 1")
+  // (Tab leaves the list, and comes back to the row it was on)
+  t.key(ui::key_code_down)
+  desktop_audit::walk_on(t, 4)
+  t.tab(back=true)
+  assert_eq(pick_test_on(t), "Before")
+  t.tab()
+  assert_eq(pick_test_on(t), "Thing 2")
+  assert_eq(on.told.v, [2, 1000, on.told.v[2], 1, 2])
+  t.dispose()
+}
+
+test "pick list: with nothing told of the keys they only go along the rows, and Return opens the one they are on" {
+  let on = pick_test_scene(30, picked=3)
+  let t = pick_test_open(on, follows=false)
+  t.tab()
+  t.tab()
+  assert_eq(pick_test_on(t), "Thing 3")
+  t.key(ui::key_code_down)
+  t.key(ui::key_code_down)
+  desktop_audit::walk_on(t, 4)
+  assert_eq(pick_test_on(t), "Thing 5")
+  assert_eq(on.picked.get(), Some(3))
+  t.key(ui::key_enter)
+  desktop_audit::walk_on(t, 4)
+  assert_eq(on.opened.v, [5])
+  assert_eq(on.picked.get(), Some(5))
+  assert_eq(pick_test_on(t), "Thing 5")
+  t.dispose()
+}
+
+test "pick list: the keys go on from the row pressed, the one picked already too, and its ring waits for a key" {
+  let on = pick_test_scene(30)
+  let t = pick_test_open(on)
+  t.click(view::Role::Button, label="Thing 4")
+  desktop_audit::walk_on(t, 4)
+  assert_eq(on.opened.v, [4])
+  assert_eq(on.told.v.length(), 0)
+  assert_eq(pick_test_on(t), "Thing 4")
+  t.key(ui::key_code_down)
+  desktop_audit::walk_on(t, 4)
+  assert_eq(on.picked.get(), Some(5))
+  t.click(view::Role::Button, label="Before")
+  t.click(view::Role::Button, label="Thing 5")
+  t.key(ui::key_code_up)
+  desktop_audit::walk_on(t, 4)
+  assert_eq(on.picked.get(), Some(4))
+  t.dispose()
+}
+
+test "pick list: one picked by the app is brought into sight; the keys stay where they are, and go with it only from the list" {
+  let on = pick_test_scene(400, picked=1)
+  let t = pick_test_open(on)
+  t.tab()
+  assert_eq(pick_test_on(t), "Before")
+  on.picked.set(Some(300))
+  desktop_audit::walk_on(t, 20)
+  pick_test_in_sight(t, "Thing 300")
+  assert_eq(pick_test_on(t), "Before")
+  t.tab()
+  assert_eq(pick_test_on(t), "Thing 300")
+  on.picked.set(Some(20))
+  desktop_audit::walk_on(t, 20)
+  pick_test_in_sight(t, "Thing 20")
+  assert_eq(pick_test_on(t), "Thing 20")
+  // (the row they were on still there: they leave it all the same)
+  on.picked.set(Some(21))
+  desktop_audit::walk_on(t, 6)
+  assert_eq(pick_test_on(t), "Thing 21")
+  t.dispose()
+}
+
+test "pick list: opened with one picked far down, it stands with that one in sight" {
+  let on = pick_test_scene(400, picked=200)
+  let t = pick_test_open(on)
+  desktop_audit::walk_on(t, 20)
+  pick_test_in_sight(t, "Thing 200")
+  t.dispose()
+}
+
+test "pick list: a row that goes with the keys on it hands them on: to the one picked next, else to the one in its place" {
+  let on = pick_test_scene(12, picked=5)
+  let t = pick_test_open(on)
+  t.tab()
+  t.tab()
+  assert_eq(pick_test_on(t), "Thing 5")
+  let without = fn(id : Int) -> Array[PickThing] {
+    let left : Array[PickThing] = []
+    for x in on.things.untracked() { if x.id != id { left.push(x) } }
+    left
+  }
+  // (deleted, and the app picks the one after it)
+  signals::batch(fn() {
+    on.things.set(without(5))
+    on.picked.set(Some(6))
+  })
+  desktop_audit::walk_on(t, 10)
+  assert_eq(pick_test_on(t), "Thing 6")
+  // (deleted, and nothing is picked: the one that stands where it stood)
+  signals::batch(fn() {
+    on.things.set(without(6))
+    on.picked.set(None)
+  })
+  desktop_audit::walk_on(t, 10)
+  assert_eq(pick_test_on(t), "Thing 7")
+  t.key(ui::key_code_end)
+  desktop_audit::walk_on(t, 10)
+  assert_eq(pick_test_on(t), "Thing 12")
+  signals::batch(fn() {
+    on.things.set(without(12))
+    on.picked.set(None)
+  })
+  desktop_audit::walk_on(t, 10)
+  assert_eq(pick_test_on(t), "Thing 11")
+  // (one gone that they were not on takes nothing from them, and gives nothing)
+  on.things.set(without(2))
+  desktop_audit::walk_on(t, 10)
+  assert_eq(pick_test_on(t), "Thing 11")
+  t.dispose()
+}
+
+test "pick list: the one picked hidden by a search, Tab stops at the first; there again, it is in sight" {
+  let on = pick_test_scene(200, picked=150)
+  let t = pick_test_open(on)
+  let all = on.things.untracked()
+  on.things.set([all[10], all[20]])
+  desktop_audit::walk_on(t, 10)
+  t.tab()
+  t.tab()
+  assert_eq(pick_test_on(t), "Thing 11")
+  assert_eq(on.picked.get(), Some(150))
+  t.tab(back=true)
+  on.things.set(all)
+  desktop_audit::walk_on(t, 20)
+  pick_test_in_sight(t, "Thing 150")
+  t.dispose()
+}
+
+test "pick list: gone back to from the page of what was opened, one is where one was: scrolled as it was, the keys on its row" {
+  let on = pick_test_scene(60)
+  let page = signals::signal(false)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = p.box(fn(h : view::View) -> Unit {
+      let _ = h.height(view::Live::Is(Some(480.0))).fills_across(view::Live::Is(true))
+      let _ = Button(h, label=fn() { "Before" }, on_press=fn() { () })
+      h.show(fn() { !page.get() }, fn(v : view::View) -> Unit {
+        let _ = v.fill()
+        pick_test_list(v, on, follows=false)
+      })
+      h.show(fn() { page.get() }, fn(v : view::View) -> Unit {
+        let _ = Button(v, label=fn() { "Back" }, on_press=fn() {
+          page.set(false)
+          on.picked.set(None)
+        })
+      })
+    })
+  })
+  let opens = fn(name : String, by : () -> Unit) {
+    by()
+    page.set(true)
+    desktop_audit::walk_on(t, 10)
+    surfaces_support_check(on.opened.v[on.opened.v.length() - 1] == on.place.at.untracked().unwrap_or(0), "\{name} opened")
+  }
+  opens("Thing 7", fn() { t.click(view::Role::Button, label="Thing 7") })
+  test_support_tab_to(t, "Back")
+  t.key(ui::key_enter)
+  desktop_audit::walk_on(t, 10)
+  assert_eq(pick_test_on(t), "Thing 7")
+  t.key(ui::key_code_end)
+  desktop_audit::walk_on(t, 10)
+  let (_, y, _, _) = t.get(view::Role::Button, label="Thing 60").rect
+  opens("Thing 60", fn() { t.key(ui::key_enter) })
+  test_support_tab_to(t, "Back")
+  t.key(ui::key_enter)
+  desktop_audit::walk_on(t, 10)
+  assert_eq(pick_test_on(t), "Thing 60")
+  let (_, now, _, _) = t.get(view::Role::Button, label="Thing 60").rect
+  surfaces_support_check(test_support_near(now, y, tol=0.5), "the row at \{y}, back to at \{now}")
+  // (made with the keys elsewhere, it leaves them there)
+  page.set(true)
+  desktop_audit::walk_on(t, 10)
+  test_support_tab_to(t, "Before")
+  page.set(false)
+  desktop_audit::walk_on(t, 10)
+  assert_eq(pick_test_on(t), "Before")
+  t.dispose()
+}
+
+test "pick list: on a page, Down in the search over it comes into it and picks the first found" {
+  let on = pick_test_scene(60)
+  let find = ui::Field::new()
+  let page : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    page.v = Some(Page(p, title=fn() { "Things" }, fills=true, width=PageWidth::EdgeToEdge, children=fn(col) {
+      let _ = SearchField(col, field=find, label=fn() { "Find" })
+      pick_test_list(col, on, to_edges=true)
+    }))
+  })
+  t.click(view::Role::TextField, label="Find")
+  t.type_text("Th")
+  t.key(ui::key_code_down)
+  desktop_audit::walk_on(t, 6)
+  assert_eq(pick_test_on(t), "Thing 1")
+  assert_eq(on.picked.get(), Some(1))
+  // (into it again, to the one picked already: nothing new to tell)
+  t.click(view::Role::TextField, label="Find")
+  t.key(ui::key_code_down)
+  desktop_audit::walk_on(t, 6)
+  assert_eq(pick_test_on(t), "Thing 1")
+  assert_eq(on.told.v, [1])
+  // (to its edges: as wide as the window and down to its foot, its rows under the search, room under the last)
+  let field = t.get(view::Role::Group, label="Find").rect
+  let row = t.get(view::Role::Button, label="Thing 1").rect
+  surfaces_support_check(test_support_near(row.0, field.0, tol=0.5) && test_support_near(row.2, field.2, tol=0.5), "a row from \{row.0}, \{row.2} wide, under a search from \{field.0}, \{field.2} wide")
+  let list = t.get(view::Role::List, label="Things").rect
+  let (x, y, w, h) = test_support_node(page).laid_window_now()
+  surfaces_support_check(test_support_near(list.0, x, tol=0.5) && test_support_near(list.2, w, tol=0.5) && test_support_near(list.1 + list.3, y + h, tol=0.5), "the list from \{list.0}, \{list.2} wide, down to \{list.1 + list.3}, the page from \{x}, \{w} wide, down to \{y + h}")
+  t.scroll_all_to_end()
+  desktop_audit::walk_on(t, 20)
+  let last = t.get(view::Role::Button, label="Thing 60").rect
+  surfaces_support_check(test_support_near(last.1 + last.3, y + h - desktop_tokens::page_above, tol=0.5), "the last down to \{last.1 + last.3}, room under it on a page down to \{y + h}")
+  t.dispose()
+}
+
+test "pick_list: things in groups stand under each one's name and how many there are; the keys go past the names, and a group gone takes its own along" {
+  let at : signals::Signal[Option[String]] = signals::signal(None)
+  let items = signals::signal([("a1", "Late"), ("a2", "Late"), ("b1", "Out")])
+  let told : Array[String] = []
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = p.box(fn(v) {
+      let _ = v.fixed(320.0, 400.0)
+      let _ = PickList(v, label=fn() { "Things" }, items=fn() { items.get() }, key=fn(k) { k.0 }, group=fn(k) { k.1 }, selected=fn() { at.get() }, on_select=fn(k) { told.push(k); at.set(Some(k)) }, row=fn(row, one, chosen) { Item(row, title=fn() { one().0 }, selected=chosen, on_press=fn() { () }) })
+    })
+  })
+  desktop_audit::walk_on(t, 30)
+  let y = fn(words : String) -> Double { test_support_words(t, words).y }
+  debug_assert(y("Late") < y("a1") && y("a2") < y("Out") && y("Out") < y("b1"), "each name over its own")
+  debug_assert(test_support_words(t, "2").y == y("Late") || (test_support_words(t, "2").y - y("Late")).abs() < 2.0, "how many, beside it")
+  t.key(ui::key_tab)
+  t.key(ui::key_code_down)
+  t.key(ui::key_code_down)
+  t.key(ui::key_code_down)
+  desktop_audit::walk_on(t, 30)
+  debug_assert(told.length() > 0 && told[told.length() - 1] == "b1", "the keys: \{told.join(", ")}")
+  items.set([("b1", "Out")])
+  desktop_audit::walk_on(t, 60)
+  for d in t.drawn() { debug_assert(d.words != "Late", "a name of none") }
+}
+
+test "pick list: a thing just added is made, brought into sight and lit for a moment, once; the keys stay where they are, with motion reduced too" {
+  for reduced in [false, true] {
+    let on = pick_test_scene(400, picked=1)
+    let added : signals::Signal[Option[Int]] = signals::signal(None)
+    let there = signals::signal(true)
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let _ = p.box(fn(h : view::View) -> Unit {
+        let _ = h.height(view::Live::Is(Some(480.0))).fills_across(view::Live::Is(true))
+        let _ = Button(h, label=fn() { "Before" }, on_press=fn() { () })
+        h.show(fn() { there.get() }, at_once=true, contents=true, fn(h : view::View) -> Unit { pick_test_list(h, on, added=fn() { added.get() }) })
+      })
+    })
+    if reduced { t.set_reduce_motion(true) }
+    let lit = fn() {
+      let wash = desktop_tokens::with_alpha(desktop_tokens::Theme::from_preset(desktop_tokens::SuitePreset::default()).accent, 0.0)
+      for d in t.drawn() { if d.ground >> 8 == wash >> 8 && (d.ground & 0xFFL) > 0L { return true } }
+      false
+    }
+    desktop_audit::walk_on(t, 4)
+    t.tab()
+    let all = on.things.untracked().copy()
+    all.insert(300, PickThing::{ id: 900, name: "Made now" })
+    // (told before the list holds it: nothing yet)
+    added.set(Some(900))
+    desktop_audit::walk_on(t, 4)
+    debug_assert(!lit(), "lit with nothing there")
+    on.things.set(all)
+    desktop_audit::walk_on(t, 6)
+    pick_test_in_sight(t, "Made now")
+    debug_assert(lit(), "lit, reduced \{reduced}")
+    assert_eq(pick_test_on(t), "Before")
+    desktop_audit::walk_on(t, 700)
+    debug_assert(!lit(), "let go of, reduced \{reduced}")
+    desktop_audit::assert_idle_quiet(t, label="a thing added")
+    // (the list made anew lights it no second time)
+    there.set(false)
+    desktop_audit::walk_on(t, 4)
+    there.set(true)
+    desktop_audit::walk_on(t, 4)
+    debug_assert(!lit(), "lit again as the list came back")
+    t.dispose()
+  }
+}

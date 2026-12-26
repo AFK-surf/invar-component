@@ -5,11 +5,12 @@
 ///| most, `dialog_room_side` off the window's sides and `float_edge` off its top and foot at least: in a window too
 ///| short for it, what it holds between its head and its answers gives way, never its answers. `dialog_pad` in all
 ///| round (moved along the spacing ladder by the suite's style, its corners along the corner ladder: square under
-///| `Lyra`). Its head is a short title on one line at its start (Headline, semibold; cut, never wrapped) and a quiet
-///| round × at its top end, the glyph optically centred in its disc; its message close under it (Body, grey,
+///| `Lyra`). Its head is a short title at its start (Headline, semibold; one longer than its line goes on under it, so what
+///| is asked about is never cut) and a quiet round × at its top end, on the title's first line, the glyph optically centred
+///| in its disc; its message close under it (Body, grey,
 ///| `dialog_title_gap`); a review card under the words where asked (a well, its corners concentric with the card's);
-///| its answers in its own foot under a hairline across the whole card (`dialog_foot_gap` over it, `dialog_foot_pad_y`
-///| round them: Linear's body and footer), at its end, the commit last, and where they do not fit
+///| its answers under all that (`dialog_foot_gap` over them, as far in from its foot as from its side, no line between: the
+///| space tells them apart), at its end, the commit last, and where they do not fit
 ///| across one over another, the commit on top (the footer wraps the other way round, as shadcn's `flex-col-reverse`).
 ///|
 ///| It comes in over the scrim fading in: grown from `dialog_from_scale` about its middle and transparent, to whole on
@@ -39,23 +40,70 @@ pub enum DialogActionKind {
   Destructive
 }
 
-///| One answer of a dialog: its words, what it does, how it looks (its kind, and its style where said).
+///| One answer of a dialog: its words (`None`: the word for it where its card stands), what it does, how it looks (its
+///| kind, and its style where said).
 pub struct DialogAction {
-  label : () -> String
+  label : Option[() -> String]
   on_press : () -> Unit
   kind : DialogActionKind
   style : Option[desktop_tokens::ButtonStyle]
+  closes : Option[() -> Bool]
+  loading : Option[() -> Bool]
+  disabled : () -> Bool
 }
 
-///| An answer called `label`, `on_press` done as it is pressed. `kind` says its role (and its haptic); `style`, where
-///| said, its look by role over the kind's (`desktop_tokens::ButtonStyle`: a brand's accent commit, a danger outlined).
+///| An answer called `label`, `on_press` done as it is pressed, the card on its way out. The main one (the first
+///| `Primary`; where there is none, the first `Destructive`) sends the `Field`s the card holds: where a `required` one is
+///| empty or a `validate` says something, `on_press` is not run, the card stays and the first such field has the keys. `Return`
+///| presses a `Primary` main one, never a `Destructive`. `loading` (followed): it is at work (a server asked): the card
+///| stays, and nothing but another answer puts it away, till `loading` ends; close it then (its host's `close`), or say what
+///| went wrong (a `Field`'s `error`). `closes`: asked once `on_press` is done, the card goes only where it says so.
+///| `disabled`: it takes no press. `kind` says its role (and its haptic); `style`, where said, its look by role over the
+///| kind's (`desktop_tokens::ButtonStyle`: a brand's accent commit, a danger outlined).
 pub fn DialogAction::new(
   label : () -> String,
   on_press~ : () -> Unit,
   kind~ : DialogActionKind = DialogActionKind::Secondary,
   style? : desktop_tokens::ButtonStyle,
+  closes? : () -> Bool,
+  loading? : () -> Bool,
+  disabled~ : () -> Bool = fn() { false },
 ) -> DialogAction {
-  DialogAction::{ label, on_press, kind, style }
+  DialogAction::{ label: Some(label), on_press, kind, style, closes, loading, disabled }
+}
+
+///| The answer that puts the card away with nothing done: "Cancel", in the words where it stands.
+pub fn DialogAction::cancel(on_press~ : () -> Unit = fn() { () }) -> DialogAction {
+  DialogAction::{ label: None, on_press, kind: DialogActionKind::Secondary, style: None, closes: None, loading: None, disabled: fn() { false } }
+}
+
+///| What `a` says on a card in `v`.
+fn dialog_answer_said(v : view::View, a : DialogAction) -> () -> String {
+  a.label.unwrap_or(fn() { words_here(v).common.cancel })
+}
+
+///| Which of `answers` sends what the card holds: the first `Primary`, else the first `Destructive` (`-1`: none).
+fn dialog_main(answers : Array[DialogAction]) -> Int {
+  for kind in [DialogActionKind::Primary, DialogActionKind::Destructive] {
+    for i, a in answers {
+      if a.kind == kind {
+        return i
+      }
+    }
+  }
+  -1
+}
+
+///| Whether one of `answers` is at work (followed): the card is not put away under it.
+fn dialog_busy(answers : Array[DialogAction]) -> () -> Bool {
+  fn() {
+    for a in answers {
+      if a.loading is Some(f) && f() {
+        return true
+      }
+    }
+    false
+  }
 }
 
 ///| A window's dialog: what it asks, and whether it is up.
@@ -69,6 +117,7 @@ pub struct DialogHost {
   actions : signals::Ref[Array[DialogAction]]
   close_label : signals::Ref[Option[() -> String]]
   size : signals::Ref[desktop_tokens::DialogSize]
+  closes : signals::Ref[() -> Bool]
   closing : signals::Ref[Option[() -> Unit]]
   // (how many times it was asked: asked on its way out, it is made anew)
   asked : signals::Signal[Int]
@@ -88,6 +137,7 @@ pub fn DialogHost::new() -> DialogHost {
     actions: ui::ref_new([]),
     close_label: ui::ref_new(None),
     size: ui::ref_new(desktop_tokens::DialogSize::Standard),
+    closes: ui::ref_new(fn() { true }),
     closing: ui::ref_new(None),
     asked: signals::signal(0),
     going: ui::ref_new(None),
@@ -97,6 +147,11 @@ pub fn DialogHost::new() -> DialogHost {
 ///| Ask `actions` under `title` and `message` (where given), `detail` (label and value rows) in a review card under
 ///| them where given, and what `body` puts under all of that where given; the × at its top end said `close_label`; as
 ///| wide at most as `size` says.
+///|
+///| `closes` is asked as one puts it away with no answer (`Escape`, its ×, a press beside it): `false` keeps it up. Words
+///| typed into it are kept so: hold their `ui::Field`s outside `body`, and where they differ from what they were say `false`
+///| and ask, in an `AlertDialog` whose "Discard" calls `close`. An answer (its `Cancel` too) and `close` ask nothing.
+///|
 ///| Asked while one is up, that one stays as it is; asked while one is on its way out, it takes that one's place,
 ///| turning back from where that one is drawn.
 pub fn DialogHost::show(
@@ -108,6 +163,7 @@ pub fn DialogHost::show(
   close_label? : () -> String,
   body? : (view::View) -> Unit,
   size~ : desktop_tokens::DialogSize = desktop_tokens::DialogSize::Standard,
+  closes~ : () -> Bool = fn() { true },
 ) -> Unit {
   if self.open.untracked() && self.going.v is None {
     return
@@ -119,6 +175,7 @@ pub fn DialogHost::show(
   self.actions.v = actions
   self.close_label.v = close_label
   self.size.v = size
+  self.closes.v = closes
   view::transition(fn() {
     self.open.set(true)
     self.asked.set(self.asked.untracked() + 1)
@@ -157,6 +214,7 @@ fn DialogHost::let_go(self : DialogHost) -> Unit {
   self.going.v = None
   self.body.v = None
   self.actions.v = []
+  self.closes.v = fn() { true }
   self.open.set(false)
 }
 
@@ -179,7 +237,7 @@ pub fn Dialog(parent : view::View, host~ : DialogHost, scrim? : desktop_tokens::
 fn dialog_layer(parent : view::View, make : (view::View) -> Unit) -> view::View {
   parent.box(fn(anchor : view::View) -> Unit {
     let _ = anchor.over(view::Live::Is(true)).points(view::Live::Is(false))
-    overlay_layer(anchor, make, least=desktop_tokens::modal_stack)
+    overlay_layer(anchor, make)
   })
 }
 
@@ -197,15 +255,8 @@ fn dialog_up(s : view::View, host : DialogHost, release : () -> Unit, current : 
     current,
     view::Role::Dialog,
     said,
-    true,
-    fn() { () },
-    None,
     fn() { most_w },
     fn(card, answer, cancel, _focus) {
-      match on_key {
-        Some(f) => { let _ = card.on_key(f) }
-        None => ()
-      }
       dialog_card(
         card,
         layer,
@@ -220,10 +271,74 @@ fn dialog_up(s : view::View, host : DialogHost, release : () -> Unit, current : 
         answer,
         None,
       )
+      // (after what the card does with a key itself)
+      match on_key {
+        Some(f) => { let _ = card.owns(card.on_key_removable(f)) }
+        None => ()
+      }
     },
+    about=fn() { (host.message.get())() },
+    busy=dialog_busy(actions),
+    closes=host.closes.v,
+    takes=dialog_takes_first(s, [close_label], actions),
     scrim?=scrim,
   )
   host.closing.v = Some(close)
+}
+
+///| What a card built in the layer `s` gives the keyboard's focus to as it opens (`View::focus_opens_first`'s `takes`):
+///| what it was opened for. The first control of what it holds, as Tab goes, where that is in sight as it opens (given
+///| the keys further down, it would be scrolled to, and what is said over it never read); else its first answer as given
+///| (`Cancel` before `Delete`), however they are laid out; with no answer either, the first of its head's own controls,
+///| said `head` (its ×, a drawer's grabber). `under`: how much of the foot of what it scrolls is out of sight where the
+///| card comes to rest (a drawer part of the way up).
+fn dialog_takes_first(s : view::View, head : Array[() -> String], answers : Array[DialogAction], under~ : () -> Double = fn() { 0.0 }) -> (view::Said) -> Bool {
+  let button = fn(said : view::Said, label : () -> String) -> Bool { said.role == view::Role::Button && said.label == signals::untracked(label) }
+  let held = fn(said : view::Said) -> Bool {
+    for label in head {
+      if button(said, label) {
+        return false
+      }
+    }
+    for a in answers {
+      if button(said, dialog_answer_said(s, a)) {
+        return false
+      }
+    }
+    true
+  }
+  fn(said : view::Said) -> Bool {
+    let first_held = match s.tree.first_focusable_in(s.id(), takes=held) {
+      Some(id) => dialog_in_sight(s, id, signals::untracked(under))
+      None => false
+    }
+    if first_held { held(said) } else { !held(said) && (answers.length() == 0 || button(said, dialog_answer_said(s, answers[0]))) }
+  }
+}
+
+///| Whether the control `id` of a card built in `s` is in sight where what holds it scrolls, the last `under` of that not
+///| seen (all of it, or as much of a tall one as half of what is seen); told as the card opens, both read as drawn,
+///| wherever the card is on its way in.
+fn dialog_in_sight(s : view::View, id : view::NodeId, under : Double) -> Bool {
+  match (s.tree.view_of(id), s.tree.drawn_bounds(id, drawn=true)) {
+    (Some(v), Some((_, y, _, h))) => {
+      let mut up = v.parent()
+      while up is Some(p) && p.id() != s.id() {
+        match s.tree.scroll_viewport_bounds(p.id()) {
+          Some((_, top, _, tall)) => {
+            let seen = tall - under
+            if y + (if h < seen / 2.0 { h } else { seen / 2.0 }) > top + seen {
+              return false
+            }
+          }
+          None => ()
+        }
+        up = p.parent()
+      }
+      true
+    }
+    _ => true
+  }
 }
 
 ///| The currently claimed layer alone draws the desktop dialog's card.
@@ -263,17 +378,19 @@ fn dialog_host_held(s : view::View, current : () -> Bool, let_go : () -> Unit) -
   release
 }
 
-///| The floating card coming in in `s` over a scrim, modal from then till it starts out, said as `role` `said`;
-///| `card(card, answer, cancel, focus)` builds what it holds in the card's node, `answer(run)` sending it out and
-///| running `run`, `cancel` sending it out and running `cancel_run`; where it puts a node in `focus`, the keyboard's
-///| focus goes there as it opens (else to the first control in it). `Escape` cancels it, and a press on the scrim where
-///| `scrim_cancels` (else the scrim takes the press and does nothing); `escape`, where given, is what `Escape` does
-///| instead (a tray's step back). `most_w` (followed): how wide its card is at most; its width changed at rest (a tray
+///| The floating card coming in in `s` over a scrim, modal from then till it starts out (`ModalLife`), said as `role`
+///| `said`, described by `about` (followed); `card(card, answer, cancel, focus)` builds what it holds in the card's node,
+///| `answer(run)` sending it out and running `run`, `cancel` dismissing it; where it puts a node in `focus`, the
+///| keyboard's focus goes there as it opens (else to the first control in it that says what `takes` holds, the first of
+///| all unsaid: `dialog_takes_first`). `Escape` dismisses it, and a press on the scrim where `beside` (else the scrim
+///| takes the press and does nothing); `back`, where given, is what `Escape` does first (a tray's step back: whether there
+///| was one). Dismissed, it stays while `busy` (followed: an answer is at work) or where `closes` says no; `left` is run
+///| as it goes with no answer. `most_w` (followed): how wide its card is at most; its width changed at rest (a tray
 ///| opening out into its wide step), it is laid out at the new width at once and drawn going there from the width it
 ///| had, about its middle, on the compositor (`CardMorph::told_wide`). Its height and width go on so while it is still
 ///| coming in (a step pushed on a quick press as it opens): its coming in moves and fades it alone, never sizes it.
 ///| `going` carries the way of one on its way out to the one asked then; `closed` is told once it is out of sight. Its
-///| scrim toned as `scrim` says (unsaid: as the suite says). Gives what cancels it.
+///| scrim toned as `scrim` says (unsaid: as the suite says). Gives what closes it, whatever it is at.
 fn dialog_present(
   s : view::View,
   going : signals::Ref[Option[motion::NodeWay]],
@@ -281,12 +398,16 @@ fn dialog_present(
   current : () -> Bool,
   role : view::Role,
   said : () -> String,
-  scrim_cancels : Bool,
-  cancel_run : () -> Unit,
-  escape : Option[() -> Unit],
   most_w : () -> Double,
   card : (view::View, (() -> Unit) -> Unit, () -> Unit, signals::Ref[Option[view::View]]) -> Unit,
+  about~ : () -> String = fn() { "" },
   grows~ : Bool = true,
+  beside~ : Bool = true,
+  back~ : () -> Bool = fn() { false },
+  busy~ : () -> Bool = fn() { false },
+  closes~ : () -> Bool = fn() { true },
+  left~ : () -> Unit = fn() { () },
+  takes? : (view::Said) -> Bool,
   scrim? : desktop_tokens::ScrimTone,
 ) -> () -> Unit {
   // (`shown`: `0` out (under its place, transparent), `1` in. With motion reduced it says how opaque it is alone, a
@@ -303,8 +424,11 @@ fn dialog_present(
     let reach = if grows { desktop_tokens::dialog_grow_reach } else { desktop_tokens::dialog_rise }
     desktop_tokens::go_way(shown, s, to, spec, reach~, marks_turn=true, reduced_fade_ms=desktop_tokens::fade_out_ms)
   }
-  // (on its way out from the moment it starts: what is under it takes presses and keys from then)
-  let closing = signals::signal(false)
+  let life = ModalLife::new(s, current, closed, out=fn() {
+    going.v = Some(shown)
+    go(0.0)
+    shown.end()
+  }, busy~, closes~, left~)
   // (its card drawn from the frame after the one that makes and lays it out; at once where it carries one drawn.
   // For a fresh open, `shown` starts from `0.0` in lockstep with `drawn.set(true)` right after the layout frame so
   // the scrim and card emerge together from alpha `0` with zero first-frame pop)
@@ -317,7 +441,7 @@ fn dialog_present(
       ui::remove_before_frame(hook.v)
       hook.v = 0
       ui::after_frame(fn() {
-        if !signals::untracked(fn() { closing.get() }) {
+        if !life.leaving.untracked() {
           let t = s.logic_at()
           let spec = if faded { desktop_tokens::m_fade_out } else { desktop_tokens::m_dialog }
           let reach = if grows { desktop_tokens::dialog_grow_reach } else { desktop_tokens::dialog_rise }
@@ -328,41 +452,17 @@ fn dialog_present(
     })
   }
   let _ = s.owns(fn() { if hook.v != 0 { ui::remove_before_frame(hook.v) } })
-  let pending : signals::Ref[Option[() -> Unit]] = ui::ref_new(None)
-  let down = fn() {
-    closing.set(true)
-    going.v = Some(shown)
-    go(0.0)
-    pending.v = Some(s.at_moment(shown.end(), fn() {
-      pending.v = None
-      closed()
-    }))
-  }
-  let _ = s.owns(fn() {
-    match pending.v {
-      Some(stop) => stop()
-      None => ()
-    }
-  })
-  let answer = fn(run : () -> Unit) {
-    if !current() || signals::untracked(fn() { closing.get() }) {
-      return
-    }
-    down()
-    run()
-  }
-  let cancel = fn() { answer(cancel_run) }
+  let cancel = fn() { let _ = life.dismiss() }
   let room_size = base_overlay_size(s)
-  let active = fn() { !closing.get() }
-  let _ = base_overlay_modal(s.over(view::Live::Is(true)), active, on_dismiss=match escape {
-    Some(f) => fn() { if current() { f() } }
-    None => cancel
+  let active = fn() { life.active() }
+  let _ = base_overlay_modal(s.over(view::Live::Is(true)), active, on_dismiss=fn() {
+    if signals::untracked(busy) || !back() { cancel() }
   }, focuses=false)
   dialog_scrim(
     s,
     fn(t) { if signals::untracked(fn() { drawn.get() }) { shown.value_at(t) } else { 0.0 } },
     fn(t) { !signals::untracked(fn() { drawn.get() }) || shown.goes_at(t) },
-    if scrim_cancels { Some(cancel) } else { None },
+    if beside { Some(overlay_beside(s, cancel)) } else { None },
     scrim?=scrim,
   )
   // (its height changed at rest (what it holds changed): drawn from the height it had to the new, nothing in it
@@ -423,7 +523,7 @@ fn dialog_present(
       // (no taller than the window leaves it: what it holds between its head and its answers gives way first, so its
       // answers are never cut)
       .max_height(view::Live::By(fn() { Some(desktop_tokens::dialog_card_most_h(room_size().1)) }))
-      .says(view::Live::By(fn() { Some(view::said(role, label=said())) }))
+      .says(view::Live::By(fn() { Some(view::said(role, label=said(), description=about())) }))
       .group_alpha(view::Live::By(fn() {
         if !drawn.get() {
           0.0
@@ -459,15 +559,16 @@ fn dialog_present(
         morph.follow()
       })
       card_morph_ctx.provide_is(c, Some(morph))
-      card(c, answer, cancel, focus)
+      card(c, fn(run) { life.answer(run) }, cancel, focus)
     })
   })
-  // (the keyboard's focus into it as it opens: where the card says, else its first control; back as it starts out)
+  // (the keyboard's focus into it as it opens: where the card says, else its first control `takes` lets have it; back
+  // as it starts out)
   let _ = match focus.v {
     Some(v) => s.focus_opens(v, active~)
-    None => s.focus_opens_first(active~)
+    None => s.focus_opens_first(takes?=takes, active~)
   }
-  cancel
+  fn() { life.close() }
 }
 
 ///| The scrim under a modal surface in `s`: the theme's dimming over all of it, as opaque at a moment `t` as
@@ -501,9 +602,9 @@ fn dialog_scrim(
 }
 
 ///| The quiet round × of a floating card's head said `label`, a press running `on_press`: a disc of `dialog_close_step`, clear
-///| at rest, washed under the pointer and the press, its glyph optically centred.
-fn dialog_close_button(parent : view::View, label : () -> String, on_press : () -> Unit) -> view::View {
-  dialog_round_button(parent, invar_icons::close(), label, on_press)
+///| at rest, washed under the pointer and the press, its glyph optically centred; off while `busy` (followed).
+fn dialog_close_button(parent : view::View, label : () -> String, on_press : () -> Unit, busy~ : () -> Bool = fn() { false }) -> view::View {
+  dialog_round_button(parent, invar_icons::close(), label, on_press, busy)
 }
 
 ///| The × of a floating card's head (`dialog_close_button`) standing on the head's lines rather than in them: its disc
@@ -511,8 +612,8 @@ fn dialog_close_button(parent : view::View, label : () -> String, on_press : () 
 ///| style, the side of the glyph that faces the card's end: its right left to right, its left right to left), so the
 ///| ×'s ink ends on the end line the words and the answers keep; and its middle on the middle of the title's first line
 ///| (a `Headline` line as the title is drawn), not hung under it. Its target stays a control of `dialog_close_step`.
-fn dialog_edge_close(parent : view::View, label : () -> String, on_press : () -> Unit) -> view::View {
-  dialog_close_button(parent, label, on_press).margin_logical(view::Live::By(fn() { dialog_close_bleed(parent) }))
+fn dialog_edge_close(parent : view::View, label : () -> String, on_press : () -> Unit, busy~ : () -> Bool = fn() { false }) -> view::View {
+  dialog_close_button(parent, label, on_press, busy~).margin_logical(view::Live::By(fn() { dialog_close_bleed(parent) }))
 }
 
 ///| How far the × of a floating card's head `v` stands out of its place by its logical sides, as `margin_logical`
@@ -537,8 +638,8 @@ fn dialog_close_room(v : view::View) -> Double {
 ///| the side of the glyph that faces the card's start), so the `<`'s ink starts on the start line the words and the
 ///| answers keep, left to right or right to left; its middle on the middle of the title's first line. Its target stays
 ///| of `dialog_close_step`.
-fn dialog_edge_back(parent : view::View, label : () -> String, on_press : () -> Unit) -> view::View {
-  dialog_round_button(parent, invar_icons::chevron_left(), label, on_press).margin_logical(view::Live::By(fn() { dialog_back_bleed(parent) }))
+fn dialog_edge_back(parent : view::View, label : () -> String, on_press : () -> Unit, busy~ : () -> Bool = fn() { false }) -> view::View {
+  dialog_round_button(parent, invar_icons::chevron_left(), label, on_press, busy).margin_logical(view::Live::By(fn() { dialog_back_bleed(parent) }))
 }
 
 ///| How far the step back of a floating card's head `v` stands out of its place by its logical sides,
@@ -559,10 +660,11 @@ fn dialog_head_line_off(v : view::View) -> Double {
 
 ///| A quiet round control of a floating card's head (its ×, a tray's step back) drawing the glyph `glyph`, said `label`,
 ///| a press running `on_press`: a disc of `dialog_close_step`, clear at rest, washed under the pointer and the press, its
-///| glyph optically centred.
-fn dialog_round_button(parent : view::View, glyph : invar_icons::Icon, label : () -> String, on_press : () -> Unit) -> view::View {
-  Pressable(parent, label=label, on_press~, feel=PressFeel::None, haptic=Haptic::Tap, children=fn(b : view::View) -> Unit {
-    let _ = control_square(b, desktop_tokens::dialog_close_step).center()
+///| glyph optically centred; off while `busy` (followed: an answer of the card is at work).
+fn dialog_round_button(parent : view::View, glyph : invar_icons::Icon, label : () -> String, on_press : () -> Unit, busy : () -> Bool) -> view::View {
+  Pressable(parent, label=label, on_press~, feel=PressFeel::None, haptic=Haptic::Tap, disabled=busy, children=fn(b : view::View) -> Unit {
+    tip_names(b, label)
+    let _ = control_square(b, desktop_tokens::dialog_close_step).center().group_alpha(view::Live::By(pressable_off_alpha(b, busy)))
     pressable_wash(b, by=b, feel=PressFeel::RowWash, radius=SurfaceRadius::Capsule)
     let _ = Glyph(b, name=glyph, size_by=control_glyph(b, desktop_tokens::dialog_close_step), ink=Ink::Secondary, optical=.Auto)
   })
@@ -577,7 +679,7 @@ fn dialog_answer(parent : view::View, a : DialogAction, run : () -> Unit, fill :
     Secondary => (ButtonKind::Outline, Haptic::Tap)
     Destructive => (ButtonKind::Destructive, Haptic::Impact)
   }
-  Button(parent, label=a.label, on_press=run, kind~, size=ButtonSize::M, fill~, haptic~, style?=a.style)
+  Button(parent, label=dialog_answer_said(parent, a), on_press=run, kind~, size=ButtonSize::M, fill~, haptic~, loading?=a.loading, disabled=a.disabled, style?=a.style)
 }
 
 ///| Whether `answers` go across the card `card`, its inside `inside` wide (tracked): each as wide as its words are drawn
@@ -587,7 +689,7 @@ fn dialog_answers_across(card : view::View, answers : Array[DialogAction], insid
   let th = desktop_tokens::theme(card)
   let mut total = 0.0
   for i, a in answers {
-    total = total + words_width(card, (a.label)(), step_words(desktop_tokens::dialog_answer_step)(th), desktop_tokens::btn_weight).ceil() + 2.0 * th.control(desktop_tokens::dialog_answer_step).pad
+    total = total + words_width(card, dialog_answer_said(card, a)(), step_words(desktop_tokens::dialog_answer_step)(th), desktop_tokens::btn_weight).ceil() + 2.0 * th.control(desktop_tokens::dialog_answer_step).pad
     if i > 0 {
       total = total + th.gap(desktop_tokens::dialog_answer_gap)
     }
@@ -596,12 +698,14 @@ fn dialog_answers_across(card : view::View, answers : Array[DialogAction], insid
 }
 
 ///| The floating card's head in `card`, all of it that stays as the rest gives way (`dialog_between`): `icon` over
-///| `title` (one line, cut) at its start where given, the × said `close.0` at its top end where given.
+///| `title` (on as many lines as it takes: what it is about is never cut) at its start where given, the × said `close.0` at
+///| its top end where given, off while `busy`.
 fn dialog_head(
   card : view::View,
   icon : Option[(invar_icons::Icon, Ink)],
   title : () -> String,
   close : Option[(() -> String, () -> Unit)],
+  busy : () -> Bool,
 ) -> Unit {
   let _ = card.box(fn(head : view::View) -> Unit {
     let _ = head
@@ -619,7 +723,7 @@ fn dialog_head(
         }
         None => ()
       }
-      let _ = Label(words, text=title, style=desktop_tokens::TextStyle::Headline, weight=desktop_tokens::w_semibold, lines=Lines::One)
+      let _ = Label(words, text=title, style=desktop_tokens::TextStyle::Headline, weight=desktop_tokens::w_semibold, lines=Lines::Wrap)
     })
     match close {
       Some((label, cancel)) => {
@@ -628,7 +732,7 @@ fn dialog_head(
           let _ = x.shrink(view::Live::Is(0.0)).margin_logical(view::Live::By(fn() {
             (0.0, 0.0, 0.0, desktop_tokens::theme(x).gap(desktop_tokens::dialog_close_gap))
           }))
-          let _ = dialog_edge_close(x, label, cancel)
+          let _ = dialog_edge_close(x, label, cancel, busy~)
         })
       }
       None => ()
@@ -636,10 +740,10 @@ fn dialog_head(
   })
 }
 
-///| What a floating card holds between its head's one line and its answers, all of it in one body in `card`: `message`
+///| What a floating card holds between its head and its answers, all of it in one body in `card`: `message`
 ///| close under the title (`dialog_title_gap`; clear of the × over it where `closes`), then the review card of `rows`,
 ///| then what `body` makes, `dialog_block_gap` between them; nothing while there is none of it. It alone gives way where
-///| the card is held shorter than it would be (a short window), scrolling then (`body_scrolls`), never the head's line
+///| the card is held shorter than it would be (a short window), scrolling then (`body_scrolls`), never the head
 ///| or the answers. It reaches a floating shadow's room (`surface_shadow_room`) out into the card's padding at its sides
 ///| and the gap over it, and a focus ring's room under it (cut short, it stops a clear gap over the answers).
 fn dialog_between(
@@ -678,6 +782,7 @@ fn dialog_between(
             .grow(view::Live::Is(1.0))
             .shrink(view::Live::Is(1.0))
             .min_height(view::Live::Is(Some(0.0)))
+            .gap(view::Live::By(fn() { gap(desktop_tokens::form_field_gap) }))
             f(b)
           })
         }
@@ -736,11 +841,9 @@ fn dialog_inside(v : view::View, wide : () -> Double, pad : Double) -> () -> Dou
 ///| The answers of a card in `card` under all it holds, kept to the card's foot as its height goes on
 ///| (`CardMorph::keeps_foot`): across at its end where they fit, the commit last; else one over another across it, the
 ///| commit on top. `inside` (followed): how wide the panel they stand in is between its paddings, worked out of the very
-///| width it is laid out at (`dialog_inside`); `pad`: that padding (a step of the spacing ladder); `keeps_foot`: kept to
-///| the card's foot as its height goes on (else riding with what holds them: a tray's step); `above`: `dialog_foot_gap`
-///| over them (else what holds them spaces them). `band`: they stand in the card's own foot (Linear's): a hairline
-///| across the whole card over them, `dialog_foot_pad_y` over and under them, reaching out over the card's padding at
-///| its sides and foot, so the words above and the answers read as body and footer.
+///| width it is laid out at (`dialog_inside`); `keeps_foot`: kept to the card's foot as its height goes on (else riding
+///| with what holds them: a tray's step); `above`: `dialog_foot_gap` over them (else what holds them spaces them). The main
+///| one (`dialog_main`) sends what the card holds.
 ///| Gives each answer's target, in the order given.
 fn dialog_foot(
   card : view::View,
@@ -749,13 +852,24 @@ fn dialog_foot(
   answer : (() -> Unit) -> Unit,
   keeps_foot~ : Bool = true,
   above~ : Bool = true,
-  band~ : Bool = false,
-  pad~ : Double = desktop_tokens::dialog_pad,
 ) -> Array[view::View] {
   let made : Array[view::View] = []
   if answers.length() == 0 {
     return made
   }
+  // (an answer given: one that may be refused or is at work is asked as it is up, any other is done as it goes)
+  let give = fn(a : DialogAction) -> Unit {
+    if a.closes is None && a.loading is None {
+      answer(a.on_press)
+      return
+    }
+    (a.on_press)()
+    if signals::untracked(fn() { (a.closes.unwrap_or(fn() { true }))() && !(a.loading.unwrap_or(fn() { false }))() }) {
+      answer(fn() { () })
+    }
+  }
+  let sent = field_state_ctx.untracked(card).form
+  let main = dialog_main(answers)
   // (across or one over another as the card's inside now lets them: laid out anew, the other way round, only as that turns)
   let across_now = fn() { dialog_answers_across(card, answers, inside()) }
   let _ = card.box(fn(holder : view::View) -> Unit {
@@ -763,24 +877,8 @@ fn dialog_foot(
     .fills_across(view::Live::Is(true))
     .shrink(view::Live::Is(0.0))
     .margin(view::Live::By(fn() {
-      let th = desktop_tokens::theme(holder)
-      let over = if above { th.gap(desktop_tokens::dialog_foot_gap) } else { 0.0 }
-      if band {
-        let p = th.gap(pad)
-        (-p, over, -p, -p)
-      } else {
-        (0.0, over, 0.0, 0.0)
-      }
+      (0.0, if above { desktop_tokens::theme(holder).gap(desktop_tokens::dialog_foot_gap) } else { 0.0 }, 0.0, 0.0)
     }))
-    if band {
-      let _ = holder.padding(view::Live::By(fn() {
-        let th = desktop_tokens::theme(holder)
-        let p = th.gap(pad)
-        let y = th.gap(desktop_tokens::dialog_foot_pad_y)
-        (p, y, p, y)
-      }))
-      separator_over(holder, tone=SeparatorTone::Rule)
-    }
     if keeps_foot {
       let _ = CardMorph::keeps_foot(holder)
     }
@@ -795,7 +893,16 @@ fn dialog_foot(
       for k = 0; k < answers.length(); k = k + 1 {
         let i = if across { k } else { answers.length() - 1 - k }
         let a = answers[i]
-        targets[i] = Some(dialog_answer(foot, a, fn() { answer(a.on_press) }, !across))
+        targets[i] = Some(match sent {
+          Some(f) if i == main => {
+            let target = dialog_answer(foot, a, fn() { field_form_send(foot, f, fn() { give(a) }) }, !across)
+            field_form_waits(target, f, a.loading.unwrap_or(fn() { false }))
+            // (Return never presses one that destroys)
+            if a.kind == DialogActionKind::Primary { field_kept(target, f.mains, target) }
+            target
+          }
+          _ => dialog_answer(foot, a, fn() { give(a) }, !across)
+        })
       }
       // (the targets of the first way they are laid out: what the focus is given to as the card opens)
       if made.length() == 0 {
@@ -831,11 +938,12 @@ fn dialog_card(
     let p = desktop_tokens::theme(card).gap(desktop_tokens::dialog_pad)
     (p, p, p, p)
   }))
-  dialog_head(card, icon, title, close)
+  field_form_over(card, sends=dialog_main(answers) >= 0)
+  dialog_head(card, icon, title, close, dialog_busy(answers))
   dialog_between(card, message, close is Some(_), detail, body)
   let room = base_overlay_size(layer, held=card)
   let inside = dialog_inside(card, fn() { desktop_tokens::dialog_card_w(room().0, most_w) }, desktop_tokens::dialog_pad)
-  let targets = dialog_foot(card, inside, answers, answer, band=true)
+  let targets = dialog_foot(card, inside, answers, answer)
   match focus_on {
     Some((i, slot)) if i >= 0 && i < targets.length() => slot.v = Some(targets[i])
     _ => ()

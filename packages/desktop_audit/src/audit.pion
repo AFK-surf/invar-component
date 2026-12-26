@@ -3,6 +3,7 @@
 ///| click-through targets), a screen at rest that still draws (`idle_2s == 0`), and motion said on a host that draws
 ///| only the frames asked for that never moves.
 
+import "invar_audit"
 import "desktop_tokens"
 import "halt"
 import "ui"
@@ -13,54 +14,12 @@ pub fn min_target() -> Double {
   desktop_tokens::hit(desktop_tokens::DesktopPlatform::Mac)
 }
 
-///| The roles a pointer presses.
-let pressed_roles : Array[view::Role] = [
-  view::Role::Button,
-  view::Role::Switch,
-  view::Role::Tab,
-  view::Role::Radio,
-  view::Role::Checkbox,
-  view::Role::MenuItem,
-  view::Role::Link,
-]
-
 ///| What breaks a native desktop screen in the frame drawn last, each said.
 pub fn desktop_native_faults(t : ui::Tester, allow_glass~ : Bool = false) -> Array[String] {
   let out : Array[String] = []
   let drawn = t.drawn()
   // (1) no scroll that scrolls up and down inside another that does (side-by-side panes are siblings, never nested)
-  match ui::view_tree() {
-    Some(tree) => {
-      let scrollers : Array[(view::NodeId, Double, Double, Double, Double)] = []
-      for d in drawn {
-        if tree.is_scroller(d.id) && d.w > 0.0 && d.h > 0.0 {
-          scrollers.push((d.id, d.x, d.y, d.w, d.h))
-        }
-      }
-      let vertical = fn(s : (view::NodeId, Double, Double, Double, Double)) -> Bool {
-        match tree.view_of(s.0) {
-          Some(v) =>
-          match v.scroll_holding(across=true) {
-            Some(sc) =>
-            match sc.shown_by() {
-              Some(host) => host.id() != s.0
-              None => true
-            }
-            None => true
-          }
-          None => true
-        }
-      }
-      for outer in scrollers {
-        for inner in scrollers {
-          if outer.0 != inner.0 && tree.holds(outer.0, inner.0) && vertical(outer) && vertical(inner) {
-            out.push("nested vertical scroll: a scroller at (\{inner.1}, \{inner.2}) \{inner.3}×\{inner.4} scrolls inside another at (\{outer.1}, \{outer.2})")
-          }
-        }
-      }
-    }
-    None => ()
-  }
+  out.extend(invar_audit::nested_scroll_faults(t))
   // (2) no glass unless the subtree opted into `SurfaceMaterial::LiquidGlass`
   if !allow_glass {
     let glass = t.drawn_glass()
@@ -77,7 +36,7 @@ pub fn desktop_native_faults(t : ui::Tester, allow_glass~ : Bool = false) -> Arr
       groups.push(d)
     }
   }
-  for role in pressed_roles {
+  for role in invar_audit::pressed_roles {
     for n in t.all(role) {
       if n.hidden || n.disabled {
         continue
@@ -111,12 +70,15 @@ pub fn desktop_native_faults(t : ui::Tester, allow_glass~ : Bool = false) -> Arr
     }
   }
   // (5) words and square pieces clear of a rounded container's corners, and every scroller bounded
-  let badges = audit_badge_words(tree_now, drawn)
+  let clear = audit_badge_words(tree_now, drawn)
+  clear.extend(invar_audit::disc_letters(drawn))
+  clear.extend(audit_moved_grounds(tree_now, drawn))
   for f in t.corner_clearance_faults() {
-    // (a count on a badge that sits on its holder's round, half off it: the badge's own words, never the holder's)
+    // (a count on a badge that sits on its holder's round, half off it: the badge's own words, never the holder's; an
+    // avatar's initials, clear of its round; a segmented control's knob)
     let mut own = false
-    for words in badges {
-      own = own || f.starts_with("corner_clearance: \{words} in ")
+    for named in clear {
+      own = own || f.starts_with("corner_clearance: \{named} in ")
     }
     if !own {
       out.push("corner: " + f)
@@ -144,6 +106,20 @@ pub fn desktop_native_faults(t : ui::Tester, allow_glass~ : Bool = false) -> Arr
   out
 }
 
+///| The grounds a motion draws elsewhere, or rounder, than they are laid out (a segmented control's knob, laid out as
+///| long as its track), by the number Invar's rule for corners names them with: it judges them as they are laid out.
+///| (To go once the pinned Invar judges what stands in a corner as it is drawn, as it does what holds it.)
+fn audit_moved_grounds(tree : Option[view::Tree], drawn : Array[view::Drawn]) -> Array[String] {
+  let out : Array[String] = []
+  guard tree is Some(tr) else { return out }
+  for d in drawn {
+    if d.words == "" && tr.ground_drawn_of(d.id).reshaped() {
+      out.push("#\{d.id.at}")
+    }
+  }
+  out
+}
+
 ///| The words standing on a compact ground of their own that lies half off a larger rounded one (a count's badge on an
 ///| avatar's round).
 fn audit_badge_words(tree : Option[view::Tree], drawn : Array[view::Drawn]) -> Array[String] {
@@ -156,7 +132,7 @@ fn audit_badge_words(tree : Option[view::Tree], drawn : Array[view::Drawn]) -> A
     }
     for o in drawn {
       let meets = o.x < g.x + g.w && g.x < o.x + o.w && o.y < g.y + g.h && g.y < o.y + o.h
-      if o.id != g.id && align_is_ground(o) && o.radius > 0.0 && o.h > g.h && meets && !tr.holds(g.id, o.id) && !align_within(g, o, align_slack) {
+      if o.id != g.id && invar_audit::align_is_ground(o) && o.radius > 0.0 && o.h > g.h && meets && !tr.holds(g.id, o.id) && !align_within(g, o, align_slack) {
         out.push(d.words)
         break
       }
@@ -263,15 +239,15 @@ fn shadow_cut_faults(t : ui::Tester, drawn : Array[view::Drawn]) -> Array[String
       let cut_end = cuts_ends && s.x + s.w < sw - 0.5 && end > s.x + s.w + 0.5
       if scroller && across && (cut_top || cut_foot) {
         out.push(
-          "\{tree.drawn_name(d.id)} at (\{d.x}, \{d.y}) \{d.w}×\{d.h} casts a shadow from \{top} to \{foot}, cut by the row scrolling across at (\{s.x}, \{s.y}) \{s.w}×\{s.h}: leave it room above and below",
+          "\{invar_audit::named(tree, d)} casts a shadow from \{top} to \{foot}, cut by the row scrolling across at (\{s.x}, \{s.y}) \{s.w}×\{s.h}: leave it room above and below",
         )
       } else if scroller && (cut_start || cut_end) {
         out.push(
-          "\{tree.drawn_name(d.id)} at (\{d.x}, \{d.y}) \{d.w}×\{d.h} casts a shadow from \{start} to \{end} across, cut by the column scrolling at (\{s.x}, \{s.y}) \{s.w}×\{s.h}: leave it room at its sides",
+          "\{invar_audit::named(tree, d)} casts a shadow from \{start} to \{end} across, cut by the column scrolling at (\{s.x}, \{s.y}) \{s.w}×\{s.h}: leave it room at its sides",
         )
       } else if !scroller && (cut_top || cut_foot || cut_start || cut_end) {
         out.push(
-          "\{tree.drawn_name(d.id)} at (\{d.x}, \{d.y}) \{d.w}×\{d.h} casts a shadow over (\{start}, \{top}) to (\{end}, \{foot}), cut by \{tree.drawn_name(s.id)} clipping at (\{s.x}, \{s.y}) \{s.w}×\{s.h}: leave it room, or clip only while it moves",
+          "\{invar_audit::named(tree, d)} casts a shadow over (\{start}, \{top}) to (\{end}, \{foot}), cut by \{invar_audit::name_of(tree, s.id)} clipping at (\{s.x}, \{s.y}) \{s.w}×\{s.h}: leave it room, or clip only while it moves",
         )
       }
     }
@@ -291,18 +267,8 @@ pub fn assert_desktop_native(t : ui::Tester, label~ : String = "", allow_glass~ 
   }
 }
 
-///| How many frames a host that draws only those asked for draws over the next `ms` (each display frame walked by
-///| `Tester::frame_as_host`).
-pub fn host_frames_over(t : ui::Tester, ms : Double) -> Int {
-  let mut drew = 0
-  let end = t.time() + ms
-  while t.time() < end {
-    if t.frame_as_host() {
-      drew = drew + 1
-    }
-  }
-  drew
-}
+///| How many frames a host that draws only those asked for draws over the next `ms` (`invar_audit::host_frames_over`).
+pub fn host_frames_over(t : ui::Tester, ms : Double) -> Int { invar_audit::host_frames_over(t, ms) }
 
 ///| A combobox can be a button. Only its editable form has a caret.
 fn audit_has_caret(n : ui::SemNode) -> Bool {
@@ -452,13 +418,12 @@ pub fn assert_lands_near(
   (at[k], k)
 }
 
-///| `n` frames' time at 60Hz, walked as a host that draws only the frames asked for (`Tester::frame_as_host`): what is on
-///| its way goes on to its rest, every frame of it held to the Tester's own checks, and a screen at rest costs nothing.
-///| For waiting till something is over; a test that counts its frames, or walks them at another rate, takes
-///| `Tester::frames`.
-pub fn walk_on(t : ui::Tester, n : Int) -> Unit {
-  let end = t.time() + n.to_double() * 16.0
-  while t.time() < end {
-    let _ = t.frame_as_host()
-  }
-}
+///| `n` frames' time at 60Hz, walked as a host that draws only the frames asked for (`invar_audit::walk_on`): how a test
+///| waits till something is over.
+pub fn walk_on(t : ui::Tester, n : Int) -> Unit { invar_audit::walk_on(t, n) }
+
+///| The words of `d`, cut short as drawn (`invar_audit::words_cut`).
+pub fn words_cut(t : ui::Tester, s : String) -> Bool { invar_audit::words_cut(t, s) }
+
+///| The words cut short in `t` now (`invar_audit::cut_words`).
+pub fn cut_words(t : ui::Tester) -> Array[String] { invar_audit::cut_words(t) }

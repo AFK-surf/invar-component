@@ -8,7 +8,7 @@ components by category.
 ## A new component
 
 Takes every gesture through the primitive named below and ships, with its first version and in the same commit, the
-tests that hold it to the contract here and to the motion rules in [AGENTS.md](AGENTS.md) (continuity on the
+tests that hold it to the contract here and to the motion rules in [AGENTS.md](../../packages/mobile_ui/AGENTS.md) (continuity on the
 compositor, interruption from where it is drawn, Reduce Motion). Never a gesture of its own, never tests added later.
 
 ## Everything a finger touches
@@ -110,7 +110,7 @@ it opens, and is back as what it opens opens or the finger lifts; the opening pl
 | Down an index, section by section, a tick each (the first chosen on the down) | `IndexBar` |
 | Across a pager of tabs' pages, one to one, a rubber band past the ends | `SwipeTabs` |
 
-A press on a stacked menu's first row, or on what shows of a card behind, takes back the cards in front (`StackedMenu`); a press on a question card's answer answers it and goes on (`QuestionCard`, never modal: the conversation over it takes presses). Back and `Escape` take back a stacked menu's front card, dock an open `DockWindow`, step a `MorphTray` back and close a `QuestionCard`.
+A press on the first row of a menu's choices opened in place, or on what shows of a card behind, takes back the cards in front (`MenuItem(children=)`); a press on a question card's answer answers it and goes on (`QuestionCard`, never modal: the conversation over it takes presses). Back and `Escape` take back a menu's front card, dock an open `DockWindow`, step a `MorphTray` back and close a `QuestionCard`.
 
 A promotion (`PromoStage`, `GuideStep`, `Walkthrough`, `FeaturePromo`) adds no gesture of its own: it is read and
 scrolled; what its stage's card holds keeps its own (a switch, a row), and its one commit is a `Button` on its foot.
@@ -127,8 +127,8 @@ a pager's `decel_fast` (0.99). Past a speed, a flick commits whatever the distan
 
 | Swipe | Component |
 |---|---|
-| From the left edge, back one page (iOS; Android's system Back gesture is the system's) | `NavStack` (28pt edge zone) |
-| Across a row, its actions revealed (never a full swipe that deletes by itself: an action runs only when pressed) | `SwipeRow` + `SwipeHost` (one row open at a time; scrolling closes it) |
+| From the left edge, back one page (iOS; Android's system Back gesture is the system's) | `NavStack` (28pt edge zone, over a `SwipeRow` in it) |
+| Across a row, its actions revealed (never a full swipe that deletes by itself: an action runs only when pressed) | `SwipeRow` (one row open at a time; scrolling closes it) |
 | Down a sheet, to its next detent or closed | `Sheet` |
 | Across a pager, to the next card | `SnapCarousel`, `DateSheet` (months), `SwipeTabs` (pages) |
 | Across a deck's top card, thrown aside (past 32% of its width or flicked; else home with its speed; up or down stays the page's) | `SwipeDeck` |
@@ -146,10 +146,21 @@ Everything a finger does, a keyboard and a screen reader do too, from the shared
   menu once (`menu_keys`), at a page of tabs once (`TabPage`). A row that scrolls across brings what Tab lands on into
   sight. What is not in sight for a finger either (a swipe row's actions while it is closed) takes no focus. In a `MarkdownEditor`
   Tab steps a block in while it can, else goes on; Shift+Command+U ticks a task from its words.
+- **A screen reader goes along a list of stops**, each read whole: its name, its value, its description. On an iPhone it
+  never goes into one (a button, a picture, a slider, a toast), so a control stands beside it, laid over it. What is
+  pressed whole and holds one says `Pressable(holds=true)`: it is then told, and has the keys, beside what it holds, as a
+  row does with what its caller draws in it. `mobile_audit::told_faults` names a control nobody comes to, and so does
+  `page_faults` on an app's own page.
 - **A value along a range** (`adjustable`: a slider, a rating, a wheel, an index, a carousel, a pad's two ways): the
-  arrows a step, Page Up and Page Down a larger one, Home and End the ends; a screen reader's swipe up or down a step.
+  arrows a step, Page Up and Page Down a larger one, Home and End the ends; a screen reader's swipe up or down a step, on a
+  slider steps enough to make a twentieth of its range.
   In a row of places (a wheel, an index, a carousel: `adjustable_places`) down and right go to the one drawn after, up
-  and left to the one before; standing on none, any key but End goes to the first.
+  and left to the one before; standing on none, any key but End goes to the first. A carousel's way along is a stop
+  before its cards, and the card the keys come into is chosen. A picture that can be carried to another place
+  (`MediaPickerField(on_move)`), a row by its grip (`ReorderList`) goes there the same way, saying the place it is at.
+- **From row to row** up and down go, over what is off and across the groups of what scrolls them (`a_rows.pion`: every
+  pressed row, nothing said by the list); a row deleted with the keys on it hands them to the next. A field, a slider, a
+  group of radios or a grip in a row keeps its own arrows.
 - **Where the keys are is seen.** Once a key has brought the focus to a control a ring goes round what is seen of it, not
   the finger's reach: `focus_w` (2) wide, `focus_gap` (2) out, in the accent as far from the canvas as a mark must be
   (`focus_ink`), concentric with its corners (`a_focus_ring.pion`). Where one round it would be cut (a row that scrolls,
@@ -169,14 +180,19 @@ Everything a finger does, a keyboard and a screen reader do too, from the shared
   goes back.
 - **A swipe row**: one that holds nothing the keys stop on is a stop itself (else what it holds is); the arrow the row moves along opens a side, its first action focused; `Escape`, the arrow back or an
   action closes it, the focus back on the row. A screen reader has a button a side, named by its actions.
+- **What a finger holds or pulls** (`ContextMenuTrigger`, a message, a link's page, `PullToRefresh`): a screen reader has a
+  button for it ("Show actions", "Refresh"). Where the keys stop on nothing in what is held it is a stop itself, Return and Space
+  opening its menu; else the menu key does.
 
 A component hears its keys only while the focus is in it (`on_focused_key`): with the focus on what stands beside it, an
-arrow is not its.
+arrow is not its. A photograph over the whole window (`ImageViewer`) hears them wherever the focus is on it.
 
 ## Pinch
 
 Only where a control says it zooms (a photograph's viewer, `ImageViewer`, `1×` … `4×`): about the middle of the two fingers, held within its least
-and most zoom by a rubber band, springing back into them as the fingers lift.
+and most zoom by a rubber band, springing back into them as the fingers lift. A trackpad's pinch does the same;
+`+`, `-` and a screen reader's step draw it nearer and further about its middle (`viewer_zoom_by`), `0` whole again, and the
+arrows move it once it is larger than the screen.
 
 ## The system's Back
 
@@ -185,7 +201,12 @@ moment one starts closing, Back is what is under it's:
 
 `Alert` (answers Cancel; one with no Cancel stays) → `ConfirmationDialog` → `EditMenu`, `ContextMenu`, `Popover` →
 `Sheet` (a `ShareSheet` too) → a floating button's speed dial (`FAB`) → a split view's detail, folded (`SplitView`) → a
-pushed page (`NavStack`) → the first tab.
+pushed page (`NavStack`, what is open in it before it; Command-[ and Alt with the left arrow too, `Escape` not while a field has the
+keys) → the first tab (Android's Back alone).
+
+What holds something unsaved says `closes` (`NavPage`, `Sheet`): it is asked once, on every way a person has out of it (these, a swipe, a pull, the
+scrim, its ×, its Back button, the tab pressed again, a screen reader's Dismiss), what stands in it first; `false` keeps it, a
+page or a sheet under a finger springing home. `NavController::pop` and `SheetHost::close` ask nothing.
 
 An overlay takes Back, presses and the screen reader only while it is up and not on its way out
 (`base_overlay_modal`).

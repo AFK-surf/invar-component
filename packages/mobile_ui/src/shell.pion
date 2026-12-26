@@ -1,8 +1,9 @@
-///| The phone's window (`SPEC.md` §2.5, §1.5, §3): each tab's page on a scroll of its own, kept as it was while another
-///| shows (switched at once, never sliding: back on it, it is where it was left), the canvas easing in over the foot
+///| The phone's window (`SPEC.md` §2.5, §1.5, §3): each tab's page kept as it was while another
+///| shows (switched at once, never sliding: back on it, it is where it was left), its rows easing out over the foot
 ///| under the floating tab bar, and the system's Back answered: what a page pushed first, then the first tab (Android).
 ///| A sheet presented over the window sinks the tab bar `10pt` and fades it on the sheet's spring, never unmounting it.
 
+import "collections"
 import "invar_icons"
 import "mobile_tokens"
 import "motion"
@@ -33,11 +34,21 @@ pub fn SheetPresence::covers(self : SheetPresence) -> Bool {
   self.covering.get() > 0
 }
 
-///| A tab's own: what its pages tell its shell (how to take a pushed page back, `true` where there was one to take), and
-///| the end moment of an in-flight `Scroll::spring_to(0.0)` glide so a second press on the active tab adds no second way.
+///| A tab's own: how what is in it takes a pushed page back (`true` where there was one to take), what scrolls it, and the
+///| glide home a press on the tab on screen began (which scroll, till when), so a second press adds no second way. `over`:
+///| the pages in it that stand over the tab bar (`stands_over_tabs`), each while it is the one in front; `bare`: the shell's own
+///| foot with no bar of its on it: how far the system's reach over it, and whether they hold controls.
 struct ShellSlot {
+  over : signals::Signal[Array[() -> Bool]]
+  bare : (() -> Double, () -> Bool)
   pops : Array[() -> Bool]
-  homing_end : signals::Ref[Option[Double]]
+  page : signals::Ref[Option[PageHeld]]
+  homing : signals::Ref[Option[(Int, Double)]]
+}
+
+///|
+fn ShellSlot::new(bare : (() -> Double, () -> Bool)) -> ShellSlot {
+  ShellSlot::{ over: signals::signal_by([], same=fn(a, b) { physical_equal(a, b) }), bare, pops: [], page: ui::ref_new(None), homing: ui::ref_new(None) }
 }
 
 ///|
@@ -56,6 +67,33 @@ pub fn shell_takes_reselect(v : view::View, pop : () -> Bool) -> Unit {
   }
   let front = bar_seat_ctx.untracked(v).front
   shell_kept(v, pops, fn() { front() && pop() })
+}
+
+///| The page `v` stands over the tab bar of the `MobileShell` it is in: while it is the one in front the bar, and the small one
+///| over it, are away, and what stands on the page's foot stands on the screen's. For a page with an act of its own there (a
+///| price and "Book", a composer), pushed by a `NavStack`; a `NavPage` with a `foot` says it of itself (`over_tabs`), a page put together by
+///| hand calls it, before `v` holds anything. The page under it keeps its bar and its room, and has them as it was left. Beside
+///| another page in two panes, where the system draws the tabs, and in no shell it does nothing.
+pub fn stands_over_tabs(v : view::View) -> Unit {
+  guard shell_slot_ctx.untracked(v) is Some(slot) else { return }
+  let over = v.memo(fn() { !stack_paned(v) && (!system_chrome_on(v) || system_chrome_stands(v)) })
+  let front = bar_seat_ctx.untracked(v).front
+  let mine = fn() { over() && front() }
+  let others = fn() { collections::arr_filter(slot.over.untracked(), fn(one) { !physical_equal(one, mine) }) }
+  let all = others()
+  all.push(mine)
+  slot.over.set(all)
+  let _ = v.owns(fn() { slot.over.set(others()) })
+  let covered = v.parent()
+  let bar = mobile_tokens::foot_bar_ctx.untracked(v)
+  mobile_tokens::provide_foot_cover(v, fn() { if over() { (slot.bare.0)() } else if covered is Some(p) { mobile_tokens::safe_bottom(p) } else { 0.0 } })
+  mobile_tokens::provide_foot_bar(v, fn() { if over() { (slot.bare.1)() } else { bar is Some(on) && on() } })
+  if page_here(v) is Some(p) {
+    let _ = page_provide(v, top=p.top, foot=fn() { if over() { mobile_tokens::page_foot_of(v) } else { (p.foot)() } }, edge?=match p.edge {
+      Some(reach) => Some(fn() { if over() { 0.0 } else { reach() } })
+      None => None
+    }, scrolls=p.scrolls, soft=p.soft)
+  }
 }
 
 ///| `f` kept in `all` for as long as `v` is there.
@@ -81,25 +119,57 @@ fn shell_asks(all : Array[() -> Bool]) -> Bool {
   false
 }
 
-///| The room a page keeps under its last row: past the floating tab bar and the canvas's fade over it, or past a docked
-///| bar and the home indicator's room under it (`TabBarStyle::Docked`, as the look says it, read once); where the system
-///| draws the tabs (`SystemChrome`), past its own bars, or past the shell's `action` over them where it has one. A list on a
-///| scroll of its own in a tab keeps as much.
-pub fn shell_page_tail(v : view::View) -> Double {
-  if system_chrome_on(v) {
-    return (if system_chrome_stands(v) { shell_foot(v) } else { mobile_tokens::page_foot_of(v) }) + mobile_tokens::shell_fade
+///| How far over the window's foot what the shell itself has there reaches (followed): its tab bar, or its `action` alone
+///| where the system draws the tabs; nothing where neither stands there.
+fn shell_bar(v : view::View) -> Double {
+  if system_chrome_on(v) && !system_chrome_stands(v) { 0.0 } else { shell_foot(v) }
+}
+
+///| Whether the keyboard is up in the window of `v` (followed): the window is laid out over it, so what stands on its foot
+///| would stand on the keys.
+fn shell_typing(v : view::View) -> Bool {
+  v.keyboard_inset() > 0.0
+}
+
+///| What the shell has at the window's foot now: its `mini` over its tab bar, or either alone (followed). `reach`: how far
+///| over the foot they come, `0` with neither there (or the keyboard up); `mini`: whether it is there.
+#derive(Eq)
+struct ShellFoot {
+  reach : Double
+  mini : Bool
+}
+
+///| `ShellFoot` of the shell `v`, its `mini` there while `shown` says so.
+fn shell_foot_now(v : view::View, shown : () -> Bool) -> ShellFoot {
+  if shell_typing(v) {
+    return ShellFoot::{ reach: 0.0, mini: false }
   }
-  match mobile_tokens::tab_bar_of(v).0 {
-    Docked => mobile_tokens::safe_bottom(v) + mobile_tokens::tabbar_docked_tall(mobile_tokens::theme_ctx.untracked(v).preset)
-    Floating => mobile_tokens::foot_of(v) + mobile_tokens::tab_h + mobile_tokens::shell_fade
-  }
+  let bar = shell_bar(v)
+  if shown() { ShellFoot::{ reach: shell_mini_under(v) + mini_bar_tall(v), mini: true } } else { ShellFoot::{ reach: bar, mini: false } }
+}
+
+///| How far over the window's foot the shell's `mini` stands: over the tab bar, or where it would.
+fn shell_mini_under(v : view::View) -> Double {
+  shell_foot(v) + (if shell_bar(v) > 0.0 { mobile_tokens::mini_bar_gap } else { 0.0 })
+}
+
+///| The room a tab's page keeps under its last row: past what the shell has at the foot, and past the canvas's fade over
+///| what floats there.
+fn shell_page_tail(v : view::View, foot~ : ShellFoot = ShellFoot::{ reach: shell_bar(v), mini: false }) -> Double {
+  let over = if foot.reach > 0.0 { foot.reach } else { mobile_tokens::page_foot_of(v) }
+  if shell_docked(v) && !foot.mini { over } else { over + mobile_tokens::shell_fade }
+}
+
+///| Whether the shell's own bar is docked: solid across the foot, nothing goes on under it.
+fn shell_docked(v : view::View) -> Bool {
+  !system_chrome_on(v) && mobile_tokens::tab_bar_of(v).0 == mobile_tokens::TabBarStyle::Docked
 }
 
 ///| How far over the screen's foot the canvas eases in over what goes on under it: over the tab bar; where the system draws the
 ///| tabs, over what is under the foot alone. The shell's `action` by itself is a button over the page, which goes on beside
 ///| it and under it: no row of the page is put out for it.
-fn shell_edge_reach(v : view::View) -> Double {
-  if system_chrome_on(v) { mobile_tokens::page_foot_of(v) + mobile_tokens::shell_fade } else { shell_page_tail(v) }
+fn shell_edge_reach(v : view::View, foot : ShellFoot) -> Double {
+  if system_chrome_on(v) && !foot.mini { mobile_tokens::page_foot_of(v) + mobile_tokens::shell_fade } else { shell_page_tail(v, foot~) }
 }
 
 ///| How far over the screen's foot what a page stands there itself (a capsule floating over
@@ -110,7 +180,7 @@ pub fn shell_foot(v : view::View) -> Double {
     return mobile_tokens::foot_of(v) + (if system_chrome_stands(v) { mobile_tokens::tab_h } else { 0.0 })
   }
   match mobile_tokens::tab_bar_of(v).0 {
-    Docked => shell_page_tail(v)
+    Docked => mobile_tokens::safe_bottom(v) + mobile_tokens::tabbar_docked_tall(mobile_tokens::theme_ctx.untracked(v).preset)
     Floating => mobile_tokens::foot_of(v) + mobile_tokens::tab_h
   }
 }
@@ -119,30 +189,46 @@ pub fn shell_foot(v : view::View) -> Double {
 ///| once with motion reduced): a finger down catches it where drawn, and pressing the active tab again while this glide
 ///| is still under way adds no second way.
 fn shell_scroll_home(sc : view::Scroll, slot : ShellSlot) -> Unit {
-  match (slot.homing_end.v, sc.glides_till()) {
-    (Some(end), Some(now)) if end == now => return
-    _ => ()
+  let glides = fn() { match sc.glides_till() { Some(end) => Some((sc.serial(), end)); None => None } }
+  if slot.homing.v is Some(_) && slot.homing.v == glides() {
+    return
   }
   if sc.drawn_now() <= 0.5 {
-    slot.homing_end.v = None
+    slot.homing.v = None
     return
   }
   sc.spring_to(0.0)
-  slot.homing_end.v = sc.glides_till()
+  slot.homing.v = glides()
+}
+
+///| The shell's own canvas, and what `children` puts on it clear of what the system has at its sides (`system_frame`).
+fn shell_frame(parent : view::View, children : (view::View) -> Unit) -> view::View {
+  parent.box(fn(window : view::View) -> Unit { system_frame_in(surface(window.fill(), SurfaceKind::Canvas), children~) })
 }
 
 ///| The window: `tabs` in a `TabBar` (with `action`, its circle; floating or docked, with or without its tabs' names, as
-///| the look says, `TabBarStyle`) at the foot, tab `i`'s page built by `page` once,
-///| into a column on a scroll of its own that clears the status bar at its top and the tab bar at its foot, kept with
-///| where it was scrolled while another tab shows. A press on the tab on screen takes back what its pages pushed
-///| (`shell_takes_reselect`), else scrolls its page to its top; one on the system's place for it does the same. While
-///| `presence` covers the window the tab bar sinks and fades on `m_present`. On Android the system's Back on a tab past the
+///| the look says, `TabBarStyle`) at the foot, over tab `i`'s page. `root` builds that page whole and once, kept as it was left
+///| while another tab shows: a `NavPage`, a `NavStack` of them, a `SplitView`, a `SwipeTabs`, a `WindowedList` or `ScrollColumn`
+///| with no title over it. The shell scrolls nothing itself. Of the tab bar nobody in there is told by hand: rows end clear of it
+///| and fade out over it, and what stands on a page's foot (`FootBar`, `Fab`, `Toolbar`, a composer) stands over it (`foot_of` counts it).
+///| A press on the tab on screen, or on the system's place for it, takes back what its pages pushed (`shell_takes_reselect`), else
+///| scrolls the page in sight to its top. A page pushed in a tab that has its own act on the foot stands over the bar, which goes
+///| away while it is in front (`NavPage`'s `over_tabs`). While `presence`, given to a `Sheet` too, covers the window the tab bar sinks and fades on `m_present`; while the
+///| keyboard is up it is away, its room the page's. On Android the system's Back on a tab past the
 ///| first goes to the first (what a page pushed takes it before). In a `SystemChrome` whose tabs the system draws there is
 ///| no tab bar, from the first frame on, and nothing moves as one comes or goes with the device's pose; `action` then
 ///| stands alone at the foot's end, clear of the system's bars, a page going on beside it, its last row scrolling clear of it.
 ///|
+///| `mini`: what goes on whatever tab is open (what plays, a basket, a call) stands small over the tab bar on every page, a
+///| `MiniBar` most often, while `mini_shown` says so; every page's rows, and what stands on its foot, end clear of it. An
+///| app with no tabs has it by `MiniBarStand`. It goes with the tab bar while the keyboard is up.
+///|
+///| What is modal (`Sheet`, `Alert`, a tray) stands beside the shell, after it in `parent`, never in `root`: in there the tab bar
+///| would be drawn over it.
+///|
 ///| `backdrop`, when given, draws behind tab `i`'s page, over all of it: it takes no press and does not scroll with the page. A
-///| `PageGround` there goes on under the system's bars at the window's side. A `NavBar` over the shell (after it in
+///| `PageGround` there goes on under the system's bars at the window's side. A `NavPage`, `ScrollColumn` or `WindowedList` straight in
+///| `root` lies on it with no canvas of its own (a page of a `NavStack` has its own, and hides it). A `NavBar` over the shell (after it in
 ///| `parent`, or in a `ScreenLayer` or a kept page there, on no surface of its own) has it behind its title with nothing said,
 ///| the page going out of sight on it.
 #render_thread
@@ -151,30 +237,34 @@ pub fn MobileShell(
   tabs~ : () -> Array[TabItem],
   selected~ : () -> Int,
   on_select~ : (Int) -> Unit,
-  page~ : (view::View, Int) -> Unit,
-  presence~ : SheetPresence,
+  root~ : (view::View, Int) -> Unit,
+  presence~ : SheetPresence = SheetPresence::new(),
   action? : (invar_icons::Icon, () -> String, () -> Unit),
   backdrop? : (view::View, Int) -> Unit,
+  mini? : (view::View) -> Unit,
+  mini_shown~ : () -> Bool = fn() { true },
 ) -> view::View {
-  parent.box(fn(root : view::View) -> Unit {
-    let _ = surface(root.fill(), SurfaceKind::Canvas)
+  let page_root = root
+  let told = selected
+  let selected = chips_chosen(told)
+  shell_frame(parent, fn(root : view::View) -> Unit {
     // (the system's Back on a tab past the first: the first tab; under every page, so what a page pushed takes it first)
     if mobile_tokens::platform_now(root) == mobile_tokens::MobilePlatform::Android {
       root.show(fn() { selected() != 0 }, fn(bk : view::View) -> Unit {
         let _ = bk.over(view::Live::Is(true)).points(view::Live::Is(false)).takes_back(fn() { on_select(0) })
       }, at_once=true)
     }
+    let bare = (fn() { mobile_tokens::safe_bottom(root) }, fn() -> Bool { mobile_tokens::foot_bar_ctx.get(root) is Some(on) && on() })
     let slots : Array[ShellSlot] = []
-    let scrolls : Array[view::Scroll] = []
-    let has_backdrop : Array[Bool] = []
-    let backdrop_rev : signals::Signal[Int] = signals::signal(0)
+    // (which tabs' `backdrop` drew something, and that it was found out)
+    let backed : Array[Bool] = []
+    let backed_told = signals::signal(0)
     let tabs = follow_once(tabs)
-    // (a page and a scroll a tab, made as it comes)
+    // (what each tab says of its page, made as it comes)
     let grow = fn() -> Int {
       for _ in slots.length()..<signals::untracked(tabs).length() {
-        slots.push(ShellSlot::{ pops: [], homing_end: ui::ref_new(None) })
-        scrolls.push(view::Scroll::list())
-        has_backdrop.push(false)
+        slots.push(ShellSlot::new(bare))
+        backed.push(false)
       }
       slots.length()
     }
@@ -183,25 +273,25 @@ pub fn MobileShell(
     let shown = fn() -> Int {
       let there = tabs().length()
       let at = selected()
-      if at >= 0 && (at < there || at < slots.length()) { at } else { -1 }
+      if at < there || at < slots.length() { at } else { -1 }
     }
-    // (for what is over the shell: a bar in a tab's page is on that page's own canvas, one over a shell whose shown tab
-    // drew no backdrop keeps its own canvas easing edge)
-    let behind = match backdrop {
-      Some(_) => {
-        let active = fn() -> Bool {
-          let _ = backdrop_rev.get()
-          let t = shown()
-          t >= 0 && t < has_backdrop.length() && has_backdrop[t]
-        }
-        Some(page_behind_said(parent, active~))
-      }
-      None => {
-        page_behind_none(parent)
-        None
-      }
+    // (for what is over the shell: a bar in a tab's page is on that page's own canvas, one over a shell whose tab on
+    // screen drew no backdrop on its own)
+    let behind = if backdrop is Some(_) {
+      Some(page_behind_said(parent, active=fn() {
+        let _ = backed_told.get()
+        let at = shown()
+        at >= 0 && at < backed.length() && backed[at]
+      }))
+    } else {
+      page_behind_none(parent)
+      None
     }
     page_behind_none(root)
+    let mini_shown = fn() { mini is Some(_) && mini_shown() }
+    // (the keyboard up: the bars are away, and the window ends at the keys)
+    let typing = fn() { shell_typing(root) }
+    let under = root.memo(fn() { shell_foot_now(root, mini_shown) })
     let _ = root.box(fn(pages : view::View) -> Unit {
       let _ = pages.over(view::Live::Is(true))
       pages.switch_kept(shown, fn(tv : view::View, tab : Int) -> Unit {
@@ -211,54 +301,68 @@ pub fn MobileShell(
         }
         shell_slot_ctx.provide_is(tv, Some(slots[tab]))
         page_seen_while(tv, fn() { selected() == tab })
-        // (no scroll bar: a phone's is never drawn (ui's `tree_scroll_bar` shows for a mouse alone), yet its hold and fade
-        // would still wake the window 0.9-1.1s after every scroll, drawing nothing: INVAR_ISSUES #32)
+        bar_seat_turn(tv, fn() { selected() == tab }, one=false)
+        mobile_tokens::provide_foot_cover(tv, fn() {
+          let bar = under().reach
+          if typing() { 0.0 } else if bar > 0.0 { bar } else { (bare.0)() }
+        })
+        mobile_tokens::provide_foot_bar(tv, fn() {
+          under().reach > 0.0 || (bare.1)()
+        })
         let _ = TabPage(tv, at=tab, selected~, label=fn() { let now = tabs(); if tab < now.length() { now[tab].label } else { "" } }, children=fn(panel : view::View) -> Unit {
-          let tab_has_backdrop = match backdrop {
+          let foot = fn() { if typing() { mobile_tokens::page_foot_of(tv) } else { shell_page_tail(root, foot=under()) } }
+          let edge = if mobile_tokens::tab_bar_of(root).0 == mobile_tokens::TabBarStyle::Floating {
+            Some(fn() { if typing() { 0.0 } else { shell_edge_reach(root, under()) } })
+          } else if mini is Some(_) {
+            // (over a solid bar nothing fades but what goes under the small bar on it: else the edge lies under that bar)
+            Some(fn() { if under().mini { shell_page_tail(root, foot=under()) } else { 0.0 } })
+          } else {
+            None
+          }
+          let held = fn(page : view::View) -> Unit {
+            slots[tab].page.v = Some(page_provide(page, top=fn() { mobile_tokens::safe_top(tv) }, foot~, edge?=edge))
+            page_root(page, tab)
+          }
+          match backdrop {
             Some(f) => {
               let mut drew = false
               let _ = panel.box(fn(bg : view::View) -> Unit {
                 let _ = bg.over(view::Live::Is(true)).points(view::Live::Is(false))
-                let kids0 = bg.kids().length()
-                let owned0 = bg.owned_count()
-                let said0 = bg.said_count()
+                let (kids, owned, said) = (bg.kids().length(), bg.owned_count(), bg.said_count())
                 f(bg, tab)
-                // `kids()` catches child nodes and reactive slots (`PageGround`, `box`, `show`, `switch_by`, etc.),
-                // so a `bg.show(cond, ...)` starting `false` is not misread as empty; `owned_count()` catches
-                // drop callbacks registered via `View::owns` / `owns_while`; `said_count()` catches static and
-                // reactive property/paint bindings set directly on `bg` (such as `bg.ground(Live::Is / Live::By)`).
-                drew = bg.kids().length() > kids0 || bg.owned_count() > owned0 || bg.said_count() > said0
+                // (something made in it, a slot that shows nothing yet too, let go with it, or said of it itself)
+                drew = bg.kids().length() > kids || bg.owned_count() > owned || bg.said_count() > said
               })
-              if has_backdrop[tab] != drew {
-                has_backdrop[tab] = drew
-                backdrop_rev.set(backdrop_rev.untracked() + 1)
+              if backed[tab] != drew {
+                backed[tab] = drew
+                backed_told.set(backed_told.untracked() + 1)
               }
-              drew
+              if drew {
+                let _ = panel.box(fn(page : view::View) -> Unit {
+                  page_behind_ctx.provide_is(page.over(view::Live::Is(true)), behind)
+                  held(page)
+                })
+              } else {
+                held(panel)
+              }
             }
-            None => false
-          }
-          let scrolled = fn(v : view::View) -> Unit {
-            let _ = ui::scroll_box(v, fn(col : view::View) -> Unit {
-              let _ = col.padding(view::Live::By(fn() { (0.0, mobile_tokens::safe_top(col), 0.0, shell_page_tail(col)) }))
-              page(col, tab)
-            }, scroll=scrolls[tab], bar=false)
-          }
-          if tab_has_backdrop {
-            match behind {
-              Some(b) => { let _ = page_goes_out(panel, fn() { b.goes_out() }, scrolled) }
-              None => scrolled(panel)
-            }
-          } else {
-            scrolled(panel)
+            None => held(panel)
           }
         })
       }, keeps=true)
     })
     let home = fn(i : Int) -> Unit {
-      if i >= 0 && i < slots.length() && !shell_asks(slots[i].pops) {
-        shell_scroll_home(scrolls[i], slots[i])
+      if i >= 0 && i < slots.length() && !shell_asks(slots[i].pops) && slots[i].page.v is Some(page) {
+        if signals::untracked(fn() { page.scroll() }) is Some(sc) {
+          shell_scroll_home(sc, slots[i])
+        }
       }
     }
+    // (whether the page in front stands over the bar)
+    let over = root.memo(fn() {
+      let at = shown()
+      at >= 0 && at < slots.length() && collections::arr_find_first(slots[at].over.get(), fn(one) { one() }) is Some(_)
+    })
     // (one way for both bars: what is round the shell first, then the tab's own)
     let chrome = system_chrome_of(root)
     let reselect = fn(i : Int) -> Unit {
@@ -276,28 +380,24 @@ pub fn MobileShell(
         here
       })
     }
-    // (the soft edge over the tab bar is the page's on screen, as long as what that page holds goes on under the bar, and
-    // comes and goes with it: another tab chosen shows another page with an edge of its own, there at its length from its
-    // first frame, never one edge made longer or shorter. None is kept for a page out of sight. A docked bar is solid across
-    // the foot: nothing goes on under it to fade)
-    if mobile_tokens::tab_bar_of(root).0 == mobile_tokens::TabBarStyle::Floating {
-      root.switch_by(shown, fn(v : view::View, tab : Int) -> Unit {
-        if tab >= 0 && tab < grow() {
-          let scroll = scrolls[tab]
-          let _ = EasingEdge(v, top=false, height=0.0, fade=mobile_tokens::shell_fade, reach=shell_edge_reach, scroll=fn() { Some(scroll) })
-        }
-      }, contents=true)
-    }
     let _ = root.box(fn(foot : view::View) -> Unit {
-      let _ = foot.over(view::Live::Is(true)).points(view::Live::Is(false))
+      let _ = foot
+      .over(view::Live::Is(true))
+      .points(view::Live::Is(false))
+      .alpha(view::Live::By(fn() { if typing() { 0.0 } else { 1.0 } }))
+      .presses(view::Live::By(fn() { !typing() }))
+      .hides(view::Live::By(typing))
       // (a unit sinks the bar `mobile_tokens::tabbar_sink` and fades it over whatever the page holds under it: its capsule, the pill,
       // its glyphs, an accent badge, its shadow)
-      let way = mobile_tokens::way_on(foot, fn() { presence.covers() }, spec=mobile_tokens::m_present, reach=mobile_tokens::tabbar_sink, tint_by=fn() {
+      let way = mobile_tokens::way_on(foot, fn() { presence.covers() || over() }, spec=mobile_tokens::m_present, reach=mobile_tokens::tabbar_sink, tint_by=fn() {
         let th = mobile_tokens::theme(foot)
         mobile_tokens::fade_tint_any([surface_fill(th, SurfaceKind::Floating), surface_fill(th, SurfaceKind::Pill), th.ink, th.accent, th.on_accent, th.accent_fill, th.on_accent_fill, th.shadow_float.ink])
       })
       let bar = fn(foot : view::View) -> Unit {
-        let _ = TabBar(foot, items=tabs, selected~, on_select~, on_reselect=reselect, action?=action, hidden=fn() { way.shown(foot) }, hidden_way=way)
+        let _ = TabBar(foot, items=tabs, selected=told, on_select~, on_reselect=reselect, action?=action, hidden=fn() { way.shown(foot) }, hidden_way=way)
+      }
+      if mini is Some(make) {
+        mini_bar_place(foot, make, shown=mini_shown, under=fn() { shell_mini_under(root) }, tabs=fn() { (tabs().length(), action is Some(_)) }, sunk=way)
       }
       if system_chrome_of(root) is None {
         bar(foot)
@@ -326,6 +426,7 @@ fn shell_action(foot : view::View, action : Option[(invar_icons::Icon, () -> Str
     .padding(view::Live::By(fn() { (0.0, 0.0, 0.0, mobile_tokens::foot_of(at)) }))
     .points(view::Live::Is(false))
     .presses(view::Live::By(fn() { way.target() < 0.5 }))
+    .hides(view::Live::By(fn() { way.target() >= 0.5 }))
     .group_alpha(view::Live::By(fn() { 1.0 - way.shown(at) }))
     let _ = mobile_tokens::moved_by_way(at, way, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) { (0.0, way.value_at(t) * mobile_tokens::tabbar_sink) })
     let _ = IconButton(at, icon~, label~, on_press~, size=mobile_tokens::tab_h, round=true)

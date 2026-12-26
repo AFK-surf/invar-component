@@ -15,7 +15,7 @@ Construction helpers below compute points from proportions; no outline is copied
 from math import cos, dist, hypot, pi, sin, tan
 
 from icon_bodies import cross, five_star, pencil
-from icon_cut import HALO, PEN, SLASH, apart, bar, box, cut, disc, ease, grow, plates, poly, rail, rails, shell, solid, trim
+from icon_cut import HALO, PEN, SLASH, apart, bar, box, cut, disc, ease, grow, join, plates, poly, rail, rails, shell, solid, trim
 from icon_geom import (
     arrowhead, belt, chain, chase, circle_arc, clockwise_shell, concentric_clip, fillet_chain, line as segment, polar, rising, round_arrow, valley)
 from icon_parts import curve, steady
@@ -418,11 +418,13 @@ def draw(add):
         ('L', 1, 0, [(1.75, 8.25), (14.25, 8.25)]),
         ('L', 2, 0, [(1.75, 12.75), (14.25, 12.75)]),
     )
-    # A solid glass with nothing on it is a bat. It stays a glass, as it is in every icon that has one beside it, with a rim as heavy
-    # as a solid is.
-    grip = ('L', 1, 0, [(10.25, 10.25), (14.25, 14.25)])
-    add('search', 'disc', ('C', 0, 0, [(6.75, 6.75), (5.75, 0)]), grip, pivots=[(14.25, 14.25)] * 2,
-        solid=(*plates(0, cut(disc(6.75, 6.75, 5.75), disc(6.75, 6.75, 3))), grip), body=plates(0, disc(6.75, 6.75, 5.75)))
+    # A solid glass with nothing on it is a bat. It stays a glass, as it is in every icon that has one beside it, drawn all in
+    # one heavier line: a heavy rim on a handle as thin as the outline's is two pens in one drawing.
+    heavy = 2.5
+    foot = 15 - heavy/2 + heavy/2*sin(pi/4)
+    add('search', 'disc', ('C', 0, 0, [(6.75, 6.75), (5.75, 0)]), ('L', 1, 0, [(10.25, 10.25), (14.25, 14.25)]), pivots=[(14.25, 14.25)] * 2,
+        solid=plates(0, ease(join(cut(disc(6.75, 6.75, 5.75), disc(6.75, 6.75, 5.75 - heavy)), bar((9.3, 9.3), (foot, foot), heavy)), .25)),
+        body=plates(0, disc(6.75, 6.75, 5.75)))
     add('zoom-in', 'disc',
         ('C', 0, 0, [(6.75, 6.75), (5.75, 0)]),
         ('L', 1, 0, [(10.25, 10.25), (14.25, 14.25)]),

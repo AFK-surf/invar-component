@@ -1,0 +1,265 @@
+import "collections"
+import "desktop_audit"
+import "desktop_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| People one writes to.
+fn suggest_test_people() -> Array[SelectOption] {
+  [
+    SelectOption::new("u-7f31", "Ann One"),
+    SelectOption::new("u-02ab", "Anna Berg"),
+    SelectOption::new("u-77c0", "Émile Roy"),
+    SelectOption::new("u-1d2e", "Cid Lane", disabled=true),
+  ]
+}
+
+///| What is suggested now, by its names.
+fn suggest_test_seen(t : ui::Tester) -> Array[String] {
+  let out : Array[String] = []
+  for o in t.all(view::Role::Option) { out.push(o.label) }
+  out
+}
+
+test "suggest: a field that suggests keeps the keys; none is lit unasked; ↓ and Return take one, Escape, an empty field, a press beside it and leaving put them away" {
+  let field = ui::Field::new()
+  let told : Array[String] = []
+  let host = DialogHost::new()
+  let off = signals::signal(false)
+  let t = dialog_test_window(test_support_preset(), told, fn(p) { let _ = Dialog(p, host~) })
+  let _ = host.show(title=fn() { "New message" }, message=fn() { "" }, actions=[DialogAction::cancel()], body=fn(b) {
+    let _ = Button(b, label=fn() { "Beside" }, on_press=fn() { told.push("beside") })
+    let _ = Input(b, field~, label=fn() { "To" }, disabled=fn() { off.get() }, suggestions=fn(typed) { select_found(suggest_test_people(), typed) }, on_submit=fn(s) { told.push("sent \{s}") }, on_change=fn(s) { told.push("now \{s}") })
+  })
+  desktop_audit::walk_on(t, 60)
+  let bad : Array[String] = []
+  let shows = fn(what : String, seen : Array[String]) {
+    desktop_audit::walk_on(t, 30)
+    let now = suggest_test_seen(t)
+    if now != seen { bad.push("\{what}: \{now.join(", ")}") }
+  }
+  let heard = fn(what : String, want : Array[String]) {
+    if told != want { bad.push("\{what}: told \{told.join("; ")}") }
+    told.clear()
+  }
+  field.focus()
+  shows("the keys in it, nothing typed", [])
+  t.type_text("an")
+  shows("typed", ["Ann One", "Anna Berg", "Cid Lane"])
+  debug_assert(field.focused(), "the keys left it")
+  heard("typed", ["now an"])
+  let said = t.focused()
+  debug_assert(said is Some(s) && s.role == view::Role::Combobox && s.describe().contains("expanded"), "said: \{test_support_focus(t)}")
+  t.key(ui::key_code_enter)
+  shows("Return, none lit", [])
+  heard("Return, none lit", ["sent an"])
+  t.key(ui::key_code_down)
+  shows("↓", ["Ann One", "Anna Berg", "Cid Lane"])
+  t.key(ui::key_code_down)
+  t.key(ui::key_code_down)
+  t.key(ui::key_code_enter)
+  shows("Return on the second", [])
+  heard("Return on the second", ["now Anna Berg"])
+  debug_assert(field.text() == "Anna Berg", "holds \{field.text()}")
+  t.key(ui::key_of_char('z'), mods=ui::mod_cmd)
+  shows("taken back", ["Ann One", "Anna Berg", "Cid Lane"])
+  debug_assert(field.text() == "an", "taken back: \{field.text()}")
+  told.clear()
+  t.key(ui::key_escape)
+  shows("Escape", [])
+  debug_assert(host.is_open(), "the dialog went with the suggestions")
+  t.type_text("n")
+  shows("typed on", ["Ann One", "Anna Berg"])
+  let (x, y) = test_support_mid_of(t, view::Role::Option, "Ann One")
+  t.tap(x, y)
+  shows("pressed", [])
+  debug_assert(field.text() == "Ann One" && field.focused(), "pressed: \{field.text()}, \{test_support_focus(t)}")
+  field.set("")
+  t.type_text("zz")
+  shows("nothing to suggest", [])
+  field.set("")
+  t.key(ui::key_code_down)
+  shows("↓ in an empty one", ["Ann One", "Anna Berg", "Émile Roy", "Cid Lane"])
+  t.type_text("e")
+  shows("one letter", ["Ann One", "Anna Berg", "Émile Roy", "Cid Lane"])
+  t.key(ui::key_code_backspace)
+  shows("the last letter taken out", [])
+  t.type_text("ém")
+  shows("another alphabet's letters", ["Émile Roy"])
+  told.clear()
+  let (x, y) = test_support_mid_of(t, view::Role::Button, "Beside")
+  t.tap(x, y)
+  shows("a press beside it", [])
+  heard("a press beside it", ["beside"])
+  field.focus()
+  t.type_text("i")
+  shows("typed again", ["Émile Roy"])
+  t.tab()
+  shows("Tab", [])
+  field.focus()
+  t.type_text("l")
+  shows("typed once more", ["Émile Roy"])
+  off.set(true)
+  shows("turned off", [])
+  off.set(false)
+  t.key(ui::key_escape)
+  desktop_audit::walk_on(t, 60)
+  debug_assert(!host.is_open(), "Escape with nothing suggested is the dialog's")
+  if bad.length() > 0 { abort(bad.join("\n")) }
+}
+
+test "suggest: a TokenField suggests those it does not hold; one taken by the pointer or by Return is a token by its label, what was typed for it gone; the first a word of begins so is lit as one types, and Return takes it; one found within a word is not, and Return, a comma or Escape before it makes a token of the words; pressed with nothing typed, all there are show" {
+  let field = ui::Field::new()
+  let tokens = signals::signal(["Ann One"])
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = TokenField(
+      p,
+      tokens=fn() { tokens.get() },
+      on_add=fn(x) { tokens.set(collections::arr_concat(tokens.untracked(), [x])) },
+      on_remove=fn(_i) { () },
+      field~,
+      placeholder=fn() { "" },
+      label=fn() { "To" },
+      suggestions=fn(typed) { select_found(suggest_test_people(), typed) },
+    )
+  })
+  let held = fn(what : String, now : Array[String], want : Array[String]) { debug_assert(now == want, "\{what}: \{now.join(", ")}") }
+  field.focus()
+  t.type_text("an")
+  desktop_audit::walk_on(t, 30)
+  held("typed, one held", suggest_test_seen(t), ["Anna Berg", "Cid Lane"])
+  let (x, y) = test_support_mid_of(t, view::Role::Option, "Anna Berg")
+  t.tap(x, y)
+  desktop_audit::walk_on(t, 30)
+  held("pressed", tokens.untracked(), ["Ann One", "Anna Berg"])
+  debug_assert(field.text() == "" && field.focused() && suggest_test_seen(t).length() == 0, "holds \{field.text()}, suggests \{suggest_test_seen(t).join(", ")}")
+  // (the pointer rests where the list comes up)
+  t.type_text("oy")
+  desktop_audit::walk_on(t, 30)
+  held("typed again", suggest_test_seen(t), ["Émile Roy"])
+  t.key(ui::key_code_enter)
+  desktop_audit::walk_on(t, 30)
+  held("Return, none lit", tokens.untracked(), ["Ann One", "Anna Berg", "oy"])
+  t.type_text("ro")
+  desktop_audit::walk_on(t, 30)
+  t.key(ui::key_code_enter)
+  desktop_audit::walk_on(t, 30)
+  held("begun so, and Return", tokens.untracked(), ["Ann One", "Anna Berg", "oy", "Émile Roy"])
+  t.type_text("Ed, ")
+  desktop_audit::walk_on(t, 30)
+  held("a comma", tokens.untracked(), ["Ann One", "Anna Berg", "oy", "Émile Roy", "Ed"])
+  held("nothing more suggested", suggest_test_seen(t), [])
+}
+
+test "suggest: a TokenField pressed with nothing typed shows all there are, none lit; put away by Escape, Return makes a token of what is typed" {
+  let field = ui::Field::new()
+  let tokens : signals::Signal[Array[String]] = signals::signal([])
+  let told : Array[String] = []
+  let t = dialog_test_window(test_support_preset(), told, fn(p) {
+    let _ = TokenField(p, tokens=fn() { tokens.get() }, on_add=fn(x) { tokens.set(collections::arr_concat(tokens.untracked(), [x])) }, on_remove=fn(_i) { () }, field~, placeholder=fn() { "" }, label=fn() { "To" }, suggestions=fn(typed) { select_found(suggest_test_people(), typed) })
+  })
+  let held = fn(what : String, now : Array[String], want : Array[String]) {
+    desktop_audit::walk_on(t, 30)
+    debug_assert(now == want, "\{what}: \{now.join(", ")}")
+  }
+  desktop_audit::walk_on(t, 30)
+  let (x, y, w, h) = t.get(view::Role::Combobox).rect
+  t.tap(x + w / 2.0, y + h / 2.0)
+  desktop_audit::walk_on(t, 30)
+  held("pressed, empty", suggest_test_seen(t), ["Ann One", "Anna Berg", "Émile Roy", "Cid Lane"])
+  t.key(ui::key_code_enter)
+  held("none of them lit unasked", tokens.untracked(), [])
+  t.type_text("an")
+  desktop_audit::walk_on(t, 30)
+  t.key(ui::key_escape)
+  desktop_audit::walk_on(t, 30)
+  held("Escape", suggest_test_seen(t), [])
+  t.key(ui::key_code_enter)
+  held("Return", tokens.untracked(), ["an"])
+}
+
+test "suggest: a long list is no taller than the room beside its field, and what the keys go to is in sight" {
+  let field = ui::Field::new()
+  let bad : Array[String] = []
+  let towns : Array[SelectOption] = []
+  for i in 0..<40 { towns.push(SelectOption::new("\{i}", "Town \{i}")) }
+  for top in [40.0, 240.0] {
+    let t = ui::Tester::tree(test_support_window(test_support_preset(), fn(p) {
+      let _ = p.box(fn(b) { let _ = b.height(view::Live::Is(Some(top))) })
+      let _ = Input(p, field~, label=fn() { "City" }, suggestions=fn(typed) { select_found(towns, typed) })
+    }), w=480.0, h=360.0, platform=0)
+    field.set("")
+    field.focus()
+    t.type_text("town")
+    desktop_audit::walk_on(t, 40)
+    let (_, fy, _, fh) = t.get(view::Role::Combobox).rect
+    for _ in 0..<12 { t.key(ui::key_code_down) }
+    desktop_audit::walk_on(t, 40)
+    let (_, y, _, h) = t.get(view::Role::Listbox).rect
+    let (_, ry, _, rh) = t.get(view::Role::Option, label="Town 11").rect
+    if y < 0.0 || y + h > 360.0 || (y < fy + fh && y + h > fy) || h < 100.0 { bad.push("\{top}: the list \{y} to \{y + h}, the field \{fy} to \{fy + fh}") }
+    if ry < y - 0.5 || ry + rh > y + h + 0.5 { bad.push("\{top}: row \{ry} to \{ry + rh} of \{y} to \{y + h}") }
+  }
+  if bad.length() > 0 { abort(bad.join("\n")) }
+}
+
+test "suggest: a field there to be read alone suggests nothing; turned so with its list up, that closes and gives it nothing" {
+  let field = ui::Field::new()
+  let fixed = signals::signal(false)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = Field(p, label=fn() { "To" }, read_only=fn() { fixed.get() }, children=fn(c) {
+      let _ = Input(c, field~, suggestions=fn(typed) { select_found(suggest_test_people(), typed) })
+    })
+  })
+  field.focus()
+  t.type_text("an")
+  desktop_audit::walk_on(t, 40)
+  let (x, y) = test_support_mid_of(t, view::Role::Option, "Anna Berg")
+  fixed.set(true)
+  t.tap(x, y)
+  desktop_audit::walk_on(t, 40)
+  assert_eq(suggest_test_seen(t), [])
+  assert_eq(field.text(), "an")
+  field.focus()
+  t.key(ui::key_code_down)
+  desktop_audit::walk_on(t, 40)
+  assert_eq(suggest_test_seen(t), [])
+}
+
+test "suggest: words typed since one was lit are given up as they stand, though the list is as it was" {
+  let field = ui::Field::new()
+  let told : Array[String] = []
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = Input(p, field~, label=fn() { "To" }, suggestions=fn(typed) { select_found(suggest_test_people(), typed) }, on_submit=fn(s) { told.push(s) })
+  })
+  field.focus()
+  t.type_text("ann")
+  t.key(ui::key_code_down)
+  t.type_text(" ")
+  desktop_audit::walk_on(t, 30)
+  assert_eq(suggest_test_seen(t), ["Ann One", "Anna Berg"])
+  t.key(ui::key_code_enter)
+  assert_eq(told, ["ann "])
+}
+
+test "suggest: what is typed in a TokenField is all of one's name, or begins one that stands lower: that one is lit, not the first" {
+  let field = ui::Field::new()
+  let tokens : signals::Signal[Array[String]] = signals::signal([])
+  let told : Array[String] = []
+  let t = dialog_test_window(test_support_preset(), told, fn(p) {
+    let _ = TokenField(p, tokens=fn() { tokens.get() }, on_add=fn(x) { tokens.set(collections::arr_concat(tokens.untracked(), [x])) }, on_remove=fn(_i) { () }, field~, placeholder=fn() { "" }, label=fn() { "To" }, suggestions=fn(typed) {
+      select_found(collections::arr_map(["Rye flour", "Rye", "Handout", "Outdoors"], fn(x) { SelectOption::new(x, x) }), typed)
+    })
+  })
+  for e in [("rye", "Rye"), ("out", "Outdoors")] {
+    desktop_audit::walk_on(t, 30)
+    let (x, y, w, h) = t.get(view::Role::Combobox).rect
+    t.tap(x + w / 2.0, y + h / 2.0)
+    t.type_text(e.0)
+    desktop_audit::walk_on(t, 30)
+    t.key(ui::key_code_enter)
+    desktop_audit::walk_on(t, 30)
+    debug_assert(tokens.untracked().contains(e.1), "\{e.0}: \{tokens.untracked().join(", ")}")
+  }
+}

@@ -121,7 +121,7 @@ shows it, and the worst frame of a motion counts, not the middle one. The benche
 its longest frame, and on the Desktop how many a run went past that (`>budget/run`).
 
 - **A frame costs what is seen and what changed, never what there is.** The lines in sight alone are made
-  (`pan_lines_in_sight`); an answer that goes on is read on from its last paragraph; a query looks through words read once; rows
+  (`rows_near`); an answer that goes on is read on from its last paragraph; a query looks through words read once; rows
   are ordered by the shared sort (`arr_sort_by`), never by a loop of one's own. Ask of each loop how long it is for ten thousand.
 - **What opens makes what its first frame shows.** What shows the pointer, a press or a key's focus is bound as the first of them
   comes (`pressable_later`), a band as a range first runs through a day. What is put off is there on the frame it is asked for, or
@@ -179,8 +179,7 @@ Each was seen; none is only suspected. The first list is worth the most: one men
 - **Words that turn in the change that puts a row in elsewhere.** The rows that were there are drawn over the new one for some
   100 ms (a button's, a toggle's or a change's tag's words). Two ways set out at one moment, and the later goes by the
   earlier. One mend was tried and refused by the Tester.
-- **Too many told of one write.** Past 64 readers a Tester stops: a `CodeBlock` of more than thirty lines whose language turns
-  (each line reads `lang` twice; `code_block_lines` could carry it), a `CommentThread` of eight told anew.
+- **Too many told of one write.** Past 64 readers a Tester stops: a `CommentThread` of eight told anew.
 - **A row said in points where words grow.** A `BillingSchedule`'s lanes at letters of 2, "Thought for 3s" in an answer at 1.5.
   The way is `row_grown`.
 
@@ -228,8 +227,6 @@ Each was seen; none is only suspected. The first list is worth the most: one men
 - A list and a `DisclosureGroup` in a box of its own under it, set one after the other in one frame but not in one `batch`: the
   card's foot leaves what stands under it, by up to 10 pt, and comes back. In one `batch` they go together.
 - In a code block in the dark key words read `Lc` 57.9 and numbers 59.5, under the 60 of words (`md_editor.pion`).
-- A `Button` in a column that stretches it, without `fill`, is seen as wide as its words and takes a finger over the whole column
-  (its `hit` in `button.pion`).
 - The button back to the newest (`fab.pion`) goes down behind the composer, and shows again under it for some 60 ms.
 - `MessageBubble` has no failed, no retry, no run of several from one person, and does not say whose words they are to a screen
   reader.
@@ -305,8 +302,8 @@ stand 1.5 pt under the middle.
 
 ## Landing it
 
-- **Open a pull request only when you are asked to**, and take `main` in often, a conflict settled by hand and the whole suite
-  after it.
+- **Open a pull request only when you are asked to.** Go on on one branch until it is merged, and take `main` in often: a
+  conflict settled by hand, and the whole suite after it.
 - **A commit has a person as its author and no trailer**: `python3 scripts/check_hygiene.py --commits origin/main` refuses the
   rest, and `gates.sh --commits` with it, so the Linux check of a pull request runs no test while an agent's commits are in it.
   They are written again before it lands: on a new branch from `main`, `git merge --squash`, then `git commit --author` with

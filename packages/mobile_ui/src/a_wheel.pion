@@ -24,8 +24,8 @@ import "view"
 
 ///| How tall one row pitch of a wheel stands: compact `wheel_row_pt` (`36pt`) at Dynamic Type `1.0`, growing cleanly
 ///| with Dynamic Type so `1.3×` never clips or overlaps.
-pub fn wheel_row_h(_v : view::View) -> Double {
-  let line = (a_wheel_style.line() * mobile_tokens::type_scale() + mobile_tokens::sp_4).ceil()
+pub fn wheel_row_h(v : view::View) -> Double {
+  let line = (mobile_tokens::style_line_of(v, a_wheel_style) + mobile_tokens::sp_4).ceil()
   if line > mobile_tokens::wheel_row_pt { line } else { mobile_tokens::wheel_row_pt }
 }
 
@@ -180,21 +180,38 @@ let a_wheel_style : mobile_tokens::TextStyle = mobile_tokens::TextStyle::Title2
 ///|
 let a_wheel_weight : Int = mobile_tokens::w_regular
 
-///| How wide `s` is written on a wheel in `v` (`size` as drawn, where it is not the wheel's own there): figures of one width.
-fn a_wheel_words_w(v : view::View, s : String, size? : Double) -> Double {
-  words_width(v, s, a_wheel_style, weight=a_wheel_weight, tabular=true, size?=size).ceil()
+///| Their size grown by all of Dynamic Type, not drawn down.
+fn a_wheel_size() -> Double {
+  ui::sp_at(mobile_tokens::type_scale(), a_wheel_style.size())
 }
 
-///| How wide the widest of `count` items `item` gives (and optional `tail`) is written on a wheel in `v` (`size`: a_wheel_words_w's).
-fn a_wheel_widest(v : view::View, count : Int, item : (Int) -> String, extra : Option[String], size? : Double) -> Double {
+///| How many of a wheel's rows are made at once.
+let a_wheel_some : Int = 4
+
+///| How wide `s` is written on a wheel in `v` (`size` as drawn, where it is not the wheel's own there): figures of one width.
+fn a_wheel_words_w(v : view::View, s : String, size? : Double) -> Double {
+  words_width(v, s, a_wheel_style, weight=a_wheel_weight, tabular=true, size?=size)
+}
+
+///| Which of `count` items `item` gives (and `extra`) is written widest on a wheel in `v`, by its words at the type's own
+///| size: whatever size they are drawn down to, it is the same one (told by their widths unrounded: of two as wide to the
+///| point, the other may be the wider one at another size).
+fn a_wheel_widest(v : view::View, count : Int, item : (Int) -> String, extra : Option[String]) -> Option[String] {
+  let size = a_wheel_size()
+  let mut widest = extra
   let mut most = match extra {
-    Some(s) => a_wheel_words_w(v, s, size?=size)
-    None => 0.0
+    Some(s) => a_wheel_words_w(v, s, size~)
+    None => -1.0
   }
   for i in 0..<count {
-    most = most.max(a_wheel_words_w(v, item(i), size?=size))
+    let s = item(i)
+    let w = a_wheel_words_w(v, s, size~)
+    if w > most {
+      most = w
+      widest = Some(s)
+    }
   }
-  most
+  widest
 }
 
 ///| How wheels standing side by side fit in `room`: how far their words are drawn down (`1`: as they are) and the room
@@ -239,6 +256,14 @@ struct WheelLive {
   owner : view::NodeId
   snap : () -> Int
   put : (Int) -> Unit
+}
+
+///| Rows of a wheel made together: no more than their room, out of sight, or near what is in sight.
+#derive(Eq)
+enum WheelRows {
+  Room
+  Far
+  Near
 }
 
 ///| One wheel row bound to its per-row `WheelRowPose` signal (updated in O(1) for the visible window only, so
@@ -375,10 +400,8 @@ fn wheel_in(
       let cn = count_now()
       if cn <= 0 { 0 } else { wheel_row_at(sc.drawn_now(), row(), cn) }
     })
-    let _ = w
-    .shrink(view::Live::Is(0.0))
-    .width(view::Live::By(fn() {
-      let min_w = hit_of(w)
+    // (every item measured once, not again as the room beside them changes nor as they are drawn down to it)
+    let widest = w.memo(fn() {
       let extra = match tail {
         Some(f) =>
         match f() {
@@ -387,12 +410,16 @@ fn wheel_in(
         }
         None => None
       }
-      let ww = if n <= 0 && extra is None {
-        0.0
-      } else {
-        a_wheel_widest(w, n, item, extra) + 2.0 * side()
+      a_wheel_widest(w, n, item, extra)
+    })
+    let _ = w
+    .shrink(view::Live::Is(0.0))
+    .width(view::Live::By(fn() {
+      let least = hit_of(w)
+      match widest() {
+        Some(words) => Some((a_wheel_words_w(w, words).ceil() + 2.0 * side()).max(least))
+        None => Some(least)
       }
-      Some(if ww > min_w { ww } else { min_w })
     }))
     .height(view::Live::By(fn() { Some(wheel_view_h(w)) }))
     if n > 0 || tail is Some(_) {
@@ -483,6 +510,26 @@ fn wheel_in(
       }
       let half_win = mobile_tokens::wheel_cull_rows.ceil().to_int()
       let init_c = init_pos.floor().to_int()
+      // (its rows are made some at a time: at first those that can be seen, the others in the quiet once it has come up,
+      // so that none is made as it turns; one turned before that makes what comes into sight)
+      // (`near`: in the size said now; the others keep the one they were last written in till they come into sight)
+      let made : Array[signals::Signal[WheelRows]] = []
+      for k in 0..<((n + a_wheel_some - 1) / a_wheel_some) {
+        let near = k * a_wheel_some <= init_c + half_win + 1 && (k + 1) * a_wheel_some > init_c - half_win
+        made.push(signals::signal(if near { WheelRows::Near } else { WheelRows::Room }))
+      }
+      let rest = ui::when_idle(fn(deadline) {
+        for some in made {
+          if deadline.time_left() <= 0.0 {
+            return false
+          }
+          if some.untracked() == WheelRows::Room {
+            some.set(WheelRows::Far)
+          }
+        }
+        true
+      }, budget=mobile_tokens::frame_budget_ms / 2.0)
+      let _ = w.owns(fn() { rest.cancel() })
       let active_lo : signals::Ref[Int] = ui::ref_new(if init_c - half_win < 0 { 0 } else { init_c - half_win })
       let active_hi : signals::Ref[Int] = ui::ref_new(if init_c + half_win + 1 >= total_slots { total_slots - 1 } else { init_c + half_win + 1 })
       // (single O(1) sliding-window pose dispatcher: updates only rows in the visible cylinder so sc.drawn_now() never
@@ -502,6 +549,13 @@ fn wheel_in(
         let prev_lo = active_lo.v
         let prev_hi = active_hi.v
         let culled = wheel_row_pose(mobile_tokens::wheel_cull_rows + 1.0, r, reduced_motion=rm)
+        for k in (prev_lo.min(lo) / a_wheel_some)..<(prev_hi.max(hi) / a_wheel_some + 1).min(made.length()) {
+          if k * a_wheel_some <= hi && (k + 1) * a_wheel_some > lo {
+            made[k].set(WheelRows::Near)
+          } else if made[k].untracked() == WheelRows::Near {
+            made[k].set(WheelRows::Far)
+          }
+        }
         signals::batch(fn() {
           if prev_lo <= prev_hi {
             for i = prev_lo; i <= prev_hi; i = i + 1 {
@@ -519,6 +573,9 @@ fn wheel_in(
       }, at_start=false)
       // (its ends faded by each row's own `alpha` alone: a fade of the scroll's would be drawn into every row's layer, and
       // so draw it anew on each frame it turns)
+      // (a finger going up or down on it is its own on its last row too: what it stands in, a sheet or a page that
+      // scrolls, never goes on with it)
+      let _ = w.claims(fn(dx, dy) { dy.abs() > mobile_tokens::press_slop() && dy.abs() >= dx.abs() }).on_drag(fn(_d) { () })
       // (a box of its own: a finger on the wheel is its scroll's, never the slider's)
       let _ = w.box(fn(turns : view::View) -> Unit {
         let _ = turns.fill().scrolls(sc, fades=false, fn(col : view::View) -> Unit {
@@ -527,9 +584,26 @@ fn wheel_in(
             let pad = (wheel_view_h(w) - row()) / 2.0
             (0.0, pad, 0.0, pad)
           }))
-          for i in 0..<n {
-            let _ = col.box(fn(r : view::View) -> Unit {
-              a_wheel_row(r, row, poses[i], fn() { item(i) })
+          for k in 0..<made.length() {
+            let first = k * a_wheel_some
+            let last = (first + a_wheel_some).min(n)
+            col.pick(fn() { made[k].get() != WheelRows::Room }, at_once=true, contents=true, fn(some, there) {
+              if there {
+                let scale = signals::ref_new(signals::untracked(fn() { mobile_tokens::type_scale_here(w) }))
+                mobile_tokens::provide_type_scale(some, fn() {
+                  if made[k].get() == WheelRows::Near {
+                    scale.v = mobile_tokens::type_scale_here(w)
+                  }
+                  scale.v
+                })
+                for i in first..<last {
+                  let _ = some.box(fn(r) { a_wheel_row(r, row, poses[i], fn() { item(i) }) })
+                }
+              } else {
+                let _ = some.box(fn(room) {
+                  let _ = room.shrink(view::Live::Is(0.0)).height(view::Live::By(fn() { Some((last - first).to_double() * row()) }))
+                })
+              }
             })
           }
           match tail {

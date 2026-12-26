@@ -1,0 +1,166 @@
+///| The team: its people, what each of them is told, and the team itself.
+
+import "collections"
+import "desktop_ui"
+import "headless_core"
+import "invar_icons"
+import "signals"
+import "ui"
+import "view"
+
+///| Whether someone is in the team, asked in and not here yet, or was once (what they borrowed keeps their name).
+#derive(Eq)
+pub enum Standing {
+  Here
+  Invited
+  Gone
+}
+
+///| `seen`: when they last did something here, as `ui::wall_ms` counts; of someone invited, when they were asked.
+#derive(Eq)
+pub struct Person {
+  id : String
+  name : String
+  email : String
+  role : String
+  standing : Standing
+  seen : Double
+  photo : Option[desktop_ui::ImagePicked]
+}
+
+///| One thing one can be told of, and where.
+#derive(Eq)
+pub struct Rule {
+  name : String
+  email : Bool
+  app : Bool
+}
+
+#derive(Eq)
+pub struct Notify {
+  paused : Bool
+  rules : Array[Rule]
+}
+
+#derive(Eq)
+pub struct Team {
+  name : String
+  logo : Option[desktop_ui::ImagePicked]
+}
+
+///| Who sits before the window.
+pub let me : String = "#1"
+
+///| What a person can be made, and what each of these may do. The owner is one, and stays it.
+pub let roles : Array[(String, String)] = [
+  ("Admin", "Manages equipment, people and settings"),
+  ("Member", "Borrows, lends and takes back"),
+]
+
+///| Their name; of someone invited, who has not said it yet, their address.
+pub fn Person::called(self : Person) -> String {
+  if self.name == "" { self.email } else { self.name }
+}
+
+pub fn Store::person(self : Store, id : String) -> Person {
+  person_in(self.people.get(), id)
+}
+
+fn person_in(all : Array[Person], id : String) -> Person {
+  let blank = Person::{ id, name: "", email: "", role: "", standing: .Gone, seen: 0.0, photo: None }
+  collections::arr_find_first(all, fn(p) { p.id == id }).unwrap_or(blank)
+}
+
+///| Those of one standing. Whatever counts people counts these, so no two places say another number.
+pub fn Store::standing(self : Store, as_ : Standing) -> Array[Person] {
+  collections::arr_filter(self.people.get(), fn(p) { p.standing == as_ })
+}
+
+///| Who has `kit`; someone without a name where nobody has.
+pub fn Store::holder(self : Store, kit : Kit) -> Person {
+  self.person(match kit.loan() { Some(l) => l.who; None => "" })
+}
+
+///| `change` for the one person with this `id`.
+pub fn Store::change_person(self : Store, id : String, said : String, now~ : (Person) -> Person, back? : (Person) -> Person) -> Unit {
+  let one = fn(f : (Person) -> Person) { fn(all : Array[Person]) { collections::arr_map(all, fn(p) { if p.id == id { f(p) } else { p } }) } }
+  self.change(self.people, said, tells=person_told(id), now=one(now), back?=match back { Some(f) => Some(one(f)); None => None })
+}
+
+fn person_told(id : String) -> (Array[Person]) -> Change {
+  fn(all) { .PersonIs(person_in(all, id)) }
+}
+
+pub fn Store::set_role(self : Store, who : Person, role : String) -> Unit {
+  self.change_person(who.id, "\{who.called()}: \{role}", now=fn(p) { Person::{ ..p, role } }, back=fn(p) { Person::{ ..p, role: who.role } })
+}
+
+///| Takes someone out of the team, or their invitation back. What they have stays under their name.
+pub fn Store::let_go(self : Store, who : Person) -> Unit {
+  let said = "\{who.called()} is no longer \{if who.standing is Invited { "invited" } else { "in the team" }}"
+  self.change_person(who.id, said, now=fn(p) { Person::{ ..p, standing: .Gone } }, back=fn(p) { Person::{ ..p, standing: who.standing } })
+}
+
+///| Asks someone in. Who was here once comes back as who they were.
+pub fn Store::invite(self : Store, email : String, role : String) -> Unit {
+  let all = self.people.untracked()
+  let was = collections::arr_find_first(all, fn(p) { p.email == email }).unwrap_or(person_in(all, "#\{self.new_id()}"))
+  let one = Person::{ ..was, email, role, standing: .Invited, seen: ui::wall_ms() }
+  let said = "\{email} is invited"
+  self.tell(said)
+  self.change(self.people, said, tells=person_told(one.id), now=fn(all) { collections::arr_concat(collections::arr_filter(all, fn(p) { p.id != one.id }), [one]) })
+}
+
+pub fn Store::change_team(self : Store, said : String, now~ : (Team) -> Team, back? : (Team) -> Team) -> Unit {
+  self.change(self.team, said, tells=fn(team) { .TeamIs(team) }, now~, back?=back)
+}
+
+///| Deletes the team; `done` hears whether it is. Nothing brings it back, so it is not shown before the server has done it.
+pub fn Store::end(self : Store, done : (Bool) -> Unit) -> Unit {
+  (self.server.tell)(.TeamGone, fn(gone) {
+    self.ended.set(gone)
+    done(gone)
+  })
+}
+
+pub fn Store::change_notify(self : Store, now : (Notify) -> Notify) -> Unit {
+  self.change(self.notify, "Notifications changed", tells=fn(notify) { .NotifyIs(notify) }, now~)
+}
+
+///| What is wrong with `email` as the address of `who` ("": of someone new). Only a letter that arrives proves one.
+pub fn Store::email_wrong(self : Store, email : String, who~ : String = "") -> Option[String] {
+  let parts = email.split("@")
+  let host = if parts.length() == 2 { parts[1].split(".") } else { [] }
+  if parts[0] == "" || host.length() < 2 || collections::arr_any(host, fn(part) { part == "" }) || email.contains(" ") {
+    return Some("Write it like name@example.com")
+  }
+  let other = collections::arr_find_first(self.people.get(), fn(p) { p.email == email && p.id != who && !(p.standing is Gone) })
+  if other is None { None } else { Some("\{email} is here already, or invited.") }
+}
+
+///| An address as it is kept, whatever way it was typed.
+pub fn email_typed(field : ui::Field) -> String {
+  headless_core::ascii_lower(field.text()).trim().to_string()
+}
+
+///| `picture`, or the first letters of `name` where there is none.
+pub fn face(picture : Option[desktop_ui::ImagePicked], name : String) -> desktop_ui::AvatarContent {
+  match picture {
+    Some(p) => .Image(p.src)
+    None => .Initials(desktop_ui::item_initials(name))
+  }
+}
+
+///| The team's logo, or its first letter.
+pub fn Team::face(self : Team) -> desktop_ui::AvatarContent {
+  face(self.logo, self.name.split(" ")[0].to_string())
+}
+
+///| A person's picture, a letter for someone who has not come yet. Its colour goes by who they are, not by their name: renamed,
+///| they keep it.
+pub fn PersonFace(parent : view::View, who : () -> Person, size~ : desktop_ui::AvatarSize = .M) -> Unit {
+  let (content, tint_by) = (fn() -> desktop_ui::AvatarContent { if who().standing is Invited { .Glyph(invar_icons::mail()) } else { face(who().photo, who().name) } }, fn() -> desktop_ui::AvatarTint {
+    if who().standing is Invited { .Neutral } else { desktop_ui::avatar_tint_of(who().id) }
+  })
+  desktop_ui::Avatar(parent, content~, tint_by~, size~)
+}

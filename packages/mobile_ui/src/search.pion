@@ -1,6 +1,6 @@
 ///| The search field (`SPEC.md` §2.11): `44pt` of the well grey, a field's corners (or a floating capsule at a screen's foot), a
 ///| magnifier at its start, its words `17pt`, a clear button while it holds words, and a Cancel that slides in beside it
-///| while it has the keyboard, the capsule narrowing as it comes. The capsule gives Cancel its room in one layout; the
+///| while a search is on (`search_on`), the capsule narrowing as it comes. The capsule gives Cancel its room in one layout; the
 ///| way there is drawn (its ground drawn narrower, Cancel and the clear button moved and faded), nothing laid out again.
 
 import "hostapi"
@@ -11,19 +11,25 @@ import "signals"
 import "ui"
 import "view"
 
-///| How wide Cancel's button is: its words (in `s`, Body unless said), never less than a finger's reach.
-fn cancel_width(label : String, hit : Double, v? : view::View, s~ : mobile_tokens::TextStyle = mobile_tokens::TextStyle::Body) -> Double {
-  let w = words_width_in(v, label, s, size=s.size() * mobile_tokens::type_scale(), weight=s.weight()).ceil()
+///| How wide Cancel's button is: its words (in `s`, the field's), never less than a finger's reach.
+fn cancel_width(v : view::View, label : String, hit : Double, s : mobile_tokens::TextStyle) -> Double {
+  let w = words_width(v, label, s, weight=s.weight()).ceil()
   if w > hit { w } else { hit }
 }
 
-///| Cancel: its words in accent (in `style`, the field's), a finger's reach at least, taking no focus (the field keeps
-///| the caret as it is pressed). Pressed, it empties the field, lets the keyboard go and tells `on_cancel`.
+///| Whether a search in `field` is on (followed): it has the keyboard, or words that narrow what is under it. What a
+///| `ScopeBar`'s `shown` asks, and a page that shows its results in place of what it held.
+pub fn search_on(field : ui::Field) -> Bool {
+  field.focused() || field.text() != ""
+}
+
+///| Cancel: its words in accent (in `style`, the field's), a finger's reach at least, taking no focus (the field keeps the
+///| caret as it is pressed) but where the field has it no more: the search is ended by Tab too. Pressed, `cancel`.
 fn search_cancel(
   parent : view::View,
   field : ui::Field,
   label : () -> String,
-  on_cancel : Option[() -> Unit],
+  cancel : () -> Unit,
   disabled : () -> Bool,
   style~ : mobile_tokens::TextStyle = mobile_tokens::TextStyle::Body,
 ) -> view::View {
@@ -31,15 +37,13 @@ fn search_cancel(
     if signals::untracked(disabled) {
       return
     }
-    field.set("")
-    field.let_go()
-    if on_cancel is Some(f) { f() }
+    cancel()
   }, feel=PressFeel::None, children=fn(b : view::View) -> Unit {
     let _ = b.center()
     let lbl = Label(b, text=label, style~, ink=Ink::Accent, trim=true)
     pressable_sink_of(lbl, by=b)
   })
-  b.focusable(view::Live::Is(false))
+  b.focusable(view::Live::By(fn() { !field.focused() }))
 }
 
 ///| How big a search field is: `Regular` (`44pt`, Body words) or `Compact` (`36pt`, Subheadline words and Cancel, a
@@ -54,11 +58,14 @@ pub enum SearchFieldSize {
 }
 
 ///| A search field showing and editing `field`. `placeholder` while empty, `label` what a screen reader calls it; the
-///| keyboard's action key reads Search and gives the words to `on_submit`. While it has the keyboard, Cancel
-///| slides in at its end on the move spring, the capsule narrowing with it: laid out once as the keyboard comes or goes,
+///| keyboard's action key reads Search and gives the words to `on_submit`. While the search is on (`search_on`), Cancel
+///| slides in at its end on the move spring, the capsule narrowing with it: laid out once as it comes or goes,
 ///| every frame between drawn (the capsule's ground drawn as wide as it is on its way, Cancel moved and faded), so a
 ///| change mid-way turns from where it is drawn. Motion reduced, the capsule is at once as wide as it comes to and
-///| Cancel fades. Cancel empties it, lets the keyboard go and tells `on_cancel`. `floating`: the floating ground and
+///| Cancel fades. Cancel empties it, lets the keyboard go and tells `on_cancel`; so do Android's Back
+///| and the Escape key while the search is on (`search_on`), in a sheet with words in it alone: with none they are the
+///| sheet's. The action key lets the keyboard go too, its words staying: what
+///| was found stands under it. `floating`: the floating ground and
 ///| its shadow, `48pt` tall with a primary magnifier, for a screen's foot. `disabled`: drawn at `press_off_alpha`,
 ///| takes no input, clear, cancel or submit and no focus but what it has, the keyboard let go at once. `size`: `Compact`
 ///| (`SearchFieldSize`) draws it `36pt` tall in Subheadline words, its reach standing round it; ignored while `floating`.
@@ -74,6 +81,7 @@ pub fn SearchField(
   disabled~ : () -> Bool = fn() { false },
   size~ : SearchFieldSize = SearchFieldSize::Regular,
 ) -> view::View {
+  let disabled = pressable_followed(parent, disabled)
   let compact = size == SearchFieldSize::Compact && !floating
   // (the field's height, its sides, its magnifier and the room after it, and its words)
   let (h, pad_x, icon, icon_gap, words) = if floating {
@@ -86,15 +94,32 @@ pub fn SearchField(
   parent.box(fn(s : view::View) -> Unit {
     let hit = hit_of(s)
     let off = pressable_off_in(s, disabled)
-    let focused = fn() { !off() && field.focused() }
+    let cancel = fn() -> Unit {
+      field.set("")
+      field.let_go()
+      if on_cancel is Some(f) { f() }
+    }
+    // (in a sheet a search with no words ends with the sheet: one Back or Escape, not two)
+    let in_sheet = sheet_holds(parent)
+    let on = fn() { !off() && search_on(field) && !(in_sheet && field.text() == "") }
+    let _ = s.on_focused_key(fn(k : view::Key) -> Bool {
+      if k.code == ui::key_escape && k.mods == 0 && signals::untracked(on) {
+        cancel()
+        return true
+      }
+      false
+    })
+    s.show(on, fn(bk : view::View) -> Unit {
+      let _ = bk.over(view::Live::Is(true)).points(view::Live::Is(false)).takes_back(cancel)
+    }, at_once=true)
     // (Cancel's room: what the capsule gives up for it, its words as wide as the type is set; shared per component via
     // View::memo so motion callbacks and bindings read the measured width without shaping on every frame, disposed with s)
-    let room = s.memo(fn() { mobile_tokens::search_cancel_gap + cancel_width(words_here(s).common.cancel, hit, v=s, s=words) })
-    // (where Cancel stands: `0` at rest, `1` with the keyboard; at once with motion reduced. A unit of it moves Cancel,
+    let room = s.memo(fn() { mobile_tokens::search_cancel_gap + cancel_width(s, words_here(s).common.cancel, hit, words) })
+    // (where Cancel stands: `0` at rest, `1` while the search is on; at once with motion reduced. A unit of it moves Cancel,
     // the capsule's end and the clear button its room, never past it: the capsule makes way for Cancel)
-    let slide = mobile_tokens::way_on(s, focused, spec=mobile_tokens::m_move, reach=signals::untracked(room), tint=0.0, marks_turn=true, gives=false)
+    let slide = mobile_tokens::way_on(s, on, spec=mobile_tokens::m_move, reach=signals::untracked(room), tint=0.0, marks_turn=true, gives=false)
     // (how much of Cancel shows: with it, and a short fade with motion reduced)
-    let fade = m_field_fade_on(s, focused, spec=mobile_tokens::m_move, tint=fn() {
+    let fade = m_field_fade_on(s, on, spec=mobile_tokens::m_move, tint=fn() {
       mobile_tokens::fade_tint(surface_fill_here(s), mobile_tokens::theme(s).accent)
     })
     // (how much wider the capsule is drawn than it is laid out at `t`: none at rest)
@@ -129,6 +154,7 @@ pub fn SearchField(
       // (floating, a capsule as the composer is; in a page, a field's corners)
       let r = if floating { mobile_tokens::r_capsule(h) } else { mobile_tokens::field_r }
       let _ = surface(c, if floating { SurfaceKind::Floating } else { SurfaceKind::Well }, radius=if floating { SurfaceRadius::Half(h) } else { SurfaceRadius::R(r) }, drawn_by=drawn, liquid?=if floating { Some(LiquidLook::sheet()) } else { None })
+      m_field_ground(c, field, disabled)
       let _ = Glyph(c, name=invar_icons::search(), size=icon, ink=if floating { Ink::Primary } else { Ink::Secondary })
       let _ = c.box(fn(slot : view::View) -> Unit {
         let body = words
@@ -142,13 +168,14 @@ pub fn SearchField(
           field,
           disabled=off,
           placeholder_by=placeholder,
-          size_by=fn() { field_type_size(body) },
-          line_by=fn() { field_type_line(body) },
+          size_by=fn() { words_told(slot, body).0 },
+          line_by=fn() { words_told(slot, body).1 },
           max_lines=1,
           ime_action=hostapi::ime_action_search,
           submitted=fn(text : String) {
             if !signals::untracked(off) {
               if on_submit is Some(go) { go(text) }
+              field.let_go()
             }
           },
           label_by=label,
@@ -168,7 +195,7 @@ pub fn SearchField(
         let _ = mobile_tokens::moved_by_way(x, slide, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) { (wider_at(t), 0.0) })
       }, disabled~)
     })
-    // (Cancel's room, given at once as the keyboard comes and back to the capsule as it goes)
+    // (Cancel's room, given at once as the search comes on and back to the capsule as it ends)
     let _ = s.box(fn(r : view::View) -> Unit {
       let _ = r.shrink(view::Live::Is(0.0)).width(view::Live::By(fn() { Some(if slide.target() > 0.0 { room() } else { 0.0 }) }))
     })
@@ -181,7 +208,7 @@ pub fn SearchField(
       .center()
       .group_alpha(view::Live::By(fn() { fade.shown(x) }))
       let _ = mobile_tokens::moved_by_way(x, slide, fn(_w : Double, _h : Double, t : Double) -> (Double, Double) { (signals::untracked(room) * (1.0 - slide.value_at(t)), 0.0) })
-      let b = search_cancel(x, field, fn() { words_here(x).common.cancel }, on_cancel, disabled, style=words)
+      let b = search_cancel(x, field, fn() { words_here(x).common.cancel }, cancel, disabled, style=words)
       let _ = b.width(view::Live::By(fn() { Some(room() - mobile_tokens::search_cancel_gap) })).height(view::Live::Is(Some(hit)))
     }, at_once=true)
   })

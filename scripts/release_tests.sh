@@ -15,6 +15,10 @@ if [ -z "${PIONC:-}" ]; then
   . packages/playground/pion-env.sh
 fi
 python3 -B scripts/test_release_tests.py
+# (the whole of the guide for app authors: a pull request that raises a pin only compiles it; then as a person meets it, an
+# app pinned to this commit, made, seen and built for the web by one who may write in no folder but the app's)
+PIONC="$PIONC" python3 -B scripts/check_guide.py
+PIONC="$PIONC" python3 -B scripts/release_guide.py
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 python3 -B scripts/release_tests.py "$work/src"

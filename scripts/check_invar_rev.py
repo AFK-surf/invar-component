@@ -1,6 +1,6 @@
 """Check that every manifest and lock file pins Invar at the root pion.toml's one rev,
 that no manifest or lock file still references the retired mobile or component repository, and that
-every CI workflow and the playground's tools name one Pion compiler (`PION_SHA`).
+every CI workflow, the playground's tools and the guide's manifest name one Pion compiler (`PION_SHA`).
 
 The tool packages (desktop_shots, desktop_bench, mobile_shots, mobile_films, mobile_bench, playground,
 playground_window) are not workspace members: each has its own pion.toml and pion.lock. Moving the root's Invar rev
@@ -93,7 +93,7 @@ def check_invar_rev(root=None):
 
     compilers = {
         str(path.relative_to(root)): set(PION_SHA.findall(path.read_text(encoding="utf-8")))
-        for path in [*sorted((root / ".github" / "workflows").glob("*.yml")), root / "packages/playground/pion-env.sh"]
+        for path in [*sorted((root / ".github" / "workflows").glob("*.yml")), root / "packages/playground/pion-env.sh", root / "packages/invar_guide/pion.toml"]
         if path.exists()
     }
     if len(set().union(*compilers.values())) > 1:

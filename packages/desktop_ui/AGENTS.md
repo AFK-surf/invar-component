@@ -1,3 +1,7 @@
+> **Writing an app with this package? This page is not for you.** In the app's own folder run `new` of the `ui.py` that lies in the package beside this one:
+> `python3 …/packages/invar_guide/ui.py new`. It puts a `ui.py` into the app and leaves its pages alone; `python3 ui.py guide` is then the guide that fits the
+> version the app is pinned to. What follows is for those who change the library itself.
+
 # Working in invar-ui
 
 Rules for anyone (person or agent) changing this repository. Keep them true in what you change. Desktop components for
@@ -21,6 +25,16 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
 | Organisms and pages | `packages/desktop_ui/src/*.pion` past the above, `packages/desktop_pages` | Compose molecules; pages use public components only. |
 
 - Dependencies only point down: tokens import no `desktop_ui`; atoms read tokens; nothing imports Invar's `lg` or `glass`.
+- A control that a `Field` may name (`label?`) is called by `field_name_of`, makes itself that field's by `field_control` on
+  the node that says what it is (`FIELD_CONTROL`), and, where it takes the width of what it stands in, says once how wide it is
+  in a row, by `natural_w` on what it returns. What draws an edge of its own reads `field_invalid_here`. What lays rows says so
+  (`row_holds`), and neither a field nor a row is told to what opens over the page: a component asks what place it stands in
+  (`row_set_of`, `RowPlace`, `field_state_ctx`), never which other one holds it.
+- Every control asks once, first of all, whether it is off: `let disabled = pressable_off(parent, disabled)`, its own say or
+  that of what holds it. All it does, says and draws goes by that value, whatever the atoms it is made of ask for themselves
+  (each stands alone too); it fades itself once, by `pressable_off_alpha`. What holds controls and is off says it to them:
+  `pressable_goes_off` where it is off as one picture (a field, a row, a month's days), `pressable_tells_off` where each
+  control in it is (a form).
 - Invar icons follow the craft standard and motion vocabulary in `docs/invar-icons-spec.md`: shapes cut from true circles
   on one ladder of radii, tangent joints, a real silhouette, full and shared corners, flowing lines, few marks, no crumbs.
   A new icon moves only as the thing it shows moves in life (`icon_gesture`, on the beats of `icon_beat`); otherwise it
@@ -39,7 +53,7 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
 ## Two layers of rules
 
 - **Layer A, engineering invariants (never negotiable, whatever a look says):** four layers pointing down, painting
-  only in atoms, zero hard-coded values in `desktop_ui`, one ladder per measure, glass in one atom, `laid == 0` on a
+  only in atoms, zero hard-coded values in `desktop_ui`, one ladder per measure, glass in one atom, `tree_laid == 0` on a
   frame of motion and `idle == 0` at rest, every way through `go_way` / `go_way_from` / `put_way_at`, every press
   through `a_pressable.pion`, a focus ring always seen (at least `focus_w_least` wide, `focus_contrast_least` on its
   canvas), words that read on what they stand on (`ensure_lc`), hygiene. The gates hold these (`scripts/gates.sh`).
@@ -153,7 +167,7 @@ Rules for anyone (person or agent) changing this repository. Keep them true in w
 - Switching colours, corners, edges, finishes, the brand and its ink, the neutral, the contrast, the material, the
   canvas tone, the corner override, the control shape, the menus, the fields, a second brand colour or a wash (a wash's
   band, `WashExtent`, too), the optical strength (only `Auto` glyphs draw again) or a layered lift (`Elevation`, drawn by
-  `elevate` alone) lays nothing out (`laid == 0`; every edge is drawn inside its box and `shadow_float_room` is the
+  `elevate` alone) lays nothing out (`tree_laid == 0`; every edge is drawn inside its box and `shadow_float_room` is the
   largest lift of any finish, every layer of a layered lift within it); the motion feel draws nothing at all; density,
   the style's spacing, fonts, the display and body weights, the leading and the metrics lay out once, then the window rests (`idle == 0`). Tests
   hold them all (`desktop_ui/src/suite_switch_test.pion`).
@@ -170,7 +184,7 @@ under a regular sheet blurred, no bend, drawn once and at rest after) is a subtr
 
 ## Motion: 240 Hz
 
-- Frame budget `frame_budget_ms` (4.167 ms). On a frame of motion nothing lays out (`laid == 0`); at rest nothing is
+- Frame budget `frame_budget_ms` (4.167 ms). On a frame of motion nothing lays out (`tree_laid == 0`); at rest nothing is
   drawn (`idle == 0`; the one frame a screen at rest may draw is the system's text caret blinking where the keys are in
   a field, `desktop_audit::caret_blink_frames`); work never grows with how much data a component holds (windowed, not
   walked).
@@ -204,8 +218,8 @@ under a regular sheet blurred, no bend, drawn once and at rest after) is a subtr
   what `headless` makes doing so by itself; as `ui::field` does; one of a group gives them to the one beside
   it): never a component's own reading of `focused()`. `disabled` never says that a thing is not seen: that
   is `shown`, or its holder's `View::presses`, and lets go of them. Targets are at least `hit` (24pt).
-- What takes `disabled` hands it to all it holds that can be pressed or written in, and says itself off: it takes a row in
-  `turned_off_test.pion`, which holds each to telling nothing, being no stop of Tab and being read out off.
+- What takes `disabled` takes a row in `turned_off_test.pion`, which holds each, off by itself and by its form, to telling
+  nothing, being no stop of Tab and being read out off.
 - Hover and press are two steps, both from `a_pressable.pion` (`pressable_wash`, `pressable_lift`, `pressable_lit`), never
   `pointed() || press_shown()` written by hand. What is chosen and cannot be chosen again (a radio, a tab, a list's row)
   shows neither.
@@ -240,8 +254,13 @@ under a regular sheet blurred, no bend, drawn once and at rest after) is a subtr
   to `focus_returns(...).opened_by(...)`; a wrapper that takes no focus is `keeps`, never `anchor`. A menu of any kind is
   a `MenuCard`'s: `Tab` stays in it, ↑ ↓ Home End and a letter go round it, → and ← a submenu. A new overlay goes in the
   table of `overlay_focus_test.pion`.
+- A modal surface is left through its `ModalLife` alone: an answer or the app's `close` leaves it, a person with no answer
+  dismisses it, which `closes` may refuse. A card beside a control that holds what an app puts in it is a `float_card`; a
+  box round a control says so (`float_holds`), so what floats stands at the control, not at the column the box fills; Tab
+  between such a card and its control is `tab_apart`'s.
 - Every overlay is drawn in the one layer `overlay_layer` makes (`base.pion`; a modal one through `dialog_layer`): over
-  the window, looking as what opened it looks. `overlay_look` is the one list of what that is; a new `provide_*` that
+  the window, looking as what opened it looks, over every layer made before it. The toasts alone are over all of them
+  (`View::over_all`, in `Sonner`), and with them the tip of a control in one. `overlay_look` is the one list of what that is; a new `provide_*` that
   says how a subtree looks goes in it and in `overlay_layer_test.pion`, one that says what box a thing is in does not.
 - An open overlay never goes past its window, however that is made smaller while it is open: its sizes follow
   `base_overlay_size(layer)`, never read once; a card its caller places says how it is placed again (`realign`); more
@@ -260,7 +279,7 @@ under a regular sheet blurred, no bend, drawn once and at rest after) is a subtr
   say is not laid out.
 - A control's own keys are `on_focused_key`: `on_key` is the whole window's, whatever has the focus. The window's
   keymap is the app's: `View::keymap` replaces all of it, so no component calls it (`WINDOW_KEYMAP`); what floats takes
-  `Escape` with `on_key_first` on a node of its own, while it shows alone (`tooltip.pion`).
+  `Escape` with `on_key_first` on a node of its own, while it shows alone (`m_tip.pion`).
 - Every slider goes through `m_slide.pion`: it answers on the press, not past a slop, a press on its knob moves nothing,
   the knob is carried by the point it was taken at; the arrows a step (or `slider_key_share`), Page Up / Down a tenth,
   Home and End its ends.
@@ -268,6 +287,9 @@ under a regular sheet blurred, no bend, drawn once and at rest after) is a subtr
   in it. Its name is its title, its second line its `description`, its count or what is chosen in it its `value`, given to
   `Pressable` (or `pressable_says_more` for a menu's row), never joined into the name; a group's or a menu's own words for
   it keep them. `desktop_audit::unheard_words` finds what is shown and not said, over the whole catalog.
+- What is drawn as a glyph alone says its name to the eye too, in the window's one tip (`tip_names`, `m_tip.pion`); only
+  the marks everybody knows on the very control they are a part of (a chip's ×, a number's − and +, a row's chevron) say
+  none. `m_tip_test.pion` holds every row of `m_words_follow_test.pion` to it.
 - What every row has again (its check box, its actions) says which row's it is (`TableWords::act_on_row`). What the keys
   pick up says so, and its place as it goes, as its own value (`TableWords::picked_up`).
 - A side is a start or an end (`padding_logical`, `margin_logical`, `over_logical`: top, end, bottom, start), never a left
@@ -303,7 +325,7 @@ An asymmetric glyph in a disc or a square says its decision (`OPTICAL_DISC_MISSI
 on top (`OPTICAL_AUTO_STACKED`); no local `dx` / `dy` numbers, no local optical helpers. A compact capsule
 (`capsule_compact_pad`) keeps its glyph's ink as far in as its words. `desktop_audit` holds each glyph to what was said
 of it and fails any perceptual centre pushed past its holder's middle (`optical-overcomp`). When to use which:
-`skills/invar-desktop/SKILL.md` (optical weight boundaries).
+`docs/desktop/TOKENS.md` §8 (optical weight boundaries).
 
 ## Glyphs beside words
 

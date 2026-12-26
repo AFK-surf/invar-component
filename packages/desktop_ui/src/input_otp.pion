@@ -2,12 +2,13 @@
 ///| `[3, 3]`) parted by a short dash, each a field's box (`field_frame`: Linear's clean fill, one `1pt` edge, a control's
 ///| corners) `otp_cell_step` squares, holding one figure in Title 3, semibold, tabular (a dot while `secure`).
 ///|
-///| The cells are one field (`ui::field`, laid over the row, its words, placeholder and caret clear): a click anywhere on
-///| the row gives it the keys; each figure typed goes in the next cell, Backspace takes the last one back, a code pasted
-///| whole is cut to what a code holds (`otp_code_of`: figures, or letters too unless `numeric`) and spread across the
-///| cells. The caret is always after the last figure. As the last cell fills, `on_complete` is told the code.
+///| The cells are one field (`entry_words`, laid over the row, drawn nowhere): a click anywhere on the row gives it the keys,
+///| at the cell it lands on; each figure typed goes in the cell the keys are at, over the one there, and on to the next;
+///| Backspace takes back the one before, the rest closing up; a code put in whole (pasted, or filled in from a message)
+///| takes the place of all there was, cut to what a code holds (`otp_code_of`: figures, or letters too unless `numeric`).
+///| As the last cell fills, `on_complete` is told the code.
 ///|
-///| While it has the keys, the cell the next figure goes in shows the field's deep grey edge; it passes
+///| While it has the keys, the cell the next figure goes in (each one picked) shows the field's deep grey edge; it passes
 ///| to the next cell as a figure comes and back as one goes, each cell's turning on `Motion::Micro` from where it is
 ///| drawn (colours drawn again, nothing laid out). A figure typed lands where it stands, never grown: it only fades in
 ///| (and out as it is taken back) on `Motion::Micro`, a typed key never set bouncing. A key it refuses (a letter where it takes figures, a figure past the last cell) sets off a small shake of
@@ -25,11 +26,14 @@ import "invar_icons"
 import "motion"
 import "signals"
 import "ui"
+import "utf16"
 import "view"
 
 ///| What of `text` a code of `length` takes: its figures (with `numeric` off, its letters and figures too), in order,
 ///| the rest dropped (spaces, a dash, words round a code pasted from a message), no more than `length` of them.
-pub fn otp_code_of(text : String, length : Int, numeric~ : Bool = true) -> String {
+fn otp_code_of(text : String, length : Int, numeric~ : Bool = true) -> String {
+  // (figures as a Chinese, a Japanese or an Arabic keyboard writes them are figures)
+  let text = number_ours(text)
   let mut out = ""
   let mut n = 0
   for i in 0..<text.length() {
@@ -47,10 +51,30 @@ pub fn otp_code_of(text : String, length : Int, numeric~ : Bool = true) -> Strin
   out
 }
 
-///| Whether the edit from `was` to `now` is one the code refuses outright: something typed or pasted, and of it nothing
-///| the code takes (a letter where it takes figures, a figure past its last cell).
-pub fn otp_refused(was : String, now : String, length : Int, numeric~ : Bool = true) -> Bool {
-  now.length() > was.length() && otp_code_of(now, length, numeric~) == otp_code_of(was, length, numeric~)
+///| What a person's edit leaves of a code of `length`: `was`, with `pick` picked in it, turned into `now` with the caret at `at`.
+///| The code and the cell the next figure goes in; `None`: refused, nothing put in being one a code takes, or no cell left for it.
+///| A whole code put in takes the place of the one there; figures put in otherwise go in the cells from the one they are typed at
+///| on, over what is picked or stands there; what is taken away closes up.
+fn otp_edit(was : String, pick : (Int, Int), now : String, at : Int, length : Int, numeric~ : Bool = true) -> Option[(String, Int)] {
+  let code = fn(s : String) { otp_code_of(s, length, numeric~) }
+  let (from, to) = if pick.0 > pick.1 { (pick.1, pick.0) } else { pick }
+  // (where what was put in ends)
+  let put = now.length() - (was.length() - to)
+  if put <= from || code(was) != was {
+    // (taken away, or the app's own words with more in them than a code)
+    return Some((code(now), code(utf16::slice(now, 0, at)).length()))
+  }
+  let new = code(now.slice(from, put))
+  if new.length() == length {
+    return Some((new, length))
+  }
+  if new == "" || from >= length {
+    return None
+  }
+  let end = from + new.length()
+  let rest = if to > end { to } else { end }
+  let all = code(was.slice(0, from) + new + (if rest < was.length() { was.slice(rest, was.length()) } else { "" }))
+  Some((all, if end < all.length() { end } else { all.length() }))
 }
 
 ///| The groups the cells of a code of `n` stand in: `groups` as said while they add up to `n`, else one group.
@@ -81,17 +105,18 @@ fn input_otp_cell(
   disabled : () -> Bool,
   secure : Bool,
   fill : Bool,
-) -> Unit {
-  let _ = row.box(fn(cell : view::View) -> Unit {
+) -> view::View {
+  row.box(fn(cell : view::View) -> Unit {
     let _ = field_frame(cell, focused=active, invalid=wrong, disabled~, hover=false, valid=right, valid_after=i.to_double() * desktop_tokens::otp_right_each_ms)
     let _ = cell
     .height(control_h(cell, desktop_tokens::otp_cell_step))
-    .shrink(view::Live::Is(0.0))
+    .shrink(view::Live::Is(1.0))
+    .min_width(view::Live::Is(Some(0.0)))
     .points(view::Live::Is(false))
     .hides(view::Live::Is(true))
     .center()
     let _ = if fill {
-      cell.grow(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0))).min_width(view::Live::Is(Some(0.0))).shrink(view::Live::Is(1.0))
+      cell.grow(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0)))
     } else {
       cell.width(control_h(cell, desktop_tokens::otp_cell_across))
     }
@@ -140,7 +165,7 @@ pub fn InputOTP(
   field~ : ui::Field,
   length~ : Int = 6,
   groups~ : Array[Int] = [3, 3],
-  label~ : () -> String = fn() { words_here(parent).form.code },
+  label? : () -> String,
   secure~ : Bool = false,
   numeric~ : Bool = true,
   on_complete? : (String) -> Unit,
@@ -150,6 +175,8 @@ pub fn InputOTP(
   valid_label~ : () -> String = fn() { words_here(parent).form.code_accepted },
   fill~ : Bool = false,
 ) -> view::View {
+  let label = field_name_of(parent, label, otherwise=fn() { words_here(parent).form.code })
+  let disabled = pressable_off(parent, disabled)
   let n = if length < 1 { 1 } else { length }
   let runs = input_otp_groups(n, groups)
   let dashes = if runs.length() > 1 { runs.length() - 1 } else { 0 }
@@ -164,12 +191,13 @@ pub fn InputOTP(
     }
   }
   parent.box(fn(row : view::View) -> Unit {
-    let _ = reads_ltr(row)
+    let _ = natural_w(reads_ltr(row), line=fill)
     .row(view::Live::Is(true))
-    .shrink(view::Live::Is(0.0))
+    .max_width(view::Live::Is(None), within=true)
     .gap(view::Live::Is(desktop_tokens::otp_gap))
     .lines_up(view::Live::Is(Some(view::Along::Middle)))
-    // (as wide as its cells and no wider: never stretched in a form, and centred when its holder centres its children)
+    // (as wide as its cells and no wider: never stretched in a form, and centred when its holder centres its children; in
+    // less room its cells narrower alike, none cut off)
     .height(control_h(row, desktop_tokens::otp_cell_step))
     let _ = if fill { row.fills_across(view::Live::Is(true)) } else { row.width(view::Live::By(fn() { Some(n.to_double() * control_at(row, desktop_tokens::otp_cell_across).h + between) })) }
     input_faded(row, disabled)
@@ -199,14 +227,13 @@ pub fn InputOTP(
     })
     // (complete, however it came: typed, pasted, filled in by the system from a message, or set)
     row.reacts(code, at_start=false, fn(c : String) -> Unit { tell(c) })
-    let next = fn() {
-      let c = code()
-      if c.length() >= n {
-        n - 1
-      } else {
-        c.length()
-      }
+    // (the cells what is typed next goes in: the ones picked, else the one at the caret; in the last, once it is full)
+    let lit = fn(i : Int) -> Bool {
+      guard field.focused() else { return false }
+      let (a, b) = field.selection()
+      if a == b { i == (if a < n { a } else { n - 1 }) } else { (i >= a && i < b) || (i >= b && i < a) }
     }
+    let cells : Array[view::View] = []
     let mut i = 0
     for g = 0; g < runs.length(); g = g + 1 {
       if g > 0 {
@@ -214,7 +241,7 @@ pub fn InputOTP(
       }
       for _k = 0; _k < runs[g]; _k = _k + 1 {
         let at = i
-        input_otp_cell(row, at, code, fn() { field.focused() && next() == at }, invalid, valid, disabled, secure, fill)
+        cells.push(input_otp_cell(row, at, code, fn() { lit(at) }, invalid, valid, disabled, secure, fill))
         i = i + 1
       }
     }
@@ -228,47 +255,47 @@ pub fn InputOTP(
         .says(view::Live::By(fn() { if valid() && !invalid() { Some(view::said(view::Role::Status, label=valid_label())) } else { None } }))
       })
     })
-    // (the field: laid over the row, its words, placeholder and caret clear, a click on every cell)
+    // (the field: laid over the row and drawn nowhere, a click on every cell)
     let _ = row.box(fn(slot : view::View) -> Unit {
-      let _ = slot.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
-      let style = desktop_tokens::TextStyle::Body
-      let _ = ui::field(
+      let _ = slot.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), Some(0.0))).group_alpha(view::Live::Is(0.0))
+      let words = entry_words(
         slot,
         field,
-        disabled~,
-        size_by=fn() { desktop_tokens::field_size_of(slot, style) },
-        line_by=fn() { desktop_tokens::field_line_of(slot, style) },
-        weight_by=fn() { desktop_tokens::field_weight_of(slot) },
-        max_lines=1,
-        enter_sends=true,
-        ime_action=if numeric { hostapi::ime_action_number } else { hostapi::ime_action_plain },
+        label~,
+        across=true,
         secret=secure,
-        submitted=fn(_w : String) { tell(otp_code_of(field.text(), n, numeric~)) },
+        ime=if numeric { hostapi::ime_action_number } else { hostapi::ime_action_plain },
+        disabled~,
+        empty=fn() { code().length() < n },
+        // (complete, it was told as its last cell filled: Return sends what it stands in, or tells it again)
+        submitted=fn(_w : String) { if !field_return(slot) { tell(code()) } },
         edit=fn(e : ui::FieldEdit) {
-          if e.now == e.was && e.selection == e.was_selection {
+          if e.now == e.was || e.by == ui::FieldEditBy::Undone {
             return
           }
-          // (refused outright: shaken, the code as it was)
-          if otp_refused(e.was, e.now, n, numeric~) {
-            shake_now()
-          }
-          // (kept to a code, the caret after its last figure, whatever the edit, a paste or a click did)
-          let kept = otp_code_of(e.now, n, numeric~)
-          let end = kept.length()
-          if kept != e.now {
-            field.set(kept, caret=end)
-          } else if e.selection != (end, end) {
-            field.pick(end, end)
+          match otp_edit(e.was, e.was_selection, e.now, e.selection.1, n, numeric~) {
+            Some((kept, at)) if kept != e.now => field.set(kept, caret=at)
+            Some((_, at)) => field.pick(at, at)
+            None => {
+              shake_now()
+              field.set(e.was, caret=e.was_selection.1)
+            }
           }
         },
-        label_by=label,
-        colors_by=fn() {
-          let th = desktop_tokens::theme(slot)
-          (desktop_tokens::with_alpha(th.ink, 0.0), desktop_tokens::with_alpha(th.ink3, 0.0), desktop_tokens::with_alpha(th.accent, 0.0))
-        },
-      )
-      .fills_across(view::Live::Is(true))
-      .height(control_h(row, desktop_tokens::otp_cell_step))
+      ).height(control_h(row, desktop_tokens::otp_cell_step))
+      // (a press goes to its cell, no further than the one after the last figure: the words themselves lie nowhere near what is
+      // drawn of them. All of it picked, by two presses, stays picked)
+      words.reacts(fn() { words.pressed() }, fn(_held : Bool) -> Unit {
+        let (a, b) = signals::untracked(fn() { field.selection() })
+        guard row.pointer_here() is Some((x, _)) && (a == b || (a - b).abs() < field.text().length()) else { return }
+        let x = x + row.placed_window_now().0
+        let last = if code().length() < n { code().length() } else { n - 1 }
+        let mut at = 0
+        while at < last && x >= cells[at].placed_window_now().0 + cells[at].placed_window_now().2 {
+          at = at + 1
+        }
+        field.pick(at, at)
+      }, at_start=false)
     })
   })
 }

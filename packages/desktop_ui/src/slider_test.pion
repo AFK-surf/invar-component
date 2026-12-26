@@ -83,7 +83,7 @@ test "slider: a 4pt capsule track, a white 24×16 knob with the knob's shadow at
     assert_true(test_support_near(slider_test_at(t), 0.25))
     assert_eq(test_support_count(t, fn(d) { d.h == desktop_tokens::slider_track_h && d.ground == th.track }), 1)
     assert_eq(test_support_count(t, fn(d) { d.h == desktop_tokens::slider_track_h && d.ground == th.accent }), 1)
-    assert_eq(t.all(view::Role::Slider)[0].value, "25%")
+    assert_eq(t.all(view::Role::Slider)[0].value, "25")
     t.dispose()
   }
 }
@@ -361,7 +361,12 @@ test "slider: a step too small for its span is none, every value stays a number;
   assert_eq(slider_range(0.0, 1.0e10, 1.0).snap, 1.0)
   assert_eq(slider_said_value(5.0e9, 0.0, 1.0e10, 1.0), "5000000000")
   assert_eq(slider_said_value(-3.0, -10.0, 10.0, 1.0), "-3")
-  // (past what a 64-bit Int holds exactly: its share)
+  // (its number to the places it has; of a range with no step, to those a hundredth of it does)
+  for c in [(0.5, 2.0, 0.25, 1.25, "1.25"), (0.5, 2.0, 0.25, 2.0, "2"), (0.2, 0.9, 0.1, 0.2 + 0.1, "0.3"), (0.0, 5.0, 0.0, 1.2345, "1.23"), (-50.0, 50.0, 0.0, -12.4, "-12"), (0.0, 1.0, 0.0, 0.4, "40%")] {
+    let (min, max, step, v, said) = c
+    assert_eq(slider_said_value(v, min, max, step), said)
+  }
+  // (past what a Double holds exactly: its share)
   assert_eq(slider_said_value(1.0e300, 0.0, 1.0e301, 1.0), "10%")
   assert_eq(slider_said_value(0.0 / 0.0, 0.0, 10.0, 1.0), "0%")
 }
@@ -603,4 +608,80 @@ test "slider: an origin at an end, past it or not a number, or on a scrubber, fi
     }
     assert_eq(filled(look, Some(0.0)) == plain, look.knob_on_engage())
   }
+}
+
+test "slider: what saves is told once, where it was left: as a drag is let go, at a key, and as it is turned off in a hand; read out in the app's words" {
+  let value = signals::signal(20.0)
+  let off = signals::signal(false)
+  let left : signals::Ref[Array[Double]] = signals::ref_new([])
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = Slider(p, value=fn() { value.get() }, on_change=fn(v) { value.set(v) }, on_commit=fn(v) { left.v.push(v) }, value_text=fn(v) { "\{v.to_int()} seats" }, max=100.0, step=10.0, label=fn() { "Seats" }, disabled=fn() { off.get() })
+  })
+  assert_eq(t.all(view::Role::Slider)[0].value, "20 seats")
+  let (x, y, w, h) = slider_test_rect(t)
+  let at = fn(share : Double) { x + desktop_tokens::slider_knob_w / 2.0 + (w - desktop_tokens::slider_knob_w) * share }
+  t.touch(0, at(0.2), y + h / 2.0)
+  for k in 3..=6 {
+    t.touch(1, at(k.to_double() / 10.0), y + h / 2.0)
+    let _ = t.frames(1, ms=16.0)
+  }
+  assert_eq(value.get(), 60.0)
+  assert_eq(left.v, [])
+  t.touch(2, at(0.6), y + h / 2.0)
+  desktop_audit::walk_on(t, 30)
+  assert_eq(left.v, [60.0])
+  // (pressed where it stands: nothing moved, nothing told)
+  t.tap(at(0.6), y + h / 2.0)
+  desktop_audit::walk_on(t, 30)
+  assert_eq(left.v, [60.0])
+  t.key(ui::key_code_right)
+  t.key(ui::key_code_end)
+  t.key(ui::key_code_end)
+  assert_eq(left.v, [60.0, 70.0, 100.0])
+  t.touch(0, at(1.0), y + h / 2.0)
+  t.touch(1, at(0.5), y + h / 2.0)
+  off.set(true)
+  let _ = t.frames(2, ms=16.0)
+  assert_eq(left.v, [60.0, 70.0, 100.0, 50.0])
+  t.touch(1, at(0.3), y + h / 2.0)
+  t.touch(2, at(0.3), y + h / 2.0)
+  desktop_audit::walk_on(t, 30)
+  assert_eq(left.v.length(), 4)
+}
+
+test "slider: an end its steps do not come out on is a stop too, reached by a drag, the keys and a reader's step, and left again" {
+  let v = signals::signal(6.0)
+  let told : Array[Double] = []
+  let low = signals::signal(0.0)
+  let high = signals::signal(6.0)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = Slider(p, value=fn() { v.get() }, on_change=fn(x) { v.set(x) }, on_commit=fn(x) { told.push(x) }, max=10.0, step=3.0, label=fn() { "Size" })
+    let _ = RangeSlider(p, low=fn() { low.get() }, high=fn() { high.get() }, on_change=fn(l, h) {
+      low.set(l)
+      high.set(h)
+    }, max=10.0, step=3.0, label=fn() { "Price" })
+  })
+  t.tab()
+  t.key(ui::key_code_end)
+  assert_eq(v.get(), 10.0)
+  let n = t.get(view::Role::Slider, label="Size")
+  assert_eq((n.value, n.range), ("10", Some((0.0, 10.0, 10.0))))
+  t.key(ui::key_code_left)
+  assert_eq(v.get(), 9.0)
+  t.act(view::Role::Slider, view::Action::Increment, label="Size")
+  assert_eq((v.get(), told), (10.0, [10.0, 9.0, 10.0]))
+  t.key(ui::key_code_home)
+  let (x, y, w, h) = n.rect
+  t.drag(x + 9.0, y + h / 2.0, x + w - 2.0, y + h / 2.0)
+  assert_eq((v.get(), told.length()), (10.0, 5))
+  // (both of a range there, and apart again)
+  t.tab()
+  t.tab()
+  t.key(ui::key_code_end)
+  assert_eq((low.get(), high.get()), (0.0, 10.0))
+  t.tab(back=true)
+  t.key(ui::key_code_end)
+  assert_eq((low.get(), high.get()), (10.0, 10.0))
+  t.key(ui::key_code_left)
+  assert_eq((low.get(), high.get()), (9.0, 10.0))
 }

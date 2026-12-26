@@ -1,3 +1,4 @@
+import "collections"
 import "desktop_audit"
 import "desktop_tokens"
 import "signals"
@@ -23,6 +24,7 @@ fn kanban_test_scene(
   disabled~ : () -> Bool = fn() { false },
   wide~ : Double = 480.0,
   picked~ : Bool = false,
+  opened? : signals::Ref[Array[String]],
 ) -> ui::Tester {
   test_support_tester(preset, fn(p) {
     if picked {
@@ -39,6 +41,7 @@ fn kanban_test_scene(
           moves.v.push((k, c, i))
           cards.set(kanban_moved(cards.untracked(), k, c, i))
         },
+        on_open?=match opened { Some(o) => Some(fn(k : String) { o.v.push(k) }); None => None },
         disabled~,
       )
       let _ = Pressable(col, label=fn() { "After" }, on_press=fn() { () }, children=fn(b) { let _ = Label(b, text=fn() { "After" }) })
@@ -186,6 +189,48 @@ test "kanban: by the keyboard Space takes a card, the arrows move it across colu
   t.key(ui::key_enter)
   kanban_test_wait(t, 60)
   assert_eq(moves.v, [("a", "doing", 1)])
+  t.dispose()
+}
+
+test "kanban: a card opens by a press let go where it was, by a reader's and by Return; carried, held by the keys or off, it does not" {
+  let cards = signals::signal(kanban_test_cards())
+  let opened : signals::Ref[Array[String]] = signals::ref_new([])
+  let moves = signals::ref_new([])
+  let off = signals::signal(false)
+  let t = kanban_test_scene(cards, moves~, opened~, disabled=fn() { off.get() })
+  kanban_test_wait(t, 20)
+  let name = fn(k : String) -> String { for c in cards.untracked() { if c.key == k { return c.title } } ; "" }
+  let (x, y) = kanban_test_mid(t, name("b"))
+  t.tap(x, y)
+  assert_eq(opened.v, ["b"])
+  // (moved less than the slop it is a press still; past it, carried, though brought back)
+  t.hold_drag(x, y, x + 1.0, y + 1.0, steps=2)
+  t.release(x + 1.0, y + 1.0)
+  kanban_test_wait(t, 60)
+  assert_eq(opened.v, ["b", "b"])
+  t.hold_drag(x, y, x + 60.0, y, steps=6)
+  t.hold_drag(x + 60.0, y, x, y, steps=6)
+  t.release(x, y)
+  kanban_test_wait(t, 90)
+  assert_eq(opened.v, ["b", "b"])
+  opened.v = []
+  t.click(view::Role::ListItem, has=name("c"))
+  assert_eq(opened.v, ["c"])
+  opened.v = []
+  t.key(ui::key_tab)
+  t.key(ui::key_tab)
+  test_support_tab_to(t, "ListItem", most=8)
+  t.key(ui::key_enter)
+  assert_eq(opened.v.length(), 1)
+  // (taken by Space, Return sets it down)
+  t.key(ui::key_space)
+  t.key(ui::key_enter)
+  kanban_test_wait(t, 60)
+  assert_eq(opened.v.length(), 1)
+  off.set(true)
+  kanban_test_wait(t, 10)
+  t.tap(x, y)
+  assert_eq(opened.v.length(), 1)
   t.dispose()
 }
 
@@ -769,4 +814,138 @@ test "kanban: who has a card is in a colour of their own, the same on every card
   cards.set([KanbanCard::new("a", "todo", "Alpha", who="LW"), KanbanCard::new("b", "todo", "Bravo", who="AP"), KanbanCard::new("c", "doing", "Charlie", who="AP")])
   desktop_audit::walk_on(t, 20)
   debug_assert(discs("LW") == [own("LW")] && discs("AP") == [own("AP"), own("AP")], "given to another, in theirs")
+}
+
+test "kanban: on a board of sixty cards one taken tells itself alone, not each card; what a column comes to stands at its head's end, on its name's line, and none is there unasked" {
+  let cards : Array[KanbanCard] = []
+  for i in 0..<60 {
+    cards.push(KanbanCard::new("k\{i}", if i % 2 == 0 { "todo" } else { "done" }, "Card \{i}"))
+  }
+  let names = signals::signal("To do")
+  let said = fn(k : String) -> String { if k == "todo" { "$30" } else { "$60" } }
+  let tree = fn(sums : Bool) -> ui::Tester {
+    test_support_tester(test_support_preset(), fn(p) {
+      let _ = KanbanBoard(
+        p,
+        label=fn() { "Deals" },
+        columns=fn() { [KanbanColumn::new("todo", names.get()), KanbanColumn::new("done", "Done")] },
+        cards=fn() { cards },
+        on_move=fn(_k, _c, _i) { () },
+        trailing?=if sums { Some(fn(end : view::View, col : () -> KanbanColumn) { let _ = Label(end, text=fn() { said(col().id) }) }) } else { None },
+      )
+    })
+  }
+  let plain = tree(false)
+  debug_assert(!collections::arr_any(plain.drawn(), fn(d : view::Drawn) { d.words == "$30" }), "a sum unasked")
+  plain.dispose()
+  let t = tree(true)
+  let (name, sum, next) = (test_support_words(t, "To do"), test_support_words(t, "$30"), test_support_words(t, "Done"))
+  assert_true((name.y + name.h / 2.0 - sum.y - sum.h / 2.0).abs() < 1.5)
+  // (at the well's own edge, half the way to the next column's)
+  assert_true((next.x - (sum.x + sum.w) - desktop_tokens::kanban_gap).abs() < 1.0)
+  // (a Tester stops at a signal that tells 64 and more)
+  let (x, y) = kanban_test_mid(t, "Card 0")
+  t.hold_drag(x, y, x + 20.0, y + 20.0, steps=3)
+  t.release(x + 20.0, y + 20.0)
+  desktop_audit::walk_on(t, 40)
+  names.set("To call")
+  desktop_audit::walk_on(t, 10)
+  let _ = test_support_words(t, "To call")
+  t.dispose()
+}
+
+test "kanban: a card is lighter than its well and seen on it, light and dark, whatever the board stands on, its quiet words read on it" {
+  for tone in [desktop_tokens::CanvasTone::Standard, .OledBlack, .ElevatedDark, .RecessedLight, .Branded, .TintedLight, .InsetLight] {
+    for dark in [false, true] {
+      let preset = signals::signal(test_support_preset(dark~).get().with_canvas_tone(tone))
+      let th = desktop_tokens::Theme::from_preset(preset.get())
+      for on in [("a page", SurfaceKind::Canvas), ("a card", SurfaceKind::Raised), ("a sheet", SurfaceKind::Sheet), ("a well", SurfaceKind::Well)] {
+        let (name, kind) = on
+        let t = test_support_tester(preset, fn(p) {
+          let _ = Surface(p, kind~, children=fn(v) {
+            let _ = KanbanBoard(v, label=fn() { "Sprint" }, columns=fn() { [KanbanColumn::new("todo", "To do")] }, cards=fn() { kanban_test_cards() }, on_move=fn(_k, _c, _i) { () })
+          })
+        })
+        t.frame(ms=16.0)
+        // (what is drawn under a card's title, the last over the others; the second card, the place kept being at the first)
+        let (x, y) = kanban_test_mid(t, "Bravo")
+        let grounds : Array[Int64] = []
+        for d in t.drawn() {
+          if d.ground != desktop_tokens::with_alpha(d.ground, 0.0) && x > d.x && x < d.x + d.w && y > d.y && y < d.y + d.h { grounds.push(d.ground) }
+        }
+        let (card, well) = (grounds[grounds.length() - 1], grounds[grounds.length() - 2])
+        debug_assert(desktop_tokens::fill_apart(th, card, well), "\{tone.name()}, \{name}, dark \{dark}: a card is seen on its well")
+        debug_assert(desktop_tokens::relative_luminance(card) > desktop_tokens::relative_luminance(well), "\{tone.name()}, \{name}, dark \{dark}: a card is lighter than its well")
+        debug_assert(desktop_tokens::apca_min(th.ink3, card) >= 30.0, "\{tone.name()}, \{name}, dark \{dark}: \{desktop_tokens::apca_min(th.ink3, card)}")
+        t.dispose()
+      }
+    }
+  }
+}
+
+test "kanban: said to fill, its wells stand to the foot of its page and a card is carried all the way down them; with more cards than that they scroll under the columns' names, the keys bringing one into sight" {
+  let cards = signals::signal(kanban_test_cards())
+  let moves : signals::Ref[Array[(String, String, Int)]] = signals::ref_new([])
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = Page(p, title=fn() { "Sprint" }, width=.EdgeToEdge, fills=true, children=fn(c) {
+      let _ = KanbanBoard(c, label=fn() { "Sprint" }, fills=true, columns=fn() { [KanbanColumn::new("todo", "To do"), KanbanColumn::new("doing", "In progress")] }, cards=fn() { cards.get() }, on_move=fn(k, col, i) { moves.v.push((k, col, i)) })
+    })
+  })
+  t.frame(ms=16.0)
+  t.frame(ms=16.0)
+  // (a tester stands what it holds 24 in from its window)
+  let h = 800.0 - desktop_tokens::sp_24
+  let foot = fn() -> Double {
+    let mut most = 0.0
+    for d in t.drawn() {
+      if d.w > 200.0 && d.w < 1000.0 && d.h > 200.0 && d.ground != desktop_tokens::with_alpha(d.ground, 0.0) && d.y + d.h > most { most = d.y + d.h }
+    }
+    most
+  }
+  debug_assert(test_support_near(foot(), h - desktop_tokens::page_above, tol=0.75), "its wells end \{foot()} of \{h}")
+  // (carried down to the wells' foot it is under the pointer there, and lands after the last)
+  let (x, y) = kanban_test_mid(t, "Alpha")
+  t.hold_drag(x, y, x + 8.0, y, steps=2)
+  let _ = reorder_list_test_move(t, x, h - 80.0)
+  let _ = t.frames(1, ms=8.0)
+  let (_, now) = kanban_test_mid(t, "Alpha")
+  debug_assert((now - (h - 80.0)).abs() < 3.0, "a card carried down is under the pointer: \{now} of \{h - 80.0}")
+  t.release(x, h - 80.0)
+  desktop_audit::walk_on(t, 60)
+  assert_eq(moves.v.length(), 1)
+  assert_eq(moves.v[0].2, 2)
+  // (forty in a column)
+  let many : Array[KanbanCard] = []
+  for i in 0..<40 { many.push(KanbanCard::new("m\{i}", "todo", "Card \{i}")) }
+  cards.set(many)
+  desktop_audit::walk_on(t, 60)
+  let name = test_support_words(t, "To do")
+  test_support_tab_to(t, "Card 0, To do")
+  t.key(ui::key_code_end)
+  desktop_audit::walk_on(t, 120)
+  let last = test_support_words(t, "Card 39")
+  debug_assert(last.y > name.y && last.y + last.h < h - desktop_tokens::page_above, "the last card is in sight: \{last.y} of \{h}")
+  assert_eq(test_support_words(t, "To do").y, name.y)
+  t.dispose()
+}
+
+test "kanban: what a card comes to stands in ink before its quiet line, whole, and is read out with it; a card without says none" {
+  let cards = signals::signal([KanbanCard::new("a", "todo", "Alpha", detail="Friday 12 June, to be fetched by hand at the gate", amount="$4,280", who="LW"), KanbanCard::new("b", "todo", "Bravo", detail="API-2")])
+  let t = kanban_test_scene(cards)
+  let th = desktop_tokens::Theme::of(false)
+  let (sum, line) = (test_support_words(t, "$4,280"), test_support_words(t, "Friday 12 June, to be fetched by hand at the gate"))
+  assert_eq(sum.ink, th.ink)
+  assert_eq(line.ink, th.ink3)
+  debug_assert(sum.x + sum.w <= line.x, "\{sum.x + sum.w} before \{line.x}")
+  assert_eq(test_support_cut(t).contains("$4,280"), false)
+  let said = fn(name : String) -> String {
+    for n in t.semantics() { if n.role == view::Role::ListItem && n.label.contains(name) { return n.description } }
+    ""
+  }
+  assert_eq(said("Alpha"), "$4,280, Friday 12 June, to be fetched by hand at the gate, LW")
+  assert_eq(said("Bravo"), "API-2")
+  cards.set([KanbanCard::{ ..cards.untracked()[0], amount: "" }])
+  kanban_test_wait(t, 60)
+  assert_eq(test_support_draws(t, "$4,280"), false)
+  t.dispose()
 }

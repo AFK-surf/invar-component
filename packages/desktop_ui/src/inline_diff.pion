@@ -8,7 +8,8 @@
 ///| columns side by side past a hairline, the old text on the left and the new on the right, line for line, a side with
 ///| nothing to show there left empty on its wash-less ground. A run of lines as they were longer than its context is
 ///| folded into one row (`⋯ 12 unchanged lines`); pressed, it opens out where it stands. Long lines pan across, never
-///| wrapping. Every colour is the theme's as it is drawn: a look switched lays nothing out.
+///| wrapping. The lines in sight alone are made, wherever it stands and however many there are. Every colour is the
+///| theme's as it is drawn: a look switched lays nothing out.
 ///|
 ///| A timeline lists revisions top down, each a dot on a rail (the chosen one's in the accent, the rest the tertiary
 ///| ink), its title, who made it and when, and its counts; the chosen row lies on the quiet selection fill, turned on the
@@ -19,6 +20,7 @@ import "desktop_tokens"
 import "headless"
 import "hostapi"
 import "invar_icons"
+import "invar_long"
 import "signals"
 import "ui"
 import "view"
@@ -34,8 +36,7 @@ pub enum DiffLayout {
 ///| `layout` says (followed), its head saying `file` where said (see the file's head). `on_layout`, where said: the
 ///| head holds the switch between the two views and tells it the one chosen. `numbers`: the line numbers' gutters.
 ///| `context`: how many lines as they were stay shown next to a change. `max_lines`: how many lines tall its lines grow
-///| at most (`0`: as tall as they are, every line shown made, so texts that may differ by some hundreds of lines or more
-///| are told how many); more scroll inside it, and only the lines in sight are made.
+///| at most, more scrolling inside it (`0`: it is as tall as all of them, in what scrolls the page).
 #render_thread
 pub fn InlineDiff(
   parent : view::View,
@@ -53,16 +54,16 @@ pub fn InlineDiff(
   let rows = signals::computed_ref(fn(_) { diff_rows(before(), after()) })
   // (each fold's own whether it is open, by where it starts among the rows, so a fold opened tells its own lines alone;
   // all closed again as the texts change)
-  let folds : Array[(Int, signals::Signal[Bool])] = []
+  let folds : Map[Int, signals::Signal[Bool]] = Map::new()
   let fold_open = fn(at : Int) -> signals::Signal[Bool] {
-    for f in folds {
-      if f.0 == at {
-        return f.1
+    match folds.get(at) {
+      Some(sig) => sig
+      None => {
+        let sig = signals::signal(false)
+        folds.set(at, sig)
+        sig
       }
     }
-    let sig = signals::signal(false)
-    folds.push((at, sig))
-    sig
   }
   let opens = signals::signal(0)
   // (how many figures the longest line number takes)
@@ -75,14 +76,16 @@ pub fn InlineDiff(
     code_digits(most)
   })
   let _ = digits.set_broadcast(true)
+  // (its language told to the lines there are all at once)
+  let lang_now = signals::broadcast_computed(fn(_was : Option[String]) -> String { lang() })
   // (a fold opened or the view switched by a press: laid out once, then drawn to its new height on the compositor)
   let reshape = reshape_for(parent, fn() { (opens.get(), layout()) }, makes=true)
   Surface(parent, kind=SurfaceKind::Well, radius=SurfaceRadius::R(desktop_tokens::code_r), clips=true, children=fn(w : view::View) -> Unit {
     reshape.card(w)
     let _ = code_frame(w)
     w.reacts(fn() { (before(), after()) }, fn(_p : (String, String)) -> Unit {
-      for f in folds {
-        f.1.set(false)
+      for at in folds.keys() {
+        fold_open(at).set(false)
       }
     }, at_start=false)
     let _ = w.min_width(view::Live::Is(Some(0.0))).says(view::Live::By(fn() {
@@ -113,22 +116,6 @@ pub fn InlineDiff(
       })
     }
     // (its lines flush under the head's rule and over its foot, so an added or removed line's wash runs to the edges)
-    let window = if max_lines > 0 { Some((view::Scroll::new(), max_lines)) } else { None }
-    // (how far down a view is scrolled, followed while it is the one shown: one not shown makes nothing as the other is)
-    let window_of = fn(shown : () -> Bool) -> Option[(() -> Double, Int)] {
-      match window {
-        Some((sc, most)) => {
-          let was = signals::ref_new(0.0)
-          Some((fn() {
-            if shown() {
-              was.v = sc.drawn_now()
-            }
-            was.v
-          }, most))
-        }
-        None => None
-      }
-    }
     let views = fn(body : view::View) -> Unit {
       let _ = reads_ltr(body)
       // (each view made the first time it is chosen and laid out from then on, as tall as nothing while it is not:
@@ -137,7 +124,7 @@ pub fn InlineDiff(
         let _ = reshape_hides(split, fn() { layout() != DiffLayout::Split })
         let _ = split.row(view::Live::Is(true)).fills_across(view::Live::Is(true))
         base_made_once(split, fn() { layout() == DiffLayout::Split }, fn(split : view::View) -> Unit {
-          inline_diff_split(split, reshape, items, is_open, digits, lang, numbers, open, window_of(fn() { layout() == DiffLayout::Split }), words)
+          inline_diff_split(split, reshape, items, is_open, digits, lang_now, numbers, open, words)
         })
       })
       let _ = body.box(fn(one : view::View) -> Unit {
@@ -146,8 +133,7 @@ pub fn InlineDiff(
           let _ = one.box(fn(clip : view::View) -> Unit {
             let _ = pan_across(clip, fn(row : view::View) -> Unit {
               let _ = row.box(fn(col : view::View) -> Unit {
-                let _ = col.shrink(view::Live::Is(0.0))
-                inline_diff_column(col, reshape, items, is_open, digits, lang, numbers, true, true, open, window_of(fn() { layout() != DiffLayout::Split }), words)
+                inline_diff_column(col, reshape, items, is_open, digits, lang_now, numbers, true, true, open, words)
               })
             })
           })
@@ -155,12 +141,12 @@ pub fn InlineDiff(
       })
     }
     let _ = w.box(fn(body : view::View) -> Unit {
-      match window {
-        Some((sc, most)) => {
-          let _ = body.max_height(view::Live::By(fn() { Some(inline_diff_line_h(body) * most.to_double()) }))
-          let _ = ui::scroll_box(body, scroll=sc, fill=false, views)
-        }
-        None => views(body)
+      if max_lines > 0 {
+        let _ = body.max_height(view::Live::By(fn() { Some(inline_diff_line_h(body) * max_lines.to_double()) }))
+        let s = view::Scroll::new()
+        scroll_stop(ui::scroll_box(body, fill=false, scroll=s, views), s, inside=true)
+      } else {
+        views(body)
       }
     })
   })
@@ -225,10 +211,9 @@ fn inline_diff_split(
   items : () -> Array[DiffItem],
   is_open : (Int) -> Bool,
   digits : signals::Computed[Int],
-  lang : () -> String,
+  lang : signals::Computed[String],
   numbers : Bool,
   open : (Int) -> Unit,
-  window : Option[(() -> Double, Int)],
   words : () -> DiffWords,
 ) -> Unit {
   for side in [true, false] {
@@ -241,7 +226,6 @@ fn inline_diff_split(
       let _ = half.grow(view::Live::Is(1.0)).basis(view::Live::Is(Some(0.0))).min_width(view::Live::Is(Some(0.0))).clips(view::Live::Is(true))
       let _ = half.box(fn(clip : view::View) -> Unit { let _ = pan_across(clip, fn(row : view::View) -> Unit {
         let _ = row.box(fn(col : view::View) -> Unit {
-          let _ = col.shrink(view::Live::Is(0.0))
           // (each side its own rows of the pairs: a side with nothing there an empty line, so both stay line for line)
           let side_items = fn() -> Array[DiffItem] {
             let out : Array[DiffItem] = []
@@ -268,7 +252,7 @@ fn inline_diff_split(
             flush()
             out
           }
-          inline_diff_column(col, reshape, side_items, is_open, digits, lang, numbers, side, !side, open, window, words)
+          inline_diff_column(col, reshape, side_items, is_open, digits, lang, numbers, side, !side, open, words)
         })
       })
       })
@@ -276,166 +260,100 @@ fn inline_diff_split(
   }
 }
 
-///| A column of a comparison's `items` in `col`: each row its numbers (the old where `old`, the new where `new`), its
-///| sign and its words on its wash; each fold a row that opens it as it is pressed. In `window` (how far down it is scrolled and
-///| how many lines of it show), only the lines in sight are made.
+///| A column of a comparison's `items` in `col`, those in sight made: each row its numbers (the old where `old`, the new
+///| where `new`), its sign and its words on its wash; each fold a row that opens it as it is pressed.
 fn inline_diff_column(
   col : view::View,
   reshape : Reshape,
   items : () -> Array[DiffItem],
   is_open : (Int) -> Bool,
   digits : signals::Computed[Int],
-  lang : () -> String,
+  lang : signals::Computed[String],
   numbers : Bool,
   old : Bool,
   new : Bool,
   open : (Int) -> Unit,
-  window : Option[(() -> Double, Int)],
   words : () -> DiffWords,
 ) -> Unit {
-  match window {
-    Some((down, most)) => {
-      inline_diff_window(col, reshape, items, is_open, digits, lang, numbers, old, new, open, down, most, words)
-      return
-    }
-    None => ()
-  }
-  pan_lines(col, fn() {
-    let out : Array[(Int, DiffItem)] = []
-    for i, it in items() {
-      out.push((i, it))
-    }
-    out
-  }, fn(p : (Int, DiffItem)) -> String {
-    match p.1 {
-      DiffLine(r) => "r\{r.old_no}:\{r.new_no}:\{p.0}"
-      DiffFold(at, _) => "f\{at}"
-    }
-  }, fn(slot : view::View, p : signals::Signal[(Int, DiffItem)]) -> Unit {
-    // (under a fold that opens, a line slides down from where it was drawn)
-    reshape.rides(slot)
-    match p.untracked().1 {
-      DiffFold(at, _) => {
-        let lines = fn() -> Array[DiffRow] {
-          match p.get().1 {
-            DiffFold(_, rows) => rows
-            _ => []
-          }
-        }
-        // (the fold's row while it is closed; its lines, made as it first opens, while it is open: one read of whether it is)
-        let _ = slot.box(fn(f : view::View) -> Unit {
-          let _ = reshape_hides(f, fn() { is_open(at) })
-          let _ = f.box(fn(row : view::View) -> Unit { inline_diff_fold(row, fn() { lines().length() }, at, open, words) })
-        })
-        let _ = slot.box(fn(body : view::View) -> Unit {
-          let _ = reshape_hides(body, fn() { !is_open(at) })
-          reshape.also(body)
-          base_made_once(body, fn() { is_open(at) }, fn(body : view::View) -> Unit {
-            pan_lines(body, fn() {
-              let out : Array[(Int, DiffRow)] = []
-              for i, r in lines() {
-                out.push((i, r))
-              }
-              out
-            }, fn(q : (Int, DiffRow)) -> Int { q.0 }, fn(line : view::View, q : signals::Signal[(Int, DiffRow)]) -> Unit {
-              inline_diff_row(line, fn() { q.get().1 }, digits, lang, numbers, old, new)
-            })
-          })
-        })
-      }
-      DiffLine(_) => inline_diff_row(slot, fn() {
-        match p.get().1 {
-          DiffLine(r) => r
-          _ => inline_diff_none
-        }
-      }, digits, lang, numbers, old, new)
-    }
-  })
-}
-
-///| How tall a line of a comparison stands in `v`.
-fn inline_diff_line_h(v : view::View) -> Double {
-  desktop_tokens::style_line_of(v, desktop_tokens::code_style) + 2.0 * desktop_tokens::diff_line_lead
-}
-
-///| `inline_diff_column` in what is scrolled `down` and shows `most` lines of: an open fold's lines in its place among the
-///| rest, a fold's row as tall as a line, so where each stands is known without the others being made.
-fn inline_diff_window(
-  col : view::View,
-  reshape : Reshape,
-  items : () -> Array[DiffItem],
-  is_open : (Int) -> Bool,
-  digits : signals::Computed[Int],
-  lang : () -> String,
-  numbers : Bool,
-  old : Bool,
-  new : Bool,
-  open : (Int) -> Unit,
-  down : () -> Double,
-  most : Int,
-  words : () -> DiffWords,
-) -> Unit {
-  let lines = signals::computed_ref(fn(_was : Option[Array[(Int, DiffItem)]]) -> Array[(Int, DiffItem)] {
-    // (each with its place among all the lines, those of a fold shut counted: the same however many folds open)
-    let out : Array[(Int, DiffItem)] = []
-    let mut at = 0
-    for it in items() {
+  let shown = signals::computed_ref(fn(_was) { items() })
+  // (as wide as the widest line shown, made or not)
+  let wide = col.memo(fn() {
+    let all : Array[String] = []
+    for it in shown.get() {
       match it {
-        DiffFold(fold, rows) => {
-          if is_open(fold) {
-            for i, r in rows {
-              out.push((at + i, DiffItem::DiffLine(r)))
-            }
-          } else {
-            out.push((at, it))
+        DiffLine(r) => all.push(r.words)
+        DiffFold(at, rows) =>
+        if is_open(at) {
+          for r in rows {
+            all.push(r.words)
           }
-          at = at + rows.length()
-        }
-        _ => {
-          out.push((at, it))
-          at = at + 1
         }
       }
     }
-    out
+    let th = desktop_tokens::theme(col)
+    let gutter = desktop_tokens::column_grown(col, desktop_tokens::code_digit_w * digits.get().to_double()) + th.gap(desktop_tokens::code_gutter_gap)
+    let gutters = if !numbers { 0.0 } else if old && new { 2.0 * gutter } else { gutter }
+    2.0 * th.gap(desktop_tokens::code_pad_x) + gutters + desktop_tokens::column_grown(col, desktop_tokens::diff_sign_w) + code_widest(col, all)
   })
-  pan_lines_in_sight(
+  let _ = col.shrink(view::Live::Is(0.0)).min_width(view::Live::By(fn() { Some(wide()) }))
+  invar_long::rows_near(
     col,
-    down,
-    fn() { lines.get() },
-    fn(p : (Int, DiffItem)) -> String {
-      match p.1 {
-        // (a line keeps its node as a fold over it opens; a side's empty line has no number, only its place)
-        DiffLine(r) => if r.old_no == 0 && r.new_no == 0 { "e\{p.0}" } else { "r\{r.old_no}:\{r.new_no}" }
-        DiffFold(at, _) => "f\{at}"
+    fn() { shown.get() },
+    // (a line by its numbers, a fold by where it starts; a side's empty lines are all alike)
+    fn(it : DiffItem) -> Int64 {
+      match it {
+        DiffLine(r) => r.old_no.to_int64() * 4294967296L + r.new_no.to_int64()
+        DiffFold(at, _) => -1L - at.to_int64()
       }
     },
-    home=fn(p : (Int, DiffItem)) -> Int { p.0 },
-    line=fn() { inline_diff_line_h(col) },
-    tall=fn() { inline_diff_line_h(col) * most.to_double() },
-    wide=col.memo(fn() {
-      let all : Array[String] = []
-      for p in lines.get() {
-        if p.1 is DiffLine(r) {
-          all.push(r.words)
+    tall=fn() {
+      let line = inline_diff_line_h(col)
+      let fold = inline_diff_fold_h(col)
+      fn(it : DiffItem) -> Double {
+        match it {
+          DiffLine(_) => line
+          DiffFold(at, rows) => if is_open(at) { line * rows.length().to_double() } else { fold }
         }
       }
-      let th = desktop_tokens::theme(col)
-      let gutter = desktop_tokens::column_grown(col, desktop_tokens::code_digit_w * digits.get().to_double()) + th.gap(desktop_tokens::code_gutter_gap)
-      let gutters = if !numbers { 0.0 } else if old && new { 2.0 * gutter } else { gutter }
-      2.0 * th.gap(desktop_tokens::code_pad_x) + gutters + desktop_tokens::column_grown(col, desktop_tokens::diff_sign_w) + code_widest(col, all)
-    }),
-    fn(slot : view::View, p : signals::Signal[(Int, DiffItem)]) -> Unit {
+    },
+    stops=fn(it : DiffItem) -> Bool {
+      match it {
+        DiffFold(at, _) => !is_open(at)
+        DiffLine(_) => false
+      }
+    },
+    fn(slot : view::View, it : signals::Signal[DiffItem]) -> Unit {
+      // (under a fold that opens, a line slides down from where it was drawn)
       reshape.rides(slot)
-      match p.untracked().1 {
-        DiffFold(at, _) => inline_diff_fold(slot, fn() {
-          match p.get().1 {
-            DiffFold(_, rows) => rows.length()
-            _ => 0
+      match it.untracked() {
+        DiffFold(at, _) => {
+          let lines = fn() -> Array[DiffRow] {
+            match it.get() {
+              DiffFold(_, rows) => rows
+              _ => []
+            }
           }
-        }, at, open, words)
+          // (the fold's row while it is closed; its lines, made as it first opens, while it is open: one read of whether it is)
+          let _ = slot.box(fn(f : view::View) -> Unit {
+            let _ = reshape_hides(f, fn() { is_open(at) })
+            let _ = f.box(fn(row : view::View) -> Unit { inline_diff_fold(row, fn() { lines().length() }, at, open, words) })
+          })
+          let _ = slot.box(fn(body : view::View) -> Unit {
+            let _ = reshape_hides(body, fn() { !is_open(at) })
+            reshape.also(body)
+            base_made_once(body, fn() { is_open(at) }, fn(body : view::View) -> Unit {
+              let _ = body.box(fn(inner : view::View) -> Unit {
+                let _ = inner.shrink(view::Live::Is(0.0))
+                invar_long::rows_near(inner, lines, fn(r : DiffRow) -> Int { r.new_no }, tall=fn() {
+                  let h = inline_diff_line_h(inner)
+                  fn(_r : DiffRow) -> Double { h }
+                }, fn(line : view::View, r : signals::Signal[DiffRow]) -> Unit { inline_diff_row(line, fn() { r.get() }, digits, lang, numbers, old, new) })
+              })
+            })
+          })
+        }
         DiffLine(_) => inline_diff_row(slot, fn() {
-          match p.get().1 {
+          match it.get() {
             DiffLine(r) => r
             _ => inline_diff_none
           }
@@ -443,6 +361,16 @@ fn inline_diff_window(
       }
     },
   )
+}
+
+///| How tall a line of a comparison stands in `v`.
+fn inline_diff_line_h(v : view::View) -> Double {
+  desktop_tokens::style_line_of(v, desktop_tokens::code_style) + 2.0 * desktop_tokens::diff_line_lead
+}
+
+///| How tall the row of a fold stands in `v`: as its words are, and no less than a press is given.
+fn inline_diff_fold_h(v : view::View) -> Double {
+  (desktop_tokens::style_line_of(v, desktop_tokens::diff_head_style) + 2.0 * desktop_tokens::diff_line_lead).max(desktop_tokens::press_hit(desktop_tokens::platform_now(v), 0.0))
 }
 
 ///| A side's line with nothing there.
@@ -453,7 +381,7 @@ fn inline_diff_row(
   slot : view::View,
   row : () -> DiffRow,
   digits : signals::Computed[Int],
-  lang : () -> String,
+  lang : signals::Computed[String],
   numbers : Bool,
   old : Bool,
   new : Bool,
@@ -501,7 +429,7 @@ fn inline_diff_row(
   let _ = slot.box(fn(words : view::View) -> Unit {
     let _ = code_line(words, pieces=fn() {
       let r = row()
-      let (runs, _) = code_line_runs(lang(), r.words)
+      let (runs, _) = code_line_runs(lang.get(), r.words)
       code_pieces(r.words, runs, wash=r.wash)
     }, wash=fn() {
       let th = desktop_tokens::theme(slot)
@@ -557,30 +485,47 @@ pub fn DiffTimeline(
   parent.box(fn(list : view::View) -> Unit {
     let _ = list
     .min_width(view::Live::Is(Some(0.0)))
+    // (told to the two rows it goes from and to)
+    let is_picked = list.selected(fn() { Some(chosen()) })
+    // (as tall as its two lines and the room over and under them, all rows alike)
+    let tall = fn() -> (InlineDiffRevision) -> Double {
+      let h = desktop_tokens::style_line_of(list, desktop_tokens::timeline_title_style) +
+      desktop_tokens::style_line_of(list, desktop_tokens::timeline_meta_style) +
+      2.0 * desktop_tokens::theme(list).gap(desktop_tokens::timeline_row_pad)
+      fn(_r) { h }
+    }
     one_of(list, label~, selected=chosen, on_select=on_choose, axis=headless::GroupAxis::Vertical, children=fn(group) {
-      list.each(fn() {
+      invar_long::rows_near(list, fn() {
         let all = revisions()
-        let out : Array[(Int, Int, DiffRevision)] = []
+        let out : Array[InlineDiffRevision] = []
         for i, r in all {
-          out.push((i, all.length(), r))
+          out.push(InlineDiffRevision::{ of: r, first: i == 0, last: i + 1 == all.length() })
         }
         out
-      }, fn(p : (Int, Int, DiffRevision)) -> String { p.2.key }, fn(slot : view::View, p : signals::Signal[(Int, Int, DiffRevision)]) -> Unit {
-        inline_diff_revision(slot, p, chosen)
-        one_of_item(group, slot, p.untracked().2.key, label=fn() { p.get().2.title })
-      }, at_once=true)
+      }, fn(r) { r.of.key }, tall~, stops=fn(_r) { true }, holds=fn() { [chosen()] }, fn(slot : view::View, r : signals::Signal[InlineDiffRevision]) -> Unit {
+        inline_diff_revision(slot, r, is_picked)
+        one_of_item(group, slot, r.untracked().of.key, label=fn() { r.get().of.title })
+      })
     })
   })
+}
+
+///| A revision among those shown: whether the first or the last of them.
+#derive(Eq)
+struct InlineDiffRevision {
+  of : DiffRevision
+  first : Bool
+  last : Bool
 }
 
 ///| One revision's row in `slot` (see the file's head).
 fn inline_diff_revision(
   slot : view::View,
-  p : signals::Signal[(Int, Int, DiffRevision)],
-  chosen : () -> String,
+  p : signals::Signal[InlineDiffRevision],
+  is_picked : (String) -> Bool,
 ) -> Unit {
-  let rev = fn() { p.get().2 }
-  let is_chosen = fn() { chosen() == rev().key }
+  let rev = fn() { p.get().of }
+  let is_chosen = fn() { is_picked(rev().key) }
   let _ = pressable(
     slot,
     label=fn() { rev().title },
@@ -608,7 +553,7 @@ fn inline_diff_revision(
         let _ = r.alpha(view::Live::By(fn() { if shown() { 1.0 } else { 0.0 } }))
       })
     }
-    rail(fn() { p.get().0 > 0 })
+    rail(fn() { !p.get().first })
     let _ = lane.box(fn(dot : view::View) -> Unit {
       let _ = timeline_dot(dot, ink=fn() {
         let th = desktop_tokens::theme(dot)
@@ -616,7 +561,7 @@ fn inline_diff_revision(
       })
       let _ = dot.margin(view::Live::Is((0.0, desktop_tokens::sp_4, 0.0, desktop_tokens::sp_4)))
     })
-    rail(fn() { p.get().0 + 1 < p.get().1 })
+    rail(fn() { !p.get().last })
   })
   let _ = slot.box(fn(words : view::View) -> Unit {
     let _ = gives_way(words)

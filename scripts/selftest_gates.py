@@ -5,9 +5,10 @@ Runs:
   1. `scripts/selftest_desktop_gates.py` (all Desktop layer, arch, hygiene, invar rev, and CLI checks)
   2. `scripts/selftest_mobile_gates.py` (all Mobile layer, arch, showcase, hygiene, and CLI checks)
   3. Monorepo-level adversarial tests:
-     - `check_cross_paradigm.py`: direct/alias/transitive neutral-bridge RED, no-.git retired repo RED, comments & playground GREEN
+     - `check_cross_paradigm.py`: direct/alias/transitive neutral-bridge RED, no-.git retired repo RED, comments & playground GREEN;
+       a guide or a starter that names the other half's package or its option RED, in a comment too
      - `check_arch.py`: the system read past `platform.pion` of either library's tokens is RED, called or handed on; there,
-       in a comment, in a test GREEN
+       in a comment, in a test GREEN; the two apps `ui.py new` copies are held to what any page is held to
      - `check_hygiene.py`: index/HEAD rejects "open", legacy-mobile-tip ancestor allows "open", GitHub refs/pull/N/merge
        PR commit with "open" is RED, all history rejects "iconists"
      - `check_invar_rev.py`: retired repository URL (with or without `.git`) in manifest or lock is RED;
@@ -17,6 +18,7 @@ Runs:
        puts a stale one right
      - `check_doc_names.py`: a name, an argument, a file or a row that is not the code's is RED, and a component the
        catalog leaves out; `--write` puts the rows right
+     - `check_guide.py`: a RED and a GREEN of each of its rules, on a small guide of its own
      - `check_snippets.py`: a snippet of either library and a block of any kind that does not compile, an import too few or
        too many, a snippet that is not read or does not call what its entry shows is RED, at its line in the tree
      - `check_real_components.py`: a control drawn by hand in the playground is RED, waived with a reason GREEN, its list
@@ -30,7 +32,8 @@ Runs:
      - `upgrade.py`: an app of the old way is put right, and no more than that, by what the compiler itself says of it
      - `gates.sh`: the playground's own tests run in every scope of `--native-only` on macOS, once and alone, and
        a red one there is RED; elsewhere they are said to be skipped
-     - `gates.sh`: `--scope` / `--changed-from` CLI validation + `derive_scope` (including `--no-renames` cross-paradigm `git mv`)
+     - `gates.sh`: `--scope` / `--changed-from` CLI validation + `derive_scope` (including `--no-renames` cross-paradigm `git mv`);
+       the guide's code is run where the guide, a starter or a script changed, and only compiled elsewhere
 """
 import argparse
 import contextlib
@@ -55,6 +58,7 @@ import check_cross_paradigm
 import check_doc_colors
 import check_doc_names
 import check_followed_size
+import check_guide
 import check_icon_treeshake
 import check_motion_owned
 import check_invar_rev
@@ -212,6 +216,59 @@ def test_cross_paradigm_gate():
         rc, out = run_cross(root)
         assert rc == 1 and "[DEP_CROSS_PARADIGM]" in out, f"expected no-.git retired repo RED:\n{out}"
 
+    # What people read and copy: the other half's package, or the option that asks for it, in a guide or a starter -> RED
+    clean = {
+        "packages/desktop_ui/guide/lists.md": "# Lists\n\n`desktop_ui::Table`; on a phone it is another guide's.\n",
+        "packages/desktop_ui/start/src/app.pion": 'import "desktop_ui"\n',
+        "packages/mobile_ui/guide/lists.md": "# Lists\n\n`mobile_ui::Section`, not a desktop's table.\n",
+        "skills/invar-ui/SKILL.md": "`desktop_ui` and `mobile_ui`: `ui.py new DIR --desktop` or `--phone`.\n",
+    }
+    for rel, more in (
+        ({}, ""),
+        ("packages/desktop_ui/guide/lists.md", "On a phone: `mobile_ui::Section`.\n"),
+        ("packages/desktop_ui/guide/lists.md", "`ui.py look Section --phone`\n"),
+        ("packages/desktop_ui/start/src/app.pion", "// as `mobile_tokens` has it\n"),
+        ("packages/mobile_ui/guide/lists.md", "`desktop_ui::Table`\n"),
+        ("packages/mobile_ui/start/pion.toml", "desktop_tokens = 1\n"),
+    ):
+        with tempfile.TemporaryDirectory() as td:
+            write_tree(Path(td), {**clean, rel: clean.get(rel, "") + more} if rel else clean)
+            rc, out = run_cross(Path(td))
+            assert rc == bool(rel) and ("[DOC_CROSS_PARADIGM] %s:" % rel in out) == bool(rel), f"{rel} {more!r}:\n{out}"
+
+
+def test_starter_gate():
+    """The two apps `ui.py new` copies: what holds for any page holds for theirs, on either side."""
+    for side in ("desktop", "mobile"):
+        rel, tokens = f"packages/{side}_ui/start/src/page.pion", f"{side}_tokens"
+        green = (
+            f"fn page(v : view::View) -> Unit {{\n  v.gap({tokens}::sp_2).fill()\n"
+            f"  {side}_ui::Button(v, label=fn() {{ \"Lend\" }}, on_press=fn() {{ lend() }})\n}}\n"
+        )
+        for code, line in (
+            (None, ""),
+            ("RAW_COLOR", "let ink : Int64 = 0x0285FFFFL"),
+            ("RAW_SPACING", "v.gap(8.0)"),
+            ("RAW_RADIUS", "v.radius(12.0)"),
+            ("WEIGHT_LITERAL", "Label(v, weight=600)"),
+            ("WAY_BYPASS", "motion::moves_for(v, fn() { on.get() })"),
+            ("POINTER_STILL", "v.reacts(fn() { row.pointed() }, fn(_on) { choose() })"),
+            ("LOGICAL_SIDES", f"v.padding(({tokens}::sp_2, {tokens}::sp_3, {tokens}::sp_4, {tokens}::sp_3))"),
+            ("ONE_DIRECTION", f"let left = {tokens}::dir_is_rtl(v)"),
+            ("HOVER_WITHOUT_PRESS", "v.ground(view::Live::By(fn() { if v.hovered() { a } else { b } }))"),
+            ("HAND_DRAWN", "v.on_press(fn() { lend() })"),
+            ("PLATFORM_READ", "let system = ui::platform()"),
+            ("BYTE_AS_CHAR", "let first = name.slice(0, 1)"),
+            ("SIZE_NOT_FOLLOWED", "v.width(view::Live::By(fn() { b.laid_size().0 }))"),
+        ):
+            with tempfile.TemporaryDirectory() as td:
+                write_tree(Path(td), {rel: green + (f"fn more(v : view::View) -> Unit {{\n  {line}\n}}\n" if code else "")})
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                    rc = check_arch.check_arch(root=td, scope=side)
+                said = [f for f in out.getvalue().split("\n") if "start/src" in f]
+                assert (rc, len(said)) == ((1, 1) if code else (0, 0)) and all(f"[{code}] {rel}:6:" in f for f in said), (code, out.getvalue())
+
 
 def test_platform_read_gate():
     read = 'import "ui"\npub fn seen() -> Int { ui::platform() + ui::keys_system() }\n'
@@ -273,6 +330,22 @@ def test_byte_as_char_gate():
             root = Path(td)
             write_tree(root, {left: body})
             assert len(check_arch.byte_as_char_faults(str(root), "mobile")) == n, "an editor also needs whole letters"
+
+
+def test_loop_counter_gate():
+    for side in ("desktop", "mobile"):
+        rel = f"packages/{side}_ui/src/rows.pion"
+        for body, n in (
+            ("for i in 0..<n { r.box(fn(b) { told(fn() { i }) }) }", 0),
+            ("for i = 0; i < n; i = i + 1 { total = total + sizes[i] }\n  r.box(fn(b) { told(fn() { i }) })", 0),
+            ("for i = 0; i < n; i = i + 1 { r.box(fn(b) { let _ = b.id.i }) }", 0),
+            ("for i = 0; i < n; i = i + 1 { r.box(fn(b) -> Unit { told(fn() { i }) }) }", 1),
+            ("while on() { for c = first; c < first + n; c = c + 1 { r.box(fn(b) { b.words(names[c]) }) } }", 1),
+        ):
+            with tempfile.TemporaryDirectory() as td:
+                write_tree(Path(td), {rel: "fn rows(r : view::View, n : Int) -> Unit {\n  " + body + "\n}\n"})
+                faults = check_arch.loop_counter_faults(td, side)
+                assert len(faults) == n and all(f"[LOOP_COUNTER] {rel}:2:" in f for f in faults), f"expected {n} of {body!r}:\n{faults}"
 
 
 def test_field_place_gate():
@@ -453,8 +526,8 @@ def test_invar_rev_forbids_retired_repos():
 
 def test_invar_rev_wants_one_compiler():
     rev = "a" * 40
-    for shas, want in ((("b", "b", "b"), 0), (("b", "c", "b"), 1), (("b", "b", "c"), 1)):
-        ci, macos, tools = (s * 40 for s in shas)
+    for shas, want in ((("b", "b", "b", "b"), 0), (("b", "c", "b", "b"), 1), (("b", "b", "c", "b"), 1), (("b", "b", "b", "c"), 1)):
+        ci, macos, tools, guide = (s * 40 for s in shas)
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             write_tree(root, {
@@ -463,6 +536,7 @@ def test_invar_rev_wants_one_compiler():
                 ".github/workflows/ci.yml": f"env:\n  PION_SHA: {ci}\n",
                 ".github/workflows/macos.yml": f"env:\n  PION_SHA: {macos}\n",
                 "packages/playground/pion-env.sh": f"export PION_SHA=${{PION_SHA:-{tools}}}\n",
+                "packages/invar_guide/pion.toml": f'[package]\nname = "invar_guide"\n# PION_SHA: {guide}\n',
             })
             out = io.StringIO()
             with contextlib.redirect_stderr(out), contextlib.redirect_stdout(out):
@@ -525,8 +599,15 @@ def test_gates_scope_cli_and_derive_scope():
         ("packages/playground/src/main.pion", "pub fn main() -> Unit { let _ = 1 }\n", "playground"),
         ("packages/playground_window/src/main.pion", "pub fn main() -> Unit { () }\n", "playground"),
         ("pion.toml", "[workspace]\nmembers = []\n", "all"),
+        ("docs/desktop/CATALOG.md", "# Desktop\n", "desktop"),
+        ("docs/mobile/CATALOG.md", "# Mobile\n", "mobile"),
+        ("packages/invar_guide/guide/state.md", "# State\n", "desktop"),
+        ("skills/invar-ui/SKILL.md", "# Screens\n", "desktop"),
+        ("docs/upgrade.md", "# Upgrade\n", "all"),
     ]
-    for path, content, want in cases:
+    # (when all of the guide is run and not its types alone: where it, an app people begin with or a script is what changed)
+    whole = {"packages/invar_guide/guide/state.md", "skills/invar-ui/SKILL.md", "packages/desktop_ui/start/src/app.pion", "packages/mobile_ui/guide/lists.md", "scripts/x.py"}
+    for path, content, want in cases + [(p, "x\n", None) for p in sorted(whole)]:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             base = init_repo(root)
@@ -534,7 +615,10 @@ def test_gates_scope_cli_and_derive_scope():
             git(root, "add", "-A")
             git(root, "commit", "-q", "-m", f"edit {path}")
             got = derived(root, base)
-            assert got == want, f"expected {path} => {want}, got {got}"
+            assert want is None or got == want, f"expected {path} => {want}, got {got}"
+            asked = 'eval "$(sed -n "/^guide_changed()/,/^}/p" scripts/gates.sh)"; ci_phase=; changed_from="$1"; if guide_changed; then echo whole; fi'
+            r = subprocess.run(["bash", "-euc", asked, "-", base], cwd=root, env=env, capture_output=True, text=True)
+            assert r.stdout == "whole\n" * (path in whole), f"{path}: {r.stdout}{r.stderr}"
 
 
 def test_color_gate():
@@ -630,10 +714,9 @@ pub fn sink_of(face : view::View, by~ : Double, still? : Bool) -> Unit {
 pub fn dot_of(face : view::View) -> Unit {
 }
 """
-    row = "| **`Button`**<br>`button.pion` | `label`, `on_press` | `kind`, `icon` | A press. |\n"
-    enum = "| Enum | Variants |\n|---|---|\n| `Kind` | `Ink` (the default) · `Tone(Int)` |\n"
+    row = "| **`Button`** | A press. | A link. |\n"
     signed = "```pion\nsink_of(face : view::View, by~ : Double, still? : Bool) -> Unit\n```\n"
-    good = row + enum + signed + """`Button(label~, on_press~; kind, …)`, `sink_of(face, by~; still)`, `desktop_ui::Kind::Ink`, `their_word`, `-D EVERY_LOOK=1`
+    good = row + signed + """`Button(label~, on_press~; kind, …)`, `sink_of(face, by~; still)`, `desktop_ui::Kind::Ink`, `their_word`, `-D EVERY_LOOK=1`
 
 ```pion
 let _ = desktop_ui::Button(p, label=fn() { "a, b" }, on_press=fn() { go(x=1) }, icon="x")
@@ -659,14 +742,12 @@ let _ = desktop_ui::Button(p, label=fn() { "a, b" }, on_press=fn() { go(x=1) }, 
         (good + "`gone.pion`\n", "DOC_FILE"),
         (good.replace("Button", "Knob"), "DOC_NAME"),
         ("nothing named\n", "DOC_MISSING"),
-        (good.replace("`kind`, `icon`", "`kind`, `size`"), "DOC_SIGNATURE"),
-        (good.replace("`label`, `on_press`", "`label`"), "DOC_SIGNATURE"),
-        (good.replace(" · `Tone(Int)`", ""), "DOC_SIGNATURE"),
+        (good.replace("**`Button`**", "**`Button`** with `sink_of`"), "DOC_NAME"),
         (good.replace("on_press~; kind", "kind~; icon"), "DOC_SIGNATURE"),
         (good.replace("still? : Bool", "still? : Int"), "DOC_SIGNATURE"),
         (good + "`dot_of(face; by)`\n", "DOC_SIGNATURE"),
     ]
-    doc = "skills/invar-desktop/CATALOG.md"
+    doc = "packages/desktop_ui/guide/components.md"
     for text, want in cases:
         with tempfile.TemporaryDirectory() as td:
             files = {"packages/desktop_ui/src/button.pion": code, "packages/a/pion.toml": "desktop_ui = 1", "packages/a/src/a_test.pion": "let every : Option[String] = build_define(\"EVERY_LOOK\")\nfn t() {\n  old_word()\n}\n", doc: text}
@@ -679,6 +760,99 @@ let _ = desktop_ui::Button(p, label=fn() { "a, b" }, on_press=fn() { go(x=1) }, 
                 check_doc_names.read.cache_clear()
                 left, _ = check_doc_names.faults_of(td, list(files), {doc: {"their_word"}})
                 assert not left and "; )" not in (Path(td) / doc).read_text(), f"--write left {left}"
+    # (what a library tells whoever uses it, in its strings: never a name that is in some string alone)
+    for told, want in (("`Button(label=…)`, `sink_of`", None), ("`KnobRow`", "DOC_WORD"), ("`Button(tint=…)`", "DOC_ARG "), ("`Kind::Gone`", "DOC_NAME")):
+        for rel in ("packages/desktop_ui/src/told.pion", "packages/desktop_audit/src/told.pion"):
+            with tempfile.TemporaryDirectory() as td:
+                files = {"packages/desktop_ui/src/button.pion": code, rel: f'// `old_word`\nfn t() -> String {{ "say {told}" }}\n'}
+                write_tree(Path(td), files)
+                found, _ = check_doc_names.faults_of(td, list(files), {})
+                assert any(want in f for f in found) if want else not found, f"told {told}: expected {want}, got {found}"
+
+
+def test_guide_gate():
+    """The guide for app authors. What `see` and `new` say of an app takes a build: here it is given."""
+    skill = (
+        "---\nname: invar-ui\ndescription: >-\n  Screens: an app's own.\n---\n\n# Screens\n\n`look NAME`, `guide TOPIC`, `web`.\n\n"
+        "```sh\npython3 ui.py new my-app --desktop # one\n```\n\n## More\n\n`layout`, `theme`, `components`.\n"
+    )
+    page = "# Layout\n\n```pion\npub fn one() -> Int { 1 }\n```\n"
+    guide, half = "packages/invar_guide/guide/layout.md", "packages/desktop_ui/guide/theme.md"
+    green = {
+        "pion.toml": "[workspace]\nmembers = []\n",
+        **{f"{at}/{f}": text for at in ("packages/invar_guide", "skills/invar-ui") for f, text in (("SKILL.md", skill), ("ui.py", "print(1)\n"))},
+        guide: page,
+        guide.replace(".md", "_test.pion"): 'test "one is one" { debug_assert(one() == 1, "one") }\n',
+        half: f"# Theme\n\n[its own]({check_guide.HERE}docs/a.md)\n",
+        half.replace("desktop", "mobile"): "# Theme\n",
+        half.replace("theme", "components"): "x" * 9000,
+        half.replace("desktop", "mobile").replace("theme", "components"): "| Card |\n",
+        "docs/a.md": "[there](../pion.toml)\n",
+    }
+
+    def held(codes, change, compiled=False):
+        with tempfile.TemporaryDirectory() as td:
+            root, out = Path(td).resolve(), Path(td).resolve() / "out"
+            write_tree(root, {**green, **change})
+            found = [f for rule in (check_guide.skill_faults, check_guide.page_faults, check_guide.link_faults) for f in rule(root)]
+            if compiled:
+                of = check_guide.packages_of(root, out)
+                write_tree(out, {"app/pion.toml": '[package]\nname = "app"\nversion = "0.1.0"\n', "app/src/a.pion": change.get("app", "")})
+                found += check_guide.compile_faults(out, of, True)
+            assert [code for code, _path, _words in found] == codes, (codes, found)
+
+    def both(f, text):
+        return {f"{at}/{f}": text for at in ("packages/invar_guide", "skills/invar-ui")}
+
+    held([], {}, compiled=True)
+    for change, codes in (
+        ({"skills/invar-ui/ui.py": "print(2)\n"}, ["GUIDE_TWICE"]),
+        (both("SKILL.md", skill.replace(">-\n  ", "")), ["GUIDE_FRONT"]),
+        (both("SKILL.md", skill.replace("Screens: ", "Screens: " + "word " * 210)), ["GUIDE_FRONT"]),
+        ({guide: page + "word " * 1100}, ["GUIDE_SIZE"]),
+        (both("SKILL.md", skill.replace("`layout`", "`layouts`")), ["GUIDE_TOPIC", "GUIDE_TOPIC"]),
+        ({half: "# Theme\n`guide lists`\n"}, ["GUIDE_TOPIC"]),
+        ({half.replace("theme", "lists"): "# Lists\n", **both("SKILL.md", skill + "`lists`\n")}, ["GUIDE_TOPIC"]),
+        (both("SKILL.md", skill.replace("--desktop", "--window")), ["GUIDE_COMMAND"]),
+        ({guide: page + "`ui.py wed`\n"}, ["GUIDE_COMMAND"]),
+        ({"docs/a.md": "[there](gone.md)\n"}, ["GUIDE_LINK"]),
+        ({half: f"# Theme\n[gone]({check_guide.HERE}docs/b.md)\n"}, ["GUIDE_LINK"]),
+        ({guide: page + "[a page](../../../docs/a.md)\n"}, ["GUIDE_LINK"]),
+    ):
+        held(codes, change)
+    held(["GUIDE_BLOCK"], {guide: page.replace("{ 1 }", "{ two }")}, compiled=True)
+    held(["GUIDE_BLOCK"], {guide: page.replace("{ 1 }", "{ 2 }")}, compiled=True)
+    held(["GUIDE_NEW"], {"app": "fn one() -> Int { two }\n"}, compiled=True)
+
+    look = check_guide.tool().look
+    show, elsewhere = look.show, look.ELSEWHERE
+    today = {"`today`": "| the day it is: `guide state time`"}
+    try:
+        for tells, printed, codes in (
+            ({"Btn": "Button", **today}, "%s::%s(", []),
+            ({"Btn": "Button"}, "%s::%s(", ["GUIDE_NAME"]),
+            ({"Btn": "Buttonry, or v.size(w)", "Text": "desktop_ui::Bodies", **today}, "%s::%s(", ["GUIDE_NAME"] * 2),
+            (today, "%s %s", ["GUIDE_NAME"]),
+        ):
+            look.ELSEWHERE = tells
+            # (what the command itself is asked as people type it, `check_guide.name_faults`, it answers as it is)
+            look.show = lambda name, half, *more: (show(name, half, *more) if name in ("Headline", "memo", "spoken_en", "over", "v.over", "padding", "DataColumn")
+                                                   else (printed if name == "Button" else "%s::%s(") % (check_guide.HALVES[half], name))
+            got = [code for code, _path, _words in check_guide.name_faults(None)]
+            assert sorted(set(got)) == sorted(set(codes)) and len(got) >= len(codes), (tells, printed, got)
+    finally:
+        look.show, look.ELSEWHERE = show, elsewhere
+
+    with tempfile.TemporaryDirectory() as td:
+        red = Path(td) / "red.pion"
+        red.write_text('//! "Add"\n//! icon `glas`\n//> tap Add\n', encoding="utf-8")
+        for answer, codes in (
+            ('see: 2 to mend (3 scenes, 4 s)\n"Add" does nothing\nno icon `glas`', []),
+            ('see: 1 to mend (3 scenes, 4 s)\n"Add" does nothing', ["GUIDE_RED"]),
+            ('see: 3 to mend (3 scenes, 4 s)\n"Add" does nothing\nno icon `glas`\nand one that is not there', ["GUIDE_RED"]),
+            ("see: no faults (3 scenes, 4 s)", ["GUIDE_RED"]),
+        ):
+            assert [code for code, _path, _words in check_guide.red_faults(red, answer)] == codes, answer
 
 
 SHOWN_PIECE = """import "invar_icons"
@@ -927,6 +1101,24 @@ def test_followed_size_gate():
         "let _ = v.on_layout(fn(_x, _y, _w, _h) { tell(signals::untracked(fn() { v.laid_size_told() })) })",
         "let _ = v.on_layout(fn(_x, _y, _w, _h) { tell(v.placed_window_now(), v.rect()) })\n  go(v.laid_size())",
         "let _ = v.on_layout(tell)",
+    ]))
+    assert faults == [], faults
+    # RED: the window laid out in the middle of the change a reaction is told of, `untracked` or not, in either library
+    for call in (
+        "v.reacts(items, at_start=false, fn(_now) { tall.v = v.laid_window_now().3 })",
+        "v.reacts(fn() { on.get() }, fn(_now) {\n    let at = signals::untracked(fn() { v.laid_place_now() })\n    go(at.0)\n  })",
+        "v.reacts(items, fn(_now) { base_after_change(v, fn() { go(v.laid_window_now()) })\n go(v.laid_window_now()) })",
+    ):
+        for package in ("mobile_ui", "desktop_ui"):
+            faults = run(f"pub fn C(v : Int) -> Unit {{\n  {call}\n}}\n", package)
+            assert len(faults) == 1 and "[SIZE_LAID_LATE]" in faults[0] and f"{package}/src/card.pion:" in faults[0], (call, faults)
+    # GREEN: once the change is told whole, where it was placed, what reacts to a size as it is laid out, a handler
+    faults = run("\n".join([
+        "v.reacts(items, fn(_now) { let at = v.cause_at()\n base_after_change(v, fn() { go(at, v.laid_window_now()) }) })",
+        "v.reacts(items, fn(_now) { signals::after_flush(fn() { if v.alive() { go(v.laid_place_now()) } }) })",
+        "v.reacts(items, fn(_now) { go(v.placed_window_now()) })\n  go(v.laid_window_now())",
+        "v.reacts(fn() { v.laid_size_told() }, fn(_now) { go(v.laid_window_now()) })",
+        "v.on_press(fn() { go(v.laid_window_now()) })",
     ]))
     assert faults == [], faults
     # RED: what `on_layout` tells, taken: a size, a place, both, in either library
@@ -1479,6 +1671,11 @@ fn picked(label~ : () -> String) -> Int {
 }
 
 ///|
+fn Tagged(_parent : Int, label~ : () -> String) -> Int {
+  label().length()
+}
+
+///|
 fn card(subtitle? : () -> String) -> Int {
   subtitle.unwrap_or(fn() { "" })().length()
 }
@@ -1503,6 +1700,8 @@ UPGRADE_LINES = [
      """let f = Row::{ name: fn() { "q" }, n: button(5, label=fn() { "in" }) }"""),
     ("""let g = Lead::Unit("kg")""", """let g = Lead::Unit(fn() { "kg" })"""),
     ("""let h = button(6, cancel_label="no", label=fn() { "y" })""", """let h = button(6, label=fn() { "y" })"""),
+    # In a tag, no comma goes with it
+    ("""let _ = <Tagged in={1} cancel_label=>{ "no" } label=>{ "y" } />""", """let _ = <Tagged in={1} label=>{ "y" } />"""),
     # A `match` wrong in every arm, whole; an argument that may be left out
     ("""let i = picked(label=match a { 0 => { "a" }; 1 => if on { "b" } else { "c" }; _ => name })""",
      """let i = picked(label=fn() { match a { 0 => { "a" }; 1 => if on { "b" } else { "c" }; _ => name } })"""),
@@ -1566,8 +1765,8 @@ def test_upgrade_puts_right():
         assert count > 0 and old.read_text(encoding="utf-8") == before, count
         # An argument nobody named to take out stays, and is said to be left
         _, left = upgrade.upgrade(old.parent.parent)
-        assert [e["message"].split("`")[1] for e in left] == ["cancel_label"] * 2, left
-        assert old.read_text(encoding="utf-8").count("cancel_label") == 2, old.read_text(encoding="utf-8")
+        assert [e["message"].split("`")[1] for e in left] == ["cancel_label"] * 3, left
+        assert old.read_text(encoding="utf-8").count("cancel_label") == 3, old.read_text(encoding="utf-8")
         # All of it put right: it builds, and is what a hand would write
         _, left = upgrade.upgrade(old.parent.parent, ["cancel_label"])
         assert left == [] and old.read_text(encoding="utf-8") == done, (left, old.read_text(encoding="utf-8"))
@@ -1658,6 +1857,61 @@ def test_upgrade_icons_by_value():
         (root / "src/app.pion").write_text(dyn_src, encoding="utf-8")
         done_dyn, left_dyn = upgrade.upgrade(root)
         assert done_dyn == 0 and len(left_dyn) == 2 and (root / "src/app.pion").read_text(encoding="utf-8") == dyn_src, (done_dyn, left_dyn)
+
+
+def test_upgrade_turns_names():
+    """upgrade.py writes the name a gone one of `mobile_ui` took, and leaves a name of the app's own and what no other does."""
+    lib = (
+        "pub struct MenuItem {\n  pub label : String\n  pub children : Array[MenuItem]\n}\n\n"
+        "pub fn MenuItem::new(label : String, on_press? : () -> Unit, children~ : Array[MenuItem] = []) -> MenuItem {\n"
+        "  let _ = on_press\n  MenuItem::{ label, children }\n}\n\n"
+        "pub struct MenuHost {\n  mut items : Array[MenuItem]\n}\n\n"
+        "pub fn MenuHost::new() -> MenuHost { MenuHost::{ items: [] } }\n"
+        "pub fn MenuHost::show(self : MenuHost, items : () -> Array[MenuItem]) -> Unit { self.items = items() }\n"
+        "pub fn ContextMenu(host~ : MenuHost) -> Int { host.items.length() }\n"
+        "pub enum SectionAction {\n  Add(() -> Unit)\n}\n\n"
+        "pub fn SectionHeader(title~ : () -> String, action? : SectionAction) -> Int { let _ = action\n  title().length() }\n"
+        "pub fn NavRow(title~ : () -> String) -> Int { title().length() }\n"
+    )
+    old = (
+        'import "mobile_ui"\n\n'
+        "struct Page {\n  menu : mobile_ui::StackedMenuHost\n}\n\n"
+        "// mobile_ui::PushRow, said in a comment\n"
+        "fn PushRow(n : Int) -> Int { n }\n\n"
+        "fn page(menu : mobile_ui::StackedMenuHost) -> Int {\n"
+        "  let p = Page::{ menu }\n"
+        "  p.menu.open(fn() {\n    [\n"
+        '      mobile_ui::StackedMenuItem::leaf("One", on_press=fn() { () }),\n'
+        '      mobile_ui::StackedMenuItem::branch("More", children=[mobile_ui::StackedMenuItem::leaf("Two", on_press=fn() { () })]),\n'
+        "    ]\n  })\n"
+        '  let a = mobile_ui::GroupHeader(title=fn() { "In progress" }, on_add=fn() { menu.open(fn() { [] }) })\n'
+        '  let b = mobile_ui::GroupHeader(title=fn() { "Done" }) + mobile_ui::PushRow(title=fn() { "Sounds" }) + PushRow(1)\n'
+        "  a + b + mobile_ui::StackedMenu(host=menu)\n}\n\n"
+        'test "page" {\n  debug_assert(page(mobile_ui::StackedMenuHost::new()) > 0)\n}\n'
+    )
+    new = old
+    for was, now in [("::StackedMenuItem::leaf", "::MenuItem::new"), ("::StackedMenuItem::branch", "::MenuItem::new"), ("StackedMenuHost", "MenuHost"), (".open(", ".show("), ("StackedMenu(", "ContextMenu("),
+                     ("::GroupHeader", "::SectionHeader"), ("+ mobile_ui::PushRow", "+ mobile_ui::NavRow"), ("on_add=fn() { menu.show(fn() { [] }) })", "action=mobile_ui::SectionAction::Add(fn() { menu.show(fn() { [] }) }))")]:
+        new = new.replace(was, now)
+    with tempfile.TemporaryDirectory(prefix="upgrade_names_") as td:
+        root = Path(td)
+        write_tree(root, {
+            "pion.toml": '[package]\nname = "old_app"\nversion = "0.1.0"\n\n[dependencies]\nmobile_ui = { path = "deps/mobile_ui" }\ninvar_icons = { path = "deps/invar_icons" }\n',
+            "deps/invar_icons/pion.toml": '[package]\nname = "invar_icons"\nversion = "0.1.0"\n',
+            "deps/invar_icons/src/lib.pion": "pub fn save() -> Int { 1 }\n",
+            "deps/mobile_ui/pion.toml": '[package]\nname = "mobile_ui"\nversion = "0.1.0"\n',
+            "deps/mobile_ui/src/lib.pion": lib,
+            "src/app.pion": old,
+        })
+        _, left = upgrade.upgrade(root)
+        after = (root / "src/app.pion").read_text(encoding="utf-8")
+        assert left == [] and after == new, (left, after)
+        assert upgrade.upgrade(root) == (0, [])
+        # What no other name does stays, and is said to be left
+        push = old.replace("a + b", 'menu.push("One")\n  a + b')
+        (root / "src/app.pion").write_text(push, encoding="utf-8")
+        _, left = upgrade.upgrade(root)
+        assert len(left) == 1 and "`push`" in left[0]["message"] and 'menu.push("One")' in (root / "src/app.pion").read_text(encoding="utf-8"), left
 
 
 def test_icon_treeshake_gate():
@@ -1751,8 +2005,10 @@ def main():
         ("doc names (DOC_NAME, _ARG, _ARG_LEFT, _SIGNATURE, _WORD, _FILE, _MISSING, --write)", test_doc_names_gate),
         ("the code shown beside the demos and in the guides compiles, with its imports", test_shown_code_gate),
         ("cross-paradigm isolation (DEP_CROSS_PARADIGM, aliases, transitive bridge, no-.git)", test_cross_paradigm_gate),
+        ("the apps `ui.py new` copies, held as any page is (check_arch.starter_faults)", test_starter_gate),
         ("the system read in one file of each library (PLATFORM_READ)", test_platform_read_gate),
         ("a byte of a word taken for a letter of it (BYTE_AS_CHAR)", test_byte_as_char_gate),
+        ("a function made in a counting loop reads its counter (LOOP_COUNTER)", test_loop_counter_gate),
         ("a Markdown editor's places turned into a field's in one place (FIELD_PLACE)", test_field_place_gate),
         ("unified hygiene merge history (legacy tip, refs/pull/N/merge RED, iconists RED)", test_unified_hygiene_merge_history),
         ("invar_rev forbids retired repositories (with and without .git)", test_invar_rev_forbids_retired_repos),
@@ -1761,10 +2017,12 @@ def main():
         ("macOS CI reuse planner and workflow contract (fail-closed)", test_ci_macos_reuse),
         ("gates.sh --scope / --changed-from CLI & derive_scope (--no-renames)", test_gates_scope_cli_and_derive_scope),
         ("real components in the playground (press*, .on_press, headless::*; a list that only shrinks)", test_real_components_gate),
+        ("the guide for app authors, a red and a green of each rule (GUIDE_*)", test_guide_gate),
         ("the playground's tests wait as a host does (EVERY_FRAME)", test_playground_waits_gate),
-        ("a size read where only what is followed may be, or as drawn (SIZE_NOT_FOLLOWED, SIZE_LAID_AGAIN, SIZE_AS_DRAWN)", test_followed_size_gate),
+        ("a size read where only what is followed may be, or as drawn (SIZE_NOT_FOLLOWED, SIZE_LAID_AGAIN, SIZE_LAID_LATE, SIZE_AS_DRAWN)", test_followed_size_gate),
         ("a node drawn by a motion of its own that does not say so (MOTION_NOT_OWNED)", test_motion_owned_gate),
         ("upgrade.py puts words and lists in functions where the compiler asks for one", test_upgrade_puts_right),
+        ("upgrade.py writes the name a gone one of mobile_ui took, and leaves what no other does", test_upgrade_turns_names),
         ("upgrade.py converts icon literals to invar_icons values, idempotent, dynamic strings untouched", test_upgrade_icons_by_value),
         ("icon tree-shaking gate (ICON_FULL_TABLE, ICON_TOP_LEVEL_INIT, 3-icon wasm32 probe RED/GREEN)", test_icon_treeshake_gate),
         ("gates.sh --native-only runs the playground's own tests in every scope on macOS and no others, red where one is", test_gates_run_the_playground_tests),

@@ -25,7 +25,7 @@ def _line_at(text, i):
 WORDS_FOLLOW_NOT_WORDS = {
     "desktop": {
         # (what a thing is known by; where a piece of code stands)
-        "id", "key", "flight_id", "FilterMenu.open", "loc",
+        "id", "key", "flight_id", "FilterMenu.open", "Sidebar.turned", "loc",
         # (the caps of a shortcut, a place's decimal point, the faces of a reaction: the same in every language)
         "keys", "chord_sep", "separator", "ReactionBar.choices", "ReactionPicker.choices",
         # (words measured, not shown: how wide they are, what they may ever hold)
@@ -38,7 +38,6 @@ WORDS_FOLLOW_NOT_WORDS = {
         # (what a thing is known by; where a piece of code stands)
         "id", "loc", "AttachHost::choose.ids", "InlinePhotoGrid.chosen", "NavStack.nav", "WindowedList.place", "MarkdownEditorHost::set_lang.lang",
         "SystemChromeHost::said.payload",
-        "StackedMenuHost::push.label",
         # (a place's decimal point: the same in every language)
         "separator", "NumberPad.mark",
         # (words measured, not shown: how wide they are)
@@ -54,7 +53,7 @@ WORDS_FOLLOW_NOT_WORDS = {
 ARRAYS_FOLLOW_NOT_DATA = {
     "desktop": {
         # (its design: glyphs beside its names, a series' tones, the keys of a shortcut, the parts of a code, where it stops)
-        "glyphs", "keys", "mods", "tones", "ChartTooltip.slices", "Segmented.dots", "InputOTP.groups", "entry_words.leaves",
+        "glyphs", "keys", "mods", "tones", "ChartTooltip.slices", "Segmented.dots", "InputOTP.groups",
         "ColorPicker.presets", "ReactionBar.choices", "ReactionPicker.choices", "code_widest.lines",
         # (its buttons, each saying its words as `() -> String`)
         "Alert.actions", "Banner.actions", "DataTable.actions", "DialogHost::show.actions", "Drawer.actions", "Item.actions",
@@ -156,9 +155,10 @@ WORDS_TABLE_SAMPLES = {"Aa"}
 WORDS_TABLE_GROUP_RE = re.compile(r"^(?:pub )?fn (\w+)::(?:en|zh)\(", re.M)
 # (what these make is read by nobody: a row's key, what a maker of an app is told it got wrong)
 WORDS_TABLE_UNSAID_FN_RE = re.compile(r"(?:pub )?fn (?:\w+::)?\w+_(?:key|fault)\(")
-# (read by nobody, cut out of its line, what else the line says still looked at: a place in the code, a key, an assertion)
+# (read by nobody, cut out of its line, what else the line says still looked at: a place in the code, a key, an assertion,
+# what a maker of an app is told it got wrong)
 WORDS_TABLE_NOT_SAID_RE = re.compile(
-    r'\bloc\s*=\s*"[^"]*"|\b(?:debug_assert|abort)\(.*|\bfollow_eq\(.*?-> String \{.*?\}, fn\('
+    r'\bloc\s*=\s*"[^"]*"|\b(?:debug_assert|abort|view::fault)\(.*|\bfollow_eq\(.*?-> String \{.*?\}, fn\('
     r'|\bkey\s*[=:]\s*(?:if\b[^"]*"[^"]*"\s*\}\s*else\s*\{\s*)?"[^"]*"'
 )
 

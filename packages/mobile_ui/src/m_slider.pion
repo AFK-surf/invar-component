@@ -7,14 +7,15 @@
 ///| sideways carries it one to one; a press on the knob takes it with its grab kept; let go, it stays where the finger
 ///| left it (on a `step`, it settles on the nearest); a press that turns into the page's scroll puts it back. To the
 ///| keyboard and a screen reader it is an `adjustable`: the arrows a `step` (a hundredth of the range where it has
-///| none), Page Up and Page Down ten, Home and End its ends; a screen reader a `step`, or a tenth of the range.
+///| none), Page Up and Page Down ten, Home and End its ends; a screen reader a tenth of the range, or whole steps enough
+///| to make a twentieth.
+///| With three to twelve stops each is a dot on the track (`slider_mark`), so that it is seen to go by steps.
 ///| Each `step` it passes, and either end as it reaches it, plays the selection tick (`haptic_select`).
 ///| Knob and fill stand on one way, moved by the host alone (nothing laid out). The knob expands under a finger via the
 ///| shared `SliderKnob` primitive (`m_slider_lift_in` / `m_slider_lift_out` + velocity jelly stretch, clear refractive
 ///| lens under `SurfaceMaterial::LiquidGlass`, elevated solid capsule under `SurfaceMaterial::Solid`; unscaled under
 ///| Reduce Motion).
 
-import "headless"
 import "invar_icons"
 import "mobile_tokens"
 import "motion"
@@ -22,45 +23,58 @@ import "signals"
 import "view"
 
 ///| A slider called `label` (said, not drawn) of `value` from `min` to `max`, `on_change` told each new value (on the
-///| nearest `step` from `min` when given). `leading` and `trailing`: glyphs at its ends (iOS's least and most images: a
-///| quiet speaker and a loud one). While `disabled`, it draws at `press_off_alpha`, takes no tap, drag, key or step
-///| action, hands gestures back to enclosing scrollers, and still follows external `value` changes.
+///| nearest `step` from `min` when given) and `on_end` the last of them as the finger lets go, or a key or a screen
+///| reader has moved it: `on_change` for what follows the knob, `on_end` for what is saved or sent once. `min_by` and
+///| `max_by` in place of `min` and `max` where an end comes later or moves (a film's length). `format`: what a screen
+///| reader is told of a value, said with its unit (`"15 minutes"`); without it the number, on `0 … 1` a per cent.
+///| `leading` and `trailing`: glyphs at its ends (iOS's least and most images: a quiet speaker and a loud one). While
+///| `disabled`, it draws at `press_off_alpha`, takes no tap, drag, key or step action, hands gestures back to enclosing
+///| scrollers, and still follows external `value` changes.
 #render_thread
 pub fn Slider(
   parent : view::View,
   value~ : () -> Double,
   on_change~ : (Double) -> Unit,
+  on_end? : (Double) -> Unit,
   min~ : Double = 0.0,
   max~ : Double = 1.0,
+  min_by? : () -> Double,
+  max_by? : () -> Double,
   step? : Double,
+  format? : (Double) -> String,
   label~ : () -> String,
   leading? : invar_icons::Icon,
   trailing? : invar_icons::Icon,
   disabled~ : () -> Bool = fn() { false },
 ) -> view::View {
-  let snap = step.unwrap_or(0.0)
-  let span = if max > min { max - min } else { 1.0 }
-  let part = fn() { slider_hand_unit((value() - min) / span) }
+  let disabled = pressable_followed(parent, disabled)
+  let scale = scale_of(min, max, min_by, max_by, step, format)
+  let part = fn() { scale.part(value()) }
   let knob = mobile_tokens::slider_knob_w
   let knob_h = mobile_tokens::slider_knob_h
+  // (told and not yet over: what `on_end` is told)
+  let last : signals::Ref[Option[Double]] = signals::ref_new(None)
   let tell = fn(next : Double) {
+    let (lo, hi) = signals::untracked(scale.ends)
     // (a step passed, or an end reached: the selection tick, never one for a glide between)
-    if snap > 0.0 || next == min || next == max {
+    if scale.step > 0.0 || next == lo || next == hi {
       mobile_tokens::haptic_select()
     }
+    last.v = Some(next)
     on_change(next)
   }
-  let put = fn(p : Double) {
-    let next = headless::slider_snap(min + slider_hand_unit(p) * span, min, max, snap)
-    if next != headless::slider_snap(signals::untracked(value), min, max, snap) {
-      tell(next)
+  let over = fn() {
+    if last.v is Some(x) {
+      last.v = None
+      if on_end is Some(f) {
+        f(x)
+      }
     }
   }
-  let said = fn(v : Double) -> String {
-    if snap >= 1.0 && snap == snap.round() && min == min.round() {
-      v.round().to_int().to_string()
-    } else {
-      "\{(slider_hand_unit((v - min) / span) * 100.0).round().to_int()}%"
+  let put = fn(p : Double) {
+    let (next, now) = signals::untracked(fn() { (scale.at(p), scale.held(value())) })
+    if next != now {
+      tell(next)
     }
   }
   parent.box(fn(row : view::View) -> Unit {
@@ -81,20 +95,22 @@ pub fn Slider(
     let way = motion::NodeWay::new(signals::untracked(part))
     // (the knob expands under the finger that has it via the shared SliderKnob primitive)
     let grown = slider_knob_new()
-    let track = adjustable(
+    let track = adjustable_on(
       row,
+      scale,
       label=label,
       value=value,
-      change=tell,
-      min=min,
-      max=max,
-      step=snap,
-      leap=if snap > 0.0 { snap } else { span / 10.0 },
-      said=said,
+      change=fn(x) {
+        tell(x)
+        over()
+      },
+      leap=fn() { scale.leap() },
+      hold=fn(x) { scale.held(x) },
       disabled=disabled,
       fn(s : view::View) -> Unit {
         let _ = gives_way(s).height(view::Live::Is(Some(hit))).center()
         slider_track_single(s, way, knob / 2.0)
+        slider_marks(s, scale, knob / 2.0, fn(p) { p <= part() + 1.0e-9 })
         // (a pin as wide as the knob's travel slid by the way: its end is the knob's middle)
         let _ = s.box(fn(pin : view::View) -> Unit {
           let _ = pin.over(view::Live::Is(true), edges=(Some(knob / 2.0), Some(0.0), Some(knob / 2.0), Some(0.0)))
@@ -106,14 +122,16 @@ pub fn Slider(
         })
       },
     )
-    slider_hand(
+    slider_hand_ends(
       track,
       ways=[way],
       knob=knob,
       part=fn(_i) { part() },
       put=fn(_i, p) { put(p) },
+      limits=fn(_i) { (0.0, 1.0) },
       hold=fn(_i, on) { grown.hold(on) },
       speed=fn(_i, v) { grown.drag_speed(v) },
+      ended=over,
       disabled=disabled,
     )
     let _ = track.owns(fn() { grown.stop() })

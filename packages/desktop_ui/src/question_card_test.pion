@@ -81,7 +81,7 @@ test "question_card: a floating card on its foot, the step it is on and a quiet 
     let answer = test_support_words(t, "The guided one")
     debug_assert(answer.y > title.y, "the answers under the question")
     let _ = test_support_words(t, "2")
-    assert_eq(t.all(view::Role::Group, label="Question 1 of 3").length(), 1)
+    assert_eq(t.get(view::Role::Group, label="Which flow should we keep?").description, "Question 1 of 3")
     let b = t.all(view::Role::Button, label="The guided one")[0]
     let (x, y, w, h) = b.rect
     t.tap(x + w / 2.0, y + h / 2.0)
@@ -719,7 +719,7 @@ test "question_card: with no question it is not there, nor its room, nor the gap
     let drawn = t.drawn().length()
     asked.set([])
     desktop_audit::walk_on(t, 100)
-    hold(t.find("0 of 0") is None && t.query(view::Role::Group, label="Question 0 of 0") is None, "it says \"0 of 0\"")
+    hold(t.find("0 of 0") is None && t.query(view::Role::Group, label="Which flow should we keep?") is None, "it says \"0 of 0\"")
     let left = t.drawn().length()
     hold(left < drawn && !test_support_draws(t, "guided"), "something of it is still drawn")
     let gone = button()
@@ -832,5 +832,97 @@ test "option_form_card: its options emptied or given back, its title and its Sub
     }
     assert_eq(test_support_idle(t), 0)
     t.dispose()
+  }
+}
+
+test "question_card: an answer's number answers while the keys are in the card, and none outside it; the one given is said so, and has the keys as one goes back to it" {
+  let at = signals::signal(0)
+  let given : signals::Signal[Array[Option[Int]]] = signals::signal([None, None])
+  let t = question_card_test_tester(test_support_preset(), fn(p) {
+    let _ = Input(p, field=ui::Field::new(), label=fn() { "Reply" })
+    let _ = QuestionCard(p, questions=fn() {
+      [
+        Question::new("Which flow should we keep?", options=["The short one", "Both"], answer?=given.get()[0]),
+        Question::new("Ship it this week?", options=["Yes", "Next week"], answer?=given.get()[1]),
+      ]
+    }, at=fn() { at.get() }, on_answer=fn(i, j) {
+      given.set(if i == 0 { [Some(j), given.untracked()[1]] } else { [given.untracked()[0], Some(j)] })
+      if i == 0 { at.set(1) }
+    }, on_step=fn(i) { at.set(i) })
+  })
+  // (typed in the field beside it, a figure is a figure)
+  test_support_tab_to(t, "Reply")
+  t.type_text("2")
+  t.key(ui::key_of_char('2'))
+  test_support_tab_to(t, "The short one")
+  t.key(ui::key_of_char('9'))
+  debug_assert(given.untracked()[0] is None, "answered by a figure of the field's, or by one past the answers")
+  t.key(ui::key_of_char('2'))
+  desktop_audit::walk_on(t, 100)
+  debug_assert(given.untracked()[0] == Some(1) && at.untracked() == 1, "2 gives the second")
+  debug_assert(test_support_focus(t).contains("Yes"), "on the next question's: \{test_support_focus(t)}")
+  t.click(view::Role::Button, label="Previous question")
+  desktop_audit::walk_on(t, 100)
+  debug_assert(t.get(view::Role::Button, label="Both").pressed == Some(true) && t.get(view::Role::Button, label="The short one").pressed == Some(false), "the one given is said so")
+  // (and seen so: on a quiet choice's grey, the other on none)
+  let ground = fn(label : String) -> Int64 {
+    let r = t.get(view::Role::Button, label~).rect
+    let mut seen = 0L
+    for d in t.drawn() { if (d.ground & 0xFFL) != 0L && test_support_near(d.y, r.1, tol=0.5) && test_support_near(d.h, r.3, tol=0.5) && test_support_near(d.w, r.2, tol=0.5) { seen = d.ground } }
+    seen
+  }
+  debug_assert(ground("Both") != 0L && ground("The short one") == 0L, "\{ground("Both")} \{ground("The short one")}")
+}
+
+test "question_card: an answer's number kept down answers one question and none after it; one given that is no answer of it leaves the keys on its first" {
+  let at = signals::signal(0)
+  let given : Array[String] = []
+  let t = question_card_test_tester(test_support_preset(), fn(p) {
+    let _ = QuestionCard(p, questions=fn() {
+      [Question::new("Which flow?", options=["The short one", "Both"]), Question::new("Ship it?", options=["Yes", "Next week"], answer=7), Question::new("Who?", options=["Lin", "Sam"])]
+    }, at=fn() { at.get() }, on_answer=fn(i, j) {
+      given.push("\{i}: \{j}")
+      if i < 2 { at.set(i + 1) }
+    }, on_step=fn(i) { at.set(i) })
+  })
+  test_support_tab_to(t, "The short one")
+  t.set_non_mod_keys_held(1)
+  for _i in 0..<3 {
+    t.key(ui::key_of_char('1'))
+    desktop_audit::walk_on(t, 60)
+  }
+  assert_eq(given, ["0: 0"])
+  debug_assert(test_support_focus(t).contains("Yes"), "the keys on the next question's first: \{test_support_focus(t)}")
+  t.set_non_mod_keys_held(0)
+  t.key_release(ui::key_of_char('1'))
+  t.key(ui::key_of_char('1'))
+  assert_eq(given, ["0: 0", "1: 0"])
+}
+
+test "question_card, option_form_card: an answer longer than a line is read whole, its row as tall as its lines; a short one's as ever" {
+  let long = "Keep the old address working for a year, and tell everybody who still writes to it"
+  let rows : Array[(Double, Double, Double)] = []
+  for form in [false, true] {
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let _ = p.box(fn(h) {
+        let _ = h.width(view::Live::Is(Some(340.0)))
+        let _ = if form {
+          OptionFormCard(h, title=fn() { "Address" }, options=fn() { [long, "Drop it"] }, chosen=fn() { [] }, on_toggle=fn(_i) { () }, on_submit=fn() { () })
+        } else {
+          QuestionCard(h, questions=fn() { [Question::new("Address", options=[long, "Drop it"])] }, at=fn() { 0 }, on_answer=fn(_i, _j) { () }, on_step=fn(_i) { () })
+        }
+      })
+    }, w=400.0)
+    desktop_audit::walk_on(t, 20)
+    let role = if form { view::Role::Radio } else { view::Role::Button }
+    let (_, y, _, h) = t.get(role, label=long).rect
+    let (_, next, _, short) = t.get(role, label="Drop it").rect
+    rows.push((h, short, next - (y + h)))
+    let faults = desktop_audit::page_faults(t)
+    debug_assert(faults.length() == 0, faults.join("; "))
+    t.dispose()
+  }
+  for r in rows {
+    debug_assert(r.0 >= desktop_tokens::qcard_row_h + 16.0 && r.1 == desktop_tokens::qcard_row_h && r.2 == desktop_tokens::qcard_row_gap, "\{r.0}, \{r.1}, \{r.2} apart")
   }
 }

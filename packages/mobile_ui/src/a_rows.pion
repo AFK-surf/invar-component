@@ -1,0 +1,157 @@
+///| What the rows of a window know of one another, so that no row, no list and no app says it: which of them stands
+///| open by a swipe (one at a time: `SwipeRow`), and which comes before and after the one with the keys. Up and Down go
+///| from row to row of what scrolls them, across its groups and past what is off (Tab stops at each as ever); a field, a
+///| slider or a group of radios in a row keeps its own arrows; at the first and the last row the key is the page's.
+
+import "signals"
+import "ui"
+import "view"
+
+///| The rows of one window: which one stands open (`0`: none), what shuts it, and what the next to ask goes by.
+struct Rows {
+  open : signals::Signal[Int]
+  shut : signals::Ref[() -> Unit]
+  next : signals::Ref[Int]
+}
+
+///|
+let rows_lent : view::Lent[Rows] = view::Lent::new()
+
+///| The row a node stands in: the node whose first stop is the row's.
+let row_lent : view::Lent[view::NodeId] = view::Lent::new()
+
+///| The rows of `v`'s window, from the first of them on.
+fn rows_of(v : view::View) -> Rows {
+  if v.lent(rows_lent) is Some(rows) {
+    return rows
+  }
+  let root = v.tree.root()
+  let open = signals::signal(0)
+  // (every row that can stand open follows it: told once as one opens, once as it shuts)
+  open.set_broadcast(true)
+  let rows = Rows::{ open, shut: signals::ref_new(fn() { () }), next: signals::ref_new(1) }
+  let _ = root.lends(rows_lent, rows)
+  // (the last asked: after all a row holds, and only of a row with the keys)
+  let _ = root.on_key_removable(fn(k : view::Key) -> Bool { rows_key(root.tree, k) })
+  rows
+}
+
+///| Whether `k` is Up or Down and took the focus to another row: asked last of the window, and of what opens over it
+///| (`base_overlay_up`: under a modal layer the window hears no key). With the row that has it scrolled out of sight the
+///| key brings that one back, and the next goes on from it: what comes next in sight is not the one after it.
+fn rows_key(tree : view::Tree, k : view::Key) -> Bool {
+  guard k.mods == 0 && (k.code == ui::key_code_down || k.code == ui::key_code_up) else { return false }
+  guard tree.focused_now().0 is Some(from) && rows_place(tree, from) is Some((row, by)) else { return false }
+  if by is Some(s) && tree.view_of(row) is Some(r) {
+    let (_, y, _, h) = r.rect()
+    let (_, top, _, room) = s.rect()
+    if y + h <= top || y >= top + room {
+      tree.show_in_sight(from, holds=fn() { tree.focused_now().0 == Some(from) })
+      return tree.focus_to(Some(from), visible=true)
+    }
+  }
+  rows_step(tree, k.code == ui::key_code_down, true)
+}
+
+///| One more row that can stand open: what it goes by.
+fn Rows::member(self : Rows) -> Int {
+  let id = self.next.v
+  self.next.v = id + 1
+  id
+}
+
+///| Row `me` stands open from now on, `shut` shutting it: the one that stood open is shut.
+fn Rows::opened(self : Rows, me : Int, shut : () -> Unit) -> Unit {
+  if self.open.untracked() != me {
+    self.shut_open()
+    self.shut.v = shut
+    self.open.set(me)
+  }
+}
+
+///| Row `me` is shut, or gone.
+fn Rows::let_go(self : Rows, me : Int) -> Unit {
+  if self.open.untracked() == me {
+    self.open.set(0)
+  }
+}
+
+///| Whether a row other than `me` stands open (followed).
+fn Rows::other_open(self : Rows, me : Int) -> Bool {
+  let now = self.open.get()
+  now != 0 && now != me
+}
+
+///| Shuts the row that stands open, if one does.
+fn Rows::shut_open(self : Rows) -> Unit {
+  if self.open.untracked() != 0 {
+    self.open.set(0)
+    (self.shut.v)()
+  }
+}
+
+///| `v` a row, its stops from `face` on where that is not all of it (a swiped row's, over its actions), unless what
+///| holds it is one already.
+fn row_here(v : view::View, face~ : view::View = v) -> Unit {
+  let _ = rows_of(v)
+  if v.lent(row_lent) is Some(_) {
+    return
+  }
+  let _ = v
+  .lends(row_lent, face.id())
+  // (deleted with the keys on it: they go to the row that takes its place, else to the one before; not where the list
+  // goes with it)
+  .on_leaving(fn() {
+    guard v.has_focus_within() else { return }
+    let list = match rows_scroller(v) {
+      Some(s) => s.leaving_now()
+      None => v.parent() is Some(p) && p.leaving_now()
+    }
+    if !list {
+      let shown = v.tree.focused_now().1
+      let _ = rows_step(v.tree, true, shown) || rows_step(v.tree, false, shown)
+    }
+  })
+}
+
+///| What scrolls row `v`: its list, never what scrolls in the row.
+fn rows_scroller(v : view::View) -> Option[view::View] {
+  match v.scroll_holding() {
+    Some(s) => s.shown_by()
+    None => None
+  }
+}
+
+///| The row node `id` stands in, and what scrolls that row.
+fn rows_place(tree : view::Tree, id : view::NodeId) -> Option[(view::NodeId, Option[view::View])] {
+  guard tree.view_of(id) is Some(v) && v.lent(row_lent) is Some(row) && tree.view_of(row) is Some(r) else { return None }
+  Some((row, rows_scroller(r)))
+}
+
+///| The focus from the row that has it on to the next that takes it, the one before unless `on`, brought into sight where
+///| `shown`. `false`: it is on no row, or what scrolls that row holds none that way.
+fn rows_step(tree : view::Tree, on : Bool, shown : Bool) -> Bool {
+  guard tree.focused_now().0 is Some(from) && rows_place(tree, from) is Some((here, scroller)) else { return false }
+  let same = fn(by : Option[view::View]) -> Bool {
+    match (by, scroller) {
+      (Some(a), Some(b)) => a.id() == b.id()
+      (None, None) => true
+      _ => false
+    }
+  }
+  let stops = tree.focus_order()
+  let mut at = -1
+  for i, s in stops {
+    if s.id == from { at = i }
+  }
+  guard at >= 0 else { return false }
+  let step = if on { 1 } else { -1 }
+  let mut i = at + step
+  while i >= 0 && i < stops.length() {
+    match rows_place(tree, stops[i].id) {
+      Some((row, by)) if row != here && same(by) => return tree.focus_to(Some(tree.first_focusable_in(row).unwrap_or(stops[i].id)), visible=shown)
+      _ => i = i + step
+    }
+  }
+  false
+}

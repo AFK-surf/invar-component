@@ -1,0 +1,214 @@
+import "mobile_tokens"
+import "nav"
+import "signals"
+import "ui"
+import "view"
+
+///| Who was asked before being left, in order, and who says no.
+struct LeaveTestAsked {
+  asked : Array[String]
+  no : Array[String]
+}
+
+///|
+fn LeaveTestAsked::closes(self : LeaveTestAsked, name : String) -> () -> Bool {
+  fn() {
+    self.asked.push(name)
+    !self.no.contains(name)
+  }
+}
+
+///| A phone holding what `build` puts in it.
+fn leave_test_phone(android : Bool, build : (view::View) -> Unit) -> ui::Tester {
+  ui::Tester::tree(fn(root : view::View) {
+    mobile_tokens::provide_platform(root, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+    mobile_tokens::provide_safe_area(root, 59.0, 34.0)
+    let _ = root.box(fn(p : view::View) -> Unit {
+      let _ = p.fill()
+      build(p)
+    })
+  }, w=393.0, h=852.0, platform=if android { 2 } else { 1 }, scroll_each_limit=0)
+}
+
+///| What moves on its own is over with.
+fn leave_test_rests(t : ui::Tester) -> Unit {
+  for _ in 0..<3 { let _ = t.frame(ms=1000.0) }
+}
+
+///| A finger from (`x0`, `y0`) to (`x1`, `y1`) in 160 ms, let go there still.
+fn leave_test_slides(t : ui::Tester, x0 : Double, y0 : Double, x1 : Double, y1 : Double) -> Unit {
+  t.touch(0, x0, y0)
+  for i in 0..<10 {
+    let k = (i + 1).to_double() / 10.0
+    t.touch(1, x0 + (x1 - x0) * k, y0 + (y1 - y0) * k)
+    let _ = t.frame(ms=16.0)
+  }
+  for _ in 0..<8 {
+    t.touch(1, x1, y1)
+    let _ = t.frame(ms=16.0)
+  }
+  t.touch(2, x1, y1)
+}
+
+test "leave: a page is asked once on every way back, stays where it says no, and what is open in it goes first" {
+  let bad : Array[String] = []
+  for android in [false, true] {
+    let nav = nav::NavController::new("inbox", "Inbox")
+    let says = LeaveTestAsked::{ asked: [], no: [] }
+    let slot = ShellSlot::new((fn() { 0.0 }, fn() { false }))
+    let editing = signals::signal(false)
+    let outside = ui::ref_new(0)
+    let page = fn(v : view::View, name : String) -> Unit {
+      let _ = NavPage(v, title=fn() { name }, on_back=fn() { let _ = nav.pop() }, closes=says.closes(name), children=fn(c) {
+        let _ = Label(c, text=fn() { name + " words" })
+        if name == "Letter" {
+          let _ = c.box(fn(e) {
+            let _ = e.over(view::Live::Is(true)).points(view::Live::Is(false)).presses(view::Live::By(fn() { editing.get() })).takes_back(fn() { editing.set(false) })
+          })
+        }
+      })
+    }
+    let t = leave_test_phone(android, fn(p) {
+      let _ = p.on_key(fn(_k) { outside.v = outside.v + 1; false })
+      shell_slot_ctx.provide_is(p, Some(slot))
+      let _ = NavStack(p, nav~, root=fn(v) { page(v, "Inbox") }, page~)
+    })
+    let on = if android { "Android" } else { "iOS" }
+    let ways = ["the system's Back", "Escape", "Cmd-[", "Alt+Left", "its Back button"]
+    if !android { ways.push("a swipe") }
+    let go = fn(way : String) {
+      match way {
+        "the system's Back" => t.back()
+        "Escape" => t.key(ui::key_escape)
+        "Cmd-[" => t.key(ui::key_of_char('['), mods=ui::mod_cmd)
+        "Alt+Left" => t.key(ui::key_code_left, mods=ui::mod_alt)
+        "a swipe" => leave_test_slides(t, 6.0, 400.0, 300.0, 400.0)
+        _ => t.click(view::Role::Button, label="Back")
+      }
+      leave_test_rests(t)
+    }
+    for way in ways {
+      nav.push("letter", "Letter")
+      leave_test_rests(t)
+      for no in [true, false] {
+        says.no.clear()
+        if no { says.no.push("Letter") }
+        says.asked.clear()
+        go(way)
+        if says.asked != ["Letter"] { bad.push("\{on}, \{way}, refused \{no}: asked [\{says.asked.join(", ")}]") }
+        if nav.depth() != (if no { 2 } else { 1 }) { bad.push("\{on}, \{way}, refused \{no}: \{nav.depth()} deep") }
+      }
+    }
+    // (what is open in the page takes Back, and the page is not asked)
+    nav.push("letter", "Letter")
+    editing.set(true)
+    leave_test_rests(t)
+    says.asked.clear()
+    t.back()
+    if editing.untracked() || nav.depth() != 2 || says.asked.length() > 0 { bad.push("\{on}: Back passed what is open in the page by") }
+    // (the tab again: down to the page that says no, and past none under it)
+    nav.push("reply", "Reply")
+    nav.push("photo", "Photo")
+    leave_test_rests(t)
+    says.no.clear()
+    says.no.push("Reply")
+    if !shell_asks(slot.pops) { bad.push("\{on}: the tab again went on to the scroll") }
+    leave_test_rests(t)
+    if says.asked != ["Photo", "Reply"] || nav.depth() != 3 { bad.push("\{on}: the tab again asked [\{says.asked.join(", ")}], \{nav.depth()} deep") }
+    says.no.clear()
+    says.asked.clear()
+    let _ = shell_asks(slot.pops)
+    leave_test_rests(t)
+    if says.asked != ["Reply", "Letter"] || nav.depth() != 1 { bad.push("\{on}: the tab again, all free, asked [\{says.asked.join(", ")}], \{nav.depth()} deep") }
+    // (on its first page the stack takes no key, no Back and no tab; the app's own `pop` asks nobody)
+    says.asked.clear()
+    outside.v = 0
+    t.key(ui::key_escape)
+    t.back()
+    if outside.v != 1 || shell_asks(slot.pops) || says.asked.length() > 0 { bad.push("\{on}: the first page took what is its holder's") }
+    nav.push("letter", "Letter")
+    says.no.push("Letter")
+    let _ = nav.pop()
+    if nav.depth() != 1 || says.asked.length() > 0 { bad.push("\{on}: the app's own pop was asked") }
+    leave_test_rests(t)
+    t.dispose()
+  }
+  debug_assert(bad.length() == 0, bad.join("\n"))
+}
+
+test "leave: a sheet is asked once on every way out, the pages in it first, and springs home where one says no" {
+  let bad : Array[String] = []
+  for android in [false, true] {
+    let nav = nav::NavController::new("trip", "Trip")
+    let says = LeaveTestAsked::{ asked: [], no: [] }
+    let host = SheetHost::new()
+    let t = leave_test_phone(android, fn(p) {
+      let _ = Sheet(p, host~, detents=[Medium], closes=says.closes("sheet"), scroll=false, head=fn(h) {
+        let _ = SheetHead(h, title=fn() { "Trip" }, on_close=fn() { host.close() })
+      }, content=fn(c) {
+        let _ = c.box(fn(room) {
+          let _ = room.height(view::Live::Is(Some(200.0)))
+          let _ = NavStack(room, nav~, root=fn(v) { let _ = Label(v, text=fn() { "Stops" }) }, page=fn(v, name) {
+            let _ = leave_asked(v, says.closes(name))
+            let _ = Label(v, text=fn() { name })
+          })
+        })
+      })
+    })
+    let on = if android { "Android" } else { "iOS" }
+    let top = fn() { t.get(view::Role::Dialog).rect.1 }
+    for way in ["the scrim", "a pull", "a flick", "the system's Back", "Escape", "Dismiss", "its ×"] {
+      // (Back and Escape pop what a stack in it pushed before they are the sheet's)
+      let deep = !["the system's Back", "Escape"].contains(way)
+      if deep { nav.push("stop", "Stop") }
+      host.open()
+      leave_test_rests(t)
+      let rest = top()
+      let all = if deep { ["sheet", "Stop"] } else { ["sheet"] }
+      for no in [all, []] {
+        for i in 0..<(no.length() + 1) {
+          if no.length() == 0 && i > 0 { continue }
+          if no.length() > 0 && i == no.length() { continue }
+          says.no.clear()
+          if no.length() > 0 { says.no.push(no[i]) }
+          says.asked.clear()
+          match way {
+            "the scrim" => t.tap(200.0, 120.0)
+            "a pull" => leave_test_slides(t, 200.0, rest + 30.0, 200.0, rest + 330.0)
+            "a flick" => {
+              t.touch(0, 200.0, rest + 30.0)
+              for k in 0..<4 {
+                t.touch(1, 200.0, rest + 60.0 + 30.0 * k.to_double())
+                let _ = t.frame(ms=8.0)
+              }
+              t.touch(2, 200.0, rest + 150.0)
+            }
+            "the system's Back" => t.back()
+            "Escape" => t.key(ui::key_escape)
+            "Dismiss" => t.act(view::Role::Dialog, view::Action::Dismiss)
+            _ => t.click(view::Role::Button, label="Close")
+          }
+          leave_test_rests(t)
+          let want = if says.no.contains("Stop") || !deep { [if deep { "Stop" } else { "sheet" }] } else { ["Stop", "sheet"] }
+          if says.asked != want { bad.push("\{on}, \{way}, no from [\{says.no.join(", ")}]: asked [\{says.asked.join(", ")}]") }
+          let stays = says.no.length() > 0
+          if signals::untracked(fn() { host.is_open() }) != stays { bad.push("\{on}, \{way}, no from [\{says.no.join(", ")}]: up \{!stays}") }
+          if stays && host.open.untracked() && (top() - rest).abs() > 0.5 { bad.push("\{on}, \{way}: refused, it stands at \{top()}, not \{rest}") }
+        }
+      }
+      host.close()
+      leave_test_rests(t)
+      if deep { let _ = nav.pop() }
+      leave_test_rests(t)
+    }
+    says.asked.clear()
+    says.no.push("sheet")
+    host.open()
+    leave_test_rests(t)
+    host.close()
+    leave_test_rests(t)
+    if signals::untracked(fn() { host.is_open() }) || says.asked.length() > 0 { bad.push("\{on}: the app's own close was asked") }
+    t.dispose()
+  }
+  debug_assert(bad.length() == 0, bad.join("\n"))
+}

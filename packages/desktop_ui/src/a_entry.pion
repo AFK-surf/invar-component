@@ -1,69 +1,229 @@
-///| What a field of figures is drawn as (`AmountField`, `NumberInput`, the hex of `ColorPicker`): a field's box
-///| (`field_frame`: Linear's clean fill, one `1pt` edge, a control's corners), its words Invar's own field (`ui::field`:
-///| its words, caret and selection drawn and its edits taken by Invar) in the theme's inks and the suite's body face.
-///| While its field has the keys its line turns a deep grey; refused, the danger red. Only colours change: nothing is
-///| laid out as it turns.
+///| Words typed in, as every field of the library holds them (`entry_words`): Invar's own field (`ui::field`: its words, caret
+///| and selection drawn and its edits taken by Invar) in a field's box (`field_frame`).
+///|
+///| What is typed in one and told only once it is whole (a number, a colour, a token) is given up as the keys leave it and
+///| before anything outside it is pressed or sent (`entry_gives_up`, `entry_settle`).
 
 import "desktop_tokens"
+import "hostapi"
 import "signals"
 import "ui"
+import "ui_context"
+import "utf16"
 import "view"
 
-///| `v` drawn as a field's box (`field_frame`): the deep grey hairline while `focused`, the danger one while `invalid`, the
-///| pointer turning nothing while `disabled` (each followed, the last two its field's say too: `field_state_ctx`). Call
-///| before `v` holds anything.
-pub fn entry_well(v : view::View, focused~ : () -> Bool, invalid~ : () -> Bool = fn() { false }, disabled~ : () -> Bool = fn() { false }) -> view::View {
-  field_frame(v, focused~, invalid~, disabled~)
-}
-
-///| `field`'s words laid in `holder`, taking what it leaves them: one line in `style` (its size and line box grown with
-///| the host's size of words once, by the field), `placeholder` in the tertiary ink while empty, the caret in the accent; `centered`
-///| centres them; `label_by` what a screen reader calls it. `edit`, `submitted`: as `ui::field` takes them. While
-///| `disabled` (its own say or its field's or form's: `field_state_ctx`) it takes no press, no word and no focus but what
-///| it has. `keys`: asked first of a key while it has the focus (`true`: taken, the field told nothing); `leaves`: keys it
-///| leaves unmodified to what holds it.
-pub fn entry_words(
+///| `field`'s words in `holder`, taking what a row leaves them (`across`: as wide as the column that holds them): the one place
+///| the words of every field are made. In the suite's inks and in `style` (its size and line box grown with the host's size of
+///| words once, by the field), `placeholder` in the tertiary ink while empty; between `lines` lines tall (one: Return gives them
+///| up; more: ⌘Return, where that does something). `label`: what a screen reader calls them (their field's label unless said,
+///| else the placeholder). `secret`: hidden, dots drawn `secure_dot_scale` the words' size. `mono`: in the host's monospaced
+///| face. `ime`: the keyboard asked for and its action key. `max_length`: at most this many characters. While `disabled` (their
+///| own say or that of what holds them) they take no press, no word and no focus but what they have; read alone
+///| (`field_read_only`), they take the keys, to be picked and copied, and no edit.
+///|
+///| `edit`: each edit of a person, as `ui::field` tells it; `changed`: the words it left. `submitted`: told the words as Return
+///| gives them up (unsaid, it sends what they stand in). `keys`: asked first of a key while they have the focus (`true`: taken),
+///| but of none an input method composes with. `empty` (followed): nothing is given in them (unsaid: no words, or none but
+///| blanks). `value`: they stand for one (`entry_value`), given up as Return goes, put back by Escape. `as_written`: they run
+///| the way they are written, else as the page is read. What an input method composes in them is words before anything is
+///| pressed or sent (`entry_settle`). The words' node.
+fn entry_words(
   holder : view::View,
   field : ui::Field,
+  label? : () -> String,
   placeholder~ : () -> String = fn() { "" },
   style~ : () -> desktop_tokens::TextStyle = fn() { desktop_tokens::TextStyle::Body },
-  label_by~ : () -> String,
-  centered~ : Bool = false,
+  lines~ : (Int, Int) = (1, 1),
+  across~ : Bool = false,
+  secret~ : Bool = false,
+  mono~ : Bool = false,
+  as_written~ : Bool = false,
+  ime? : Int,
+  max_length? : Int,
   disabled~ : () -> Bool = fn() { false },
   edit? : (ui::FieldEdit) -> Unit,
+  changed? : (String) -> Unit,
   submitted? : (String) -> Unit,
   keys? : (view::Key) -> Bool,
-  leaves~ : Array[Int] = [],
+  value? : EntryValue,
+  empty? : () -> Bool,
+  untold~ : () -> Bool = fn() { false },
 ) -> view::View {
-  let disabled = field_disabled_here(holder, disabled)
+  let disabled = pressable_off(holder, disabled)
+  let fixed = field_read_only(holder)
+  let name = field_name_of(holder, label, otherwise=placeholder)
+  let submit = match value {
+    // (what says no value stays to be mended: nothing is sent with it)
+    Some(e) => Some(fn(_words : String) {
+      (e.give_up)()
+      if e.wrong.untracked() is None { let _ = field_return(holder) }
+    })
+    None => field_submit_of(holder, submitted)
+  }
+  let one = lines.1 <= 1
+  if !one { field_keeps_return(holder) }
   let _ = holder.words_face(view::Live::By(fn() { Some(desktop_tokens::theme(holder).face_of(style())) }))
+  // (the dots' line with them, so they stand on its middle; the placeholder as it is)
+  let dots = fn() { if secret && field.text() != "" { desktop_tokens::secure_dot_scale } else { 1.0 } }
   let f = ui::field(
     holder,
     field,
     disabled~,
+    read_only_by=fixed,
     placeholder_by=placeholder,
-    min_lines=1,
-    max_lines=1,
-    enter_sends=true,
-    centered~,
-    size_by=fn() { desktop_tokens::field_size_of(holder, style()) },
-    line_by=fn() { desktop_tokens::field_line_of(holder, style()) },
+    size_by=fn() { desktop_tokens::field_size_of(holder, style()) * dots() },
+    line_by=fn() { desktop_tokens::field_line_of(holder, style()) * dots() },
     weight_by=fn() { desktop_tokens::field_weight_of(holder) },
-    edit?=edit,
-    submitted?=submitted,
-    leaves~,
-    label_by~,
-    colors_by=fn() {
-      let th = desktop_tokens::theme(holder)
-      (ink_of(th, Ink::Primary), ink_of(th, Ink::Tertiary), ink_of(th, Ink::Accent))
+    min_lines=lines.0,
+    max_lines=lines.1,
+    enter_sends=one,
+    command_sends=!one && submit is Some(_),
+    ime_action=ime.unwrap_or(hostapi::ime_action_none),
+    secret~,
+    mono~,
+    max_length?=max_length,
+    submitted?=match submit {
+      Some(go) => Some(fn(words : String) -> Unit { if !signals::untracked(disabled) { go(words) } })
+      None => None
     },
+    edited?=changed,
+    edit?=edit,
+    label_by=name,
+    colors_by=fn() { (ink_on(holder, Ink::Primary), ink_on(holder, Ink::Tertiary), desktop_tokens::theme(holder).accent) },
   )
-  match keys {
-    // (turned off with the keys in it, it keeps them: they do nothing)
-    Some(k) => { let _ = f.on_focused_key_first(fn(key : view::Key) -> Bool { !signals::untracked(disabled) && k(key) }) }
-    None => ()
+  if keys is Some(_) || value is Some(_) {
+    // (turned off with the keys in them, they keep them: they do nothing)
+    let _ = f.on_focused_key_first(fn(key : view::Key) -> Bool {
+      if signals::untracked(fn() { disabled() || fixed() || field.composing() }) { return false }
+      if value is Some(e) && key.code == ui::key_escape && key.mods == 0 && (e.put_back)() { return true }
+      keys is Some(k) && k(key)
+    })
   }
-  gives_way(f)
+  if entry_typed_ctx.untracked(holder) is None {
+    entry_typed_ctx.provide_is(f, Some(EntryTyped::{ at: f.id(), typing: fn() { field.composing() }, give_up: fn() { entry_composed(field) } }))
+  }
+  if as_written {
+    field_reads_as_written(f, field)
+  }
+  // (a password as it is; words of nothing but blanks are none)
+  field_control(f, name, off=disabled, empty=empty.unwrap_or(fn() { (if secret { field.text() } else { field.text().trim(" \t\n") }) == "" }), finds?=match value { Some(e) => Some(fn() { e.wrong.get() }); None => None }, refuses=value is Some(_), untold=match value { Some(e) => e.untold; None => untold })
+  if across { f.fills_across(view::Live::Is(true)) } else { gives_way(f) }
+}
+
+///| What an input method is composing in `field` put in as words.
+fn entry_composed(field : ui::Field) -> Unit {
+  if signals::untracked(fn() { field.composing() }) {
+    let _ = field.commit_composing()
+  }
+}
+
+///| What is typed in a field and told only as it is given up (`entry_gives_up`): where, whether it is being typed now, and how
+///| it is given up.
+struct EntryTyped {
+  at : view::NodeId
+  typing : () -> Bool
+  give_up : () -> Unit
+}
+
+///| What a node is typed as a part of. What opens from there is a part of it too (`overlay_look`): a row pressed in a field's
+///| own card is a choice for that field, not something done beside it.
+let entry_typed_ctx : ui_context::Context[Option[EntryTyped]] = ui_context::Context::new(fn() { None })
+
+///| What is typed in `field` (in `v`) told only as it is given up: as the keys leave it, as it is turned `off` or read alone with them in
+///| it, as a press goes down anywhere outside it (it leaves the keys where they are, and would act on what was there before
+///| it was typed), before anything is sent or pressed by a screen reader (`entry_settle`), and as what this gives is asked
+///| (Return, a step of its own); what an input method composes in it is words first. `shows` (followed): the words it holds while nothing is typed. `take` is given the words
+///| typed (a number read, a token made), and says whether it took them: it shows `shows` again, else they stand as they are,
+///| and are told no more. Nothing typed, nothing is told. Call before `v` holds anything.
+fn entry_gives_up(v : view::View, field : ui::Field, off : () -> Bool, shows : () -> String, take : (String) -> Bool) -> () -> Unit {
+  let words = fn() { signals::untracked(fn() { field.text() }) }
+  let fixed = field_read_only(v)
+  // (the words in it that are not typed: those it shows by itself, or that were not taken)
+  let told = signals::ref_new(signals::untracked(shows))
+  let show = fn() {
+    told.v = signals::untracked(shows)
+    if words() != told.v { field.set(told.v, caret=utf16::len(told.v)) }
+  }
+  let give_up = fn() {
+    entry_composed(field)
+    // (typed back to what it shows: nothing to tell)
+    if words() == signals::untracked(shows) {
+      told.v = words()
+    } else if words() != told.v {
+      if take(words()) { show() } else { told.v = words() }
+    }
+  }
+  v.reacts(shows, fn(_now : String) -> Unit { if words() == told.v { show() } }, at_start=false)
+  let typing = fn() { field.focused() && !off() && !fixed() }
+  entry_typed_ctx.provide_is(v, Some(EntryTyped::{ at: v.id(), typing, give_up }))
+  // (while it is typed in, how many presses have gone down in the window)
+  v.reacts(fn() { if typing() { Some(v.window_downs()) } else { None } }, fn(downs : Option[Int]) -> Unit { if downs is None || !entry_pressed(v) { give_up() } }, at_start=false)
+  give_up
+}
+
+///| What the words of a field stand for (a number, a time, a colour): what they are `wrong` for, said as they were given up and
+///| till they change (`None`: nothing). `give_up`: take them now. `put_back`: what the value is written over what was typed, as
+///| Escape does; whether there was anything to put back. `untold` (followed): whether words that it does not say yet are being
+///| typed.
+struct EntryValue {
+  wrong : signals::Signal[Option[String]]
+  untold : () -> Bool
+  give_up : () -> Unit
+  put_back : () -> Bool
+}
+
+///| `field` (in `v`) showing a value as words (`shows`, followed) and taking what is typed over them as it is given up
+///| (`entry_gives_up`): `take` tells the app what they say (`None`), or says in words why they say nothing it can take. Those
+///| stay where they are, said wrong (`field_control`: a form is not sent with them), till they are mended or the value turns.
+///| Words put in while the keys are elsewhere (a screen reader's) are taken at once. Call before `v` holds anything.
+fn entry_value(v : view::View, field : ui::Field, off : () -> Bool, shows : () -> String, take : (String) -> Option[String]) -> EntryValue {
+  let wrong = signals::signal(None)
+  let give_up = entry_gives_up(v, field, off, shows, fn(words : String) -> Bool {
+    let why = take(words)
+    wrong.set(why)
+    why is None
+  })
+  v.reacts(fn() { field.text() }, fn(_words : String) -> Unit {
+    wrong.set(None)
+    if !signals::untracked(fn() { field.focused() }) { give_up() }
+  }, at_start=false)
+  EntryValue::{
+    wrong,
+    untold: fn() { field.focused() && field.text() != shows() },
+    give_up,
+    put_back: fn() {
+      let (now, was) = signals::untracked(fn() { (field.text(), shows()) })
+      if now == was { return false }
+      field.set(was, caret=utf16::len(was))
+      give_up()
+      true
+    },
+  }
+}
+
+///| Whether the last press gone down in the window is on a part of what is typed in `v`.
+fn entry_pressed(v : view::View) -> Bool {
+  let (x, y) = signals::untracked(fn() { v.window_down_point() })
+  match v.tree.target_at(x, y) {
+    view::Target::Pressed(id) | view::Target::Dragged(id) | view::Target::Hosted(id) if v.tree.view_of(id) is Some(on) => entry_typed_ctx.untracked(on) is Some(e) && e.at == v.id()
+    _ => false
+  }
+}
+
+///| What is being typed in the window of `v` given up now (`entry_gives_up`), the keys left where they are; nothing as `v`
+///| is `pressed` (a screen reader's press goes down nowhere) and is a part of what it is typed in (a number's own step, a
+///| token's `×`, a row of the field's card).
+fn entry_settle(v : view::View, pressed~ : Bool = false) -> Unit {
+  guard v.tree.focused_now().0 is Some(id) && v.tree.view_of(id) is Some(f) && entry_typed_ctx.untracked(f) is Some(e) && signals::untracked(e.typing) else { return }
+  if !pressed || !(entry_typed_ctx.untracked(v) is Some(mine) && mine.at == e.at) {
+    (e.give_up)()
+  }
+}
+
+///| All of `field`'s words taken away by a press or a key of its own: an edit as any other, told as one (`on_change`), and taken
+///| back by ⌘Z.
+fn entry_clear(field : ui::Field) -> Unit {
+  field.replace_with_spans(0, utf16::len(signals::untracked(fn() { field.text() })), "", by=ui::FieldEditBy::Typed)
 }
 
 ///| `v`, what `field` stands in, pressed as the field is (`ui::field_backdrop`) while not `off`: turned off, what it holds

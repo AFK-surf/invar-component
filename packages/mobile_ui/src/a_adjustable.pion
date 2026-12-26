@@ -1,12 +1,11 @@
 ///| What a value along a range is to the keyboard and to a screen reader, one way for every control of the library that
-///| has one (`Slider`, `RatingIndicator`, `MoodPad`, `VoiceBubble`, the colour picker's tracks): Invar's
-///| `headless::slider`; a row of places (a `Wheel`, `IndexBar`, `SnapCarousel`) is `adjustable_places`. The arrow keys go a step, Page Up and Page Down ten, Home and End to
-///| its ends; a screen reader hears its label, its value in words, its range, and steps it. What a finger does on it is
-///| the control's own (`slider_hand`, a scroller's), as a press on a phone's control waits to see whether the page is
-///| being scrolled: nothing here takes a finger. What scrolls is a box inside `look`'s, not its node itself (whose drag is
-///| the slider's).
+///| has one (`Slider`, each knob of a `RangeSlider`, `RatingIndicator`, `MoodPad`, `VoiceBubble`, the colour picker's
+///| tracks): `adjustable`; a row of places (a `Wheel`, `IndexBar`, `SnapCarousel`) is `adjustable_places`, and what is a target
+///| already and has a place in such a row (a picture of a `MediaPickerField`, the grip of a `ReorderList`'s row) goes along it by `adjustable_places_on`. The
+///| arrow keys go a step, Page Up and Page Down ten, Home and End to its ends; a screen reader hears its label, its value
+///| in words, its range, and steps it. What a finger does on it is the control's own (`slider_hand`, a scroller's), as a
+///| press on a phone's control waits to see whether the page is being scrolled: nothing here takes a finger.
 
-import "headless"
 import "signals"
 import "ui"
 import "view"
@@ -28,48 +27,57 @@ pub fn adjustable(
   disabled~ : () -> Bool = fn() { false },
   look : (view::View) -> Unit,
 ) -> view::View {
+  let scale = scale_of(min, max, None, None, Some(step), Some(said))
+  let leap = leap.unwrap_or(if step > 0.0 { step } else { (max - min) / 100.0 })
+  adjustable_on(parent, scale, label~, value~, change~, leap=fn() { leap }, hold=fn(x) { scale.held(x) }, disabled~, look)
+}
+
+///| The same along `scale`, whose ends may move, a screen reader's step `leap` as it is then; `hold` keeps each value to
+///| what it may be (on the scale, and short of the other knob of two).
+fn adjustable_on(
+  parent : view::View,
+  scale : Scale,
+  label~ : () -> String,
+  value~ : () -> Double,
+  change~ : (Double) -> Unit,
+  leap~ : () -> Double,
+  hold~ : (Double) -> Double,
+  disabled~ : () -> Bool,
+  look : (view::View) -> Unit,
+) -> view::View {
   let off = pressable_off_in(parent, disabled)
-  // (a value that is not a number yet, a length not known: its start, and none told)
-  let value = fn() -> Double {
-    let x = value()
-    if x == x { x } else { min }
-  }
-  let change = fn(x : Double) { if x == x && !signals::untracked(off) { change(x) } }
-  let v = headless::slider(
-    parent,
-    label,
-    value,
-    min~,
-    max~,
-    step~,
-    change,
-    fn(v : view::View, _s : headless::Slider) -> Unit {
-      let _ = v.min_width(view::Live::Is(Some(hit_of(v)))).min_height(view::Live::Is(Some(hit_of(v))))
-      pressable_made(v, off)
-      look(v)
-    },
-    drag=fn(_d : view::Drag) { () },
-    disabled=off,
-    value_text=said,
-    focus_on_press=false,
-  )
-  // (Enter and Space press nothing on it: what a tap does is where the finger is)
-  let _ = v.focusable(view::Live::By(fn() { !off() }), keys=0, keeps=true)
-  match leap {
-    Some(by) => {
-      let _ = v.on_step(fn(n : Int) {
-        if !signals::untracked(off) {
-          let to = signals::untracked(value) + n.to_double() * by
-          let to = headless::slider_snap(to, min, max, step)
-          if to != signals::untracked(value) {
-            change(to)
-          }
-        }
-      })
+  let able = fn() { !off() }
+  // (a value that is not a number yet, a length not known, stands at the start)
+  let now = fn() { hold(value()) }
+  let go = fn(to : Double) {
+    let (next, from) = signals::untracked(fn() { (hold(to), now()) })
+    if next != from && signals::untracked(able) {
+      change(next)
     }
-    None => ()
   }
-  v
+  let by = fn(n : Int, far : Double) { go(signals::untracked(fn() { scale.gone(now(), n, far) })) }
+  parent.box(fn(v : view::View) -> Unit {
+    let _ = v.min_width(view::Live::Is(Some(hit_of(v)))).min_height(view::Live::Is(Some(hit_of(v))))
+    pressable_made(v, off)
+    look(v)
+    adjustable_keys(v, able, up=1, by=fn(n) {
+      let (lo, hi) = signals::untracked(scale.ends)
+      by(n, if scale.step > 0.0 { scale.step } else { (hi - lo) / 100.0 })
+    }, end=fn(last) {
+      let (lo, hi) = signals::untracked(scale.ends)
+      go(if last { hi } else { lo })
+    })
+    // (Enter and Space press nothing on it: what a tap does is where the finger is)
+    let _ = v
+    .presses(view::Live::By(able), keeps=true)
+    .focusable(view::Live::By(able), keys=0, keeps=true)
+    .on_step(fn(n) { by(n, signals::untracked(leap)) })
+    .says(view::Live::By(fn() {
+      let (lo, hi) = (scale.ends)()
+      let x = now()
+      Some(view::said(view::Role::Slider, label=label(), value=scale.says(x), range=(lo, x, hi), disabled=off(), actions=if able() { [view::Action::Increment, view::Action::Decrement] } else { [] }))
+    }))
+  })
 }
 
 ///| `count` places in a row (followed, as rows come and go), `at` (followed) the one it stands on, `-1` none; `go` told
@@ -86,16 +94,36 @@ pub fn adjustable_places(
   disabled~ : () -> Bool = fn() { false },
   look : (view::View) -> Unit,
 ) -> view::View {
-  // (nothing to stand on: no press, no key)
   let off = pressable_off_in(parent, disabled)
+  // (nothing to stand on: no press, no key)
   let able = fn() { !off() && count() > 0 }
-  let held = fn(i : Int) -> Int {
-    let last = count() - 1
-    let i = if i > last { last } else { i }
-    if i < 0 { 0 } else { i }
-  }
+  parent.box(fn(v : view::View) -> Unit {
+    let _ = v.min_width(view::Live::Is(Some(hit_of(v)))).min_height(view::Live::Is(Some(hit_of(v))))
+    pressable_follow_able(v, able)
+    look(v)
+    let _ = v
+    .presses(view::Live::By(able), keeps=true)
+    .focusable(view::Live::By(able), keys=0, keeps=true)
+    .says(view::Live::By(fn() {
+      let last = adjustable_held(count(), count())
+      Some(view::said(view::Role::Slider, label=label(), range=(0.0, adjustable_held(at(), count()).to_double(), last.to_double()), disabled=off()))
+    }))
+    adjustable_places_on(v, count~, at~, go~, said~, able~)
+  })
+}
+
+///| `v`, a target laid out, named and taking the focus already, made to go along such a row of places while `able`: by
+///| the keys and by a screen reader's step, the place it stands at read out after what it says of itself.
+fn adjustable_places_on(
+  v : view::View,
+  count~ : () -> Int,
+  at~ : () -> Int,
+  go~ : (Int) -> Unit,
+  said~ : (Int) -> String,
+  able~ : () -> Bool,
+) -> Unit {
   let to = fn(i : Int) {
-    let i = signals::untracked(fn() { held(i) })
+    let i = signals::untracked(fn() { adjustable_held(i, count()) })
     if signals::untracked(able) && i != signals::untracked(at) {
       go(i)
     }
@@ -104,47 +132,47 @@ pub fn adjustable_places(
     let from = signals::untracked(at)
     to(if from < 0 { 0 } else { from + n })
   }
-  parent.box(fn(v : view::View) -> Unit {
-    let _ = v.min_width(view::Live::Is(Some(hit_of(v)))).min_height(view::Live::Is(Some(hit_of(v))))
-    pressable_follow_able(v, able)
-    look(v)
-    let _ = v
-    .presses(view::Live::By(able), keeps=true)
-    .focusable(view::Live::By(able), keys=0, keeps=true)
-    .on_step(by)
-    .on_focused_key(fn(k : view::Key) -> Bool {
-      if k.mods != 0 || !v.focused() || !signals::untracked(able) {
-        return false
-      }
-      if k.code == ui::key_code_down || k.code == ui::key_code_right {
-        by(1)
-      } else if k.code == ui::key_code_up || k.code == ui::key_code_left {
-        by(-1)
-      } else if k.code == ui::key_code_page_down {
-        by(10)
-      } else if k.code == ui::key_code_page_up {
-        by(-10)
-      } else if k.code == ui::key_code_home {
-        to(0)
-      } else if k.code == ui::key_code_end {
-        to(signals::untracked(count) - 1)
-      } else {
-        return false
-      }
-      true
-    })
-    .says(view::Live::By(fn() {
-      let i = held(at())
-      Some(
-        view::said(
-          view::Role::Slider,
-          label=label(),
-          value=if count() > 0 && at() >= 0 { said(i) } else { "" },
-          range=(0.0, i.to_double(), held(count()).to_double()),
-          actions=if able() { [view::Action::Increment, view::Action::Decrement] } else { [] },
-          disabled=off(),
-        ),
-      )
-    }))
+  adjustable_keys(v, able, up=-1, by~, end=fn(last) { to(if last { signals::untracked(count) - 1 } else { 0 }) })
+  let _ = v.on_step(by).says_over(fn(s : view::Said) -> view::Said {
+    let place = if count() > 0 && at() >= 0 { said(adjustable_held(at(), count())) } else { "" }
+    view::Said::{
+      ..s,
+      value: if s.value == "" || place == "" { s.value + place } else { s.value + words_here(v).common.sep + place },
+      actions: if able() { [view::Action::Increment, view::Action::Decrement] } else { s.actions },
+    }
+  })
+}
+
+///| `i` held to the places there are.
+fn adjustable_held(i : Int, count : Int) -> Int { i.min(count - 1).max(0) }
+
+///| What the arrows, Page Up and Page Down (ten at once), Home and End do on `v` while it has the keys itself (of what
+///| holds controls that is its `pressable_stop`) and is `able`: `by` told how far on, `end` whether to the last. `up`: which
+///| way the arrow up goes, `1` on (a value), `-1` back (a place in a row, the one before drawn over it).
+fn adjustable_keys(v : view::View, able : () -> Bool, up~ : Int, by~ : (Int) -> Unit, end~ : (Bool) -> Unit) -> Unit {
+  let _ = v.on_focused_key(fn(k : view::Key) -> Bool {
+    if k.mods != 0 || !v.focused() || !signals::untracked(able) {
+      return false
+    }
+    if k.code == ui::key_code_right {
+      by(1)
+    } else if k.code == ui::key_code_left {
+      by(-1)
+    } else if k.code == ui::key_code_up {
+      by(up)
+    } else if k.code == ui::key_code_down {
+      by(-up)
+    } else if k.code == ui::key_code_page_up {
+      by(10 * up)
+    } else if k.code == ui::key_code_page_down {
+      by(-10 * up)
+    } else if k.code == ui::key_code_home {
+      end(false)
+    } else if k.code == ui::key_code_end {
+      end(true)
+    } else {
+      return false
+    }
+    true
   })
 }

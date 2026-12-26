@@ -1,4 +1,5 @@
 import "hostapi"
+import "signals"
 import "ui"
 import "view"
 
@@ -28,12 +29,52 @@ test "platform: a system the program says it plays goes before the machine's key
   debug_assert(seen == MobilePlatform::Android, "a phone's film made on a Mac")
 }
 
+///| How far `safe_top` says the top is kept clear on the host system `platform`, in a window `w` by `h`, once it has said
+///| its bars are `top` tall.
+fn platform_test_top(platform : Int, top : Int, w~ : Double = 390.0, h~ : Double = 844.0) -> Double {
+  let t = ui::Tester::tree(fn(_ : view::View) { () }, platform~, w=w, h=h)
+  t.post(hostapi::system_channel, "{\"bars\":{\"top\":\{top},\"bottom\":0,\"left\":0,\"right\":0}}")
+  t.frames(1)
+  let mut seen = -1.0
+  let t2 = ui::view_tree()
+  match t2 {
+    Some(tree) => seen = signals::untracked(fn() { safe_top(tree.root()) })
+    None => ()
+  }
+  t.dispose()
+  seen
+}
+
+test "platform: a browser's page with no status bar over it still keeps its top clear, a phone's own window what its host says" {
+  debug_assert(platform_test_top(4, 0) == platform_top_least, "a tab: \{platform_test_top(4, 0)}")
+  // (a page saved to the home screen, drawn under the status bar)
+  debug_assert(platform_test_top(4, 47) == 47.0, "a saved page: \{platform_test_top(4, 47)}")
+  debug_assert(platform_test_top(1, 0) == 0.0 && platform_test_top(2, 0) == 0.0, "a phone's own window with no bar")
+  debug_assert(platform_test_top(1, 59) == 59.0 && platform_test_top(2, 24) == 24.0, "a phone's own bar")
+}
+
+test "platform: on a phone lying on its side, with no status bar over it, the top is kept clear; a tablet's or an unfolded one's window is what its host says" {
+  debug_assert(platform_test_top(1, 0, w=844.0, h=390.0) == platform_top_least && platform_test_top(1, 0, w=568.0, h=320.0) == platform_top_least, "an iPhone")
+  debug_assert(platform_test_top(2, 0, w=915.0, h=412.0) == platform_top_least && platform_test_top(2, 24, w=915.0, h=412.0) == 24.0, "an Android phone, its bar hidden or there")
+  debug_assert(platform_test_top(1, 0, w=1024.0, h=768.0) == 0.0 && platform_test_top(1, 0, w=951.0, h=669.0) == 0.0, "no phone")
+}
+
+test "platform: a safe area said for a subtree is taken as it is, in a browser too" {
+  let t = ui::Tester::tree(fn(root : view::View) { provide_safe_area(root, 0.0, 0.0) }, platform=4)
+  t.frames(1)
+  match ui::view_tree() {
+    Some(tree) => debug_assert(signals::untracked(fn() { safe_top(tree.root()) }) == 0.0, "a phone drawn in a frame on a page")
+    None => debug_assert(false, "no tree")
+  }
+  t.dispose()
+}
+
 test "platform: a window's sides are what the system's bars take of them, or what is said for a subtree" {
   let seen : Array[(Double, Double)] = []
   let t = ui::Tester::tree(fn(root : view::View) {
     root.reacts(fn() { (safe_left(root), safe_right(root)) }, fn(s : (Double, Double)) { seen.push(s) })
     let _ = root.box(fn(held : view::View) {
-      provide_safe_sides(held, 3.0, 0.0)
+      provide_safe_area(held, 0.0, 0.0, left=3.0)
       held.reacts(fn() { (safe_left(held), safe_right(held)) }, fn(s : (Double, Double)) { debug_assert(s == (3.0, 0.0), "said for it") })
     })
   }, w=466.0, h=678.0, platform=1)
@@ -41,5 +82,64 @@ test "platform: a window's sides are what the system's bars take of them, or wha
   t.post(hostapi::system_channel, "{\"bars\":{\"top\":0,\"bottom\":20,\"left\":0,\"right\":84}}")
   let _ = t.frame(ms=16.0)
   debug_assert(seen[seen.length() - 1] == (0.0, 84.0) && seen[0] == (0.0, 0.0), "followed")
+  t.dispose()
+}
+
+test "platform: what is covered of a box is worked out from where it stands, whatever holds it, and followed" {
+  // (what `at` says of itself: left, top, right, foot)
+  let at : Array[() -> (Double, Double, Double, Double)] = []
+  let strip = signals::signal(40.0)
+  let foot = signals::signal(90.0)
+  let page = fn(v : view::View) -> Unit {
+    provide_cover(v)
+    at.push(fn() { (safe_left(v), safe_top(v), safe_right(v), safe_bottom(v)) })
+  }
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(s) { let _ = s.height(view::Live::By(fn() { Some(strip.get()) })) })
+    let _ = root.box(fn(halves) {
+      let _ = halves.row(true).grow(1.0)
+      // (0, 1: two halves side by side under a strip)
+      for _ in 0..<2 { let _ = halves.box(fn(half) { let _ = half.grow(1.0); page(half) }) }
+    })
+    // (2: over all of it; 3: out past every side; 4: in the middle; 5: in another's rows; 6: over a bar of the app's)
+    let _ = root.box(fn(v) { let _ = v.over(true); page(v) })
+    let _ = root.box(fn(v) { let _ = v.over(true, edges=(Some(-10.0), Some(-10.0), Some(-10.0), Some(-10.0))); page(v) })
+    let _ = root.box(fn(v) { let _ = v.over(true, edges=(Some(100.0), Some(100.0), Some(100.0), Some(100.0))); page(v) })
+    let _ = root.box(fn(v) {
+      let _ = v.over(true)
+      let _ = ui::scroll_box(v, fn(rows) { let _ = rows.box(fn(r) { let _ = r.height(Some(2000.0)); page(r) }) })
+    })
+    let _ = root.box(fn(v) {
+      let _ = v.over(true)
+      provide_foot_cover(v, fn() { foot.get() })
+      let _ = v.box(fn(p) { let _ = p.over(true, edges=(Some(0.0), Some(0.0), Some(0.0), Some(30.0))); page(p) })
+    })
+    // (7: one with no box of its own, in a box from 70 down: as that box, not as the little it holds)
+    let _ = root.box(fn(v) {
+      let _ = v.over(true, edges=(Some(0.0), Some(70.0), Some(0.0), Some(0.0)))
+      v.show(fn() { true }, at_once=true, contents=true, fn(slot) {
+        page(slot)
+        let _ = slot.box(fn(b) { let _ = b.height(Some(10.0)) })
+      })
+    })
+  }, w=600.0, h=700.0, platform=1)
+  let said = fn(when : String, want : Array[(Double, Double, Double, Double)]) {
+    let _ = t.frames(2, ms=16.0)
+    for i in 0..<want.length() {
+      let now = signals::untracked(at[i])
+      debug_assert(now == want[i], "\{when}, \{i}: \{now.0} \{now.1} \{now.2} \{now.3}")
+    }
+  }
+  t.post(hostapi::system_channel, "{\"bars\":{\"top\":59,\"bottom\":34,\"left\":50,\"right\":48}}")
+  let all = (50.0, 59.0, 48.0, 34.0)
+  let none = (0.0, 0.0, 0.0, 0.0)
+  // (a scroll keeps its first and its last row clear itself; its sides are where they stand)
+  let rows = (50.0, 0.0, 48.0, 0.0)
+  said("told", [(50.0, 19.0, 0.0, 34.0), (0.0, 19.0, 48.0, 34.0), all, all, none, rows, (50.0, 59.0, 48.0, 60.0), (50.0, 0.0, 48.0, 34.0)])
+  strip.set(80.0)
+  foot.set(0.0)
+  said("moved", [(50.0, 0.0, 0.0, 34.0), (0.0, 0.0, 48.0, 34.0), all, all, none, rows, (50.0, 59.0, 48.0, 0.0), (50.0, 0.0, 48.0, 34.0)])
+  t.post(hostapi::system_channel, "{\"bars\":{\"top\":0,\"bottom\":0,\"left\":0,\"right\":0}}")
+  said("none", [none, none, none, none, none, none, none, none])
   t.dispose()
 }

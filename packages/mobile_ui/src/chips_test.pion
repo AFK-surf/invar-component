@@ -1806,6 +1806,123 @@ test "segmented wraps: light and dark, Compact and Regular, wraps at 320px with 
   }
 }
 
+///| All that is seen, each thing with where it is drawn and in what, and all that is read out.
+fn chips_test_seen(t : ui::Tester) -> String {
+  let tree = match ui::view_tree() { Some(tree) => tree; None => abort("no tree") }
+  let out : Array[String] = []
+  for d in t.drawn() {
+    if d.alpha <= 0.0 { continue }
+    let g = tree.ground_drawn_of(d.id)
+    out.push("\{d.words} at \{d.x}, \{d.y}, \{d.w} by \{d.h}, off \{g.dx} \{g.dy} \{g.dw} \{g.dh}, ground \{d.ground}, ink \{d.ink}, alpha \{d.alpha}")
+  }
+  out.push(t.a11y_dump())
+  out.join("\n")
+}
+
+test "one always chosen (a segmented control, tabs swiped between, a tab bar, an app's shell): said to be none it is drawn and read as with the first chosen; a press on that one tells the app, as one on any other" {
+  let labels = fn() { ["Day", "Week", "Month"] }
+  let items = fn() { [TabItem::new("Day", icon=invar_icons::calendar()), TabItem::new("Week", icon=invar_icons::clock()), TabItem::new("Month", icon=invar_icons::star())] }
+  let segmented = fn(fill : Bool, wraps : Bool) { fn(p : view::View, selected : () -> Int, on_select : (Int) -> Unit) -> Unit {
+    let _ = Segmented(p, labels~, selected~, on_select~, fill~, wraps~)
+  } }
+  let bar = fn(style : mobile_tokens::TabBarStyle) { fn(p : view::View, selected : () -> Int, on_select : (Int) -> Unit) -> Unit {
+    for i in 0..<3 { let _ = TabPage(p, at=i, selected~, label=fn() { labels()[i] }, children=fn(v) { let _ = Label(v, text=fn() { "Page \{i}" }) }) }
+    let _ = TabBar(p, items~, selected~, on_select~, style~)
+  } }
+  let page = fn(v : view::View, i : Int) -> Unit { let _ = Label(v, text=fn() { "Page \{i}" }) }
+  let cases : Array[(String, (view::View, () -> Int, (Int) -> Unit) -> Unit)] = [
+    ("Segmented", segmented(false, false)),
+    ("Segmented, filled", segmented(true, false)),
+    ("Segmented, wrapped", segmented(false, true)),
+    ("SwipeTabs", fn(p, selected, on_select) { let _ = SwipeTabs(p, tabs=labels, selected~, on_select~, page~) }),
+    ("TabBar, floating", bar(mobile_tokens::TabBarStyle::Floating)),
+    ("TabBar, docked", bar(mobile_tokens::TabBarStyle::Docked)),
+    ("MobileShell", fn(p, selected, on_select) { let _ = MobileShell(p, tabs=items, selected~, on_select~, root=page, presence=SheetPresence::new()) }),
+  ]
+  for case in cases {
+    let (name, make) = case
+    let of = fn(at : Int) -> (ui::Tester, signals::Signal[Int], signals::Ref[String]) {
+      let chosen = signals::signal(at)
+      let told = signals::ref_new("")
+      let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root) {
+        chips_test_screen(root, false, false, fn(p) {
+          make(p, fn() { chosen.get() }, fn(i) {
+            told.v = told.v + " \{i}"
+            chosen.set(i)
+          })
+        })
+      })
+      t.set_a11y(true)
+      mobile_audit::walk_on(t, 60)
+      (t, chosen, told)
+    }
+    let (first, _, _) = of(0)
+    let as_first = chips_test_seen(first)
+    first.dispose()
+    let (t, chosen, told) = of(-1)
+    debug_assert(chips_test_seen(t) == as_first, "\{name}: none said is not as the first chosen:\n\{chips_test_seen(t)}\n\nand the first:\n\{as_first}")
+    // (not told as it is put up; pressed, told once, and not again)
+    let role = if name.contains("Segmented") { view::Role::Radio } else { view::Role::Tab }
+    debug_assert(told.v == "", "\{name}: told\{told.v} as it is put up")
+    t.click(role, label="Day")
+    t.click(role, label="Day")
+    debug_assert(told.v == " 0", "\{name}: a press on the first told\{told.v}")
+    t.click(role, label="Week")
+    mobile_audit::walk_on(t, 60)
+    // (none again: the first again)
+    chosen.set(-1)
+    mobile_audit::walk_on(t, 60)
+    debug_assert(chips_test_seen(t) == as_first, "\{name}: none said again:\n\{chips_test_seen(t)}\n\nand the first:\n\{as_first}")
+    debug_assert(told.v == " 0 1", "\{name}: told\{told.v}")
+    t.dispose()
+  }
+}
+
+///|
+test "segmented: a part that is off is told so and chosen by no finger, key or drag, the rest as ever; on again it is chosen; wrapped too" {
+  for wraps in [false, true] {
+    let chosen = signals::signal(0)
+    let off = signals::signal(2)
+    let t = ui::Tester::tree(w=393.0, h=852.0, platform=1, fn(root) {
+      chips_test_screen(root, false, false, fn(p) {
+        let _ = p.box(fn(bar : view::View) -> Unit {
+          let _ = bar.padding(view::Live::Is((16.0, 0.0, 16.0, 0.0)))
+          let _ = Segmented(bar, labels=fn() { ["Day", "Week", "Month"] }, selected=fn() { chosen.get() }, on_select=fn(i) { chosen.set(i) }, wraps~, is_disabled=fn(i) { i == off.get() })
+        })
+      })
+    })
+    let _ = t.frames(2, ms=16.0)
+    let month = fn() { t.get(view::Role::Radio, label="Month") }
+    debug_assert(month().disabled && !t.get(view::Role::Radio, label="Week").disabled, "one alone is off")
+    let tap = fn() {
+      let (x, y, w, h) = month().rect
+      t.tap(x + w / 2.0, y + h / 2.0)
+      mobile_audit::walk_on(t, 40)
+    }
+    tap()
+    debug_assert(chosen.get() == 0 && t.haptics().length() == 0, "pressed: \{chosen.get()}")
+    t.tab()
+    t.key(ui::key_code_left)
+    mobile_audit::walk_on(t, 40)
+    debug_assert(chosen.get() != 2, "the keys go past it: \{chosen.get()}")
+    chosen.set(0)
+    mobile_audit::walk_on(t, 40)
+    if !wraps {
+      // (the capsule carried on to it and let go there: back to the chosen one)
+      let (x, y, w, h) = t.get(view::Role::Radio, label="Day").rect
+      t.drag(x + w / 2.0, y + h / 2.0, month().rect.0 + month().rect.2 / 2.0, y + h / 2.0, steps=8)
+      mobile_audit::walk_on(t, 60)
+      debug_assert(chosen.get() == 0 && (pill(t).x - x).abs() < 0.51, "let go on it: \{chosen.get()}, the capsule at \{pill(t).x}")
+    }
+    mobile_audit::assert_mobile_native(t, label="a part off")
+    off.set(-1)
+    let _ = t.frames(2, ms=16.0)
+    tap()
+    debug_assert(chosen.get() == 2, "on again: \{chosen.get()}")
+    t.dispose()
+  }
+}
+
 test "chip: semantic tones (Danger, Accent, Positive, Warning, Ink) in light and dark with distinct selected fills, smooth toggle, and zero idle frames" {
   for dark in [false, true] {
     let th = mobile_tokens::Theme::of(dark)
@@ -1875,6 +1992,22 @@ test "meta_chip: default Accent unchanged and Danger active draws soft danger fi
     debug_assert(word(t, "Exclude Errors").ink == mobile_tokens::tone_ink(th, mobile_tokens::Tone::Danger), "danger MetaChip uses danger tone_ink")
     assert_words_apart(t, "meta chip tones dark=\{dark}")
     mobile_audit::assert_idle_quiet(t, label="meta chip tones dark=\{dark}")
+    t.dispose()
+  }
+}
+
+test "chips: a wrapping row in a PageInset of any side stands on that one's line, as what is beside it does" {
+  for side in [InsetSide::TextColumn, InsetSide::WellInset, InsetSide::Chrome] {
+    let t = m_section_test_page(fn(p : view::View) {
+      let _ = PageInset(p, side~, children=fn(i) {
+        let _ = Body(i, text=fn() { "Kinds" })
+        let _ = ChipWrap(i, children=fn(w) { let _ = Chip(w, label=fn() { "Tea" }, selected=fn() { false }, on_press=fn() { () }) })
+      })
+    })
+    let _ = t.frames(3, ms=16.0)
+    let word = m_section_test_words(t, "Kinds")[0].x
+    let chip = t.all(view::Role::Button)[0].rect.0
+    debug_assert((word - chip).abs() < 0.6, "the words at \{word}, the chip at \{chip}")
     t.dispose()
   }
 }

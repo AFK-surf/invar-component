@@ -121,7 +121,7 @@ fn dialog_test_open(host : DialogHost) -> Bool {
   signals::untracked(fn() { host.is_open() })
 }
 
-test "dialog: one card in the middle of the window, 448 wide at most, 20 in; a short title at its start, the × at its top end, the answers across at its end with the commit last, in a foot under a hairline across the card; light and dark" {
+test "dialog: one card in the middle of the window, 448 wide at most, 20 in; a short title at its start, the × at its top end, the answers across at its end with the commit last, as far in from its foot as from its side, no line over them; light and dark" {
   for dark in [false, true] {
     let log : Array[String] = []
     let host = DialogHost::new()
@@ -146,15 +146,11 @@ test "dialog: one card in the middle of the window, 448 wide at most, 20 in; a s
     debug_assert(test_support_near(cancel.1, rename.1) && cancel.0 < rename.0, "check 7")
     debug_assert(test_support_near(rename.0 + rename.2, card.x + card.w - pad, tol=0.5), "check 8")
     debug_assert(test_support_near(rename.3, desktop_tokens::dialog_answer_step.metrics().h, tol=0.5), "check 9")
-    debug_assert(test_support_near(rename.1 + rename.3, card.y + card.h - desktop_tokens::dialog_foot_pad_y, tol=0.5), "check 10: \{rename.1 + rename.3}")
-    // (the foot's hairline: across the whole card, dialog_foot_pad_y over its answers)
-    let mut hair = false
+    debug_assert(test_support_near(rename.1 + rename.3, card.y + card.h - pad, tol=0.5), "check 10: \{rename.1 + rename.3}")
+    // (no line across the card: the space over its answers tells them from what they answer)
     for d in t.drawn() {
-      if test_support_near(d.h, desktop_tokens::rule_w, tol=0.01) && test_support_near(d.w, card.w, tol=0.5) && test_support_near(d.x, card.x, tol=0.5) && test_support_near(d.y + desktop_tokens::dialog_foot_pad_y, rename.1, tol=0.5) {
-        hair = true
-      }
+      debug_assert(!(d.h < 2.0 && d.w > card.w / 2.0 && d.alpha > 0.0 && d.y > card.y + 2.0 && d.y < card.y + card.h - 2.0), "check 10b: a line \{d.h} high at \{d.y - card.y}")
     }
-    debug_assert(hair, "check 10b: the foot's hairline")
     // (the commit in ink, the other on the pill grey)
     let th = desktop_tokens::Theme::from_preset(desktop_tokens::SuitePreset::default().with_dark(dark))
     let mut ink = false
@@ -207,6 +203,140 @@ test "dialog: an answer runs and closes it; the ×, Escape and the scrim cancel 
     debug_assert(dialog_test_card(t) is Some(_), "check 18")
     t.dispose()
   }
+}
+
+test "dialog, sheet, drawer: an answer that may be refused leaves the card up with what is wrong said in it, and closes it once it is right; one turned off takes no press" {
+  for which in ["dialog", "sheet", "drawer"] {
+    let log : Array[String] = []
+    let preset = signals::signal(desktop_tokens::SuitePreset::default())
+    let (dialog, sheet, drawer) = (DialogHost::new(), SheetHost::new(), DrawerHost::new())
+    let name = ui::Field::new()
+    let tried = signals::signal(false)
+    let locked = signals::signal(false)
+    let title = fn() { "New project" }
+    let body = fn(b : view::View) -> Unit {
+      let _ = Field(b, label=fn() { "Name" }, error=fn() { if tried.get() && name.text() == "" { Some("Give it a name") } else { None } }, children=fn(f) {
+        let _ = Input(f, field=name, label=fn() { "Name" })
+      })
+    }
+    let actions = [
+      DialogAction::new(fn() { "Cancel" }, on_press=fn() { log.push("cancel") }),
+      DialogAction::new(fn() { "Create" }, kind=DialogActionKind::Primary, closes=fn() { name.text() != "" }, disabled=fn() { locked.get() }, on_press=fn() {
+        tried.set(true)
+        if name.text() != "" {
+          log.push("create \{name.text()}")
+        }
+      }),
+    ]
+    let t = dialog_test_window(preset, log, fn(p) {
+      let _ = match which {
+        "dialog" => Dialog(p, host=dialog)
+        "sheet" => Sheet(p, host=sheet, title~, actions~, children=body)
+        _ => Drawer(p, host=drawer, title~, actions~, children=body)
+      }
+    })
+    match which {
+      "dialog" => dialog.show(title~, body~, actions~)
+      "sheet" => sheet.open()
+      _ => drawer.open()
+    }
+    desktop_audit::walk_on(t, 60)
+    t.click(view::Role::Button, label="Create")
+    desktop_audit::walk_on(t, 60)
+    debug_assert(t.find("Give it a name") is Some(_) && t.all(view::Role::Button, label="Create").length() == 1, "\{which}: gone, or nothing said of it")
+    name.set("Atlas")
+    locked.set(true)
+    desktop_audit::walk_on(t, 60)
+    let _ = t.try_click(view::Role::Button, label="Create")
+    desktop_audit::walk_on(t, 60)
+    debug_assert(log.length() == 0 && t.all(view::Role::Button, label="Create").length() == 1, "\{which}: pressed though off: \{log.join(", ")}")
+    locked.set(false)
+    desktop_audit::walk_on(t, 60)
+    t.click(view::Role::Button, label="Create")
+    desktop_audit::walk_on(t, 60)
+    debug_assert(log.join(", ") == "create Atlas" && t.all(view::Role::Button, label="Create").length() == 0, "\{which}: \{log.join(", ")}")
+    desktop_audit::assert_idle_quiet(t, label=which)
+    t.dispose()
+  }
+}
+
+test "dialog, sheet, drawer: a press beside it puts it away, never with words typed into it; what a field came with is none, and its Cancel, its × and Escape still do" {
+  for which in ["dialog", "sheet", "drawer"] {
+    for way in ["untouched", "typed", "typed and taken out", "Cancel", "Close", "escape"] {
+      let log : Array[String] = []
+      let (dialog, sheet, drawer) = (DialogHost::new(), SheetHost::new(), DrawerHost::new())
+      let name = ui::Field::new()
+      let place = ui::Field::new(text="Shelf 3")
+      let title = fn() { "New item" }
+      let body = fn(b : view::View) -> Unit {
+        let _ = Field(b, label=fn() { "Name" }, children=fn(f) { let _ = Input(f, field=name) })
+        let _ = Field(b, label=fn() { "Kept at" }, children=fn(f) { let _ = Input(f, field=place) })
+      }
+      let actions = [DialogAction::cancel(), DialogAction::new(fn() { "Add" }, kind=DialogActionKind::Primary, on_press=fn() { log.push("add") })]
+      let t = dialog_test_window(test_support_preset(), log, fn(p) {
+        let _ = match which {
+          "dialog" => Dialog(p, host=dialog)
+          "sheet" => Sheet(p, host=sheet, title~, actions~, children=body)
+          _ => Drawer(p, host=drawer, title~, actions~, children=body)
+        }
+      })
+      match which {
+        "dialog" => dialog.show(title~, body~, actions~)
+        "sheet" => sheet.open()
+        _ => drawer.open()
+      }
+      desktop_audit::walk_on(t, 60)
+      let up = fn() -> Bool { t.all(view::Role::Button, label="Add").length() == 1 }
+      let beside = fn() {
+        t.tap(40.0, 40.0)
+        desktop_audit::walk_on(t, 60)
+      }
+      if way != "untouched" {
+        name.focus()
+        t.type_text("Lens")
+        desktop_audit::walk_on(t, 10)
+        beside()
+        debug_assert(up() && name.text() == "Lens", "\{which}: words typed into it, and a press beside it puts it away")
+      }
+      match way {
+        "typed and taken out" => {
+          name.set("")
+          desktop_audit::walk_on(t, 10)
+          beside()
+        }
+        "Cancel" | "Close" => {
+          t.click(view::Role::Button, label=way)
+          desktop_audit::walk_on(t, 60)
+        }
+        "escape" => {
+          t.key(ui::key_escape)
+          desktop_audit::walk_on(t, 60)
+        }
+        "untouched" => beside()
+        _ => ()
+      }
+      debug_assert(up() == (way == "typed"), "\{which}, \{way}: up \{up()}")
+      debug_assert(log.length() == 0, "\{which}, \{way}: told \{log.join(", ")}")
+      t.dispose()
+    }
+  }
+}
+
+test "dialog: `DialogAction::cancel` says it in the words its card stands in, and does nothing but put it away" {
+  let host = DialogHost::new()
+  let zh = signals::signal(false)
+  let t = dialog_test_window(test_support_preset(), [], fn(p) {
+    provide_words(p, fn() { if zh.get() { Words::zh() } else { Words::en() } })
+    let _ = Dialog(p, host~)
+  })
+  host.show(title=fn() { "Rename file" }, actions=[DialogAction::cancel(), DialogAction::new(fn() { "Rename" }, kind=DialogActionKind::Primary, on_press=fn() { () })])
+  desktop_audit::walk_on(t, 40)
+  debug_assert(t.all(view::Role::Button, label="Cancel").length() == 1, "no Cancel")
+  zh.set(true)
+  desktop_audit::walk_on(t, 10)
+  t.click(view::Role::Button, label="取消")
+  desktop_audit::walk_on(t, 40)
+  debug_assert(!dialog_test_open(host), "Cancel leaves it up")
 }
 
 test "dialog: it comes in and goes out on the compositor alone (laid 0 on every frame after the one that makes it), then draws nothing; going, it gives the window back from its first frame" {
@@ -831,6 +961,49 @@ fn dialog_test_long(lines : Int) -> String {
   all.join(" ")
 }
 
+test "dialog: a title longer than its line goes on under it, never cut, the × on the middle of its first line and clear of them all; a dialog, an alert, a share dialog" {
+  let short = "Delete this?"
+  let long = "Delete “Notes from the third meeting of the harbour committee on the new ferry berths” and everything in it?"
+  for kind in ["dialog", "alert", "share"] {
+    let tall = fn(title : String) -> (Double, Double) {
+      let dialog = DialogHost::new()
+      let alert = AlertDialogHost::new()
+      let share = ShareDialogHost::new()
+      let t = dialog_test_window(test_support_preset(), [], fn(p) {
+        let _ = Dialog(p, host=dialog)
+        let _ = AlertDialog(p, host=alert)
+        let _ = ShareDialog(p, host=share)
+      })
+      match kind {
+        "dialog" => dialog.show(title=fn() { title }, message=fn() { "It cannot be undone." }, actions=[DialogAction::new(fn() { "Go on" }, on_press=fn() { () }, kind=DialogActionKind::Primary)])
+        "alert" => alert.show(title=fn() { title }, message=fn() { "It cannot be undone." }, confirm_label=fn() { "Go on" }, on_confirm=fn() { () })
+        _ => share.show(title=fn() { title }, message=fn() { "It cannot be undone." }, link=fn() { "https://example.com/plan" })
+      }
+      desktop_audit::walk_on(t, 60)
+      let faults = desktop_audit::page_faults(t)
+      debug_assert(faults.length() == 0, "\{kind}: \{faults.join("; ")}")
+      let card = match dialog_test_card(t) { Some(c) => c; None => abort("\{kind}: no card") }
+      let words = test_support_words(t, title)
+      if t.all(view::Role::Button, label="Close").length() > 0 {
+        let wrong = dialog_test_close_on_lines(t, title, card.x + card.w - desktop_tokens::dialog_pad)
+        debug_assert(wrong == "", "\{kind}: \{wrong}")
+        let (x0, _, _, _) = dialog_test_ink(t, "Close")
+        debug_assert(words.x + words.w <= x0, "\{kind}: the title's lines under the ×: \{words.x + words.w} past \{x0}")
+      }
+      let below = test_support_words(t, "It cannot be undone.")
+      a_field_test_at(below.y - (words.y + words.h), desktop_tokens::dialog_title_gap, what="\{kind}: the message under the title")
+      t.dispose()
+      (words.h, card.h)
+    }
+    let (one, card) = tall(short)
+    let (more, taller) = tall(long)
+    let line = desktop_tokens::TextStyle::Headline.line()
+    a_field_test_at(one, line, what="\{kind}: a short title")
+    debug_assert(more >= 2.0 * line, "\{kind}: a long title is \{more} tall")
+    a_field_test_at(taller - card, more - one, what="\{kind}: the card, for the lines more")
+  }
+}
+
 test "dialog: in a low window a long message gives way with all else but the title's line and the answers, in one body scrolled as one: a dialog, an alert, a share dialog" {
   for kind in ["dialog", "alert", "share"] {
     let dialog = DialogHost::new()
@@ -886,6 +1059,153 @@ test "dialog: in a low window a long message gives way with all else but the tit
     desktop_audit::walk_on(t, 60)
     held("scrolled to its end")
     debug_assert(last() <= ends, "\{kind}: the last of it at \{last()}, over \{ends}")
+    t.dispose()
+  }
+}
+
+test "dialog: Return in a field or on nothing presses its Primary answer, never a Destructive one; on an answer it is that one's; while one is at work, nothing" {
+  let danger = DialogActionKind::Destructive
+  let main = DialogActionKind::Primary
+  // (what the last answer is, whether it is at work, where the keys are, and what Return tells)
+  for case in [(main, false, "field", "done"), (main, false, "Cancel", "cancel"), (main, true, "field", ""), (danger, false, "field", ""), (danger, false, "Done", "done")] {
+    let (kind, busy, on, want) = case
+    let log : Array[String] = []
+    let host = DialogHost::new()
+    let words = ui::Field::new(text="Atlas")
+    let t = dialog_test_window(test_support_preset(), log, fn(p) { let _ = Dialog(p, host~) })
+    host.show(title=fn() { "Project" }, body=fn(b) { let _ = Field(b, label=fn() { "Name" }, required=true, children=fn(f) { let _ = Input(f, field=words) }) }, actions=[
+      DialogAction::new(fn() { "Cancel" }, on_press=fn() { log.push("cancel") }),
+      DialogAction::new(fn() { "Done" }, kind~, loading=fn() { busy }, on_press=fn() { log.push("done") }),
+    ])
+    desktop_audit::walk_on(t, 40)
+    if on == "field" {
+      words.focus()
+      let _ = t.frames(2, ms=16.0)
+    } else {
+      test_support_tab_to(t, on)
+    }
+    t.key(ui::key_enter)
+    if on == "field" {
+      t.key(ui::key_enter, mods=ui::mod_cmd)
+    }
+    desktop_audit::walk_on(t, 40)
+    debug_assert(log.join(", ") == want, "\{on}, a \{if kind == main { "Primary" } else { "Destructive" }} answer, at work \{busy}: \{log.join(", ")}")
+    debug_assert(dialog_test_open(host) == (want == "" || busy), "\{on}: up \{dialog_test_open(host)}")
+    t.dispose()
+  }
+}
+
+test "dialog: put away by its main answer with a field in it still said wrong, the keys are back on what opened it; a drawer and a tray too" {
+  for kind in ["dialog", "drawer", "tray"] {
+    let (dialog, drawer, tray) = (DialogHost::new(), DrawerHost::new(), TrayHost::new())
+    let body = fn(b : view::View) { let _ = Field(b, label=fn() { "Name" }, error=fn() { Some("Someone has this name.") }, children=fn(f) { let _ = Input(f, field=ui::Field::new(text="Atlas")) }) }
+    let answers = [DialogAction::new(fn() { "Save" }, kind=DialogActionKind::Primary, on_press=fn() { if kind == "tray" { tray.close() } })]
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let _ = Button(p, label=fn() { "Rename" }, on_press=fn() {
+        match kind {
+          "dialog" => dialog.show(title=fn() { "Rename" }, body~, actions=answers)
+          "drawer" => drawer.open()
+          _ => tray.open(TrayStep::new("name", title=fn() { "Rename" }, answers~, build=fn(b, _host) { body(b) }))
+        }
+      })
+      let _ = Dialog(p, host=dialog)
+      let _ = Drawer(p, host=drawer, title=fn() { "Rename" }, actions=answers, children=body)
+      let _ = MorphTray(p, host=tray)
+    })
+    test_support_tab_to(t, "Rename")
+    t.key(ui::key_enter)
+    desktop_audit::walk_on(t, 60)
+    t.click(view::Role::Button, label="Save")
+    let _ = t.frames(1, ms=16.0)
+    debug_assert(t.focused() is Some(s) && s.label == "Rename", "\{kind}: the keys on \{t.focus_said()}")
+    t.dispose()
+  }
+}
+
+test "dialog: with an answer that sends it a field is told of as it is sent; with none, one that only closes, at once" {
+  for sends in [true, false] {
+    let log : Array[String] = []
+    let host = DialogHost::new()
+    let words = ui::Field::new(text="lin@")
+    let t = dialog_test_window(test_support_preset(), log, fn(p) { let _ = Dialog(p, host~) })
+    let whole = fn() -> Option[String] { if words.text().contains(".") { None } else { Some("Write the whole address.") } }
+    let actions = [DialogAction::new(fn() { "Close" }, on_press=fn() { log.push("close") })]
+    if sends {
+      actions.push(DialogAction::new(fn() { "Send" }, kind=DialogActionKind::Primary, on_press=fn() { log.push("send \{words.text()}") }))
+    }
+    host.show(title=fn() { "Address" }, actions~, body=fn(b) { let _ = Field(b, label=fn() { "Email" }, validate=whole, children=fn(f) { let _ = Input(f, field=words) }) })
+    desktop_audit::walk_on(t, 40)
+    assert_eq(t.all(view::Role::Alert).length(), if sends { 0 } else { 1 })
+    if sends {
+      t.click(view::Role::Button, label="Send")
+      desktop_audit::walk_on(t, 40)
+      debug_assert(log.length() == 0 && dialog_test_open(host) && words.focused() && t.all(view::Role::Alert).length() == 1, "sent with half an address: \{log.join(", ")}")
+      words.set("lin@example.com")
+      desktop_audit::walk_on(t, 40)
+      assert_eq(t.all(view::Role::Alert).length(), 0)
+      t.key(ui::key_enter)
+      desktop_audit::walk_on(t, 40)
+      assert_eq(log, ["send lin@example.com"])
+    }
+    t.dispose()
+  }
+}
+
+test "dialog: fields said wrong at once, as it is sent or by a reply come, and put right again: what stands under them keeps its room over the foot all the way" {
+  for one in [(true, desktop_tokens::MotionFeel::Restrained), (false, desktop_tokens::MotionFeel::Restrained), (true, desktop_tokens::MotionFeel::Lively)] {
+    let (sent, feel) = one
+    let host = DialogHost::new()
+    let taken = signals::signal(false)
+    let t = test_support_tester(signals::signal(desktop_tokens::SuitePreset::{ ..desktop_tokens::SuitePreset::default(), feel }), fn(p) { let _ = Dialog(p, host~) })
+    let answer = fn(words : String, kind : DialogActionKind) -> DialogAction { DialogAction::new(fn() { words }, kind~, on_press=fn() { () }) }
+    host.show(title=fn() { "Sign up" }, actions=[answer("Cancel", DialogActionKind::Secondary), answer("Create", DialogActionKind::Primary)], body=fn(b) {
+      for name in ["Name", "Email", "Company"] {
+        let _ = Field(b, label=fn() { name }, required=true, error=fn() { if taken.get() { Some("Taken: try another.") } else { None } }, children=fn(f) { let _ = Input(f, field=ui::Field::new()) })
+      }
+      let _ = Body(b, text=fn() { "All of it may be changed later." })
+    })
+    desktop_audit::walk_on(t, 60)
+    let room = fn() -> Double {
+      let under = test_support_words(t, "All of it may be changed later.")
+      test_support_words(t, "Cancel").y - under.y - under.h
+    }
+    let rest = room()
+    let goes = fn(what : String) -> Unit {
+      for i in 0..<30 {
+        let _ = t.frames(1, ms=16.0)
+        debug_assert((room() - rest).abs() < 1.0, "\{what}, on frame \{i + 1}: \{room()} of \{rest} over the foot")
+      }
+    }
+    if sent { t.click(view::Role::Button, label="Create") } else { taken.set(true) }
+    goes(if sent { "sent with nothing in it" } else { "said wrong from outside" })
+    if !sent {
+      taken.set(false)
+      goes("put right")
+    }
+    t.dispose()
+  }
+}
+
+test "dialog: an answer at work that comes back with something wrong gives the keys to it, a Destructive one too" {
+  for kind in [DialogActionKind::Primary, DialogActionKind::Destructive] {
+    let host = DialogHost::new()
+    let busy = signals::signal(false)
+    let wrong : signals::Signal[Option[String]] = signals::signal(None)
+    let (code, note) = (ui::Field::new(text="1"), ui::Field::new())
+    let t = dialog_test_window(test_support_preset(), [], fn(p) { let _ = Dialog(p, host~) })
+    host.show(title=fn() { "Leave" }, body=fn(b) {
+      let _ = Field(b, label=fn() { "Code" }, error=fn() { wrong.get() }, children=fn(f) { let _ = Input(f, field=code) })
+      let _ = Field(b, label=fn() { "Note" }, children=fn(f) { let _ = Input(f, field=note) })
+    }, actions=[DialogAction::new(fn() { "Leave" }, kind~, loading=fn() { busy.get() }, closes=fn() { wrong.get() is None }, on_press=fn() { busy.set(true) })])
+    desktop_audit::walk_on(t, 40)
+    note.focus()
+    let _ = t.frames(2, ms=16.0)
+    t.click(view::Role::Button, label="Leave")
+    let _ = t.frames(4, ms=16.0)
+    wrong.set(Some("That is not the code."))
+    busy.set(false)
+    desktop_audit::walk_on(t, 40)
+    debug_assert(code.focused(), "a \{if kind == DialogActionKind::Primary { "Primary" } else { "Destructive" }} answer: the keys on \{t.focus_said()}")
     t.dispose()
   }
 }

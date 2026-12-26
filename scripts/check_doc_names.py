@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """Doc names gate: what the docs say of the libraries is in the code, under that name, taking those arguments.
 
-Reads the public declarations of every package and lays each tracked `.md` beside them. It compiles nothing.
+Reads the public declarations of every package and lays each tracked `.md` beside them, and what the libraries and their
+audits tell whoever uses them (`TELLS`: the names in backquotes in their strings, a fault's words). It compiles nothing.
 
   DOC_NAME      `package::Name` or `Type::Member` that is not there, in a block or in the prose
   DOC_ARG       a call that gives a public function an argument it does not take
   DOC_ARG_LEFT  a call in a block that leaves out an argument the function must be given (one with `...` or `…` in its
                 brackets is said in part)
-  DOC_SIGNATURE a declaration written out in a block, a row of a catalog (what a component must be given and what it may
-                be, or an enum's variants) that is not the code's
+  DOC_SIGNATURE a declaration written out in a block, or a call as a catalog lists it (`Name(must~; may, …)`), that is not
+                the code's
   DOC_WORD      a name in backquotes (`ThisWay`, `this_way`, `THIS_WAY`) that is nowhere in the code
   DOC_FILE      a file named in backquotes that the repository does not have
-  DOC_MISSING   a public component that a catalog said to hold every one (`WHOLE`) does not name
+  DOC_MISSING   a public component that a list said to hold every one (`WHOLE`) does not name
 
 `--write` puts the code's own in the place of every DOC_SIGNATURE. What a doc rightly names that is not here (another
 system's, one gone since the version before) is in `ELSEWHERE`, by file; what a table lists under `Before` is gone, and not
@@ -34,8 +35,8 @@ DECL = re.compile(r"^pub(?:\(\w+\))? +(fn|struct|enum|let|const|type|trait)\s+((
 PARAM = re.compile(r"\s*([a-z_]\w*)([~?]?)\s*:")
 MEMBER = re.compile(r"^  (?:pub +)?(?:mut +)?([A-Za-z_]\w*)", re.M)
 METHOD = re.compile(r"^(?:pub )?fn ([A-Z]\w*)::(\w+)", re.M)
-CASE = re.compile(r"^  ([A-Z][^\n]*)", re.M)
 STRING = re.compile(r'"(?:\\.|[^"\\\n])*"')
+STRING_OR_COMMENT = re.compile(r'"((?:\\.|[^"\\\n])*)"|//[^\n]*')
 
 
 class Fn:
@@ -105,10 +106,10 @@ def default_of(param):
 
 class Package:
     """What a package declares: `fns` (a method as `Type::name`), `types` (each with its members, its methods those of
-    its own files too), `cases` (an enum's variants as written) and every other public name."""
+    its own files too) and every other public name."""
 
     def __init__(self, files):
-        self.fns, self.types, self.cases, self.names = {}, {}, {}, set()
+        self.fns, self.types, self.names = {}, {}, set()
         for path in files:
             raw = read(path)
             text = blank(raw)
@@ -128,8 +129,10 @@ class Package:
                     end = text.index("\n}", m.end()) if text[m.end() :].lstrip()[:1] in "{[" else m.end()
                     body = text[m.end() : end]
                     self.types.setdefault(name, set()).update(MEMBER.findall(body))
-                    if kind == "enum":
-                        self.cases[name] = [re.sub(r"\s*//.*", "", c).strip().rstrip(",") for c in CASE.findall(body)]
+
+    def components(self):
+        """The functions named with a capital that are given their `parent` first."""
+        return {n for n, fn in self.fns.items() if n[0].isupper() and "::" not in n and fn.placed[:1] == ["parent"]}
 
 
 @functools.lru_cache(maxsize=None)
@@ -162,23 +165,31 @@ WORD = re.compile(r"(?<![\w/#.-])(?:[A-Z]\w*[a-z]\w*|[a-z]\w*_\w*|[A-Z][A-Z0-9]*
 FILE = re.compile(r"(?<![\w./*<>-])(?!_)[\w.-][\w./-]*\.(?:pion|py|sh|txt|md|mjs|cjs)(?![\w*])")
 PART = re.compile(r"\.\.\.|…")
 BEFORE = re.compile(r"^\| Before \|[^\n]*\n\|[-|: ]*\n((?:\|[^\n]*\n?)*)", re.M)
-ROW = re.compile(r"^\| \*\*`(\w+)`\*\*[^|\n]*\| ([^|\n]*?) \| ([^|\n]*?) \|", re.M)
-ALSO = re.compile(r"`([A-Z]\w+)`\((?=[a-z)])")
-ENUM = re.compile(r"\| `([\w:]+)` \| ([^|\n]*?) \|\n")
+ROW = re.compile(r"^\| (\*\*`\w+`\*\*[^|\n]*)", re.M)
 SIDES = ("desktop", "mobile", "")
 CODE = (".pion", ".py", ".sh", ".toml", ".yml", ".mjs", ".cjs")
 NOT_OURS = {"THIRD_PARTY_NOTICES.md"}
-WHOLE = {"skills/invar-desktop/CATALOG.md": "desktop_ui", "docs/mobile/CATALOG.md": "mobile_ui"}
+TELLS = re.compile(r"packages/\w+_(?:ui|audit)/src/(?!\w*_test\.pion)\w+\.pion")
+WHOLE = {
+    "packages/desktop_ui/guide/components.md": "desktop_ui",
+    "packages/mobile_ui/guide/components.md": "mobile_ui",
+    "docs/mobile/CATALOG.md": "mobile_ui",
+}
 HAPTICS = {
     "UISelectionFeedbackGenerator", "UIImpactFeedbackGenerator", "UINotificationFeedbackGenerator",
     "TEXT_HANDLE_MOVE", "KEYBOARD_TAP", "CONTEXT_CLICK", "LONG_PRESS",
 }
 ELSEWHERE = {
-    # (a stand-in for a component's name; the words of whichever component)
-    "": {"Name", "XWords"},
+    # (a stand-in for a component's name; the words of whichever component; whichever app)
+    "": {"Name", "XWords", "my_app"},
+    # (Invar's own names)
+    "packages/invar_guide/guide/native.md": {"Worker", "notice_ask", "notice_opened", "notice_permission", "notice_settings", "notice_show"},
+    "packages/mobile_ui/guide/components.md": {"image_natural", "notice_ask", "notice_permission", "notice_settings", "notice_show", "notice_opened"},
+    "packages/mobile_ui/guide/forms.md": {"ime_action_email"},
+    "packages/mobile_ui/guide/theme.md": {"set_turnable"},
     # (the systems' own names)
     "docs/mobile/GESTURES.md": HAPTICS,
-    "skills/invar-mobile/TOKENS.md": HAPTICS,
+    "docs/mobile/TOKENS.md": HAPTICS,
     # (what 0.1 had, and what the framework had then)
     "docs/mobile/MIGRATION.md": {
         "Dot", "press_feel", "nav_fold", "nav_fold_span", "r_xl", "r_menu", "change_card_pad", "menu_words_at",
@@ -187,9 +198,7 @@ ELSEWHERE = {
     # (a page of the framework's own repository)
     "docs/upgrade.md": {"docs/upgrade/pion-b50e8585.md"},
     # (what a formula calls its terms)
-    "skills/invar-desktop/TOKENS.md": {"box_c", "perceptual_c", "left_ink", "right_ink"},
-    # (the reader's own app)
-    "skills/invar-mobile/SKILL.md": {"my_look"},
+    "docs/desktop/TOKENS.md": {"box_c", "perceptual_c", "left_ink", "right_ink"},
 }
 
 
@@ -204,6 +213,8 @@ class Docs:
         self.pkgs, self.faults, self.read = packages(root), [], 0
         self.paths = {f[i:] for f in files for i in [0] + [m.end() for m in re.finditer("/", f)]}
         words = {side: set() for side in SIDES}
+        # (what stands in the code itself, and not in a string of it alone)
+        self.coded = {side: set() for side in SIDES}
         for f in files:
             if not f.endswith(CODE) or f.startswith("scripts/") and os.path.basename(f) == os.path.basename(__file__):
                 continue
@@ -214,6 +225,9 @@ class Docs:
                 here = set(re.findall(r"^(?:fn|let) (\w+)", text, re.M)) | set(re.findall(r'build_define\("(\w+)"\)', text))
             else:
                 here = set(re.findall(r"\w+", re.sub(r"//[^\n]*", "", text) if f.endswith(".pion") else text))
+                if f.endswith(".pion"):
+                    for side in {side_of(f), ""}:
+                        self.coded[side].update(re.findall(r"\w+", blank(text)))
             here.add(os.path.basename(f).split(".")[0])
             for side in SIDES:
                 if side_of(f) in ("", side) or side == "":
@@ -310,31 +324,15 @@ class Docs:
         if wrong:
             self.fault("DOC_SIGNATURE", at, f"`{name}` as listed, against the code:{wrong}", end, new)
 
-    def tables(self):
-        """The desktop catalog's rows of components and of enums."""
+    def rows(self, there):
+        """The rows of a half's list of components (`WHOLE`): each name in the first cell is one, and each one is named."""
         for m in ROW.finditer(self.text):
-            name, fn = m.group(1), self.fn(m.group(1))
-            if fn is None:
-                self.fault("DOC_NAME", m.start(), f"no public component `{name}`")
-                continue
-            for cell, there in ((2, fn.must), (3, fn.may)):
-                said = re.findall(r"`(\w+)`", m.group(cell))
-                new = ", ".join(f"`{n}`" for n in in_order(said, there)) or "none"
-                self.lists(name, [(said, there, False)], *m.span(cell), new)
-        for m in ALSO.finditer(self.text):
-            fn, (parts, end) = self.fn(m.group(1)), parts_in(self.text, m.end() - 1)
-            if fn is None or parts is None:
-                self.fault("DOC_NAME", m.start(), f"no public component `{m.group(1)}`")
-                continue
-            there = [n for n in fn.placed if n not in ("parent", "self")] + fn.must
-            said = [w for p in parts for w in re.findall(r"^\s*(\w+)", p.split(";")[0])]
-            self.lists(m.group(1), [(said, there, False)], m.end(), end, ", ".join(there))
-        for m in re.finditer(r"^\| Enum \| Variants \|\n\|[-|]*\n((?:\|[^\n]*\n)*)", self.text, re.M):
-            for r in ENUM.finditer(self.text, m.start(1), m.end(1)):
-                pkg, _, name = r.group(1).rpartition("::")
-                there = next((p.cases[name] for p in self.holders(pkg) if name in p.cases), [])
-                said = re.findall(r"`([^`]+)`", re.sub(r" \([^)|]*\)(?= ·| *$)", "", r.group(2)))
-                self.lists(r.group(1), [(said, there, "…" in r.group(2))], *r.span(2), " · ".join(f"`{c}`" for c in there))
+            for n in re.finditer(r"`(\w+)`", m.group(1)):
+                if n.group(1) not in there:
+                    self.fault("DOC_NAME", m.start(1) + n.start(), f"no public component `{n.group(1)}`")
+        for name in sorted(there):
+            if not re.search(rf"\b{name}\b", self.text):
+                self.fault("DOC_MISSING", 0, f"`{name}` is public and not in the list")
 
     def words_in(self, text, base):
         known, words = self.known[side_of(self.rel)], self.words[side_of(self.rel)]
@@ -346,6 +344,20 @@ class Docs:
         for m in FILE.finditer(text):
             if m.group().lstrip("./") not in self.paths and m.group() not in self.elsewhere:
                 self.fault("DOC_FILE", base + m.start(), f"no file `{m.group()}`")
+
+    def look_over_told(self, rel):
+        """What a source tells its reader in its strings."""
+        self.rel, self.text, self.edits = rel, read(os.path.join(self.root, rel)), []
+        coded = self.coded[side_of(rel)]
+        for s in STRING_OR_COMMENT.finditer(self.text):
+            for m in SPAN.finditer(s.group(1) or ""):
+                self.read += 1
+                span, at = m.group(2), s.start(1) + m.start(2)
+                self.names(span, at)
+                self.calls(span, at, False)
+                for w in WORD.finditer(span):
+                    if w.group() not in coded:
+                        self.fault("DOC_WORD", at + w.start(), f"`{w.group()}` is nowhere in the code")
 
     def look_over(self, rel):
         path = os.path.join(self.root, rel)
@@ -369,11 +381,8 @@ class Docs:
             self.names(span, m.start(2))
             self.calls(span, m.start(2), False)
             self.words_in(span, m.start(2))
-        self.tables()
-        pkg = self.pkgs.get(WHOLE.get(rel))
-        for name in sorted(n for n, fn in pkg.fns.items() if n[0].isupper() and "::" not in n and fn.placed[:1] == ["parent"]) if pkg else ():
-            if not re.search(rf"\b{name}\b", self.text):
-                self.fault("DOC_MISSING", 0, f"`{name}` is public and not in the catalog")
+        if WHOLE.get(rel) in self.pkgs:
+            self.rows(self.pkgs[WHOLE[rel]].components())
         if self.edits:
             text = self.text
             for at, end, new in sorted(self.edits, reverse=True):
@@ -389,13 +398,15 @@ def in_order(said, there, part=False):
 
 
 def faults_of(root, files, elsewhere=None, write=False):
-    """Every fault of the `.md` files among `files`, and how many names in backquotes were read."""
+    """Every fault of the docs among `files` and of what the libraries tell, and how many names in backquotes were read."""
     elsewhere = ELSEWHERE if elsewhere is None else elsewhere
     docs = Docs(root, files, set(), write)
     for rel in files:
         if rel.endswith(".md") and rel not in NOT_OURS:
             docs.elsewhere = elsewhere.get("", set()) | elsewhere.get(rel, set())
             docs.look_over(rel)
+        elif TELLS.fullmatch(rel):
+            docs.look_over_told(rel)
     return docs.faults, docs.read
 
 

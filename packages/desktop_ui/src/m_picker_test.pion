@@ -1,0 +1,256 @@
+import "desktop_audit"
+import "desktop_tokens"
+import "headless_core"
+import "signals"
+import "ui"
+import "view"
+
+///| What the pickers of a test hold, and what they told.
+struct PickerTest {
+  day : signals::Signal[Option[headless_core::CalDate]]
+  span : signals::Signal[Option[headless_core::DateRange]]
+  time : signals::Signal[Option[TimeOfDay]]
+  off : signals::Signal[Bool]
+  told : Array[String]
+}
+
+///| A day, a span and a time that may be none, a day that may not ("Kept"), and a page under them that tells its presses.
+fn m_picker_test_window(open_day : signals::Signal[Bool]) -> (ui::Tester, PickerTest) {
+  let today = headless_core::CalDate::new(2026, 12, 19)
+  let p = PickerTest::{ day: signals::signal(Some(today)), span: signals::signal(Some(headless_core::DateRange::normalized(today, today))), time: signals::signal(Some(TimeOfDay::new(9, 30))), off: signals::signal(false), told: [] }
+  let off = fn() { p.off.get() }
+  let t = test_support_tester(test_support_preset(), fn(root) {
+    let _ = DatePicker(root, label=fn() { "Due" }, value=fn() { p.day.get() }, on_change=fn(d) { p.told.push("day \{d.day}"); p.day.set(Some(d)) }, on_clear=fn() { p.told.push("no day"); p.day.set(None) }, today~, open=open_day, disabled=off)
+    let _ = DateRangePicker(root, label=fn() { "Stay" }, value=fn() { p.span.get() }, on_change=fn(r) { p.span.set(Some(r)) }, on_clear=fn() { p.told.push("no span"); p.span.set(None) }, today~, disabled=off)
+    let _ = TimePicker(root, label=fn() { "At" }, value=fn() { p.time.get() }, on_change=fn(x) { p.time.set(Some(x)) }, on_clear=fn() { p.told.push("no time"); p.time.set(None) }, disabled=off)
+    let _ = DatePicker(root, label=fn() { "Kept" }, value=fn() { Some(today) }, on_change=fn(_d) { p.told.push("kept") }, today~)
+    let _ = Pressable(root, label=fn() { "Page" }, on_press=fn() { p.told.push("page") }, children=fn(b) { let _ = b.fixed(900.0, 500.0) })
+  })
+  (t, p)
+}
+
+///| The clear discs one can press, from the top.
+fn m_picker_test_discs(t : ui::Tester) -> Array[ui::SemNode] {
+  let out : Array[ui::SemNode] = []
+  for n in t.all(view::Role::Button, label="Clear") { if !n.disabled { out.push(n) } }
+  out
+}
+
+test "picker: what is chosen is taken away by the disc in its chevron's place or by a key, told once, where it may be none" {
+  let open = signals::signal(false)
+  let (t, p) = m_picker_test_window(open)
+  let wrong : Array[String] = []
+  let told = fn(what : String, said : String) {
+    desktop_audit::walk_on(t, 30)
+    let now = p.told.join(",")
+    if now != said { wrong.push("\{what}: \{now}") }
+    p.told.clear()
+  }
+  let discs = m_picker_test_discs(t)
+  assert_eq(discs.length(), 3)
+  // (its middle where the chevron of the picker that is never cleared stands)
+  let kept = t.get(view::Role::Button, label="Kept").rect
+  let d = discs[0].rect
+  let chevron = kept.0 + kept.2 - desktop_tokens::Theme::light().gap(desktop_tokens::picker_chevron_pad) - desktop_tokens::picker_chevron / 2.0
+  debug_assert(test_support_near(d.0 + d.2 / 2.0, chevron, tol=0.5), "the disc at \{d.0 + d.2 / 2.0}, a chevron at \{chevron}")
+  t.tap(d.0 + d.2 / 2.0, d.1 + d.3 / 2.0)
+  told("the disc", "no day")
+  assert_true(!open.get() && test_support_focus(t).contains("Due") && m_picker_test_discs(t).length() == 2)
+  t.key(ui::key_code_backspace)
+  told("nothing to clear", "")
+  test_support_tab_to(t, "Stay")
+  t.key(ui::key_code_backspace)
+  told("a key", "no span")
+  test_support_tab_to(t, "Kept")
+  t.key(ui::key_code_backspace)
+  told("one that is never none", "")
+  // (a time: its words cleared and given up, or its disc)
+  let at = t.get(view::Role::TextField, label="At").rect
+  t.tap(at.0 + 4.0, at.1 + at.3 / 2.0)
+  t.key(ui::key_code_end)
+  for _ in 0..<5 { t.key(ui::key_code_backspace) }
+  t.key(ui::key_code_enter)
+  told("words cleared", "no time")
+  t.key(ui::key_code_enter)
+  told("none to clear", "")
+  p.time.set(Some(TimeOfDay::new(10, 0)))
+  desktop_audit::walk_on(t, 30)
+  let x = m_picker_test_discs(t)[0].rect
+  t.tap(x.0 + x.2 / 2.0, x.1 + x.3 / 2.0)
+  told("a time's disc", "no time")
+  assert_true(test_support_focus(t).contains("At"))
+  // (off: no disc, no key)
+  p.day.set(Some(headless_core::CalDate::new(2026, 12, 20)))
+  test_support_tab_to(t, "Due")
+  p.off.set(true)
+  desktop_audit::walk_on(t, 30)
+  t.key(ui::key_code_backspace)
+  told("off", "")
+  assert_eq(m_picker_test_discs(t).length(), 0)
+  if wrong.length() > 0 { abort(wrong.join("\n")) }
+}
+
+test "picker: ↓ and ↑ open it; one stroke of the mouse opens it and chooses, let go on the page it closes and presses nothing" {
+  let open = signals::signal(false)
+  let (t, p) = m_picker_test_window(open)
+  let wrong : Array[String] = []
+  let then = fn(what : String, up : Bool, said : String) {
+    desktop_audit::walk_on(t, 30)
+    let now = p.told.join(",")
+    if open.untracked() != up || now != said { wrong.push("\{what}: up \{open.untracked()}, \{now}") }
+    p.told.clear()
+    open.set(false)
+    desktop_audit::walk_on(t, 30)
+  }
+  for k in [ui::key_code_down, ui::key_code_up] {
+    test_support_tab_to(t, "Due")
+    t.key(k)
+    then("a key", true, "")
+  }
+  let control = test_support_mid_of(t, view::Role::Button, "Due")
+  t.tap(control.0, control.1)
+  desktop_audit::walk_on(t, 30)
+  assert_true(open.untracked())
+  t.tap(control.0, control.1)
+  then("clicked twice", false, "")
+  dropdown_test_hold(t, control)
+  dropdown_test_let_go(t, test_support_mid_of(t, view::Role::GridCell, date_picker_test_cell(2026, 12, 24)))
+  then("let go on a day", false, "day 24")
+  dropdown_test_hold(t, control)
+  dropdown_test_let_go(t, (880.0, 600.0))
+  then("let go on the page", false, "")
+  dropdown_test_hold(t, control)
+  t.key(ui::key_escape)
+  dropdown_test_let_go(t, control)
+  then("shut by Escape, let go on the control", false, "")
+  dropdown_test_hold(t, control)
+  p.off.set(true)
+  dropdown_test_let_go(t, (880.0, 600.0))
+  then("turned off", false, "")
+  // (its app opens it all the same: shut again)
+  open.set(true)
+  then("opened while it is off", false, "")
+  if wrong.length() > 0 { abort(wrong.join("\n")) }
+}
+
+test "picker: a Select and a Combobox by one stroke of the mouse, opened anew each time; of several chosen a key takes the last and the disc all" {
+  let few = signals::signal("a")
+  let many : signals::Signal[Array[String]] = signals::signal(["a", "b", "c"])
+  let options = fn() { [SelectOption::new("a", "Apple"), SelectOption::new("b", "Banana"), SelectOption::new("c", "Cherry", disabled=true), SelectOption::new("d", "Date")] }
+  let pressed = signals::ref_new(0)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    // (room over them for a list laid over its control)
+    let _ = p.box(fn(room : view::View) -> Unit { let _ = room.fixed(10.0, 200.0) })
+    let _ = Select(p, label=fn() { "Fruit" }, options~, value=fn() { Some(few.get()) }, on_change=fn(v) { few.set(v) })
+    let _ = NativeSelect(p, label=fn() { "Plain" }, options~, value=fn() { Some(few.get()) }, on_change=fn(v) { few.set(v) })
+    let _ = Combobox(p, label=fn() { "Basket" }, options~, value=fn() { many.get() }, on_change=fn(v) { many.set(v) }, multiple=true, clear=true)
+    let _ = Pressable(p, label=fn() { "Page" }, on_press=fn() { pressed.v = pressed.v + 1 }, children=fn(b) { let _ = b.fixed(900.0, 300.0) })
+  })
+  let wrong : Array[String] = []
+  let lists = fn() -> Int { t.all(view::Role::Listbox).length() }
+  for name in ["Fruit", "Plain"] {
+    let control = test_support_mid_of(t, view::Role::Button, name)
+    // (opened again its list was made before, and stood under the hand)
+    for want in [("Date", "d"), ("Apple", "a"), ("Banana", "b")] {
+      dropdown_test_hold(t, control)
+      dropdown_test_let_go(t, test_support_mid_of(t, view::Role::Option, want.0))
+      if few.untracked() != want.1 || lists() != 0 { wrong.push("\{name}, \{want.0}: \{few.untracked()}, \{lists()} up") }
+    }
+    dropdown_test_hold(t, control)
+    dropdown_test_let_go(t, (880.0, 700.0))
+    if few.untracked() != "b" || lists() != 0 { wrong.push("\{name}, the page: \{few.untracked()}, \{lists()} up") }
+    t.tap(control.0, control.1)
+    desktop_audit::walk_on(t, 30)
+    if lists() != 1 { wrong.push("\{name} clicked: \{lists()} up") }
+    t.key(ui::key_escape)
+    desktop_audit::walk_on(t, 30)
+  }
+  let control = test_support_mid_of(t, view::Role::Button, "Basket")
+  dropdown_test_hold(t, control)
+  dropdown_test_let_go(t, test_support_mid_of(t, view::Role::Option, "Date"))
+  // (of several, its card stays up)
+  if lists() != 1 { wrong.push("Basket: \{lists()} up") }
+  t.key(ui::key_escape)
+  desktop_audit::walk_on(t, 30)
+  assert_eq(many.untracked().join(""), "abcd")
+  t.key(ui::key_code_backspace)
+  assert_eq(many.untracked().join(""), "abc")
+  desktop_audit::walk_on(t, 30)
+  let d = m_picker_test_discs(t)[0].rect
+  t.tap(d.0 + d.2 / 2.0, d.1 + d.3 / 2.0)
+  assert_eq(many.untracked().join(""), "")
+  assert_eq(pressed.v, 0)
+  if wrong.length() > 0 { abort(wrong.join("\n")) }
+}
+
+test "picker: a Backspace kept down on a Combobox of several takes the last chosen alone; let go of and pressed again, the next" {
+  let chosen = signals::signal(["a", "b", "c"])
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = Combobox(p, label=fn() { "Box" }, options=fn() { [SelectOption::new("a", "Ann"), SelectOption::new("b", "Bo"), SelectOption::new("c", "Cid")] }, value=fn() { chosen.get() }, multiple=true, clear=true, on_change=fn(v) { chosen.set(v) })
+  })
+  test_support_tab_to(t, "Box")
+  t.set_non_mod_keys_held(1)
+  for i in 1..<4 {
+    t.set_non_mod_key_down_seq(i)
+    t.key(ui::key_code_backspace)
+  }
+  assert_eq(chosen.untracked(), ["a", "b"])
+  t.set_non_mod_keys_held(0)
+  t.key_release(ui::key_code_backspace)
+  t.key(ui::key_code_backspace)
+  assert_eq(chosen.untracked(), ["a"])
+}
+
+test "picker: a page of a hundred menus, lists and searched lists, and fields that suggest, has none of them follow the button, or where the keys are, at rest" {
+  let field = ui::Field::new()
+  let some = fn() { [SelectOption::new("a", "Ann")] }
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = Pressable(p, label=fn() { "Page" }, on_press=fn() { () }, children=fn(b) { let _ = b.fixed(300.0, 50.0) })
+    for i in 0..<100 {
+      let _ = MenuButton(p, label=fn() { "Menu \{i}" }, entries=fn() { [MenuEntry::item("Copy", on_press=fn() { () })] })
+      let _ = NativeSelect(p, label=fn() { "List \{i}" }, options=some, value=fn() { Some("a") }, on_change=fn(_v) { () })
+      let _ = Combobox(p, label=fn() { "Search \{i}" }, options=some, value=fn() { ["a"] }, on_change=fn(_v) { () })
+      // (a field follows where the keys are by itself: a second follower each would be too many)
+      if i < 40 { let _ = Input(p, field=if i == 0 { field } else { ui::Field::new() }, label=fn() { "Field \{i}" }, suggestions=fn(typed) { select_found(some(), typed) }) }
+    }
+  })
+  // (the Tester aborts where one change wakes as many as that)
+  for name in ["Page", "Menu 0", "List 0", "Search 0"] {
+    let (x, y) = test_support_mid_of(t, view::Role::Button, name)
+    t.tap(x, y)
+    desktop_audit::walk_on(t, 40)
+    t.resize(900.0 + x, 700.0)
+    desktop_audit::walk_on(t, 10)
+    t.key(ui::key_escape)
+    desktop_audit::walk_on(t, 40)
+  }
+  field.focus()
+  t.type_text("a")
+  desktop_audit::walk_on(t, 40)
+  t.resize(900.0, 700.0)
+  desktop_audit::walk_on(t, 10)
+  assert_eq(t.all(view::Role::Option).length(), 1)
+}
+
+test "picker: a searched list stays in its window as that is made lower and higher again while it is up" {
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let options : Array[SelectOption] = []
+    for i in 0..<40 { options.push(SelectOption::new("v\{i}", "Name \{i}")) }
+    let _ = Combobox(p, label=fn() { "Box" }, options=fn() { options }, value=fn() { [] }, on_change=fn(_v) { () })
+  })
+  let (x, y) = test_support_mid_of(t, view::Role::Button, "Box")
+  t.tap(x, y)
+  desktop_audit::walk_on(t, 40)
+  let foot = fn(h : Double) -> (Double, Double) {
+    t.resize(1280.0, h)
+    desktop_audit::walk_on(t, 40)
+    let r = t.get(view::Role::Listbox, label="Box").rect
+    (r.3, r.1 + r.3)
+  }
+  let whole = foot(900.0).0
+  for h in [260.0, 200.0, 240.0] {
+    let (tall, end) = foot(h)
+    debug_assert(tall < whole && end <= h - desktop_tokens::dropdown_edge + 0.5, "in \{h}: \{tall} tall, to \{end}")
+  }
+  assert_eq(foot(900.0).0, whole)
+}

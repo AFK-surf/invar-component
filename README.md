@@ -2,6 +2,27 @@
 
 Desktop and mobile components for [Invar](https://github.com/AFK-surf/invar), written in pure Pion.
 
+## Start an app
+
+With [Pion](https://github.com/AFK-surf/pion) (`pionc` on the `PATH`) and Python 3 on the machine, give your coding agent the skill, then ask it for an app:
+
+```sh
+npx skills add AFK-surf/invar-ui --skill invar-ui             # any agent that reads skills
+claude plugin marketplace add AFK-surf/invar-ui && claude plugin install invar-ui@invar-ui      # or Claude Code's own way
+```
+
+Or begin by hand:
+
+```sh
+git clone --depth 1 https://github.com/AFK-surf/invar-ui
+python3 invar-ui/skills/invar-ui/ui.py new my-app --desktop      # or --phone
+```
+
+That makes an app that runs, checks it, and draws its first pictures. It is pinned to the newest commit; from then on `python3 ui.py guide` in the app is the
+guide that fits the commit it is pinned to, `ui.py look Button` says how a component is called, and `ui.py see` checks and draws the app.
+
+## What is in it
+
 - **Desktop**: a calm, neutral desktop language (solid surfaces with hairline edges, or liquid glass where a subtree
   asks for it), Inter at a dense desktop type ladder, crisp springs within a 240 Hz frame budget, and one
   `SuitePreset` that turns the whole library to another style, base colour, accent, font, icon set or material without
@@ -16,11 +37,14 @@ and `packages/playground_window`, its native entry, through it.
 
 ## Packages
 
-### Shared (1 package)
+### Shared (4 packages)
 
 | Package | What it holds |
 |---|---|
+| `packages/invar_guide` | [What those who write apps read](packages/invar_guide/SKILL.md), and the commands they run (`ui.py`). It comes with either half as a dependency; what is a half's own lies in that half: `guide/` and `start/`, the app that `new` copies |
 | `packages/invar_icons` | [Invar's own icons](docs/invar-icons-spec.md), the default of Desktop and of Mobile: the drawings and what draws them at any size and in any style, from a work tool's to a game's ([styles](skills/invar-icons/STYLES.md)). It imports neither paradigm |
+| `packages/invar_long` | What is long at the cost of what is seen of it: `rows_near`, a column as tall as all its rows that makes those in sight alone, in a page or in what scrolls it. No look of its own; it imports neither paradigm |
+| `packages/invar_audit` | What a drawn page of either side is held to alike (`page_faults`), and how what is seen of it is told; `desktop_audit` and `mobile_audit` each add their own. It imports neither paradigm |
 
 ### Desktop (6 packages)
 
@@ -58,13 +82,14 @@ Every component follows the Pion-JSX protocol: first argument `parent : view::Vi
 changing the library: [AGENTS.md](AGENTS.md) ([Desktop rules](packages/desktop_ui/AGENTS.md),
 [Mobile rules](packages/mobile_ui/AGENTS.md)).
 
-Building with the libraries (for people and agents): [skills/invar-desktop](skills/invar-desktop/SKILL.md) for desktop
-windows and [skills/invar-mobile](skills/invar-mobile/SKILL.md) for phone screens. Drawing, moving and
-styling icons: [skills/invar-icons](skills/invar-icons/SKILL.md).
+Writing apps with them (for people and agents): [skills/invar-ui](skills/invar-ui/SKILL.md). Every measure, look and motion:
+[docs/desktop](docs/desktop) and [docs/mobile](docs/mobile). Drawing, moving and styling icons:
+[skills/invar-icons](skills/invar-icons/SKILL.md).
 
 ## Use
 
-Raising a pin: [docs/upgrade.md](docs/upgrade.md) says what to change, the old way beside the new.
+An app made by `new` has what follows already. Raising a pin: [docs/upgrade.md](docs/upgrade.md) says what to change, the old way
+beside the new.
 
 ### Desktop
 

@@ -75,10 +75,13 @@ derive_scope() {
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     case "$f" in
-      packages/desktop_*|website|website/*|skills/invar-desktop|skills/invar-desktop/*|skills/invar-icons|skills/invar-icons/*)
+      packages/desktop_*|website|website/*|skills/invar-desktop|skills/invar-desktop/*|skills/invar-icons|skills/invar-icons/*|docs/desktop|docs/desktop/*)
         has_desktop=1 ;;
       packages/mobile_*|skills/invar-mobile|skills/invar-mobile/*|docs/mobile|docs/mobile/*)
         has_mobile=1 ;;
+      # (the guide and `ui.py` are held by `task_guide`, whatever the scope: any that looks over the workspace will do)
+      packages/invar_guide|packages/invar_guide/*|skills/invar-ui|skills/invar-ui/*)
+        has_desktop=1 ;;
       packages/playground|packages/playground/*|packages/playground_window|packages/playground_window/*)
         has_playground=1 ;;
       *)
@@ -286,13 +289,13 @@ check_glass_and_blur() {
 tested=()
 case "$scope" in
   desktop)
-    tested=(-p invar_icons -p desktop_tokens -p desktop_icon_pack -p desktop_ui -p desktop_audit)
+    tested=(-p invar_icons -p invar_long -p invar_audit -p desktop_tokens -p desktop_icon_pack -p desktop_ui -p desktop_audit)
     if [ -d packages/desktop_pages ]; then
       tested+=(-p desktop_pages)
     fi
     ;;
   mobile)
-    tested=(-p invar_icons -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages)
+    tested=(-p invar_icons -p invar_long -p invar_audit -p mobile_tokens -p mobile_icon_pack -p mobile_ui -p mobile_audit -p mobile_pages)
     ;;
 esac
 
@@ -340,6 +343,22 @@ task_static_fast() {
   python3 scripts/check_real_components.py
   python3 scripts/check_playground_waits.py
   python3 scripts/check_showcase.py
+}
+
+# The guide for app authors, the two apps it begins with and the commands of `ui.py`: their code compiled, whatever changed,
+# so that what a change to a component breaks in them shows.
+task_guide_types() { PIONC="$compiler" python3 scripts/check_guide.py --types; }
+
+# And all of it run, in its place, where one of them or a script is what changed; `scripts/release_tests.sh` does so before
+# a pin is raised. Once the tests are built, beside them: what it makes is of the same library, and begun beside that build
+# each would make it for itself.
+task_guide() { PIONC="$compiler" python3 scripts/check_guide.py; }
+
+guide_changed() {
+  local base="$changed_from"
+  if [ -z "$base" ] && [ -n "$ci_phase" ]; then base="HEAD^"; fi
+  [ -z "$base" ] || ! base="$(git merge-base "$base" HEAD 2> /dev/null)" ||
+    ! git diff --quiet "$base" -- packages/invar_guide skills/invar-ui packages/{desktop,mobile}_ui/{guide,start} scripts
 }
 
 # On its own: with a cold compiler cache it builds the tokens (seconds), so it runs beside the script gates.
@@ -486,13 +505,16 @@ echo "[gates] batch-1 (preflight, scope=${scope}): $(( $(date +%s) - t1 ))s"
 
 # --- Batch 2: parallel read-only gates (full static python gates + scoped wasm32/tool/playground checks) ---
 t2="$(date +%s)"
-# The tests are built here, where the longest of the checks leave cores idle, and run after them. The build is the longest
-# line of work that no second core can take over, so the checks give way to it.
+# The tests are built beside them, and run once they are built, whatever the checks have left to do then. The build is the
+# longest line of work that no second core can take over, so the checks give way to it.
+built=
 if [ "$scope" != playground ]; then
-  spawn_task "test_build" build_tests ${tested[@]+"${tested[@]}"}
+  build_tests ${tested[@]+"${tested[@]}"} > "$tmpdir/build.log" 2>&1 &
+  built=$!
 fi
 renice -n 5 -p "$$" > /dev/null
 spawn_task "doc_colors" task_doc_colors
+guide_changed || spawn_task "guide_types" task_guide_types
 spawn_task "icon_treeshake" python3 scripts/check_icon_treeshake.py
 spawn_task "selftest_desktop" python3 scripts/selftest_gates.py --suite desktop
 spawn_task "icon_ir" python3 scripts/check_icon_ir.py --strict ${hygiene[@]+"${hygiene[@]}"}
@@ -536,19 +558,19 @@ case "$scope" in
     ;;
 esac
 
+tests=0
+if [ -n "$built" ]; then
+  wait "$built" || tests=$?
+  cat "$tmpdir/build.log"
+fi
+if guide_changed; then spawn_task "guide" task_guide; fi
+# (the cache is saved after this step, with what the tests and the guide are made of)
+if [ "$ci_phase" != --ci-prepare ] && [ -n "$built" ] && [ "$tests" -eq 0 ]; then
+  gate test --json --timings ${tested[@]+"${tested[@]}"} || tests=$?
+  echo "[gates] tests over: $(( $(date +%s) - t2 ))s"
+fi
 wait_tasks
-echo "[gates] batch-2 (parallel checks, scope=${scope}): $(( $(date +%s) - t2 ))s"
-
-# The cache is saved here, with what the tests are made of.
-if [ "$ci_phase" = --ci-prepare ]; then
-  exit 0
-fi
-
-# --- Batch 3: workspace unit tests (scoped) ---
-t3="$(date +%s)"
-if [ "$scope" != playground ]; then
-  gate test --json --timings ${tested[@]+"${tested[@]}"}
-fi
-task_playground_tests
-echo "[gates] batch-3 (tests, scope=${scope}): $(( $(date +%s) - t3 ))s"
+if [ "$tests" -ne 0 ]; then exit "$tests"; fi
+if [ "$ci_phase" != --ci-prepare ]; then task_playground_tests; fi
+echo "[gates] batch-2 (checks and tests side by side, scope=${scope}): $(( $(date +%s) - t2 ))s"
 echo "[gates] total (scope=${scope}): $(( $(date +%s) - TOTAL_START ))s"

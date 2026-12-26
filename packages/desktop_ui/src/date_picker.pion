@@ -14,28 +14,15 @@ import "invar_icons"
 import "signals"
 import "view"
 
-///| The month of `core` turned to `d`'s, the focus on it: nothing done where it shows that month already (opening on
-///| the month it was left on lays nothing out).
-fn date_picker_turn(core : headless_core::CalendarCore, d : headless_core::CalDate) -> Unit {
-  if signals::untracked(fn() { core.view_month() }) != (d.year, d.month) {
-    core.go_to_month(d.year, d.month)
-  }
-  if signals::untracked(fn() { core.focused() }) != d {
-    core.focus_date(d)
-  }
+///| Whether the window of `card` has the room for `months` side by side, their presets before them where there are any
+///| (followed).
+fn date_picker_fits(card : view::View, months : Int, presets : Array[CalendarPreset]) -> Bool {
+  let room = card.window_w() - 2.0 * desktop_tokens::dropdown_edge
+  room <= 0.0 || room >= month_calendar_beside_w(card, months, presets.length() > 0)
 }
 
-///| Whether the presets stand over the month in `card` (followed), not before it: where the window has not the room for
-///| both side by side.
-fn date_picker_over(card : view::View, presets : Array[CalendarPreset]) -> () -> Bool {
-  fn() {
-    let room = card.window_w() - 2.0 * desktop_tokens::dropdown_edge
-    presets.length() > 0 && room > 0.0 && room < month_calendar_beside_w(card)
-  }
-}
-
-///| A picker's trigger and card: `text` / `empty` what the trigger shows, `month` the card's month (`core`), `on_open`
-///| what is done as it opens (the month turned to what is picked).
+///| A picker's trigger and card: `text` / `empty` what the trigger shows, `month` makes the card's month, `on_clear` what
+///| takes away what is picked.
 fn date_picker_in(
   parent : view::View,
   label : () -> String,
@@ -43,51 +30,18 @@ fn date_picker_in(
   empty : () -> Bool,
   disabled : () -> Bool,
   open : signals::Signal[Bool],
-  on_open : () -> Unit,
+  on_clear : Option[() -> Unit],
   month : (view::View) -> Unit,
 ) -> view::View {
-  // (off by its own say or its field's or form's (`field_state_ctx`): faded by its own alone, the field fading it whole
-  // otherwise)
-  let own_off = disabled
-  let disabled = field_disabled_here(parent, disabled)
   parent.box(fn(root : view::View) -> Unit {
-    let _ = root.min_width(view::Live::Is(Some(desktop_tokens::picker_min_w)))
-    let close = fn() { open.set(false) }
-    let show = fn() {
-      if !signals::untracked(disabled) {
-        view::transition(fn() { open.set(true) })
-      }
-    }
-    // (turned off while its card is open: closed at once, so it takes no press and no key from then)
-    root.reacts(disabled, fn(off : Bool) -> Unit { if off && open.untracked() { close() } }, at_start=false)
-    // (opened, by its trigger or by its caller's `open`: the month turned to what is picked; by its caller's while it is
-    // off, closed again)
-    root.reacts(fn() { open.get() }, fn(on : Bool) -> Unit {
-      if on && signals::untracked(disabled) {
-        close()
-      } else if on {
-        on_open()
-      }
-    }, at_start=false)
-    let trigger = Pressable(
-      root,
-      label=label,
-      value=text,
-      on_press=fn() { if open.untracked() { close() } else { show() } },
-      feel=PressFeel::None,
-      disabled~,
-      children=fn(b : view::View) -> Unit {
-        let _ = b.fills_across(view::Live::Is(true)).group_alpha(view::Live::By(fn() { if own_off() { desktop_tokens::press_off_alpha } else { 1.0 } }))
-        picker_trigger_face(b, text~, empty~, icon=invar_icons::calendar(), chevron=invar_icons::chevron_down(), open=fn() { open.get() }, disabled~)
-      },
-    )
-    let _ = trigger.says_over(fn(s : view::Said) -> view::Said {
-      view::Said::{ ..s, haspopup: Some(view::SaidPopup::Dialog), expanded: Some(open.get()) }
+    let _ = natural_w(root, least=desktop_tokens::picker_min_w)
+    let trigger = picker_trigger(root, open, view::SaidPopup::Dialog, label~, value=text, filled=fn() { !empty() }, disabled~, on_clear?=on_clear, face=fn(b, off, clears) {
+      picker_trigger_face(b, text~, empty~, icon=invar_icons::calendar(), chevron=invar_icons::chevron_down(), clears?=clears, open=fn() { open.get() }, disabled=off)
     })
     let _ = dropdown(
       trigger,
       open=fn() { open.get() },
-      dismiss=close,
+      dismiss=fn() { open.set(false) },
       label~,
       role=view::Role::Dialog,
       anchor_wide=false,
@@ -102,15 +56,28 @@ fn date_picker_in(
   })
 }
 
-///| A picker of one day called `label`: `value` the day picked (followed), `on_change` told the day picked; `placeholder`
-///| shown where none is (`words`' own unless said); `today`, `min_date`, `max_date`, `is_disabled` and `presets` and `words` as `Calendar`'s; `disabled`
-///| (followed). `open`, where given, says whether its card is open.
+///| `on_change` told what is picked and the card closed; nothing told once the picker is off (read again as it is picked).
+fn date_picker_told[T](open : signals::Signal[Bool], disabled : () -> Bool, on_change : (T) -> Unit) -> (T) -> Unit {
+  fn(x : T) {
+    if !signals::untracked(disabled) {
+      open.set(false)
+      on_change(x)
+    }
+  }
+}
+
+///| A picker of one day called `label`: `value` the day picked (followed), `on_change` told the day picked; `on_clear`, for a
+///| day that may be none, told as it is taken away again (a clear disc in the chevron's place while there is one, Backspace
+///| on the control); `placeholder` shown where none is (`words`' own unless said); `today`, `min_date`, `max_date`,
+///| `is_disabled` and `presets` and `words` as `Calendar`'s; `disabled` (followed). `open`, where given, says whether its card
+///| is open.
 #render_thread
 pub fn DatePicker(
   parent : view::View,
-  label~ : () -> String,
+  label? : () -> String,
   value~ : () -> Option[headless_core::CalDate],
   on_change~ : (headless_core::CalDate) -> Unit,
+  on_clear? : () -> Unit,
   placeholder? : () -> String,
   today? : headless_core::CalDate,
   min_date? : headless_core::CalDate,
@@ -121,27 +88,8 @@ pub fn DatePicker(
   disabled~ : () -> Bool = fn() { false },
   open? : signals::Signal[Bool],
 ) -> view::View {
+  let label = field_name_of(parent, label)
   let open = open.unwrap_or(signals::signal(false))
-  let t = today.unwrap_or(calendar_today())
-  let core = headless_core::CalendarCore::new(
-    signals::untracked(value).unwrap_or(t),
-    mode=headless_core::CalendarMode::Single,
-    today=t,
-    min_date?=min_date,
-    max_date?=max_date,
-    is_disabled?=is_disabled,
-    selected=value,
-    on_selected=fn(d) {
-      match d {
-        // (read again as it is picked: nothing told once it is off)
-        Some(x) if !signals::untracked(disabled) => {
-          open.set(false)
-          on_change(x)
-        }
-        _ => ()
-      }
-    },
-  )
   date_picker_in(
     parent,
     label,
@@ -154,53 +102,38 @@ pub fn DatePicker(
     fn() { value() is None },
     disabled,
     open,
-    fn() { date_picker_turn(core, signals::untracked(value).unwrap_or(t)) },
-    fn(card) { let _ = month_calendar_in(card, core, label, presets, t, false, words, over=date_picker_over(card, presets)) },
+    on_clear,
+    fn(card) {
+      let told = date_picker_told(open, disabled, on_change)
+      let _ = month_calendar_in(card, label, span=false, picked=month_one_day(value), pick=fn(r) { told(r.start) }, today?=today, min_date?=min_date, max_date?=max_date, is_disabled?=is_disabled, presets~, words~, over=fn() { !date_picker_fits(card, 1, presets) }, open=fn() { open.get() })
+    },
   )
 }
 
 ///| A picker of a span of days called `label`: `value` the span picked (followed), `on_change` told the span once both its
-///| ends are picked; `presets` its quick spans (`calendar_range_presets` unless said); the rest as `DatePicker`'s.
+///| ends are picked; `presets` its quick spans (`calendar_range_presets` unless said); `months` how many stand side by
+///| side in its card, one where the window has no room for them; the rest as `DatePicker`'s.
 #render_thread
 pub fn DateRangePicker(
   parent : view::View,
-  label~ : () -> String,
+  label? : () -> String,
   value~ : () -> Option[headless_core::DateRange],
   on_change~ : (headless_core::DateRange) -> Unit,
+  on_clear? : () -> Unit,
   placeholder? : () -> String,
   today? : headless_core::CalDate,
   min_date? : headless_core::CalDate,
   max_date? : headless_core::CalDate,
   is_disabled? : (headless_core::CalDate) -> Bool,
   presets? : Array[CalendarPreset],
+  months~ : Int = 1,
   words~ : () -> CalendarWords = fn() { words_here(parent).calendar },
   disabled~ : () -> Bool = fn() { false },
   open? : signals::Signal[Bool],
 ) -> view::View {
+  let label = field_name_of(parent, label)
   let open = open.unwrap_or(signals::signal(false))
-  let t = today.unwrap_or(calendar_today())
-  let core = headless_core::CalendarCore::new(
-    match signals::untracked(value) {
-      Some(r) => r.end
-      None => t
-    },
-    mode=headless_core::CalendarMode::Range,
-    today=t,
-    min_date?=min_date,
-    max_date?=max_date,
-    is_disabled?=is_disabled,
-    range=value,
-    on_range=fn(r) {
-      match r {
-        // (read again as it is picked: nothing told once it is off)
-        Some(x) if !signals::untracked(disabled) => {
-          open.set(false)
-          on_change(x)
-        }
-        _ => ()
-      }
-    },
-  )
+  let presets = presets.unwrap_or(calendar_range_presets(words))
   date_picker_in(
     parent,
     label,
@@ -213,13 +146,9 @@ pub fn DateRangePicker(
     fn() { value() is None },
     disabled,
     open,
-    fn() {
-      let _ = core.cancel_pending()
-      date_picker_turn(core, match signals::untracked(value) {
-        Some(r) => r.end
-        None => t
-      })
+    on_clear,
+    fn(card) {
+      let _ = month_calendar_in(card, label, span=true, picked=value, pick=date_picker_told(open, disabled, on_change), today?=today, min_date?=min_date, max_date?=max_date, is_disabled?=is_disabled, presets~, words~, months=fn() { if months > 1 && date_picker_fits(card, months, presets) { months } else { 1 } }, over=fn() { !date_picker_fits(card, 1, presets) }, open=fn() { open.get() })
     },
-    fn(card) { let _ = month_calendar_in(card, core, label, presets.unwrap_or(calendar_range_presets(words)), t, true, words, over=date_picker_over(card, presets.unwrap_or(calendar_range_presets(words)))) },
   )
 }

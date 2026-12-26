@@ -295,10 +295,17 @@ test "select_sheet: search filters live, shows empty notice, and resets cleanly 
   let _ = t.frames(6, ms=16.0)
   debug_assert(t.all(view::Role::Radio).length() == 0, "0 matches")
   debug_assert(select_test_has_words(t, "No matches"), "empty notice visible")
-  // (close via Back, reopen -> search cleared, all 4 options back)
+  // (Back ends the search first, the sheet staying; Close with a search on, reopened: cleared, all 4 options back)
   t.back()
   mobile_audit::walk_on(t, 60)
-  debug_assert(!host.is_open(), "closed via Back")
+  debug_assert(host.is_open() && t.all(view::Role::Radio).length() == 4, "Back ends the search")
+  select_test_tap(t, sf)
+  let _ = t.frames(4, ms=16.0)
+  t.type_text("baryta")
+  let _ = t.frames(6, ms=16.0)
+  t.click(view::Role::Button, label="Close")
+  mobile_audit::walk_on(t, 60)
+  debug_assert(!host.is_open(), "closed")
   host.open(detent=Detent::Large)
   mobile_audit::walk_on(t, 60)
   debug_assert(t.all(view::Role::Radio).length() == 4, "reopen cleared search and restored all 4 options")
@@ -636,8 +643,8 @@ test "select_sheet: closing transition does not flash back full list before shee
   t.type_text("baryta")
   let _ = t.frames(4, ms=16.0)
   debug_assert(t.all(view::Role::Radio).length() == 1, "1 filtered radio before close")
-  // (Trigger close via Android Back, advance 3 frames mid-exit while sheet is still sliding down)
-  t.back()
+  // (closed, 3 frames on, the sheet still sliding down)
+  t.click(view::Role::Button, label="Close")
   let _ = t.frames(3, ms=16.0)
   debug_assert(host.is_open(), "sheet still in closing transition after 3 frames")
   // (Modal isolation hides closing sheet from a11y immediately, so verify drawn ink stays on the filtered 1 row)
@@ -1162,7 +1169,7 @@ test "select_sheet: a choice too long for one line stands on two at any size of 
       host.open()
       mobile_audit::walk_on(t, 120)
       let at = "w=\{w} scale=\{scale}"
-      let line = mobile_tokens::row_title_style.line() * scale
+      let line = type_scale_line(mobile_tokens::row_title_style, scale)
       for d in t.drawn() {
         if d.words == long {
           debug_assert((d.h - 2.0 * line).abs() < 1.0, "\{at}: two lines: \{d.h}")
@@ -1268,28 +1275,35 @@ test "select_sheet: Home, End and arrows reach options outside the window" {
   t.dispose()
 }
 
-test "select_sheet: tapping the current immediate choice still confirms it" {
-  let host = SheetHost::new()
-  let committed : Array[String] = []
-  let t = select_test_phone(fn(p) {
-    let _ = SelectSheet(p, host~, options=select_test_paper_options, selected=fn() { Some("matte") }, on_select=fn(v) { committed.push(v) }, commit=SelectCommit::CommitOnTap)
-  })
-  mobile_audit::walk_on(t, 4)
-  host.open()
-  mobile_audit::walk_on(t, 60)
-  t.click(view::Role::Radio, label="Matte Fine Art")
-  mobile_audit::walk_on(t, 60)
-  debug_assert(committed == ["matte"] && !host.is_open())
-  t.dispose()
+///| A mark of the caller's before an option.
+fn select_test_lead(slot : view::View, _value : String) -> Unit {
+  let _ = Avatar(slot, content=fn() { AvatarContent::Face(1) }, size=AvatarSize::S)
 }
 
-test "select_sheet: immediate choices wait for Space or Enter even past the window" {
+test "select_sheet: tapping the current immediate choice still confirms it, led by the caller's mark or not" {
+  for lead in [None, Some(select_test_lead)] {
+    let host = SheetHost::new()
+    let committed : Array[String] = []
+    let t = select_test_phone(fn(p) {
+      let _ = SelectSheet(p, host~, options=select_test_paper_options, selected=fn() { Some("matte") }, on_select=fn(v) { committed.push(v) }, commit=SelectCommit::CommitOnTap, lead_by?=lead)
+    })
+    mobile_audit::walk_on(t, 4)
+    host.open()
+    mobile_audit::walk_on(t, 60)
+    t.click(view::Role::Radio, label="Matte Fine Art")
+    mobile_audit::walk_on(t, 60)
+    debug_assert(committed == ["matte"] && !host.is_open())
+    t.dispose()
+  }
+}
+
+test "select_sheet: immediate choices wait for Space or Enter even past the window, led by the caller's mark or not" {
   for space in [true, false] {
     let host = SheetHost::new()
     let opts = select_test_many_options(150)
     let committed : Array[String] = []
     let t = select_test_phone(fn(p) {
-      let _ = SelectSheet(p, host~, options=fn() { opts }, selected=fn() { Some("tz_0") }, on_select=fn(v) { committed.push(v) }, commit=SelectCommit::CommitOnTap)
+      let _ = SelectSheet(p, host~, options=fn() { opts }, selected=fn() { Some("tz_0") }, on_select=fn(v) { committed.push(v) }, commit=SelectCommit::CommitOnTap, lead_by?=if space { None } else { Some(select_test_lead) })
     })
     host.open(detent=Detent::Large)
     mobile_audit::walk_on(t, 60)
@@ -1340,4 +1354,53 @@ test "select_sheet: a search interrupting End keeps focus when the last choice r
   debug_assert(t.get(view::Role::Radio, label=opts[149].label).check == Some(view::Check::On))
   debug_assert(t.get(view::Role::TextField).focused, t.a11y_dump())
   t.dispose()
+}
+
+test "select_sheet: options under headings, kept over what a search finds; one that is off is passed over by the arrows, takes no press and is never applied" {
+  for android in [false, true] {
+    let host = SheetHost::new()
+    let field = ui::Field::new()
+    let got : Array[String] = []
+    let opts = [
+      SelectOption::new("a4", "A4", group="Sheets"),
+      SelectOption::new("a3", "A3", group="Sheets", disabled=true),
+      SelectOption::new("roll", "Wide roll", group="Rolls", disabled=true),
+      SelectOption::new("tape", "Tape roll", group="Rolls"),
+    ]
+    let t = select_test_phone(android~, fn(p) {
+      let _ = SelectSheet(p, host~, options=fn() { opts }, selected=fn() { Some("a3") }, searchable=true, search_field=field, on_select=fn(v) { got.push(v) })
+    })
+    mobile_audit::walk_on(t, 4)
+    host.open(detent=Detent::Large)
+    mobile_audit::walk_on(t, 60)
+    let say = "android=\{android}"
+    let headings = fn() {
+      let out : Array[String] = []
+      for n in t.all(view::Role::Heading) {
+        if n.label == "Sheets" || n.label == "Rolls" { out.push(n.label) }
+      }
+      out
+    }
+    debug_assert(headings() == ["Sheets", "Rolls"], "\{say}: \{headings().join(", ")}")
+    // (the one chosen has been turned off since: shown, and not to be applied)
+    debug_assert(t.get(view::Role::Radio, label="A3").disabled && t.get(view::Role::Button, label="Done").disabled, "\{say}: off")
+    select_test_tap(t, t.get(view::Role::Radio, label="Wide roll"))
+    mobile_audit::walk_on(t, 10)
+    debug_assert(t.get(view::Role::Button, label="Done").disabled, "\{say}: pressed, it is not chosen")
+    select_test_tap(t, t.get(view::Role::Radio, label="A4"))
+    mobile_audit::walk_on(t, 10)
+    select_test_tab_to_radio(t)
+    for step in [(ui::key_code_down, "Tape roll"), (ui::key_code_down, "A4"), (ui::key_code_up, "Tape roll"), (ui::key_code_home, "A4"), (ui::key_code_end, "Tape roll")] {
+      t.key(step.0)
+      mobile_audit::walk_on(t, 20)
+      debug_assert(t.focused() is Some(f) && f.label == step.1, "\{say}: on to \{step.1}")
+    }
+    field.set("roll")
+    mobile_audit::walk_on(t, 20)
+    debug_assert(headings() == ["Rolls"], "\{say}: found: \{headings().join(", ")}")
+    select_test_tap(t, t.get(view::Role::Button, label="Done"))
+    mobile_audit::walk_on(t, 60)
+    debug_assert(got == ["tape"], "\{say}: applied: \{got.join(", ")}")
+    t.dispose()
+  }
 }

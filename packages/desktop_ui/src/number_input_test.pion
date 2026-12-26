@@ -1,35 +1,21 @@
+import "desktop_audit"
 import "desktop_tokens"
 import "signals"
 import "ui"
 import "view"
 
-test "number_input: numbers are written on their places, read back, stepped on their grid and kept within their bounds" {
-  debug_assert(number_format(3.14159, places=2) == "3.14", number_format(3.14159, places=2))
-  debug_assert(number_format(-2.5, places=1) == "-2.5", number_format(-2.5, places=1))
-  debug_assert(number_format(7.0, places=0) == "7", number_format(7.0, places=0))
-  debug_assert(number_format(-0.001, places=1) == "0.0", number_format(-0.001, places=1))
-  debug_assert(number_parse(" 12,5 ") == Some(12.5) && number_parse("-3") == Some(-3.0), "read back")
-  debug_assert(number_parse("abc") is None && number_parse("") is None && number_parse("1-2") is None, "no number")
-  debug_assert(number_step(5.0, 1.0, step=1.0, lo=0.0, hi=10.0) == 6.0, "a step up")
-  debug_assert(number_step(5.0, 10.0, step=1.0, lo=0.0, hi=10.0) == 10.0, "kept within")
-  debug_assert(number_step(5.3, 1.0, step=1.0, lo=0.0, hi=10.0) == 6.0, "off the grid onto it, up")
-  debug_assert(number_step(5.3, -1.0, step=1.0, lo=0.0, hi=10.0) == 5.0, "off the grid onto it, down")
-  debug_assert(number_step(0.5, -1.0, step=0.25, lo=0.0, hi=1.0) == 0.25, "quarter steps")
-  debug_assert(number_clamp(-4.0, lo=0.0, hi=1.0) == 0.0, "clamped")
-}
-
 ///| A number input in a window, `value` its number.
 fn number_input_test_tree(value : signals::Signal[Double], preset~ : signals::Signal[desktop_tokens::SuitePreset] = test_support_preset()) -> ui::Tester {
   test_support_tester(preset, fn(p) {
     let _ = p.lines_up(view::Live::Is(Some(view::Along::Start)))
-    let _ = NumberInput(p, value=fn() { value.get() }, on_change=fn(v) { value.set(v) }, label=fn() { "Width" }, min=0.0, max=20.0, step=1.0, unit=fn() { "px" })
+    let _ = NumberInput(p, value=fn() { Some(value.get()) }, on_change=fn(v) { value.set(v) }, label=fn() { "Width" }, min=0.0, max=20.0, step=1.0, unit=fn() { "px" })
   })
 }
 
 ///| The field's well.
 fn number_input_test_well(t : ui::Tester) -> view::Drawn {
   for d in t.drawn() {
-    if test_support_near(d.h, desktop_tokens::number_input_step.metrics().h) && d.radius == desktop_tokens::r_m {
+    if test_support_near(d.h, desktop_tokens::ControlStep::M.metrics().h) && d.radius == desktop_tokens::r_m {
       return d
     }
   }
@@ -66,7 +52,7 @@ test "number_input: the stepping keys step it, kept within min and max; at the e
   t.click(view::Role::Button, label="Decrease Width")
   let _ = t.frames(10, ms=16.0)
   debug_assert(value.get() == 19.0, "stepped down")
-  debug_assert(test_support_idle(t) == 0, "at rest")
+  debug_assert(test_support_focus(t).contains("Width"), "a mouse's press gives its words the keys: \{test_support_focus(t)}")
 }
 
 test "number_input: with the keyboard in it, up and down step, Shift ten steps; what is typed is read as it is given up, clamped" {
@@ -101,8 +87,75 @@ test "number_input: with the keyboard in it, up and down step, Shift ten steps; 
   t.type_text("x")
   t.key(ui::key_code_enter)
   let _ = t.frames(5, ms=16.0)
-  debug_assert(value.get() == 7.0, "no number: the one it was")
+  debug_assert(value.get() == 7.0 && t.get(view::Role::TextField, label="Width").value == "x", "no number: the one it was, what is typed left to be mended")
+  t.key(ui::key_escape)
+  let _ = t.frames(5, ms=16.0)
+  debug_assert(t.get(view::Role::TextField, label="Width").value == "7", "Escape: the number held again")
   debug_assert(test_support_words(t, "px").words == "px", "its unit")
+}
+
+test "number_input: with the keys in it, on or turned off, by itself or by its form, it shows the number told from outside; one being typed stands, and is told as it is left" {
+  for by_form in [false, true] {
+    let (value, off) = (signals::signal(3.0), signals::signal(false))
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let _ = Form(p, disabled=fn() { by_form && off.get() }, children=fn(f) {
+        let _ = NumberInput(f, value=fn() { Some(value.get()) }, on_change=fn(v) { value.set(v) }, label=fn() { "Width" }, disabled=fn() { !by_form && off.get() })
+        let _ = Input(f, field=ui::Field::new(), label=fn() { "Next" })
+      })
+    })
+    t.tab()
+    let shown : Array[String] = []
+    for told in [5.0, 8.0] {
+      off.set(told == 8.0)
+      value.set(told)
+      desktop_audit::walk_on(t, 10)
+      shown.push(t.get(view::Role::TextField, label="Width").value)
+    }
+    off.set(false)
+    desktop_audit::walk_on(t, 10)
+    t.key(ui::key_code_select_all, mods=ui::mod_cmd)
+    t.type_text("7")
+    value.set(9.0)
+    desktop_audit::walk_on(t, 10)
+    shown.push(t.get(view::Role::TextField, label="Width").value)
+    t.tab()
+    desktop_audit::walk_on(t, 10)
+    shown.push("told \{value.untracked()}")
+    assert_eq(shown, ["5", "8", "7", "told 7"])
+    t.dispose()
+  }
+}
+
+test "number_input: with two windows up, what is typed in each is given up by a press in its own" {
+  let log : Array[String] = []
+  let values = [signals::signal(1.0), signals::signal(1.0)]
+  let window = fn(i : Int) -> (view::View) -> Unit {
+    fn(root : view::View) {
+      desktop_tokens::provide_suite(root, fn() { desktop_tokens::SuitePreset::default() })
+      let _ = NumberInput(root, label=fn() { "Width" }, value=fn() { Some(values[i].get()) }, on_change=fn(v) {
+        log.push("\{i} told \{v}")
+        values[i].set(v)
+      })
+      let _ = Button(root, label=fn() { "Save" }, on_press=fn() { log.push("\{i} saved \{values[i].untracked()}") })
+    }
+  }
+  let t = ui::Tester::tree(window(0), w=500.0, h=400.0, windows_beside=true)
+  ui::set_window_tree(fn(_wid : Int, _what : String) -> (view::View) -> Unit { window(1) })
+  let second = ui::window_open_here("second")
+  let _ = t.frames(4, ms=16.0)
+  let typed = fn(words : String) {
+    let (x, y, w, h) = t.get(view::Role::TextField, label="Width").rect
+    t.tap(x + w / 2.0, y + h / 2.0)
+    t.key(ui::key_code_select_all, mods=ui::mod_cmd)
+    t.type_text(words)
+    let _ = t.frames(4, ms=16.0)
+  }
+  typed("12")
+  t.in_window(second, fn() { typed("34") })
+  // (the first window's field has had its keys all along)
+  t.click(view::Role::Button, label="Save")
+  let _ = t.frames(4, ms=16.0)
+  assert_eq(log, ["0 told 12", "0 saved 12"])
 }
 
 test "number_input: the focus ring comes and goes on the compositor; a suite switch lays nothing out" {
@@ -110,4 +163,59 @@ test "number_input: the focus ring comes and goes on the compositor; a suite swi
   let t = number_input_test_tree(signals::signal(4.0), preset~)
   test_support_composited(t, fn() { preset.set(preset.get().with_dark(true)) }, label="look")
   test_support_composited(t, fn() { preset.set(desktop_tokens::SuitePreset::{ ..preset.get(), accent: desktop_tokens::AccentColor::Violet }) }, label="accent")
+}
+
+test "number_input: at a row's end it is as wide as its number, its bounds and its unit need, no less than ever; stepped within them it keeps its width" {
+  for size in [desktop_tokens::FieldSize::S, desktop_tokens::FieldSize::M, desktop_tokens::FieldSize::L] {
+    let value = signals::signal(1200.0)
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let _ = WellGroup(p, children=fn(g) {
+        let _ = Item(g, title=fn() { "Session" }, trailing=fn(end) { let _ = NumberInput(end, value=fn() { Some(value.get()) }, on_change=fn(v) { value.set(v) }, label=fn() { "Long" }, max=99999.0, unit=fn() { "minutes" }, size~) })
+        let _ = Item(g, title=fn() { "Copies" }, trailing=fn(end) { let _ = NumberInput(end, value=fn() { Some(4.0) }, on_change=fn(_v) { () }, label=fn() { "Short" }, max=20.0, size~) })
+      })
+    })
+    let field = fn(label : String) { t.get(view::Role::TextField, label~).rect }
+    let up = fn(name : String) { let (x, _, w, _) = t.get(view::Role::Button, label="Increase \{name}").rect; x + w }
+    let was = field("Long")
+    for v in [1200.0, 4.0, 99999.0] {
+      value.set(v)
+      desktop_audit::walk_on(t, 10)
+      let words = ui::measure_text_width(number_format(v), desktop_tokens::Theme::light().control(size.step()).words.size(), weight=400)
+      debug_assert(field("Long").2 >= words + 1.0, "\{v} whole: \{words} in \{field("Long").2}")
+      debug_assert(field("Long") == was, "it stays as it is stepped")
+    }
+    debug_assert(up("Long") - was.0 < desktop_tokens::row_field_w, "never past a field of words")
+    let least = up("Short") + desktop_tokens::control_inset - field("Short").0
+    debug_assert(least > desktop_tokens::row_figure_w - desktop_tokens::sp_24 && least < desktop_tokens::row_figure_w, "a short one as wide as ever: \{least}")
+    t.dispose()
+  }
+}
+
+test "number_input: grouped, its thousands stand parted, a figure put among them reads as one number, stepped it stays grouped; not said, it is as it was" {
+  let value = signals::signal(1250000.5)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = NumberInput(p, value=fn() { Some(value.get()) }, on_change=fn(v) { value.set(v) }, label=fn() { "Amount" }, grouped=true)
+    let _ = NumberInput(p, value=fn() { Some(value.get()) }, on_change=fn(v) { value.set(v) }, label=fn() { "Plain" })
+  })
+  let shows = fn(name : String) -> String {
+    desktop_audit::walk_on(t, 10)
+    t.all(view::Role::TextField, label=name)[0].value
+  }
+  assert_eq(shows("Amount"), "1,250,000.5")
+  assert_eq(shows("Plain"), "1250000.5")
+  value.set(1234.0)
+  assert_eq(shows("Amount"), "1,234")
+  t.click(view::Role::TextField, label="Amount")
+  t.key(ui::key_code_end)
+  t.type_text("5")
+  t.key(ui::key_enter)
+  assert_eq(shows("Amount"), "12,345")
+  assert_eq(value.get(), 12345.0)
+  t.key(ui::key_code_up)
+  assert_eq(shows("Amount"), "12,346")
+  t.dispose()
+  // (a comma as the point: the full stop parts them; one written the other way round is read as it is written)
+  assert_eq(number_format(-1234567.5, places=2, separator=",", grouped=true), "-1.234.567,50")
+  assert_eq(number_ungrouped("1.2345,5", separator=","), "12345,5")
+  assert_eq(number_ungrouped("1.234,50", separator="."), "1.234,50")
 }

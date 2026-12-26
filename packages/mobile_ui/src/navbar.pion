@@ -21,12 +21,12 @@ import "view"
 pub enum TitleMode {
   ///| `17/600` in the middle of the screen, a `12pt` subtitle under it.
   Inline
-  ///| Title 1 (`24/30` semibold) at the page's text column, going under the bar with the page as it scrolls, the inline title
+  ///| Title 1 (`24/30` semibold) at the page's text column, a `15pt` subtitle under it, going under the bar with the page as it scrolls, the inline title
   ///| fading in once it is under.
   Large
 }
 
-///| How many lines a large title under a back button takes before it is cut short.
+///| How many lines a large title takes before it is cut short.
 let navbar_large_lines : Int = 2
 
 ///| How far a page scrolls before its large title is under the bar, the inline title then fading in: under a button,
@@ -108,7 +108,7 @@ pub fn nav_bar_room(v : view::View, mode~ : TitleMode = TitleMode::Inline, leads
 ///| The one place that says so.
 fn navbar_top(v : view::View) -> Double {
   let bar = mobile_tokens::safe_top(v)
-  if bar > 0.0 || !system_chrome_able(v) || mobile_tokens::safe_area_ctx.get(v) is Some(_) {
+  if bar > 0.0 || !system_chrome_able(v) || mobile_tokens::safe_area_host(v) is Some(_) {
     bar
   } else {
     mobile_tokens::top_start(v, mobile_tokens::page_x, least=if sheet_holds(v) { 0.0 } else { mobile_tokens::page_top_least })
@@ -234,6 +234,7 @@ pub fn NavBar(
     navbar_fill(layer, title, subtitle, mode, scrolled, if carried || alone { None } else { leading }, if carried { None } else { trailing }, backdrop, title_mark, room, scroll, carried)
   }
   parent.box(fn(layer : view::View) -> Unit {
+    mobile_tokens::provide_cover(layer)
     let _ = layer
     .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), None))
     .clips(view::Live::Is(true))
@@ -263,6 +264,31 @@ pub fn NavBar(
       make(layer, false, false)
     }
   })
+}
+
+///| What a bar over a picture from edge to edge (`NavPage`'s `picture`) goes by: it is nothing but its buttons till what is
+///| under it calls for its canvas (`canvas`, followed), and for its title (`title`).
+struct NavbarOver {
+  canvas : () -> Bool
+  title : () -> Bool
+}
+
+///|
+let navbar_over_ctx : ui_context::Context[Option[NavbarOver]] = ui_context::Context::new(fn() { None })
+
+///| How much of `v` shows (`0 … 1`, followed): there while `on` says so, coming and going by the clock (`m_title_fade`; at
+///| once with motion reduced).
+fn navbar_comes(v : view::View, on : () -> Bool) -> () -> Double {
+  let way = motion::NodeWay::new(if signals::untracked(on) { 1.0 } else { 0.0 })
+  v.reacts(on, fn(now : Bool) -> Unit {
+    let to = if now { 1.0 } else { 0.0 }
+    if way.target() != to {
+      if signals::untracked(ui::reduced_motion) { way.put(to) } else { way.go(v, to, mobile_tokens::m_title_fade) }
+    }
+  }, at_start=false)
+  // (only to wake a host that draws the frames asked for: the way fades, it moves nothing)
+  let _ = mobile_tokens::moved_by_way(v, way, fn(_w : Double, _h : Double, _t : Double) -> (Double, Double) { (0.0, 0.0) })
+  fn() { way.shown(v) }
 }
 
 ///| What a bar holds, in `layer` over its page's top. `carried`: the system's bars hold its buttons, so a large title
@@ -297,19 +323,41 @@ fn navbar_fill(
   // scroll taking no move under half a point, `Scroll::settle_to`; nor is one within `title_snap_rest` sent on)
   // (the type scale of the bar's subtree (`provide_type_scale`), read as it changes; `1` unless said)
   let here = fn() { mobile_tokens::type_scale_here(layer) }
-  // (a large title in the buttons' place: how tall it is, as laid out, and how far the page goes till all of it has gone
-  // past the status bar's foot)
+  // (a large title with no button over it, beside the page's or in their place: how tall it is, as laid out, and how far
+  // the page goes till all of it has gone past the status bar's foot)
   let tall = signals::signal(0.0)
-  let carried_tall = fn() {
+  let title_tall = fn() {
     if tall.get() > 0.0 { tall.get() } else { mobile_tokens::scaled_line_drawn(mobile_tokens::TextStyle::Title1, here()) }
   }
   let rest = fn() { if carried { navbar_carried_rest(layer) } else { navbar_root_rest(here=here()) } }
-  let gone = fn() { if carried { rest() + carried_tall() } else { navbar_gone_at(here=here()) } }
-  let fold_at = fn() { if carried { gone() + mobile_tokens::navbar_large_gap } else { navbar_fold_at(leads, here=here()) } }
+  let gone = fn() { rest() + title_tall() }
+  let fold_at = fn() { if leads { navbar_fold_at(true, here=here()) } else { gone() + mobile_tokens::navbar_large_gap } }
   let under = fn() { scrolled() >= fold_at() - mobile_tokens::navbar_fold_slack }
-  let fold = motion::NodeWay::new(if large && signals::untracked(under) { 1.0 } else { 0.0 })
+  let over = navbar_over_ctx.untracked(layer)
   // (a large title goes up with the page, one to one)
   let large_off = fn() { (0.0, -scrolled()) }
+  // (a large title's words in `row`, on so many `lines` at most, its subtitle under them)
+  let large_words = fn(row : view::View, lines : Int) -> Unit {
+    let put = fn(at : view::View) -> Unit {
+      let words = Label(at, text=title, style=mobile_tokens::TextStyle::Title1, wrap=lines > 1, max_lines=lines, shrinks=true)
+      let _ = motion_owns(navbar_said_title(words, title, away=under)).drawn_off(view::Live::By(large_off))
+    }
+    match subtitle {
+      Some(second) => {
+        let _ = row.box(fn(col : view::View) -> Unit {
+          let _ = gives_way(col).points(view::Live::Is(false))
+          // (each in a row of its own: squeezed across, never down)
+          let across = fn(words : (view::View) -> Unit) { col.box(fn(line : view::View) -> Unit { words(line.row(view::Live::Is(true)).points(view::Live::Is(false))) }) }
+          let _ = across(put)
+          let _ = stands_while_said(across(fn(line) {
+            let words = Label(line, text=second, style=mobile_tokens::TextStyle::Subheadline, ink=Ink::Secondary, shrinks=true)
+            let _ = motion_owns(words).hides(view::Live::By(under)).drawn_off(view::Live::By(large_off))
+          }), second)
+        })
+      }
+      None => put(row)
+    }
+  }
   // (how far the page goes for all of the large title to be under the bar: a root page's, worked out; one under a
   // button, as its box is laid out)
   // (a title under a button: its box as laid out; a root page's worked out when asked, as the type is then)
@@ -320,7 +368,7 @@ fn navbar_fill(
   }
   // (the page goes out of sight at the row's foot, eased over what it stands clear of that at rest; under an inline title whose
   // buttons the system holds at the title's own, but beside another pane)
-  let clear = fn() { if large { navbar_carried_room(layer, carried_tall()) } else { navbar_carried_line(layer) } }
+  let clear = fn() { if large { navbar_carried_room(layer, title_tall()) } else { navbar_carried_line(layer) } }
   let below = if large && leads { mobile_tokens::navbar_large_gap } else { mobile_tokens::navbar_edge_below }
   let page_rest = fn() {
     if !carried {
@@ -332,6 +380,9 @@ fn navbar_fill(
     }
   }
   let page_line = fn() { navbar_top(layer) + (if carried { clear() - page_rest() } else { mobile_tokens::bar_h }) }
+  if scroll is Some(find) {
+    navbar_covers(layer, find, fn() { if over is Some(o) && !(o.canvas)() { 0.0 } else { page_line() } })
+  }
   // (what goes under an edge of the bar's own: under its canvas, or faded out itself while the shell's ground is active)
   let under_edge = fn(line : () -> Double, rest : () -> Double, held : (view::View) -> Unit) -> Unit {
     match behind {
@@ -349,7 +400,7 @@ fn navbar_fill(
       let _ = layer.box(fn(col : view::View) -> Unit {
         let _ = col
         .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), None))
-        .padding(view::Live::By(fn() { (mobile_tokens::chrome_x, navbar_top(col) + mobile_tokens::bar_h, mobile_tokens::chrome_x, 0.0) }))
+        .padding(view::Live::By(fn() { (mobile_tokens::safe_left(col) + mobile_tokens::chrome_x, navbar_top(col) + mobile_tokens::bar_h, mobile_tokens::safe_right(col) + mobile_tokens::chrome_x, 0.0) }))
         .points(view::Live::Is(false))
         match room {
           Some(r) => { let _ = base_sized(col, fn(_w, h) { r.set(h + mobile_tokens::navbar_large_below) }) }
@@ -377,18 +428,26 @@ fn navbar_fill(
             }
             None => ()
           }
-          let _ = motion_owns(Label(t, text=title, style=mobile_tokens::TextStyle::Title1, wrap=true, max_lines=navbar_large_lines, shrinks=true))
-          .drawn_off(view::Live::By(large_off))
+          large_words(t, navbar_large_lines)
           navbar_goes_past(t, scroll)
         })
       })
     })
   }
+  // (a canvas over a picture: a breath of it behind the status bar's words, all of it once it is called for)
+  let canvas = fn(edge : view::View) -> Unit {
+    if over is Some(o) {
+      let _ = edge.group_alpha(view::Live::By(navbar_comes(edge, o.canvas)))
+    }
+  }
+  if over is Some(_) {
+    layer.show(fn() { mobile_tokens::safe_top(layer) > 0.0 }, fn(s : view::View) -> Unit {
+      let _ = EasingEdge(s, top=true, height=mobile_tokens::page_picture_veil_past, fade=mobile_tokens::page_picture_veil_ease).group_alpha(view::Live::Is(mobile_tokens::page_picture_veil))
+    }, at_once=true, contents=true)
+  }
   if carried {
     match behind {
-      None => {
-        let _ = EasingEdge(layer, top=true, height=0.0, reach=fn(v) { navbar_top(v) + clear() }, rest=page_rest, past=scrolled, scroll?=scroll)
-      }
+      None => canvas(EasingEdge(layer, top=true, height=0.0, reach=fn(v) { navbar_top(v) + clear() }, rest=page_rest, past=scrolled, scroll?=scroll))
       Some(b) => {
         layer.show(fn() { !b.is_active() }, fn(s : view::View) -> Unit {
           let _ = EasingEdge(s, top=true, height=0.0, reach=fn(v) { navbar_top(v) + clear() }, rest=page_rest, past=scrolled, scroll?=scroll)
@@ -401,9 +460,7 @@ fn navbar_fill(
     }
   } else {
     match behind {
-      None => {
-        let _ = EasingEdge(layer, top=true, height=0.0, fade=below, reach=fn(v) { navbar_top(v) + mobile_tokens::bar_h + below }, past=scrolled, scroll?=scroll)
-      }
+      None => canvas(EasingEdge(layer, top=true, height=0.0, fade=below, reach=fn(v) { navbar_top(v) + mobile_tokens::bar_h + below }, past=scrolled, scroll?=scroll))
       Some(b) => {
         layer.show(fn() { !b.is_active() }, fn(s : view::View) -> Unit {
           let _ = EasingEdge(s, top=true, height=0.0, fade=below, reach=fn(v) { navbar_top(v) + mobile_tokens::bar_h + below }, past=scrolled, scroll?=scroll)
@@ -427,41 +484,34 @@ fn navbar_fill(
       let _ = layer.box(fn(top : view::View) -> Unit {
         let _ = top
         .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), None))
-        .padding(view::Live::By(fn() { (0.0, navbar_top(top) + (if carried { rest() } else { 0.0 }), 0.0, 0.0) }))
+        .padding(view::Live::By(fn() { (0.0, navbar_top(top) + rest(), 0.0, 0.0) }))
         .points(view::Live::Is(false))
         let _ = top.box(fn(row : view::View) -> Unit {
           let _ = row
           .row(view::Live::Is(true))
           .padding_logical(view::Live::By(fn() {
             let end = if trail_w.get() > 0.0 { mobile_tokens::chrome_x + trail_w.get() + mobile_tokens::navbar_title_gap } else { mobile_tokens::page_x }
-            (0.0, end, 0.0, mobile_tokens::page_x)
+            let (start_safe, end_safe) = if base_runs_rtl(row) { (mobile_tokens::safe_right(row), mobile_tokens::safe_left(row)) } else { (mobile_tokens::safe_left(row), mobile_tokens::safe_right(row)) }
+            (0.0, end_safe + end, 0.0, start_safe + mobile_tokens::page_x)
           }))
-          .min_height(view::Live::Is(if carried { None } else { Some(mobile_tokens::bar_h) }))
-          .lines_up(view::Live::Is(Some(if carried { view::Along::Start } else { view::Along::Middle })))
+          .lines_up(view::Live::Is(Some(view::Along::Start)))
           .points(view::Live::Is(false))
-          if carried {
-            let _ = base_sized(row, fn(_w, h) { tall.set(h) })
-          }
+          let _ = base_sized(row, fn(_w, h) { tall.set(h) })
           match title_mark {
             Some(f) => {
               let _ = row.gap(view::Live::Is(mobile_tokens::sp_6))
               let _ = row.box(fn(m : view::View) -> Unit {
-                let _ = motion_owns(m).shrink(view::Live::Is(0.0)).center().drawn_off(view::Live::By(large_off))
-                if carried {
-                  let _ = m.height(view::Live::By(fn() { Some(mobile_tokens::style_line_of(m, mobile_tokens::TextStyle::Title1)) }))
-                }
+                let _ = motion_owns(m)
+                .shrink(view::Live::Is(0.0))
+                .height(view::Live::By(fn() { Some(mobile_tokens::style_line_of(m, mobile_tokens::TextStyle::Title1)) }))
+                .center()
+                .drawn_off(view::Live::By(large_off))
                 f(m)
               })
             }
             None => ()
           }
-          let _ = motion_owns(
-            if carried {
-              Label(row, text=title, style=mobile_tokens::TextStyle::Title1, wrap=true, max_lines=navbar_large_lines, shrinks=true)
-            } else {
-              Label(row, text=title, style=mobile_tokens::TextStyle::Title1, shrinks=true)
-            },
-          ).drawn_off(view::Live::By(large_off))
+          large_words(row, navbar_large_lines)
           navbar_goes_past(row, scroll)
         })
         // (over it, the canvas easing in towards the safe area's foot, all of it over the bar's own solid canvas; its
@@ -489,35 +539,37 @@ fn navbar_fill(
     }
     let _ = mid
     .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), None))
-    .padding(view::Live::By(fn() { let s = side(); (s, navbar_top(mid), s, 0.0) }))
+    .padding(view::Live::By(fn() { let s = side(); (mobile_tokens::safe_left(mid) + s, navbar_top(mid), mobile_tokens::safe_right(mid) + s, 0.0) }))
     .points(view::Live::Is(false))
     let inline_alpha = if large {
-      mid.reacts(under, fn(now : Bool) -> Unit {
-        let to = if now { 1.0 } else { 0.0 }
-        if fold.target() != to {
-          if signals::untracked(ui::reduced_motion) { fold.put(to) } else { fold.go(mid, to, mobile_tokens::m_title_fade) }
-        }
-      }, at_start=false)
-      // (only to wake a host that draws the frames asked for: the way fades, it moves nothing)
-      let _ = mobile_tokens::moved_by_way(mid, fold, fn(_w : Double, _h : Double, _t : Double) -> (Double, Double) { (0.0, 0.0) })
-      if leads { fn() { fold.shown(mid) } } else { fn() { fold.shown(mid) * navbar_room_left(scrolled(), gone=gone()) } }
+      let shown = navbar_comes(mid, under)
+      if leads { shown } else { fn() { shown() * navbar_room_left(scrolled(), gone=gone()) } }
+    } else if over is Some(o) {
+      navbar_comes(mid, o.title)
     } else {
       fn() { 1.0 }
     }
+    let away = fn() { large && !under() || over is Some(o) && !(o.title)() }
     let _ = mid.box(fn(col : view::View) -> Unit {
       let _ = col.min_height(view::Live::Is(Some(mobile_tokens::bar_h))).lies_along(view::Live::Is(view::Lies::Middle)).points(view::Live::Is(false))
-      let _ = navbar_line(col, title, mobile_tokens::TextStyle::Headline, Ink::Primary, inline_alpha, mark=title_mark)
+      let _ = navbar_line(col, title, mobile_tokens::TextStyle::Headline, Ink::Primary, inline_alpha, mark=title_mark, title_away=away)
       match subtitle {
-        Some(f) => { let _ = stands_while_said(navbar_line(col, f, mobile_tokens::TextStyle::Caption1, Ink::Secondary, inline_alpha), f) }
+        Some(f) => { let _ = stands_while_said(navbar_line(col, f, mobile_tokens::TextStyle::Caption1, Ink::Secondary, inline_alpha).hides(view::Live::By(away)), f) }
         None => ()
       }
     })
   })
   // (the buttons)
   let _ = layer.box(fn(col : view::View) -> Unit {
-    let _ = col.padding(view::Live::By(fn() { (mobile_tokens::chrome_x, navbar_top(col), mobile_tokens::chrome_x, 0.0) })).points(view::Live::Is(false))
+    let _ = col.padding(view::Live::By(fn() { (mobile_tokens::safe_left(col) + mobile_tokens::chrome_x, navbar_top(col), mobile_tokens::safe_right(col) + mobile_tokens::chrome_x, 0.0) })).points(view::Live::Is(false))
     match room {
-      Some(r) if !(carried || large && leads) => {
+      // (a large title beside the buttons: under it too, where it is taller than its line)
+      Some(r) if large && !leads && !carried => {
+        layer.reacts(fn() {
+          navbar_top(layer) + (mobile_tokens::bar_h + mobile_tokens::navbar_edge_below).max(gone() + mobile_tokens::navbar_large_below)
+        }, fn(now : Double) -> Unit { if now != r.untracked() { r.set(now) } })
+      }
+      Some(r) if !(carried || large) => {
         let _ = base_sized(col, fn(_w, h) { r.set(h + mobile_tokens::navbar_edge_below) })
       }
       _ => ()
@@ -527,6 +579,31 @@ fn navbar_fill(
       navbar_end(row, leading, lead_w)
       let _ = gives_way(row.box(fn(_s : view::View) -> Unit { () })).points(view::Live::Is(false))
       navbar_end(row, trailing, trail_w)
+    })
+  })
+}
+
+///| What scrolls under `layer`'s bar, `line` tall, and is out of sight there takes no press: a finger beside a button of the bar
+///| opened a row nobody saw. One box over the page's own port (`find`'s), as far down it as the bar comes: a drag that begins
+///| there scrolls the page all the same.
+fn navbar_covers(layer : view::View, find : () -> Option[view::Scroll], line : () -> Double) -> Unit {
+  // (the port it lies over now: a bar over swiped pages has another's scroll as they turn)
+  let port = signals::computed(fn(_) { if find() is Some(sc) && sc.is_mounted() && sc.shown_by() is Some(v) { Some(v.id()) } else { None } })
+  let known : Array[view::NodeId] = []
+  layer.reacts(fn() { port.get() }, fn(now : Option[view::NodeId]) -> Unit {
+    guard now is Some(id) && !known.contains(id) && layer.tree.view_of(id) is Some(v) else { return }
+    known.push(id)
+    v.show(fn() { port.get() == now }, at_once=true, lives_with=layer, fn(over : view::View) -> Unit {
+      // (how far under the bar's top the port starts: a list under a strip of its page's own)
+      let down = signals::signal(0.0)
+      let _ = over
+      .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), None))
+      .height(view::Live::By(fn() { Some((line() - down.get()).max(0.0)) }))
+      .on_press(fn() { () })
+      .as_ground()
+      let _ = over.on_layout(fn(_x : Double, _y : Double, _w : Double, _h : Double) {
+        if (layer.tree.laid_origin(layer.id()), over.tree.laid_origin(over.id())) is (Some(bar), Some(top)) { down.set(top.1 - bar.1) }
+      })
     })
   })
 }
@@ -630,6 +707,7 @@ fn navbar_line(
   ink : Ink,
   alpha : () -> Double,
   mark~ : Option[(view::View) -> Unit] = None,
+  title_away? : () -> Bool,
 ) -> view::View {
   col.box(fn(line : view::View) -> Unit {
     let _ = line.row(view::Live::Is(true)).center().points(view::Live::Is(false))
@@ -643,8 +721,18 @@ fn navbar_line(
       }
       None => ()
     }
-    let _ = Label(line, text=text, style=style, ink=ink, shrinks=true).alpha(view::Live::By(alpha))
+    let words = Label(line, text=text, style=style, ink=ink, shrinks=true).alpha(view::Live::By(alpha))
+    match title_away {
+      Some(away) => { let _ = navbar_said_title(words, text, away~) }
+      None => ()
+    }
   })
+}
+
+///| A page's title, read out as the heading it is: a screen reader goes from heading to heading, and this one says where
+///| one is. `away`: while the other of a large title's two is the one in sight, and this one is read by nothing.
+fn navbar_said_title(words : view::View, title : () -> String, away~ : () -> Bool) -> view::View {
+  words.says(view::Live::By(fn() { Some(view::said(view::Role::Heading, label=title())) })).hides(view::Live::By(away))
 }
 
 ///| One end of the bar: `make`'s buttons side by side `8pt` apart, how wide they are laid out told to `width`.

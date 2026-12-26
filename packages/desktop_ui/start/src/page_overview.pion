@@ -1,0 +1,193 @@
+///| What stands today and what is due back next; then how much was lent in the weeks one chooses, against as many before them.
+
+import "collections"
+import "desktop_tokens"
+import "desktop_ui"
+import "invar_icons"
+import "signals"
+import "view"
+
+///| How many weeks one can look back over, and what that is called.
+let overview_spans : Array[(Int, String)] = [(4, "4 weeks"), (8, "8 weeks"), (12, "12 weeks")]
+
+///| What one looks over the page by, the weeks, stays in sight: so it stands in the page's head that stays.
+pub fn OverviewPage(page : view::View, store : Store) -> Unit {
+  let spans = fn(head : view::View) {
+    let at = fn() { collections::arr_search_by(overview_spans, fn(s) { s.0 == store.weeks.get() }).unwrap_or(0) }
+    let names = collections::arr_map(overview_spans, fn(s) { s.1 })
+    desktop_ui::Segmented(head, label=fn() { "Look back over" }, labels=fn() { names }, selected=at, on_select=fn(i) { store.weeks.set(overview_spans[i].0) }) |> ignore
+  }
+  desktop_ui::Page(page, title=fn() { "Overview" }, actions=spans, head_stays=true, gap=desktop_tokens::sp_16, children=fn(column) {
+    Loaded(column, store, waits=overview_waits, children=fn(column) {
+      overview_figures(column, store)
+      overview_due(column, store)
+      overview_beside(column, fn(v) { overview_chart(v, store) }, fn(v) { overview_kinds(v, store) })
+    })
+  })
+}
+
+fn overview_waits(column : view::View) -> Unit {
+  overview_grid(column, fn(cell, _i) { desktop_ui::SkeletonCard(cell, avatar=false, lines=1) |> ignore })
+  desktop_ui::ChartContainer(column, title=fn() { "Due back" }, children=fn(card) { desktop_ui::SkeletonTable(card, rows=overview_most, columns=3) }) |> ignore
+}
+
+///| Two parts of the page in one row, as tall as the taller: the first has the larger share. Where both do not fit, the second goes under it.
+fn overview_beside(column : view::View, first : (view::View) -> view::View, second : (view::View) -> view::View) -> Unit {
+  column.box(fn(row) {
+    row.row(true).wrap_on(line_gap=desktop_tokens::sp_16).gap(desktop_tokens::sp_16)
+    first(row).grow(2.0).basis(Some(460.0))
+    second(row).grow(1.0).basis(Some(340.0))
+  })
+}
+
+fn overview_grid(column : view::View, cell : (view::View, Int) -> Unit) -> Unit {
+  column.grid(fn() { 3 }, min_col_w=120.0, max_cols=3, gap=desktop_tokens::sp_16, cell)
+}
+
+///| Three figures: two of now, each the way to the list of what it counts, and one of the weeks looked over, with what it was before them.
+fn overview_figures(column : view::View, store : Store) -> Unit {
+  let figures : Array[(Filter, String, String)] = [(.Late, "Late", "should be back by now"), (.Out, "Out", "with someone now")]
+  let lent = fn(before : Bool) { collections::arr_fold(store.kits.get(), 0, fn(sum, k) { sum + k.lent(store.weeks.get(), before~) }) }
+  overview_grid(column, fn(cell, i) {
+    if i == figures.length() {
+      return desktop_ui::StatCard(cell, label=fn() { "Lent" }, value=fn() { lent(false).to_double() }, change=fn() { share_changed(lent(false), lent(true)) }, caption=fn() {
+        "\{lent(true)} in the \{store.weeks.get()} weeks before"
+      }) |> ignore
+    }
+    let (filter, name, caption) = figures[i]
+    desktop_ui::Pressable(cell, label=fn() { "\{name}, \{store.count(filter)}" }, on_press=fn() { store.list(filter) }, children=fn(face) {
+      desktop_ui::StatCard(face, label=fn() { name }, value=fn() { store.count(filter).to_double() }, caption=fn() { caption })
+    }) |> ignore
+  })
+}
+
+///| By what share `now` is more than `before`: 0.25 is a quarter more.
+fn share_changed(now : Int, before : Int) -> Double {
+  if before == 0 { 0.0 } else { now.to_double() / before.to_double() - 1.0 }
+}
+
+///| How many of what is out stand on the overview.
+let overview_most : Int = 5
+
+///| What is due back first: a press opens it, its button takes it back.
+fn overview_due(v : view::View, store : Store) -> view::View {
+  // (what came back here keeps its place until the page is left: were the next row to slide under the pointer, the second
+  // press of a double one would take that back too)
+  let back : signals::Signal[Array[Int]] = signals::signal([])
+  let rows = fn() -> Array[Kit] {
+    let mut out = 0
+    collections::arr_filter(store.by_due(), fn(k) {
+      let next = k.passes(.Out) && out < overview_most
+      if next { out = out + 1 }
+      next || back.get().contains(k.id)
+    })
+  }
+  let everything = fn(end : view::View) {
+    end.show(fn() { store.count(.Out) > overview_most }, at_once=true, contents=true, fn(end) {
+      desktop_ui::Button(end, label=fn() { "Everything that is out" }, kind=.Ghost, size=.S, flush=.End, on_press=fn() { store.list(.Out) })
+    })
+  }
+  desktop_ui::ChartContainer(v, title=fn() { "Due back" }, end=everything, children=fn(card) {
+    desktop_ui::Table(card, label=fn() { "Due back" }, outdent=true, children=fn(table) {
+      desktop_ui::TableBody(table, children=fn(body) {
+        body.each(rows, fn(k) { k.id }, fn(slot, kit) {
+          overview_row(slot, store, fn() { kit.get() }, on_return=fn() {
+            back.set(collections::arr_concat(back.untracked(), [kit.untracked().id]))
+            store.take_back(kit.untracked())
+          })
+        })
+      })
+    })
+    card.show(fn() { rows().is_empty() }, at_once=true, contents=true, fn(v) {
+      desktop_ui::EmptyState(v, glyph=invar_icons::check(), title=fn() { "Nothing is out" }, description=fn() { "Lend something, and it stands here until it is back." })
+    })
+  })
+}
+
+fn overview_row(body : view::View, store : Store, kit : () -> Kit, on_return~ : () -> Unit) -> Unit {
+  desktop_ui::TableRow(body, label=fn() { kit().name }, on_press=fn() { store.open(signals::untracked(kit).id) }, children=fn(row) {
+    desktop_ui::TableCell(row, text=fn() { kit().name }, grow=2.0)
+    desktop_ui::TableCell(row, text=fn() { store.person(kit().loans[0].who).name }, ink=.Secondary)
+    desktop_ui::TableCell(row, width=112.0, children=fn(cell) { KitDue(cell, kit~) })
+    desktop_ui::TableCell(row, width=132.0, align=.End, children=fn(cell) { ReturnButton(cell, kit~, on_press=on_return) })
+  })
+}
+
+///| How many loans began in each of the weeks looked over; the last of them ends today.
+fn overview_chart(v : view::View, store : Store) -> view::View {
+  let weeks = fn() {
+    let count = store.weeks.get()
+    collections::arr_makei(count, fn(i) { weeks_from(count - i) })
+  }
+  let lent = fn() -> Array[Double] {
+    let begins = weeks()
+    let sums = Array::make(begins.length(), 0.0)
+    for k in store.kits.get() {
+      for l in k.loans {
+        let days = l.from.to_epoch_days() - begins[0].to_epoch_days()
+        if days >= 0 && days / 7 < sums.length() { sums[days / 7] = sums[days / 7] + 1.0 }
+      }
+    }
+    sums
+  }
+  desktop_ui::ChartContainer(v, title=fn() { "Lent each week" }, children=fn(card) {
+    desktop_ui::BarChart(
+      card,
+      label=fn() { "Lent each week" },
+      height=240.0, // (with its days as tall as the kinds beside it)
+      categories=fn() { collections::arr_map(weeks(), day_words) },
+      data=fn() { [desktop_ui::chart_data("lent", lent(), label="Lent")] },
+    )
+  })
+}
+
+///| One kind of equipment: how often it was lent in the weeks looked over, and in as many before them.
+#derive(Eq)
+struct KindLent {
+  kind : String
+  now : Int
+  before : Int
+}
+
+///| What was lent of each kind, the most first; a press lists the kind.
+fn overview_kinds(v : view::View, store : Store) -> view::View {
+  let rows = fn() {
+    let all = collections::arr_map(kinds, fn(kind) {
+      let of = collections::arr_filter(store.kits.get(), fn(k) { k.kind == kind.0 })
+      let sum = fn(before : Bool) { collections::arr_fold(of, 0, fn(sum, k) { sum + k.lent(store.weeks.get(), before~) }) }
+      KindLent::{ kind: kind.0, now: sum(false), before: sum(true) }
+    })
+    collections::arr_sort_by(all, fn(a, b) { if a.now == b.now { a.kind.compare_val(b.kind) } else { b.now - a.now } })
+    all
+  }
+  desktop_ui::ChartContainer(v, title=fn() { "Lent by kind" }, children=fn(card) {
+    desktop_ui::Table(card, label=fn() { "Lent by kind" }, outdent=true, children=fn(table) {
+      desktop_ui::TableHeader(table, children=fn(head) {
+        desktop_ui::TableRow(head, children=fn(row) {
+          desktop_ui::TableHead(row, text=fn() { "Kind" })
+          desktop_ui::TableHead(row, text=fn() { "Lent" }, width=64.0, align=.End)
+          desktop_ui::TableHead(row, text=fn() { "Before" }, width=72.0, align=.End)
+          desktop_ui::TableHead(row, text=fn() { "Change" }, width=80.0, align=.End)
+        })
+      })
+      desktop_ui::TableBody(table, children=fn(body) {
+        body.each(rows, fn(k) { k.kind }, fn(slot, k) {
+          desktop_ui::TableRow(slot, label=fn() { k.get().kind }, on_press=fn() { store.list(.All, search=k.untracked().kind) }, children=fn(row) {
+            desktop_ui::TableCell(row, text=fn() { k.get().kind })
+            desktop_ui::TableCell(row, text=fn() { "\{k.get().now}" }, width=64.0, align=.End)
+            desktop_ui::TableCell(row, text=fn() { "\{k.get().before}" }, width=72.0, align=.End, ink=.Secondary)
+            desktop_ui::TableCell(row, width=80.0, align=.End, children=fn(cell) { Changed(cell, by=fn() { k.get().now - k.get().before }) })
+          })
+        })
+      })
+    })
+  })
+}
+
+///| How much more or less it is, in the colours a `StatCard` says that in: a rise green, a fall red.
+fn Changed(parent : view::View, by~ : () -> Int) -> Unit {
+  parent.switch_by(fn() { by().compare(0) }, contents=true, fn(v, way) {
+    let ink : desktop_ui::Ink = if way > 0 { .Positive } else if way < 0 { .Danger } else { .Secondary }
+    desktop_ui::Body(v, text=fn() { desktop_ui::figure_text(by().to_double(), desktop_ui::figure_format(signed=true)) }, ink~, tabular=true, lines=.NoCut)
+  })
+}

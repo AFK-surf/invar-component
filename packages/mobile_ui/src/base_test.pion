@@ -1,3 +1,5 @@
+import "headless_core"
+import "hostapi"
 import "invar_icons"
 import "mobile_audit"
 import "mobile_tokens"
@@ -23,7 +25,7 @@ fn base_test_overs() -> Array[BaseTestOver] {
   let words = fn(v : view::View) { let _ = Body(v, text=fn() { "Words" }) }
   let menu = MenuHost::new()
   let edit = EditMenuHost::new()
-  let stacked = StackedMenuHost::new()
+  let stacked = MenuHost::new()
   let popover = PopoverHost::new()
   let sheet = SheetHost::new()
   let alert = AlertHost::new()
@@ -40,7 +42,7 @@ fn base_test_overs() -> Array[BaseTestOver] {
   [
     BaseTestOver::{ name: "menu", focus: "Menu Open", make: fn(p) { let _ = ContextMenu(p, host=menu) }, open: fn(f) { menu.show(f, fn() { [MenuItem::new("Copy", on_press=nothing)] }) }, close: fn() { menu.close() }, up: fn() { menu.is_open() } },
     BaseTestOver::{ name: "edit menu", focus: "Edit Menu", make: fn(p) { let _ = EditMenu(p, host=edit) }, open: fn(f) { edit.show(from=f, actions=fn() { [EditAction::new("Copy", on_press=nothing)] }) }, close: fn() { edit.close() }, up: fn() { edit.is_open() } },
-    BaseTestOver::{ name: "stacked menu", focus: "Menu Open", make: fn(p) { let _ = StackedMenu(p, host=stacked) }, open: fn(f) { stacked.open(f, fn() { [StackedMenuItem::leaf("Copy", on_press=nothing)] }) }, close: fn() { stacked.close() }, up: fn() { stacked.is_open() } },
+    BaseTestOver::{ name: "stacked menu", focus: "Menu Open", make: fn(p) { let _ = ContextMenu(p, host=stacked) }, open: fn(f) { stacked.show(f, fn() { [MenuItem::new("Copy", on_press=nothing)] }) }, close: fn() { stacked.close() }, up: fn() { stacked.is_open() } },
     BaseTestOver::{ name: "popover", focus: "Note", make: fn(p) { let _ = Popover(p, host=popover) }, open: fn(f) { popover.show(from=f, label=fn() { "Note" }, content=words) }, close: fn() { popover.close() }, up: fn() { popover.is_open() } },
     BaseTestOver::{ name: "sheet", focus: "Sheet", make: fn(p) { let _ = Sheet(p, host=sheet, content=words) }, open: fn(_f) { sheet.open() }, close: fn() { sheet.close() }, up: fn() { sheet.is_open() } },
     BaseTestOver::{ name: "alert", focus: "Cancel", make: fn(p) { let _ = Alert(p, host=alert) }, open: fn(_f) { alert.show(title=fn() { "Leave?" }, actions=fn() { [AlertAction::new("Cancel", on_press=nothing, style=AlertActionStyle::AlertCancel)] }) }, close: fn() { alert.close() }, up: fn() { alert.is_open() } },
@@ -258,6 +260,8 @@ test "overlays: one that begins with a field nobody named has the focus on its c
       t.press("Enter")
       mobile_audit::walk_on(t, 60)
       debug_assert(base_test_on(t) == card && !t.ime().0, "\{tag}: again, on \{base_test_on(t)}, keyboard \{t.ime().0}")
+      // (a sheet's grabber stands before it)
+      if sheet_too { t.tab() }
       t.tab()
       debug_assert(t.focused() is Some(n) && n.role == view::Role::TextField, "\{tag}: a Tab on, in its field: \{base_test_on(t)}")
       t.dispose()
@@ -605,6 +609,54 @@ test "overlays: in a phone drawn at half its size, every part of each is where a
     }
   }
   debug_assert(wrong == "", "drawn at half its size:\{wrong}")
+}
+
+test "base: what the library opens over a page is laid out once in the quiet where the host draws glyphs ahead, unseen and unsaid, and let go of; elsewhere not at all" {
+  let day = headless_core::CalDate::new(2026, 3, 16)
+  let sheet = SheetHost::new()
+  let reactions = ReactionPickerHost::new()
+  let color = ColorPickerHost::new()
+  let overs : Array[(String, (view::View) -> Unit)] = [
+    ("dates", fn(p) { let _ = DateSheet(p, host=sheet, value=fn() { None }, on_apply=fn(_r) { () }, today=day) }),
+    ("time", fn(p) { let _ = TimeSheet(p, host=sheet, value=fn() { 600 }, on_apply=fn(_m) { () }) }),
+    ("share", fn(p) {
+      let _ = ShareSheet(p, host=sheet, title=fn() { "Share" }, contacts=fn() { [] }, on_contact=fn(_i) { () }, quick=fn() { [ShareAction::{ label: "Copy", icon: invar_icons::link(), on_press: fn() { () } }] }, actions=fn() { [] })
+    }),
+    ("reactions", fn(p) { let _ = ReactionPicker(p, host=reactions) }),
+    ("colours", fn(p) { let _ = ColorPicker(p, host=color) }),
+  ]
+  for over in overs {
+    for ahead in [true, false] {
+      let t = ui::Tester::tree(fn(root : view::View) {
+        // (the Tester's own host, gone with it)
+        let host = hostapi::host()
+        host.glyphs_ahead_able = fn() { ahead }
+        host.glyphs_ahead = fn(_keys, _n) { () }
+        let _ = root.box(fn(p : view::View) -> Unit {
+          mobile_tokens::provide_theme(p, fn() { false })
+          let _ = p.fill().ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+          (over.1)(p)
+        })
+      }, w=390.0, h=852.0, platform=1)
+      let _ = t.frame(ms=0.0)
+      guard ui::view_tree() is Some(tree) else { return }
+      let (made, alive) = (tree.work().made, tree.alive())
+      let mut most = alive
+      for _i in 0..<150 {
+        let _ = t.frame(ms=16.0)
+        most = most.max(tree.alive())
+        debug_assert(t.all(view::Role::Dialog).length() == 0, "\{over.0}: read out unasked")
+        for d in t.drawn() { debug_assert(d.words == "" || d.alpha == 0.0, "\{over.0}: seen unasked: \{d.words}") }
+      }
+      debug_assert(tree.alive() == alive, "\{over.0}: \{tree.alive() - alive} nodes stay")
+      if ahead {
+        debug_assert(most > alive + 10 && tree.work().made - made < 2 * (most - alive), "\{over.0}: laid out once: \{tree.work().made - made} made, \{most - alive} at once")
+      } else {
+        debug_assert(tree.work().made == made, "\{over.0}: \{tree.work().made - made} nodes made for nothing")
+      }
+      t.dispose()
+    }
+  }
 }
 
 ///| Where everything drawn on a frame stands, how big and how opaque it is, one after another.

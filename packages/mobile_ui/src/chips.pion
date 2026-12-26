@@ -58,6 +58,7 @@ pub fn Chip(
   tone~ : mobile_tokens::Tone = mobile_tokens::Tone::Neutral,
   size~ : ChipSize = ChipSize::Regular,
 ) -> view::View {
+  let disabled = pressable_followed(parent, disabled)
   let (_, _, pad_x, _) = chip_measures(size)
   chip_in(parent, label~, selected~, on_press~, trailing_icon?=trailing_icon, count?=count, spoken?=spoken, disabled~, tone~, pad_x~, size~)
 }
@@ -189,6 +190,7 @@ fn chip_in(
         let _ = face.fills_across(view::Live::Is(true)).center()
       } else {
         let _ = strip_item(face).lines_up(view::Live::Is(Some(view::Along::Middle)))
+        pressable_on_face(hit, face)
       }
       let _ = Label(face, text=label, style=text_style, weight=mobile_tokens::w_choice, ink_by=ink, lines=Lines::One, trim=true)
       if trailing_icon is Some(_) || count is Some(_) {
@@ -317,6 +319,12 @@ struct ChipsPill {
   w : motion::NodeWay
   taken : signals::Ref[(Double, Double, Double)]
   stood : signals::Ref[(Int, Double, Double)]
+}
+
+///| The place of the one chosen where one always is (a segmented control, a strip or a bar of tabs): `selected`'s, and the
+///| first where that says none (`-1`). A press is measured against `selected` itself, so the first is told as any other is.
+fn chips_chosen(selected : () -> Int) -> () -> Int {
+  fn() { selected().max(0) }
 }
 
 ///| On choice `i`, still.
@@ -631,8 +639,11 @@ pub fn segment_widths(
 ///| `disabled`: drawn at `press_off_alpha`, taking no press, drag, focus or keys (a drag in hand is called off at once
 ///| and returns the pill without committing), handing gestures to what scrolls round it; external `selected` changes
 ///| still update the pill and words.
+///| `selected` is the chosen one's place in `labels`. One always is: the first where it says none, `-1`.
 ///| `names` (followed): what each segment is said as where that is more than its label (a bare number beside another row of
 ///| them), its label else.
+///| `is_disabled` (followed), told a segment's place: one that cannot be chosen now, drawn at `press_off_alpha`, the rest as
+///| ever; the capsule let go on it goes back.
 ///| `wraps`: when `true`, the segments wrap onto multiple lines (`sp_4` between lines, `seg_gap` between items), each
 ///| fading its own `Pill` capsule in and out on `m_choose` with full `hit` reach and `Role::Radio` semantics.
 #render_thread
@@ -647,7 +658,9 @@ pub fn Segmented(
   disabled~ : () -> Bool = fn() { false },
   size~ : SegmentedSize = SegmentedSize::Regular,
   names~ : () -> Array[String] = fn() { [] },
+  is_disabled? : (Int) -> Bool,
 ) -> view::View {
+  let disabled = pressable_followed(parent, disabled)
   // (a compact switch's band reaches past its `36pt` above and below, so it takes only its capsule's height; a regular
   // one is as tall as its band)
   let compact = size == SegmentedSize::Compact
@@ -665,10 +678,24 @@ pub fn Segmented(
   }
   let n = fn() { labels().length() }
   let off = pressable_off_in(parent, disabled)
+  let told = selected
+  let selected = chips_chosen(told)
   let pick = fn(i : Int) -> Unit {
-    if !signals::untracked(off) && i != signals::untracked(selected) {
+    if !signals::untracked(off) && i != signals::untracked(told) && !(is_disabled is Some(f) && signals::untracked(fn() { f(i) })) {
       mobile_tokens::haptic_select()
       on_select(i)
+    }
+  }
+  // (segment `idx` in `slot`: whether it is off, with the rest or by itself)
+  let segment_off = fn(slot : view::View, idx : Int) -> () -> Bool {
+    pressable_off_in(slot, match is_disabled {
+      Some(f) => fn() { disabled() || f(idx) }
+      None => disabled
+    })
+  }
+  let segment_fades = fn(it : view::View, idx : Int) -> Unit {
+    if is_disabled is Some(f) {
+      let _ = it.group_alpha(view::Live::By(fn() { if f(idx) && !disabled() { mobile_tokens::press_off_alpha } else { 1.0 } }))
     }
   }
   if wraps {
@@ -683,9 +710,10 @@ pub fn Segmented(
       .shrink(view::Live::Is(0.0))
       .group_alpha(view::Live::By(fn() { if disabled() { mobile_tokens::press_off_alpha } else { 1.0 } }))
       follow_words(row, labels, fn(slot, name, idx) {
-        let off = pressable_off_in(slot, disabled)
-        let _ = rg.item(slot, fn() { idx }, said(idx, name), disabled=off, fn(it : view::View, _ri : headless::RadioItem) -> Unit {
+        let off = segment_off(slot, idx)
+        let segment = rg.item(slot, fn() { idx }, said(idx, name), disabled=off, fn(it : view::View, _ri : headless::RadioItem) -> Unit {
           pressable_made(it, off)
+          segment_fades(it, idx)
           let _ = it.min_height(view::Live::Is(Some(reach))).min_width(view::Live::Is(Some(reach))).shrink(view::Live::Is(0.0)).center()
           if compact {
             let _ = it.margin(view::Live::By(fn() { let y = -((reach - chips_seg_face(it, seg_h, text_style)).max(0.0) / 2.0); (0.0, y, 0.0, y) }))
@@ -715,6 +743,7 @@ pub fn Segmented(
             }, trim=true)
           })
         })
+        let _ = segment.on_press(fn() { pick(idx) })
       })
     })
   }
@@ -723,7 +752,7 @@ pub fn Segmented(
     // (each segment's words at the size drawn now, Dynamic Type followed: measured once a size and once they change,
     // never as the pill goes nor as the room does)
     let words = signals::computed_ref(fn(_was : Option[Array[Double]]) -> Array[Double] {
-      let text_px = text_style.size() * mobile_tokens::type_scale()
+      let text_px = mobile_tokens::style_size_of(inner, text_style)
       let out : Array[Double] = []
       for s in labels() {
         out.push(words_width(inner, s, text_style, size=text_px, weight=mobile_tokens::w_choice).ceil())
@@ -777,7 +806,7 @@ pub fn Segmented(
       // (with motion reduced: how far the pill has faded in where it stands, and where and how wide the one it left is)
       let fade = motion::NodeWay::new(1.0)
       let left_at : signals::Ref[(Double, Double)] = ui::ref_new((0.0, 0.0))
-      let now_geometry = fn() { signals::untracked(fn() { geometry(row.laid_size().0) }) }
+      let now_geometry = fn() { signals::untracked(fn() { geometry(base_placed_size(row).0) }) }
       // (from where it is drawn, as fast as it goes then or as `speed` says: a finger's, let go)
       let go = fn(to : Int, speed : Option[(Double, Double)]) -> Unit {
         let (starts, ws) = now_geometry()
@@ -847,7 +876,7 @@ pub fn Segmented(
       // (how lit segment `i` is as `it` is drawn: by how much of it the pill covers, crossed from the one it left as it
       // fades in)
       let lit = fn(it : view::View, i : Int) -> Double {
-        let (starts, ws) = geometry(signals::untracked(fn() { row.laid_size() }).0)
+        let (starts, ws) = geometry(base_placed_size(row).0)
         let (x, w) = pill_on.shown(it, starts, ws)
         if follow_size(ws, i) <= 0.0 {
           // (not laid out yet, or just taken away)
@@ -947,9 +976,10 @@ pub fn Segmented(
         }
       })
       follow_words(row, labels, fn(slot, name, idx) {
-        let off = pressable_off_in(slot, disabled)
-        let _ = rg.item(slot, fn() { idx }, said(idx, name), disabled=off, fn(it : view::View, _ri : headless::RadioItem) -> Unit {
+        let off = segment_off(slot, idx)
+        let segment = rg.item(slot, fn() { idx }, said(idx, name), disabled=off, fn(it : view::View, _ri : headless::RadioItem) -> Unit {
           pressable_made(it, off)
+          segment_fades(it, idx)
           let _ = it.height(view::Live::Is(Some(reach))).center()
           if fill {
             let _ = gives_way(it)
@@ -963,6 +993,7 @@ pub fn Segmented(
             mobile_tokens::lerp_color(th.ink2, th.ink, lit(it, idx).max(pressed.shown(it)))
           }, trim=true)
         })
+        let _ = segment.on_press(fn() { pick(idx) })
       })
     })
   }).fills_across(view::Live::Is(true))
@@ -975,8 +1006,8 @@ let chips_wrap_line : Double = mobile_tokens::sp_4
 ///| horizontal row that wraps onto new lines (`sp_8` between items, `sp_4` between lines; a `Chip` in it takes its
 ///| finger's band less that room, so two lines' bands meet and never cross: its capsules `8pt` apart on iOS and `12dp`
 ///| on Android, a compact one's `16pt` and `20dp`). With `flush=false`
-///| (default), stands `page_x` in from the sides (less what `PageInset` already laid in); with `flush=true`, adds no
-///| horizontal padding so it sits inside a `WellGroup` or `PageInset` without double indents.
+///| (default), stands `page_x` in from the sides, and in a `PageInset` of any side on that one's line; with `flush=true`, adds
+///| no horizontal padding: inside a `WellGroup`.
 #render_thread
 pub fn ChipWrap(
   parent : view::View,
@@ -995,7 +1026,11 @@ pub fn ChipWrap(
     .shrink(view::Live::Is(0.0))
     strip_wraps_ctx.provide_is(v, true)
     if !flush {
-      let _ = v.padding(page_x_padding(v))
+      // (laid in already, by however much, it stands on the line of what stands beside it there)
+      let _ = v.padding(view::Live::By(fn() {
+        let x = if edge_taken(v) > 0.0 { 0.0 } else { page_side(v) }
+        (x, 0.0, x, 0.0)
+      }))
     }
     match label {
       Some(l) => said_group(v, l)
@@ -1009,22 +1044,28 @@ pub fn ChipWrap(
 ///| chip): the compact capsule (`cap_compact_h` tall, `cap_compact_pad` in from its ends, a quiet pill under it, or a
 ///| tinted capsule with matching `tone_ink` when `active`), `icon` (none: words alone, `cap_compact_glyph`,
 ///| `cap_compact_gap` before them; `active_icon`, when given, leads while `active`, such as `"check"`) and `label` in
-///| Subheadline at `w_choice`, in the primary ink once `set`, else secondary, and in `tone`'s ink while `active`
-///| (`Accent` by default); pressed, it sinks and is washed; its finger's reach is `hit(p)` tall round it without taking
-///| more room across.
+///| Subheadline at `w_choice`, in the primary ink once `set`, else secondary, and in `tone`'s ink (`Accent` by default) while `active`;
+///| pressed, it sinks and is washed; its finger's reach is `hit(p)` tall round it without taking more room across. With
+///| `active` it is a filter, told on or off and ticking as it turns; `disabled`: drawn at `press_off_alpha`, no press.
 #render_thread
 pub fn MetaChip(
   parent : view::View,
   label~ : () -> String,
   on_press~ : () -> Unit,
   set~ : () -> Bool = fn() { false },
-  active~ : () -> Bool = fn() { false },
+  active? : () -> Bool,
   icon? : invar_icons::Icon,
   active_icon? : invar_icons::Icon,
+  disabled~ : () -> Bool = fn() { false },
   tone~ : mobile_tokens::Tone = mobile_tokens::Tone::Accent,
 ) -> view::View {
-  Pressable(parent, label~, on_press~, feel=PressFeel::None, children=fn(hit : view::View) -> Unit {
+  let disabled = pressable_followed(parent, disabled)
+  let haptic = if active is Some(_) { Haptic::Select } else { Haptic::None }
+  let told = active
+  let active = told.unwrap_or(fn() { false })
+  Pressable(parent, label~, on_press~, feel=PressFeel::None, selected?=told, haptic~, disabled~, children=fn(hit : view::View) -> Unit {
     let _ = hit
+    .group_alpha(view::Live::By(fn() { (if disabled() { mobile_tokens::press_off_alpha } else { 1.0 }) * menu_trigger_alpha(hit) }))
     .min_height(view::Live::By(fn() { Some(hit_of(hit)) }))
     .lines_up(view::Live::Is(Some(view::Along::Middle)))
     .lies_along(view::Live::Is(view::Lies::Middle))

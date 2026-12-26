@@ -1,4 +1,4 @@
-///| Composable horizontal swipe-to-reveal action shell (`SwipeRow`, `SwipeHost`, `SwipeAction`, `SwipeActionTone`).
+///| Composable horizontal swipe-to-reveal action shell (`SwipeRow`, `SwipeAction`, `SwipeActionTone`).
 ///|
 ///| One reusable shell wrapping any row content (`ListRow`, `TransactionRow`, or custom row bodies) without modifying
 ///| the wrapped row's signature or visual layout.
@@ -10,9 +10,9 @@
 ///| - **Zero relayout during swipe**: horizontal follow and spring settle run exclusively on the compositor layer via
 ///|   `mobile_tokens::moved_by_way_on_pixels` (`laid == 0`) and `mobile_tokens::go_way` (`m_snap_pt`).
 ///| - **Vertical scroll handoff**: `View::claims` yields vertical and diagonal gestures (`!(|dx| > slop && |dx| > |dy|)`)
-///|   to an enclosing `ScrollColumn` / `Scroll`.
-///| - **Mutual exclusion & lifecycle**: `SwipeHost` ensures at most one row in a list is open at a time, automatically
-///|   closing the previously open row on new drag, row-body tap, or scroll, and cleans up via `View::owns` on unmount.
+///|   to an enclosing `ScrollColumn` / `Scroll`; a finger from the edge a pushed page goes back by is its `NavStack`'s.
+///| - **One row open at a time** (`a_rows`), nothing said by the list: a drag of another row, a tap on any row or a
+///|   scroll of what holds the open one shuts it.
 
 import "headless_core"
 import "invar_icons"
@@ -53,108 +53,6 @@ pub fn swipe_action(
   on_press~ : () -> Unit,
 ) -> SwipeAction {
   SwipeAction::{ label, icon, tone, on_press }
-}
-
-///| Per-list mutual-exclusion handle ensuring at most one `SwipeRow` is open at a time (zero global mutable state).
-pub struct SwipeHost {
-  priv open_id : signals::Signal[Option[Int]]
-  priv next_id : signals::Ref[Int]
-  priv closers : Map[Int, () -> Unit]
-}
-
-///| Create a new `SwipeHost` for a list of `SwipeRow`s.
-pub fn SwipeHost::new() -> SwipeHost {
-  SwipeHost::{
-    open_id: signals::signal(None),
-    next_id: ui::ref_new(1),
-    closers: Map::new(),
-  }
-}
-
-///| Whether any row registered with this host is currently open (tracked).
-pub fn SwipeHost::has_open(self : SwipeHost) -> Bool {
-  self.open_id.get() is Some(_)
-}
-
-///| Number of currently mounted rows registered with this host.
-pub fn SwipeHost::mounted_count(self : SwipeHost) -> Int {
-  self.closers.length()
-}
-
-///| Register a mounted row's close callback and return its unique host-scoped id (O(1)).
-fn SwipeHost::register(self : SwipeHost, close : () -> Unit) -> Int {
-  let id = self.next_id.v
-  self.next_id.v = id + 1
-  self.closers.set(id, close)
-  id
-}
-
-///| Unregister a row on unmount and clear `open_id` if it was open (O(1), zero array copy).
-fn SwipeHost::unregister(self : SwipeHost, id : Int) -> Unit {
-  let _ = self.closers.remove(id)
-  if self.open_id.untracked() == Some(id) {
-    self.open_id.set(None)
-  }
-}
-
-///| Close a specific row id if still mounted (O(1)).
-fn SwipeHost::close_id(self : SwipeHost, id : Int) -> Unit {
-  match self.closers.get(id) {
-    Some(close) => close()
-    None => ()
-  }
-}
-
-///| Claim the open slot for `id`, closing any previously open sibling row first.
-fn SwipeHost::claim(self : SwipeHost, id : Int) -> Unit {
-  match self.open_id.untracked() {
-    Some(prev) if prev != id => self.close_id(prev)
-    _ => ()
-  }
-  if self.open_id.untracked() != Some(id) {
-    self.open_id.set(Some(id))
-  }
-}
-
-///| Release the open slot if currently held by `id`.
-fn SwipeHost::release(self : SwipeHost, id : Int) -> Unit {
-  if self.open_id.untracked() == Some(id) {
-    self.open_id.set(None)
-  }
-}
-
-///| Whether a sibling row other than `id` is currently open (tracked).
-fn SwipeHost::other_open(self : SwipeHost, id : Int) -> Bool {
-  match self.open_id.get() {
-    Some(cur) => cur != id
-    None => false
-  }
-}
-
-///| Close whichever row is currently open in this host.
-pub fn SwipeHost::close_all(self : SwipeHost) -> Unit {
-  match self.open_id.untracked() {
-    Some(prev) => {
-      self.open_id.set(None)
-      self.close_id(prev)
-    }
-    None => ()
-  }
-}
-
-///| Bind a vertical `Scroll` on `on` so scrolling closes any open row in this host; disposed when `on` unmounts.
-pub fn SwipeHost::close_on_scroll(self : SwipeHost, on : view::View, scroll : view::Scroll) -> Unit {
-  let last = ui::ref_new(signals::untracked(fn() { scroll.drawn_now() }))
-  let _ = on.reacts(
-    fn() { scroll.drawn_now() },
-    fn(now : Double) -> Unit {
-      if (now - last.v).abs() > 1.0 {
-        last.v = now
-        self.close_all()
-      }
-    },
-    at_start=false,
-  )
 }
 
 ///| Pure helper computing tray width for `actions`.
@@ -281,14 +179,14 @@ fn swipe_action_button(
 ///| - By the keyboard the arrow the row moves along opens a side (`Left` the trailing), its first action focused;
 ///|   `Escape`, the arrow back or an action run closes it, the focus back on the row. A screen reader opens a side by a
 ///|   button named by its actions, and closes it by another.
-///| - Pass a shared `SwipeHost` across rows in a list for mutual exclusion (at most one row open).
+///| - One row of the window stands open at a time, and shuts as what it stands in is scrolled.
+///| - An action's `on_press` runs as a change of the person's: a row it deletes goes and the rows under it close up.
 ///| - Pass `disabled` to block dragging and immediately close if disabled mid-drag or while open.
 #render_thread
 pub fn SwipeRow(
   parent : view::View,
   leading~ : () -> Array[SwipeAction] = fn() { [] },
   trailing~ : () -> Array[SwipeAction] = fn() { [] },
-  host? : SwipeHost,
   disabled~ : () -> Bool = fn() { false },
   label~ : () -> String = fn() { "" },
   on_open? : (headless_core::SwipeSide) -> Unit,
@@ -308,7 +206,8 @@ pub fn SwipeRow(
   let leading_w = fn() { swipe_tray_width(leading()) }
   let trailing_w = fn() { swipe_tray_width(trailing()) }
   let close_gen : signals::Ref[Int] = ui::ref_new(0)
-  let row_id : signals::Ref[Int] = ui::ref_new(0)
+  let rows = rows_of(parent)
+  let me = rows.member()
   let root_ref : signals::Ref[Option[view::View]] = ui::ref_new(None)
   // (what a finger caught of it as it settled)
   let caught_by : signals::Ref[Option[Caught]] = ui::ref_new(None)
@@ -330,7 +229,10 @@ pub fn SwipeRow(
     false
   }
 
-  let snap_to = fn(side : headless_core::SwipeSide, velocity_ps : Double, notify_host : Bool) -> Unit {
+  // (shut by another opened, by a scroll; said once it can be)
+  let shut : signals::Ref[() -> Unit] = ui::ref_new(fn() { () })
+  // (`tells`: the window's other rows told, unless they shut it)
+  let snap_to = fn(side : headless_core::SwipeSide, velocity_ps : Double, tells : Bool) -> Unit {
     stop_close_timer()
     let target = match side {
       headless_core::SwipeSide::Leading => signals::untracked(leading_w)
@@ -342,17 +244,11 @@ pub fn SwipeRow(
     let gen = close_gen.v
     if side != headless_core::SwipeSide::Closed {
       shown_side.set(side)
-      if notify_host {
-        match host {
-          Some(h) => h.claim(row_id.v)
-          None => ()
-        }
+      if tells {
+        rows.opened(me, shut.v)
       }
-    } else if notify_host {
-      match host {
-        Some(h) => h.release(row_id.v)
-        None => ()
-      }
+    } else if tells {
+      rows.let_go(me)
     }
     // (closing with the focus on one of its actions: back to what had it, before they take none)
     if side == headless_core::SwipeSide::Closed && focus_from.v is Some(id) {
@@ -396,7 +292,7 @@ pub fn SwipeRow(
     }
   }
 
-  let close_from_host = fn() -> Unit {
+  shut.v = fn() {
     dragging.set(false)
     snap_to(headless_core::SwipeSide::Closed, 0.0, false)
   }
@@ -422,7 +318,8 @@ pub fn SwipeRow(
             // (closing first: what it does to the actions changes nothing on their way out)
             let run = signals::untracked(item).on_press
             snap_to(headless_core::SwipeSide::Closed, 0.0, true)
-            run()
+            // (a person's act: a row it takes away has the others close up, not jump)
+            view::transition(run)
           }
         })
       })
@@ -470,15 +367,20 @@ pub fn SwipeRow(
       ))
     }))
 
-    // Register with SwipeHost and unregister on unmount via owns
-    match host {
-      Some(h) => {
-        let id = h.register(close_from_host)
-        row_id.v = id
-        let _ = r.owns(fn() { h.unregister(id) })
+    let _ = r.owns(fn() { rows.let_go(me) })
+    // (open, it follows what scrolls it, and shuts once that has gone more than a point)
+    let from : signals::Ref[Option[Double]] = ui::ref_new(None)
+    r.reacts(fn() {
+      match r.scroll_holding() {
+        Some(s) if open_side.get() != headless_core::SwipeSide::Closed => Some(s.drawn_now())
+        _ => None
       }
-      None => ()
-    }
+    }, at_start=false, fn(at : Option[Double]) {
+      match at {
+        Some(y) if from.v is Some(y0) => if (y - y0).abs() > 1.0 { rows.shut_open() }
+        _ => from.v = at
+      }
+    })
 
     // Reactive disabled guard: if disabled flips true mid-drag or while open, immediately close
     let _ = r.reacts(
@@ -505,14 +407,8 @@ pub fn SwipeRow(
     // opens them there; the keyboard by the arrow the row moves along)
     let opener = fn(actions : () -> Array[SwipeAction], side : headless_core::SwipeSide) {
       while_any(r, actions, fn(r : view::View) -> Unit {
-        let _ = r.box(fn(o : view::View) -> Unit {
-          let _ = o
-          .over(view::Live::Is(true))
-          .takes(fn(_w : Double, _h : Double, _t : Double) -> Array[(Double, Double, Double, Double)] { [] })
-          .hides(view::Live::By(fn() { open_side.get() != headless_core::SwipeSide::Closed || off() }))
-          .says(view::Live::By(fn() { Some(view::said(view::Role::Button, label=(words_here(o).common.titled)(words_here(o).nav.show_actions, swipe_row_actions_said(actions(), [], words_here(o).common.sep)), actions=[view::Action::Activate])) }))
-          .on_press(fn() { open_by_hand(side) })
-        })
+        let _ = pressable_offer(r, fn() { (words_here(r).common.titled)(words_here(r).nav.show_actions, swipe_row_actions_said(actions(), [], words_here(r).common.sep)) }, fn() { open_by_hand(side) })
+        .hides(view::Live::By(fn() { open_side.get() != headless_core::SwipeSide::Closed || off() }))
       })
     }
     opener(leading, headless_core::SwipeSide::Leading)
@@ -564,7 +460,8 @@ pub fn SwipeRow(
     let _ = r.box(fn(fg : view::View) -> Unit {
       // (pressed on its words it is swiped, never those picked where the page's are)
       words_pressed(fg)
-      let _ = surface(fg, fg_surface, radius=SurfaceRadius::Keep)
+      // (a piece of what the row stands on, not one more on it: a grey group's lines are cut in it as in a plain row)
+      let _ = surface_drawn(fg, fg_surface, radius=SurfaceRadius::Keep, part_of=true)
       let _ = mobile_tokens::moved_by_way_on_pixels(
         fg,
         slide_way,
@@ -596,7 +493,7 @@ pub fn SwipeRow(
         let cur = slide_way.value_at(r.cause_at())
         let ldx = base_along_reading(fg, dx)
         cur.abs() > 0.5 || (ldx > 0.0 && leading_w > 0.0) || (ldx < 0.0 && trailing_w > 0.0)
-      })
+      }, from=fn(x : Double, _y : Double) -> Bool { !nav_stack_takes_back(fg, fg.rect().0 + x) })
       .on_drag(fn(d : view::Drag) -> Unit {
         let (leading_w, trailing_w) = signals::untracked(fn() { (leading_w(), trailing_w()) })
         if signals::untracked(off) || (leading_w <= 0.0 && trailing_w <= 0.0) {
@@ -620,10 +517,7 @@ pub fn SwipeRow(
             slop_shifted.v = false
             close_gen.v = close_gen.v + 1
             dragging.set(true)
-            match host {
-              Some(h) => h.claim(row_id.v)
-              None => ()
-            }
+            rows.opened(me, shut.v)
           }
           view::DragIs::Moved => {
             if !claimed.v {
@@ -686,40 +580,22 @@ pub fn SwipeRow(
       })
 
       // Wrapped row body (ListRow, TransactionRow, or any custom row)
+      row_here(r, face=fg)
       children(fg)
       let look = fn() { alone.set(fg.tree.first_focusable_in(fg.id()) is None) }
       look()
       let _ = fg.owns(fg.on_layout(fn(_x : Double, _y : Double, _w : Double, _h : Double) { look() }))
       focus_ring_on(fg, by=r, inside=true)
 
-      // Dismiss catcher over foreground body while this row or a sibling host row is open
+      // Dismiss catcher over foreground body while this row or another is open
       let _ = fg.box(fn(catcher : view::View) -> Unit {
-        let needs_catch = fn() -> Bool {
-          if open_side.get() != headless_core::SwipeSide::Closed {
-            true
-          } else {
-            match host {
-              Some(h) => h.other_open(row_id.v)
-              None => false
-            }
-          }
-        }
-        let needs_catch_now = fn() -> Bool {
-          if open_side.untracked() != headless_core::SwipeSide::Closed {
-            true
-          } else {
-            match host {
-              Some(h) => signals::untracked(fn() { h.other_open(row_id.v) })
-              None => false
-            }
-          }
-        }
+        let needs_catch = fn() -> Bool { open_side.get() != headless_core::SwipeSide::Closed || rows.other_open(me) }
         let _ = catcher
         .over(view::Live::Is(true))
         .hides(view::Live::By(fn() { !needs_catch() }))
         .says(view::Live::By(fn() { Some(view::said(view::Role::Button, label=words_here(catcher).nav.close_actions, actions=[view::Action::Activate])) }))
         .takes(fn(w : Double, h : Double, _t : Double) -> Array[(Double, Double, Double, Double)] {
-          if needs_catch_now() { [(0.0, 0.0, w, h)] } else { [] }
+          if signals::untracked(needs_catch) { [(0.0, 0.0, w, h)] } else { [] }
         })
         .on_press(fn() {
           // (a press that caught it on its way only lets it go on)
@@ -729,10 +605,7 @@ pub fn SwipeRow(
           if open_side.untracked() != headless_core::SwipeSide::Closed {
             snap_to(headless_core::SwipeSide::Closed, 0.0, true)
           } else {
-            match host {
-              Some(h) => h.close_all()
-              None => ()
-            }
+            rows.shut_open()
           }
         })
       })

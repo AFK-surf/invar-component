@@ -145,7 +145,7 @@ fn glyph_ink_on(v : view::View, ink : Ink) -> Int64 {
 ///| Invar still cuts it last, with an ellipsis: it has no cut without one); `Max(n)`, wrapped, at most `n` lines, the
 ///| last cut with an ellipsis; `Wrap`, as many lines as it needs; `NoCut`, one line that never gives way and is never
 ///| cut (a button's word, a status chip's, a toolbar's label in a narrow row: it keeps its whole width, `Label`'s
-///| `cut=false`).
+///| `cut=false`). Words that show cut say themselves whole in the system's tip as the pointer comes to them (`a_words_cut`).
 #derive(Eq)
 pub enum Lines {
   One
@@ -173,6 +173,14 @@ fn text_page_picked(v : view::View) -> Bool {
 fn text_picked_here(v : view::View) -> Bool {
   match v.lent(view::runs_picker) {
     Some(f) => !physical_equal(f, text_unpicked)
+    None => false
+  }
+}
+
+///| Whether a control round `v` has its words pressed, not read (`words_pressed`).
+fn text_pressed_here(v : view::View) -> Bool {
+  match v.lent(view::runs_picker) {
+    Some(f) => physical_equal(f, text_unpicked)
     None => false
   }
 }
@@ -266,6 +274,7 @@ pub fn Label(
   }
   // (one line kept whole: never squeezed by its row, never cut)
   let whole = !wrap && (lines == Some(Lines::NoCut) || !cut)
+  words_cut_tells(parent)
   parent.box(loc=loc, fn(v : view::View) -> Unit {
     // (its role and a micro step it was asked in, said on its own node first: what the gates read of it)
     if role != desktop_tokens::TextRole::Prose {
@@ -379,25 +388,84 @@ pub fn Label(
   })
 }
 
-///| How wide `text` is drawn on one line in `v` by a `Label` of `style` at `weight` (tracked), its figures all as wide
-///| where `tabular`: in the suite's face, at the size words are drawn at there, with its style's tracking. Asked where the
-///| words, their look or the room change, never as a frame is drawn.
-pub fn words_width(v : view::View, text : String, style : desktop_tokens::TextStyle, weight : Int, tabular~ : Bool = false) -> Double {
+///| How words are set to be measured: the size they are drawn at, their weight, their face and its figures, their
+///| tracking.
+#derive(Eq)
+struct TextSet {
+  size : Double
+  weight : Int
+  bits : Int
+  tracking : Double
+}
+
+///| How a `Label` of `style` at `weight` sets its words in `v` (tracked): the suite's face, at the size words are drawn at
+///| there, with its style's tracking, its figures all as wide where `tabular`.
+fn text_set(v : view::View, style : desktop_tokens::TextStyle, weight : Int, tabular : Bool) -> TextSet {
   let face = desktop_tokens::theme(v).face_of(style)
   let size = desktop_tokens::style_size_of(v, style)
   let bits = hostapi::style_face(face) | (if tabular { hostapi::style_tabular } else { 0 })
-  ui::measure_text_width(text, size, weight=desktop_tokens::snap_weight(weight), style_bits=bits, tracking=style.tracking_sized(face, desktop_tokens::scaled_font_size(style, desktop_tokens::type_scale_here(v))) * size)
+  let tracking = style.tracking_sized(face, desktop_tokens::scaled_font_size(style, desktop_tokens::type_scale_here(v))) * size
+  TextSet::{ size, weight: desktop_tokens::snap_weight(weight), bits, tracking }
+}
+
+///| How wide `text` is drawn on one line set so.
+fn TextSet::width(self : TextSet, text : String) -> Double {
+  ui::measure_text_width(text, self.size, weight=self.weight, style_bits=self.bits, tracking=self.tracking)
+}
+
+///| How wide `text` is drawn on one line in `v` by a `Label` of `style` at `weight` (tracked), its figures all as wide
+///| where `tabular`. Asked where the words, their look or the room change, never as a frame is drawn; of many words at
+///| once, `TextWidths` is asked.
+pub fn words_width(v : view::View, text : String, style : desktop_tokens::TextStyle, weight : Int, tabular~ : Bool = false) -> Double {
+  text_set(v, style, weight, tabular).width(text)
+}
+
+///| How wide each of a list's words is drawn, asked of all of them again as the list changes: only what is new to it is
+///| measured (one takes a host longer than all else a change does for it). It knows the words asked for last, no others.
+struct TextWidths {
+  mut set : Option[(TextSet, Int)]
+  mut known : Map[String, Double]
+}
+
+///|
+fn TextWidths::new() -> TextWidths {
+  TextWidths::{ set: None, known: Map::new() }
+}
+
+///| What tells how wide one of the list's words is drawn in `v` by a `Label` of `style` at `weight` (tracked), made once
+///| each time all of them are asked for.
+fn TextWidths::asked(self : TextWidths, v : view::View, style : desktop_tokens::TextStyle, weight : Int) -> (String) -> Double {
+  // (measured anew as well where a face has come)
+  let set = (text_set(v, style, weight, false), v.words_redone())
+  let was = if self.set == Some(set) { self.known } else { Map::new() }
+  let now : Map[String, Double] = Map::new()
+  self.set = Some(set)
+  self.known = now
+  fn(text) {
+    match now.get(text) {
+      Some(w) => w
+      None => {
+        let w = match was.get(text) {
+          Some(w) => w
+          None => set.0.width(text)
+        }
+        now.set(text, w)
+        w
+      }
+    }
+  }
 }
 
 ///| A title: `level` `1` (or less) Title1 (`24`), `2` Title2 (`20`), `3` Title3 (`18`), `4` (or more) Headline (`16`),
-///| in `ink`, on one line a row may squeeze unless `lines` says otherwise.
+///| in `ink`, on a second line where it needs one, then cut, unless `lines` says otherwise. Read out as a heading; a figure set as large
+///| (`tabular`) as words.
 #render_thread
 pub fn Title(
   parent : view::View,
   text~ : () -> String,
   level~ : Int = 1,
   ink~ : Ink = Ink::Primary,
-  lines~ : Lines = Lines::One,
+  lines~ : Lines = Lines::Max(2),
   tabular~ : Bool = false,
   centered~ : Bool = false,
 ) -> view::View {
@@ -410,7 +478,16 @@ pub fn Title(
   } else {
     desktop_tokens::TextStyle::Headline
   }
-  Label(parent, text=text, style=style, ink=ink, tabular=tabular, centered=centered, lines=lines)
+  let v = Label(parent, text=text, style=style, ink=ink, tabular=tabular, centered=centered, lines=lines)
+  if tabular { v } else { text_heads(v, text) }
+}
+
+///| `v` read out as a heading saying `text` (followed; `""`: as none), what a reader goes by through a window. `v`.
+fn text_heads(v : view::View, text : () -> String) -> view::View {
+  v.says(view::Live::By(fn() {
+    let words = text()
+    if words == "" { None } else { Some(view::said(view::Role::Heading, label=words)) }
+  }))
 }
 
 ///| Body text (`13`), or Footnote (`12`) where `compact`, in `ink`, wrapped unless `lines` says otherwise.

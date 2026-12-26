@@ -1,0 +1,202 @@
+///| Numbers as people write them, read (`number_plain`, `number_parse`), written (`number_format`), kept within bounds and
+///| stepped: one reader and one writer for every field of figures (`NumberInput`, `AmountField`).
+
+///| As far as a `Double` holds every whole number (2⁵³): past it none has places.
+let number_most : Double = 9.007199254740992e15
+
+///| As far as one is written in figures; past it as a `Double` is (`1e+20`).
+let number_written_most : Double = 9.0e18
+
+///| The most places a number is written with: as many figures of a `Double` as are its own (`0.1 × 3` is `0.3`).
+let number_places_most : Int = 12
+
+///| What stands for each mark a number is written with in the writings and the money people paste it from; a sign of money
+///| and a per cent say nothing of the number, and what turns the way it is written is no part of it.
+let number_marks : Array[(String, Array[String])] = [
+  (",", ["，", "٬"]),
+  (".", ["．", "٫"]),
+  ("-", ["−", "－", "–"]),
+  ("+", ["＋"]),
+  ("'", ["’"]),
+  ("", ["\u{200E}", "\u{200F}", "\u{61C}"]),
+  (" ", ["\u{A0}", "\u{2009}", "\u{202F}", "\u{3000}", "\t", "\r", "\n", "%", "％", "$", "€", "£", "¥", "￥", "₩", "₹"]),
+]
+
+///| `v` kept within `lo … hi` (one not said: no bound there).
+fn number_clamp(v : Double, lo? : Double, hi? : Double) -> Double {
+  match (lo, hi) {
+    (Some(a), _) if v < a => a
+    (_, Some(b)) if v > b => b
+    _ => v
+  }
+}
+
+///| `v` written with exactly `places` places (half away from zero), a `-` before it where it is under `0`; `places` not said,
+///| with as many as it has. `separator` (`.` or `,`) before them; `grouped`: its whole digits by three, the other of the two
+///| between. No number (NaN, infinite) is `""`.
+fn number_format(v : Double, places? : Int, separator~ : String = ".", grouped~ : Bool = false) -> String {
+  if !(v.abs() <= 1.0e300) {
+    return ""
+  }
+  let words = match places {
+    Some(p) => number_fixed(v, p)
+    None if (v - v.round()).abs() < 1.0e-12 && v.abs() <= number_most => v.round().to_int64().to_string()
+    None => {
+      let mut p = 0
+      while p < number_places_most && (number_fixed(v, p).to_double().unwrap_or(0.0) - v).abs() > v.abs() * 1.0e-15 {
+        p = p + 1
+      }
+      number_fixed(v, p)
+    }
+  }
+  let words = if grouped { digits_grouped(words) } else { words }
+  if separator == "," { words.replace(",", " ").replace(".", ",").replace(" ", ".") } else { words }
+}
+
+///| `text` as typed in a field that groups its number, without the marks between: `1,2345`, a figure put after `1,234`, is
+///| 12345 there. One that has them after its point is written another way (`1.234,50`), and stays as it is.
+fn number_ungrouped(text : String, separator~ : String) -> String {
+  let mark = if separator == "," { "." } else { "," }
+  let parts = text.split(separator)
+  if parts.length() > 2 || parts.length() == 2 && parts[1].contains(mark) { text } else { text.replace(mark, "") }
+}
+
+///|
+fn number_fixed(v : Double, places : Int) -> String {
+  if v.abs() > number_written_most {
+    return v.to_string()
+  }
+  let mut ten = 1.0
+  for _i in 0..<places {
+    ten = ten * 10.0
+  }
+  let units = (v.abs() * ten + 0.5).floor()
+  let whole = if v.abs() > number_most { v.abs() } else { (units / ten).floor() }
+  let mut frac = if v.abs() > number_most { 0.0 } else { units - whole * ten }
+  let sb = StringBuilder::new()
+  if v < 0.0 && units > 0.0 {
+    sb.write_char('-')
+  }
+  sb.write_string(whole.to_int64().to_string())
+  if places > 0 {
+    sb.write_char('.')
+    for _i in 0..<places {
+      ten = ten / 10.0
+      let d = (frac / ten).floor()
+      sb.write_string(d.to_int().to_string())
+      frac = frac - d * ten
+    }
+  }
+  sb.to_string()
+}
+
+///| `text` with the marks and the figures of other writings in ours.
+fn number_ours(text : String) -> String {
+  // (in ours already, as nearly all that is typed is: read once, at every key, and not once for each mark there is)
+  let mut ours = true
+  for i in 0..<text.length() {
+    let c = text.code_unit_at(i)
+    ours = ours && (c >= '+'.to_int() && c <= '9'.to_int() || c == ' '.to_int() || c == '\''.to_int())
+  }
+  if ours { return text }
+  let mut s = text
+  for m in number_marks {
+    for one in m.1 {
+      s = s.replace(one, m.0)
+    }
+  }
+  for d in 0..<10 {
+    for zero in [0xFF10, 0x660, 0x6F0] {
+      s = s.replace((zero + d).unsafe_to_char().to_string(), d.to_string())
+    }
+  }
+  s
+}
+
+///| The number `text` writes, in plain figures (`-1234.5`), none where it writes none: figures of any writing, a sign, money's
+///| own sign, a per cent or the field's `unit` round it. The field's own `separator` standing once is its point; else a `,`, a `.`,
+///| a space or a `'` parts thousands where three figures follow each, and the last of two kinds, or one that parts none, is its
+///| point: `1,234`, `1.234,50`, `1 234,5` and `12,5` are 1234, 1234.5, 1234.5 and 12.5 in a field whose own is `.`.
+fn number_plain(text : String, separator~ : String = ".", unit~ : String = "") -> Option[String] {
+  let mut s = number_ours(text).trim(" ")
+  let unit = number_ours(unit).trim(" ")
+  if unit != "" && s.ends_with(unit) {
+    s = s.slice(0, s.length() - unit.length()).trim(" ")
+  } else if unit != "" && s.starts_with(unit) {
+    s = s.slice(unit.length(), s.length()).trim(" ")
+  }
+  let neg = s.starts_with("-")
+  if neg || s.starts_with("+") {
+    s = s.slice(1, s.length()).trim(" ")
+  }
+  // (a point with nothing after it yet says nothing)
+  if s.length() > 1 && (s.ends_with(".") || s.ends_with(",")) {
+    s = s.slice(0, s.length() - 1)
+  }
+  let parts : Array[String] = []
+  let marks : Array[String] = []
+  let mut from = 0
+  for i in 0..<s.length() {
+    let c = s.code_unit_at(i)
+    if c == '.'.to_int() || c == ','.to_int() || c == ' '.to_int() || c == '\''.to_int() {
+      parts.push(s.slice(from, i))
+      marks.push(s.slice(i, i + 1))
+      from = i + 1
+    } else if c < '0'.to_int() || c > '9'.to_int() {
+      return None
+    }
+  }
+  parts.push(s.slice(from, s.length()))
+  let n = marks.length()
+  // (whether the first `k` marks part thousands: one kind, one to three figures before the first and no `0` first, three after each)
+  let thousands = fn(k : Int) -> Bool {
+    let mut ok = k == 0 || parts[0].length() >= 1 && parts[0].length() <= 3 && !parts[0].starts_with("0")
+    for i in 0..<k {
+      ok = ok && marks[i] == marks[0] && parts[i + 1].length() == 3
+    }
+    ok
+  }
+  let own = if separator == "," { "," } else { "." }
+  let whole = if thousands(n) && !(n == 1 && marks[0] == own) {
+    n
+  } else if n > 0 && (marks[n - 1] == "." || marks[n - 1] == ",") && thousands(n - 1) && (n == 1 || marks[n - 1] != marks[0]) {
+    n - 1
+  } else {
+    return None
+  }
+  let mut out = ""
+  for i in 0..=whole {
+    out = out + parts[i]
+  }
+  let places = if whole < n { parts[n] } else { "" }
+  if out == "" && places == "" {
+    return None
+  }
+  Some((if neg { "-" } else { "" }) + (if out == "" { "0" } else { out }) + (if places == "" { "" } else { "." + places }))
+}
+
+///| The number `text` writes (`number_plain`), none where it writes none, or one with more figures than a `Double` keeps.
+fn number_parse(text : String, separator~ : String = ".", unit~ : String = "") -> Option[Double] {
+  match number_plain(text, separator~, unit~) {
+    Some(s) if s.to_double() is Some(v) && v.abs() <= number_most => Some(v)
+    _ => None
+  }
+}
+
+///| The number a step of `by` steps from `v` lands on, kept within `lo … hi` and on the grid of `step` from `lo` (`0` where it
+///| is not said): a number typed off it steps onto it.
+fn number_step(v : Double, by : Double, step~ : Double, lo? : Double, hi? : Double) -> Double {
+  let s = if step > 0.0 { step } else { 1.0 }
+  let from = lo.unwrap_or(0.0)
+  let k = (v - from) / s
+  let on = (k - k.round()).abs() < 1.0e-9
+  let n = if on {
+    k.round() + by
+  } else if by > 0.0 {
+    k.ceil() + by - 1.0
+  } else {
+    k.floor() + by + 1.0
+  }
+  let at = number_clamp(from + n * s, lo?=lo, hi?=hi)
+  number_format(at).to_double().unwrap_or(at)
+}

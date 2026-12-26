@@ -1,5 +1,8 @@
+import "collections"
 import "desktop_audit"
 import "desktop_tokens"
+import "headless_core"
+import "invar_icons"
 import "signals"
 import "ui"
 import "view"
@@ -12,7 +15,7 @@ fn field_test_email(
   err : signals::Signal[Option[String]],
   description~ : Bool = true,
 ) -> Unit {
-  let v = Field(p, label=fn() { "Email" }, required=true, description?=if description { Some(fn() { "We never share it." }) } else { None }, error=fn() { err.get() }, field~, children=fn(c) {
+  let v = Field(p, label=fn() { "Email" }, required=true, description?=if description { Some(fn() { "We never share it." }) } else { None }, error=fn() { err.get() }, children=fn(c) {
     let _ = Input(c, field~, placeholder=fn() { "lin@example.com" }, invalid=fn() { err.get() is Some(_) })
   })
   let _ = v.width(view::Live::Is(Some(320.0)))
@@ -101,6 +104,51 @@ test "field: with no description no room is kept for an error, its line growing 
   assert_true(field.focused())
 }
 
+test "field: an error too long for one line is read whole, what stands under the field making room for it and coming back as it goes, with a description or none" {
+  let long = "Enter an email address like name@example.com, or leave this empty for now."
+  for description in [true, false] {
+    let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+    let err : signals::Signal[Option[String]] = signals::signal(None)
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      field_test_email(p, held, ui::Field::new(), err, description~)
+      let _ = Body(p, text=fn() { "Under it" })
+    })
+    let line = desktop_tokens::field_message_style.line()
+    let h = test_support_drawn(t, test_support_node(held)).h
+    let under = test_support_words(t, "Under it").y
+    a_field_test_edited(t, fn() { err.set(Some(long)) }, label="a long error in, described \{description}")
+    let e = test_support_words(t, long)
+    let lines = (e.h / line + 0.5).to_int()
+    debug_assert(lines >= 2, "on \{lines} line(s)")
+    debug_assert(!desktop_audit::words_cut(t, long), "cut short")
+    // (one line of it stands in the description's; with none, all of it is new, under its gap)
+    let more = if description { (lines - 1).to_double() * line } else { lines.to_double() * line + desktop_tokens::field_message_gap }
+    a_field_test_at(test_support_drawn(t, test_support_node(held)).h, h + more, what="taller by what it needs, described \{description}")
+    a_field_test_at(test_support_words(t, "Under it").y, under + more, what="what is under it")
+    // (its mark on its first line)
+    let first = e.y + line / 2.0
+    let mut marked = false
+    for d in t.drawn() {
+      if d.w == desktop_tokens::field_error_glyph && (d.y + d.h / 2.0 - first).abs() < 1.0 { marked = true }
+    }
+    debug_assert(marked, "its mark on its first line")
+    a_field_test_edited(t, fn() { err.set(None) }, label="a long error out, described \{description}")
+    a_field_test_at(test_support_drawn(t, test_support_node(held)).h, h, what="as tall as it was, described \{description}")
+    a_field_test_at(test_support_words(t, "Under it").y, under, what="what is under it, back")
+    // (it goes there, never in one step, nor back on itself)
+    for leg in [(Some(long), under, under + more), (None, under + more, under)] {
+      let (says, from, to) = leg
+      let (seen, _) = desktop_audit::motion_track(t, fn() { err.set(says) }, fn(tt) { test_support_words(tt, "Under it").y })
+      debug_assert(seen.length() > 4, "\{seen.length()} frame(s)")
+      match desktop_audit::way_fault(seen, from~, to~, most=more * 0.4) {
+        Some(f) => { let say : Array[String] = []; for d in seen { say.push((d * 10.0).round().to_int().to_string()) }; abort("what is under it: \{f}, described \{description}: \{say.join(" ")}") }
+        None => ()
+      }
+    }
+    t.dispose()
+  }
+}
+
 test "field: density moves its gaps along the ladder (laid out once, then rest); dark keeps its inks" {
   let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
   let err : signals::Signal[Option[String]] = signals::signal(None)
@@ -152,20 +200,12 @@ test "field: horizontal, the label stands on the middle of its control's first l
   }
 }
 
-///| How opaque `v` and all it holds are drawn as one picture (its group alpha).
-fn field_test_group_alpha(v : view::View) -> Double {
-  match ui::view_tree() {
-    Some(tree) => tree.group_alpha_of(v.id())
-    None => abort("no tree")
-  }
-}
-
 test "field: said wrong, the control it holds is drawn wrong with nothing said on it: a field's box, a figure's, a picker's" {
   let err : signals::Signal[Option[String]] = signals::signal(None)
   let t = test_support_tester(test_support_preset(), fn(p) {
     let v = Form(p, children=fn(f) {
       let _ = Field(f, label=fn() { "Email" }, error=fn() { err.get() }, children=fn(c) { let _ = Input(c, field=ui::Field::new(), placeholder=fn() { "lin@example.com" }) })
-      let _ = Field(f, label=fn() { "Seats" }, error=fn() { err.get() }, children=fn(c) { let _ = NumberInput(c, value=fn() { 3.0 }, on_change=fn(_v) { () }, label=fn() { "Seats" }) })
+      let _ = Field(f, label=fn() { "Seats" }, error=fn() { err.get() }, children=fn(c) { let _ = NumberInput(c, value=fn() { Some(3.0) }, on_change=fn(_v) { () }, label=fn() { "Seats" }) })
       let _ = Field(f, label=fn() { "Plan" }, error=fn() { err.get() }, children=fn(c) {
         let _ = Select(c, label=fn() { "Plan" }, options=fn() { [SelectOption::new("team", "Team")] }, value=fn() { None }, on_change=fn(_v) { () })
       })
@@ -191,28 +231,25 @@ test "field: said wrong, the control it holds is drawn wrong with nothing said o
 test "field: off, faded whole as one picture, taking no press or keys; the keys in it kept, doing nothing; read out off" {
   let off = signals::signal(false)
   let name = ui::Field::new()
-  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
   let inp : signals::Ref[Option[view::View]] = signals::ref_new(None)
   let t = test_support_tester(test_support_preset(), fn(p) {
-    let v = Field(p, label=fn() { "Full name" }, disabled=fn() { off.get() }, field=name, children=fn(c) { inp.v = Some(Input(c, field=name, placeholder=fn() { "Lin Park" })) })
+    let v = Field(p, label=fn() { "Full name" }, disabled=fn() { off.get() }, children=fn(c) { inp.v = Some(Input(c, field=name, placeholder=fn() { "Lin Park" })) })
     let _ = v.width(view::Live::Is(Some(320.0)))
-    held.v = Some(v)
   })
+  let seen = fn() { desktop_audit::seen_alpha(test_support_words(t, "Full name")) }
   let words = test_support_drawn(t, test_support_node(inp))
   t.tap(words.x + words.w / 2.0, words.y + words.h / 2.0)
   let _ = t.frames(10, ms=16.0)
   assert_true(name.focused())
-  let a = field_test_group_alpha(test_support_node(held))
-  debug_assert(a == 1.0, "field alpha \{a}")
+  a_field_test_at(seen(), 1.0, what="on")
   off.set(true)
   desktop_audit::walk_on(t, 30)
   assert_true(name.focused())
   t.type_text("x")
   assert_eq(name.text(), "")
   name.let_go()
-  let a = field_test_group_alpha(test_support_node(held))
-  debug_assert(a == desktop_tokens::press_off_alpha, "field alpha \{a}")
-  debug_assert(t.all(view::Role::Group, label="Full name", disabled=true).length() == 1, "Full name not read out off")
+  a_field_test_at(seen(), desktop_tokens::press_off_alpha, what="off")
+  debug_assert(t.all(view::Role::TextField, label="Full name", disabled=true).length() == 1, "Full name not read out off")
   t.tap(words.x + words.w / 2.0, words.y + words.h / 2.0)
   let label = test_support_words(t, "Full name")
   t.tap(label.x + label.w / 2.0, label.y + label.h / 2.0)
@@ -221,8 +258,7 @@ test "field: off, faded whole as one picture, taking no press or keys; the keys 
   assert_true(!name.focused())
   off.set(false)
   desktop_audit::walk_on(t, 30)
-  let a = field_test_group_alpha(test_support_node(held))
-  debug_assert(a == 1.0, "field alpha \{a}")
+  a_field_test_at(seen(), 1.0, what="on")
   t.tap(words.x + words.w / 2.0, words.y + words.h / 2.0)
   let _ = t.frames(10, ms=16.0)
   assert_true(name.focused())
@@ -236,5 +272,772 @@ test "speech dedup: the required field's star is drawn and its meaning is read w
   guard ui::view_tree() is Some(tree) else { abort("missing tree") }
   debug_assert(!tree.reads_out(mark.id), "the required mark itself is decorative")
   debug_assert(t.semantics_dump().contains("Email, required"))
+  t.dispose()
+}
+
+///| Every control of the library that a field may hold, each as its caller writes it there: with no name of its own.
+fn field_test_controls() -> Array[(String, (view::View) -> Unit)] {
+  let no = fn() { () }
+  let some = fn(at : () -> Array[String]) { at }
+  let words = some(fn() { ["One", "Two", "Three"] })
+  let day = headless_core::CalDate::new(2026, 5, 12)
+  let picks = fn() { [SelectOption::new("a", "One"), SelectOption::new("b", "Two")] }
+  let cards = fn() { [ChoiceCard::new("One"), ChoiceCard::new("Two")] }
+  [
+    ("Input", fn(f) { let _ = Input(f, field=ui::Field::new()) }),
+    ("Input, a hint in it", fn(f) { let _ = Input(f, field=ui::Field::new(), placeholder=fn() { "lin@example.com" }) }),
+    ("InputGroup", fn(f) { let _ = InputGroup(f, field=ui::Field::new(), start=[InputAddon::Text(fn() { "https://" })]) }),
+    ("PasswordField", fn(f) { let _ = PasswordField(f, field=ui::Field::new()) }),
+    ("Textarea", fn(f) { let _ = Textarea(f, field=ui::Field::new()) }),
+    ("SearchField", fn(f) { let _ = SearchField(f, field=ui::Field::new(), shortcut=false) }),
+    ("TokenField", fn(f) { let _ = TokenField(f, tokens=words, on_add=fn(_t) { () }, on_remove=fn(_t) { () }, field=ui::Field::new(), placeholder=fn() { "Add one" }) }),
+    ("InputOTP", fn(f) { let _ = InputOTP(f, field=ui::Field::new()) }),
+    ("NumberInput", fn(f) { let _ = NumberInput(f, value=fn() { Some(4.0) }, on_change=fn(_v) { () }) }),
+    ("AmountField", fn(f) { let _ = AmountField(f, field=ui::Field::new(), currency=fn() { "EUR" }) }),
+    ("TimePicker", fn(f) { let _ = TimePicker(f, value=fn() { None }, on_change=fn(_t) { () }) }),
+    ("DatePicker", fn(f) { let _ = DatePicker(f, value=fn() { None }, on_change=fn(_d) { () }, today=day) }),
+    ("DateRangePicker", fn(f) { let _ = DateRangePicker(f, value=fn() { None }, on_change=fn(_d) { () }, today=day) }),
+    ("Select", fn(f) { let _ = Select(f, options=picks, value=fn() { None }, on_change=fn(_v) { () }) }),
+    ("NativeSelect", fn(f) { let _ = NativeSelect(f, options=picks, value=fn() { None }, on_change=fn(_v) { () }) }),
+    ("Combobox", fn(f) { let _ = Combobox(f, options=picks, value=fn() { [] }, on_change=fn(_v) { () }) }),
+    ("Slider", fn(f) { let _ = Slider(f, value=fn() { 0.4 }, on_change=fn(_v) { () }) }),
+    ("RangeSlider", fn(f) { let _ = RangeSlider(f, low=fn() { 0.2 }, high=fn() { 0.6 }, on_change=fn(_a, _b) { () }) }),
+    ("Stepper", fn(f) { let _ = Stepper(f, value=fn() { 2 }, on_change=fn(_v) { () }, min=0, max=9) }),
+    ("MoodPad", fn(f) { let _ = MoodPad(f, value=fn() { (0.4, 0.6) }, on_change=fn(_m) { () }) }),
+    ("Rating", fn(f) { let _ = Rating(f, value=fn() { 3.0 }) }),
+    ("Switch", fn(f) { let _ = Switch(f, on=fn() { true }, on_change=fn(_v) { () }) }),
+    ("Checkbox", fn(f) { let _ = Checkbox(f, checked=fn() { true }, on_change=fn(_v) { () }) }),
+    ("RadioGroup", fn(f) { let _ = RadioGroup(f, value=fn() { "a" }, on_change=fn(_v) { () }, choices=fn() { [RadioChoice::new("a", "One"), RadioChoice::new("b", "Two")] }) }),
+    ("CheckboxGroup", fn(f) { let _ = CheckboxGroup(f, value=fn() { ["a"] }, on_change=fn(_v) { () }, choices=fn() { [CheckboxChoice::new("a", "One"), CheckboxChoice::new("b", "Two")] }) }),
+    ("RadioCards", fn(f) { let _ = RadioCards(f, options=cards, chosen=fn() { 0 }, on_change=fn(_v) { () }) }),
+    ("CheckboxCards", fn(f) { let _ = CheckboxCards(f, options=cards, chosen=fn() { [0] }, on_change=fn(_v) { () }) }),
+    ("ChoiceTiles", fn(f) { let _ = ChoiceTiles(f, options=fn() { [ChoiceTile::new("One", glyph=invar_icons::sun()), ChoiceTile::new("Two", glyph=invar_icons::moon())] }, chosen=fn() { [0] }, on_change=fn(_v) { () }) }),
+    ("ChoiceChips", fn(f) { let _ = ChoiceChips(f, labels=words, selected=fn() { 0 }, on_select=fn(_i) { () }) }),
+    ("ToggleGroup", fn(f) { let _ = ToggleGroup(f, items=fn() { [toggle_item("a", label="One"), toggle_item("b", label="Two")] }, value=fn() { ["a"] }, on_change=fn(_v) { () }) }),
+    ("Segmented", fn(f) { let _ = Segmented(f, labels=words, selected=fn() { 0 }, on_select=fn(_i) { () }) }),
+    ("ColorWell", fn(f) { let _ = ColorWell(f, color=fn() { 0x3B82F6FFL }, on_press=no) }),
+    ("ColorPicker", fn(f) { let _ = ColorPicker(f, color=fn() { 0x3B82F6FFL }, on_change=fn(_c) { () }) }),
+    ("Calendar", fn(f) { let _ = Calendar(f, value=fn() { None }, on_change=fn(_d) { () }, today=day) }),
+    ("RangeCalendar", fn(f) { let _ = RangeCalendar(f, value=fn() { None }, on_change=fn(_d) { () }, today=day) }),
+    ("ModelPicker", fn(f) { let _ = ModelPicker(f, models=fn() { [ModelInfo::new("a", "Small"), ModelInfo::new("b", "Large")] }, selected=fn() { "a" }, on_select=fn(_m) { () }) }),
+    ("Dropzone", fn(f) { let _ = Dropzone(f, on_files=fn(_f) { () }, on_browse=no) }),
+    ("MediaPickerField", fn(f) { let _ = MediaPickerField(f, items=fn() { [] }, on_remove=fn(_k) { () }, on_add=no) }),
+    ("ImageWell", fn(f) { let _ = ImageWell(f, content=fn() { AvatarContent::Initials("MO") }, on_change=fn(_p) { () }) }),
+  ]
+}
+
+///| Whether something in `t` is called by `label` and read with `told` after its name; what is called so is said in words.
+fn field_test_told(t : ui::Tester, label : String, told : String) -> (Bool, String) {
+  let mut said = ""
+  let mut found = false
+  for n in t.semantics() {
+    if n.role != view::Role::Text && n.label == label {
+      said = said + n.describe() + "; "
+      if n.description.contains(told) { found = true }
+    }
+  }
+  (found, said)
+}
+
+test "field: every control in one is called by its label, described by what the field says, off with it, and reached by a press on the label" {
+  let faults : Array[String] = []
+  for case in field_test_controls() {
+    let (name, build) = case
+    let off = signals::signal(false)
+    let err : signals::Signal[Option[String]] = signals::signal(None)
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let v = Field(p, label=fn() { "Subject" }, description=fn() { "What it is about." }, error=fn() { err.get() }, disabled=fn() { off.get() }, children=build)
+      let _ = v.width(view::Live::Is(Some(360.0)))
+    })
+    let (ok, said) = field_test_told(t, "Subject", "What it is about.")
+    if !ok { faults.push("\{name}: not called and described by its field: \{said}") }
+    let at = test_support_words(t, "Subject")
+    t.tap(at.x + 2.0, at.y + at.h / 2.0)
+    let _ = t.frames(4, ms=16.0)
+    if t.focused() is None && name != "Switch" && name != "Checkbox" { faults.push("\{name}: a press on its label reaches nothing") }
+    err.set(Some("Say what it is about."))
+    desktop_audit::walk_on(t, 40)
+    let (ok, said) = field_test_told(t, "Subject", "Say what it is about.")
+    if !ok { faults.push("\{name}: what is wrong is not read with it: \{said}") }
+    err.set(None)
+    off.set(true)
+    desktop_audit::walk_on(t, 40)
+    let (_, said) = field_test_told(t, "Subject", "")
+    if !said.contains("disabled") { faults.push("\{name}: not read out off: \{said}") }
+    t.dispose()
+  }
+  debug_assert(faults.length() == 0, faults.join("\n"))
+}
+
+test "field: asked for, its control is read so; a press on a switch's label turns it, on a text's puts the caret there and leaves it there" {
+  let on = signals::signal(false)
+  let name = ui::Field::new(text="Ada")
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = Field(p, label=fn() { "Weekly digest" }, children=fn(f) { let _ = Switch(f, on=fn() { on.get() }, on_change=fn(v) { on.set(v) }) })
+    let _ = Field(p, label=fn() { "Full name" }, required=true, children=fn(f) { let _ = Input(f, field=name) })
+  })
+  let press = fn(s : String) {
+    let at = test_support_words(t, s)
+    t.tap(at.x + 2.0, at.y + at.h / 2.0)
+    let _ = t.frames(4, ms=16.0)
+  }
+  press("Weekly digest")
+  debug_assert(on.get(), "turned on")
+  press("Weekly digest")
+  debug_assert(!on.get(), "and off again")
+  debug_assert(t.all(view::Role::TextField, label="Full name, required").length() == 1, t.semantics_dump())
+  press("Full name")
+  debug_assert(name.focused(), "the keys to it")
+  press("Full name")
+  debug_assert(name.focused(), "and kept there")
+  t.dispose()
+}
+
+///| A page `w` wide holding one card of the rows `rows` puts there.
+fn field_test_page(w : Double, rows : (view::View) -> Unit, dark~ : Bool = false) -> ui::Tester {
+  test_support_tester(test_support_preset(dark~), fn(win) {
+    let _ = Page(win, width=PageWidth::Settings, children=fn(p) { let _ = Section(p, title=fn() { "Preferences" }, children=rows) })
+  }, w~)
+}
+
+///| Whether the words `s` are there to be read (what gave its place to others is drawn at nothing).
+fn field_test_reads(t : ui::Tester, s : String) -> Bool {
+  test_support_draws(t, s) && desktop_audit::seen_alpha(test_support_words(t, s)) > 0.5
+}
+
+test "field: in a page's card it is a row, whatever it holds: its words at the card's side, its control on the card's end line or, with no room beside the words, under them; nothing cut, nothing out of the card, in the light and the dark" {
+  let faults : Array[String] = []
+  for case in field_test_controls() {
+    let (name, build) = case
+    for at in [(1000.0, false), (1000.0, true), (380.0, false)] {
+      let (w, dark) = at
+      let row : signals::Ref[Option[view::View]] = signals::ref_new(None)
+      let end : signals::Ref[Option[view::View]] = signals::ref_new(None)
+      let t = field_test_page(w, dark~, fn(g) {
+        let _ = Item(g, title=fn() { "First" }, value=fn() { "Here" })
+        row.v = Some(Field(g, label=fn() { "Subject" }, description=fn() { "What it is about." }, children=fn(f) { end.v = Some(f); build(f) }))
+      })
+      let say = fn(s : String) { faults.push("\{name}, \{w} wide\{if dark { ", dark" } else { "" }}: \{s}") }
+      let card = test_support_drawn(t, test_support_node(row))
+      let box = test_support_drawn(t, test_support_node(end))
+      let first = test_support_words(t, "First")
+      let label = test_support_words(t, "Subject")
+      let side = desktop_tokens::section_card_side
+      if !test_support_near(label.x, first.x, tol=0.51) { say("its words at \{label.x}, the row's before it at \{first.x}") }
+      if box.x < card.x + side - 0.51 || box.x + box.w > card.x + card.w - side + 0.51 { say("its control from \{box.x} to \{box.x + box.w} in a row from \{card.x} to \{card.x + card.w}") }
+      if box.w < 1.0 || box.h < 1.0 { say("its control \{box.w} by \{box.h}") }
+      let cut = test_support_cut(t)
+      if cut.length() > 0 { say("cut: \{cut.join(", ")}") }
+      for f in t.squeeze_faults() { say(f) }
+      // (a rating's stars, dragged along as one control, are taken for marks of the words' first line)
+      for f in desktop_audit::desktop_native_faults(t) { if !(name == "Rating" && f.starts_with("first line")) { say(f) } }
+      t.dispose()
+    }
+  }
+  debug_assert(faults.length() == 0, "\{faults.length()}:\n\{faults.join("\n")}")
+}
+
+test "field: in a row, a field is one width whatever is beside it and the rest as wide as their words; too narrow for both, a field takes the line under the words" {
+  for case in [(1000.0, false), (480.0, true), (380.0, true)] {
+    let (w, under) = case
+    let t = field_test_page(w, fn(g) {
+      let _ = Field(g, label=fn() { "Name" }, children=fn(f) { let _ = Input(f, field=ui::Field::new(text="Maya Okafor")) })
+      let _ = Field(g, label=fn() { "Weekly digest" }, description=fn() { "A summary of the week, on Mondays" }, children=fn(f) { let _ = Switch(f, on=fn() { true }, on_change=fn(_v) { () }) })
+      let _ = Item(g, title=fn() { "Language" }, value=fn() { "English" })
+    })
+    let title = test_support_words(t, "Name")
+    let (fx, fy, fw, fh) = t.all(view::Role::TextField, label="Name")[0].rect
+    let (sx, _sy, sw, _sh) = t.all(view::Role::Switch, label="Weekly digest")[0].rect
+    let said = test_support_set(test_support_words(t, "English"))
+    let last = said.x + said.w
+    if under {
+      debug_assert(fy > title.y + title.h, "\{w} wide: the field under its words")
+      debug_assert(fx < title.x + desktop_tokens::sp_16 && fx + fw > last - desktop_tokens::sp_16, "\{w} wide: the field \{fw} from \{fx}, the row's words from \{title.x} to \{last}")
+    } else {
+      debug_assert(test_support_near(sx + sw, last, tol=1.0), "\{w} wide: the switch ends at \{sx + sw}, the words at \{last}")
+      debug_assert(fy + fh / 2.0 > title.y && fy < title.y + title.h, "\{w} wide: the field at \{fy}, \{fh} high, on its words' line at \{title.y}, \{title.h} high")
+      debug_assert(fw <= desktop_tokens::row_field_w && fw > desktop_tokens::row_field_w - 2.0 * desktop_tokens::sp_16, "\{w} wide: the field \{fw}")
+    }
+    t.dispose()
+  }
+}
+
+test "field: what is wrong with a row's control stands in its description's place, the control drawn wrong, read out so; said right, the line is back; with no description it makes room for itself" {
+  let wrong : signals::Signal[Option[String]] = signals::signal(None)
+  let t = field_test_page(900.0, fn(g) {
+    let _ = Field(g, label=fn() { "Address" }, description=fn() { "Where your page is found" }, error=fn() { wrong.get() }, children=fn(f) { let _ = Input(f, field=ui::Field::new(text="maya")) })
+    let _ = Field(g, label=fn() { "Short name" }, error=fn() { wrong.get() }, children=fn(f) { let _ = Input(f, field=ui::Field::new(text="mo")) })
+    let _ = Item(g, title=fn() { "Last" })
+  })
+  let red = fn() { test_support_count(t, fn(d) { d.edge.0 > 0.0 && d.edge.1 == desktop_tokens::Theme::light().danger }) }
+  let foot = test_support_words(t, "Last").y
+  debug_assert(field_test_reads(t, "Where your page is found") && !field_test_reads(t, "Taken already") && red() == 0, "its line")
+  wrong.set(Some("Taken already"))
+  desktop_audit::walk_on(t, 40)
+  debug_assert(!field_test_reads(t, "Where your page is found") && field_test_reads(t, "Taken already") && red() == 2, "what is wrong, in its place")
+  for name in ["Address", "Short name"] {
+    let (ok, said) = field_test_told(t, name, "Taken already")
+    debug_assert(ok, "\{name} read out as \{said}")
+  }
+  desktop_audit::assert_desktop_native(t, label="wrong")
+  wrong.set(None)
+  desktop_audit::walk_on(t, 40)
+  debug_assert(field_test_reads(t, "Where your page is found") && !field_test_reads(t, "Taken already") && red() == 0, "back")
+  debug_assert(test_support_near(test_support_words(t, "Last").y, foot, tol=0.51), "what is under it where it was")
+  t.dispose()
+}
+
+///| How wide what `build` makes stands in a row `w` wide between two squares that never give way, and how far the second
+///| stands out of that row.
+fn field_test_in_row(w : Double, build : (view::View) -> Unit) -> (Double, Double) {
+  let ends : Array[view::View] = []
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = p.box(fn(r : view::View) -> Unit {
+      let _ = r.row(view::Live::Is(true)).width(view::Live::Is(Some(w))).lines_up(view::Live::Is(Some(view::Along::Start)))
+      field_state_ctx.provide_is(r, FieldState::{ ..field_state_none(), name: Some(fn() { "Subject" }) })
+      let square = fn() { ends.push(r.box(fn(z : view::View) -> Unit { let _ = z.fixed(20.0, 20.0).shrink(view::Live::Is(0.0)) })) }
+      square()
+      build(r)
+      square()
+    })
+  })
+  let (from, to) = (ends[0].rect(), ends[1].rect())
+  t.dispose()
+  (to.0 - from.0 - from.2, to.0 + to.2 - from.0 - w)
+}
+
+test "field: straight in a row every control is as wide as it is by nature, never nothing and never the whole row; a field gives way with less room; what its caller says of its width stands" {
+  let faults : Array[String] = []
+  for case in field_test_controls() {
+    let (name, build) = case
+    let (wide, _) = field_test_in_row(900.0, build)
+    // (the widest of them by nature: the mood's pad)
+    if wide < 24.0 || wide > desktop_tokens::mood_w { faults.push("\{name}: \{wide} wide in a row of 900") }
+    // (a code's cells, a month and a row of choices are as wide as they are)
+    let (less, out) = field_test_in_row(200.0, build)
+    if wide > less && out > 0.51 { faults.push("\{name}: gave way to \{less}, and still \{out} out of a row of 200") }
+    if wide == desktop_tokens::row_field_w && out > 0.51 { faults.push("\{name}: \{less} wide, \{out} out of a row of 200") }
+  }
+  let said = fn(more : (view::View) -> Unit) -> Double { field_test_in_row(500.0, fn(r) { more(Input(r, field=ui::Field::new())) }).0 }
+  let narrow = said(fn(v) { let _ = v.width(view::Live::Is(Some(80.0))) })
+  if narrow != 80.0 { faults.push("told to be 80, \{narrow}") }
+  let fills = said(fn(v) { let _ = v.grow(view::Live::Is(1.0)) })
+  if fills != 460.0 { faults.push("told to take what the row leaves, \{fills} of 460") }
+  debug_assert(faults.length() == 0, faults.join("\n"))
+}
+
+test "field: a row turned to a column, a control in it goes from its own width to the column's, and back" {
+  let across = signals::signal(true)
+  let held : signals::Ref[Option[view::View]] = signals::ref_new(None)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = p.box(fn(r : view::View) -> Unit {
+      let _ = r.row(view::Live::By(fn() { across.get() })).width(view::Live::Is(Some(600.0)))
+      held.v = Some(Input(r, field=ui::Field::new(), label=fn() { "Name" }))
+    })
+  })
+  let wide = fn() { test_support_node(held).rect().2 }
+  assert_eq(wide(), desktop_tokens::row_field_w)
+  across.set(false)
+  desktop_audit::walk_on(t, 4)
+  assert_eq(wide(), 600.0)
+  across.set(true)
+  desktop_audit::walk_on(t, 4)
+  assert_eq(wide(), desktop_tokens::row_field_w)
+  t.dispose()
+}
+
+///| The ink of the rim drawn round the mark of what is called `name`: the first box within it as wide as a mark.
+fn field_test_rim(t : ui::Tester, role : view::Role, name : String) -> Int64 {
+  let at = t.all(role, label=name)[0].rect
+  for d in t.drawn() {
+    if d.w == desktop_tokens::check_box_d && d.h == desktop_tokens::check_box_d && d.y >= at.1 - 0.5 && d.y + d.h <= at.1 + at.3 + 0.5 && (d.edge.1 & 0xFFL) != 0L {
+      return d.edge.1
+    }
+  }
+  0L
+}
+
+test "field: wrong, the rims of the boxes and circles in it not chosen turn the danger red with its words, and back; elsewhere they stay grey" {
+  for dark in [false, true] {
+    let wrong : signals::Signal[Option[String]] = signals::signal(None)
+    let t = test_support_tester(test_support_preset(dark~), fn(p) {
+      let _ = Field(p, label=fn() { "Terms" }, error=fn() { wrong.get() }, children=fn(c) { let _ = Checkbox(c, label=fn() { "I agree" }, checked=fn() { false }, on_change=fn(_v) { () }) })
+      let _ = Field(p, label=fn() { "Plan" }, error=fn() { wrong.get() }, children=fn(c) {
+        let _ = RadioGroup(c, choices=fn() { [RadioChoice::new("a", "One"), RadioChoice::new("b", "Two")] }, value=fn() { "a" }, on_change=fn(_v) { () })
+      })
+      let _ = Checkbox(p, label=fn() { "On its own" }, checked=fn() { false }, on_change=fn(_v) { () })
+    })
+    let th = desktop_tokens::Theme::of(dark)
+    let look = fn(rim : Int64, what : String) {
+      a_field_test_is(field_test_rim(t, view::Role::Checkbox, "I agree"), rim, what="a check box's rim, \{what}, dark \{dark}")
+      a_field_test_is(field_test_rim(t, view::Role::Radio, "Two"), rim, what="a radio's rim, \{what}, dark \{dark}")
+      a_field_test_is(field_test_rim(t, view::Role::Radio, "One"), 0L, what="a chosen radio's rim, \{what}, dark \{dark}")
+      a_field_test_is(field_test_rim(t, view::Role::Checkbox, "On its own"), th.toggle_off, what="the rim of one in no field, dark \{dark}")
+    }
+    look(th.toggle_off, "right")
+    wrong.set(Some("Choose one."))
+    desktop_audit::walk_on(t, 40)
+    look(th.danger_mark, "wrong")
+    wrong.set(None)
+    desktop_audit::walk_on(t, 40)
+    look(th.toggle_off, "right again")
+    t.dispose()
+  }
+}
+
+test "field: its words are read out once: a control's description as its own, beside a button as words; what is wrong told as it comes" {
+  let wrong : signals::Signal[Option[String]] = signals::signal(None)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = Field(p, label=fn() { "Address" }, description=fn() { "Where your page is found" }, error=fn() { wrong.get() }, children=fn(c) { let _ = Input(c, field=ui::Field::new(text="maya")) })
+    let _ = Field(p, label=fn() { "Email" }, description=fn() { "maya@example.com" }, children=fn(c) { let _ = Button(c, label=fn() { "Change email" }, on_press=fn() { () }) })
+  })
+  // (what is said of what it holds, and plain words where they are read as words)
+  let read = fn(words : String) -> Int {
+    let mut n = 0
+    for s in t.semantics() { if !s.hidden && (s.label == words || s.description == words) { n = n + 1 } }
+    if ui::view_tree() is Some(tree) {
+      for d in t.drawn() { if d.words == words && tree.reads_out(d.id) { n = n + 1 } }
+    }
+    n
+  }
+  for words in ["Address", "Where your page is found", "Email", "maya@example.com"] {
+    debug_assert(read(words) == 1, "「\{words}」 read out \{read(words)} times")
+  }
+  assert_eq(t.all(view::Role::Group, label="Email").length(), 1)
+  assert_eq(t.all(view::Role::Alert).length(), 0)
+  wrong.set(Some("Someone has this address already."))
+  desktop_audit::walk_on(t, 40)
+  assert_eq(t.all(view::Role::Alert, label="Someone has this address already.").length(), 1)
+  assert_true(field_test_told(t, "Address", "Someone has this address already.").0)
+  assert_eq(desktop_audit::duplicate_control_labels(t).length(), 0)
+}
+
+test "field: many fields wrong by one signal turn together, each told of its own; off by one, together too" {
+  let tried = signals::signal(false)
+  let saving = signals::signal(false)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = Form(p, disabled=fn() { saving.get() }, children=fn(f) {
+      for i in 0..<12 {
+        let _ = Field(f, label=fn() { "Line \{i}" }, required=true, error=fn() { if tried.get() { Some("Line \{i} is empty.") } else { None } }, children=fn(c) { let _ = Input(c, field=ui::Field::new()) })
+      }
+    })
+  })
+  tried.set(true)
+  desktop_audit::walk_on(t, 40)
+  for i in 0..<12 {
+    let (told, how) = field_test_told(t, "Line \{i}, required", "Line \{i} is empty.")
+    debug_assert(told, "Line \{i}: \{how}")
+  }
+  saving.set(true)
+  desktop_audit::walk_on(t, 40)
+  assert_eq(t.all(view::Role::TextField, disabled=true).length(), 12)
+}
+
+test "field: a press on its label reaches the control called by it now, one made anew or the first of two; over controls with names of their own it is a heading, and turns none" {
+  let kind = signals::signal(0)
+  let (a, b, first) = (ui::Field::new(), ui::Field::new(), ui::Field::new())
+  let turned = signals::ref_new(0)
+  let on = signals::signal(false)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = Field(p, label=fn() { "Changing" }, children=fn(c) {
+      c.switch_by(fn() { kind.get() }, fn(at : view::View, k : Int) -> Unit {
+        if k == 0 { let _ = Input(at, field=a) } else { let _ = Switch(at, on=fn() { on.get() }, on_change=fn(v) { on.set(v) }) }
+      })
+    })
+    let _ = Field(p, label=fn() { "Between" }, children=fn(c) {
+      let _ = Input(c, field=b, label=fn() { "From" })
+      let _ = Input(c, field=ui::Field::new(), label=fn() { "To" })
+    })
+    let _ = Field(p, label=fn() { "Tell me about" }, children=fn(c) {
+      for name in ["Replies", "Mentions"] { let _ = Switch(c, label=fn() { name }, on=fn() { false }, on_change=fn(_v) { turned.v = turned.v + 1 }) }
+    })
+    let _ = Field(p, label=fn() { "Lines" }, children=fn(c) {
+      let _ = Input(c, field=first)
+      let _ = Input(c, field=ui::Field::new())
+    })
+  })
+  let press = fn(name : String) { let _ = t.tap_text(name); desktop_audit::walk_on(t, 20) }
+  press("Changing")
+  assert_true(a.focused())
+  kind.set(1)
+  desktop_audit::walk_on(t, 30)
+  press("Changing")
+  assert_true(on.get())
+  press("Lines")
+  assert_true(first.focused())
+  press("Between")
+  press("Tell me about")
+  debug_assert(!b.focused() && turned.v == 0, "a heading over them pressed one of them")
+  assert_eq(t.all(view::Role::TextField, label="From").length(), 1)
+  assert_eq(t.all(view::Role::TextField, label="To").length(), 1)
+  for name in ["Between", "Tell me about"] { assert_eq(t.all(view::Role::Group, label=name).length(), 1) }
+  assert_eq(t.all(view::Role::Group, label="Lines").length(), 0)
+}
+
+test "field: Return in a field of what opens over a form sends that one alone, and the form's own errors stay its own" {
+  let (outer, inner) = (signals::ref_new(0), signals::ref_new(0))
+  let open = signals::signal(true)
+  let there = ui::Field::new()
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = Form(p, on_submit=fn() { outer.v = outer.v + 1 }, children=fn(f) {
+      let _ = Field(f, label=fn() { "Tag" }, error=fn() { Some("Choose a tag.") }, children=fn(c) {
+        let _ = Popover(c, open~, label=fn() { "New tag" }, trigger=fn(b) { let _ = Label(b, text=fn() { "Choose" }) }, content=fn(card) {
+          let _ = Input(card, field=there, label=fn() { "Tag name" }, on_submit=fn(_w) { inner.v = inner.v + 1 })
+        })
+      })
+    })
+  })
+  desktop_audit::walk_on(t, 40)
+  let at = t.all(view::Role::TextField, label="Tag name")
+  assert_eq(at.length(), 1)
+  assert_eq(at[0].description, "")
+  there.focus()
+  let _ = t.frames(4, ms=16.0)
+  t.key(ui::key_enter)
+  let _ = t.frames(4, ms=16.0)
+  debug_assert(inner.v == 1 && outer.v == 0, "the inner sent \{inner.v} times, the outer \{outer.v}")
+}
+
+test "field: a row in a well, in a card and in a form there, each as tall as the rows round it; under its label on a page" {
+  let made : Array[view::View] = []
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let one = fn(at : view::View, name : String) { made.push(Field(at, label=fn() { name }, children=fn(c) { let _ = Input(c, field=ui::Field::new()) })) }
+    let _ = WellGroup(p, children=fn(w) { one(w, "In a well") })
+    let _ = Page(p, title=fn() { "Page" }, children=fn(page) {
+      let _ = Section(page, children=fn(card) {
+        one(card, "In a card")
+        let _ = Form(card, children=fn(f) { one(f, "In a form") })
+      })
+      one(page, "On a page")
+    })
+  }, w=900.0)
+  let words = fn(name : String) { test_support_words(t, name) }
+  let field = fn(name : String) { t.all(view::Role::TextField, label=name)[0].rect }
+  // (a row: the words on the control's line)
+  for name in ["In a well", "In a card", "In a form"] {
+    let (w, f) = (words(name), field(name))
+    debug_assert(f.0 > w.x + w.w && f.1 < w.y + w.h && w.y < f.1 + f.3, "\{name}: not on one line")
+  }
+  let (w, f) = (words("On a page"), field("On a page"))
+  debug_assert(f.1 >= w.y + w.h && f.0 < w.x + 20.0, "on a page: not under its label")
+  // (as tall as what it holds, the room round that and its line)
+  a_field_test_at(made[0].rect().3, desktop_tokens::sp_32 + 2.0 * desktop_tokens::well_row_drop + desktop_tokens::rule_w, what="a well's row")
+  for i in 1..<3 { a_field_test_at(made[i].rect().3, card_test_two_lines + 2.0 * desktop_tokens::section_card_drop + desktop_tokens::rule_w, what="a card's row") }
+}
+
+test "field: long words wrap in a row beside their control, wide and narrow, nothing cut and the control whole" {
+  let long = "Send a summary of everything that changed in the projects you follow"
+  let more = "Goes out on Monday mornings to the address you sign in with, unless nothing changed that week"
+  for w in [1000.0, 420.0, 340.0] {
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let _ = Page(p, title=fn() { "Page" }, children=fn(page) {
+        let _ = Section(page, children=fn(card) {
+          let _ = Field(card, label=fn() { long }, required=true, description=fn() { more }, children=fn(c) { let _ = Switch(c, on=fn() { true }, on_change=fn(_v) { () }) })
+          let _ = Field(card, label=fn() { long }, error=fn() { Some(more) }, children=fn(c) { let _ = Input(c, field=ui::Field::new()) })
+        })
+      })
+    }, w~)
+    desktop_audit::walk_on(t, 30)
+    let cut = desktop_audit::cut_words(t)
+    debug_assert(cut.length() == 0, "\{w} wide, cut: \{cut.join("; ")}")
+    let switch = t.all(view::Role::Switch)[0].rect
+    debug_assert(switch.2 == desktop_tokens::switch_w && switch.0 + switch.2 <= w, "\{w} wide: the switch \{switch.2} wide at \{switch.0}")
+    for f in desktop_audit::desktop_native_faults(t) { abort("\{w} wide: \{f}") }
+    t.dispose()
+  }
+}
+
+test "field: a control with no name anywhere is told as it is made, and what to do about it; one in a field is not, nor one with a name of its own" {
+  let told = fn(make : (view::View) -> Unit) -> Int {
+    let caught = view::faults_enter()
+    // (Invar's own word on it, said of the node as it is drawn and not of what to write, is left out)
+    let t = ui::Tester::tree(fn(root) {
+      desktop_tokens::provide_suite(root, fn() { desktop_tokens::SuitePreset::default() })
+      make(root)
+    }, unnamed_press_held=false)
+    t.dispose()
+    let mut n = 0
+    for said in caught.exit() { if said.contains("Put it in a `Field(label=") { n = n + 1 } }
+    n
+  }
+  let switch = fn(at : view::View) { let _ = Switch(at, on=fn() { true }, on_change=fn(_v) { () }) }
+  assert_eq(told(switch), 1)
+  assert_eq(told(fn(p) { let _ = Field(p, label=fn() { "Loud" }, children=switch) }), 0)
+  assert_eq(told(fn(p) { let _ = Switch(p, label=fn() { "Loud" }, on=fn() { true }, on_change=fn(_v) { () }) }), 0)
+}
+
+test "field: a check box in one is the box alone, called by its label, which turns it; one with words of its own keeps them; a toggle is pressed by its field's label too" {
+  let (agreed, news, pinned) = (signals::signal(false), signals::signal(false), signals::signal(false))
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = Field(p, label=fn() { "Terms" }, children=fn(c) { let _ = Checkbox(c, checked=fn() { agreed.get() }, on_change=fn(v) { agreed.set(v) }) })
+    let _ = Field(p, label=fn() { "Letters" }, children=fn(c) { let _ = Checkbox(c, label=fn() { "Send me news" }, checked=fn() { news.get() }, on_change=fn(v) { news.set(v) }) })
+    let _ = Field(p, label=fn() { "Pinned" }, children=fn(c) { let _ = Toggle(c, label=fn() { "Pinned" }, icon=invar_icons::pin(), on=fn() { pinned.get() }, on_change=fn(v) { pinned.set(v) }) })
+  })
+  let seen = fn(words : String) -> Int { let mut n = 0; for d in t.drawn() { if d.words == words { n = n + 1 } }; n }
+  debug_assert(seen("Terms") == 1 && seen("Send me news") == 1, "a name drawn twice, or not at all")
+  assert_eq(t.all(view::Role::Checkbox, label="Terms").length(), 1)
+  for name in ["Terms", "Letters", "Pinned"] { let _ = t.tap_text(name); desktop_audit::walk_on(t, 20) }
+  debug_assert(agreed.get() && pinned.get() && !news.get(), "a press on a label: \{agreed.get()} \{pinned.get()} \{news.get()}")
+}
+
+test "field: side by side fields share their row, the ones that take what room there is alike; a picker is as wide as what it says, one given a width that wide, a button whole; however narrow the row, none stands past it" {
+  let one = view::Live::Is(1.0)
+  let words = fn(r : view::View, name : String) -> view::View { Field(r, label=fn() { name }, children=fn(c) { let _ = Input(c, field=ui::Field::new()) }) }
+  let pick = fn(r : view::View, name : String) -> view::View {
+    Field(r, label=fn() { name }, children=fn(c) { let _ = Select(c, options=fn() { [SelectOption::new("a", "Alpha")] }, value=fn() { Some("a") }, on_change=fn(_v) { () }) })
+  }
+  let two = [[494.0, 494.0], [194.0, 194.0], [104.0, 104.0]]
+  // (what stands in the row, and how wide each is in one of 1000, of 400 and of 220; a gap of 12 between them)
+  let cases : Array[(String, (view::View) -> Array[view::View], Array[Array[Double]])] = [
+    ("two", fn(r) { [words(r, "First name"), words(r, "Last name")] }, two),
+    ("two that grow", fn(r) { [words(r, "First name").grow(one), words(r, "Last name").grow(one)] }, two),
+    ("two pickers that grow", fn(r) { [pick(r, "Role").grow(one), pick(r, "Team").grow(one)] }, two),
+    ("one 90 wide", fn(r) { [words(r, "Expires"), words(r, "Code").width(view::Live::Is(Some(90.0)))] }, [[898.0, 90.0], [298.0, 90.0], [118.0, 90.0]]),
+    ("a control 90 wide", fn(r) {
+      [words(r, "Expires"), Field(r, label=fn() { "Code" }, children=fn(c) { let _ = Input(c, field=ui::Field::new()).width(view::Live::Is(Some(90.0))) })]
+    }, [[898.0, 90.0], [298.0, 90.0], [118.0, 90.0]]),
+    ("a picker", fn(r) { [pick(r, "Role"), words(r, "Name")] }, [[120.0, 868.0], [120.0, 268.0], [104.0, 104.0]]),
+    ("a switch", fn(r) {
+      [Field(r, label=fn() { "On" }, children=fn(c) { let _ = Switch(c, on=fn() { true }, on_change=fn(_v) { () }) }), words(r, "Name")]
+    }, [[32.0, 956.0], [32.0, 356.0], [32.0, 176.0]]),
+    ("three", fn(r) { [words(r, "Town"), pick(r, "State"), words(r, "Code").width(view::Live::Is(Some(80.0)))] }, [[776.0, 120.0, 80.0], [176.0, 120.0, 80.0], [58.0, 58.0, 80.0]]),
+    ("bare", fn(r) { [Input(r, field=ui::Field::new(), label=fn() { "a" }).grow(one), Input(r, field=ui::Field::new(), label=fn() { "b" }).grow(one)] }, two),
+  ]
+  let faults : Array[String] = []
+  let ends = fn(what : String, w : Double, made : Array[view::View]) {
+    let (x, _, own, _) = made[made.length() - 1].rect()
+    if !test_support_near(x + own - made[0].rect().0, w, tol=0.51) { faults.push("\{what}: \{x + own - made[0].rect().0} long in a row of \{w}") }
+  }
+  for at, w in [1000.0, 400.0, 220.0] {
+    for layout in [FormLayout::Vertical, FormLayout::Horizontal] {
+      let held : Array[(String, Array[view::View], Array[Double])] = []
+      let more : Array[(String, Array[view::View])] = []
+      let t = test_support_tester(test_support_preset(), fn(p) {
+        let _ = Form(p, layout~, children=fn(f) {
+          let row = fn(build : (view::View) -> Unit) {
+            let _ = f.box(fn(r : view::View) -> Unit {
+              let _ = r.row(view::Live::Is(true)).gap(view::Live::Is(12.0)).width(view::Live::Is(Some(w)))
+              build(r)
+            })
+          }
+          for case in cases {
+            let (what, build, wide) = case
+            // (a label at the side is as much of the field as its control)
+            if layout == FormLayout::Vertical || what == "two" { row(fn(r) { held.push((what, build(r), wide[at])) }) } else { row(fn(r) { more.push((what, build(r))) }) }
+          }
+          row(fn(r) { more.push(("a button", [words(r, "Tag"), Button(r, label=fn() { "Add" }, on_press=fn() { () })])) })
+          row(fn(r) {
+            let _ = r.lines_up(view::Live::Is(Some(view::Along::Start)))
+            let long = Field(r, label=fn() { "Tell me about every new comment on all of my documents" }, children=fn(c) { let _ = Switch(c, on=fn() { true }, on_change=fn(_v) { () }) })
+            more.push(("a long label", [long, words(r, "Name")]))
+          })
+        })
+      }, w=1280.0)
+      let how = "\{if layout == FormLayout::Vertical { "" } else { ", labels at the side" }} in \{w}"
+      for one in held {
+        let (what, made, wide) = one
+        ends(what + how, w, made)
+        for i, v in made { if !test_support_near(v.rect().2, wide[i], tol=0.51) { faults.push("\{what}\{how}: \{i + 1} is \{v.rect().2} wide, not \{wide[i]}") } }
+      }
+      for one in more {
+        let (what, made) = one
+        ends(what + how, w, made)
+        if what == "a button" && !test_support_near(made[1].rect().2, 43.3, tol=0.1) { faults.push("\{what}\{how}: \{made[1].rect().2} wide") }
+      }
+      t.dispose()
+    }
+  }
+  debug_assert(faults.length() == 0, faults.join("\n"))
+}
+
+test "field: straight in a narrow row, choices and pickers with long words give way as a field does, what stands after them kept in the row" {
+  let long = "Everyone in the workspace and its guests"
+  let options = fn() { [SelectOption::new("a", long), SelectOption::new("b", "Two")] }
+  let said = fn() { "Who" }
+  let cases : Array[(String, (view::View) -> Unit)] = [
+    ("Select", fn(r) { let _ = Select(r, label=said, options~, value=fn() { Some("a") }, on_change=fn(_v) { () }) }),
+    ("NativeSelect", fn(r) { let _ = NativeSelect(r, label=said, options~, value=fn() { Some("a") }, on_change=fn(_v) { () }) }),
+    ("Combobox", fn(r) { let _ = Combobox(r, label=said, options~, value=fn() { ["a"] }, on_change=fn(_v) { () }) }),
+    ("ModelPicker", fn(r) { let _ = ModelPicker(r, label=said, models=fn() { [ModelInfo::new("a", long), ModelInfo::new("b", "Two")] }, selected=fn() { "a" }, on_select=fn(_m) { () }) }),
+    ("RadioGroup", fn(r) { let _ = RadioGroup(r, label=said, value=fn() { "a" }, on_change=fn(_v) { () }, choices=fn() { [RadioChoice::new("a", long), RadioChoice::new("b", "Two")] }) }),
+    ("CheckboxGroup", fn(r) { let _ = CheckboxGroup(r, label=said, value=fn() { ["a"] }, on_change=fn(_v) { () }, choices=fn() { [CheckboxChoice::new("a", long), CheckboxChoice::new("b", "Two")] }) }),
+    ("ChoiceChips", fn(r) { let _ = ChoiceChips(r, label=said, labels=fn() { ["Monday", "Tuesday", "Wednesday", "Thursday"] }, selected=fn() { 0 }, on_select=fn(_i) { () }) }),
+  ]
+  let faults : Array[String] = []
+  for case in cases {
+    let (wide, out) = field_test_in_row(240.0, case.1)
+    if out > 0.51 { faults.push("\{case.0}: \{wide} wide, \{out} out of a row of 240") }
+  }
+  debug_assert(faults.length() == 0, faults.join("\n"))
+}
+
+test "field: laid sideways with less room than a label's column and a control ask for, both give way, alike in every field of the form" {
+  for w in [600.0, 360.0, 224.0] {
+    let made : Array[view::View] = []
+    let t = test_support_tester(test_support_preset(), fn(p) {
+      let _ = p.box(fn(h) {
+        let _ = h.width(view::Live::Is(Some(w)))
+        let _ = Form(h, layout=FormLayout::Horizontal, children=fn(f) {
+          for label in ["Name", "A name people know you by"] {
+            let _ = Field(f, label=fn() { label }, error=fn() { Some("Enter the name people know you by.") }, children=fn(c) { made.push(Input(c, field=ui::Field::new())) })
+          }
+        })
+      })
+    }, w=700.0)
+    desktop_audit::walk_on(t, 20)
+    let (x, _, own, _) = made[0].rect()
+    a_field_test_at(made[1].rect().0, x, what="in \{w}: the second's control under the first's")
+    // (with the room for both, the label's column as wide as ever and the control all that is left)
+    let left = w - desktop_tokens::form_label_w - desktop_tokens::form_label_gap_x
+    if left > desktop_tokens::row_field_w { a_field_test_at(own, left, what="in \{w}") } else { debug_assert(own >= w / 2.0, "in \{w}: \{own} wide") }
+    let faults = desktop_audit::page_faults(t)
+    debug_assert(faults.length() == 0, "in \{w}: \{faults.join("; ")}")
+    t.dispose()
+  }
+}
+
+test "field: in a row, words on several lines stand on a line of their own, as wide as the row, whatever room is beside the label" {
+  let held : Array[(String, view::View)] = []
+  let t = field_test_page(1000.0, fn(g) {
+    let _ = Field(g, label=fn() { "About" }, children=fn(f) { held.push(("About", Textarea(f, field=ui::Field::new()))) })
+    let _ = Field(g, label=fn() { "Topics" }, children=fn(f) {
+      held.push(("Topics", TokenField(f, tokens=fn() { ["Maps"] }, on_add=fn(_s) { () }, on_remove=fn(_s) { () }, field=ui::Field::new(), placeholder=fn() { "Add one" })))
+    })
+    let _ = Item(g, title=fn() { "Language" }, value=fn() { "English" })
+  })
+  let said = test_support_set(test_support_words(t, "English"))
+  let start = test_support_words(t, "Language").x
+  for one in held {
+    let (name, v) = one
+    let title = test_support_words(t, name)
+    let (x, y, w, _) = v.rect()
+    debug_assert(y >= title.y + title.h, "\{name}: under its words")
+    debug_assert(test_support_near(x, start, tol=0.51) && test_support_near(x + w, said.x + said.w, tol=0.51), "\{name}: from \{x} to \{x + w}, the row from \{start} to \{said.x + said.w}")
+  }
+  t.dispose()
+}
+
+test "field: a layer an app opens over the page from in a field, linked to it for its theme, stands in no field and sends no form" {
+  let sent = signals::ref_new(0)
+  let there = ui::Field::new()
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = Form(p, on_submit=fn() { sent.v = sent.v + 1 }, children=fn(f) {
+      let _ = Field(f, label=fn() { "Owner" }, error=fn() { Some("Pick an owner.") }, children=fn(c) {
+        let _ = Label(c, text=fn() { "Choose" })
+        overlay_layer(c, fn(layer) {
+          let _ = Card(layer.inherit_context_from(c), children=fn(card) { let _ = Input(card, field=there, placeholder=fn() { "Find people" }) })
+        })
+      })
+    })
+  })
+  let at = t.all(view::Role::TextField, label="Find people")
+  assert_eq(at.length(), 1)
+  assert_eq(at[0].description, "")
+  there.focus()
+  desktop_audit::walk_on(t, 4)
+  t.key(ui::key_enter)
+  desktop_audit::walk_on(t, 4)
+  assert_eq(sent.v, 0)
+}
+
+test "field: a control with a name of its own in one is still told what the field says and that it is asked for; the field round it is read out by its label, asked for too" {
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = Field(p, label=fn() { "Tell me by" }, required=true, description=fn() { "Choose one at least." }, children=fn(c) {
+      for name in ["Email", "Phone"] { let _ = Switch(c, label=fn() { name }, on=fn() { false }, on_change=fn(_v) { () }) }
+    })
+  })
+  assert_eq(t.all(view::Role::Group, label="Tell me by, required").length(), 1)
+  for name in ["Email", "Phone"] {
+    assert_eq(t.get(view::Role::Switch, label="\{name}, required").description, "Choose one at least.")
+  }
+}
+
+test "field: two controls in one field down a column stand apart, what the field says under both" {
+  let wrong : Array[String] = []
+  let t = test_support_tester(test_support_preset(), fn(win) {
+    let _ = Field(win, label=fn() { "Name" }, children=fn(f) {
+      let _ = Input(f, field=ui::Field::new(), label=fn() { "First" })
+      let _ = Input(f, field=ui::Field::new(), label=fn() { "Last" })
+    })
+    let _ = Field(win, label=fn() { "Address" }, description=fn() { "Where we write to." }, children=fn(f) {
+      let _ = f.row(true).gap(8.0)
+      let _ = Input(f, field=ui::Field::new(), label=fn() { "Street" })
+      let _ = Button(f, label=fn() { "Check" }, on_press=fn() { () })
+    })
+  }, w=528.0)
+  let boxes : Array[view::Drawn] = []
+  for d in t.drawn() { if d.words == "" && d.edge.0 > 0.0 && test_support_near(d.h, 32.0) && d.radius > 0.0 && (d.edge.1 & 0xFFL) != 0L { boxes.push(d) } }
+  if boxes[1].y - boxes[0].y - boxes[0].h < 8.0 { wrong.push("\{boxes[1].y - boxes[0].y - boxes[0].h} between the first box and the second") }
+  let (label, more) = (test_support_words(t, "Address"), test_support_words(t, "Where we write to."))
+  if !test_support_near(label.x, more.x) { wrong.push("the description at \{more.x}, its label at \{label.x}") }
+  t.dispose()
+  debug_assert(wrong.length() == 0, wrong.join("\n"))
+}
+
+test "field: something asked for and left empty says that it is missing, not what is wrong with how it is written" {
+  let address = ui::Field::new()
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = Form(p, on_submit=fn() { () }, children=fn(form) {
+      let _ = Field(form, label=fn() { "Address" }, required=true, validate=fn() { if address.text().contains("@") { None } else { Some("Write it like name@example.com.") } }, children=fn(c) { let _ = Input(c, field=address) })
+      let _ = Button(form, label=fn() { "Send" })
+    })
+  })
+  desktop_audit::walk_on(t, 10)
+  t.click(view::Role::Button, label="Send")
+  desktop_audit::walk_on(t, 60)
+  let _ = test_support_words(t, "This is required.")
+  address.set("ann")
+  desktop_audit::walk_on(t, 60)
+  let _ = test_support_words(t, "Write it like name@example.com.")
+}
+
+test "field: where nothing is sent, one asked for and emptied says that it is missing as well; one its check lets be empty says nothing" {
+  let address = ui::Field::new()
+  let checked = signals::signal(true)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = Field(p, label=fn() { "Address" }, required=true, validate=fn() { if checked.get() && !address.text().contains("@") { Some("Write it like name@example.com.") } else { None } }, children=fn(c) { let _ = Input(c, field=address) })
+  })
+  desktop_audit::walk_on(t, 60)
+  let _ = test_support_words(t, "This is required.")
+  checked.set(false)
+  desktop_audit::walk_on(t, 60)
+  debug_assert(!collections::arr_any(t.drawn(), fn(d : view::Drawn) { d.words == "This is required." && desktop_audit::seen_alpha(d) > 0.0 }), "said with nothing wrong")
+}
+
+test "field: once sent, a number or a token that is being typed is not said to be missing or wrong; given up it is judged, and emptied it is missing again" {
+  let seats : signals::Signal[Option[Double]] = signals::signal(None)
+  let tokens : signals::Signal[Array[String]] = signals::signal_ref([])
+  let sent = signals::ref_new(0)
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let _ = Form(p, on_submit=fn() { sent.v = sent.v + 1 }, children=fn(form) {
+      let _ = Field(form, label=fn() { "Seats" }, required=true, validate=fn() { if seats.get() is Some(n) && n > 9.0 { Some("Nine at most.") } else { None } }, children=fn(c) {
+        let _ = NumberInput(c, value=fn() { seats.get() }, on_change=fn(n) { seats.set(Some(n)) }, on_clear=fn() { seats.set(None) })
+      })
+      let _ = Field(form, label=fn() { "Guests" }, required=true, children=fn(c) { let _ = TokenField(c, tokens=fn() { tokens.get() }, on_add=fn(one) { tokens.set([one]) }, on_remove=fn(_one) { tokens.set([]) }, field=ui::Field::new(), placeholder=fn() { "Name" }) })
+      let _ = Button(form, label=fn() { "Send" })
+    })
+  })
+  let said = fn(words : String) -> Int {
+    desktop_audit::walk_on(t, 60)
+    collections::arr_filter(t.drawn(), fn(d : view::Drawn) { d.words == words && desktop_audit::seen_alpha(d) > 0.0 }).length()
+  }
+  desktop_audit::walk_on(t, 10)
+  t.click(view::Role::Button, label="Send")
+  assert_eq(said("This is required."), 2)
+  t.click(view::Role::TextField, label="Seats, required")
+  t.type_text("12")
+  assert_eq(said("This is required."), 1)
+  assert_eq(said("Nine at most."), 0)
+  t.click(view::Role::TextField, label="Guests, required")
+  t.type_text("ann")
+  assert_eq(said("Nine at most."), 1)
+  assert_eq(said("This is required."), 0)
+  // (sent from the words: they are given up first, so what they say wrong still holds it back)
+  t.click(view::Role::Button, label="Send")
+  assert_eq(said("Nine at most."), 1)
+  assert_eq(sent.v, 0)
+  assert_eq(tokens.untracked(), ["ann"])
+  seats.set(None)
+  assert_eq(said("This is required."), 1)
   t.dispose()
 }

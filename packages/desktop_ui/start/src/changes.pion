@@ -1,0 +1,133 @@
+///| What changes what the app knows. What takes something away can be taken back, and what the server did not take is said.
+
+import "collections"
+import "desktop_tokens"
+import "desktop_ui"
+import "headless_core"
+import "signals"
+
+///| Every change goes this way. `now` makes it, out of what `of` holds: it shows at once, and the server is told what `tells` says
+///| of it. Given `back`, it is said, with Undo: that makes the old out of what stands by then, so it takes back this and nothing
+///| done since; `undone` comes after it. Where nothing would be another, nothing is done.
+pub fn Store::change[T : Eq](self : Store, of : Held[T], said : String, tells~ : (T) -> Change, now~ : (T) -> T, back? : (T) -> T, undone~ : () -> Unit = fn() { () }) -> Unit {
+  if now(of.untracked()) == of.untracked() { return }
+  if back is Some(back) {
+    self.tell(said, undo=fn() {
+      self.change(of, "Undo: \{said}", tells~, now=back)
+      undone()
+    })
+  }
+  of.change(now~, tell=fn(all, kept) { (self.server.tell)(tells(all), kept) }, lost=fn() {
+    self.tell_lost(said, fn() { self.change(of, said, tells~, now~, back?=back, undone~) })
+  })
+}
+
+///| Says that the server did not take `said`, till one tries `again`; with what was lost before it.
+fn Store::tell_lost(self : Store, said : String, again : () -> Unit) -> Unit {
+  let all = self.lost
+  if !collections::arr_any(self.notices.all(), fn(n) { n.id == "lost" }) { all.clear() } // (put away by its ×: given up)
+  all.push((said, again))
+  self.notices.dismiss("done") // (it is not)
+  self.notices.show(
+    fn() { "Not saved" },
+    description=fn() { "The server did not take \{if all.length() == 1 { "“\{all[0].0}”" } else { "\{all.length()} changes" }}. Check your connection, then try again." },
+    action=desktop_ui::NoticeAction::new(fn() { "Try again" }, fn() {
+      let once = all.copy()
+      all.clear()
+      for one in once { (one.1)() }
+    }),
+    id="lost",
+    kind=.Danger,
+    ms=desktop_tokens::toast_ms_forever,
+  ) |> ignore
+}
+
+///| Says what was done, with the way back where `undo` is one. Only the last thing done can be undone, so what is said of
+///| it stands in the place of what was said before.
+pub fn Store::tell(self : Store, said : String, undo? : () -> Unit) -> Unit {
+  let action = match undo {
+    Some(f) => Some(desktop_ui::NoticeAction::new(fn() { "Undo" }, f))
+    None => None
+  }
+  self.notices.show(fn() { said }, id="done", kind=.Success, action?=action) |> ignore
+}
+
+///| `change` for the one thing with this `id`. A history that things keep of themselves is written by the same `now`: so no change
+///| goes without its line, and an Undo takes back both.
+pub fn Store::change_kit(self : Store, id : Int, said : String, now~ : (Kit) -> Kit, back~ : (Kit) -> Kit) -> Unit {
+  let one = fn(f : (Kit) -> Kit) { fn(kits : Array[Kit]) { by_name(collections::arr_map(kits, fn(k) { if k.id == id { f(k) } else { k } })) } }
+  self.change(self.kits, said, tells=kit_told(id), now=one(now), back=one(back))
+}
+
+///| What the server is told of the thing with this `id`: how it is now, or that it is gone.
+fn kit_told(id : Int) -> (Array[Kit]) -> Change {
+  fn(kits) { match collections::arr_find_first(kits, fn(k) { k.id == id }) { Some(kit) => .KitIs(kit); None => .KitGone(id) } }
+}
+
+///| `loan` in the place of the one with its `id`, or as the newest.
+fn Store::change_loan(self : Store, kit : Kit, loan : Loan, said : String) -> Unit {
+  let one = fn(newest : Array[Loan]) {
+    fn(k : Kit) {
+      let loans = newest.copy()
+      loans.extend(collections::arr_filter(k.loans, fn(l) { l.id != loan.id }))
+      Kit::{ ..k, loans }
+    }
+  }
+  self.change_kit(kit.id, said, now=one([loan]), back=one(collections::arr_filter(kit.loans, fn(l) { l.id == loan.id })))
+}
+
+///| Lends `kit`; where it is out already, changes who has it and till when.
+pub fn Store::lend(self : Store, kit : Kit, who : String, due : headless_core::CalDate) -> Unit {
+  let new = Loan::{ id: kit.loans.length() + 1, who, from: desktop_ui::calendar_today(), due, back: None }
+  let loan = match kit.loan() { Some(l) => Loan::{ ..l, who, due }; None => new }
+  let name = signals::untracked(fn() { self.person(who).name })
+  self.change_loan(kit, loan, "\{kit.name} is with \{name} until \{day_words(due)}")
+}
+
+pub fn Store::take_back(self : Store, kit : Kit) -> Unit {
+  if kit.loan() is Some(l) { self.change_loan(kit, Loan::{ ..l, back: Some(desktop_ui::calendar_today()) }, "\{kit.name} is back") }
+}
+
+///| A thing nothing is known of yet, under the next number.
+pub fn Store::blank(self : Store) -> Kit {
+  let most = collections::arr_fold(self.kits.untracked(), 100, fn(most, k) {
+    let n = k.number.replace("FS-", "").to_int().unwrap_or(0)
+    if n > most { n } else { most }
+  })
+  Kit::{ id: 0, name: "", kind: "", number: "FS-\{most + 1}", shelf: "", note: "", loans: [] }
+}
+
+///| Adds a thing and shows it, whatever was searched for.
+pub fn Store::add(self : Store, new : Kit) -> Unit {
+  let kit = Kit::{ ..new, id: self.new_id() }
+  let said = "\{kit.name} added"
+  self.tell(said)
+  self.change(self.kits, said, tells=kit_told(kit.id), now=with_kit(kit))
+  self.show_all()
+  self.open(kit.id)
+}
+
+fn with_kit(kit : Kit) -> (Array[Kit]) -> Array[Kit] {
+  fn(kits) { by_name(collections::arr_concat(kits, [kit])) }
+}
+
+pub fn Store::show_all(self : Store) -> Unit {
+  self.search.set("")
+  self.filter.set(.All)
+}
+
+///| Takes a thing away; the one after it in the list is chosen in its place, or the one before (of one that a search
+///| hides, the first in sight).
+pub fn Store::remove(self : Store, kit : Kit) -> Unit {
+  let list = signals::untracked(fn() { self.shown() })
+  let at = collections::arr_search_by(list, fn(k) { k.id == kit.id }).unwrap_or(-1)
+  let next = if at + 1 < list.length() { list[at + 1].id } else if at > 0 { list[at - 1].id } else { 0 }
+  let without = fn(kits : Array[Kit]) { collections::arr_filter(kits, fn(k) { k.id != kit.id }) }
+  self.change(self.kits, "\{kit.name} deleted", tells=kit_told(kit.id), now=without, back=with_kit(kit), undone=fn() { self.chosen.set(kit.id) })
+  self.chosen.set(if self.beside.untracked() { next } else { 0 })
+}
+
+///| `kits` by name.
+pub fn by_name(kits : Array[Kit]) -> Array[Kit] {
+  desktop_ui::sorted_by_name(kits, fn(k) { k.name })
+}

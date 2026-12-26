@@ -1,0 +1,285 @@
+///| One long list in parts, with the names of its parts beside it (`Side`: a shop's kinds of goods, a manual's chapters) or
+///| in a row over it (`Top`): a press on a name brings its part up, and the name of the part one reads is marked as the list
+///| goes, each of them in turn and the last one at the list's end, however short its part. Where a name was pressed whose
+///| part cannot come all the way up, it stays marked till the list is moved.
+///|
+///| It scrolls the page: straight in a `NavPage(scrolls=false)`, whose bars it keeps clear of by itself, never in another
+///| scroller. `head` stands over all of it and goes away with the list; the names stop under the page's bar and stay, so a
+///| small phone's room is the list's. Rows are made as they come into sight, as `WindowedList`'s are.
+
+import "collections"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///| One part of a `SectionList`: its `key`, its `name`, and the keys of its rows in order. A row may stand in two parts (what is
+///| liked most, and its own kind).
+#derive(Eq)
+pub struct ListSection {
+  key : String
+  name : String
+  rows : Array[String]
+}
+
+///|
+pub fn ListSection::new(key : String, name~ : String, rows~ : Array[String]) -> ListSection {
+  ListSection::{ key, name, rows }
+}
+
+///| Where the names of the parts stand: a column at the list's start, for many or long ones; a row over it, for a few short
+///| ones or rows that need the whole width.
+#derive(Eq)
+pub enum SectionNames {
+  Side
+  Top
+}
+
+///| What stands between a part's key and a row's in the list's own keys (its head: the part's key and this alone).
+let section_list_cut : String = "\u{1f}"
+
+///| What a list's own key says: its part, its row (`""` its head).
+fn section_list_parts(key : String) -> (String, String) {
+  let at = key.split(section_list_cut)
+  (at[0], if at.length() > 1 { at[1] } else { "" })
+}
+
+///| Which of `heads` (the keys of the heads, in order) is marked with the list at `sight`, `lead` of it under what covers its
+///| top taken by the names; `far(head)`: how far under that edge a head lies. `was`: the one marked till now, whose neighbours
+///| are all that is looked at. Where the last head cannot come up to the line a head is marked at, that line comes down to it
+///| over the last of the way, as fast as the list goes: so each is marked in turn, the last too.
+fn section_list_marked(sight : view::Sight[String], heads : Array[String], was : Int, lead : Double, far : (String) -> Double) -> Int {
+  let most = sight.from_top + sight.from_foot
+  if heads.length() == 0 || most < 0.5 {
+    return 0
+  }
+  let line = lead + mobile_tokens::section_list_line
+  let short = far(heads[heads.length() - 1]) - sight.from_foot - line
+  // (a little further than there: the last is marked before the very end)
+  let short = if short > 0.0 { short + 2.0 * mobile_tokens::section_list_line } else { 0.0 }
+  let run = short.min(most)
+  let line = if sight.from_foot < run { line + short * (1.0 - (sight.from_foot / run).max(0.0)) } else { line }
+  let mut i = was.clamp(0, heads.length() - 1)
+  while i + 1 < heads.length() && far(heads[i + 1]) <= line {
+    i += 1
+  }
+  while i > 0 && far(heads[i]) > line {
+    i -= 1
+  }
+  i
+}
+
+///| A list of `sections` (followed; each key once), each under its name; `row` makes one, handed its key, in a node of its own
+///| kept while it is near what shows. `names`: where the parts' names stand. `label`: what they are called together, for a
+///| screen reader. `count` (followed): a number on a part's name (how many of it are chosen), `0` none. `head`, `empty`,
+///| `scroll`: as `WindowedList` has them; `row_h`: about how tall a row is.
+#render_thread
+pub fn SectionList(
+  parent : view::View,
+  sections~ : () -> Array[ListSection],
+  row~ : (view::View, () -> String) -> Unit,
+  label~ : () -> String,
+  names~ : SectionNames = SectionNames::Side,
+  count? : (String) -> Int,
+  head? : (view::View) -> Unit,
+  empty? : (view::View) -> Unit,
+  scroll? : view::Scroll,
+  row_h~ : Double = mobile_tokens::row_h,
+) -> view::View {
+  let sc = scroll.unwrap_or(view::Scroll::list())
+  let place : view::ListPlace[String] = view::ListPlace::new()
+  parent.box(fn(v : view::View) -> Unit {
+    let _ = v.fill()
+    let (top, foot) = page_room(v)
+    let parts = v.memo(sections)
+    let by_key = v.keyed_by(parts, fn(s) { s.key })
+    let heads = v.memo(fn() { collections::arr_map(parts(), fn(s) { s.key + section_list_cut }) })
+    let keys = v.memo(fn() {
+      let out : Array[String] = []
+      for s in parts() {
+        out.push(s.key + section_list_cut)
+        for r in s.rows {
+          out.push(s.key + section_list_cut + r)
+        }
+      }
+      out
+    })
+    let marked = signals::signal(0)
+    let mark_of = v.selected(fn() {
+      let ps = parts()
+      let i = marked.get()
+      if i < ps.length() { Some(ps[i].key) } else { None }
+    })
+    // (how tall `head` and a row of names are, as laid out)
+    let head_h = signals::signal(0.0)
+    let names_h = signals::signal(0.0)
+    let lead = fn() { if names == Top { names_h.get() } else { 0.0 } }
+    // (the name pressed, whose part goes up or as far as the list lets it, and where the list came to rest for it)
+    let pressed : signals::Ref[Option[Int]] = ui::ref_new(None)
+    let landed : signals::Ref[Option[Double]] = ui::ref_new(None)
+    let mark = fn(at : Double) -> Unit {
+      if pressed.v is Some(_) {
+        if !sc.in_hand() {
+          match landed.v {
+            None => {
+              if sc.glides_till() is None { landed.v = Some(at) }
+              return
+            }
+            Some(y) if (at - y).abs() <= 1.0 => return
+            _ => ()
+          }
+        }
+        pressed.v = None
+      }
+      guard place.sight_live() is Some(sight) else { return }
+      marked.set(section_list_marked(sight, signals::untracked(heads), marked.untracked(), signals::untracked(lead), fn(h) {
+        place.span_between(sight.first, h).unwrap_or(0.0) - sight.into
+      }))
+    }
+    let go = fn(key : String) -> Unit {
+      let all = signals::untracked(heads)
+      for i in 0..<all.length() {
+        if all[i] == key + section_list_cut {
+          pressed.v = Some(i)
+          landed.v = None
+          marked.set(i)
+          // (the first part with what stands over it)
+          if i == 0 && signals::untracked(fn() { head_h.get() }) > 0.0 && sc.drawn_now() <= head_h.untracked() {
+            return
+          }
+          place.bring(all[i], offset=-signals::untracked(lead), glide=true)
+        }
+      }
+    }
+    v.reacts(fn() { (sc.drawn_now(), keys().length(), names_h.get()) }, fn(now : (Double, Int, Double)) { mark(now.0) }, at_start=false)
+    let side = names == SectionNames::Side
+    let _ = WindowedList(v, keys~, scroll=sc, place~, rows=WindowedRows::Estimated(row_h), empty?=empty, head=fn(h) {
+      match head {
+        Some(make) => {
+          let _ = h.box(fn(b : view::View) -> Unit {
+            let _ = base_sized(b, fn(_w, tall) { head_h.set(tall) })
+            make(b)
+          })
+        }
+        None => ()
+      }
+      if !side {
+        let _ = h.box(fn(b : view::View) { let _ = b.height(view::Live::By(fn() { Some(names_h.get()) })) })
+      }
+    }, row=fn(r, key) {
+      if side {
+        let _ = r.padding(view::Live::By(fn() { (mobile_tokens::section_names_wide(), 0.0, 0.0, 0.0) }))
+        row_side_ctx.provide_is(r, Some(mobile_tokens::section_list_row_x))
+      }
+      let (part, own) = signals::untracked(fn() { section_list_parts(key()) })
+      if own != "" {
+        row(r, fn() { section_list_parts(key()).1 })
+      } else {
+        let _ = r.box(fn(gap : view::View) {
+          let _ = gap.height(view::Live::By(fn() { Some(if heads().length() > 0 && heads()[0] == key() { 0.0 } else { mobile_tokens::sp_24 }) }))
+        })
+        let _ = SectionHeader(r, title=fn() { if by_key.get(part) is Some(s) { s.name } else { "" } }, style=SectionStyle::Prominent)
+      }
+    })
+    // (the names: over the list, under `head` till that is gone, then where the list begins)
+    let _ = v.box(fn(over : view::View) -> Unit {
+      let left = fn() { (head_h.get() - sc.drawn_now()).max(0.0) }
+      let _ = motion_owns(over).drawn_off(view::Live::By(fn() { (0.0, left()) }))
+      if side {
+        let _ = over
+        .over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), None, Some(0.0)))
+        .width(view::Live::By(fn() { Some(mobile_tokens::section_names_wide()) }))
+        .padding(view::Live::By(fn() { (0.0, top(), 0.0, 0.0) }))
+        .points(view::Live::Is(false))
+        // (with no parts there is no column: `empty` has the page)
+        over.show(fn() { !parts().is_empty() }, at_once=true, contents=true, fn(over : view::View) -> Unit {
+          section_list_side(over, parts, label, mark_of, count, go, foot)
+        })
+      } else {
+        let _ = over.over(view::Live::Is(true), edges=(Some(0.0), Some(0.0), Some(0.0), None)).points(view::Live::Is(false))
+        section_list_top(over, parts, label, mark_of, count, go, top, names_h, fn() { sc.drawn_now() - head_h.get() })
+      }
+    })
+  })
+}
+
+///| `item` kept in sight in what scrolls it (`sc`, showing in `vp`) as it comes to be marked: the least way, never from under a
+///| finger.
+fn section_list_shows(item : view::View, vp : view::View, sc : view::Scroll, on : () -> Bool, across~ : Bool, room~ : Double, foot~ : () -> Double = fn() { 0.0 }) -> Unit {
+  item.reacts(on, fn(now : Bool) -> Unit {
+    if now && !sc.in_hand() {
+      let _ = item.after_layout(fn() {
+        let (x, y, w, h) = item.rect()
+        let (vx, vy, vw, vh) = vp.rect()
+        let (from, long, seen) = if across { (x - vx, w, vw) } else { (y - vy, h, vh - signals::untracked(foot)) }
+        if from < room {
+          sc.spring_to((sc.drawn_now() + from - room).max(0.0))
+        } else if from + long > seen - room {
+          sc.spring_to(sc.drawn_now() + from + long - seen + room)
+        }
+      })
+    }
+  }, at_start=false)
+}
+
+///| The names in a column at the side, on the grey of a group; the marked one on the page's own ground, a mark at its start.
+fn section_list_side(over : view::View, parts : () -> Array[ListSection], label : () -> String, marked : (String) -> Bool, count : Option[(String) -> Int], go : (String) -> Unit, foot : () -> Double) -> Unit {
+  let sc = view::Scroll::new()
+  let _ = over.box(fn(rail : view::View) -> Unit {
+    let _ = rail.fill()
+    section_names_ground(rail)
+    said_group(rail, label)
+    let _ = ui::scroll_box(rail, scroll=sc, bar=false, fn(col : view::View) -> Unit {
+      let _ = col.padding(view::Live::By(fn() { (0.0, 0.0, 0.0, foot()) }))
+      col.each(parts, fn(s : ListSection) { s.key }, fn(item : view::View, s : signals::Signal[ListSection]) -> Unit {
+        let key = signals::untracked(fn() { s.get().key })
+        let on = fn() { marked(key) }
+        let n = fn() { if count is Some(f) { f(key) } else { 0 } }
+        let name = fn() { s.get().name }
+        let _ = pressable(item, label=name, value=fn() { if n() > 0 { n().to_string() } else { "" } }, on_press=fn() { go(key) }, feel=PressFeel::None, selected=on, haptic=Haptic::Select)
+        section_list_shows(item, rail, sc, on, across=false, room=mobile_tokens::sp_8, foot~)
+        let lit = mobile_tokens::way_on(item, on, spec=mobile_tokens::m_choose_now())
+        let _ = item
+        .row(view::Live::Is(true))
+        .fills_across(view::Live::Is(true))
+        .shrink(view::Live::Is(0.0))
+        .min_height(view::Live::Is(Some(mobile_tokens::section_names_h)))
+        .lines_up(view::Live::Is(Some(view::Along::Middle)))
+        .padding(view::Live::Is((mobile_tokens::sp_12, mobile_tokens::sp_8, mobile_tokens::sp_8, mobile_tokens::sp_8)))
+        .gap(view::Live::Is(mobile_tokens::sp_4))
+        section_name_marked(item, lit)
+        let words = Label(item, text=name, style=mobile_tokens::TextStyle::Footnote, lines=Lines::Wrap, ink_by=fn() {
+          let th = mobile_tokens::theme(item)
+          mobile_tokens::lerp_color(ink_of(th, Ink::Secondary), ink_of(th, Ink::Primary), lit.shown(item))
+        })
+        let _ = gives_way(words).hides(view::Live::Is(true))
+        if count is Some(_) {
+          let _ = Badge(item, kind=fn() { if n() > 0 { BadgeKind::Count(n().to_string()) } else { BadgeKind::NoBadge } }).hides(view::Live::Is(true))
+        }
+      }, at_once=true)
+    })
+  })
+}
+
+///| The names in a row over the list: chips, the marked one chosen. Once the list has gone `past` its head it goes out of sight
+///| under them as a page does under its bar.
+fn section_list_top(over : view::View, parts : () -> Array[ListSection], label : () -> String, marked : (String) -> Bool, count : Option[(String) -> Int], go : (String) -> Unit, top : () -> Double, names_h : signals::Signal[Double], past : () -> Double) -> Unit {
+  let sc = view::Scroll::across()
+  let _ = EasingEdge(over, height=0.0, fade=0.0, reach=fn(_v) { top() + names_h.get() }, past=fn() { past().max(0.0) }).group_alpha(view::Live::By(fn() {
+    (past() / mobile_tokens::section_names_covers).clamp(0.0, 1.0)
+  }))
+  let _ = over.box(fn(strip : view::View) -> Unit {
+    let _ = strip
+    .margin(view::Live::By(fn() { (0.0, top(), 0.0, 0.0) }))
+    .padding(view::Live::Is((0.0, mobile_tokens::sp_8, 0.0, mobile_tokens::sp_8)))
+    let _ = base_sized(strip, fn(_w, h) { names_h.set(h) })
+    let _ = ChipRow(strip, label~, scroll=sc, children=fn(row) {
+      row.each(parts, fn(s : ListSection) { s.key }, fn(item : view::View, s : signals::Signal[ListSection]) -> Unit {
+        let key = signals::untracked(fn() { s.get().key })
+        let on = fn() { marked(key) }
+        section_list_shows(item, strip, sc, on, across=true, room=mobile_tokens::page_x)
+        let _ = Chip(item, label=fn() { s.get().name }, selected=on, on_press=fn() { go(key) }, count?=match count { Some(f) => Some(fn() { if f(key) > 0 { f(key).to_string() } else { "" } }); None => None })
+      }, at_once=true)
+    })
+  })
+}

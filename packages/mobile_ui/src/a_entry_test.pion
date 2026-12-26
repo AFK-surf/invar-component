@@ -1,0 +1,122 @@
+import "hostapi"
+import "invar_icons"
+import "mobile_audit"
+import "mobile_tokens"
+import "signals"
+import "ui"
+import "view"
+
+///|
+fn entry_test_tree(make : (view::View) -> Unit, android~ : Bool = false) -> ui::Tester {
+  let t = ui::Tester::tree(fn(root : view::View) {
+    let _ = root.box(fn(p : view::View) -> Unit {
+      mobile_tokens::provide_theme(p, fn() { false })
+      mobile_tokens::provide_platform(p, if android { mobile_tokens::MobilePlatform::Android } else { mobile_tokens::MobilePlatform::Ios })
+      let _ = p.fill().padding(view::Live::Is((20.0, 80.0, 20.0, 0.0))).gap(view::Live::Is(12.0)).ground(view::Live::By(fn() { mobile_tokens::theme(p).canvas }))
+      make(p)
+    })
+  }, w=390.0, h=760.0, platform=if android { 2 } else { 1 })
+  t.frames(3)
+  t
+}
+
+///|
+test "a_entry: a field is told by its group's name and with what is wrong, else the help; two in a group each by its own; a wrong one is told as it comes" {
+  let wrong = signals::signal("")
+  let own = signals::signal(None)
+  let field = ui::Field::new()
+  let bad = signals::signal(false)
+  let t = entry_test_tree(fn(p) {
+    let _ = FieldGroup(p, label=fn() { "Email" }, help=fn() { "Receipts are sent here." }, error=fn() { wrong.get() }, children=fn(slot) {
+      let _ = TextField(slot, field~, placeholder=fn() { "you@example.com" })
+    })
+    let _ = FieldGroup(p, label=fn() { "Address" }, help=fn() { "As on the letterbox." }, children=fn(slot) {
+      let _ = TextField(slot, field=ui::Field::new(), placeholder=fn() { "Street" })
+      let _ = TextField(slot, field=ui::Field::new(), placeholder=fn() { "City" })
+    })
+    let _ = TextArea(p, field=ui::Field::new(), placeholder=fn() { "Notes" }, error=fn() { own.get() })
+    let _ = PasswordField(p, field=ui::Field::new(), placeholder=fn() { "Password" }, error=fn() { own.get() })
+    let _ = OTPField(p, field=ui::Field::new(), error=fn() { bad.get() })
+    let _ = FieldGroup(p, label=fn() { "Code" }, error=fn() { if bad.get() { "It ran out." } else { "" } }, children=fn(slot) {
+      let _ = OTPField(slot, field=ui::Field::new(), label=fn() { "Sent code" }, error=fn() { bad.get() })
+    })
+  })
+  let told = fn(name : String) -> String { t.get(view::Role::TextField, label=name).description }
+  let come = fn() -> Array[String] {
+    let out = []
+    for n in t.all(view::Role::Status) { out.push(n.label) }
+    out
+  }
+  debug_assert(told("Email") == "Receipts are sent here." && come().length() == 0, "at rest: \{told("Email")}")
+  debug_assert(told("Verification code") == "" && told("Password") == "", "nothing wrong, nothing told of it")
+  wrong.set("There is no @ in it.")
+  own.set(Some("Say something."))
+  mobile_audit::walk_on(t, 40)
+  // (once what came over them has made its room: a code shakes as it is said wrong, and Invar's rule of steady sizes
+  // takes a step down in the frame a shake across sets out for a jolt)
+  bad.set(true)
+  mobile_audit::walk_on(t, 40)
+  debug_assert(told("Email") == "There is no @ in it.", "wrong: \{told("Email")}")
+  debug_assert(told("Notes") == "Say something." && told("Password") == "Say something.", "each with its own: \{told("Notes")}")
+  debug_assert(told("Verification code") == "Wrong code" && told("Sent code") == "It ran out.", "a code: \{told("Verification code")}, \{told("Sent code")}")
+  let c = come()
+  debug_assert(c.length() == 5 && c.contains("There is no @ in it.") && c.contains("Say something.") && c.contains("Wrong code") && c.contains("It ran out."), "told as they come: \{c.join(" | ")}")
+  debug_assert(t.query(view::Role::TextField, label="Address") is None && told("Street") == "As on the letterbox." && told("City") == "As on the letterbox.", "two: each by its own name")
+  wrong.set("")
+  mobile_audit::walk_on(t, 40)
+  debug_assert(told("Email") == "Receipts are sent here.", "mended")
+  t.dispose()
+}
+
+///|
+test "a_entry: each kind its keyboard; at most so many letters; read only, it is picked from and not written in; what stands at its end keeps its room" {
+  for android in [false, true] {
+    let field = ui::Field::new(text="12345")
+    let fixed = signals::signal(false)
+    let pressed = signals::ref_new(0)
+    let kinds = [(FieldKind::Words, hostapi::ime_action_none), (FieldKind::Url, hostapi::ime_action_go), (FieldKind::Decimal, hostapi::ime_action_decimal), (FieldKind::Verbatim, hostapi::ime_action_plain)]
+    let each : Array[ui::Field] = []
+    let t = entry_test_tree(android~, fn(p) {
+      let _ = TextField(p, field~, placeholder=fn() { "Order" }, max_length=8, read_only=fn() { fixed.get() }, trailing=fn(end) {
+        let _ = IconButton(end, icon=invar_icons::camera(), label=fn() { "Scan" }, on_press=fn() { pressed.v = pressed.v + 1 })
+      })
+      for k in kinds {
+        let f = ui::Field::new()
+        each.push(f)
+        let _ = TextArea(p, field=f, placeholder=fn() { "Area" }, min_lines=1, kind=k.0)
+      }
+    })
+    for i, k in kinds {
+      each[i].focus()
+      t.frames(2)
+      debug_assert(t.ime_action() == k.1, "kind \{i}: \{t.ime_action()}")
+    }
+    field.focus()
+    t.frames(2)
+    t.type_text("6")
+    t.type_text("7")
+    t.type_text("8")
+    t.type_text("9")
+    t.frames(2)
+    debug_assert(field.text() == "12345678", "at most eight: \{field.text()}")
+    let (cx, _, _, _) = t.get(view::Role::Button, label="Clear").rect
+    let (sx, _, sw, _) = t.get(view::Role::Button, label="Scan").rect
+    let (fx, _, fw, _) = t.get(view::Role::TextField, label="Order").rect
+    // (a button's reach is wider than its disc, which is what stands in the room)
+    let over = (sw - mobile_tokens::round_regular_d) / 2.0
+    debug_assert(fx + fw <= sx + over + 0.01 && sx + sw - over <= cx + 0.01, "one after another: \{fx + fw}, \{sx} to \{sx + sw}, \{cx}")
+    mobile_audit::assert_mobile_native(t, android~, label="a field with a button at its end")
+    t.click(view::Role::Button, label="Scan")
+    debug_assert(pressed.v == 1, "its button presses")
+    fixed.set(true)
+    mobile_audit::walk_on(t, 30)
+    debug_assert(t.query(view::Role::Button, label="Clear") is None, "read only: nothing to clear")
+    field.focus()
+    t.frames(2)
+    t.key(ui::key_code_backspace)
+    t.type_text("0")
+    t.frames(2)
+    debug_assert(field.text() == "12345678" && field.focused(), "read only: \{field.text()}")
+    t.dispose()
+  }
+}
