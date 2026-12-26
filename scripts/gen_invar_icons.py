@@ -130,6 +130,7 @@ from icon_shards import (
     shard_zzzu_text_ideas,
     shard_zzzv_toys_objects,
     shard_zzzv_talk_media,
+    shard_zzzx_app_places,
 )
 
 SHARDS = (
@@ -245,6 +246,7 @@ SHARDS = (
     shard_zzzu_text_ideas,
     shard_zzzv_toys_objects,
     shard_zzzv_talk_media,
+    shard_zzzx_app_places,
 )
 
 # Objects stand where the eye finds their middle; the generator seats them. The signs

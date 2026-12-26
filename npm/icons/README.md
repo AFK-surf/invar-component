@@ -1,6 +1,6 @@
 # @invar-ui/icons
 
-3,056 [Invar icons](https://afk-surf.github.io/invar-ui/#/icons) as tree-shakable ESM with TypeScript declarations.
+3,063 [Invar icons](https://afk-surf.github.io/invar-ui/#/icons) as tree-shakable ESM with TypeScript declarations.
 The package draws each icon synchronously at the requested size. React and Vue are optional peers.
 
 ```sh
