@@ -631,3 +631,181 @@ test "clip timeline lane: picture callback tiles thumbnails along bar and hides 
   assert_true(!saw_label)
   t.dispose()
 }
+
+///|
+test "clip timeline lane: dragging a bar or clip with many bars across plain, wave and picture lanes wakes only the affected bar" {
+  let s = clip_lane_test_of()
+  let plain : Array[TimelineBar] = []
+  let waved : Array[TimelineBar] = []
+  let pictured : Array[TimelineBar] = []
+  // 80 plain bars fit in [0, 32) on a single row, leaving [32, 42) empty so moving w5 keeps every lane single-row.
+  for i in 0..<80 {
+    plain.push(TimelineBar::new("w\{i}", "W\{i}", at=i.to_double() * 0.4, to=0.3))
+  }
+  for i in 0..<10 {
+    waved.push(TimelineBar::new("m\{i}", "M\{i}", at=i.to_double() * 3.0, to=2.0))
+    pictured.push(TimelineBar::new("p\{i}", "P\{i}", at=i.to_double() * 3.0, to=2.0))
+  }
+  s.words.set(plain)
+  s.music.set(waved)
+  let pics = signals::signal(pictured)
+  let pic_put = fn(now : TimelineBar) {
+    s.told.v.push("pic_put \{clip_lane_test_said(now)}")
+    if s.film.takes.v {
+      let out : Array[TimelineBar] = []
+      for b in pics.untracked() { out.push(if b.id == now.id { now } else { b }) }
+      pics.set(out)
+    }
+  }
+  let t = test_support_tester(test_support_preset(), fn(p) {
+    let f = s.film
+    let _ = ClipTimeline(
+      p,
+      clips=fn() { f.clips.get() },
+      at=fn() { f.at.get() },
+      on_seek=fn(x) { f.at.set(x) },
+      chosen=fn() { "" },
+      on_choose=fn(id) { s.told.v.push("clip \{id}") },
+      on_trim=fn(_id, _from, _to) { () },
+      on_move=fn(id, to) { s.told.v.push("move \{id} \{to}") },
+      zoom=fn() { f.zoom.get() },
+      on_zoom=fn(z) { f.zoom.set(z) },
+      picture=fn(_id, _moment) { "" },
+      lanes=[
+        clip_lane_test_lane(s, s.music, "Music", true),
+        clip_lane_test_lane(s, s.words, "Words", false),
+        TimelineLane::new(
+          icon=invar_icons::picture_in_picture(),
+          name=fn() { "Pictures" },
+          bars=fn() { pics.get() },
+          chosen=fn() { s.on.get() },
+          on_choose=fn(id) { s.on.set(id) },
+          on_put=pic_put,
+          picture=fn(_id, _moment) { "" },
+        ),
+      ],
+      disabled=fn() { f.off.get() },
+    )
+  })
+  s.told.v = []
+  let _ = t.frames(3)
+  // Drag a plain bar (row 1): w5 at 2.0 -> 36.0 (empty region, keeps Words on 1 row)
+  let y_plain = clip_lane_test_y(1)
+  let x0 = clip_timeline_test_x(2.0) + 2.0
+  let x1 = clip_timeline_test_x(36.0)
+  t.press_at(x0, y_plain)
+  let _ = t.frames(2)
+  t.hold_move(x1, y_plain)
+  let _ = t.frames(2)
+  t.release(x1, y_plain)
+  let _ = t.frames(3)
+  let mut moved_plain = false
+  for w in s.told.v {
+    if w.starts_with("put w5 ") { moved_plain = true }
+  }
+  assert_true(moved_plain)
+  // Drag a wave bar (row 0): m0 at 0.0 -> 34.0 (empty region, keeps Music on 1 row)
+  let y_wave = clip_lane_test_y(0)
+  t.press_at(clip_timeline_test_x(0.5), y_wave)
+  let _ = t.frames(2)
+  t.hold_move(clip_timeline_test_x(34.5), y_wave)
+  let _ = t.frames(2)
+  t.release(clip_timeline_test_x(34.5), y_wave)
+  let _ = t.frames(3)
+  let mut moved_wave = false
+  for w in s.told.v {
+    if w.starts_with("put m0 ") { moved_wave = true }
+  }
+  assert_true(moved_wave)
+  // Drag a picture bar (row 2): p0 at 0.0 -> 34.0 (empty region, keeps Pictures on 1 row)
+  let y_pic = clip_lane_test_y(2)
+  t.press_at(clip_timeline_test_x(0.5), y_pic)
+  let _ = t.frames(2)
+  t.hold_move(clip_timeline_test_x(34.5), y_pic)
+  let _ = t.frames(2)
+  t.release(clip_timeline_test_x(34.5), y_pic)
+  let _ = t.frames(3)
+  let mut moved_pic = false
+  for w in s.told.v {
+    if w.starts_with("pic_put p0 ") { moved_pic = true }
+  }
+  assert_true(moved_pic)
+  // Drag a main video clip past its neighbor so on_move fires
+  t.press_at(clip_timeline_test_x(2.0), clip_timeline_test_track)
+  let _ = t.frames(2)
+  t.hold_move(clip_timeline_test_x(24.0), clip_timeline_test_track)
+  let _ = t.frames(2)
+  t.release(clip_timeline_test_x(24.0), clip_timeline_test_track)
+  let _ = t.frames(3)
+  let mut moved_clip = false
+  for w in s.told.v {
+    if w.starts_with("move ") { moved_clip = true }
+  }
+  assert_true(moved_clip)
+  t.dispose()
+}
+
+///|
+test "clip timeline lane: an unrelated bar added during a drag keeps the drag alive; changing the dragged bar cancels it" {
+  // Positive: appending an unrelated bar changes `of` on `BarSeat` but must not cancel the active drag on `t`.
+  let s = clip_lane_test_of()
+  let t = clip_lane_test_scene(s)
+  let _ = t.frames(3)
+  let y = clip_lane_test_y(1)
+  t.press_at(clip_timeline_test_x(4.0), y)
+  let _ = t.frames(2)
+  t.hold_move(clip_timeline_test_x(12.0), y)
+  let _ = t.frames(2)
+  let appended = s.words.untracked().copy()
+  appended.push(TimelineBar::new("v", "Later", at=30.0, to=4.0))
+  s.words.set(appended)
+  let _ = t.frames(2)
+  t.release(clip_timeline_test_x(12.0), y)
+  let _ = t.frames(3)
+  let mut put_kept = false
+  for w in s.told.v {
+    if w.starts_with("put t ") { put_kept = true }
+  }
+  assert_true(put_kept)
+  // Control: modifying the dragged bar itself externally must still cancel the drag without firing on_put.
+  s.told.v = []
+  let now_t = s.words.untracked()[0]
+  t.press_at(clip_timeline_test_x(now_t.at + 2.0), y)
+  let _ = t.frames(2)
+  t.hold_move(clip_timeline_test_x(now_t.at + 8.0), y)
+  let _ = t.frames(2)
+  let changed : Array[TimelineBar] = []
+  for b in s.words.untracked() {
+    changed.push(if b.id == "t" { TimelineBar::{ ..b, name: "Renamed" } } else { b })
+  }
+  s.words.set(changed)
+  let _ = t.frames(2)
+  t.release(clip_timeline_test_x(now_t.at + 8.0), y)
+  let _ = t.frames(3)
+  let mut put_after_edit = false
+  for w in s.told.v {
+    if w.starts_with("put t ") { put_after_edit = true }
+  }
+  assert_true(!put_after_edit)
+  // Control: removing the dragged bar itself externally must also cancel the drag without firing on_put.
+  s.told.v = []
+  let now_t2 = s.words.untracked()[0]
+  t.press_at(clip_timeline_test_x(now_t2.at + 2.0), y)
+  let _ = t.frames(2)
+  t.hold_move(clip_timeline_test_x(now_t2.at + 8.0), y)
+  let _ = t.frames(2)
+  let removed : Array[TimelineBar] = []
+  for b in s.words.untracked() {
+    if b.id != "t" { removed.push(b) }
+  }
+  s.words.set(removed)
+  let _ = t.frames(2)
+  t.release(clip_timeline_test_x(now_t2.at + 8.0), y)
+  let _ = t.frames(3)
+  let mut put_after_remove = false
+  for w in s.told.v {
+    if w.starts_with("put t ") { put_after_remove = true }
+  }
+  assert_true(!put_after_remove)
+  t.dispose()
+}

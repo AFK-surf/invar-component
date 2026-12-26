@@ -70,9 +70,19 @@ struct ClipLane {
   y : () -> Double
 }
 
-///| A bar as it is drawn: as its app has it, how long it is seen (s), and its row.
+///| A bar as it is drawn: as its app has it, how long it is seen (s), its row, and its 1-based place among `of` seated bars.
 #derive(Eq)
 struct BarSeat {
+  bar : TimelineBar
+  long : Double
+  row : Int
+  nth : Int
+  of : Int
+}
+
+///| The geometry and content of a bar without its lane rank, so unrelated insertions or deletions do not wake or cancel it.
+#derive(Eq)
+struct BarPlace {
   bar : TimelineBar
   long : Double
   row : Int
@@ -94,14 +104,15 @@ fn clip_timeline_seats(bars : Array[TimelineBar], long : Double) -> Array[BarSea
   }
   let ends : Array[Double] = []
   let out : Array[BarSeat] = []
-  for b in all {
+  let of = all.length()
+  for i, b in all {
     let mut row = 0
     while row < ends.length() && ends[row] > b.at + desktop_tokens::clip_timeline_hair {
       row = row + 1
     }
     row = row.min(desktop_tokens::clip_timeline_lane_rows - 1)
     if row == ends.length() { ends.push(b.end()) } else { ends[row] = ends[row].max(b.end()) }
-    out.push(BarSeat::{ bar: b, long: b.end().min(long) - b.at, row })
+    out.push(BarSeat::{ bar: b, long: b.end().min(long) - b.at, row, nth: i + 1, of })
   }
   out
 }
@@ -188,9 +199,15 @@ fn clip_timeline_lane(content : view::View, b : ClipBoard, l : ClipLane, says : 
     .height(view::Live::By(fn() { Some((l.rows)().to_double() * step) }))
     .points(view::Live::Is(false))
     let sounds = ClipSounds::{ had: [] }
-    // (as the clips': another one chosen tells the two it is about, not every bar there is)
+    // (as the clips': another one chosen or held tells the two it is about, not every bar there is)
     let picked = track.selected(fn() { Some((l.lane.chosen)()) })
-    track.each(l.seats, fn(s : BarSeat) -> String { s.bar.id }, at_once=true, fn(row : view::View, seat : signals::Signal[BarSeat]) -> Unit { clip_timeline_bar(track, row, seat, b, l, picked, sounds, says) })
+    let held = track.selected(fn() {
+      match b.hold.get() {
+        ClipHold::Laid(nth, _, id) => if nth == l.nth { Some(id) } else { None }
+        _ => None
+      }
+    })
+    track.each(l.seats, fn(s : BarSeat) -> String { s.bar.id }, at_once=true, fn(row : view::View, seat : signals::Signal[BarSeat]) -> Unit { clip_timeline_bar(track, row, seat, b, l, picked, held, sounds, says) })
   })
 }
 
@@ -216,14 +233,18 @@ fn clip_timeline_bar_roomy(room : Double) -> Bool {
 
 ///| One bar. `says` tells the whole name of one that shows some of it, or nothing.
 #render_thread
-fn clip_timeline_bar(track : view::View, row : view::View, seat : signals::Signal[BarSeat], b : ClipBoard, l : ClipLane, picked : (String) -> Bool, sounds : ClipSounds, says : (view::View, () -> String) -> Unit) -> Unit {
+fn clip_timeline_bar(track : view::View, row : view::View, seat : signals::Signal[BarSeat], b : ClipBoard, l : ClipLane, picked : (String) -> Bool, held : (String) -> Bool, sounds : ClipSounds, says : (view::View, () -> String) -> Unit) -> Unit {
   let lane = l.lane
   let h = desktop_tokens::clip_timeline_lane_h
   let first = seat.untracked().bar
   let id = first.id
   let chosen = fn() { picked(id) }
-  let start = fn() { seat.get().bar.at }
-  let long = row.memo(fn() { seat.get().long })
+  let place = row.memo(fn() {
+    let s = seat.get()
+    BarPlace::{ bar: s.bar, long: s.long, row: s.row }
+  })
+  let start = fn() { place().bar.at }
+  let long = fn() { place().long }
   let wide = fn() { clip_timeline_wide(long(), b.scale.get()) }
   // (as the clips are drawn: where it begins, and how far its ends stand off, by ways that lay nothing out)
   let w = ClipWays::{
@@ -238,10 +259,13 @@ fn clip_timeline_bar(track : view::View, row : view::View, seat : signals::Signa
     w.first.stop()
     w.last.stop()
   })
-  // (which hold is this bar's: carried, cut by its first end, by its last)
-  let hold = fn(how : String) -> ClipHold { ClipHold::Laid("\{l.nth} \{how} \{id}") }
-  let holds = [hold("whole"), hold("first"), hold("last")]
-  let mine = fn(now : ClipHold) -> Bool { now == holds[0] || now == holds[1] || now == holds[2] }
+  // (which hold is this bar's: carried (0), cut by its first end (1), by its last (2))
+  let mine = fn(now : ClipHold) -> Bool {
+    match now {
+      ClipHold::Laid(nth, _, bid) => nth == l.nth && bid == id
+      _ => false
+    }
+  }
   let next = signals::ref_new(first)
   // (live trim delta in seconds while either end is dragged, so the bar's label follows every frame)
   let trim : signals::Signal[(Double, Double)] = signals::signal((0.0, 0.0))
@@ -262,7 +286,7 @@ fn clip_timeline_bar(track : view::View, row : view::View, seat : signals::Signa
   }
   let choose = fn() { if signals::untracked(lane.chosen) != id { (lane.on_choose)(id) } }
   let takes = fn(d : view::Drag, how : Int, stands : () -> Double, to : (Double) -> Unit) {
-    b.takes_drag(d, fn() { holds[how] }, fn(at) { at - stands() }, fn() {
+    b.takes_drag(d, fn() { ClipHold::Laid(l.nth, how, id) }, fn(at) { at - stands() }, fn() {
       next.v = seat.untracked().bar
       b.bar_to = to
       b.bar_down = tells
@@ -270,20 +294,20 @@ fn clip_timeline_bar(track : view::View, row : view::View, seat : signals::Signa
       if how == 0 { choose() }
     })
   }
-  row.reacts(fn() { seat.get() }, at_start=false, fn(_s : BarSeat) -> Unit {
+  row.reacts(fn() { place() }, at_start=false, fn(_s : BarPlace) -> Unit {
     // (changed under the hand that holds it: not what was taken hold of)
     if mine(b.hold.untracked()) { b.call_off() } else { rests() }
   })
   let _ = row.owns(fn() { if mine(b.hold.untracked()) { b.call_off() } })
   let _ = row
-  .over_logical(view::Live::By(fn() { (Some(seat.get().row.to_double() * (h + desktop_tokens::clip_timeline_lane_gap)), None, None, Some(desktop_tokens::on_pixels(row, start() * b.scale.get()))) }))
+  .over_logical(view::Live::By(fn() { (Some(place().row.to_double() * (h + desktop_tokens::clip_timeline_lane_gap)), None, None, Some(desktop_tokens::on_pixels(row, start() * b.scale.get()))) }))
   .width(view::Live::By(fn() { Some(wide()) }))
   .height(view::Live::Is(Some(h)))
   .points(view::Live::Is(false))
   clip_timeline_goes(row, b, w, start)
   // (its ring whole, over those beside it, while the keys are on it)
   let faced = signals::signal(false)
-  let _ = row.drawn_over_in(track, view::Live::By(fn() { chosen() || mine(b.hold.get()) || faced.get() }))
+  let _ = row.drawn_over_in(track, view::Live::By(fn() { chosen() || held(id) || faced.get() }))
   let shape = fn(v : view::View) -> view::GroundShape { clip_timeline_shape(v, b, w, long) }
   // (its own keys: so far along the film, told at once and gone on with to where it is)
   let puts = fn(now : TimelineBar) {
@@ -312,15 +336,10 @@ fn clip_timeline_bar(track : view::View, row : view::View, seat : signals::Signa
       let _ = clip_timeline_put(face, x=fn() { 0.0 }, y=0.0, w=wide, h~)
       let _ = pressable_bind(
         face,
-        label=fn() { seat.get().bar.name },
+        label=fn() { place().bar.name },
         value=fn() {
           let s = seat.get()
-          let all = (l.seats)()
-          let mut nth = 1
-          for i, one in all {
-            if one.bar.id == id { nth = i + 1 }
-          }
-          (words_here(face).timeline.stands)(desktop_tokens::clip_timeline_clock(s.bar.at), desktop_tokens::clip_timeline_clock(s.bar.at + s.long), nth, all.length())
+          (words_here(face).timeline.stands)(desktop_tokens::clip_timeline_clock(s.bar.at), desktop_tokens::clip_timeline_clock(s.bar.at + s.long), s.nth, s.of)
         },
         on_press=choose,
         feel=PressFeel::None,
@@ -337,8 +356,8 @@ fn clip_timeline_bar(track : view::View, row : view::View, seat : signals::Signa
           b.show(s.bar.at, s.bar.at + s.long)
         }
       })
-      if lane.picture is Some(picture) { clip_timeline_bar_picture(face, seat, b, w, id, wide, picture, fn() { mine(b.hold.get()) }) }
-      if lane.wave is Some(wave) { clip_timeline_bar_wave(face, seat, b, w, id, wide, wave, sounds, fn() { mine(b.hold.get()) }) }
+      if lane.picture is Some(picture) { clip_timeline_bar_picture(face, place, b, w, id, wide, picture, fn() { held(id) }) }
+      if lane.wave is Some(wave) { clip_timeline_bar_wave(face, place, b, w, id, wide, wave, sounds, fn() { held(id) }) }
       let _ = face.box(fn(name : view::View) -> Unit {
         let (inset, trail) = (desktop_tokens::clip_timeline_lane_name_in, desktop_tokens::clip_timeline_lane_name_pad)
         let drawn_wide = fn() {
@@ -362,14 +381,14 @@ fn clip_timeline_bar(track : view::View, row : view::View, seat : signals::Signa
             None
           },
         )
-        let words = name.memo(fn() { clip_timeline_bar_words(name, seat.get().bar.name, room()) })
+        let words = name.memo(fn() { clip_timeline_bar_words(name, place().bar.name, room()) })
         let roomy = name.memo(fn() { clip_timeline_bar_roomy(room()) })
         // (as wide as it is whatever a second is: nothing is measured as the timeline is zoomed. And only a bar with more to
         // say has what says it: there may be hundreds of them)
-        let whole = name.memo(fn() { words_width(name, seat.get().bar.name, desktop_tokens::TextStyle::Caption, desktop_tokens::w_medium) })
-        let _ = name.show(fn() { if roomy() { whole() > room() - inset - trail } else { words() != seat.get().bar.name } }, at_once=true, fn(over : view::View) -> Unit {
+        let whole = name.memo(fn() { words_width(name, place().bar.name, desktop_tokens::TextStyle::Caption, desktop_tokens::w_medium) })
+        let _ = name.show(fn() { if roomy() { whole() > room() - inset - trail } else { words() != place().bar.name } }, at_once=true, fn(over : view::View) -> Unit {
           let _ = over.over_at(view::Live::Is((Some(0.0), Some(0.0), Some(0.0), Some(0.0))))
-          says(over, fn() { seat.get().bar.name })
+          says(over, fn() { place().bar.name })
         })
         name.show(fn() { words() != "" }, at_once=true, fn(on : view::View) -> Unit {
           let _ = on
@@ -417,7 +436,7 @@ fn clip_timeline_bar(track : view::View, row : view::View, seat : signals::Signa
         if last { s.bar.at + s.long } else { s.bar.at }
       }
       let cut = fn(to : Double) -> TimelineBar { clip_timeline_bar_cut(seat.untracked().bar, last~, to~, fps=b.fps, long=film()) }
-      clip_timeline_bar_end(ends, seat, b, w, last, wide, by=fn(d) { puts(cut(stands() + d)) }, drags=fn(d) {
+      clip_timeline_bar_end(ends, place, b, w, last, wide, by=fn(d) { puts(cut(stands() + d)) }, drags=fn(d) {
         takes(d, if last { 2 } else { 1 }, stands, fn(to) {
           let s = seat.untracked()
           next.v = cut(to)
@@ -440,7 +459,7 @@ fn clip_timeline_bar(track : view::View, row : view::View, seat : signals::Signa
 #render_thread
 fn clip_timeline_bar_picture(
   face : view::View,
-  seat : signals::Signal[BarSeat],
+  place : () -> BarPlace,
   b : ClipBoard,
   w : ClipWays,
   id : String,
@@ -451,9 +470,9 @@ fn clip_timeline_bar_picture(
   let h = desktop_tokens::clip_timeline_lane_h
   let cell = desktop_tokens::clip_timeline_lane_cell
   let _ = face.box(fn(strip : view::View) -> Unit {
-    let along = fn(at : Double) -> Double { (at - seat.get().bar.from) * b.scale.get() }
+    let along = fn(at : Double) -> Double { (at - place().bar.from) * b.scale.get() }
     let cells = strip.memo(fn() -> (Int, Int) {
-      let s = seat.get()
+      let s = place()
       let scale = b.scale.get()
       let (from, to) = (b.seen)()
       guard scale > 0.0 && s.long > 0.0 else { return (0, 0) }
@@ -466,7 +485,7 @@ fn clip_timeline_bar_picture(
     })
     let edge = fn(k : Int) -> Double { desktop_tokens::on_pixels(face, k.to_double() * cell) }
     let moment = fn(k : Int) -> Double {
-      let s = seat.get()
+      let s = place()
       let scale = b.scale.get()
       let at = if scale > 0.0 { k.to_double() * cell / scale } else { s.bar.from }
       let most = if s.bar.whole.is_finite() { s.bar.whole } else { s.bar.to }
@@ -496,7 +515,7 @@ fn clip_timeline_bar_picture(
 #render_thread
 fn clip_timeline_bar_wave(
   face : view::View,
-  seat : signals::Signal[BarSeat],
+  place : () -> BarPlace,
   b : ClipBoard,
   w : ClipWays,
   id : String,
@@ -510,7 +529,7 @@ fn clip_timeline_bar_wave(
   let _ = face.box(fn(bars : view::View) -> Unit {
     let _ = clip_timeline_put(bars, x=fn() { 0.0 }, y=0.0, w=wide, h~).points(view::Live::Is(false))
     let window = bars.memo(fn() -> (Int, Int) {
-      let s = seat.get()
+      let s = place()
       let scale = b.scale.get()
       let (from, to) = (b.seen)()
       guard scale > 0.0 && s.long > 0.0 else { return (0, 0) }
@@ -537,7 +556,7 @@ fn clip_timeline_bar_wave(
     })
     clip_timeline_bars(bars, h~, fn() {
       let (lo, hi) = window()
-      let bar = seat.get().bar
+      let bar = place().bar
       let scale = b.scale.get()
       clip_timeline_loud(loud.get(), if bar.whole.is_finite() { bar.whole } else { bar.to }, scale, lo, hi, every, -bar.from * scale)
     })
@@ -561,7 +580,7 @@ fn clip_timeline_bar_end_x(wide : Double, last : Bool) -> Double {
 #render_thread
 fn clip_timeline_bar_end(
   both : view::View,
-  seat : signals::Signal[BarSeat],
+  place : () -> BarPlace,
   b : ClipBoard,
   w : ClipWays,
   last : Bool,
@@ -593,7 +612,7 @@ fn clip_timeline_bar_end(
     .cursor(view::Live::By(fn() { Some(if (b.off)() { view::Cursor::Arrow } else { view::Cursor::ResizeX }) }))
     .focusable(view::Live::By(fn() { !(b.off)() }), keys=0, keeps=true)
     .says(view::Live::By(fn() {
-      let s = seat.get()
+      let s = place()
       let words = words_here(end).timeline
       let at = if last { s.bar.at + s.long } else { s.bar.at }
       Some(view::said(view::Role::Slider, label=(if last { words.end_of } else { words.start_of })(s.bar.name), value=desktop_tokens::clip_timeline_clock(at), range=(0.0, at, b.long()), actions=[view::Action::Increment, view::Action::Decrement], disabled=(b.off)()))
@@ -612,7 +631,7 @@ fn clip_timeline_bar_end(
     })
     end.reacts(fn() { end.focused() }, at_start=false, fn(on : Bool) -> Unit {
       if on && end.focus_shown() {
-        let s = seat.untracked()
+        let s = signals::untracked(place)
         let at = if last { s.bar.at + s.long } else { s.bar.at }
         b.show(at, at)
       }
