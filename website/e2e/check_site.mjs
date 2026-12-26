@@ -2,7 +2,7 @@
 // Browser E2E of the built site (`website/src/main.pion`'s dist):
 //   1. the Invar app starts (`__invarReady`, no boot error) and draws a first frame neither blank nor an error, asking
 //      for none of the products' pictures on its first screen, its words in the page's own faces and the components'
-//      in theirs (1440 x 900, then 375 x 812);
+//      in theirs, where the page already had them before the app was there (1440 x 900, then 375 x 812, both languages);
 //   2. the language switch answers a click, and a click on a look turns the wall; scrolled to the products, the
 //      first product's picture is asked for;
 //   3. with reduced motion the page is whole at once, and stands still;
@@ -92,8 +92,24 @@ async function start(query = '') {
   progress.wheelY = 0;
   return waitAppSettled(`${origin}/index.html${query}`, 40000);
 }
+// The first screen the page shows before the app has drawn it gives way to the same words at the same places.
+async function sameWords(what) {
+  const was = await evaluate('window.__first');
+  if (!was) fail(`${what}: the page showed no first screen before the app's`);
+  let off = ['nothing'];
+  await until(async () => {
+    const is = await evaluate(`[...document.querySelectorAll('[role=link],[role=radio]')].map((e) => { const b = e.getBoundingClientRect(); return { name: e.getAttribute('aria-label'), x: b.x, y: b.y + b.height / 2, width: b.width }; })`);
+    off = was.words.filter((a) => !is.some((b) => b.name === a.name && Math.abs(a.x - b.x) <= 1 && Math.abs(a.y - b.y) <= 1.5 && (a.row || Math.abs(a.width - b.width) <= 1)));
+    return !off.length;
+  }, 3000);
+  if (off.length) fail(`${what}: the first screen's words are not where the app sets them: ${JSON.stringify(off)}`);
+  if (was.words.length < 8) fail(`${what}: the first screen says only ${was.words.length} of its words`);
+  if (!was.picture) fail(`${what}: the first screen came without its picture of the wall`);
+}
 async function firstScreen(w, h, mobile) {
   await size(w, h, mobile);
+  await start('?lang=zh');
+  await sameWords(`${w}x${h} in Chinese`);
   const { backendInfo, navToFirstFrameMs } = await start();
   // A desktop URL without an override requests WebGPU. Software adapters may fall back.
   if (!mobile && (backendInfo.requested !== 'webgpu' ||
@@ -102,7 +118,8 @@ async function firstScreen(w, h, mobile) {
       !Number.isFinite(navToFirstFrameMs) || navToFirstFrameMs <= 0 || navToFirstFrameMs > 40000)) {
     fail('invalid default desktop backend or first frame time');
   }
-  // (the title and the wall come in: looked at again until they have, for at most 6 s)
+  await sameWords(`${w}x${h}`);
+  // (looked at again until it is whole, for at most 6 s)
   let n = 0;
   await until(async () => (n = colours(await shoot())) >= 40, 6000);
   if (n < 40) fail(`${w}x${h}: the first frame is blank or flat (${n} colours)`);
@@ -152,6 +169,20 @@ for (const C of [window.CanvasRenderingContext2D, window.OffscreenCanvasRenderin
   if (d) Object.defineProperty(C.prototype, 'font', { ...d, set(v) { for (const f of String(v).match(/mbface\\d+/g) ?? []) __families.add(f); d.set.call(this, v); } });
 }`,
 });
+// (the page's own first screen, as it lets go of it)
+await send('Page.addScriptToEvaluateOnNewDocument', { source: `const go = Element.prototype.remove;
+Element.prototype.remove = function () {
+  if (this.id === 'first') {
+    const words = [...this.querySelectorAll('a, li')].map((e) => {
+      const row = e.tagName === 'LI', of = row ? e.firstElementChild : e, r = document.createRange();
+      r.selectNodeContents(of);
+      const b = r.getBoundingClientRect();
+      return { name: of.innerText.trim(), row, x: b.x, y: b.y + b.height / 2, width: of.className === 'go' ? of.firstElementChild.getBoundingClientRect().width + 22 : b.width };
+    }).filter((a) => a.width);
+    window.__first = { words, picture: document.querySelector('#wall img')?.naturalWidth > 0 };
+  }
+  go.call(this);
+};` });
 await send('Network.enable');
 // (each load from the server: what a step refuses is never served from a cache)
 await send('Network.setCacheDisabled', { cacheDisabled: true });
@@ -210,10 +241,14 @@ for (const w of ['wheel', 'keydown']) addEventListener(w, (e) => setTimeout(() =
   if (!await until(async () => (await evaluate('window.__kept')) === false, 4000)) fail('the wall by itself keeps Tab: who pressed in it cannot leave');
   // (and from a control that has the keys, one Tab is out, not on to the next control)
   const at = '(document.activeElement?.getAttribute("aria-label") || document.activeElement?.tagName)';
-  await evaluate('[...document.querySelectorAll("*")].find((e) => e.tabIndex >= 0)?.focus()');
+  const take = '[...document.querySelectorAll("*")].find((e) => e.tabIndex >= 0)?.focus()';
+  await evaluate(`dispatchEvent(new PointerEvent('pointerdown')); ${take}`);
   if (await evaluate(at) === 'BODY') fail('the wall by itself has no control the keys can be on');
   for (const type of ['rawKeyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
   if (!await until(async () => (await evaluate(`${at} === 'BODY' && !document.body.inert`)), 4000)) fail(`the wall by itself keeps Tab going round in it: at ${await evaluate(at)}`);
+  // (nor does a frame that comes late, asking for them again for that control)
+  await evaluate(take);
+  if (await evaluate(at) !== 'BODY') fail('the wall by itself takes the keys back after Tab has left it');
   await evaluate('postMessage({ invarLang: "zh" }, "*")');
   if (!await until(async () => (await shoot()) !== first, 8000)) fail('the wall by itself does not turn its language');
   await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: told.identifier });

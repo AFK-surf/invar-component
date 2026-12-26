@@ -23,4 +23,5 @@ if [ -n "${STUDIO_DIR:-}" ]; then
   bundler+=(--studio-dir "$STUDIO_DIR")
 fi
 "$compiler" run website -- "${bundler[@]}"
+node website/pack.mjs "$out"
 node website/check_page.mjs "$out" website
