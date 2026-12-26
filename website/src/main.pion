@@ -1,0 +1,436 @@
+// Pure-Pion static bundler for the official Invar website (invar.style), itself an Invar app (`website/app`).
+//
+// It names every file the page loads after its content (FNV-1a, `name.<8 hex>.ext`) under `assets/`, so each is cached
+// for a year and never asked about again (`_headers`: `/assets/*` immutable, `index.html` no-cache), fills the page's
+// loader in (`web/index.html`: its preloads, its wasm fetched as the head is read, the app's media names and links) and
+// copies the WebGL2 Studio beside it.
+//
+// Usage:
+//   INVAR_ROOT=<the pinned Invar checkout> bash website/build.sh [out_dir]      (all of it: the app, then this)
+//   pionc run website -- [out_dir] --app-dir <dir> --invar-root <dir> [--wasm <app.wasm>] [--studio-dir <dir>]
+//                     [--pion-url <url>] [--studio-url <url>] [--src <dir>] [--shell-only]
+//   `--app-wasm` is `--wasm`'s other name. `--shell-only` writes the page and its media without the app (layout and
+//   copy checks).
+
+///|
+/// What the bundler was asked for.
+pub struct SiteArgs {
+  pub out_dir : String
+  pub app_dir : String
+  pub wasm : String
+  pub studio_dir : String
+  pub pion_url : String
+  pub studio_url : String
+  pub src_dir : String
+  pub invar_root : String
+  pub shell_only : Bool
+}
+
+pub fn default_pion_url() -> String {
+  "https://pion.run"
+}
+
+pub fn default_studio_url(has_studio_dir : Bool) -> String {
+  if has_studio_dir {
+    "./studio/"
+  } else {
+    "https://github.com/AFK-surf/invar"
+  }
+}
+
+pub fn is_valid_public_url(url : String) -> Bool {
+  if url.length() == 0 || url.starts_with("//") {
+    return false
+  }
+  if url.contains("\"")
+  || url.contains("'")
+  || url.contains("<")
+  || url.contains(">")
+  || url.contains(" ")
+  || url.contains("\\")
+  || url.contains("\t")
+  || url.contains("\n")
+  || url.contains("\r")
+  {
+    return false
+  }
+  let is_https = url.starts_with("https://") && url.length() > 8
+  let is_rel = url.starts_with("/") || url.starts_with("./") || url.starts_with("../")
+  if !is_https && !is_rel {
+    return false
+  }
+  !(url.contains("127.0.0.1") || url.contains("localhost"))
+}
+
+// ── Content names ───────────────────────────────────────────────────────────────────────────────────────────────
+
+///|
+/// FNV-1a (32-bit) of `b`, as 8 lower-case hex digits.
+pub fn fnv1a_32_hex(b : Bytes) -> String {
+  let mut h : Int64 = 2166136261L
+  let mut i = 0
+  let n = b.length()
+  while i < n {
+    h = ((h ^ b[i].to_int().to_int64()) * 16777619L) & 4294967295L
+    i = i + 1
+  }
+  let hex = h.to_string(radix=16)
+  let mut pad = ""
+  let mut k = hex.length()
+  while k < 8 {
+    pad = pad + "0"
+    k = k + 1
+  }
+  pad + hex
+}
+
+///|
+/// `name` with `hash` before its extension (`host.js` -> `host.1a2b3c4d.js`; `rt.min.mjs` -> `rt.min.1a2b3c4d.mjs`).
+pub fn hashed_name(name : String, hash : String) -> String {
+  let mut dot = -1
+  let mut i = 0
+  while i < name.length() {
+    if name.code_unit_at(i) == 46 {
+      dot = i
+    }
+    i = i + 1
+  }
+  if dot <= 0 {
+    name + "." + hash
+  } else {
+    name.slice(0, dot) + "." + hash + name.slice(dot, name.length())
+  }
+}
+
+// ── What the page loads ─────────────────────────────────────────────────────────────────────────────────────────
+
+///|
+/// The app's JS runtime, as `invar web build` leaves it in its out dir (minified where esbuild was found).
+pub fn app_js_files() -> Array[String] {
+  ["host.js", "host_webgpu.js", "pion_host_bridge.mjs", "pion_wasm_rt_web.min.mjs"]
+}
+
+///|
+/// The app's file in its out dir.
+pub fn app_wasm_name() -> String {
+  "invar_site_app.wasm"
+}
+
+///|
+/// The page's fonts and icon (`web/assets`).
+pub fn site_font_files() -> Array[String] {
+  ["inter.woff2", "inter-display.woff2", "jetbrains-mono.woff2", "invar-favicon.svg"]
+}
+
+///|
+/// The pictures and clips the app asks for by name, each only as it nears the screen (`web/assets`).
+pub fn site_media_files() -> Array[String] {
+  [
+    "pinshot-markup-en.webp",
+    "screenreplay-clips-en.webp",
+    "screenreplay-clips-zh.webp",
+    "kitebar-poster.webp",
+    "mujica-daw.webp",
+    "kozo-editor.webp",
+    "prismvr-en.webp",
+    "prismvr-zh.webp",
+    "droppass-agents.webp",
+    "glance-popup.webp",
+  ]
+}
+
+pub fn studio_bundle_files() -> Array[String] {
+  ["index.html", "host.js", "host_webgpu.js", "inter.woff2", "pion_host_bridge.mjs", "pion_wasm_rt_web.min.mjs", "lg_web.wasm"]
+}
+
+///|
+/// A JSON string of `s` (quotes, backslashes and control characters escaped; `<` too, the page's script never closed
+/// by it).
+pub fn json_string(s : String) -> String {
+  let sb = StringBuilder()
+  sb.write_string("\"")
+  let mut i = 0
+  while i < s.length() {
+    let c = s.code_unit_at(i)
+    if c == 34 {
+      sb.write_string("\\\"")
+    } else if c == 92 {
+      sb.write_string("\\\\")
+    } else if c == 60 {
+      sb.write_string("\\u003c")
+    } else if c < 32 {
+      let hex = "0123456789abcdef"
+      sb.write_string("\\u00" + hex.slice(c / 16, c / 16 + 1) + hex.slice(c % 16, c % 16 + 1))
+    } else {
+      sb.write_string(s.slice(i, i + 1))
+    }
+    i = i + 1
+  }
+  sb.write_string("\"")
+  sb.to_string()
+}
+
+///|
+/// What the page's loader answers the app's `hostapi::env` with: each medium's hashed name (`asset:<name>`) and the
+/// links (`site:pion`, `site:studio`), as a JSON object.
+pub fn render_asset_map(media : Array[(String, String)], pion_url : String, studio_url : String) -> String {
+  let sb = StringBuilder()
+  sb.write_string("{")
+  sb.write_string(json_string("site:pion") + ":" + json_string(pion_url))
+  sb.write_string("," + json_string("site:studio") + ":" + json_string(studio_url))
+  for m in media {
+    sb.write_string("," + json_string("asset:" + m.0) + ":" + json_string(m.1))
+  }
+  sb.write_string("}")
+  sb.to_string()
+}
+
+///|
+/// The page from its template: each placeholder by the name its file has under `assets/` (`names`: placeholder to
+/// file), the asset map, the links. A placeholder left, a middle dot or an invalid link: an error.
+pub fn render_index_html(template : String, names : Array[(String, String)], asset_map : String, pion_url : String, studio_url : String) -> Result[String, String] {
+  if !is_valid_public_url(pion_url) {
+    return Err("invalid pion URL (expected https:// or relative path): " + pion_url)
+  }
+  if !is_valid_public_url(studio_url) {
+    return Err("invalid studio URL (expected https:// or relative path): " + studio_url)
+  }
+  let mut out = template
+  for n in names {
+    out = out.replace(n.0, n.1)
+  }
+  out = out.replace("__ASSET_MAP__", asset_map)
+  let mut i = 0
+  while i + 4 < out.length() {
+    if out.slice(i, i + 2) == "__" {
+      let mut j = i + 2
+      while j < out.length() && ((out.code_unit_at(j) >= 65 && out.code_unit_at(j) <= 90) || out.code_unit_at(j) == 95) {
+        j = j + 1
+      }
+      if j - i > 4 && out.slice(j - 2, j) == "__" {
+        return Err("unresolved placeholder " + out.slice(i, j))
+      }
+      i = j
+    } else {
+      i = i + 1
+    }
+  }
+  if out.contains("\u{00b7}") {
+    return Err("forbidden middot character in site output")
+  }
+  Ok(out)
+}
+
+// Cloudflare applies every rule whose path matches (`*` spans `/`) and joins a header set twice into one list:
+// `Content-Type: application/wasm, application/wasm` fails `WebAssembly.instantiateStreaming`'s MIME check and turns
+// off compression. So each header is set by one rule per path (`site_test.pion` checks it), the wasm type by `/*.wasm`.
+pub fn render_headers() -> String {
+  "/*\n"
+  + "  X-Content-Type-Options: nosniff\n"
+  + "  Referrer-Policy: strict-origin-when-cross-origin\n"
+  + "\n"
+  + "/assets/*\n"
+  + "  Cache-Control: public, max-age=31536000, immutable\n"
+  + "\n"
+  + "/*.wasm\n"
+  + "  Content-Type: application/wasm\n"
+  + "\n"
+  + "/\n"
+  + "  Cache-Control: no-cache\n"
+  + "\n"
+  + "/index.html\n"
+  + "  Cache-Control: no-cache\n"
+}
+
+pub fn render_redirects() -> String {
+  "/index.html / 301\n"
+}
+
+pub fn parse_site_args(args : Array[String]) -> Result[SiteArgs, String] {
+  let mut out_dir = "website/dist"
+  let mut app_dir = ""
+  let mut wasm = ""
+  let mut studio_dir = ""
+  let mut pion_url = default_pion_url()
+  let mut studio_url = ""
+  let mut src_dir = "website"
+  let mut invar_root = ""
+  let mut shell_only = false
+  let mut pos_set = false
+  let mut i = 1
+  while i < args.length() {
+    let a = args[i]
+    let takes = a == "--app-dir" || a == "--wasm" || a == "--app-wasm" || a == "--studio-dir" || a == "--pion-url" || a == "--studio-url" || a == "--src" || a == "--invar-root"
+    if a == "--shell-only" {
+      shell_only = true
+      i = i + 1
+    } else if takes {
+      if i + 1 >= args.length() {
+        return Err(a + " requires an argument")
+      }
+      let v = args[i + 1]
+      if a == "--app-dir" {
+        app_dir = v
+      } else if a == "--wasm" || a == "--app-wasm" {
+        wasm = v
+      } else if a == "--studio-dir" {
+        studio_dir = v
+      } else if a == "--pion-url" {
+        pion_url = v
+      } else if a == "--studio-url" {
+        studio_url = v
+      } else if a == "--invar-root" {
+        invar_root = v
+      } else {
+        src_dir = v
+      }
+      i = i + 2
+    } else if a.starts_with("-") {
+      return Err("unknown option: " + a)
+    } else if !pos_set {
+      out_dir = a
+      pos_set = true
+      i = i + 1
+    } else {
+      return Err("unexpected extra positional argument: " + a)
+    }
+  }
+  if wasm == "" && app_dir != "" {
+    wasm = app_dir + "/" + app_wasm_name()
+  }
+  Ok(SiteArgs::{
+    out_dir,
+    app_dir,
+    wasm,
+    studio_dir,
+    pion_url,
+    studio_url: if studio_url.length() > 0 { studio_url } else { default_studio_url(studio_dir.length() > 0) },
+    src_dir,
+    invar_root,
+    shell_only,
+  })
+}
+
+fn read_bytes(world : World, src : String) -> Result[Bytes, String] {
+  match fs_read_bytes(world, src) {
+    Ok(b) => Ok(b)
+    Err(e) => Err("read failed " + src + ": " + e)
+  }
+}
+
+fn write_bytes(world : World, dst : String, b : Bytes) -> Result[Unit, String] {
+  match fs_write_bytes(world, dst, b) {
+    Ok(_) => Ok(())
+    Err(e) => Err("write failed " + dst + ": " + e)
+  }
+}
+
+fn copy_file(world : World, src : String, dst : String) -> Result[Unit, String] {
+  write_bytes(world, dst, read_bytes(world, src)?)
+}
+
+///|
+/// `src` copied into `assets_out` under its content name, which is given back.
+fn put_hashed(world : World, src : String, name : String, assets_out : String) -> Result[String, String] {
+  let b = read_bytes(world, src)?
+  let hashed = hashed_name(name, fnv1a_32_hex(b))
+  write_bytes(world, assets_out + "/" + hashed, b)?
+  Ok(hashed)
+}
+
+pub fn build_site(world : World, a : SiteArgs) -> Result[Unit, String] {
+  let web_src = a.src_dir + "/web"
+  let repo_root = a.src_dir + "/.."
+  let assets_out = a.out_dir + "/assets"
+  let licenses_out = a.out_dir + "/LICENSES"
+  if !fs_mkdir_p(world, assets_out) || !fs_mkdir_p(world, licenses_out) {
+    return Err("mkdir failed " + assets_out)
+  }
+  if !a.shell_only && a.wasm.length() == 0 {
+    return Err("missing --app-dir <dir of `invar web build --pkg website/app`> or --wasm <app.wasm> (pass --shell-only to skip the app)")
+  }
+  if !a.shell_only && a.invar_root.length() == 0 {
+    return Err("missing --invar-root <the pinned Invar checkout>: its notices go with the app")
+  }
+  let names : Array[(String, String)] = []
+  // the app and its runtime (shell-only: their plain names, nothing written)
+  let js_dir = if a.app_dir.length() > 0 { a.app_dir } else { a.invar_root + "/web" }
+  let placeholders = [("__HOST_JS__", "host.js"), ("__HOST_WEBGPU_JS__", "host_webgpu.js"), ("__BRIDGE_JS__", "pion_host_bridge.mjs"), ("__RT_JS__", "pion_wasm_rt_web.min.mjs")]
+  if a.shell_only {
+    names.push(("__WASM_FILE__", app_wasm_name()))
+    for p in placeholders {
+      names.push(p)
+    }
+  } else {
+    names.push(("__WASM_FILE__", put_hashed(world, a.wasm, app_wasm_name(), assets_out)?))
+    for p in placeholders {
+      names.push((p.0, put_hashed(world, js_dir + "/" + p.1, p.1, assets_out)?))
+    }
+  }
+  names.push(("__INTER_FONT__", put_hashed(world, web_src + "/assets/inter.woff2", "inter.woff2", assets_out)?))
+  names.push(("__INTER_DISPLAY_FONT__", put_hashed(world, web_src + "/assets/inter-display.woff2", "inter-display.woff2", assets_out)?))
+  names.push(("__MONO_FONT__", put_hashed(world, web_src + "/assets/jetbrains-mono.woff2", "jetbrains-mono.woff2", assets_out)?))
+  names.push(("__FAVICON__", put_hashed(world, web_src + "/assets/invar-favicon.svg", "invar-favicon.svg", assets_out)?))
+  let media : Array[(String, String)] = []
+  for m in site_media_files() {
+    media.push((m, put_hashed(world, web_src + "/assets/" + m, m, assets_out)?))
+  }
+  let tpl = match fs_read(world, web_src + "/index.html") {
+    Ok(s) => s
+    Err(e) => return Err("cannot read " + web_src + "/index.html: " + e)
+  }
+  let html = render_index_html(tpl, names, render_asset_map(media, a.pion_url, a.studio_url), a.pion_url, a.studio_url)?
+  match fs_write(world, a.out_dir + "/index.html", html) {
+    Ok(_) => ()
+    Err(e) => return Err("write failed index.html: " + e)
+  }
+  if a.studio_dir.length() > 0 {
+    if !fs_mkdir_p(world, a.out_dir + "/studio") {
+      return Err("mkdir failed studio")
+    }
+    for f in studio_bundle_files() {
+      match copy_file(world, a.studio_dir + "/" + f, a.out_dir + "/studio/" + f) {
+        Ok(_) => ()
+        Err(e) => return Err("studio bundle failed: " + e)
+      }
+    }
+  }
+  for f in [("_headers", render_headers()), ("_redirects", render_redirects()), (".nojekyll", "")] {
+    match fs_write(world, a.out_dir + "/" + f.0, f.1) {
+      Ok(_) => ()
+      Err(e) => return Err("write failed " + f.0 + ": " + e)
+    }
+  }
+  // the licences: this repository's, and those of the Invar it is drawn by, whose runtime and faces it carries
+  for l in ["LICENSE", "THIRD_PARTY_NOTICES.md"] {
+    copy_file(world, repo_root + "/" + l, a.out_dir + "/" + l)?
+  }
+  if a.invar_root.length() > 0 {
+    copy_file(world, a.invar_root + "/NOTICE", a.out_dir + "/NOTICE")?
+    copy_file(world, a.invar_root + "/THIRD_PARTY_NOTICES.md", licenses_out + "/INVAR-THIRD_PARTY_NOTICES.md")?
+    for l in ["OFL-1.1.txt", "Apache-2.0.txt"] {
+      copy_file(world, a.invar_root + "/LICENSES/" + l, licenses_out + "/" + l)?
+    }
+  }
+  Ok(())
+}
+
+pub fn main(world : World) -> Int {
+  match parse_site_args(world_args(world)) {
+    Err(e) => {
+      io_eprintln(world, "invar_site: " + e)
+      2
+    }
+    Ok(a) =>
+    match build_site(world, a) {
+      Ok(_) => {
+        io_println(world, "invar_site: generated " + a.out_dir + (if a.shell_only { " (shell-only)" } else { " (app " + a.wasm + ")" }))
+        0
+      }
+      Err(e) => {
+        io_eprintln(world, "invar_site: " + e)
+        1
+      }
+    }
+  }
+}

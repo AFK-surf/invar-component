@@ -16,6 +16,8 @@ It houses two strictly isolated UI paradigms and a shared interactive playground
 - **Playground** (`packages/playground`): the sole package allowed to depend on both `desktop_*` and `mobile_*`.
   `packages/playground_window` is its native entry and nothing else: `main`, the system's window and the offscreen
   renderer. No component, page or other code of what is shown goes there, so the Playground's tests need not link them.
+- **Website** (`website`): [invar.style](https://invar.style), an app of `packages/desktop_ui`. Every control on it is a
+  component of the library, never one drawn there; how it is built and checked: [`website/README.md`](website/README.md).
 
 ## Paradigm isolation (zero waivers)
 
