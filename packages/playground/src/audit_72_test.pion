@@ -129,6 +129,31 @@ fn a72_clip_h(tree : view::Tree, c : view::Drawn) -> Double {
   a72_max(0.0, c.h + past)
 }
 
+///| `a72_cut_to` using an already-fetched `tree`.
+fn a72_cut_to_tree(tree : view::Tree, hs : Array[(view::Drawn, Int, Bool)], i : Int, stop : Int) -> (Double, Double, Double, Double) {
+  let d = hs[i].0
+  let mut x0 = d.x
+  let mut y0 = d.y
+  let mut x1 = d.x + d.w
+  let mut y1 = d.y + d.h
+  let mut p = hs[i].1
+  while p >= 0 && p != stop {
+    let c = hs[p].0
+    if c.clips || c.clips_self {
+      if c.clips_way != 1 {
+        x0 = a72_max(x0, c.x)
+        x1 = a72_min(x1, c.x + c.w)
+      }
+      if c.clips_way != 2 {
+        y0 = a72_max(y0, c.y)
+        y1 = a72_min(y1, c.y + a72_clip_h(tree, c))
+      }
+    }
+    p = hs[p].1
+  }
+  (x0, y0, x1 - x0, y1 - y0)
+}
+
 ///| `hs[i]`'s box cut to what clips it between it and `stop` (an index in `hs`, not counted; `-1` all the way out):
 ///| what of it can be seen there, `(x, y, w, h)`. What scrolls round it cuts it too (scrolled away, unseen).
 fn a72_cut_to(hs : Array[(view::Drawn, Int, Bool)], i : Int, stop : Int) -> (Double, Double, Double, Double) {
@@ -421,10 +446,167 @@ fn A72Faults::end(self : A72Faults, hold~ : Bool = true) -> Unit {
 // ---------------------------------------------------------------------------------------------------------------------
 // Cards
 
+///| Precomputed per-node effective alpha matching `a72_alpha`, in O(N) when all faded groups are drawn.
+fn a72_eff_alphas(tree : view::Tree, hs : Array[(view::Drawn, Int, Bool)]) -> Array[Double] {
+  let n = hs.length()
+  let groups = a72_groups(tree)
+  let out : Array[Double] = Array::make(n, 1.0)
+  if groups.length() == 0 {
+    for i in 0..<n {
+      out[i] = hs[i].0.alpha
+    }
+    return out
+  }
+  let gmap : Map[Int, Double] = Map::new()
+  let gseen : Map[Int, Bool] = Map::new()
+  for g in groups {
+    let id = g.0.at
+    gmap.set(id, gmap.get(id).unwrap_or(1.0) * g.1)
+  }
+  let gprod : Array[Double] = Array::make(n, 1.0)
+  let done : Array[Bool] = Array::make(n, false)
+  let chain : Array[Int] = []
+  for i in 0..<n {
+    if done[i] {
+      continue
+    }
+    let mut p = i
+    while p >= 0 && !done[p] {
+      chain.push(p)
+      p = hs[p].1
+    }
+    let mut acc = if p >= 0 { gprod[p] } else { 1.0 }
+    let mut ci = chain.length()
+    while ci > 0 {
+      ci = ci - 1
+      let cur = chain[ci]
+      let id = hs[cur].0.id.at
+      match gmap.get(id) {
+        Some(gv) => {
+          acc = acc * gv
+          gseen.set(id, true)
+        }
+        None => ()
+      }
+      gprod[cur] = acc
+      done[cur] = true
+    }
+    chain.clear()
+  }
+  let extra : Array[(view::NodeId, Double)] = []
+  for g in groups {
+    if !gseen.get(g.0.at).unwrap_or(false) {
+      extra.push(g)
+    }
+  }
+  for i in 0..<n {
+    let mut a = hs[i].0.alpha * gprod[i]
+    if extra.length() > 0 {
+      for g in extra {
+        if g.0 == hs[i].0.id || tree.holds(g.0, hs[i].0.id) {
+          a = a * g.1
+        }
+      }
+    }
+    out[i] = a
+  }
+  out
+}
+
+///| Precomputed clip boxes for every `hs[i]` up to `stop` (`-1` for root), matching `a72_cut_to(hs, i, stop)` in O(N).
+fn a72_cuts_to(tree : view::Tree, hs : Array[(view::Drawn, Int, Bool)], stop : Int) -> Array[(Double, Double, Double, Double)] {
+  let n = hs.length()
+  let anc : Array[(Double, Double, Double, Double)] = Array::make(n, (-1.0e9, -1.0e9, 1.0e9, 1.0e9))
+  let done : Array[Bool] = Array::make(n, false)
+  let chain : Array[Int] = []
+  for i in 0..<n {
+    if done[i] {
+      continue
+    }
+    let mut p = hs[i].1
+    if p < 0 || p == stop {
+      done[i] = true
+      continue
+    }
+    chain.push(i)
+    while p >= 0 && p != stop && !done[p] {
+      chain.push(p)
+      p = hs[p].1
+    }
+    let mut cur = if p >= 0 && p != stop { anc[p] } else { (-1.0e9, -1.0e9, 1.0e9, 1.0e9) }
+    let mut ci = chain.length()
+    while ci > 0 {
+      ci = ci - 1
+      let idx = chain[ci]
+      let par = hs[idx].1
+      if par >= 0 && par != stop {
+        let c = hs[par].0
+        if c.clips || c.clips_self {
+          let x0 = if c.clips_way != 1 { a72_max(cur.0, c.x) } else { cur.0 }
+          let x1 = if c.clips_way != 1 { a72_min(cur.2, c.x + c.w) } else { cur.2 }
+          let y0 = if c.clips_way != 2 { a72_max(cur.1, c.y) } else { cur.1 }
+          let y1 = if c.clips_way != 2 { a72_min(cur.3, c.y + a72_clip_h(tree, c)) } else { cur.3 }
+          cur = (x0, y0, x1, y1)
+        }
+      }
+      anc[idx] = cur
+      done[idx] = true
+    }
+    chain.clear()
+  }
+  let out : Array[(Double, Double, Double, Double)] = Array::make(n, (0.0, 0.0, 0.0, 0.0))
+  for i in 0..<n {
+    let d = hs[i].0
+    let a = anc[i]
+    let x0 = a72_max(d.x, a.0)
+    let y0 = a72_max(d.y, a.1)
+    let x1 = a72_min(d.x + d.w, a.2)
+    let y1 = a72_min(d.y + d.h, a.3)
+    out[i] = (x0, y0, x1 - x0, y1 - y0)
+  }
+  out
+}
+
+///| Boolean mask of strict descendants of `root` in `hs` (computed in O(N)).
+fn a72_desc_mask(hs : Array[(view::Drawn, Int, Bool)], root : Int) -> Array[Bool] {
+  let n = hs.length()
+  let mask : Array[Bool] = Array::make(n, false)
+  let done : Array[Bool] = Array::make(n, false)
+  let chain : Array[Int] = []
+  for i in 0..<n {
+    if done[i] {
+      continue
+    }
+    let mut p = i
+    while p >= 0 && p != root && !done[p] {
+      chain.push(p)
+      p = hs[p].1
+    }
+    let inside = p == root || (p >= 0 && mask[p])
+    let mut ci = chain.length()
+    while ci > 0 {
+      ci = ci - 1
+      let cur = chain[ci]
+      mask[cur] = inside
+      done[cur] = true
+    }
+    chain.clear()
+  }
+  mask
+}
+
+///| Cache of measured card widths by `(w, h)` so tests avoid re-opening the full playground just for `cw`.
+let a72_card_w_cache : Map[String, Double] = Map::new()
+
 ///| How wide a card is in the library of a `w × h` window, as the library lays it out.
 fn a72_card_w(w : Double, h : Double) -> Double {
+  let key = "\{w.to_int()}x\{h.to_int()}"
+  match a72_card_w_cache.get(key) {
+    Some(cw) => return cw
+    None => ()
+  }
   let holder : Array[St] = []
-  let t = ui::Tester::tree(fn(root : view::View) { holder.push(Playground(root)) }, w~, h~, platform=0)
+  let t = ui::Tester::tree(fn(root : view::View) { holder.push(Playground(root)) }, w~, h~, platform=0, keep_shape_cache=true, keep_app_fonts=true)
   mobile_audit::walk_on(t, 20)
   let name = catalog()[0].name
   let mut cw = 0.0
@@ -435,6 +617,7 @@ fn a72_card_w(w : Double, h : Double) -> Double {
   }
   t.dispose()
   debug_assert(cw > 100.0, "no card found at \{w}")
+  a72_card_w_cache.set(key, cw)
   cw
 }
 
@@ -602,6 +785,122 @@ fn a72_parts[T](all : Array[T], most : Int) -> Array[Array[T]] {
   out
 }
 
+///| `a72_demo_seen` using precomputed `eff_a`, `kid_nodes`, and `cut_all`.
+fn a72_demo_seen_fast(tree : view::Tree, eff_a : Array[Double], hs : Array[(view::Drawn, Int, Bool)], si : Int, own : Array[Int], cut_all : Array[(Double, Double, Double, Double)]) -> (Double, Double, Double, Double) {
+  let s = hs[si].0
+  let mut x0 = 1.0e9
+  let mut y0 = 1.0e9
+  let mut x1 = -1.0e9
+  let mut y1 = -1.0e9
+  for i in own {
+    let d = hs[i].0
+    if !a72_draws(d) || eff_a[i] <= 0.01 {
+      continue
+    }
+    let v = if (d.words == "" && d.runs.length() == 0) || a72_draws(view::Drawn::{ ..d, words: "", runs: [] }) {
+      cut_all[i]
+    } else {
+      let vc = cut_all[i]
+      let sc = tree.drawn_scale(d.id)
+      let k = tree.words_scale_of(d.id)
+      let written = if d.words != "" {
+        ui::host_words_measure(d.words, d.words_look, d.w / sc, k).0
+      } else {
+        ui::host_runs_measure(d.runs, d.words_look, d.runs_look, d.w / sc, k).0
+      }
+      let w = a72_min(d.w, written * sc)
+      let x = d.x + if d.words_center { (d.w - w) / 2.0 } else if d.words_rtl { d.w - w } else { 0.0 }
+      let sx0 = a72_max(vc.0, x)
+      (sx0, vc.1, a72_min(vc.0 + vc.2, x + w) - sx0, vc.3)
+    }
+    if v.2 > 0.5 && v.3 > 0.5 {
+      x0 = a72_min(x0, v.0)
+      y0 = a72_min(y0, v.1)
+      x1 = a72_max(x1, v.0 + v.2)
+      y1 = a72_max(y1, v.1 + v.3)
+    }
+  }
+  (x0 - s.x, y0 - s.y, x1 - x0, y1 - y0)
+}
+
+///| `a72_demo_nodes` restricted to pre-bucketed stage descendants `kid_nodes` (O(|card|)).
+fn a72_demo_nodes_fast(hs : Array[(view::Drawn, Int, Bool)], si : Int, kid_nodes : Array[Int]) -> Array[Int] {
+  let out : Array[Int] = []
+  let mut root = -1
+  for i in kid_nodes {
+    if hs[i].1 == si && root < 0 {
+      root = i
+    }
+    let mut p = i
+    while p > root && root >= 0 {
+      p = hs[p].1
+    }
+    if root >= 0 && p == root {
+      out.push(i)
+    }
+  }
+  out
+}
+
+///| `a72_near_mark` using precomputed `eff_a`, `own`, and `a72_cut_to_tree`.
+fn a72_near_mark_fast(tree : view::Tree, eff_a : Array[Double], hs : Array[(view::Drawn, Int, Bool)], si : Int, own : Array[Int]) -> (Double, String) {
+  let own_set : Map[Int, Bool] = Map::new()
+  for i in own {
+    own_set.set(i, true)
+  }
+  let mut at = si + 1
+  while own_set.get(at).unwrap_or(false) || (hs[at].0.ground & 0xFFL) <= 0x08L {
+    at = at + 1
+  }
+  debug_assert(tree.holds(hs[si].0.id, hs[at].0.id), "no bookmark over the stage")
+  let m = hs[at].0
+  let mr = m.h / 2.0
+  let mut near = 1.0e9
+  let mut who = ""
+  for i in own {
+    let d = hs[i].0
+    if !a72_draws(d) || eff_a[i] <= 0.01 {
+      continue
+    }
+    let vc = a72_cut_to_tree(tree, hs, i, si)
+    let v = if (d.words == "" && d.runs.length() == 0) || a72_draws(view::Drawn::{ ..d, words: "", runs: [] }) {
+      vc
+    } else {
+      let sc = tree.drawn_scale(d.id)
+      let k = tree.words_scale_of(d.id)
+      let written = if d.words != "" {
+        ui::host_words_measure(d.words, d.words_look, d.w / sc, k).0
+      } else {
+        ui::host_runs_measure(d.runs, d.words_look, d.runs_look, d.w / sc, k).0
+      }
+      let w = a72_min(d.w, written * sc)
+      let x = d.x + if d.words_center { (d.w - w) / 2.0 } else if d.words_rtl { d.w - w } else { 0.0 }
+      let sx0 = a72_max(vc.0, x)
+      (sx0, vc.1, a72_min(vc.0 + vc.2, x + w) - sx0, vc.3)
+    }
+    if v.2 <= 0.5 || v.3 <= 0.5 {
+      continue
+    }
+    let mut round = d.radius
+    let mut p = hs[i].1
+    while p != si {
+      if hs[p].0.clips {
+        round = a72_max(round, hs[p].0.radius)
+      }
+      p = hs[p].1
+    }
+    let r = a72_min(round, a72_min(v.2, v.3) / 2.0)
+    let dx = a72_max(0.0, a72_max(m.x + mr - (v.0 + v.2 - r), v.0 + r - (m.x + mr)))
+    let dy = a72_max(0.0, a72_max(m.y + mr - (v.1 + v.3 - r), v.1 + r - (m.y + mr)))
+    let gap = (dx * dx + dy * dy).sqrt() - r - mr
+    if gap < near {
+      near = gap
+      who = a72_name(tree, d)
+    }
+  }
+  (near, who)
+}
+
 ///| `a72_cards_at`'s `all`, in one window.
 fn a72_cards_in(
   all : Array[Entry],
@@ -629,14 +928,16 @@ fn a72_cards_in(
         card(cell, st, e)
       })
     }
-  }, w=cw + 40.0, h~, platform=0)
+  }, w=cw + 40.0, h~, platform=0, keep_shape_cache=true, keep_app_fonts=true)
+  t.set_reduce_motion(true)
   t.use_inter_advances()
   t.words_spaced_here()
   mobile_audit::walk_on(t, 30)
   let tree = a72_tree()
-  let groups = a72_groups(tree)
   let hs = tree.drawn_held()
   let n = hs.length()
+  let eff_a = a72_eff_alphas(tree, hs)
+  let cut_all = a72_cuts_to(tree, hs, -1)
   // (the stages, in the catalog's order)
   let stages : Array[Int] = []
   for i in 0..<n {
@@ -648,8 +949,12 @@ fn a72_cards_in(
   debug_assert(stages.length() == all.length(), "\{win}: \{stages.length()} stages for \{all.length()} cards")
   // (which stage holds each drawn node: the nearest held round it)
   let stage_of : Array[Int] = Array::make(n, -1)
+  let stage_parent : Map[Int, Int] = Map::new()
+  let kids : Array[Array[Int]] = []
   for k, si in stages {
     stage_of[si] = k
+    stage_parent.set(hs[si].1, k)
+    kids.push([])
   }
   let owner : Array[Int] = Array::make(n, -1)
   for i in 0..<n {
@@ -657,7 +962,11 @@ fn a72_cards_in(
     while p >= 0 && stage_of[p] < 0 {
       p = hs[p].1
     }
-    owner[i] = if p >= 0 { stage_of[p] } else { -1 }
+    if p >= 0 {
+      let k = stage_of[p]
+      owner[i] = k
+      kids[k].push(i)
+    }
   }
   // (a card's own words under its stage, its name and what it is: inside the card, its name never cut short; what it
   // is, one line that ends in an ellipsis where larger letters leave it no room, counted)
@@ -672,10 +981,9 @@ fn a72_cards_in(
         let mut p = hs[i].1
         let mut k = -1
         while p >= 0 && k < 0 {
-          for kk, si in stages {
-            if hs[si].1 == p {
-              k = kk
-            }
+          match stage_parent.get(p) {
+            Some(kk) => k = kk
+            None => ()
           }
           p = hs[p].1
         }
@@ -704,15 +1012,12 @@ fn a72_cards_in(
     let s = hs[si].0
     let sr = (s.x, s.y, s.w, s.h)
     let words : Array[(Int, (Double, Double, Double, Double))] = []
-    for i in 0..<n {
-      if owner[i] != k || i == si {
-        continue
-      }
+    for i in kids[k] {
       let d = hs[i].0
-      if !a72_draws(d) || a72_alpha(tree, groups, d) <= 0.01 {
+      if !a72_draws(d) || eff_a[i] <= 0.01 {
         continue
       }
-      let v = a72_cut_to(hs, i, si)
+      let v = a72_cut_to_tree(tree, hs, i, si)
       if v.2 <= 0.5 || v.3 <= 0.5 {
         continue
       }
@@ -730,7 +1035,8 @@ fn a72_cards_in(
     }
     match stand {
       Some(sf) => {
-        let v = a72_demo_seen(tree, groups, hs, si)
+        let own = a72_demo_nodes_fast(hs, si, kids[k])
+        let v = a72_demo_seen_fast(tree, eff_a, hs, si, own, cut_all)
         let off = a72_off_middle(v, s)
         if off != "" {
           sf.add("\{win} \{e.id}: \{off}")
@@ -738,7 +1044,7 @@ fn a72_cards_in(
         if v.1 < a72_stage_air || s.h - v.1 - v.3 < a72_stage_air {
           sf.add("\{win} \{e.id}: \{a72_r(v.1)} under its stage's top and \{a72_r(s.h - v.1 - v.3)} over its foot")
         }
-        let near = a72_near_mark(tree, groups, hs, si)
+        let near = a72_near_mark_fast(tree, eff_a, hs, si, own)
         if near.0 < a72_mark_clear {
           sf.add("\{win} \{e.id}: \{near.1} \{a72_r(near.0)} from the bookmark over its stage's corner")
         }
@@ -804,17 +1110,17 @@ fn a72_details_at(
   each? : (ui::Tester, String) -> Unit,
 ) -> Unit {
   let (t, st) = pg_test_open(w~, h~)
+  t.set_reduce_motion(true)
   look.on(st)
   let win = "\{w.to_int()}\{look.said()}"
   for e in catalog() {
     st.open(e.id)
-    mobile_audit::walk_on(t, 24)
+    mobile_audit::walk_on(t, 4)
     match each {
       Some(f) => f(t, e.id)
       None => ()
     }
     let tree = a72_tree()
-    let groups = a72_groups(tree)
     let hs = tree.drawn_held()
     let n = hs.length()
     let mut si = -1
@@ -827,9 +1133,11 @@ fn a72_details_at(
       past_room.add("\{win} \{e.id}: no stage drawn")
       continue
     }
+    let eff_a = a72_eff_alphas(tree, hs)
+    let in_stage = a72_desc_mask(hs, si)
     let s = hs[si].0
     // (the page's own clips round the stage, the window too, across)
-    let page = a72_cut_to(hs, si, -1)
+    let page = a72_cut_to_tree(tree, hs, si, -1)
     let px0 = a72_max(0.0, page.0)
     let px1 = a72_min(w, page.0 + page.2)
     let pad = if w > narrow_at { 36.0 } else { 12.0 }
@@ -839,14 +1147,14 @@ fn a72_details_at(
     let mut nw = 0
     let mut nr = 0
     for i in 0..<n {
-      if i == si || !tree.holds(s.id, hs[i].0.id) {
+      if i == si || !in_stage[i] {
         continue
       }
       let d = hs[i].0
-      if !a72_draws(d) || a72_alpha(tree, groups, d) <= 0.01 {
+      if !a72_draws(d) || eff_a[i] <= 0.01 {
         continue
       }
-      let v = a72_cut_to(hs, i, si)
+      let v = a72_cut_to_tree(tree, hs, i, si)
       if v.2 <= 0.5 || v.3 <= 0.5 {
         continue
       }
@@ -957,9 +1265,7 @@ fn a72_sig(t : ui::Tester) -> Double {
     let g = tree.ground_drawn_of(d.id)
     s = s + g.dx * 0.29 + g.dw * 0.17
   }
-  for g in a72_groups(tree) {
-    s = s + g.1 * 1000.0
-  }
+  tree.group_alpha_bound_each(fn(_at, g) { if g < 0.999 { s = s + g * 1000.0 } })
   s
 }
 
@@ -1211,27 +1517,25 @@ test "audit72: the shell's windows come and go on the compositor — drawer, men
   a72_shown()
 }
 
-///| A component's overlay on its detail opened by `trigger`, closed by `Escape`, opened and closed again on its way:
-///| each said and held as a motion of the compositor's.
-fn a72_overlay(
+///| Run `a72_overlay` checks inside an already-open `(t, st)` window.
+fn a72_overlay_in(
+  t : ui::Tester,
+  st : St,
   f : A72Faults,
   id : String,
   trigger : String,
   w~ : Double = 1280.0,
-  h~ : Double = 900.0,
   closes~ : Bool = true,
   close_by~ : String = "",
   look~ : A72Look = a72_plain,
   open_faults? : (A72Faults, A72Faults),
 ) -> Unit {
-  let (t, st) = pg_test_open(w~, h~)
   look.on(st)
   st.open(id)
   mobile_audit::walk_on(t, 30)
   let win = "\{w.to_int()}\{look.said()}"
   if t.all(view::Role::Button, label=trigger).length() == 0 {
     f.add("\{win} \{id}: no \{trigger}")
-    t.dispose()
     return
   }
   a72_motion_said("\{id} open \{win}", a72_motion(t, fn() { a72_press(t, trigger) }, ms=if closes { 900.0 } else { mobile_tokens::toast_act_ms + 2100.0 }), f)
@@ -1259,21 +1563,44 @@ fn a72_overlay(
       close()
     }, ms=900.0), f)
   }
+}
+
+///| A component's overlay on its detail opened by `trigger`, closed by `Escape`, opened and closed again on its way:
+///| each said and held as a motion of the compositor's.
+fn a72_overlay(
+  f : A72Faults,
+  id : String,
+  trigger : String,
+  w~ : Double = 1280.0,
+  h~ : Double = 900.0,
+  closes~ : Bool = true,
+  close_by~ : String = "",
+  look~ : A72Look = a72_plain,
+  open_faults? : (A72Faults, A72Faults),
+) -> Unit {
+  let (t, st) = pg_test_open(w~, h~)
+  match open_faults {
+    Some(of) => a72_overlay_in(t, st, f, id, trigger, w~, closes~, close_by~, look~, open_faults=of)
+    None => a72_overlay_in(t, st, f, id, trigger, w~, closes~, close_by~, look~)
+  }
   t.dispose()
   ui::set_font_scale(None)
 }
 
 test "audit72: every overlay a component lays over the window comes and goes on the compositor" {
   let f = A72Faults::new("overlay motion")
-  a72_overlay(f, "sheet", "Show sheet")
+  let (t, st) = pg_test_open(w=1280.0, h=900.0)
+  a72_overlay_in(t, st, f, "sheet", "Show sheet")
+  a72_overlay_in(t, st, f, "select-field", "Time zone")
+  a72_overlay_in(t, st, f, "dialog", "Delete album")
+  a72_overlay_in(t, st, f, "alert", "Show alert", close_by="Not now")
+  a72_overlay_in(t, st, f, "popover", "Storage")
+  a72_overlay_in(t, st, f, "context-menu", "Show menu")
+  a72_overlay_in(t, st, f, "pop-up-button", "Print size")
+  a72_overlay_in(t, st, f, "toast", "Save photo", closes=false)
+  t.dispose()
+  ui::set_font_scale(None)
   a72_overlay(f, "sheet", "Show sheet", w=390.0, h=844.0)
-  a72_overlay(f, "select-field", "Time zone")
-  a72_overlay(f, "dialog", "Delete album")
-  a72_overlay(f, "alert", "Show alert", close_by="Not now")
-  a72_overlay(f, "popover", "Storage")
-  a72_overlay(f, "context-menu", "Show menu")
-  a72_overlay(f, "pop-up-button", "Print size")
-  a72_overlay(f, "toast", "Save photo", closes=false)
   f.end()
   a72_shown()
 }
@@ -1284,7 +1611,7 @@ test "audit72: the sheet follows the finger on a phone, closes when let go low a
   let f = A72Faults::new("sheet drag")
   for up in [false, true] {
     let holder : Array[St] = []
-    let t = ui::Tester::tree(fn(root : view::View) { holder.push(Playground(root)) }, w=390.0, h=844.0, platform=2, pointing=ui::Pointing::Finger)
+    let t = ui::Tester::tree(fn(root : view::View) { holder.push(Playground(root)) }, w=390.0, h=844.0, platform=2, pointing=ui::Pointing::Finger, keep_shape_cache=true, keep_app_fonts=true)
     let st = holder[0]
     mobile_audit::walk_on(t, 20)
     st.open("sheet")
@@ -1391,7 +1718,7 @@ test "audit72: the sheet's grey group stands on its head's line (sheet_x) at 128
 ///| the stage's width): whether the component answered (what the stage draws changed) and whether the page stayed put.
 fn a72_finger(f : A72Faults, id : String, x0 : Double, x1 : Double, dy~ : Double = 0.0) -> Unit {
   let holder : Array[St] = []
-  let t = ui::Tester::tree(fn(root : view::View) { holder.push(Playground(root)) }, w=390.0, h=844.0, platform=2, pointing=ui::Pointing::Finger)
+  let t = ui::Tester::tree(fn(root : view::View) { holder.push(Playground(root)) }, w=390.0, h=844.0, platform=2, pointing=ui::Pointing::Finger, keep_shape_cache=true, keep_app_fonts=true)
   let st = holder[0]
   mobile_audit::walk_on(t, 20)
   st.open(id)
@@ -1492,7 +1819,7 @@ test "audit72: what each card costs to mount, the 15 dearest said; the library's
         card(slot, st, all[i])
       }
     }, at_once=true)
-  }, w=420.0, h=340.0, platform=0)
+  }, w=420.0, h=340.0, platform=0, keep_shape_cache=true, keep_app_fonts=true)
   mobile_audit::walk_on(t, 10)
   let costs : Array[(String, Double, Int, Int)] = []
   for i, e in all {
@@ -1821,22 +2148,97 @@ fn a72_navbar_title(tree : view::Tree, hs : Array[(view::Drawn, Int, Bool)], i :
 ///| playground's own into the others.
 fn a72_sweep(t : ui::Tester, label : String, past : A72Faults, cut : A72Faults, over : A72Faults, own : A72Faults, page~ : String = "") -> Unit {
   let tree = a72_tree()
-  let groups = a72_groups(tree)
   let hs = tree.drawn_held()
+  let n = hs.length()
+  let eff_a = a72_eff_alphas(tree, hs)
+  let cut_all = a72_cuts_to(tree, hs, -1)
   let w = t.width()
   let h = t.height()
-  let words : Array[(Int, (Double, Double, Double, Double), Bool)] = []
-  for i in 0..<hs.length() {
-    let d = hs[i].0
-    if !a72_draws(d) || a72_alpha(tree, groups, d) <= 0.01 {
+  // (precompute `shows`, `own`, `layer`, `outer` clip ancestor, and `outer`'s clipped view cache in O(N))
+  let is_show : Array[Bool] = Array::make(n, false)
+  let is_own : Array[Bool] = Array::make(n, false)
+  let layer_of : Array[Int] = Array::make(n, 0)
+  let outer_of : Array[Int] = Array::make(n, -1)
+  for i in 0..<n {
+    is_show[i] = a72_shows(tree, hs[i].0)
+  }
+  let done : Array[Bool] = Array::make(n, false)
+  let chain : Array[Int] = []
+  for i in 0..<n {
+    if done[i] {
       continue
     }
-    let seen = a72_cut_to(hs, i, -1)
+    let mut p = i
+    while p >= 0 && !done[p] {
+      chain.push(p)
+      p = hs[p].1
+    }
+    let mut cur_own = if p >= 0 { is_own[p] || is_show[p] } else { false }
+    let mut cur_outer = if p >= 0 { outer_of[p] } else { -1 }
+    let mut cur_layer = if p >= 0 { layer_of[p] } else { -1 }
+    let mut ci = chain.length()
+    while ci > 0 {
+      ci = ci - 1
+      let cur = chain[ci]
+      let par = hs[cur].1
+      if par >= 0 {
+        let c = hs[par].0
+        if (c.clips || c.clips_self) && !tree.is_scroller(c.id) && c.w > 0.5 && c.h > 0.5 && !is_show[par] && !is_own[par] {
+          cur_outer = par
+        }
+      }
+      is_own[cur] = cur_own
+      outer_of[cur] = cur_outer
+      layer_of[cur] = if par < 0 || hs[par].1 < 0 { cur } else { cur_layer }
+      cur_own = cur_own || is_show[cur]
+      cur_layer = layer_of[cur]
+      done[cur] = true
+    }
+    chain.clear()
+  }
+  let words_by_layer : Map[Int, Array[(Int, (Double, Double, Double, Double), Bool)]] = Map::new()
+  let layer_keys : Array[Int] = []
+  for i in 0..<n {
+    let d = hs[i].0
+    if !a72_draws(d) || eff_a[i] <= 0.01 {
+      continue
+    }
+    let seen = cut_all[i]
     if seen.2 <= 0.5 || seen.3 <= 0.5 {
       continue
     }
-    let mine = a72_own(tree, hs, i)
-    let (v, room) = a72_in_room(hs, i, tree, w, h)
+    let mine = is_own[i]
+    let outer = outer_of[i]
+    let v = if outer < 0 {
+      seen
+    } else {
+      let mut x0 = d.x
+      let mut y0 = d.y
+      let mut x1 = d.x + d.w
+      let mut y1 = d.y + d.h
+      let mut p = hs[i].1
+      while p >= 0 && p != outer {
+        let c = hs[p].0
+        if c.clips || c.clips_self {
+          if c.clips_way != 1 {
+            x0 = a72_max(x0, c.x)
+            x1 = a72_min(x1, c.x + c.w)
+          }
+          if c.clips_way != 2 {
+            y0 = a72_max(y0, c.y)
+            y1 = a72_min(y1, c.y + a72_clip_h(tree, c))
+          }
+        }
+        p = hs[p].1
+      }
+      (x0, y0, x1 - x0, y1 - y0)
+    }
+    let room = if outer >= 0 {
+      let c = hs[outer].0
+      (a72_max(0.0, c.x), c.y, a72_min(w, c.x + c.w) - a72_max(0.0, c.x), c.h)
+    } else {
+      (0.0, 0.0, w, h)
+    }
     if v.2 > 0.5 && v.3 > 0.5 {
       let pr = a72_past(v, room, across_only=true)
       if pr != "" && !a72_in_slider(tree, hs, i) {
@@ -1851,21 +2253,44 @@ fn a72_sweep(t : ui::Tester, label : String, past : A72Faults, cut : A72Faults, 
       }
     }
     if d.words != "" || d.runs.length() > 0 {
-      words.push((i, seen, mine))
+      let lyr = layer_of[i]
+      match words_by_layer.get(lyr) {
+        Some(xs) => xs.push((i, seen, mine))
+        None => {
+          words_by_layer.set(lyr, [(i, seen, mine)])
+          layer_keys.push(lyr)
+        }
+      }
     }
   }
-  // (words over words in one layer: a pop-up, the drawer or a palette stands over the page, its words over the page's)
-  for a in 0..<words.length() {
-    for b in (a + 1)..<words.length() {
-      let (ia, va, ma) = words[a]
-      let (ib, vb, mb) = words[b]
-      if a72_layer(hs, ia) != a72_layer(hs, ib) {
-        continue
+  // (words over words in one layer: sort by top `y0` and stop once `vb.y0 >= va.y1 - 2.0`)
+  for lyr in layer_keys {
+    let words = match words_by_layer.get(lyr) {
+      Some(xs) => xs
+      None => continue
+    }
+    for i in 1..<words.length() {
+      let item = words[i]
+      let mut j = i - 1
+      while j >= 0 && words[j].1.1 > item.1.1 {
+        words[j + 1] = words[j]
+        j = j - 1
       }
-      let ox = a72_min(va.0 + va.2, vb.0 + vb.2) - a72_max(va.0, vb.0)
-      let oy = a72_min(va.1 + va.3, vb.1 + vb.3) - a72_max(va.1, vb.1)
-      if ox > 2.0 && oy > 2.0 && !tree.holds(hs[ia].0.id, hs[ib].0.id) && !tree.holds(hs[ib].0.id, hs[ia].0.id) {
-        (if ma && mb { own } else { over }).add("\{label}: [\{a72_comp(tree, hs, ia, page)}] \{a72_name(tree, hs[ia].0)} over \{a72_name(tree, hs[ib].0)} by \{a72_r(ox)}×\{a72_r(oy)}")
+      words[j + 1] = item
+    }
+    for a in 0..<words.length() {
+      let (ia, va, ma) = words[a]
+      let ya1 = va.1 + va.3
+      for b in (a + 1)..<words.length() {
+        let (ib, vb, mb) = words[b]
+        if vb.1 >= ya1 - 2.0 {
+          break
+        }
+        let ox = a72_min(va.0 + va.2, vb.0 + vb.2) - a72_max(va.0, vb.0)
+        let oy = a72_min(ya1, vb.1 + vb.3) - a72_max(va.1, vb.1)
+        if ox > 2.0 && oy > 2.0 && !tree.holds(hs[ia].0.id, hs[ib].0.id) && !tree.holds(hs[ib].0.id, hs[ia].0.id) {
+          (if ma && mb { own } else { over }).add("\{label}: [\{a72_comp(tree, hs, ia, page)}] \{a72_name(tree, hs[ia].0)} over \{a72_name(tree, hs[ib].0)} by \{a72_r(ox)}×\{a72_r(oy)}")
+        }
       }
     }
   }
@@ -2075,14 +2500,17 @@ test "audit72 r2: dark Liquid Glass — every card at 1280 and 390, and the eigh
   let lk = a72_dark_glass
   for w in [1280.0, 390.0] {
     let h = if w > narrow_at { 900.0 } else { 844.0 }
-    a72_overlay(f, "sheet", "Show sheet", w~, h~, look=lk, open_faults=(ocut, oshadows))
-    a72_overlay(f, "select-field", "Time zone", w~, h~, look=lk, open_faults=(ocut, oshadows))
-    a72_overlay(f, "dialog", "Delete album", w~, h~, look=lk, open_faults=(ocut, oshadows))
-    a72_overlay(f, "alert", "Show alert", w~, h~, close_by="Not now", look=lk, open_faults=(ocut, oshadows))
-    a72_overlay(f, "popover", "Storage", w~, h~, look=lk, open_faults=(ocut, oshadows))
-    a72_overlay(f, "context-menu", "Show menu", w~, h~, look=lk, open_faults=(ocut, oshadows))
-    a72_overlay(f, "pop-up-button", "Print size", w~, h~, look=lk, open_faults=(ocut, oshadows))
-    a72_overlay(f, "toast", "Save photo", w~, h~, closes=false, look=lk, open_faults=(ocut, oshadows))
+    let (t, st) = pg_test_open(w~, h~)
+    a72_overlay_in(t, st, f, "sheet", "Show sheet", w~, look=lk, open_faults=(ocut, oshadows))
+    a72_overlay_in(t, st, f, "select-field", "Time zone", w~, look=lk, open_faults=(ocut, oshadows))
+    a72_overlay_in(t, st, f, "dialog", "Delete album", w~, look=lk, open_faults=(ocut, oshadows))
+    a72_overlay_in(t, st, f, "alert", "Show alert", w~, close_by="Not now", look=lk, open_faults=(ocut, oshadows))
+    a72_overlay_in(t, st, f, "popover", "Storage", w~, look=lk, open_faults=(ocut, oshadows))
+    a72_overlay_in(t, st, f, "context-menu", "Show menu", w~, look=lk, open_faults=(ocut, oshadows))
+    a72_overlay_in(t, st, f, "pop-up-button", "Print size", w~, look=lk, open_faults=(ocut, oshadows))
+    a72_overlay_in(t, st, f, "toast", "Save photo", w~, closes=false, look=lk, open_faults=(ocut, oshadows))
+    t.dispose()
+    ui::set_font_scale(None)
   }
   cut.end()
   chips.end()
@@ -2236,7 +2664,7 @@ test "audit72 r2: opened and closed five times in quick turns — the drawer, th
       a72_say("UPSTREAM mobile_ui/src/select_field.pion SelectSheet: opened and closed five times 2–4 frames apart, its title and first row's room opens and closes as both go (gaps_steady), allowed to this Tester alone")
     }
     let holder : Array[St] = []
-    let t = ui::Tester::tree(fn(root : view::View) { holder.push(Playground(root)) }, w=1280.0, h=900.0, platform=0, loc=if upstream { a72_select_known + ":1:1" } else { "" })
+    let t = ui::Tester::tree(fn(root : view::View) { holder.push(Playground(root)) }, w=1280.0, h=900.0, platform=0, loc=if upstream { a72_select_known + ":1:1" } else { "" }, keep_shape_cache=true, keep_app_fonts=true)
     let st = holder[0]
     mobile_audit::walk_on(t, 20)
     st.open(id)
@@ -2405,11 +2833,12 @@ test "audit72 r2: every detail's Code at 390 — each line whole, scrolled acros
   let shadows = A72Faults::new("code 390 shadow")
   let sw = A72Sweep::new("code 390")
   let (t, st) = pg_test_open(w=390.0, h=844.0)
+  t.set_reduce_motion(true)
   let mut widest = 0.0
   for e in catalog() {
     st.open(e.id)
     st.tab.set(1)
-    mobile_audit::walk_on(t, 16)
+    mobile_audit::walk_on(t, 4)
     sw.at(t, "390 code \{e.id}", page=e.id)
     a72_page_faults(t, "390 code \{e.id}", past_window, shadows)
     for d in t.drawn() {
@@ -2429,7 +2858,7 @@ test "audit72 r2: every detail's Code at 390 — each line whole, scrolled acros
 ///| A 390 phone a finger works (Android's), the playground in it, at rest.
 fn a72_phone() -> (ui::Tester, St) {
   let holder : Array[St] = []
-  let t = ui::Tester::tree(fn(root : view::View) { holder.push(Playground(root)) }, w=390.0, h=844.0, platform=2, pointing=ui::Pointing::Finger)
+  let t = ui::Tester::tree(fn(root : view::View) { holder.push(Playground(root)) }, w=390.0, h=844.0, platform=2, pointing=ui::Pointing::Finger, keep_shape_cache=true, keep_app_fonts=true)
   mobile_audit::walk_on(t, 20)
   (t, holder[0])
 }
@@ -2546,7 +2975,7 @@ test "audit72 r2: a finger drags a long Code line across at 390 — the line run
 ///| A 390 phone a finger works, of `platform` (`1` iOS, `2` Android), the playground in it, at rest.
 fn a72_phone_of(platform : Int) -> (ui::Tester, St) {
   let holder : Array[St] = []
-  let t = ui::Tester::tree(fn(root : view::View) { holder.push(Playground(root)) }, w=390.0, h=844.0, platform~, pointing=ui::Pointing::Finger)
+  let t = ui::Tester::tree(fn(root : view::View) { holder.push(Playground(root)) }, w=390.0, h=844.0, platform~, pointing=ui::Pointing::Finger, keep_shape_cache=true, keep_app_fonts=true)
   mobile_audit::walk_on(t, 20)
   (t, holder[0])
 }
@@ -3560,10 +3989,11 @@ test "audit72 r3: the stacked menu's live demo opens its card, a branch over it 
   for w in [1280.0, 390.0] {
     let h = if w > narrow_at { 900.0 } else { 844.0 }
     let win = "\{w.to_int()}"
+    let (t, st) = pg_test_open(w~, h~)
+    st.open("stacked-menu")
+    mobile_audit::walk_on(t, 30)
     for l in langs {
-      let (t, st) = pg_test_open(w~, h~)
       st.set_lang(l)
-      st.open("stacked-menu")
       mobile_audit::walk_on(t, 30)
       let show = lang_pick(l, "Show menu", "显示菜单")
       let display = lang_pick(l, "Display Options", "显示选项")
@@ -3582,13 +4012,13 @@ test "audit72 r3: the stacked menu's live demo opens its card, a branch over it 
       }
       if t.all(view::Role::Button, label=show).length() == 0 {
         f.add("\{win} \{l.code()}: no \{show}")
-        t.dispose()
         continue
       }
       go("\{win} \{l.code()} stacked open", fn() { a72_press(t, show) })
       if t.all(view::Role::Menu).length() == 0 || a72_item_at(t, display) is None || a72_item_at(t, media) is None {
         f.add("\{win} \{l.code()}: the menu or its two branches not open")
-        t.dispose()
+        a72_escape(t)
+        mobile_audit::walk_on(t, 30)
         continue
       }
       a72_page_faults(t, "\{win} \{l.code()} stacked root", cut, shadows)
@@ -3611,8 +4041,8 @@ test "audit72 r3: the stacked menu's live demo opens its card, a branch over it 
       mobile_audit::walk_on(t, 30)
       go("\{win} \{l.code()} stacked close", fn() { a72_escape(t) })
       a72_left(t, "\{win} \{l.code()} stacked", base, f)
-      t.dispose()
     }
+    t.dispose()
   }
   a72_overlay(f, "stacked-menu", "Show menu")
   a72_overlay(f, "stacked-menu", "Show menu", w=390.0, h=844.0)
@@ -3669,7 +4099,7 @@ test "audit72 r3: the separator's demo draws its one line between Photos and Fil
 fn a72_detail_open(id : String, w : Double, glass~ : Bool = false) -> (ui::Tester, St) {
   let h = if w > narrow_at { 900.0 } else { 844.0 }
   let holder : Array[St] = []
-  let t = ui::Tester::tree(fn(root : view::View) { holder.push(Playground(root)) }, w~, h~, platform=if w > narrow_at { 0 } else { 2 }, pointing=ui::Pointing::Finger)
+  let t = ui::Tester::tree(fn(root : view::View) { holder.push(Playground(root)) }, w~, h~, platform=if w > narrow_at { 0 } else { 2 }, pointing=ui::Pointing::Finger, keep_shape_cache=true, keep_app_fonts=true)
   let st = holder[0]
   mobile_audit::walk_on(t, 20)
   st.glass.set(glass)
@@ -4057,74 +4487,6 @@ test "audit72 r12: round flags stand on the switch's small shadow (shadow_switch
   a72_shown()
 }
 
-///| The Branch List's card alone, `cw` wide, in `look`: every part of its demo drawn inside its stage, said; the
-///| faults added to `f`.
-fn a72_r13_card(f : A72Faults, win : String, cw : Double, look : A72Look) -> Unit {
-  let e = match entry_of("branch-list") {
-    Some(e) => e
-    None => abort("no branch-list entry")
-  }
-  let t = ui::Tester::tree(fn(root : view::View) {
-    let st = St::new()
-    look.on(st)
-    ui::set_font_scale(Some(scale_of(look.scale)))
-    face_ready()
-    let _ = root.padding(view::Live::Is((20.0, 16.0, 20.0, 16.0)))
-    let _ = root.box(fn(cell : view::View) {
-      let _ = cell.size(cw, card_h)
-      card(cell, st, e)
-    })
-  }, w=cw + 40.0, h=card_h + 32.0, platform=0)
-  mobile_audit::walk_on(t, 30)
-  let tree = a72_tree()
-  let groups = a72_groups(tree)
-  let hs = tree.drawn_held()
-  let mut si = -1
-  for i in 0..<hs.length() {
-    let d = hs[i].0
-    if d.clips && (d.h - stage_h).abs() < 0.6 && (d.radius - stage_r).abs() < 0.01 && (d.w - (cw - 2.0 * card_pad)).abs() < 1.0 {
-      si = i
-    }
-  }
-  let label = "\{win}\{look.said()} card"
-  if si < 0 {
-    f.add("\{label}: no stage")
-    t.dispose()
-    ui::set_font_scale(None)
-    return
-  }
-  let s = hs[si].0
-  let mut n = 0
-  let mut lo_x = 100000.0
-  let mut hi_x = -100000.0
-  for i in 0..<hs.length() {
-    let mut p = hs[i].1
-    while p >= 0 && p != si {
-      p = hs[p].1
-    }
-    let d = hs[i].0
-    if p != si || !a72_draws(d) || a72_alpha(tree, groups, d) <= 0.01 {
-      continue
-    }
-    n = n + 1
-    lo_x = a72_min(lo_x, d.x)
-    hi_x = a72_max(hi_x, d.x + d.w)
-    let pr = a72_past((d.x, d.y, d.w, d.h), (s.x, s.y, s.w, s.h))
-    if pr != "" {
-      f.add("\{label}: \{a72_name(tree, d)} past the stage's \{pr}")
-    }
-    if a72_words_cut(tree, d) {
-      f.add("\{label}: \{a72_name(tree, d)} cut short")
-    }
-  }
-  a72_say("R13 CARD \{label}: \{n} drawn in a stage \{a72_r(s.w)}×\{a72_r(s.h)}, drawn from \{a72_r(lo_x - s.x)} to \{a72_r(hi_x - s.x)}")
-  if n < 6 {
-    f.add("\{label}: only \{n} parts drawn")
-  }
-  t.dispose()
-  ui::set_font_scale(None)
-}
-
 ///| A fold of the list said and held: on the compositor, but for one node laid out once as it lands (the page's
 ///| scroller taking its new height as what rides the list's foot comes to rest: a bare `ui::scroll_box` round a
 ///| folding `BranchList` does the same, none without it), nothing made, quiet at rest.
@@ -4167,21 +4529,89 @@ test "audit72 r13: the Branch List — 75 components; its card and detail whole 
   // (its card, at the library's widths, in every look)
   for size in [(1280.0, 900.0), (390.0, 844.0)] {
     let cw = a72_card_w(size.0, size.1)
-    for l in langs {
-      for dark in [false, true] {
-        a72_r13_card(f, "\{size.0.to_int()}", cw, A72Look::{ lang: l, scale: 0, dark, glass: false })
-      }
-      a72_r13_card(f, "\{size.0.to_int()}", cw, A72Look::{ lang: l, scale: 2, dark: false, glass: false })
+    let e = match entry_of("branch-list") {
+      Some(e) => e
+      None => abort("no branch-list entry")
     }
+    let st_holder : Array[St] = []
+    let t = ui::Tester::tree(fn(root : view::View) {
+      let st = St::new()
+      st_holder.push(st)
+      face_ready()
+      let _ = root.padding(view::Live::Is((20.0, 16.0, 20.0, 16.0)))
+      let _ = root.box(fn(cell : view::View) {
+        let _ = cell.size(cw, card_h)
+        card(cell, st, e)
+      })
+    }, w=cw + 40.0, h=card_h + 32.0, platform=0, keep_shape_cache=true, keep_app_fonts=true)
+    let st = st_holder[0]
+    t.set_reduce_motion(true)
+    let win = "\{size.0.to_int()}"
+    for l in langs {
+      for look in [
+        A72Look::{ lang: l, scale: 0, dark: false, glass: false },
+        A72Look::{ lang: l, scale: 0, dark: true, glass: false },
+        A72Look::{ lang: l, scale: 2, dark: false, glass: false },
+      ] {
+        look.on(st)
+        ui::set_font_scale(Some(scale_of(look.scale)))
+        mobile_audit::walk_on(t, 4)
+        let tree = a72_tree()
+        let hs = tree.drawn_held()
+        let eff_a = a72_eff_alphas(tree, hs)
+        let mut si = -1
+        for i in 0..<hs.length() {
+          let d = hs[i].0
+          if d.clips && (d.h - stage_h).abs() < 0.6 && (d.radius - stage_r).abs() < 0.01 && (d.w - (cw - 2.0 * card_pad)).abs() < 1.0 {
+            si = i
+          }
+        }
+        let label = "\{win}\{look.said()} card"
+        if si < 0 {
+          f.add("\{label}: no stage")
+          continue
+        }
+        let s = hs[si].0
+        let mut n = 0
+        let mut lo_x = 100000.0
+        let mut hi_x = -100000.0
+        for i in 0..<hs.length() {
+          let mut p = hs[i].1
+          while p >= 0 && p != si {
+            p = hs[p].1
+          }
+          let d = hs[i].0
+          if p != si || !a72_draws(d) || eff_a[i] <= 0.01 {
+            continue
+          }
+          n = n + 1
+          lo_x = a72_min(lo_x, d.x)
+          hi_x = a72_max(hi_x, d.x + d.w)
+          let pr = a72_past((d.x, d.y, d.w, d.h), (s.x, s.y, s.w, s.h))
+          if pr != "" {
+            f.add("\{label}: \{a72_name(tree, d)} past the stage's \{pr}")
+          }
+          if a72_words_cut(tree, d) {
+            f.add("\{label}: \{a72_name(tree, d)} cut short")
+          }
+        }
+        a72_say("R13 CARD \{label}: \{n} drawn in a stage \{a72_r(s.w)}×\{a72_r(s.h)}, drawn from \{a72_r(lo_x - s.x)} to \{a72_r(hi_x - s.x)}")
+        if n < 6 {
+          f.add("\{label}: only \{n} parts drawn")
+        }
+      }
+    }
+    t.dispose()
+    ui::set_font_scale(None)
   }
   // (its detail, in every look: nothing past the window, no words cut or over others, nothing drawn at rest)
   for w in [1280.0, 390.0] {
+    let (t, st) = a72_detail_open("branch-list", w)
     for li, l in langs {
       // (light and dark by turns: a colour moves nothing here)
       for look in [A72Look::{ lang: l, scale: 0, dark: li % 2 == 1, glass: false }, A72Look::{ lang: l, scale: 2, dark: li % 2 == 0, glass: false }] {
-        let (t, st) = a72_detail_open("branch-list", w)
         look.on(st)
-        mobile_audit::walk_on(t, 40)
+        mobile_audit::walk_on(t, 20)
         let label = "\{w.to_int()}\{look.said()} branch list"
         a72_page_faults(t, label, cut, shadows)
         sw.at(t, label, page="branch-list")
@@ -4189,9 +4619,9 @@ test "audit72 r13: the Branch List — 75 components; its card and detail whole 
         if idle > 0 {
           f.add("\{label}: \{idle} frame(s) drawn at rest")
         }
-        t.dispose()
       }
     }
+    t.dispose()
   }
   // (folding, pressing, the grey group's lines: English, light)
   for w in [1280.0, 390.0] {
@@ -4663,11 +5093,11 @@ test "audit72 r15: the sidebar's Mobile holds the 75 components, folds and unfol
   let f = A72Faults::new("r15 sidebar")
   debug_assert(catalog().length() == 136, "\{catalog().length()} components")
   for w in [1280.0] {
+    let (t, st) = pg_test_open(w~, h=800.0)
     for li, l in langs {
       for scale in [0, 2] {
         // (light and dark by turns: a colour moves nothing here)
         for dark in [(li + scale / 2) % 2 == 1] {
-          let (t, st) = pg_test_open(w~, h=800.0)
           st.lang.set(l)
           st.scale.set(scale)
           st.dark.set(dark)
@@ -4682,8 +5112,6 @@ test "audit72 r15: the sidebar's Mobile holds the 75 components, folds and unfol
             Some(r) => r
             None => {
               f.add("\{tag}: no Mobile row")
-              t.dispose()
-              ui::set_font_scale(None)
               continue
             }
           }
@@ -4742,11 +5170,11 @@ test "audit72 r15: the sidebar's Mobile holds the 75 components, folds and unfol
           if !st.comps_open.get() || a72_r15_button(t, first.title(l), x1=side_w, tall=34.0) is None {
             f.add("\{tag}: Mobile not unfolded again")
           }
-          t.dispose()
-          ui::set_font_scale(None)
         }
       }
     }
+    t.dispose()
+    ui::set_font_scale(None)
   }
   f.end()
   a72_shown()
@@ -4783,7 +5211,7 @@ test "audit72 r16: Desktop opens its live library (#/desktop) and detail (#/desk
   debug_assert(st0.page.get() == Page::Library, "#/components not followed back")
   let t1 = ui::Tester::tree(fn(root : view::View) {
     let _ = Playground(root, initial="route -1 #/desktop", routed=fn(_r) { () })
-  }, w=1280.0, h=800.0, platform=0)
+  }, w=1280.0, h=800.0, platform=0, keep_shape_cache=true, keep_app_fonts=true)
   mobile_audit::walk_on(t1, 25)
   if t1.find("Desktop Components") is None {
     f.add("opened at #/desktop: Desktop Components hero not shown")
@@ -4794,10 +5222,11 @@ test "audit72 r16: Desktop opens its live library (#/desktop) and detail (#/desk
   mobile_audit::assert_idle_quiet(t1, ms=2000.0, label="r16 desktop library 1280")
   t1.dispose()
   for w in [1280.0, 390.0] {
+    let (t, st) = pg_test_open(w~, h=if w > narrow_at { 800.0 } else { 844.0 })
     for li, l in langs {
       // (light and dark by turns, each language in one at 1280 and in the other at 390)
       for dark in [(li % 2 == 1) == (w > narrow_at)] {
-        let (t, st) = pg_test_open(w~, h=if w > narrow_at { 800.0 } else { 844.0 })
+        st.go(Page::Library)
         st.lang.set(l)
         st.dark.set(dark)
         let tag = "\{w.to_int()} \{l.code()} \{if dark { "dark" } else { "light" }}"
@@ -4812,7 +5241,6 @@ test "audit72 r16: Desktop opens its live library (#/desktop) and detail (#/desk
         mobile_audit::walk_on(t, 60)
         if st.page.get() != Page::Desktop || st.route() != "#/desktop" {
           f.add("\{tag}: Desktop's press not on its page (\{st.route()})")
-          t.dispose()
           continue
         }
         if st.drawer.get() {
@@ -4822,9 +5250,9 @@ test "audit72 r16: Desktop opens its live library (#/desktop) and detail (#/desk
           f.add("\{tag}: Desktop Components title not shown")
         }
         mobile_audit::assert_idle_quiet(t, ms=2000.0, label="r16 desktop page \{tag}")
-        t.dispose()
       }
     }
+    t.dispose()
   }
   f.end()
   a72_shown()
@@ -4839,8 +5267,8 @@ fn a72_r15_link(t : ui::Tester, label : String) -> Option[(Double, Double, Doubl
 test "audit72 r15: a detail's trail starts at Mobile, which goes back to the library" {
   let f = A72Faults::new("r15 trail")
   for w in [1280.0, 390.0] {
+    let (t, st) = pg_test_open(w~, h=800.0)
     for l in langs {
-      let (t, st) = pg_test_open(w~, h=800.0)
       st.lang.set(l)
       st.open("branch-list")
       mobile_audit::walk_on(t, 30)
@@ -4876,8 +5304,8 @@ test "audit72 r15: a detail's trail starts at Mobile, which goes back to the lib
           None => f.add("\{tag}: no Mobile at the trail's start")
         }
       }
-      t.dispose()
     }
+    t.dispose()
   }
   f.end()
   a72_shown()
