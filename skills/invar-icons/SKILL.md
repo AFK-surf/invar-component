@@ -25,7 +25,9 @@ Three rules stand above all others.
    (`packages/invar_icons/src/draw.pion`) or the gesture. Mend it there, then see which other icons change. Redraw a single icon only when no
    rule was at fault.
 2. **Every drawing is original.** Other sets are a list of ideas and a measure of quality. Never trace, never copy a
-   coordinate, never commit a picture of someone else's icon. No company logos and no known characters.
+   coordinate, never commit a picture of someone else's icon. No company logos and no known characters,
+   but for the marks of the desktop systems (`apple-logo`, `windows-logo`, `linux-logo`): no other thing says which system a machine runs.
+   They come from drawings made elsewhere, so `icon_quality.TAKEN` names the rules two of them may break. The list is closed.
 3. **One drawing, and nothing beside it.** No second drawing for a size, a style or a platform, and no icon's name in the renderer. What
    differs there is asked of all icons alike. Only a solid may be drawn for itself, where the outline does not make a good one (step 5).
 
@@ -34,7 +36,7 @@ Three rules stand above all others.
 | Step | Do | Go on when |
 |---|---|---|
 | 1 Is it there? | Search `scripts/invar_icons.txt`, search words too. Often only a word is missing: add that | nothing in the set says it |
-| 2 Is it an icon? | One thing with one outline that a reader knows without its name. Not the mark of a brand or a company, a whole human figure, a sentence. Two ideas in one are a body with a mark in its corner | you can write "a reader knows it is a … by its …" |
+| 2 Is it an icon? | One thing with one outline that a reader knows without its name. Not the mark of a brand or a company (but for the three above), a whole human figure, a sentence. Two ideas in one are a body with a mark in its corner | you can write "a reader knows it is a … by its …" |
 | 3 Has it relatives? | Take the body its relatives have (`icon_bodies.py`, the shard of the nearest one): a page, a cloud, a wheel looks the same everywhere | you know what is given and what is new |
 | 4 Draw | Ten drafts in a file outside the checkout, in the outline (`icon_proof.py --trial`, Drawing below). Squint: the best one is right at 12 px already | it is named right at 12 px by someone who was not told |
 | 5 The solid | It stands beside the outline on the same proof. Say `solid=` where a mark drowns or the outline of something else comes out | it is the same thing, and as heavy as its neighbours |
@@ -61,7 +63,7 @@ a little too narrow looks right alone, and three rounds went by before the two w
 4. **The helpers of the set are drawn for other sizes.** `numeral` is made for letters. In a ring, at half of that, take figures of their own
    (`fifteen`). Where a rule of the set and the look to be kept exclude each other, name the exception in the check with its reason, and say so.
 5. **Say what stays different** and why: the pen, the least gap.
-6. **It is a drawing of its own**, circles and lines of the kit that were set until they fit. Never take over a path or its coordinates. If it comes close to
+6. **It is a drawing of its own**, circles and lines of the kit that were set until they fit. Never take over a path or its coordinates (the marks of the systems were the one time). If it comes close to
    an outline of another set, tell the one who decides, before the merge.
 
 When someone corrects one icon, find the ones that are like it and correct those too, in the same change.
