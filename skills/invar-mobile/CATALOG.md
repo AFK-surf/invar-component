@@ -120,7 +120,7 @@ Disclosure, stacked menu and branch list chevrons, the floating action button, t
 |---|---|---|---|
 | **Disclosure Group** 展开分组<br>`disclosure_group.pion` | `DisclosureGroup(title~, open~, on_toggle~, children~; disabled, wrap_title)` | A few settings that belong with their screen, opened and closed in place. | Hierarchy: going deeper is a push. |
 | **List Row** 列表行<br>`list.pion` | `ListRow(title~; subtitle, icon, icon_ink, leading, trailing, on_press, disabled, …)`<br>with `GroupHeader`, `GroupRule` | A flat row on the canvas: title, optional second line, a leading glyph or slot, a trailing slot. 48 / 64 tall. | A row in a grey group (`WellRow`); a settings row with a known end (`NavRow`, `ToggleRow`, `MenuRow`, …). |
-| **Navigation Row** 导航行<br>`list.pion` | `NavRow(title~, on_push~; value, icon, icon_ink, disabled, title_mark, current, subtitle)`<br>with `PushRow`, `MenuRow`, `LinkRow`, `ValueRow`, `ToggleRow`, `SettingRow`, `CheckRow`, `RadioRow`, `DestructiveRow` | A settings row whose end mark says what a press does: `›` pushes, `⌃⌄` a menu, `↗` leaves, a tick chooses, red destroys. | An end mark that does not match the press (a `›` that opens a sheet). |
+| **Navigation Row** 导航行<br>`list.pion` | `NavRow(title~, on_push~; value, icon, icon_ink, disabled, title_mark, current, subtitle, density)`<br>with `PushRow`, `MenuRow`, `LinkRow`, `ValueRow`, `ToggleRow`, `SettingRow`, `CheckRow`, `RadioRow`, `DestructiveRow` | A settings row whose end mark says what a press does: `›` pushes, `⌃⌄` a menu, `↗` leaves, a tick chooses, red destroys. | An end mark that does not match the press (a `›` that opens a sheet). |
 | **People List** 成员列表<br>`people_list.pion` | `PeopleList(person~, total~, scroll~, top~, foot~; detail, on_press)`<br>with `Participant` | Everyone an `AvatarStack` stands for, a row each, on a pushed page. | In a sheet. |
 | **Pull to Refresh** 下拉刷新<br>`pull_to_refresh.pion` | `PullToRefresh(scroll~, refreshing~, on_refresh~, top~; label)` | A list's refresh by pulling it down past its top. | Content that refreshes by itself; a page that is not a list. |
 | **Reorder List** 拖拽排序列表<br>`list_reorder.pion` | `ReorderList(items~, on_move~, label~; icon, badge)`<br>with `reorder_moved` | Rows put in order by their grip or a long press, in a grey group; two may share a title. | Sorting by a rule (a menu). |
@@ -162,7 +162,7 @@ Where a person goes and how they find things: bars, tabs, search and filters.
 | **Navigation Bar** 导航栏<br>`navbar.pion` | `NavBar(title~; subtitle, mode, scrolled, leading, trailing, backdrop, title_mark, …)`<br>with `TitleMode`, `nav_bar_room`, `nav_fold_room`, `EasingEdge` | The top bar: back at the start, the title (`Inline`, or `Large` folding as the page scrolls), up to two buttons or one group at the end. | Actions on what the screen shows (`Toolbar`); a coloured bar or a rule under it. |
 | **Page Dots** 分页圆点<br>`a_page_dots.pion` | `PageDots(count~, current~)` | Which page of a few is showing; looks only. | A control to press. |
 | **Scope Bar** 搜索范围栏<br>`scope_bar.pion` | `ScopeBar(scopes~, selected~, on_select~, shown~; label, disabled)` | A search's scopes under its field, coming in as the field takes the keyboard. | A general switch (`Segmented`). |
-| **Search Field** 搜索框<br>`search.pion` | `SearchField(field~; placeholder, label, on_submit, on_cancel, floating, disabled)` | A grey search field: clear while it holds words, Cancel sliding in on focus; `floating` for a capsule over content. | A field for anything but searching (`TextField`). |
+| **Search Field** 搜索框<br>`search.pion` | `SearchField(field~; placeholder, label, on_submit, on_cancel, floating, disabled, size)`<br>with `SearchFieldSize` | A grey search field: clear while it holds words, Cancel sliding in on focus; `floating` for a capsule over content; `size=Compact` 36 in a dense sheet. | A field for anything but searching (`TextField`). |
 | **Swipe Tabs** 滑动标签页<br>`swipe_tabs.pion` | `SwipeTabs(tabs~, selected~, on_select~, page~; label, scrolls, disabled)` | Tabs inside a screen over pages swiped across one to one. | Top-level places (`TabBar`). |
 | **Tab Bar** 标签栏<br>`tabbar.pion` | `TabBar(items~, selected~, on_select~; on_reselect, action, hidden, hidden_way, style, labels)`<br>with `TabItem`, `MobileShell` | Two to five top-level places; use it through `MobileShell`. A floating capsule of glyphs in the library's own look (on a narrow screen its sides come in and then its action circle is a finger's least, `tabbar_fit`, every tab 44 / 48 wide). Where the look says `TabBarStyle::Docked`, the system's bar across the foot: 49 over the home indicator, a rule over it, equal tabs, the chosen in the accent, the action an accent disc in a slot of its own; solid whatever the material. With `tab_labels`, each tab's name (Caption 1) under its glyph in either. `style` / `labels` say it here in place of the look; read once as the bar is made. | Actions; switching views inside one place (`Segmented`, `SwipeTabs`); a bar of your own drawing. |
 | **Toolbar** 工具栏<br>`toolbar.pion` | `Toolbar(leading, primary, trailing, more, menu, shown, …)`<br>with `ToolbarItem`, `ToolbarPlace` | Actions on what a screen shows: helpers in floating capsules (3 a side, the surplus under More), one main disc, the rest under More. | Navigation. |
@@ -197,7 +197,7 @@ What a person sets or types: fields, switches, choices, sliders, pickers and the
 | **Attached Thumbs** 已附缩略图<br>`attached_thumbs.pion` | `AttachedThumbs(items~, on_remove~; hidden, seats)`<br>with `AttachPhoto`, `AttachSeats` | Photographs attached, over a composer's words, each with a remove badge. | Documents (`AttachmentStrip`). |
 | **Attachment Card** 附件卡片<br>`attachment_card.pion` | `AttachmentCard(title~, subtitle~, icon~; icon_by, on_remove, on_leave, pops)`<br>with `AttachmentStrip`, `AgentAttachment` | What an agent was given (a document, a folder, a picture) as a small card; a press takes it away. | Photographs in a chat composer (`AttachedThumbs`). |
 | **Checkbox** 复选框<br>`m_choice.pion` | `Checkbox(checked~, on_change~, label~; disabled)`<br>with `CheckboxLabel` (`Shown`, `SaidOnly`) | A multiple choice's circle in a list being edited: `Shown(words)` draws its words, `SaidOnly(words)` leaves them to the row it leads. | On / off (`Toggle`); confirming a decision (`ConfirmationDialog`). |
-| **Chips** 筛选片<br>`chips.pion` | `Chip(label~, selected~, on_press~; trailing_icon, count, spoken, disabled, tone)`<br>with `ChipRow`, `ChipWrap`, `MetaChip` | Filters and facets: a row of capsules scrolling across, chosen ones floating white. | Exclusive views (`Segmented`); actions (`Button`). |
+| **Chips** 筛选片<br>`chips.pion` | `Chip(label~, selected~, on_press~; trailing_icon, count, spoken, disabled, tone, size)`<br>with `ChipRow`, `ChipWrap`, `MetaChip`, `ChipSize` | Filters and facets: a row of capsules scrolling across, chosen ones floating white; `size=Compact` 28 in a dense sheet. | Exclusive views (`Segmented`); actions (`Button`). |
 | **Choice Tiles** 选项卡片<br>`choice_tiles.pion` | `ChoiceTiles(options~, chosen~, on_choose~, label~)`<br>with `ChoiceTile` | Two to four looks side by side (an appearance), the chosen one ringed. | Plain text options (`RadioRow`, `Segmented`). |
 | **Color Picker** 取色器<br>`color_picker.pion` | `ColorPicker(host~; words)`<br>with `ColorPickerHost`, `ColorWell` | A colour chosen from a grid or sliders in the floating card; `ColorWell` is its trigger. A ring too close to its ground uses the secondary ink while the disc keeps its colour. | A few fixed colours (swatches in `OptionFormCard`). |
 | **Composer** 输入栏<br>`composer.pion` | `Composer(field~, on_add~, on_send~; placeholder, attachments, on_remove, on_voice, menu, add_items, on_add_from, flight)`<br>with `Attachment` | A floating multi-line message input with attachments and send or voice; its `+` can turn into a menu. | An agent (`AgentComposer`); the full messaging kit (`RichComposer`). |
@@ -234,7 +234,7 @@ What a person sets or types: fields, switches, choices, sliders, pickers and the
 | **Text Field** 文本输入框<br>`m_field.pion` | `TextField(field~, placeholder~; label, style, leading, clear, secure, keyboard, on_submit, …)`<br>with `FieldStyle`, `TextArea` | Text typed in: `Filled` (a well-grey box, no border) or `InRow` (a row of a grey group). | A border at rest; search (`SearchField`); a code (`OTPField`); a secret (`PasswordField`). |
 | **Time Sheet** 时间面板<br>`time_sheet.pion` | `TimeSheet(host~, value~, on_apply~; clock, words, minute_step, min_minutes, presence, on_closed)`<br>with `TimeClock`, `TimeWords` | A time of day on wheels in a fitted sheet. | A date (`DateSheet`). |
 | **Time Span Group** 起止时间组<br>`time_span.pion` | `TimeSpanGroup(value~, host~; clock, words, timezone, show_year)`<br>with `TimeSpanSheets`, `TimeSpanHost`, `TimeSpan` | A start and an end, date and time, in a grey group; the end never before the start. | One date (`DateSheet`). |
-| **Toggle** 开关<br>`toggle.pion` | `Toggle(label~, on~, on_change~; disabled, description)` | A switch: something on or off, taking effect at once. | A choice among several (`Segmented`, `RadioRow`); something that needs Save. |
+| **Toggle** 开关<br>`toggle.pion` | `Toggle(label~, on~, on_change~; disabled, description, size)`<br>with `ToggleSize` | A switch (`size=Compact` 42×26 in a compact row): something on or off, taking effect at once. | A choice among several (`Segmented`, `RadioRow`); something that needs Save. |
 | **Token Field** 标记输入框<br>`token_field.pion` | `TokenField(tokens~, on_add~, on_remove~, field~, placeholder~, label~; disabled, single_line, max_token_width, token_tone)` | Names typed into a field, each becoming a chip. | Choosing from a fixed set (`Chip`). |
 
 ## Status
@@ -273,7 +273,7 @@ Every screen uses these; the playground shows them only as part of other entries
 | Gaps | `Gap(step~; axis)`, `Spacer(h~)` | A gap of one ladder step; a gap that follows something else (a bar's room). |
 | Foot | `FootBar(children~)` | What stands on the screen's foot over what scrolls: a round button beside the one commit. |
 | Soft edge | `EasingEdge(height~; top, fade, reach, past, rest, scroll)` | The canvas easing in over what scrolls under a bar or over a foot. Give it the page's `scroll`: it goes with the finger, and glides as rows come and go. |
-| Sheet body | `SheetGroups(children~)`, `SheetHead(title~, on_close~; subtitle, confirm, subtitle_lines, subtitle_said)` | A sheet's grey groups one under the other; its balanced head. |
+| Sheet body | `SheetGroups(children~)`, `SheetHead(title~, on_close~; subtitle, confirm, subtitle_lines, subtitle_said, size, trailing)` | A sheet's grey groups one under the other; its balanced head (`SheetHeadSize::Compact` 48, 56 with a grey line, its title at its start; `trailing` a quiet text or small capsule at its end in place of the ✓). |
 
 ### The look (`mobile_tokens`)
 
@@ -306,20 +306,20 @@ How a subtree's look is said. Pages call none of these: the app's root and its o
 
 `Row(title~; subtitle, leading, trailing, density, ink, on_press, role, disabled, title_mark, current)` is every row of the library. `Leading`: `NoLead`, `Glyph(name, ink)`, `Avatar`, `Status`, `Selection`.
 `Trailing`: `NoTrail`, `Value`, `Push`, `PushValue`, `PushCustom`, `Menu`, `External`, `Check`, `CheckCustom`,
-`Toggle`, `Badge`, `Danger`, `Handle`, `Grip`, `Custom`. `RowDensity`: `Plain`, `Setting`, `Well`. The end says what a
+`Toggle`, `Badge`, `Danger`, `Handle`, `Grip`, `Custom`. `RowDensity`: `Plain`, `Setting`, `Well`, `Compact` (44 / 56, Subheadline, a compact switch: a dense sheet's; the presets take it as `density`). The end says what a
 press does and is checked as the row is made: `Push` / `Menu` / `External` / `Check` / `Danger` need `on_press`;
 `Toggle` / `Grip` refuse it. Prefer the presets:
 
 | Preset | Call |
 |---|---|
-| pushes a page | `NavRow(title~, on_push~; value, icon, icon_ink, disabled, title_mark, current, subtitle)` (`PushRow` is the same) |
-| opens a menu | `MenuRow(title~, value~, on_open~; icon, icon_ink, disabled, title_mark, subtitle)` (`on_open` is handed the row to grow the menu from) |
-| leaves the app | `LinkRow(title~, on_open~; icon, disabled)` |
-| shows a value | `ValueRow(title~, value~; icon, disabled)` |
-| a switch | `ToggleRow(title~, on~, on_change~; subtitle, icon, disabled)`, or `SettingRow(title~, control~; subtitle, icon, disabled)` for another control |
-| one of several | `RadioRow(title~, selected~, on_select~; subtitle, icon, disabled, lead_by, title_mark, trailing_mark)` |
-| several of several | `CheckRow(title~, checked~, on_press~; subtitle, icon, disabled)`, `LeadingCheckRow(title~, checked~; subtitle, on_toggle, check_label, value, trailing, push, …)` |
-| destroys | `DestructiveRow(title~, on_press~; icon, disabled)` |
+| pushes a page | `NavRow(title~, on_push~; value, icon, icon_ink, disabled, title_mark, current, subtitle, density)` (`PushRow` is the same) |
+| opens a menu | `MenuRow(title~, value~, on_open~; icon, icon_ink, disabled, title_mark, subtitle, density)` (`on_open` is handed the row to grow the menu from) |
+| leaves the app | `LinkRow(title~, on_open~; icon, disabled, density)` |
+| shows a value | `ValueRow(title~, value~; icon, disabled, density)` |
+| a switch | `ToggleRow(title~, on~, on_change~; subtitle, icon, disabled, density)`, or `SettingRow(title~, control~; subtitle, icon, disabled, density)` for another control |
+| one of several | `RadioRow(title~, selected~, on_select~; subtitle, icon, disabled, lead_by, title_mark, trailing_mark, density)` |
+| several of several | `CheckRow(title~, checked~, on_press~; subtitle, icon, disabled, density)`, `LeadingCheckRow(title~, checked~; subtitle, on_toggle, check_label, value, trailing, push, …)` |
+| destroys | `DestructiveRow(title~, on_press~; icon, disabled, density)` |
 | in a grey group | `WellRow(title~; icon, badge, trailing, on_press, disabled)` inside `WellGroup(label~, children~)` |
 
 ### Pressing

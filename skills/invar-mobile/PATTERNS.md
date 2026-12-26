@@ -635,7 +635,8 @@ test "my chat and inbox: native and quiet" {
 
 `assert_mobile_native` fails on: nested vertical scrolling, a target under 44pt / 48dp, words under 12pt, glass where
 none was allowed, a block off the page's lines (`0` / `8` / `16` / `group_x` / `20`), a glyph off its capsule's
-middle, a float nearer than 8pt to the window's sides. `assert_idle_quiet` fails on any frame drawn at rest. For
+middle, a float nearer than 8pt to the window's sides, a large capsule (`Button(size=L)`) in a sheet's head or body
+(its commit stands in its foot; among what it shows a button is `S` or `M`). `assert_idle_quiet` fails on any frame drawn at rest. For
 motion you add, `mobile_audit::assert_motion_composited(t, during=fn() { ... })` fails on any frame of it that lays
 something out, and `assert_host_driven_motion` proves an on-demand host is woken for it.
 
