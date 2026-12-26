@@ -130,6 +130,7 @@ from icon_shards import (
     shard_zzzu_text_ideas,
     shard_zzzv_toys_objects,
     shard_zzzv_talk_media,
+    shard_zzzw_systems,
     shard_zzzx_app_places,
 )
 
@@ -246,6 +247,7 @@ SHARDS = (
     shard_zzzu_text_ideas,
     shard_zzzv_toys_objects,
     shard_zzzv_talk_media,
+    shard_zzzw_systems,
     shard_zzzx_app_places,
 )
 
