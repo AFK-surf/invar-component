@@ -349,17 +349,16 @@ task_static_fast() {
 # so that what a change to a component breaks in them shows.
 task_guide_types() { PIONC="$compiler" python3 scripts/check_guide.py --types; }
 
-# And all of it run, where one of them or a script is what changed; `scripts/release_tests.sh` does so before a pin is
-# raised. Once the tests are built, beside them: what it makes is of the same library, and begun beside that build each
-# would make it for itself.
-task_guide() {
+# And all of it run, in its place, where one of them or a script is what changed; `scripts/release_tests.sh` does so before
+# a pin is raised. Once the tests are built, beside them: what it makes is of the same library, and begun beside that build
+# each would make it for itself.
+task_guide() { PIONC="$compiler" python3 scripts/check_guide.py; }
+
+guide_changed() {
   local base="$changed_from"
   if [ -z "$base" ] && [ -n "$ci_phase" ]; then base="HEAD^"; fi
-  if [ -n "$base" ] && base="$(git merge-base "$base" HEAD 2> /dev/null)" &&
-    git diff --quiet "$base" -- packages/invar_guide skills/invar-ui packages/{desktop,mobile}_ui/{guide,start} scripts; then
-    return 0
-  fi
-  PIONC="$compiler" python3 scripts/check_guide.py
+  [ -z "$base" ] || ! base="$(git merge-base "$base" HEAD 2> /dev/null)" ||
+    ! git diff --quiet "$base" -- packages/invar_guide skills/invar-ui packages/{desktop,mobile}_ui/{guide,start} scripts
 }
 
 # On its own: with a cold compiler cache it builds the tokens (seconds), so it runs beside the script gates.
@@ -506,14 +505,16 @@ echo "[gates] batch-1 (preflight, scope=${scope}): $(( $(date +%s) - t1 ))s"
 
 # --- Batch 2: parallel read-only gates (full static python gates + scoped wasm32/tool/playground checks) ---
 t2="$(date +%s)"
-# The tests are built here, where the longest of the checks leave cores idle, and run after them. The build is the longest
-# line of work that no second core can take over, so the checks give way to it.
+# The tests are built beside them, and run once they are built, whatever the checks have left to do then. The build is the
+# longest line of work that no second core can take over, so the checks give way to it.
+built=
 if [ "$scope" != playground ]; then
-  spawn_task "test_build" build_tests ${tested[@]+"${tested[@]}"}
+  build_tests ${tested[@]+"${tested[@]}"} > "$tmpdir/build.log" 2>&1 &
+  built=$!
 fi
 renice -n 5 -p "$$" > /dev/null
 spawn_task "doc_colors" task_doc_colors
-spawn_task "guide_types" task_guide_types
+guide_changed || spawn_task "guide_types" task_guide_types
 spawn_task "icon_treeshake" python3 scripts/check_icon_treeshake.py
 spawn_task "selftest_desktop" python3 scripts/selftest_gates.py --suite desktop
 spawn_task "icon_ir" python3 scripts/check_icon_ir.py --strict ${hygiene[@]+"${hygiene[@]}"}
@@ -557,24 +558,19 @@ case "$scope" in
     ;;
 esac
 
-wait_tasks
-echo "[gates] batch-2 (parallel checks, scope=${scope}): $(( $(date +%s) - t2 ))s"
-
-# The cache is saved here, with what the tests and the guide are made of.
-spawn_task "guide" task_guide
-if [ "$ci_phase" = --ci-prepare ]; then
-  wait_tasks
-  exit 0
-fi
-
-# --- Batch 3: workspace unit tests (scoped) ---
-t3="$(date +%s)"
 tests=0
-if [ "$scope" != playground ]; then
+if [ -n "$built" ]; then
+  wait "$built" || tests=$?
+  cat "$tmpdir/build.log"
+fi
+if guide_changed; then spawn_task "guide" task_guide; fi
+# (the cache is saved after this step, with what the tests and the guide are made of)
+if [ "$ci_phase" != --ci-prepare ] && [ -n "$built" ] && [ "$tests" -eq 0 ]; then
   gate test --json --timings ${tested[@]+"${tested[@]}"} || tests=$?
+  echo "[gates] tests over: $(( $(date +%s) - t2 ))s"
 fi
 wait_tasks
 if [ "$tests" -ne 0 ]; then exit "$tests"; fi
-task_playground_tests
-echo "[gates] batch-3 (tests, scope=${scope}): $(( $(date +%s) - t3 ))s"
+if [ "$ci_phase" != --ci-prepare ]; then task_playground_tests; fi
+echo "[gates] batch-2 (checks and tests side by side, scope=${scope}): $(( $(date +%s) - t2 ))s"
 echo "[gates] total (scope=${scope}): $(( $(date +%s) - TOTAL_START ))s"

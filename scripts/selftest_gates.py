@@ -605,7 +605,7 @@ def test_gates_scope_cli_and_derive_scope():
         ("skills/invar-ui/SKILL.md", "# Screens\n", "desktop"),
         ("docs/upgrade.md", "# Upgrade\n", "all"),
     ]
-    # (when all of the guide is run beside the tests: where it, an app people begin with or a script is what changed)
+    # (when all of the guide is run and not its types alone: where it, an app people begin with or a script is what changed)
     whole = {"packages/invar_guide/guide/state.md", "skills/invar-ui/SKILL.md", "packages/desktop_ui/start/src/app.pion", "packages/mobile_ui/guide/lists.md", "scripts/x.py"}
     for path, content, want in cases + [(p, "x\n", None) for p in sorted(whole)]:
         with tempfile.TemporaryDirectory() as td:
@@ -616,9 +616,9 @@ def test_gates_scope_cli_and_derive_scope():
             git(root, "commit", "-q", "-m", f"edit {path}")
             got = derived(root, base)
             assert want is None or got == want, f"expected {path} => {want}, got {got}"
-            asked = 'eval "$(sed -n "/^task_guide/,/^}/p" scripts/gates.sh)"; python3() { echo "$*"; }; compiler=pionc ci_phase= changed_from="$1" task_guide'
+            asked = 'eval "$(sed -n "/^guide_changed()/,/^}/p" scripts/gates.sh)"; ci_phase=; changed_from="$1"; if guide_changed; then echo whole; fi'
             r = subprocess.run(["bash", "-euc", asked, "-", base], cwd=root, env=env, capture_output=True, text=True)
-            assert r.stdout == "scripts/check_guide.py\n" * (path in whole), f"{path}: {r.stdout}{r.stderr}"
+            assert r.stdout == "whole\n" * (path in whole), f"{path}: {r.stdout}{r.stderr}"
 
 
 def test_color_gate():

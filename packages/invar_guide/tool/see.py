@@ -167,26 +167,32 @@ def stage(folder, name, half, files, count=0):
 
 
 def check(at, scenes):
-    """Runs the tests, a few scenes to a process: each goes through its steps on one core. Gives where the app stopped, and why."""
-    parts = [scenes[k::n] for n in [min(4, os.cpu_count() or 1, len(scenes))] for k in range(n)]
-    tests = os.path.join(at, "test")
-    pion("test", "--no-run", tests).communicate()  # (compiled once, for all of them; what is wrong with it they say too)
-    files = [os.path.join(at, f"said-{k}.txt") for k in range(len(parts))]
-    for f in files:
-        write(f, "")
-    runs = [pion("test", tests, SEE="\n\n".join(s.said() for s in part), SEE_SAID=f) for part, f in zip(parts, files)]
-    why, outs = {}, {}
-    for part, f, run in zip(parts, files, runs):
-        ran = run.communicate()[0]
-        for line in read(f).splitlines():
-            k, kind, where, words = line.split("|", 3)
-            part[int(k)].told.setdefault(kind, []).append((where, words))
-        outs.update((s.at, ran) for s in part)
-        why.update((part[int(k) - 1].at, out) for k, out in re.findall(r"^--- \w+::scene (\d+) output ---\n(.*?)(?=^test |\Z)", ran, re.M | re.S))
-    ended = [s for s in scenes if "done" not in s.told]
-    for s in ended:
-        s.told["stopped"] = [("", f"{(s.tells('presses') or ['as it opened'])[-1]}: {why.get(s.at, outs[s.at]).strip()[-1500:]}")]
-    return ended if why else ended[:1]
+    """Runs a test for each scene, a process of its own on a core of its own. Gives where the app stopped, and why."""
+    tests, exe = os.path.join(at, "test"), os.path.join(at, "test", "tests.exe")
+    # (compiled once and started by itself, with the test's number: `pionc test` would read all of the library again for each.
+    # What is there already Pion does not write over)
+    if os.path.exists(exe):
+        os.remove(exe)
+    built = pion("test", "--no-run", "-o", exe, tests)
+    said = built.communicate()[0]
+    if built.returncode:
+        scenes[0].told["stopped"] = [("", "what looks at it is not built: " + said.strip()[-1500:])]
+        return scenes[:1]
+
+    def stopped(k):
+        s, file = scenes[k], os.path.join(at, f"said-{k}.txt")
+        write(file, "")
+        r = subprocess.run([exe, str(k)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                           errors="replace", env=dict(os.environ, SEE="\n\n".join(s.said() for s in scenes), SEE_SAID=file))
+        for line in read(file).splitlines():
+            kind, where, words = line.split("|", 2)
+            s.told.setdefault(kind, []).append((where, words))
+        if r.returncode or "done" not in s.told:
+            s.told["stopped"] = [("", f"{(s.tells('presses') or ['as it opened'])[-1]}: {r.stdout.strip()[-1500:]}")]
+        return "stopped" in s.told
+
+    with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
+        return [s for s, ended in zip(scenes, list(pool.map(stopped, range(len(scenes))))) if ended]
 
 
 def draw(at, scenes, exe):
