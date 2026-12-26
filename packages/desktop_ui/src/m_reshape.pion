@@ -1020,10 +1020,34 @@ fn ReshapeStood::of(self : ReshapeStood, v : view::View) -> Option[(Double, Doub
 
 ///| What a change of `card`'s shape moves round it: the card and every box holding it, from the card up, and what else
 ///| those boxes hold. No further than a box in `walked`, which it joins: all from there up was told for another card.
-fn m_reshape_round(card : view::View, walked : Map[NodeKey, Bool]) -> (Array[view::View], Array[view::View]) {
+fn m_reshape_round(card : view::View, walked : Map[NodeKey, Bool], button : Option[ReshapeButton]) -> (Array[view::View], Array[view::View]) {
   // (the card's way up, the root left out; and at each step what else is held there)
   let path : Array[view::View] = []
   let parts : Array[view::View] = []
+  if button is Some(b) {
+    b.anchor = None
+    let mut box = card
+    while true {
+      path.push(box)
+      if box.id() == b.target.id() { break }
+      guard box.box_holder() is Some(up) else { break }
+      box = up
+    }
+    if !box.in_row() && box.box_holder() is Some(up) && up.kids().length() == 1 && up.in_row() {
+      box = up
+      path.push(box)
+    }
+    // An action group at the end of a row moves with its contents.
+    while box.box_holder() is Some(holder) {
+      b.anchor = Some(holder)
+      if !box.in_row() { break }
+      for k in m_reshape_held(holder) { if k.id() != box.id() { parts.push(k) } }
+      if !holder.in_row() { break }
+      box = holder
+      path.push(box)
+    }
+    return (path, parts)
+  }
   let mut node = card
   if !m_reshape_boxless(card) {
     path.push(card)
@@ -1047,8 +1071,9 @@ fn m_reshape_round(card : view::View, walked : Map[NodeKey, Bool]) -> (Array[vie
 
 ///| Where all that goes for `card`, `inside` and `lines` was last placed, into `stood` (what is in it already kept: where
 ///| it stood as the act came).
-fn m_reshape_stands(card : view::View, inside : Array[view::View], lines : Array[view::View], stood : ReshapeStood) -> Unit {
-  let (all, parts) = m_reshape_round(card, stood.walked)
+fn m_reshape_stands(card : view::View, inside : Array[view::View], lines : Array[view::View], stood : ReshapeStood, button : Option[ReshapeButton]) -> Unit {
+  let (all, parts) = m_reshape_round(card, stood.walked, button)
+  if button is Some(b) && b.anchor is Some(h) { all.push(h) }
   let (_, _, _, tall) = card.tree.root().placed_window_now()
   for v in parts {
     if v.was_placed() && m_reshape_free(v) {
@@ -1154,10 +1179,19 @@ fn ReshapeHeld::inwards(self : ReshapeHeld, now : (Double, Double, Double, Doubl
   }
 }
 
+///| The row carries the button, never the other way round. Only the horizontal
+///| ways the label sent on surviving neighbours are released with the button.
+struct ReshapeButton {
+  target : view::View
+  mut anchor : Option[view::View]
+  borrowed : Array[(motion::NodeWay, Double)]
+}
+
 ///| A card that changes shape in an act, the nodes in it that go with it and the wrapping rows whose own go along their
 ///| lines, and the tempo it asks for, each asked as the change is over (no tempo: it is as tall as it was, nothing goes).
 ///| `source`: what tells of it (`m_reshape_source`), told again before then in place of what it told.
 struct ReshapeCard {
+  button : Option[ReshapeButton]
   source : signals::Ref[Unit]
   v : view::View
   inside : () -> Array[view::View]
@@ -1261,9 +1295,14 @@ fn m_reshape_unsays(source : signals::Ref[Unit], card : view::View) -> Unit {
 ///| read now, once a node, and it goes with the rest as the change is over (`ReshapeAct::goes`). Outside a transition
 ///| where only one moves it, in a list that moves its rows itself, or with motion reduced, it is where it is laid out at
 ///| once. Whether it goes with the act. `source`: who tells of it (`ReshapeCard`). Not `gated`: outside a transition too.
-fn m_reshape_says(source : signals::Ref[Unit], card : view::View, inside : () -> Array[view::View], lines : () -> Array[view::View], spec : () -> Option[motion::Spec], gated~ : Bool = true) -> Bool {
+fn m_reshape_says(source : signals::Ref[Unit], card : view::View, inside : () -> Array[view::View], lines : () -> Array[view::View], spec : () -> Option[motion::Spec], gated~ : Bool = true, button? : ReshapeButton) -> Bool {
   if !card.alive() || gated && !card.transition_gate() || m_reshape_listed(card) || signals::untracked(ui::reduced_motion) {
     // (what it told of the same change before, there at once now)
+    m_reshape_unsays(source, card)
+    return false
+  }
+  // A row brought in from off screen by a scroll has no visible old label to travel from.
+  if button is Some(_) && !m_reshape_near(card.placed_window_now(), card.tree.root().placed_window_now().3) {
     m_reshape_unsays(source, card)
     return false
   }
@@ -1280,8 +1319,8 @@ fn m_reshape_says(source : signals::Ref[Unit], card : view::View, inside : () ->
     act.again = false
     act.asks()
   }
-  m_reshape_stands(card, inside(), lines(), act.stood)
-  let told = ReshapeCard::{ source, v: card, inside, lines, spec }
+  m_reshape_stands(card, inside(), lines(), act.stood, button)
+  let told = ReshapeCard::{ button, source, v: card, inside, lines, spec }
   let mut again = false
   for i, c in act.cards {
     if physical_equal(c.source, source) {
@@ -1345,6 +1384,7 @@ fn ReshapeAct::goes(self : ReshapeAct, cards : Array[ReshapeCard], stood : Resha
   let mut asked : Option[motion::Spec] = None
   let walked : Map[NodeKey, Bool] = Map::new()
   let ways : Map[NodeKey, Bool] = Map::new()
+  let neighbours : Array[(ReshapeButton, Array[view::View])] = []
   for c in cards {
     guard c.v.alive() && (c.spec)() is Some(spec) else { continue }
     // (in one feel, the card's, whatever looks they stand in; and never past their ends, as each stands against another)
@@ -1353,7 +1393,8 @@ fn ReshapeAct::goes(self : ReshapeAct, cards : Array[ReshapeCard], stood : Resha
       Some(was) => m_reshape_slower(was, spec)
       None => spec
     })
-    let (path, parts) = m_reshape_round(c.v, walked)
+    let (path, parts) = m_reshape_round(c.v, walked, c.button)
+    if c.button is Some(b) { neighbours.push((b, parts)) }
     for v in path { ways.set(node_key(v), true) }
     path.extend(parts)
     // (all of them as long as the furthest of them, where how far says how long: each is carried by those that hold it)
@@ -1427,6 +1468,13 @@ fn ReshapeAct::goes(self : ReshapeAct, cards : Array[ReshapeCard], stood : Resha
     if stood.at.contains(k) && self.hung.get(k) is Some((v, _)) { nodes.push(v) }
   }
   let went : Map[NodeKey, (Double, Double)] = Map::new()
+  for pair in neighbours {
+    // A centred row as wide as its contents shifts horizontally as the button shrinks.
+    if pair.0.anchor is Some(h) && stood.moved(h) is Some(d) && stood.of(h) is Some(was) {
+      let x = if m_reshape_apart(was.2, h.placed_window_now().2) { 0.0 } else { d.0 }
+      went.set(node_key(h), (x, d.1))
+    }
+  }
   for v in nodes {
     if m_reshape_free(v) && stood.moved(v) is Some(d) {
       went.set(node_key(v), d)
@@ -1456,6 +1504,17 @@ fn ReshapeAct::goes(self : ReshapeAct, cards : Array[ReshapeCard], stood : Resha
   }
   for v in nodes {
     m_reshape_move(v, stood, went, spec, at)
+  }
+  for pair in neighbours {
+    let (b, parts) = pair
+    b.borrowed.clear()
+    for v in parts {
+      if m_reshape_nodes.get(node_key(v)) is Some(n) {
+        for i in [0, 4] {
+          if n.own[i] && n.said[i] && n.ways[i].goes_at(at) { b.borrowed.push((n.ways[i], n.ways[i].starts_at())) }
+        }
+      }
+    }
   }
   for b in within {
     m_reshape_sent(b.v, b.was, b.now, b.off, b.by, spec, at)
@@ -1606,7 +1665,19 @@ pub fn reshape_tall[T : Eq](v : view::View, by : () -> T, spec : motion::Spec) -
 ///| it to where its words now start and end, whatever changed them: after the act that changes the card it stands in,
 ///| which moves what they both hold. Where the same change sets all words larger or smaller, what stands before it is at
 ///| its new place at once, and so is it: gone there from its old one it would be drawn over that.
-fn reshape_worded(v : view::View, said : () -> String, glyphs~ : Array[view::View] = []) -> Unit {
+fn reshape_worded(v : view::View, said : () -> String, glyphs~ : Array[view::View] = [], button? : view::View) -> Unit {
+  let local_button = match button {
+    Some(target) => {
+      let b = ReshapeButton::{ target, anchor: None, borrowed: [] }
+      let _ = v.owns(fn() {
+        for pair in b.borrowed {
+          if pair.0.starts_at() == pair.1 { pair.0.put(0.0) }
+        }
+      })
+      Some(b)
+    }
+    None => None
+  }
   let scale = fn() -> Double { desktop_tokens::type_scale_of(v) }
   let was = signals::ref_new(signals::untracked(scale))
   // (the moment the size of words last changed: whichever of the two is told first, neither goes)
@@ -1619,7 +1690,7 @@ fn reshape_worded(v : view::View, said : () -> String, glyphs~ : Array[view::Vie
       m_reshape_unsays(source, v)
     }
     if v.cause_at() != sized.v && v.was_placed() && (glyphs.length() > 0 || m_reshape_apart(v.placed_now().2, v.laid_window_now().2)) {
-      view::transition(fn() { let _ = m_reshape_says(source, v, fn() { glyphs }, fn() { [] }, fn() { Some(desktop_tokens::Motion::Small.enter()) }) }, within=v)
+      view::transition(fn() { let _ = m_reshape_says(source, v, fn() { glyphs }, fn() { [] }, fn() { Some(desktop_tokens::Motion::Small.enter()) }, button?=local_button) }, within=v)
     }
   }, at_start=false)
 }
