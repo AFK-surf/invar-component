@@ -191,7 +191,7 @@ included. `index.html` is the first screen, whole in itself; the script, the dra
 brought to life as it comes near; `site/ui.js` holds its controls, after those of `desktop_ui`. `site/words` holds what the page says in each other language:
 the build stops where one lacks a sentence. Still icons are drawn by
 this package. The page is set in Suisse Intl, which is licensed and not ours to hand on: no file of it is in this repository
-or in what is built. The page reads it from Comma's site (`site/suisse.mjs`), which allows it to, and stands in Arial scaled to
+or in what is built. The page reads it from invar.style (`site/suisse.mjs`), which allows it to, and stands in Arial scaled to
 the same widths where it can not.
 
 Icons move by the engine itself: `site/motion.wasm.gz` is `animated_glyph_svg` of `desktop_ui`, with what it calls and
