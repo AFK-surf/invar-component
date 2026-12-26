@@ -240,13 +240,17 @@ def code_faults(root, runs):
             yield "GUIDE_NEW", root / "packages" / HALVES[half] / "start", said[-3000:]
         see, folder, name = tool().see, str(OUT / APPS[half]), APPS[half].replace("-", "_")
         see.stage(folder, name, half, see.sources(folder, see.answer(see.pion("query", "types", "-p", name, "--json", folder))))
-    for half, asked in [(h, ui(OUT / APPS[h], "see", *WALKS[h])) for h in APPS] * runs:
+    # (the planted ones beside the walks: together they keep every core at work)
+    walks = [(h, ui(OUT / APPS[h], "see", *WALKS[h])) for h in APPS] * runs
+    red = [(p, planted(p)) for p in sorted((ROOT / "scripts/guide_red").glob("*.pion")) * runs]
+    for half, asked in walks:
         said = asked.communicate()[0]
         if "see: no faults" not in said:
             yield "GUIDE_WALK", root / "packages" / HALVES[half] / "start", said[-3000:]
-    yield from compile_faults(OUT, of, runs)
-    for path, asked in [(p, planted(p)) for p in sorted((ROOT / "scripts/guide_red").glob("*.pion")) * runs]:
+    for path, asked in red:
         yield from red_faults(path, asked.communicate()[0])
+        shutil.rmtree(OUT / path.stem)  # (what is not to compile is no member of the workspace that is made next)
+    yield from compile_faults(OUT, of, runs)
 
 
 def main():
