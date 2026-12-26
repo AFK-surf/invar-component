@@ -6,6 +6,7 @@
 //   2. the language switch answers a click, and a click on a look turns the wall; scrolled to the products, the
 //      first product's picture is asked for;
 //   3. with reduced motion the page is whole at once, and stands still;
+//      the wall by itself (`?wall=`) is drawn, says so to the page that frames it, and leaves the wheel to it;
 //   4. a runtime module that does not load fails into the page (its error shown, a Reload), not a stuck bar;
 //   5. a browser without WebAssembly says so (its error shown, a Reload), not a stuck bar.
 // The steps can be split into processes that share nothing but the dist: `desktop` (1-2), `phone` (the phone's first
@@ -190,6 +191,39 @@ async function reducedMotionCheck() {
   return 'whole and still under reduced motion';
 }
 
+// the wall by itself, as another page frames it
+async function wallAlone() {
+  await size(1240, 775, false);
+  const told = await send('Page.addScriptToEvaluateOnNewDocument', { source: `window.__told = []; addEventListener('message', (e) => e.data?.invar && __told.push(e.data.invar));
+for (const w of ['wheel', 'keydown']) addEventListener(w, (e) => setTimeout(() => { window.__kept = e.defaultPrevented; }), { capture: true, passive: true });` });
+  await start('?wall=warm-paper');
+  progress.phase = 'the wall by itself';
+  if (!await until(() => evaluate('window.__told.includes("drawn")'), 8000)) fail('the wall by itself does not say that it is drawn');
+  const first = await atRest('the wall by itself');
+  if (colours(first) < 40) fail('the wall by itself is blank');
+  await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 620, y: 400, deltaX: 0, deltaY: 200 });
+  if (!await until(async () => (await evaluate('window.__kept')) === false, 4000)) fail('the wall by itself keeps the wheel');
+  // (pressed in, as a reader would: Tab is still the way out)
+  for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: 620, y: 700, button: 'left', clickCount: 1 });
+  await evaluate('window.__kept = undefined');
+  for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+  if (!await until(async () => (await evaluate('window.__kept')) === false, 4000)) fail('the wall by itself keeps Tab: who pressed in it cannot leave');
+  // (and from a control that has the keys, one Tab is out, not on to the next control)
+  const at = '(document.activeElement?.getAttribute("aria-label") || document.activeElement?.tagName)';
+  await evaluate('[...document.querySelectorAll("*")].find((e) => e.tabIndex >= 0)?.focus()');
+  if (await evaluate(at) === 'BODY') fail('the wall by itself has no control the keys can be on');
+  for (const type of ['rawKeyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+  if (!await until(async () => (await evaluate(`${at} === 'BODY' && !document.body.inert`)), 4000)) fail(`the wall by itself keeps Tab going round in it: at ${await evaluate(at)}`);
+  await evaluate('postMessage({ invarLang: "zh" }, "*")');
+  if (!await until(async () => (await shoot()) !== first, 8000)) fail('the wall by itself does not turn its language');
+  await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: told.identifier });
+  mark('the wall by itself');
+  // `?wall=` with no look is the page, whole.
+  await start('?wall=');
+  if (await evaluate('document.documentElement.classList.contains("wall")')) fail('?wall= with no look is taken for the wall by itself');
+  return 'the wall by itself drawn, its wheel and Tab left to the page';
+}
+
 // 4-5. the two ways the start fails
 async function loadFailuresCheck() {
   // 4. a runtime module that does not load: its error and a Reload, not a stuck bar
@@ -229,6 +263,6 @@ async function phoneScreen() {
 
 const said = [];
 if (part === 'all' || part === 'desktop') said.push(await desktopPart());
-if (part === 'all' || part === 'phone') said.push(await phoneScreen(), await reducedMotionCheck());
+if (part === 'all' || part === 'phone') said.push(await phoneScreen(), await reducedMotionCheck(), await wallAlone());
 if (part === 'all' || part === 'failures') said.push(await loadFailuresCheck());
 pass(`site in a browser${part === 'all' ? '' : ` (part ${part})`}: ${said.join('; ')}`);

@@ -37,6 +37,10 @@ The bundler alone: `pionc run website -- <out> --app-dir <dir> --invar-root <dir
 open a part: `?at=apps|start` (scrolled to; `?at=handoff`, the old page's name for the way in, goes to `start`),
 `?lang=zh`.
 
+`?wall=<look>` (`default`, `warm-paper`, `trading-desk`, `midnight`, `consumer`) is the wall of components by itself, filling
+its window: another page shows it in an `<iframe>`, as [pion.run](https://pion.run) does. The wheel, a finger's way up and
+down, Tab and the page keys stay that page's. It is told `{ invar: "drawn" }` once there is something to see, and may say `{ invarLang: "en" | "zh" }`.
+
 ## Verify
 `scripts/gates.sh` checks and tests both packages. Before a deploy the built page is held in a real browser:
 ```sh
